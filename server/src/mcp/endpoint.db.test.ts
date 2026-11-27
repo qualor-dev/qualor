@@ -47,7 +47,9 @@ describe('POST /mcp', () => {
   it('answers 401 with the resource metadata challenge without a token', async () => {
     const res = await mcpCall(ctx, null, 'tools/list');
     expect(res.status).toBe(401);
-    expect(res.headers['www-authenticate']).toBe(`Bearer resource_metadata="${RESOURCE_METADATA}"`);
+    expect(res.headers['www-authenticate']).toBe(
+      `Bearer scope="mcp:read mcp:write", resource_metadata="${RESOURCE_METADATA}"`,
+    );
     expect(res.body).toMatchObject({ error: 'invalid_token' });
     const garbage = await mcpCall(ctx, 'qlr_oat_nonsense', 'tools/list');
     expect(garbage.status).toBe(401);
@@ -339,7 +341,7 @@ describe('POST /mcp scope and route checks', () => {
     expect(answers.map((r) => r.status)).toEqual(Array(4).fill(401));
     for (const res of answers) {
       expect(res.headers['www-authenticate']).toBe(
-        `Bearer error="invalid_token", resource_metadata="${RESOURCE_METADATA}"`,
+        `Bearer error="invalid_token", scope="mcp:read mcp:write", resource_metadata="${RESOURCE_METADATA}"`,
       );
       expect(res.body).toMatchObject({ error: 'invalid_token' });
     }

@@ -176,9 +176,60 @@ describe('GET /oauth/authorize and the consent API', () => {
     }
   });
 
-  it('refuses mcp and api scopes asked together as invalid_scope', async () => {
-    const res = await authorize({ scope: 'mcp:read api:read', resource: undefined });
-    expect(new URL(res.headers.location as string).searchParams.get('error')).toBe('invalid_scope');
+  const requestRow = async (over: Record<string, string | undefined>) => {
+    const [row] = await ctx.db
+      .select()
+      .from(oauthRequests)
+      .where(eq(oauthRequests.id, await requestId(over)));
+    return { scopes: row?.scopes, resource: row?.resource };
+  };
+
+  it('narrows mcp and api scopes asked together to the family of the resource, /mcp by default', async () => {
+    const all = 'mcp:read mcp:write api:read api:write';
+    expect(await requestRow({ scope: all, resource: undefined })).toEqual({
+      scopes: ['mcp:read', 'mcp:write'],
+      resource: 'https://q.example/mcp',
+    });
+    expect(await requestRow({ scope: all, resource: 'https://q.example/mcp' })).toEqual({
+      scopes: ['mcp:read', 'mcp:write'],
+      resource: 'https://q.example/mcp',
+    });
+    expect(await requestRow({ scope: all, resource: 'https://q.example/api' })).toEqual({
+      scopes: ['api:read', 'api:write'],
+      resource: 'https://q.example/api',
+    });
+  });
+
+  it('records the narrowing: the decision and the grant hold only the family of the resource', async () => {
+    const c = await createUser(ctx, { username: 'nina' });
+    const nina = await login(ctx, c.username, c.password);
+    const id = await requestId({
+      scope: 'mcp:read mcp:write api:read api:write',
+      resource: 'https://q.example/api',
+    });
+    expect((await view(id, nina)).json().scopes).toEqual(['api:read', 'api:write']);
+    const mixed = await decision(id, nina, {
+      decision: 'approve',
+      scopes: ['mcp:read', 'api:read'],
+    });
+    expect(mixed.statusCode).toBe(422);
+    const res = await decision(id, nina, {
+      decision: 'approve',
+      scopes: ['api:read', 'api:write'],
+    });
+    expect(res.statusCode).toBe(200);
+    const [row] = await ctx.db
+      .select({ scopes: oauthGrants.scopes })
+      .from(oauthGrants)
+      .where(eq(oauthGrants.userId, c.id));
+    expect(row?.scopes).toEqual(['api:read', 'api:write']);
+  });
+
+  it('takes the api family, api:read by default, for a request with no scope and the API resource', async () => {
+    expect(await requestRow({ scope: undefined, resource: 'https://q.example/api' })).toEqual({
+      scopes: ['api:read'],
+      resource: 'https://q.example/api',
+    });
   });
 
   it('approves api:read alone when the user unticks write, and refuses mcp scopes for an api request', async () => {

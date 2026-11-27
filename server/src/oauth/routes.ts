@@ -25,7 +25,7 @@ import {
 } from './http';
 import { readMcpPolicy } from './policy';
 import { redirectUriAllowed, redirectUriMatches } from './redirect';
-import { parseScopes, resourceFor, scopeFamily } from './scopes';
+import { authorizationScopes, parseScopes } from './scopes';
 import { isCodeChallenge, MCP_SCOPES, OAUTH_SCOPES } from './tokens';
 import type { McpUrls } from './urls';
 
@@ -200,24 +200,16 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
       if (!challenge || !isCodeChallenge(challenge) || str('code_challenge_method') !== 'S256') {
         return fail('invalid_request', 'PKCE with S256 is required');
       }
-      const scopes = parseScopes(str('scope'));
-      const family = scopes && scopeFamily(scopes);
-      if (!scopes || !family)
-        return fail(
-          'invalid_scope',
-          'Ask for mcp:read and mcp:write, or for api:read and api:write',
-        );
-      const expected = resourceFor(family, urls);
-      const resource = str('resource') ?? expected;
-      if (resource !== expected)
-        return fail('invalid_target', `The resource for these scopes is ${expected}`);
+      // Narrowed to one family: the request, so the consent and the grant, hold only that one.
+      const asked = authorizationScopes(str('scope'), str('resource'), urls);
+      if (!asked.ok) return fail(asked.error, asked.description);
       const pending = await createPendingRequest(deps.db, {
         clientRowId: client.id,
         redirectUri,
         state,
-        scopes,
+        scopes: asked.scopes,
         codeChallenge: challenge,
-        resource,
+        resource: asked.resource,
       });
       // The UI lives next to the API under the public URL's path (the proxy strips it before us).
       const basePath = new URL(urls.issuer).pathname.replace(/\/+$/, '');
@@ -380,7 +372,7 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
         }
         const scopeParam = param(body, 'scope');
         // Lenient: a grant holding both families echoes both.
-        const scopes = scopeParam === null ? null : parseScopes(scopeParam, { mixed: true });
+        const scopes = scopeParam === null ? null : parseScopes(scopeParam);
         if (scopeParam !== null && !scopes) {
           return oauthError(reply, 400, 'invalid_scope', 'Unknown scope');
         }

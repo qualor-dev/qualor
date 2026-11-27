@@ -127,6 +127,7 @@ export const mcpEndpoint: FastifyPluginAsync<{
   });
   installCors(app, (path) => path === '/mcp');
 
+  // The scope tells a client what to ask for here: never the api: ones the AS metadata also lists.
   const challenge = (reply: FastifyReply, presented: boolean) =>
     reply
       .code(401)
@@ -134,8 +135,8 @@ export const mcpEndpoint: FastifyPluginAsync<{
       .header(
         'www-authenticate',
         presented
-          ? `Bearer error="invalid_token", resource_metadata="${urls.resourceMetadata}"`
-          : `Bearer resource_metadata="${urls.resourceMetadata}"`,
+          ? `Bearer error="invalid_token", scope="mcp:read mcp:write", resource_metadata="${urls.resourceMetadata}"`
+          : `Bearer scope="mcp:read mcp:write", resource_metadata="${urls.resourceMetadata}"`,
       )
       .send({ error: 'invalid_token', error_description: 'A valid access token is required' });
 
