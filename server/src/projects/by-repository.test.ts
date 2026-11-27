@@ -14,6 +14,16 @@ describe('parseRemote', () => {
     });
   });
 
+  it('reads a path of up to 32 segments and nothing longer', () => {
+    const path = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`).join('/');
+    expect(parseRemote(`https://gitlab.example.com/${path(32)}.git`)).toEqual({
+      host: 'gitlab.example.com',
+      path: path(32),
+    });
+    expect(parseRemote(`https://gitlab.example.com/${path(33)}.git`)).toBeNull();
+    expect(parseRemote(`git@gitlab.example.com:${path(33)}.git`)).toBeNull();
+  });
+
   it('reads nothing else', () => {
     for (const remote of [
       'http://h/g/p',

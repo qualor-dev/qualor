@@ -19,6 +19,8 @@ export interface RepositoryMatch {
 
 const MAX_ITEMS = 20;
 const MAX_CANDIDATES = 100;
+/** Each segment adds a suffix to the lookup query; GitLab nests at most 20 levels. */
+const MAX_SEGMENTS = 32;
 // eslint-disable-next-line no-control-regex
 const FORBIDDEN = /[\s\u0000-\u001f\u007f?#\\]/;
 const HOST = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
@@ -32,7 +34,7 @@ function cleanPath(raw: string): string | null {
     .replace(/\/+$/, '')
     .toLowerCase()
     .split('/');
-  if (segments.length < 2) return null;
+  if (segments.length < 2 || segments.length > MAX_SEGMENTS) return null;
   if (segments.some((s) => s === '' || s === '.' || s === '..')) return null;
   return segments.join('/');
 }

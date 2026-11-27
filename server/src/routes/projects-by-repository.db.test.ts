@@ -116,6 +116,21 @@ describe('GET /projects/by-repository', () => {
     expect(res.json()).toEqual({ items: [] });
   });
 
+  it('answers an empty list for a path of more than 32 segments, even one a project maps', async () => {
+    const path = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`).join('/');
+    for (const n of [32, 33]) {
+      const p = await createProject(ctx, admin, {
+        organizationId: defaultOrg,
+        key: `byrepo/deep-${n}`,
+      });
+      await map(p.id, gitlabId, path(n));
+    }
+    const at32 = await get(`https://gitlab.example.com/${path(32)}.git`);
+    expect(at32.json().items.map((i: { key: string }) => i.key)).toEqual(['byrepo/deep-32']);
+    const at33 = await get(`https://gitlab.example.com/${path(33)}.git`);
+    expect([at33.statusCode, at33.json()]).toEqual([200, { items: [] }]);
+  });
+
   it('refuses a project token with 403 TOKEN_NOT_ALLOWED', async () => {
     const token = await createProjectToken(ctx, admin, mapped.id);
     const res = await get('git@github.com:acme/api.git', bearer(token));
