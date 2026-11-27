@@ -273,7 +273,7 @@ describe('qualor lsp', () => {
     const folder = folderWith();
     const rec = recording();
     const lsp = await start({ deps: { extension: rec.extension } });
-    const options = { clientName: 'qualor-vscode', clientVersion: '0.18.0', uriScheme: 'vscode' };
+    const options = { clientName: 'qualor-vscode', clientVersion: '1.2.3', uriScheme: 'vscode' };
     const result = await lsp.initialize({ folders: [folder.uri], initializationOptions: options });
     expect(result.capabilities).toEqual(serverCapabilities());
     expect(result.capabilities.executeCommandProvider).toBeUndefined();
@@ -287,7 +287,7 @@ describe('qualor lsp', () => {
 
   it('takes no client from initializationOptions that are not three strings of at most 200 characters, and warns once', async () => {
     for (const initializationOptions of [
-      { clientName: 'x'.repeat(201), clientVersion: '0.18.0', uriScheme: 'vscode' },
+      { clientName: 'x'.repeat(201), clientVersion: '1.2.3', uriScheme: 'vscode' },
       { clientName: 'qualor-vscode', clientVersion: 18, uriScheme: 'vscode' },
       undefined,
     ]) {
