@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { isUrl, type QualorConfig } from '@qualor/shared';
 import { real, staysInside, within } from './binary';
+import type { ScopeFile } from '../discovery/discover';
 import { gitleaksExtends, MAX_GITLEAKS_CONFIG_BYTES } from './gitleaks-config';
 import { deadProxyEnv } from './offline';
 import { shown } from './reason';
@@ -9,6 +10,9 @@ import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 /** At most this many configs are followed through `[extend] path` (Gitleaks stops at depth 2). */
 const MAX_EXTENDED_CONFIGS = 32;
+
+export const GITLEAKS_NOT_INSTALLED =
+  'Gitleaks is not installed (gitleaks on PATH or in the scanner image)';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -73,22 +77,32 @@ function rootFile(root: string, name: string): string | { error: string } | null
  * and so is a config this check cannot read with certainty.
  */
 function checkExtendChain(root: string, top: string): string | null {
+  return walkExtendChain(root, top).problem;
+}
+
+/** The chain of `checkExtendChain`: the files visited (absolute) and the first problem, if any. */
+function walkExtendChain(root: string, top: string): { files: string[]; problem: string | null } {
   const rel = (file: string) => shown(path.relative(root, file).split(path.sep).join('/'));
   const queue = [top];
   const visited = new Set<string>();
+  const files: string[] = [];
   while (queue.length > 0) {
     const file = queue.shift() as string;
     const key = real(file);
     if (visited.has(key)) continue;
     visited.add(key);
     if (visited.size > MAX_EXTENDED_CONFIGS) {
-      return `Gitleaks config ${rel(top)} extends more than ${MAX_EXTENDED_CONFIGS} configs`;
+      return {
+        files,
+        problem: `Gitleaks config ${rel(top)} extends more than ${MAX_EXTENDED_CONFIGS} configs`,
+      };
     }
+    files.push(file);
     const followed = extendedConfigs(root, file, `Gitleaks config ${rel(file)}`);
-    if ('problem' in followed) return followed.problem;
+    if ('problem' in followed) return { files, problem: followed.problem };
     queue.push(...followed.next);
   }
-  return null;
+  return { files, problem: null };
 }
 
 /** One config of the chain (`name` in messages): the configs it extends, or why it is refused. */
@@ -178,11 +192,29 @@ export function checkGitleaksConfig(
   return ignore !== null && typeof ignore !== 'string' ? ignore.error : null;
 }
 
-async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
+/**
+ * Repository files Gitleaks reads (the checked config, every config it extends, .gitleaksignore),
+ * repo-relative and `/`-separated, sorted; [] when `checkGitleaksConfig` refuses.
+ */
+export function gitleaksRepoFiles(root: string, config: QualorConfig, env: Env): string[] {
+  if (checkGitleaksConfig(root, config, env) !== null) return [];
+  const found: string[] = [];
+  const top = repoConfig(root, config, env);
+  if (typeof top === 'string') found.push(...walkExtendChain(root, top).files);
+  const ignore = rootFile(root, '.gitleaksignore');
+  if (typeof ignore === 'string') found.push(ignore);
+  const rel = (file: string) => path.relative(root, file).split(path.sep).join('/');
+  return [...new Set(found.map(rel))].sort();
+}
+
+async function prepare(ctx: AnalyzerContext, target: 'tree' | 'file'): Promise<Preparation> {
   // `qualor scan` stops with exit 2 on these before any analyzer runs (checkConfig); this is
   // the same check for any other caller of the runner.
   const problem = checkGitleaksConfig(ctx.root, ctx.config, ctx.env);
   if (problem !== null) return { skip: problem };
+  if (target === 'file' && ctx.files.length !== 1) {
+    return { skip: 'exactly one file must be in scope' };
+  }
   // The checked repository config is always named explicitly, so Gitleaks never searches the
   // root for another `.gitleaks.<ext>` it would load unchecked (fix round 1 of tasks 5-6).
   const configArgs: string[] = [];
@@ -192,10 +224,10 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   if (file !== null) configArgs.push('--config', file);
   const gitleaks = ctx.resolveBinary('gitleaks');
   if (gitleaks === null) {
-    return { unavailable: 'Gitleaks is not installed (gitleaks on PATH or in the scanner image)' };
+    return { unavailable: GITLEAKS_NOT_INSTALLED };
   }
   // Gitleaks writes a placeholder version (v8.0.0) into its SARIF, so ask the binary itself.
-  const probe = await ctx.exec(gitleaks, ['version'], { timeoutMs: 30_000 });
+  const probe = await ctx.exec(gitleaks, ['version'], { timeoutMs: 30_000, reuse: true });
   const out = path.join(ctx.workDir, 'gitleaks.sarif');
   return {
     run: {
@@ -203,7 +235,7 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
       args: [
         // The working tree as it is (not the git history): the same files every other engine sees.
         'dir',
-        '.',
+        ...(target === 'tree' ? ['.'] : []),
         '--report-format',
         'sarif',
         '--report-path',
@@ -218,6 +250,12 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
         // Leaks found still exit 0, so any non-zero exit is a real failure (a bad config, …).
         '--exit-code',
         '0',
+        // File mode: the one file, named as `dir .` would report it (ignore fingerprints match).
+        // After `--` (pflag ends flag parsing there) a repository file name starting with `-` can
+        // never be read as a flag.
+        ...(target === 'file'
+          ? ['--', path.relative(ctx.root, (ctx.files[0] as ScopeFile).absPath)]
+          : []),
       ],
       cwd: ctx.root,
       env: deadProxyEnv(),
@@ -229,9 +267,13 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
 }
 
 /** Languages: [] — secrets live in any file, so Gitleaks always runs (config.md §3: enabled true). */
-export const gitleaksAnalyzer: Analyzer = {
-  id: 'gitleaks',
-  languages: [],
-  prepare,
-  checkConfig: checkGitleaksConfig,
-};
+export function createGitleaksAnalyzer(o: { target: 'tree' | 'file' }): Analyzer {
+  return {
+    id: 'gitleaks',
+    languages: [],
+    prepare: (ctx) => prepare(ctx, o.target),
+    checkConfig: checkGitleaksConfig,
+  };
+}
+
+export const gitleaksAnalyzer: Analyzer = createGitleaksAnalyzer({ target: 'tree' });

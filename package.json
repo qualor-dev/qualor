@@ -59,6 +59,7 @@
     "lint": "eslint .",
     "typecheck": "tsc -b && pnpm --filter @qualor/ui typecheck",
     "test": "vitest run && pnpm --filter @qualor/ui test",
+    "test:lsp": "vitest run --project unit cli/src/lsp cli/src/discovery cli/src/analyzers/process.test.ts cli/src/analyzers/runner.test.ts cli/src/args.test.ts",
     "test:coverage": "vitest run --coverage && pnpm --filter @qualor/ui test",
     "test:watch": "vitest",
     "format": "prettier --write .",

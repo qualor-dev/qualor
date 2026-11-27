@@ -1,4 +1,14 @@
-import { closeSync, openSync, readdirSync, readSync, statSync, type Dirent } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  statSync,
+  type Dirent,
+  type Stats,
+} from 'node:fs';
 import path from 'node:path';
 import {
   BUILTIN_EXCLUDES,
@@ -9,7 +19,7 @@ import {
 import picomatch from 'picomatch';
 import type { Logger } from '../log';
 import type { GrammarId } from '../parse/grammars';
-import type { Warnings } from '../warnings';
+import { Warnings } from '../warnings';
 import { isIgnored, readIgnoreLayer, rootIgnoreLayers, type IgnoreLayer } from './gitignore';
 import { detectLanguage, resolveCHeaders } from './languages';
 
@@ -87,10 +97,11 @@ interface Walk {
   pending: PendingDir[];
 }
 
-export function discoverFiles(o: DiscoverOptions): ScopeFile[] {
-  const { root, config, warnings, log } = o;
+/** The matchers and starting state of one discovery, shared by the walk and `scopeOne`. */
+function createWalk(o: DiscoverOptions): Walk {
+  const { root, config, warnings } = o;
   const useGitignore = config.sources.useGitignore;
-  const walk: Walk = {
+  return {
     o,
     leaveOut: new Set(o.leaveOut ?? []),
     include: globMatcher(config.sources.include, false), // ruling C16: no dotfiles by default
@@ -101,6 +112,11 @@ export function discoverFiles(o: DiscoverOptions): ScopeFile[] {
     files: [],
     pending: [{ abs: root, rel: '', layers: useGitignore ? rootIgnoreLayers(root, warnings) : [] }],
   };
+}
+
+export function discoverFiles(o: DiscoverOptions): ScopeFile[] {
+  const { config, warnings, log } = o;
+  const walk = createWalk(o);
   for (let dir = walk.pending.pop(); dir !== undefined; dir = walk.pending.pop()) {
     const entries = readEntries(dir, warnings, log);
     if (entries === null) continue;
@@ -181,6 +197,10 @@ function queueDirectory(walk: Walk, next: PendingDir, name: string): void {
   walk.pending.push(next);
 }
 
+function kindOf(walk: Walk, repoPath: string): 'main' | 'test' {
+  return walk.testInclude(repoPath) && !walk.testExclude(repoPath) ? 'test' : 'main';
+}
+
 /** Adds a file when it is in scope: reportable, included, not excluded or ignored, not binary. */
 function addFile(walk: Walk, abs: string, rel: string, layers: readonly IgnoreLayer[]): void {
   const { config, warnings, log } = walk.o;
@@ -203,7 +223,7 @@ function addFile(walk: Walk, abs: string, rel: string, layers: readonly IgnoreLa
     return;
   }
   const { language, grammar } = detectLanguage(repoPath, config.languages);
-  const kind = walk.testInclude(repoPath) && !walk.testExclude(repoPath) ? 'test' : 'main';
+  const kind = kindOf(walk, repoPath);
   walk.files.push({ path: repoPath, absPath: abs, language, grammar, kind, size });
 }
 
@@ -217,4 +237,102 @@ function withoutDuplicates(files: ScopeFile[], warnings: Warnings): ScopeFile[] 
     }
     return !duplicate;
   });
+}
+
+export interface ScopeOneOptions {
+  root: string;
+  /** As the editor names it below root, `/`-separated. */
+  relPath: string;
+  config: QualorConfig;
+  /** The bytes that will be analysed (binary sniff). */
+  content: Uint8Array;
+  log: Logger;
+}
+
+export type OutOfScope =
+  'path' | 'excluded' | 'not-included' | 'ignored' | 'nested-repository' | 'symlink' | 'binary';
+
+export type ScopeOneResult =
+  | { inScope: true; file: Pick<ScopeFile, 'path' | 'language' | 'grammar' | 'kind'> }
+  | { inScope: false; reason: OutOfScope };
+
+/**
+ * relPath as the walk would have built it: `/`-separated segments, none empty, `.`, `..` or holding
+ * a backslash, no drive letter, and equal to its normalised report path. Null when it is not.
+ */
+function strictRepoPath(relPath: string): string | null {
+  if (relPath === '' || relPath.includes('\\') || /^[A-Za-z]:/.test(relPath)) return null;
+  if (relPath.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return null;
+  try {
+    const repoPath = normalizeRepoPath(relPath);
+    return repoPath === relPath.normalize('NFC') ? repoPath : null;
+  } catch {
+    return null;
+  }
+}
+
+function lstatOrNull(abs: string): Stats | null {
+  try {
+    return lstatSync(abs);
+  } catch {
+    return null; // not on disk (yet)
+  }
+}
+
+function isLink(abs: string): boolean {
+  return lstatOrNull(abs)?.isSymbolicLink() === true;
+}
+
+/** The first reason a directory on the way to the file keeps the walk out of it, if any. */
+function refuseDirectory(
+  walk: Walk,
+  root: string,
+  rel: string,
+  layers: readonly IgnoreLayer[],
+): OutOfScope | null {
+  const abs = path.join(root, rel);
+  if (walk.excluded(rel)) return 'excluded';
+  if (isLink(abs)) return 'symlink';
+  if (walk.leaveOut.has(rel)) return 'excluded';
+  if (walk.useGitignore && isIgnored(layers, rel, true)) return 'ignored';
+  if (DIRECTORY_LINE_BREAK.test(rel.slice(rel.lastIndexOf('/') + 1))) return 'path';
+  if (existsSync(path.join(abs, '.git'))) return 'nested-repository';
+  return null;
+}
+
+/**
+ * Whether the scan would analyse one file, and as what, decided with the walk's own matchers and
+ * in its order (the first refusal wins), without walking the tree. `.h` files keep
+ * `detectLanguage`'s answer: `resolveCHeaders` needs the whole tree.
+ */
+export function scopeOne(o: ScopeOneOptions): ScopeOneResult {
+  const { root, relPath, config, content } = o;
+  const repoPath = strictRepoPath(relPath);
+  if (repoPath === null) return { inScope: false, reason: 'path' };
+  const walk = createWalk({ ...o, config, warnings: new Warnings() });
+  let layers = walk.pending[0]?.layers ?? [];
+  const segments = relPath.split('/');
+  for (let i = 1; i < segments.length; i++) {
+    const rel = segments.slice(0, i).join('/');
+    const refused = refuseDirectory(walk, root, rel, layers);
+    if (refused !== null) return { inScope: false, reason: refused };
+    layers = layersBelow(walk, { abs: path.join(root, rel), rel, layers });
+  }
+  if (walk.excluded(relPath)) return { inScope: false, reason: 'excluded' };
+  const entry = lstatOrNull(path.join(root, relPath));
+  if (entry?.isSymbolicLink() === true) return { inScope: false, reason: 'symlink' };
+  if (entry !== null && !entry.isFile()) return { inScope: false, reason: 'path' };
+  if (!walk.include(repoPath)) return { inScope: false, reason: 'not-included' };
+  if (walk.excluded(repoPath)) return { inScope: false, reason: 'excluded' };
+  if (walk.useGitignore && isIgnored(layers, relPath, false)) {
+    return { inScope: false, reason: 'ignored' };
+  }
+  if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+    return { inScope: false, reason: 'binary' };
+  }
+  const { language, grammar } = detectLanguage(repoPath, config.languages);
+  return {
+    inScope: true,
+    file: { path: repoPath, language, grammar, kind: kindOf(walk, repoPath) },
+  };
 }

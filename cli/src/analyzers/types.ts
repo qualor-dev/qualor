@@ -96,6 +96,11 @@ export interface ExecOptions {
    * probe drops what configures php behind its command line, ruling A9-18).
    */
   dropEnv?(name: string): boolean;
+  /**
+   * A probe whose result may be reused for the life of a `ProbeCache` (a version probe of a
+   * binary that has not changed). It is then never killed by one run's abort.
+   */
+  reuse?: boolean;
 }
 
 export interface AnalyzerCommand {

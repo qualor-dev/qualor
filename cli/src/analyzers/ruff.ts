@@ -19,6 +19,11 @@ const RULE_CODE = /^[A-Z]{1,5}[0-9]{1,4}$/;
 /** Codes that report on the file, not the code: E902 (the file could not be read). */
 const NOT_FINDINGS = new Set(['E902']);
 
+export const RUFF_NOT_INSTALLED =
+  'Ruff is not installed (ruff on PATH or in the qualor/scanner image)';
+export const RUFF_NOT_INSTALLED_REPO_BINARY =
+  'Ruff is not installed (ruff on PATH or in the qualor/scanner image; a ruff inside the repository is not used)';
+
 /**
  * config.md §6: a result that is not a rule finding is dropped (`invalid-syntax`, the parse
  * errors of a file Ruff cannot read; `E902`), and only its count reaches the debug log, like
@@ -88,13 +93,10 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   if (ruff === null) {
     // Ruling G6: a tool that comes with the qualor/scanner image is a skip on a plain host.
     return {
-      skip:
-        ctx.repoBinary('ruff') === null
-          ? 'Ruff is not installed (ruff on PATH or in the qualor/scanner image)'
-          : 'Ruff is not installed (ruff on PATH or in the qualor/scanner image; a ruff inside the repository is not used)',
+      skip: ctx.repoBinary('ruff') === null ? RUFF_NOT_INSTALLED : RUFF_NOT_INSTALLED_REPO_BINARY,
     };
   }
-  const probe = await ctx.exec(ruff, ['--version'], { timeoutMs: 30_000 });
+  const probe = await ctx.exec(ruff, ['--version'], { timeoutMs: 30_000, reuse: true });
   const version = probe.exitCode === 0 ? parseRuffVersion(probe.stdout) : null;
   if (version === null) return { unavailable: 'ruff --version did not report a version' };
   if (!ruffVersionSupported(version)) {

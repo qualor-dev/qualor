@@ -40,6 +40,7 @@ import { runAnalyzers } from '../src/analyzers/runner';
 import type { Analyzer, AnalyzerContext, ExecOptions, SarifCapture } from '../src/analyzers/types';
 import { discoverFiles, type ScopeFile } from '../src/discovery/discover';
 import { createLogger, silentLogger, type Logger } from '../src/log';
+import { ENGINE_BINARIES } from '../src/lsp/analyze-file';
 import { Warnings } from '../src/warnings';
 import { FIXTURES_DIR, loadFixture } from './fixtures';
 import { qualorRulesPins } from './install-pins';
@@ -660,5 +661,36 @@ export function installedQualorRules(): QualorPack | null {
 /** Plan 6B-1: real runs need OpenGrep and the pack; required in CI once the pack is published. */
 export function describeWithQualorRules(): typeof describe {
   const ok = installedQualorRules() !== null && toolInstalled('opengrep');
+  return describe.runIf((REQUIRE_ANALYZERS && QUALOR_RULES_PUBLISHED) || ok) as typeof describe;
+}
+
+/**
+ * Plan 0.18-3: the one directory holding opengrep, gitleaks and ruff as PATH (else the image)
+ * resolves them, or null: `qualor lsp` takes all three from one engines directory.
+ */
+export function localEnginesDir(): string | null {
+  const dirs = new Set<string>();
+  for (const name of Object.values(ENGINE_BINARIES)) {
+    const bin = resolveBinary(name, { root: process.cwd(), env: process.env });
+    if (bin === null) return null;
+    dirs.add(path.dirname(bin));
+  }
+  const [dir] = dirs;
+  return dirs.size === 1 && dir !== undefined ? dir : null;
+}
+
+/** QUALOR_RULES_DIR, else /opt/qualor/rules/qualor, when it loads as a pack; else null. */
+export function localRulesDir(): string | null {
+  const dir = process.env['QUALOR_RULES_DIR'] || DEFAULT_QUALOR_RULES_DIR;
+  return path.isAbsolute(dir) && !('problem' in loadQualorPack(dir)) ? dir : null;
+}
+
+/**
+ * Plan 0.18-3: `analyzeFile` with the real engines runs where the engines directory and the pack
+ * are both found; under QUALOR_REQUIRE_ANALYZERS=1 (and the pack published) it runs, and fails,
+ * without them.
+ */
+export function describeWithLocalEngines(): typeof describe {
+  const ok = localEnginesDir() !== null && localRulesDir() !== null;
   return describe.runIf((REQUIRE_ANALYZERS && QUALOR_RULES_PUBLISHED) || ok) as typeof describe;
 }

@@ -22,7 +22,14 @@ import { createLogger, silentLogger } from '../log';
 import { runScan } from '../scan/run';
 import { discoverFiles } from '../discovery/discover';
 import { Warnings } from '../warnings';
-import { checkGitleaksConfig, gitleaksAnalyzer, parseGitleaksVersion } from './gitleaks';
+import type { ScopeFile } from '../discovery/discover';
+import {
+  checkGitleaksConfig,
+  createGitleaksAnalyzer,
+  gitleaksAnalyzer,
+  gitleaksRepoFiles,
+  parseGitleaksVersion,
+} from './gitleaks';
 import { gitleaksExtends, MAX_GITLEAKS_CONFIG_BYTES } from './gitleaks-config';
 import { deadProxyEnv } from './offline';
 import { runAnalyzers } from './runner';
@@ -32,7 +39,87 @@ const tmp = useTempDirs();
 /** The fake secret in fixtures/mixed-secrets/src/config.ts. */
 const SECRET = 'Zx9Qe4Lr8Tn2Vb7Mk3Hs6Jp1';
 
+describe('gitleaks file mode and gitleaksRepoFiles', () => {
+  const bin = { gitleaks: '/opt/qualor/bin/gitleaks' };
+  const one = (root: string, rel: string): ScopeFile => ({
+    path: rel,
+    absPath: path.join(root, ...rel.split('/')),
+    language: 'typescript',
+    grammar: null,
+    kind: 'main',
+    size: 1,
+  });
+
+  it('in file mode, scans the one file with dir <path relative to the root>', async () => {
+    const root = tmp();
+    const ctx = { ...fakeContext(root, { binaries: bin }), files: [one(root, 'src/config.ts')] };
+    const prep = await createGitleaksAnalyzer({ target: 'file' }).prepare(ctx);
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(prep.run.args[0]).toBe('dir');
+    expect(prep.run.args.slice(-2)).toEqual(['--', path.join('src', 'config.ts')]);
+  });
+
+  it.each(['--report-path=x.ts', '-x.ts'])(
+    'in file mode, a file named %s comes after -- and no flag follows it',
+    async (name) => {
+      const root = tmp();
+      const ctx = { ...fakeContext(root, { binaries: bin }), files: [one(root, name)] };
+      const prep = await createGitleaksAnalyzer({ target: 'file' }).prepare(ctx);
+      if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+      const at = prep.run.args.indexOf('--');
+      expect(prep.run.args.slice(at)).toEqual(['--', name]);
+      expect(prep.run.args.indexOf(name)).toBe(at + 1);
+    },
+  );
+
+  it('in file mode, skips unless exactly one file is in scope', async () => {
+    const root = tmp();
+    const analyzer = createGitleaksAnalyzer({ target: 'file' });
+    for (const files of [[], [one(root, 'a.ts'), one(root, 'b.ts')]]) {
+      const prep = await analyzer.prepare({ ...fakeContext(root, { binaries: bin }), files });
+      expect(prep).toEqual({ skip: 'exactly one file must be in scope' });
+    }
+  });
+
+  it('gitleaksRepoFiles lists the config, the configs it extends and .gitleaksignore', () => {
+    const root = tmp();
+    writeTree(root, {
+      '.gitleaks.toml': '[extend]\npath = "ci/base.toml"\n',
+      'ci/base.toml': 'title = "base"\n',
+      '.gitleaksignore': 'x\n',
+    });
+    expect(gitleaksRepoFiles(root, fakeContext(root).config, {})).toEqual([
+      '.gitleaks.toml',
+      '.gitleaksignore',
+      'ci/base.toml',
+    ]);
+  });
+
+  it('gitleaksRepoFiles lists nothing for a config the check refuses', () => {
+    const root = tmp();
+    writeTree(root, {
+      '.gitleaks.toml': '[extend]\npath = "../outside.toml"\n',
+      '.gitleaksignore': 'x\n',
+    });
+    expect(gitleaksRepoFiles(root, fakeContext(root).config, {})).toEqual([]);
+  });
+});
+
 describe('gitleaksAnalyzer.prepare', () => {
+  it('marks its version probe reusable', async () => {
+    const root = tmp();
+    const seen: { args: readonly string[]; reuse: boolean | undefined }[] = [];
+    const ctx = fakeContext(root, {
+      binaries: { gitleaks: '/opt/qualor/bin/gitleaks' },
+      exec: (_c, args, options) => {
+        seen.push({ args, reuse: options.reuse });
+        return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '8.30.1\n', stderr: '' };
+      },
+    });
+    await gitleaksAnalyzer.prepare(ctx);
+    expect(seen).toEqual([{ args: ['version'], reuse: true }]);
+  });
+
   it('scans the working tree with SARIF output and exit code 0 on leaks, and asks for the version', async () => {
     const root = tmp();
     writeTree(root, { '.gitleaks.custom.toml': 'title = "x"\n' });

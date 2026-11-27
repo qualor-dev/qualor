@@ -11,6 +11,7 @@ import { runDotnetEnd } from './dotnet/end';
 import { CliError, EXIT, type ExitCode } from './errors';
 import type { CliIO } from './io';
 import { createLogger, parseLogLevel, type Logger } from './log';
+import { runLsp } from './lsp/run';
 import { runScan } from './scan/run';
 
 async function dispatch(argv: readonly string[], io: CliIO, log: Logger): Promise<ExitCode> {
@@ -41,6 +42,8 @@ async function dispatch(argv: readonly string[], io: CliIO, log: Logger): Promis
       return await runDotnetEnd(command.flags, io, log);
     case 'dotnet-abort':
       return runDotnetAbort(io, log);
+    case 'lsp':
+      return await runLsp(command.flags, io, log);
   }
 }
 

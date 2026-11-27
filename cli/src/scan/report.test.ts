@@ -15,6 +15,7 @@ import type { AnalyzedFile } from './analyze-files';
 import {
   assembleReport,
   reportJsonChunks,
+  scrubFindingRuleIds,
   scrubRuleIds,
   scrubSecretValues,
   validateReport,
@@ -179,6 +180,30 @@ describe('scrubSecretValues', () => {
     expect(validateReport(report).project.version).toBe('v-«redacted»-«redacted»');
     const untouched = assembleReport(parts([file('src/a.ts')]));
     expect(scrubSecretValues(untouched, ['short', null])).toEqual(untouched);
+  });
+});
+
+describe('scrubFindingRuleIds', () => {
+  it('scrubFindingRuleIds replaces a secret in the rule ids of findings and rules alike, and returns the parts unchanged without one', () => {
+    const SECRET = 'found-by-an-analyzer';
+    const finding = {
+      engineId: 'semgrep',
+      ruleId: `custom.leak-${SECRET}`,
+      message: 'm',
+      location: { path: 'src/a.ts', startLine: 1 },
+      lineHash: 'a'.repeat(32),
+      contextHash: 'b'.repeat(32),
+    };
+    const engines = [
+      { id: 'semgrep', version: '1', status: 'ok', rules: [{ id: `custom.leak-${SECRET}` }] },
+    ];
+    const parts = { engines, findings: [finding] } as unknown as Parameters<
+      typeof scrubFindingRuleIds
+    >[0];
+    const out = scrubFindingRuleIds(parts, [SECRET, 'short']);
+    expect(out.findings[0]?.ruleId).toBe('custom.leak-«redacted»');
+    expect(out.engines[0]?.rules?.[0]?.id).toBe('custom.leak-«redacted»');
+    expect(scrubFindingRuleIds(parts, ['short'])).toBe(parts);
   });
 });
 

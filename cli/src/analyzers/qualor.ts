@@ -47,6 +47,8 @@ export const QUALOR_LANGUAGES: readonly Language[] = [
   'csharp',
 ];
 
+export const OPENGREP_NOT_INSTALLED = 'OpenGrep is not installed';
+
 export const QUALOR_RULES_NOT_INSTALLED =
   "Qualor's security rules are not installed (set QUALOR_RULES_DIR to a rules release, or use a qualor/scanner image that includes them)";
 
@@ -584,13 +586,52 @@ function warnOtherOpengrep(output: unknown, manifest: QualorManifest, ctx: Analy
   }
 }
 
+/** OpenGrep's names for the languages of the pack's rules (the manifest's per-rule `languages`). */
+const OPENGREP_LANGUAGE: Readonly<Partial<Record<Language, string>>> = {
+  javascript: 'javascript',
+  typescript: 'typescript',
+  python: 'python',
+  java: 'java',
+  go: 'go',
+  csharp: 'csharp',
+};
+
+/**
+ * The absolute rule files of the pack whose manifest `languages` include OpenGrep's name of one of
+ * `languages`, sorted by rule path (a JavaScript file takes the `js` rules, which name both
+ * JavaScript and TypeScript).
+ */
+export function qualorRuleConfigs(pack: QualorPack, languages: ReadonlySet<Language>): string[] {
+  const names = new Set<string>();
+  for (const l of languages) {
+    const name = OPENGREP_LANGUAGE[l];
+    if (name !== undefined) names.add(name);
+  }
+  return pack.manifest.rules
+    .filter((r) => r.languages.some((l) => names.has(l)))
+    .map((r) => r.path)
+    .sort()
+    .map((rel) => path.join(pack.dir, ...rel.split('/')));
+}
+
 export function createQualorAnalyzer(
-  o: { defaultDir?: string; maxTargetArgBytes?: number } = {},
+  o: {
+    defaultDir?: string;
+    maxTargetArgBytes?: number;
+    /** Only this pack directory; QUALOR_RULES_DIR is not read. */
+    packDir?: string;
+    /** 'file-languages': one --config per manifest rule whose `languages` meet the files' languages. Default 'all'. */
+    ruleSubset?: 'all' | 'file-languages';
+  } = {},
 ): Analyzer {
   const defaultDir = o.defaultDir ?? DEFAULT_QUALOR_RULES_DIR;
   const budget = o.maxTargetArgBytes ?? MAX_TARGET_ARG_BYTES;
   const prepare = (ctx: AnalyzerContext): Preparation => {
-    const pack = locateQualorPack(ctx.root, ctx.env, defaultDir);
+    const pack = locateQualorPack(
+      ctx.root,
+      o.packDir === undefined ? ctx.env : {},
+      o.packDir ?? defaultDir,
+    );
     if (!('manifest' in pack)) return pack;
     const ofLanguages = ctx.files.filter((f) => QUALOR_LANGUAGES.includes(f.language));
     if (ofLanguages.length === 0) {
@@ -616,6 +657,11 @@ export function createQualorAnalyzer(
       .filter(({ f, rel }) => engine === null || f.language !== 'csharp' || !byEngine(rel))
       .map(({ rel }) => rel);
     if (engine !== null && files.length === 0) return engineOnly(engine, taint);
+    const configs =
+      o.ruleSubset === 'file-languages'
+        ? qualorRuleConfigs(pack, new Set(inScope.map((f) => f.language)))
+        : [path.join(pack.dir, 'rules')];
+    if (configs.length === 0) return { skip: 'the rules pack has no rules for this language' };
     // Plan 6B-1: only the OpenGrep the pack is tested with, never Semgrep.
     const opengrep = ctx.resolveBinary('opengrep');
     // The engine's findings stand without OpenGrep (Task 24), whatever happens to its run.
@@ -623,7 +669,7 @@ export function createQualorAnalyzer(
     const fallbackWarnings = taintWarnings(taint, pack.manifest, opengrep === null);
     if (opengrep === null) {
       return {
-        unavailable: 'OpenGrep is not installed',
+        unavailable: OPENGREP_NOT_INSTALLED,
         ...(salvage && { salvage }),
         ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
       };
@@ -636,8 +682,7 @@ export function createQualorAnalyzer(
         command: opengrep,
         args: [
           'scan',
-          '--config',
-          path.join(pack.dir, 'rules'),
+          ...configs.flatMap((c) => ['--config', c]),
           // Taint followed through the file's own functions, as the pack is tested (plan 6B-6).
           ...(pack.manifest.taintIntrafile === true ? ['--taint-intrafile'] : []),
           '--sarif',

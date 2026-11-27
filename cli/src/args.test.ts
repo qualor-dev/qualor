@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseCommandLine } from './args';
 import { CliError, EXIT } from './errors';
@@ -482,5 +483,73 @@ describe('parseCommandLine fix (0.16 fix MRs §6.5, R4)', () => {
 
   it('shows help for --help', () => {
     expect(parseCommandLine(['fix', '--help'])).toEqual({ name: 'help' });
+  });
+});
+
+describe('qualor lsp', () => {
+  const engines = path.resolve('/opt/qualor/bin');
+  const rules = path.resolve('/opt/qualor/rules');
+  const logFile = path.resolve('/var/log/qualor-lsp.log');
+
+  it('parses --stdio, --engines-dir, --rules-dir and --log-file', () => {
+    expect(
+      parseCommandLine([
+        'lsp',
+        '--stdio',
+        '--engines-dir',
+        engines,
+        '--rules-dir',
+        rules,
+        '--log-file',
+        logFile,
+      ]),
+    ).toEqual({ name: 'lsp', flags: { enginesDir: engines, rulesDir: rules, logFile } });
+    expect(parseCommandLine(['lsp', `--engines-dir=${engines}`, '--stdio'])).toEqual({
+      name: 'lsp',
+      flags: { enginesDir: engines, rulesDir: null },
+    });
+  });
+
+  it('accepts lsp without --engines-dir and --rules-dir', () => {
+    expect(parseCommandLine(['lsp', '--stdio'])).toEqual({
+      name: 'lsp',
+      flags: { enginesDir: null, rulesDir: null },
+    });
+  });
+
+  it('accepts --stdio twice', () => {
+    expect(parseCommandLine(['lsp', '--stdio', '--rules-dir', rules, '--stdio'])).toEqual({
+      name: 'lsp',
+      flags: { enginesDir: null, rulesDir: rules },
+    });
+  });
+
+  it('refuses lsp without --stdio, with a relative or empty path, or with an unknown flag, with exit code 2 and the usage', () => {
+    for (const argv of [
+      ['lsp'],
+      ['lsp', '--engines-dir', engines],
+      ['lsp', '--stdio', '--engines-dir', 'tools/bin'],
+      ['lsp', '--stdio', '--rules-dir', './rules'],
+      ['lsp', '--stdio', '--log-file', 'lsp.log'],
+      ['lsp', '--stdio', '--engines-dir', ''],
+      ['lsp', '--stdio', '--engines-dir='],
+      ['lsp', '--stdio', '--rules-dir', '  '],
+      ['lsp', '--stdio', '--log-file', ''],
+      ['lsp', '--stdio', '--engines-dir'],
+      ['lsp', '--stdio', '--server-url', 'https://q.example'],
+      ['lsp', '--stdio', '--token-file', path.resolve('/t')],
+      ['lsp', '--stdio', 'extra'],
+      ['lsp', '--stdio=yes'],
+    ]) {
+      const err = usageError(argv);
+      expect(err.exitCode, argv.join(' ')).toBe(EXIT.USAGE);
+      expect(err.message, argv.join(' ')).toContain(
+        'qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--log-file FILE]',
+      );
+    }
+  });
+
+  it('shows help for --help', () => {
+    expect(parseCommandLine(['lsp', '--stdio', '--help'])).toEqual({ name: 'help' });
   });
 });

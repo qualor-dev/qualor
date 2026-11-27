@@ -96,10 +96,14 @@ const SINGLE_PATH_VARS: ReadonlySet<string> = new Set([
 export function confineAnalyzerEnv(
   env: Readonly<Record<string, string>>,
   root: string,
+  extraRoots: readonly string[] = [],
 ): Record<string, string> {
   const out: Record<string, string> = {};
   const outsideRepo = (entry: string) =>
-    entry !== '' && path.isAbsolute(entry) && !isInside(root, entry);
+    entry !== '' &&
+    path.isAbsolute(entry) &&
+    !isInside(root, entry) &&
+    !extraRoots.some((r) => isInside(r, entry));
   for (const [key, value] of Object.entries(env)) {
     const name = process.platform === 'win32' ? key.toUpperCase() : key;
     if (SINGLE_PATH_VARS.has(name)) {

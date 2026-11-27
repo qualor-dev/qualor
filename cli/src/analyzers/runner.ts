@@ -6,7 +6,7 @@ import type { ScopeFile } from '../discovery/discover';
 import type { Logger } from '../log';
 import { findRepoBinary, resolveBinary } from './binary';
 import { confineAnalyzerEnv, mergeAnalyzerEnv, sanitizeAnalyzerEnv } from './env';
-import { killActiveProcesses, runProcess } from './process';
+import { killActiveProcesses, runProcess, type ProcessResult } from './process';
 import type {
   Analyzer,
   AnalyzerCommand,
@@ -60,6 +60,19 @@ export function exclusiveGroups(): Serialiser {
   };
 }
 
+/** Probe results reusable across runs (`ExecOptions.reuse`); a long-lived caller owns one. */
+export type ProbeCache = Map<string, Promise<ProcessResult>>;
+
+export function createProbeCache(): ProbeCache {
+  return new Map();
+}
+
+/** The capture reason of an analyzer whose run was aborted by `RunAnalyzersOptions.signal`. */
+export const CANCELLED_REASON = 'cancelled';
+
+/** The capture reason of an analyzer qualor.yml switches off (`enabled: false`). */
+export const DISABLED_REASON = 'disabled in qualor.yml';
+
 export interface RunAnalyzersOptions {
   root: string;
   config: QualorConfig;
@@ -74,6 +87,18 @@ export interface RunAnalyzersOptions {
   trivyDatabaseDir?: string | null;
   /** The scan's database cache directory inside the checkout, repo-relative (vuln plan 3). */
   trivyCacheSkipDir?: string | null;
+  /** Default true. False: no SIGINT/SIGTERM/SIGHUP handler that exits (a long-lived caller). */
+  signalHandlers?: boolean;
+  /** Aborted: running analyzers are killed and recorded as cancelled; nothing new starts. */
+  signal?: AbortSignal;
+  /** Replaces the PATH and scanner-image lookup; `repoBinary` then returns null. */
+  resolveBinary?: (name: string) => string | null;
+  /** More roots that PATH, CLASSPATH and the like are confined against, besides `root`. */
+  confineRoots?: readonly string[];
+  /** Caps every analyzer's `timeoutSeconds`. */
+  maxTimeoutSeconds?: number;
+  /** Reuses the results of `reuse: true` probes. */
+  probes?: ProbeCache;
 }
 
 function readSarif(
@@ -120,6 +145,7 @@ export function execEnv(
   base: Readonly<Record<string, string | undefined>>,
   options: Pick<ExecOptions, 'env' | 'dropEnv'>,
   root: string,
+  extraRoots: readonly string[] = [],
 ): Record<string, string> {
   const merged = mergeAnalyzerEnv(base, options.env);
   const dropEnv = options.dropEnv;
@@ -127,7 +153,7 @@ export function execEnv(
     dropEnv === undefined
       ? merged
       : Object.fromEntries(Object.entries(merged).filter(([name]) => !dropEnv(name)));
-  return confineAnalyzerEnv(sanitizeAnalyzerEnv(kept), root);
+  return confineAnalyzerEnv(sanitizeAnalyzerEnv(kept), root, extraRoots);
 }
 
 /** Fix-round-2 finding 5: only a missing binary is "not installed"; anything else (e.g.
@@ -309,7 +335,9 @@ async function capture(
   serialise: Serialiser,
 ): Promise<SarifCapture> {
   const settings = o.config.analyzers[analyzer.id];
-  const timeoutSeconds = 'timeoutSeconds' in settings ? settings.timeoutSeconds : 0;
+  const configured = 'timeoutSeconds' in settings ? settings.timeoutSeconds : 0;
+  const timeoutSeconds =
+    o.maxTimeoutSeconds === undefined ? configured : Math.min(configured, o.maxTimeoutSeconds);
   const required = settings.enabled === true;
   const mapping = engineMapping(analyzer.id);
   const base: CaptureBase = {
@@ -321,7 +349,7 @@ async function capture(
     ...(analyzer.ruleLanguages !== undefined && { ruleLanguages: analyzer.ruleLanguages }),
   };
   if (settings.enabled === false) {
-    return skippedCapture(base, o.log, 'disabled in qualor.yml', false);
+    return skippedCapture(base, o.log, DISABLED_REASON, false);
   }
   if (
     settings.enabled === 'auto' &&
@@ -336,21 +364,44 @@ async function capture(
     );
   }
 
-  const workDir = createWorkDir(analyzer.id, o.tempRoot);
   const state: CaptureState = { analyzer, log: o.log, base, started: performance.now() };
+  if (isAborted(o.signal)) return cancelledCapture(state);
+  const workDir = createWorkDir(analyzer.id, o.tempRoot);
   const parentEnv = o.env ?? process.env;
   // Secrets stripped, and PATH/CLASSPATH never pointing into the checkout (ruling V3).
-  const analyzerEnv = confineAnalyzerEnv(sanitizeAnalyzerEnv(parentEnv), o.root);
+  const analyzerEnv = confineAnalyzerEnv(sanitizeAnalyzerEnv(parentEnv), o.root, o.confineRoots);
   try {
     const ctx = analyzerContext(o, languages, workDir, parentEnv, analyzerEnv);
-    const prep = await prepareSafely(state, ctx);
+    const prep = await prepareSafely(state, ctx, o.signal);
+    if (isAborted(o.signal)) return cancelledCapture(state);
     if ('status' in prep) return prep;
     if ('skip' in prep || 'unavailable' in prep) return notRunCapture(state, prep);
     if ('collected' in prep) return collectedCapture(state, prep.collected);
-    return await runCapture(state, ctx, prep.run, { parentEnv, timeoutSeconds, serialise });
+    return await runCapture(state, ctx, prep.run, {
+      parentEnv,
+      timeoutSeconds,
+      serialise,
+      ...(o.signal !== undefined && { signal: o.signal }),
+      ...(o.confineRoots !== undefined && { confineRoots: o.confineRoots }),
+    });
   } finally {
     releaseWorkDir(workDir, o.log);
   }
+}
+
+/** Read through a call, so TypeScript does not narrow `aborted` across an await. */
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+/** The capture of an analyzer whose run was aborted. */
+function cancelledCapture(state: CaptureState): SarifCapture {
+  return {
+    ...state.base,
+    status: 'failed',
+    reason: CANCELLED_REASON,
+    durationMs: performance.now() - state.started,
+  };
 }
 
 /** The capture of an analyzer that did not run (`reason`), logged at info. */
@@ -392,32 +443,75 @@ function analyzerContext(
     trivyCacheSkipDir: o.trivyCacheSkipDir ?? null,
     // Ruling V3: every built-in analyzer binary comes from PATH or the scanner image, never
     // from the repository being scanned.
-    resolveBinary: (name) => resolveBinary(name, { root: o.root, env: parentEnv }),
-    repoBinary: (name) => findRepoBinary(name, { root: o.root, env: parentEnv }),
+    resolveBinary:
+      o.resolveBinary ?? ((name) => resolveBinary(name, { root: o.root, env: parentEnv })),
+    repoBinary:
+      o.resolveBinary === undefined
+        ? (name) => findRepoBinary(name, { root: o.root, env: parentEnv })
+        : () => null,
     env: analyzerEnv,
-    exec: (command, args, options) =>
-      runProcess(
-        {
-          command,
-          args,
-          cwd: options.cwd ?? o.root,
-          env: execEnv(analyzerEnv, options, o.root),
-          timeoutMs: options.timeoutMs,
-        },
-        o.log,
-      ),
+    exec: (command, args, options) => {
+      const start = () =>
+        runProcess(
+          {
+            command,
+            args,
+            cwd: options.cwd ?? o.root,
+            env: execEnv(analyzerEnv, options, o.root, o.confineRoots),
+            timeoutMs: options.timeoutMs,
+            // A shared probe is never killed by one run's abort.
+            ...(o.signal !== undefined && options.reuse !== true && { signal: o.signal }),
+          },
+          o.log,
+        );
+      if (options.reuse !== true || o.probes === undefined) return start();
+      return reusedProbe(o.probes, command, args, start);
+    },
   };
+}
+
+/** The key of a reusable probe: the command line and the identity of the binary. */
+function probeKey(command: string, args: readonly string[]): string | null {
+  try {
+    const st = statSync(command);
+    return [command, args.join('\0'), `${st.mtimeMs}:${st.size}`].join('\0');
+  } catch {
+    return null; // a binary that cannot be stat-ed is never cached
+  }
+}
+
+/** `start()`, or its earlier result when the cache holds one; only a run that exited 0 is kept. */
+function reusedProbe(
+  cache: ProbeCache,
+  command: string,
+  args: readonly string[],
+  start: () => Promise<ProcessResult>,
+): Promise<ProcessResult> {
+  const key = probeKey(command, args);
+  if (key === null) return start();
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const result = start();
+  cache.set(key, result);
+  const forget = (r: ProcessResult | undefined) => {
+    if (r?.exitCode !== 0 && cache.get(key) === result) cache.delete(key);
+  };
+  result.then(forget, () => forget(undefined));
+  return result;
 }
 
 /** The analyzer's preparation, or its failed capture when `prepare` threw. */
 async function prepareSafely(
   state: CaptureState,
   ctx: AnalyzerContext,
+  signal?: AbortSignal,
 ): Promise<Preparation | SarifCapture> {
   const id = state.analyzer.id;
   try {
     return await state.analyzer.prepare(ctx);
   } catch (err) {
+    // An aborted run: the throw is the abort's doing, not a broken adapter.
+    if (isAborted(signal)) return cancelledCapture(state);
     // Fix-round finding 9: a throwing adapter must not crash the whole analyzer batch (which
     // `mapLimit`'s `Promise.all` would otherwise propagate as a full-scan failure) — record it
     // as a failed engine and let the other analyzers continue.
@@ -487,6 +581,8 @@ async function runCapture(
     parentEnv: Readonly<Record<string, string | undefined>>;
     timeoutSeconds: number;
     serialise: Serialiser;
+    signal?: AbortSignal;
+    confineRoots?: readonly string[];
   },
 ): Promise<SarifCapture> {
   const id = state.analyzer.id;
@@ -501,6 +597,7 @@ async function runCapture(
       ...(run.dropEnv !== undefined && { dropEnv: run.dropEnv }),
     },
     ctx.root,
+    o.confineRoots,
   );
   const result = await o.serialise(run.exclusive, () =>
     runProcess(
@@ -510,6 +607,7 @@ async function runCapture(
         cwd: run.cwd,
         env: childEnv,
         timeoutMs: o.timeoutSeconds * 1000,
+        ...(o.signal !== undefined && { signal: o.signal }),
       },
       state.log,
     ),
@@ -518,6 +616,7 @@ async function runCapture(
   // Fix-round finding 4: `reason` is a fixed message per failure kind, never the analyzer's own
   // stdout/stderr (config.md §6): that stays in the debug log only (`runProcess` already logs
   // it there).
+  if (result.cancelled === true) return done('failed', CANCELLED_REASON);
   if (result.timedOut) return done('timeout', `timed out after ${o.timeoutSeconds} s`);
   if (result.spawnError !== undefined)
     return done('failed', spawnFailureReason(result.spawnErrorCode));
@@ -540,8 +639,9 @@ function finishedCapture(
   status: SarifCapture['status'],
   reason: string | null,
 ): SarifCapture {
-  if (reason !== null) state.log.warn(`${state.analyzer.id}: ${status} (${reason})`);
-  const keep = status !== 'ok' && run.salvage !== undefined;
+  if (reason !== null && reason !== CANCELLED_REASON)
+    state.log.warn(`${state.analyzer.id}: ${status} (${reason})`);
+  const keep = status !== 'ok' && reason !== CANCELLED_REASON && run.salvage !== undefined;
   const roots = state.analyzer.sourceRoots?.(ctx);
   return {
     ...state.base,
@@ -607,7 +707,7 @@ export async function runAnalyzers(
 ): Promise<SarifCapture[]> {
   // Fix-round findings 10 and (round 2) 2/3: kill every analyzer process tree and remove every
   // work directory on Ctrl+C / job cancellation, only for the duration of this call.
-  return withEmergencyCleanup(o.log, () => {
+  const body = () => {
     const languages = new Set(o.files.map((f) => f.language).filter((l) => l !== 'other'));
     const serialise = exclusiveGroups();
     return mapLimit(analyzers, o.concurrency ?? defaultConcurrency(), async (a) => {
@@ -615,7 +715,8 @@ export async function runAnalyzers(
       logDuration(result, o.log);
       return result;
     });
-  });
+  };
+  return o.signalHandlers === false ? body() : withEmergencyCleanup(o.log, body);
 }
 
 /**

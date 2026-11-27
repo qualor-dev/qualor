@@ -195,6 +195,7 @@ jobs:
       - run: pnpm --filter @qualor/cli smoke:process
       - run: pnpm --filter @qualor/cli smoke:upload
       - run: pnpm --filter @qualor/cli smoke:autoload
+      - run: pnpm --filter @qualor/cli smoke:lsp
       - run: pnpm fixtures
         env: { QUALOR_BIN: cli/dist/qualor-linux-x64, QUALOR_REQUIRE_ANALYZERS: '1' }
       - run: pnpm exec vitest run --project db server/test/cli-e2e.db.test.ts

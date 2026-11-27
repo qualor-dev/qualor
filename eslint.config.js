@@ -54,6 +54,12 @@ const noCli = {
 };
 const noCliRoot = relativeRoot(['cli'], noCli.message);
 const restrict = (...patterns) => ({ 'no-restricted-imports': ['error', { patterns }] });
+/** The `node` entry of vscode-languageserver arms an exit timer and a watchdog that call process.exit. */
+const noLspNodeEntry = {
+  group: ['vscode-languageserver/node', 'vscode-languageserver/node.js'],
+  message:
+    'its import-time exit timer and watchdog call process.exit; use vscode-languageserver with vscode-languageserver-protocol/node',
+};
 
 /**
  * enterprise.md §12: import(), require() and `typeof import()` of enterprise/, which
@@ -168,7 +174,7 @@ export default defineConfig(
   },
   {
     files: ['cli/**/*.ts'],
-    rules: restrict(noEnterprise, noEnterpriseRoot, noServer, noServerRoot),
+    rules: restrict(noEnterprise, noEnterpriseRoot, noServer, noServerRoot, noLspNodeEntry),
   },
   {
     files: ['ui/**/*.ts'],

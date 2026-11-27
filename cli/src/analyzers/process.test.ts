@@ -193,6 +193,54 @@ describe('runProcess', () => {
   );
 
   it(
+    'kills the process tree when the signal aborts, without a process-table sweep',
+    { timeout: 40_000 },
+    async () => {
+      const marker = path.join(tmp(), 'grandchild-survived-abort');
+      const started = path.join(tmp(), 'grandchild-started-abort');
+      const grandchild = `require('fs').writeFileSync(${JSON.stringify(started)}, 'up'); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'alive'), 8000)`;
+      const controller = new AbortController();
+      const promise = runProcess(
+        {
+          ...node(
+            `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`,
+            30_000,
+          ),
+          signal: controller.signal,
+        },
+        silentLogger,
+      );
+      const deadline = Date.now() + 5_000;
+      while (!existsSync(started) && Date.now() < deadline) await sleep(20);
+      expect(existsSync(started)).toBe(true);
+      const markerDue = Date.now() + 8_000;
+      const aborted = performance.now();
+      controller.abort();
+      const r = await promise;
+      expect(performance.now() - aborted).toBeLessThan(5_000);
+      expect(r.cancelled).toBe(true);
+      expect(r.timedOut).toBe(false);
+      await sleep(Math.max(0, markerDue + 1_500 - Date.now()));
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
+
+  it('starts no process for a signal that is already aborted', async () => {
+    const marker = path.join(tmp(), 'never-started');
+    const r = await runProcess(
+      {
+        ...node(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`),
+        signal: AbortSignal.abort(),
+      },
+      silentLogger,
+    );
+    expect(r.cancelled).toBe(true);
+    expect(r.exitCode).toBeNull();
+    await sleep(300);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it(
     'killActiveProcesses kills every currently tracked process tree (fix-round finding 10)',
     { timeout: 60_000 },
     async () => {

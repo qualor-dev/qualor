@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_SETTINGS,
+  SECURITY_RULES_WHILE_TYPING_DEFAULT,
+  enabledEngines,
+  parseSettings,
+} from './settings';
+
+describe('parseSettings', () => {
+  it("parses the client's qualor section", () => {
+    expect(
+      parseSettings({
+        serverUrl: 'https://q.example',
+        projectKey: 'acme/api',
+        caFile: '',
+        localAnalysis: { qualor: true, gitleaks: false, ruff: true },
+        securityRulesWhileTyping: true,
+        extra: 1,
+      }),
+    ).toEqual({
+      serverUrl: 'https://q.example',
+      projectKey: 'acme/api',
+      caFile: null,
+      localAnalysis: { qualor: true, gitleaks: false, ruff: true },
+      securityRulesWhileTyping: true,
+    });
+  });
+
+  it('falls back to the defaults for a missing, null or malformed section', () => {
+    for (const raw of [undefined, null, 42, [], { localAnalysis: 'no' }]) {
+      expect(parseSettings(raw)).toEqual(DEFAULT_SETTINGS);
+    }
+  });
+
+  it('turns non-string text and non-boolean switches into null and the defaults', () => {
+    const s = parseSettings({
+      serverUrl: 5,
+      projectKey: null,
+      localAnalysis: { qualor: 'no', ruff: false },
+      securityRulesWhileTyping: 'yes',
+    });
+    expect(s.serverUrl).toBeNull();
+    expect(s.projectKey).toBeNull();
+    expect(s.localAnalysis).toEqual({ qualor: true, gitleaks: true, ruff: false });
+    expect(s.securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
+  });
+
+  it('defaults securityRulesWhileTyping to SECURITY_RULES_WHILE_TYPING_DEFAULT', () => {
+    expect(DEFAULT_SETTINGS.securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
+    expect(parseSettings({}).securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
+    expect(SECURITY_RULES_WHILE_TYPING_DEFAULT).toBe(false);
+  });
+
+  it('enabledEngines lists the engines whose localAnalysis switch is on', () => {
+    const s = parseSettings({ localAnalysis: { qualor: false, gitleaks: true, ruff: true } });
+    expect([...enabledEngines(s)].sort()).toEqual(['gitleaks', 'ruff']);
+  });
+});
