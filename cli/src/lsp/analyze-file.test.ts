@@ -35,6 +35,7 @@ import {
   type LocalEngine,
 } from './analyze-file';
 import { directoryProblem } from './engines';
+import { encodeBuffer } from './mirror';
 
 const tmp = useTempDirs();
 
@@ -454,6 +455,50 @@ describe('analyzeFile', () => {
     const withCrlf = localRows(await analyzeFile(input(repo, 'app/a.py', { text: crlf }), deps));
     expect(withLf.length).toBeGreaterThanOrEqual(5);
     expect(withCrlf).toEqual(withLf);
+  });
+
+  it("hands every engine a copy holding exactly encodeBuffer's bytes of a CRLF buffer", async () => {
+    const lf = `import os\nprint("${SECRET}")\neval(input())\n`;
+    const crlf = lf.replaceAll('\n', '\r\n');
+    // An LF file edited into CRLF, and an unmodified CRLF file (encodeBuffer gives the disk bytes).
+    for (const disk of [lf, crlf]) {
+      const repo = repoWith({ 'app/a.py': disk });
+      const read: Partial<Record<string, Buffer[]>> = {};
+      const fakes = fakeEngines();
+      const recording = (a: Analyzer): Analyzer => ({
+        ...a,
+        prepare: (ctx) => {
+          read[a.id] = ctx.files.map((f) => readFileSync(f.absPath));
+          return a.prepare(ctx);
+        },
+      });
+      const result = await analyzeFile(input(repo, 'app/a.py', { text: crlf }), {
+        analyzers: {
+          qualor: recording(fakes.qualor),
+          gitleaks: recording(fakes.gitleaks),
+          ruff: recording(fakes.ruff),
+        },
+      });
+      const label = disk === lf ? 'LF on disk' : 'CRLF on disk';
+      expect(result.skipped, label).toEqual([]);
+      const bytes = Buffer.from(encodeBuffer(crlf, readFileSync(path.join(repo, 'app', 'a.py'))));
+      expect(bytes, label).toEqual(Buffer.from(crlf, 'utf8'));
+      for (const id of ALL) expect(read[id], `${id}, ${label}`).toEqual([bytes]);
+    }
+  });
+
+  it('analyses the buffer, not the file on disk: only the buffer’s findings are reported', async () => {
+    // On disk: F401 (line 1), exec (line 2), a secret (line 3); none of them is in the buffer.
+    const repo = repoWith({ 'app/a.py': `import os\nexec(cmd)\nk = "${SECRET}"\n` });
+    const text = 'print(1)\neval(x)\nx = 1\nk = "qk7-bufferonly99"\n';
+    const result = await analyzeFile(input(repo, 'app/a.py', { text }), {
+      analyzers: fakeEngines(),
+    });
+    expect(localRows(result).map((r) => `${r.ruleKey}@${r.startLine}`)).toEqual([
+      'ruff:T201@1',
+      'qualor:fake/eval-call@2',
+      'gitleaks:fake-secret@4',
+    ]);
   });
 
   it("gives an unmodified Latin-1 file the scan's hashes, decoded by the editor as Latin-1 or as UTF-8", async () => {
