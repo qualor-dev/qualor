@@ -3,7 +3,8 @@ import { Lexer, type Token, type Tokens } from 'marked';
 /**
  * Markdown from the server (rule descriptions, AI answers) becomes HTML here, from marked's tokens
  * and an allow-list. marked's own HTML renderer is never used: every text and attribute value is
- * escaped by this file, and nothing in the output carries an event handler or a style attribute.
+ * escaped by this file (text keeps its character references), and nothing in the output carries an
+ * event handler or a style attribute.
  */
 
 const ESCAPES: Record<string, string> = {
@@ -13,9 +14,21 @@ const ESCAPES: Record<string, string> = {
   '"': '&quot;',
 };
 
-/** For text and for double-quoted attribute values (every attribute here is double-quoted). */
+/** For double-quoted attribute values (every attribute here is double-quoted) and code. */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"]/g, (c) => ESCAPES[c] ?? c);
+}
+
+/** An `&` that does not start a named, decimal or hex character reference. */
+const BARE_AMPERSAND = /&(?![A-Za-z][A-Za-z0-9]{1,31};|#\d{1,7};|#x[0-9A-Fa-f]{1,6};)/g;
+
+/**
+ * For Markdown text, where marked keeps a named reference as written (`x &lt; y`): like
+ * escapeHtml, but an `&` that starts a character reference is left for the browser, which shows
+ * the character. A reference in text content decodes to text, never to markup.
+ */
+export function escapeText(text: string): string {
+  return text.replace(BARE_AMPERSAND, '&amp;').replace(/[<>"]/g, (c) => ESCAPES[c] ?? c);
 }
 
 /** The href to keep: only an absolute https: or http: URL, normalised; else null. */
@@ -37,7 +50,7 @@ function inlineToken(token: Token): string {
     case 'text':
     case 'escape': {
       const t = token as Tokens.Text;
-      return t.tokens === undefined ? escapeHtml(t.text) : inline(t.tokens);
+      return t.tokens === undefined ? escapeText(t.text) : inline(t.tokens);
     }
     case 'codespan':
       return `<code>${escapeHtml((token as Tokens.Codespan).text)}</code>`;
@@ -98,7 +111,7 @@ function blockToken(token: Token): string {
     case 'text': {
       // a tight list item's text; at the top level it reads as a paragraph
       const t = token as Tokens.Text;
-      return t.tokens === undefined ? escapeHtml(t.text) : inline(t.tokens);
+      return t.tokens === undefined ? escapeText(t.text) : inline(t.tokens);
     }
     case 'blockquote':
       return `<blockquote>${blocks((token as Tokens.Blockquote).tokens)}</blockquote>`;

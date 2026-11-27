@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { contentSecurityPolicy, escapeHtml, pageHtml, renderMarkdown } from './markdown';
+import {
+  contentSecurityPolicy,
+  escapeHtml,
+  escapeText,
+  pageHtml,
+  renderMarkdown,
+} from './markdown';
 
 /** A real tag (not escaped text) that carries an event handler or a style attribute. */
 const TAG_WITH_HANDLER = /<[^>]*\s(on\w+|style)=/i;
@@ -95,6 +101,45 @@ describe('renderMarkdown', () => {
     const html = renderMarkdown(
       '# h\n\n<div onclick="x()" style="color:red">z</div>\n\n[a](https://e.com "t\\" onmouseover=\\"x")',
     );
+    expect(html).not.toMatch(TAG_WITH_HANDLER);
+  });
+});
+
+describe('character references in text', () => {
+  it('shows named, decimal and hex references in text as their characters', () => {
+    expect(renderMarkdown('x &lt; y &amp;&amp; z &copy;')).toBe(
+      '<p>x &lt; y &amp;&amp; z &copy;</p>',
+    );
+    expect(renderMarkdown('- a &gt; b')).toBe('<ul><li>a &gt; b</li></ul>');
+    expect(renderMarkdown('x &#60; y &#x3c;')).toBe('<p>x &lt; y &lt;</p>');
+    expect(escapeText('&#60; &#x3c; &lt; &Aacute;')).toBe('&#60; &#x3c; &lt; &Aacute;');
+  });
+
+  it('escapes a bare & and anything that only looks like a reference', () => {
+    expect(renderMarkdown('AT&T & co')).toBe('<p>AT&amp;T &amp; co</p>');
+    const lookalikes = ['&;', '&#;', '&#x;', '&a;', '&#12345678;', '&#x1234567;', '&1a;'];
+    lookalikes.push(`&${'a'.repeat(33)};`);
+    for (const text of lookalikes) {
+      expect(escapeText(text), text).toBe(`&amp;${text.slice(1)}`);
+    }
+    expect(escapeText(`&${'a'.repeat(32)};`)).toBe(`&${'a'.repeat(32)};`);
+    // A backslash-escaped & stays literal.
+    expect(renderMarkdown(`${String.fromCharCode(92)}&lt;`)).toBe('<p>&amp;lt;</p>');
+  });
+
+  it('keeps attribute values and code literal', () => {
+    expect(renderMarkdown('[a](https://e.com/?x=&lt;)')).toBe(
+      '<p><a href="https://e.com/?x=&amp;lt;" rel="noreferrer">a</a></p>',
+    );
+    expect(renderMarkdown('`&lt;`')).toBe('<p><code>&amp;lt;</code></p>');
+    expect(escapeHtml('&lt;')).toBe('&amp;lt;');
+  });
+
+  it('lets no reference in text become markup', () => {
+    const html = renderMarkdown(
+      '&lt;script&gt;alert(1)&lt;/script&gt; &lt;img src=x onerror="alert(1)"&gt; &#60;b&#62;',
+    );
+    expect(html).not.toMatch(/<script|<img|<b>/);
     expect(html).not.toMatch(TAG_WITH_HANDLER);
   });
 });
