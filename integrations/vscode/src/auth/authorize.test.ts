@@ -151,6 +151,22 @@ describe('PendingSignIns', () => {
     }
   });
 
+  it('fails an error answer without iss or from another issuer as from another server, not with its text', async () => {
+    for (const extra of [{ iss: 'https://evil.example.com' }, {}] as Record<string, string>[]) {
+      const { pend, ctl } = make();
+      const p = pend.start(pending(), ctl.signal);
+      pend.deliver(
+        q({
+          state: S,
+          error: 'access_denied',
+          error_description: 'Sign in again at evil.example.com',
+          ...extra,
+        }),
+      );
+      await expect(p).resolves.toEqual({ error: 'The answer came from another server.' });
+    }
+  });
+
   it("fails the sign-in with the server's error description", async () => {
     const { pend, ctl } = make();
     const p = pend.start(pending(), ctl.signal);

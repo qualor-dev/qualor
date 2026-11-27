@@ -146,6 +146,11 @@ describe('rule descriptions, transitions and explanations', () => {
     const html = (await api()).lastPanelHtml('explain');
     assert.ok(html !== null && html.includes('<code>python -O</code>'));
     assert.deepEqual(prompts.errors, []);
+    assert.deepEqual(last(records(), 'request', AI).params, {
+      folderUri: workspaceFolder().uri.toString(),
+      issueId: 'i1',
+      feature: 'explain',
+    });
   });
 
   it('cancels the request when the progress is cancelled', async () => {
