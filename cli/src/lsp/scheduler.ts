@@ -14,6 +14,7 @@ import {
 } from 'vscode-languageserver';
 import type { Logger } from '../log';
 import type { AnalyzeFileResult, LocalEngine, LocalFinding } from './analyze-file';
+import { normalRelPath } from './diagnostics';
 import { enabledEngines, type QualorSettings } from './settings';
 
 export type Trigger = 'open' | 'change' | 'save';
@@ -121,14 +122,22 @@ function relocate(group: EqualFindings, hashes: LineHashes): Map<number, number>
   return out;
 }
 
-/** The finding moved by `delta` lines: its span and columns kept, its snippet moved with it. */
+/**
+ * The finding moved by `delta` lines: its span and columns kept, its snippet moved with it. Its
+ * secondary locations in the same file are dropped until the next full run: they may not have
+ * moved with it, and a diagnostic must not point at the wrong lines (design §3).
+ */
 function moved(f: LocalFinding, delta: number): LocalFinding {
-  const { location, snippet } = f.finding;
+  const { location, snippet, secondaryLocations } = f.finding;
   if (delta === 0 || location === null) return f;
+  const file = normalRelPath(location.path);
   return {
     ...f,
     finding: {
       ...f.finding,
+      ...(secondaryLocations !== undefined && {
+        secondaryLocations: secondaryLocations.filter((s) => normalRelPath(s.path) !== file),
+      }),
       location: {
         ...location,
         startLine: location.startLine + delta,
@@ -144,7 +153,7 @@ function moved(f: LocalFinding, delta: number): LocalFinding {
 /**
  * The previous findings of `engine` whose lineHash and contextHash still hold at a line of
  * `text`: at their own line, else moved to the nearest such line (the line above on a tie, F6),
- * re-fingerprinted. Secondary locations are kept as they were.
+ * re-fingerprinted. A moved finding keeps only its secondary locations in other files.
  */
 export function carryOver(
   previous: readonly LocalFinding[],
@@ -191,6 +200,11 @@ export interface SchedulerOptions {
   log: Logger;
   /** The settings of the document's folder, read when its analysis starts; null: nothing runs and its result is null. */
   settingsOf(uri: string): QualorSettings | null;
+  /**
+   * Analyses the snapshot with these engines. It must settle soon after `signal` aborts (analyzeFile
+   * rejects once the engines' process trees are killed): the run keeps its slot, and dispose()
+   * waits for it, until it settles. A result after an abort is dropped.
+   */
   run(
     doc: DocumentSnapshot,
     engines: ReadonlySet<LocalEngine>,
@@ -240,6 +254,8 @@ interface DocState {
   qualor: QualorFindings | null;
   /** A failure is logged; the next one is not until a run succeeds. */
   failing: boolean;
+  /** A settingsOf that threw is logged once per document. */
+  settingsFailed: boolean;
   readonly waiters: Set<Waiter>;
 }
 
@@ -266,7 +282,8 @@ function messageOf(error: unknown): string {
  * most `maxConcurrent` runs at once (an aborted one until it settles); the others queue, first
  * come first served, and a document that changes while queued keeps its place with the newer
  * text. A change run without qualor carries the qualor findings of the last run with qualor over
- * while their lines are in the text, moved with them.
+ * while their lines are in the text, moved with them; until a run with qualor has completed for
+ * the document (since it opened or was invalidated), a change runs qualor too.
  */
 export class AnalysisScheduler {
   private readonly o: SchedulerOptions;
@@ -300,6 +317,7 @@ export class AnalysisScheduler {
       settled: null,
       qualor: null,
       failing: false,
+      settingsFailed: false,
       waiters: new Set(),
     };
     this.docs.set(doc.uri, state);
@@ -347,9 +365,12 @@ export class AnalysisScheduler {
   }
 
   /**
-   * Drops results (every document when `uri` is omitted), the qualor findings carried over with
-   * them, and the runs in flight. A document is analysed again with every enabled engine: at
-   * once when a request waits for it, else on the next request.
+   * Drops results, for every document when `uri` is omitted. That is the stored result, the
+   * qualor findings carried over while typing, and the pending analysis: its timer is cleared
+   * and its run aborted. A document waiting in the queue keeps its place. The document is then
+   * analysed again with every enabled engine: at once when it is queued or a request waits for
+   * its latest version, else on its next request, change or save. A change runs qualor too until
+   * a run with qualor has completed for the document.
    */
   invalidate(uri?: string): void {
     if (this.ended) return;
@@ -465,12 +486,15 @@ export class AnalysisScheduler {
 
   /** Runs the job, or settles it at once when there is no engine to run (no slot taken). */
   private start(state: DocState, job: Job): void {
-    const settings = this.o.settingsOf(state.uri);
+    const settings = this.settingsOf(state);
     if (settings === null) {
       this.settle(state, job.doc.version, null);
       return;
     }
-    const engines = enginesFor(job.trigger, settings);
+    // A change runs qualor too while there is no qualor result to carry over from (the open run
+    // was aborted, or the document was invalidated).
+    const trigger = job.trigger === 'change' && state.qualor === null ? 'open' : job.trigger;
+    const engines = enginesFor(trigger, settings);
     const carries = enabledEngines(settings).has('qualor') && !engines.has('qualor');
     if (engines.size === 0) {
       this.settle(state, job.doc.version, carries ? this.carriedAlone(state, job.doc.text) : null);
@@ -489,6 +513,7 @@ export class AnalysisScheduler {
         (result) => this.finished(state, running, engines, carries, result),
         (error: unknown) => this.failed(state, running, error),
       )
+      // Never rejects: an unhandled rejection would end the LSP process.
       .catch((e: unknown) => {
         this.o.log.error(`handling the local analysis of ${state.uri} failed: ${messageOf(e)}`);
       })
@@ -497,6 +522,19 @@ export class AnalysisScheduler {
         this.pump();
       });
     this.active.add(tracked);
+  }
+
+  /** The document's settings; a settingsOf that throws counts as none (null), logged once. */
+  private settingsOf(state: DocState): QualorSettings | null {
+    try {
+      return this.o.settingsOf(state.uri);
+    } catch (e) {
+      if (!state.settingsFailed) {
+        state.settingsFailed = true;
+        this.o.log.error(`reading the settings for ${state.uri} failed: ${messageOf(e)}`);
+      }
+      return null;
+    }
   }
 
   /** The run is still the document's own: not aborted, the document still open. */
@@ -573,7 +611,11 @@ export class AnalysisScheduler {
       waited = true;
       waiter.resolve(result);
     }
-    this.o.onSettled(state.uri, version, waited);
+    try {
+      this.o.onSettled(state.uri, version, waited);
+    } catch (e) {
+      this.o.log.error(`handling the local analysis of ${state.uri} failed: ${messageOf(e)}`);
+    }
   }
 
   /** Answers every request still waiting with null. */

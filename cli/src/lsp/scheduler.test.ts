@@ -94,6 +94,9 @@ function harness(
     settings?: QualorSettings | null;
     run?: SchedulerOptions['run'];
     onSettled?: SchedulerOptions['onSettled'];
+    settingsOf?: SchedulerOptions['settingsOf'];
+    /** The uri whose run throws instead of returning a promise. */
+    throwFor?: string;
   } = {},
 ) {
   let settings = o.settings === undefined ? DEFAULT_SETTINGS : o.settings;
@@ -106,11 +109,12 @@ function harness(
     debounceMs: LSP_DEBOUNCE_MS,
     maxConcurrent: MAX_CONCURRENT_DOCUMENTS,
     log: createLogger('debug', (t) => lines.push(t)),
-    settingsOf: () => settings,
+    settingsOf: o.settingsOf ?? (() => settings),
     run:
       o.run ??
-      ((d, engines, signal) =>
-        new Promise((resolve, reject) => {
+      ((d, engines, signal) => {
+        if (d.uri === o.throwFor) throw new Error('no engines directory');
+        return new Promise((resolve, reject) => {
           const call: RunCall = {
             doc: d,
             engines,
@@ -127,7 +131,8 @@ function harness(
           };
           calls.push(call);
           maxRunning = Math.max(maxRunning, running());
-        })),
+        });
+      }),
     onSettled: (uri, version, waited) => {
       settled.push({ uri, version, waited });
       o.onSettled?.(uri, version, waited);
@@ -150,6 +155,37 @@ function harness(
     },
   };
 }
+
+/** Records the uncaught exceptions and unhandled rejections of the process until `stop`. */
+function watchProcess(): { errors: unknown[]; stop(): void } {
+  const errors: unknown[] = [];
+  const record = (e: unknown): void => {
+    errors.push(e);
+  };
+  process.on('uncaughtException', record);
+  process.on('unhandledRejection', record);
+  return {
+    errors,
+    stop: () => {
+      process.off('uncaughtException', record);
+      process.off('unhandledRejection', record);
+    },
+  };
+}
+
+const ONLY_QUALOR: QualorSettings = {
+  ...DEFAULT_SETTINGS,
+  localAnalysis: { qualor: true, gitleaks: false, ruff: false },
+};
+const ALL_OFF: QualorSettings = {
+  ...DEFAULT_SETTINGS,
+  localAnalysis: { qualor: false, gitleaks: false, ruff: false },
+};
+const refreshFails = (): void => {
+  throw new Error('refresh failed');
+};
+const handlingFailed = (uri: string) =>
+  `error: handling the local analysis of ${uri} failed: refresh failed\n`;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -286,6 +322,28 @@ describe('carryOver', () => {
     // The first line deleted: the context of the first eval changes, the second moves to line 7;
     // the first does not take it (line 8 is the nearer old line).
     expect(moves(TWINS.slice('a();\n'.length))).toEqual([['js.eval on line 8', 7]]);
+  });
+
+  it('drops the same-file secondary locations of a finding it moves', () => {
+    const text = lines('a();', 'b();', 'c();', ...BLOCK, 'i();', 'j();');
+    const other = { path: 'src/other.js', startLine: 5, message: 'sink' };
+    const traced: ReportFinding = {
+      ...located(text, 'qualor', 'js.taint', 6),
+      secondaryLocations: [
+        { path: PATH, startLine: 2, message: 'source' },
+        other,
+        { path: 'src\\app.js', startLine: 9, message: 'step' },
+      ],
+    };
+    const previous = local(traced);
+    // Kept at its own line: every secondary location stays.
+    expect(carryOver(previous, text, 'qualor')[0]?.finding.secondaryLocations).toEqual(
+      traced.secondaryLocations,
+    );
+    // Moved: the ones in this file would point at old lines until the next full run.
+    const moved = carryOver(previous, `new();\n${text}`, 'qualor');
+    expect(moved[0]?.finding.location?.startLine).toBe(7);
+    expect(moved[0]?.finding.secondaryLocations).toEqual([other]);
   });
 
   it('drops a finding whose line is edited, wherever it would have moved', () => {
@@ -533,7 +591,8 @@ describe('AnalysisScheduler', () => {
     h.at(2).resolve(result([]));
     await flush();
     expect(h.at(4).doc).toEqual(doc(2, 'a2\n', a));
-    expect(h.at(4).engines).toEqual(TYPING);
+    // a's open run was aborted before any qualor result: its change runs qualor too.
+    expect(h.at(4).engines).toEqual(ALL);
     expect(h.maxRunning()).toBe(MAX_CONCURRENT_DOCUMENTS);
   });
 
@@ -625,12 +684,17 @@ describe('AnalysisScheduler', () => {
     await first;
     await flush();
 
-    // The qualor findings go with the results: nothing is carried over after an invalidate.
+    // The qualor findings go with the results: nothing is carried over, and the next change runs
+    // qualor too; the change after it does not.
     h.scheduler.invalidate(URI);
     h.scheduler.changed(doc(2, editLine(TEXT, 10, 'e();')));
     vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(6).engines).toEqual(ALL);
     h.at(6).resolve(result([]));
     expect((await h.scheduler.resultFor(URI, 2, None))?.findings).toEqual([]);
+    h.scheduler.changed(doc(3, editLine(TEXT, 9, 'e();')));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(7).engines).toEqual(TYPING);
   });
 
   it('a failed run resolves its waiting request with null and logs once', async () => {
@@ -814,5 +878,190 @@ describe('AnalysisScheduler', () => {
     expect(h.calls).toHaveLength(0);
     await expect(h.scheduler.resultFor(URI, 1, None)).resolves.toBeNull();
     await expect(h.scheduler.resultFor('file:///repo/unknown.js', 1, None)).resolves.toBeNull();
+  });
+
+  it('guards an onSettled that throws when a result settles without a run', async () => {
+    const watch = watchProcess();
+    try {
+      // No settings: settled at once, inside opened().
+      const none = harness({ settings: null, onSettled: refreshFails });
+      expect(() => none.scheduler.opened(doc(1))).not.toThrow();
+      await expect(none.scheduler.resultFor(URI, 1, None)).resolves.toBeNull();
+      expect(none.lines).toEqual([handlingFailed(URI)]);
+
+      // No engine enabled.
+      const off = harness({ settings: ALL_OFF, onSettled: refreshFails });
+      expect(() => off.scheduler.opened(doc(1))).not.toThrow();
+      await expect(off.scheduler.resultFor(URI, 1, None)).resolves.toBeNull();
+
+      // From the debounce timer: the carry-over alone.
+      const h = harness({ settings: ONLY_QUALOR, onSettled: refreshFails });
+      h.scheduler.opened(doc(1));
+      h.at(0).resolve(result(local(located(TEXT, 'qualor', 'js.eval', 3))));
+      await flush();
+      const far = editLine(TEXT, 10, 'e();');
+      h.scheduler.changed(doc(2, far));
+      expect(() => vi.advanceTimersByTime(LSP_DEBOUNCE_MS)).not.toThrow();
+      const carried = await h.scheduler.resultFor(URI, 2, None);
+      expect(carried?.findings.map((f) => f.ruleKey)).toEqual(['qualor:js.eval']);
+      // Scheduling goes on.
+      h.scheduler.saved(doc(2, far));
+      expect(h.calls).toHaveLength(2);
+      await flush();
+      expect(watch.errors).toEqual([]);
+    } finally {
+      watch.stop();
+    }
+  });
+
+  it('guards an onSettled that throws when a queued document settles without a run', async () => {
+    const watch = watchProcess();
+    try {
+      const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((n) => `file:///repo/${n}.js`) as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      const h = harness({
+        settingsOf: (uri) => (uri === c ? null : DEFAULT_SETTINGS),
+        onSettled: refreshFails,
+      });
+      for (const uri of [a, b, c]) h.scheduler.opened(doc(1, TEXT, uri));
+      // c starts (and settles without a run) when a's slot frees.
+      h.at(0).resolve(result([]));
+      await flush();
+      await expect(h.scheduler.resultFor(c, 1, None)).resolves.toBeNull();
+      h.scheduler.opened(doc(1, TEXT, d));
+      expect(h.calls.map((x) => x.doc.uri)).toEqual([a, b, d]);
+      expect(h.lines).toEqual([handlingFailed(a), handlingFailed(c)]);
+      expect(watch.errors).toEqual([]);
+    } finally {
+      watch.stop();
+    }
+  });
+
+  it('treats a settingsOf that throws as no settings and logs it once per document', async () => {
+    const watch = watchProcess();
+    try {
+      const [a, b] = ['a', 'b'].map((n) => `file:///repo/${n}.js`) as [string, string];
+      const h = harness({
+        settingsOf: (uri) => {
+          if (uri === URI) throw new Error('no folder for the document');
+          return DEFAULT_SETTINGS;
+        },
+      });
+      h.scheduler.opened(doc(1, TEXT, a));
+      h.scheduler.opened(doc(1, TEXT, b));
+      expect(() => h.scheduler.opened(doc(1))).not.toThrow(); // queued
+      h.at(0).resolve(result([]));
+      await flush();
+      await expect(h.scheduler.resultFor(URI, 1, None)).resolves.toBeNull();
+      expect(() => h.scheduler.saved(doc(1))).not.toThrow();
+      await expect(h.scheduler.resultFor(URI, 1, None)).resolves.toBeNull();
+      expect(h.lines).toEqual([
+        `error: reading the settings for ${URI} failed: no folder for the document\n`,
+      ]);
+      h.scheduler.saved(doc(1, TEXT, a));
+      expect(h.calls).toHaveLength(3);
+      await flush();
+      expect(watch.errors).toEqual([]);
+    } finally {
+      watch.stop();
+    }
+  });
+
+  it('includes the qualor engine in a change while the document has no qualor findings yet', async () => {
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    // Typing before the open run finishes: the change runs qualor too.
+    h.scheduler.changed(doc(2));
+    expect(h.at(0).signal.aborted).toBe(true);
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(1).engines).toEqual(ALL);
+    h.at(1).resolve(result(local(located(TEXT, 'qualor', 'js.eval', 3))));
+    await flush();
+    // Once there are qualor findings, a change carries them over instead.
+    const far = editLine(TEXT, 10, 'e();');
+    h.scheduler.changed(doc(3, far));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(2).engines).toEqual(TYPING);
+    h.at(2).resolve(result([]));
+    const r = await h.scheduler.resultFor(URI, 3, None);
+    expect(r?.findings.map((f) => f.ruleKey)).toEqual(['qualor:js.eval']);
+
+    // Without the qualor engine enabled, a change never runs it.
+    const off = harness({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        localAnalysis: { qualor: false, gitleaks: true, ruff: true },
+      },
+    });
+    off.scheduler.opened(doc(1));
+    off.scheduler.changed(doc(2));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(off.at(1).engines).toEqual(TYPING);
+  });
+
+  it('answers every request waiting for a version with one result', async () => {
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    const first = h.scheduler.resultFor(URI, 1, None);
+    const second = h.scheduler.resultFor(URI, 1, None);
+    const r = result([]);
+    h.at(0).resolve(r);
+    await expect(first).resolves.toEqual(r);
+    await expect(second).resolves.toEqual(r);
+    expect(h.settled).toEqual([{ uri: URI, version: 1, waited: true }]);
+  });
+
+  it('frees the slot of a run that throws for a queued document', async () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((n) => `file:///repo/${n}.js`) as [
+      string,
+      string,
+      string,
+    ];
+    const h = harness({ throwFor: a });
+    for (const uri of [a, b, c]) h.scheduler.opened(doc(1, TEXT, uri));
+    expect(h.calls.map((x) => x.doc.uri)).toEqual([b]);
+    await flush();
+    expect(h.calls.map((x) => x.doc.uri)).toEqual([b, c]);
+    await expect(h.scheduler.resultFor(a, 1, None)).resolves.toBeNull();
+    expect(h.lines).toEqual([`warn: local analysis of ${a} failed: no engines directory\n`]);
+  });
+
+  it('answers a request that waited during a change run with the save run of that version', async () => {
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    h.at(0).resolve(result([]));
+    await flush();
+    h.scheduler.changed(doc(2));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    const pending = h.scheduler.resultFor(URI, 2, None);
+    h.scheduler.saved(doc(2));
+    expect(h.at(1).signal.aborted).toBe(true);
+    expect(h.at(2).engines).toEqual(ALL);
+    h.at(1).resolve(result(local(located(TEXT, 'ruff', 'F821', 1))));
+    const saved = result(local(located(TEXT, 'qualor', 'js.eval', 3)));
+    h.at(2).resolve(saved);
+    await expect(pending).resolves.toEqual(saved);
+    expect(h.settled.slice(1)).toEqual([{ uri: URI, version: 2, waited: true }]);
+  });
+
+  it('starts over when a document already open is opened again', async () => {
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    const waiting = h.scheduler.resultFor(URI, 1, None);
+    h.scheduler.opened(doc(1, 'reopened();\n'));
+    expect(h.at(0).signal.aborted).toBe(true);
+    await expect(waiting).resolves.toBeNull();
+    expect(h.at(1).doc).toEqual(doc(1, 'reopened();\n'));
+    expect(h.at(1).engines).toEqual(ALL);
+    const r = result([]);
+    h.at(0).resolve(result(local(located(TEXT, 'qualor', 'js.eval', 3))));
+    h.at(1).resolve(r);
+    await flush();
+    await expect(h.scheduler.resultFor(URI, 1, None)).resolves.toEqual(r);
+    expect(h.settled).toEqual([{ uri: URI, version: 1, waited: false }]);
   });
 });

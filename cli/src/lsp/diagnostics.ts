@@ -112,7 +112,7 @@ function rawRange(loc: ReportRange): Range {
 }
 
 /** './src/a.ts', 'src//a.ts' and (on win32) backslashes all name 'src/a.ts'. */
-function normalRelPath(p: string): string {
+export function normalRelPath(p: string): string {
   const n = path.posix.normalize(p.replaceAll('\\', '/'));
   return n.startsWith('./') ? n.slice(2) : n;
 }
