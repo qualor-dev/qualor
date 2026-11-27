@@ -227,7 +227,9 @@ OpenSSL, zlib and zstd, musl, the GCC runtime (GCC Runtime Library Exception), a
 mpdecimal. The Python packages are MIT, BSD, Apache-2.0, PSF or 0BSD (chardet 7).
 
 The npm packages compiled into the `qualor` binary are ignore, picomatch, saxes, xmlchars, yaml,
-zod, semver, @renovatebot/pep440, smol-toml, web-tree-sitter and the tree-sitter grammars for Java,
+zod, semver, @renovatebot/pep440, smol-toml, web-tree-sitter, vscode-languageserver 11.0.1,
+vscode-languageserver-protocol 3.18.6, vscode-jsonrpc 10.0.1, vscode-languageserver-types 3.18.6 and
+vscode-languageserver-textdocument 1.0.16 (Microsoft, MIT) and the tree-sitter grammars for Java,
 JavaScript, TypeScript, C#, Python, HTML, CSS, Kotlin, PHP, Ruby, Go, C and C++
 (`tree-sitter-c-sharp` 0.23.5, MIT, `TREE-SITTER-C-SHARP-LICENSE.txt`; `tree-sitter-html` 0.23.2,
 `tree-sitter-css` 0.25.0, `@tree-sitter-grammars/tree-sitter-kotlin` 1.1.0, tree-sitter-php 0.24.2,
