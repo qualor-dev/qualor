@@ -13,8 +13,15 @@ describe('redactSecrets', () => {
     expect(redactSecrets('nothing secret')).toBe('nothing secret');
   });
 
+  it('stops the bearer value at a quote or a backslash', () => {
+    expect(redactSecrets('"Authorization":"Bearer x"')).toBe('"Authorization":"Bearer ***"');
+    expect(redactSecrets('{\\"h\\":\\"Bearer abc\\"}')).toBe('{\\"h\\":\\"Bearer ***\\"}');
+  });
+
   it('is idempotent', () => {
     const once = redactSecrets('Bearer qlr_pat_abc123 and qlr_ort_Zz9');
     expect(redactSecrets(once)).toBe(once);
+    const quoted = redactSecrets('"a":"Bearer x"');
+    expect(redactSecrets(quoted)).toBe(quoted);
   });
 });

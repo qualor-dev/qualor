@@ -98,6 +98,64 @@ describe('serverCommand', () => {
     expect(serverCommand(linux({ enginesPath: '/work/Repo/x' }))).toMatchObject({ ok: true });
   });
 
+  it('refuses a Windows long-path spelling inside a workspace folder and a device path', () => {
+    const L = String.raw`\\?\ `.trim();
+    for (const p of [`${L}E:\\Repo\\bin`, `${L}e:/repo/bin`, '//?/E:/Repo/bin']) {
+      expect(serverCommand(windows({ enginesPath: p }))).toMatchObject({
+        reason: 'inside-workspace',
+      });
+    }
+    expect(
+      serverCommand(
+        windows({
+          workspaceFolders: [`${L}UNC\\srv\\share\\w`],
+          enginesPath: '\\\\SRV\\share\\w\\x',
+        }),
+      ),
+    ).toMatchObject({ reason: 'inside-workspace' });
+    expect(serverCommand(windows({ enginesPath: `${L}D:\\engines` }))).toMatchObject({ ok: true });
+    expect(serverCommand(windows({ enginesPath: '\\\\.\\C:\\engines' }))).toEqual({
+      ok: false,
+      reason: 'not-absolute',
+      message: 'qualor.enginesPath must be a plain absolute path.',
+    });
+    expect(
+      serverCommand(windows({ exists: () => false, cliPath: '\\\\.\\C:\\qualor.exe' })),
+    ).toMatchObject({ message: 'qualor.cliPath must be a plain absolute path.' });
+  });
+
+  it('handles forward slashes and trailing separators on Windows', () => {
+    expect(serverCommand(windows({ enginesPath: 'e:/repo/tools/' }))).toMatchObject({
+      reason: 'inside-workspace',
+    });
+    expect(
+      serverCommand(windows({ workspaceFolders: ['E:\\Repo\\'], enginesPath: 'e:\\repo' })),
+    ).toMatchObject({ reason: 'inside-workspace' });
+  });
+
+  it('compares case-insensitively on macOS', () => {
+    const mac = linux({
+      platform: 'darwin',
+      workspaceFolders: ['/Users/me/Repo'],
+      enginesPath: '/users/me/repo/engines',
+    });
+    expect(serverCommand(mac)).toMatchObject({ reason: 'inside-workspace' });
+  });
+
+  it('honours qualor.cliPath in an untrusted workspace on the universal build', () => {
+    const r = serverCommand(
+      linux({ exists: () => false, trusted: false, cliPath: '/usr/local/bin/qualor' }),
+    );
+    expect(r).toMatchObject({ ok: true, command: '/usr/local/bin/qualor', build: 'universal' });
+  });
+
+  it('checks qualor.enginesPath even with the test stub', () => {
+    expect(serverCommand(linux({ testStub: '/stub.js', enginesPath: 'rel' }))).toMatchObject({
+      ok: false,
+      reason: 'not-absolute',
+    });
+  });
+
   it('refuses a relative path', () => {
     expect(serverCommand(linux({ enginesPath: 'engines' }))).toMatchObject({
       ok: false,

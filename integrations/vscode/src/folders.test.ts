@@ -18,6 +18,18 @@ describe('folderKey', () => {
     );
   });
 
+  it('keeps a non-empty authority apart', () => {
+    expect(folderKey('file://host/share/x', 'linux')).not.toBe(
+      folderKey('file:///share/x', 'linux'),
+    );
+    expect(folderKey('file://host/share/x', 'linux')).not.toBe(
+      folderKey('file://other/share/x', 'linux'),
+    );
+    expect(folderKey('file://HOST/share/x/', 'linux')).toBe(
+      folderKey('file://host/share/x', 'linux'),
+    );
+  });
+
   it('keeps the root', () => {
     expect(folderKey('file:///', 'linux')).toBe('file:///');
   });

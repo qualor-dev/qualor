@@ -207,7 +207,13 @@ describe('the extension manifest', () => {
         supported: 'limited',
         description:
           'In Restricted Mode, Qualor checks files locally and connects to your server only after you trust the workspace.',
-        restrictedConfigurations: ['qualor.serverUrl', 'qualor.projectKey'],
+        restrictedConfigurations: [
+          'qualor.serverUrl',
+          'qualor.projectKey',
+          'qualor.caFile',
+          'qualor.enginesPath',
+          'qualor.cliPath',
+        ],
       },
       virtualWorkspaces: { supported: false, description: 'Qualor needs the files on disk.' },
     });
