@@ -5,7 +5,7 @@ import { HttpError } from '../http';
 import { REFRESH_MARGIN_MS, TokenRefresher } from './refresher';
 import type { SecretStore } from './secret-store';
 import { SessionStore, type StoredSession } from './session-store';
-import type { TokenResult } from './token-endpoint';
+import type { TokenResult, TokenSet } from './token-endpoint';
 
 const URL_ = 'https://q.example.com';
 const CLIENT = 'cid';
@@ -138,22 +138,26 @@ describe('TokenRefresher', () => {
     expect(t.grant.revoked).toBe(false);
     expect(t.grant.accessValid(a!.accessToken, t.clock.now())).toBe(true);
     expect(t.grant.accessValid(b!.accessToken, t.clock.now())).toBe(true);
+    expect(b!.accessToken).toBe(a!.accessToken); // the first writer's pair won in both windows
+    expect((await local.sessions.read(URL_))!.accessToken).toBe(a!.accessToken);
     t.clock.advance(3_600_000); // both expire again, long after the grace window
     const [c, d] = await Promise.all([
       remote.refresher.current(URL_),
       local.refresher.current(URL_),
     ]);
     expect(t.grant.revoked).toBe(false);
-    expect(c && d && t.grant.accessValid(d.accessToken, t.clock.now())).toBe(true);
+    expect(t.grant.accessValid(c!.accessToken, t.clock.now())).toBe(true);
+    expect(t.grant.accessValid(d!.accessToken, t.clock.now())).toBe(true);
     expect(t.signedOut).toEqual([]);
   });
 
   it('writes a refreshed pair only while the store still holds the token it refreshed from', async () => {
     const t = setup();
+    let other: TokenSet | undefined;
     const { sessions, refresher } = t.refresherOn(t.backing, {
       refresh: async (s) => {
         // another window stores its own pair while this refresh is in flight
-        const other = t.grant.issue();
+        other = t.grant.issue();
         await sessions.write({ ...s, ...other });
         return t.grant.refresh(s.refreshToken!, s.clientId!, t.clock.now());
       },
@@ -162,8 +166,8 @@ describe('TokenRefresher', () => {
     t.clock.set(t.initial.expiresAt! - 1_000);
     const stored = await refresher.current(URL_);
     const inStore = await sessions.read(URL_);
-    expect(inStore!.accessToken).not.toBe(t.initial.accessToken);
-    expect(stored).toEqual(inStore); // the other window's pair won
+    expect(inStore!.accessToken).toBe(other!.accessToken);
+    expect(stored!.accessToken).toBe(other!.accessToken); // the other window's pair won
   });
 
   it('adopts the newer stored token when the server answers invalid_grant', async () => {
@@ -281,6 +285,41 @@ describe('TokenRefresher', () => {
       [URL_, 'The server refused your personal access token for q.example.com. Sign in again.'],
     ]);
     expect(await sessions.read(URL_)).toBeNull();
+  });
+
+  it('lets a sign-out in another window win over a refresh that finished', async () => {
+    const t = setup();
+    const { sessions, refresher } = t.refresherOn(t.backing, {
+      refresh: async (s) => {
+        await sessions.remove(URL_);
+        return t.grant.refresh(s.refreshToken!, s.clientId!, t.clock.now());
+      },
+    });
+    await sessions.write(t.initial);
+    t.clock.set(t.initial.expiresAt! - 1_000);
+    expect(await refresher.current(URL_)).toBeNull();
+    expect(await sessions.read(URL_)).toBeNull();
+    expect(t.signedOut).toEqual([]);
+  });
+
+  it('runs once more for a caller whose 401 token the joined flight handed back', async () => {
+    const t = setup();
+    let calls = 0;
+    const { sessions, refresher } = t.refresherOn(t.backing, {
+      delayMs: 5,
+      refresh: (s) => {
+        calls += 1;
+        return Promise.resolve(t.grant.refresh(s.refreshToken!, s.clientId!, t.clock.now()));
+      },
+    });
+    await sessions.write(t.initial);
+    // flight 1: no 401, token still valid: returns the stored token unchanged
+    const first = refresher.current(URL_);
+    const second = refresher.current(URL_, { rejected: t.initial.accessToken });
+    expect((await first)!.accessToken).toBe(t.initial.accessToken);
+    const r = await second;
+    expect(calls).toBe(1);
+    expect(r!.accessToken).not.toBe(t.initial.accessToken);
   });
 
   it('returns null without a session', async () => {

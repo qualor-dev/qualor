@@ -30,8 +30,22 @@ export class TokenRefresher {
   constructor(private readonly deps: RefresherDeps) {}
 
   current(serverUrl: string, opts: CurrentOptions = {}): Promise<StoredSession | null> {
+    return this.join(serverUrl, opts, true);
+  }
+
+  private join(
+    serverUrl: string,
+    opts: CurrentOptions,
+    mayRerun: boolean,
+  ): Promise<StoredSession | null> {
     const running = this.inFlight.get(serverUrl);
-    if (running) return running;
+    if (running) {
+      if (opts.rejected === undefined || !mayRerun) return running;
+      // The flight began before this caller's 401: if it handed back the rejected token, run once more.
+      return running.then((r) =>
+        r !== null && r.accessToken === opts.rejected ? this.join(serverUrl, opts, false) : r,
+      );
+    }
     const p = this.resolve(serverUrl, opts).finally(() => this.inFlight.delete(serverUrl));
     this.inFlight.set(serverUrl, p);
     return p;
@@ -85,7 +99,9 @@ export class TokenRefresher {
         await sessions.write(next);
         return next;
       }
-      return t ?? next;
+      // The store holds another window's pair (adopt it) or nothing (that window signed out: the
+      // sign-out wins). Nothing is written either way.
+      return t;
     }
 
     // invalid_client is not transient (client deleted, CIMD/DCR off): same as a revoked grant.

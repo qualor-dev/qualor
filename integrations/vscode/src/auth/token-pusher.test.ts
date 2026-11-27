@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { FakeClock } from '../../test/helpers/fake-grant';
 import { FakeSecretStore } from '../../test/helpers/fake-secrets';
 import type { SetTokenParams } from '../protocol';
+import type { TokenResult } from './token-endpoint';
 import { TokenRefresher } from './refresher';
 import { SessionStore, type StoredSession } from './session-store';
-import { TokenPusher } from './token-pusher';
+import { RETRY_AFTER_FAILURE_MS, RETRY_FLOOR_MS, TokenPusher } from './token-pusher';
 
 const A = 'https://a.example.com';
 const B = 'https://b.example.com';
@@ -30,18 +31,20 @@ const session = (
 
 type CurrentOpts = { rejected?: string; margin?: number } | undefined;
 
-function setup(used: string[] = [A]) {
+function setup(used: string[] = [A], refresh?: (s: StoredSession) => Promise<TokenResult>) {
   const clock = new FakeClock();
   const sessions = new SessionStore(new FakeSecretStore());
   const servers = new Set(used);
   const sent: SetTokenParams[] = [];
   const timers: Array<{ fn: () => void; ms: number; disposed: boolean }> = [];
   const refreshCalls: Array<{ url: string; opts: CurrentOpts }> = [];
+  const logs: string[] = [];
   let refreshed: StoredSession | null = null;
   const refresher = new TokenRefresher({
     sessions,
     now: clock.now,
-    refresh: () => Promise.reject(new Error('unused')),
+    refresh:
+      refresh ?? (() => Promise.reject(new Error('Cannot reach a.example.com (ECONNREFUSED)'))),
     onSignedOut: () => undefined,
     log: () => undefined,
   });
@@ -64,6 +67,7 @@ function setup(used: string[] = [A]) {
       return { dispose: () => void (t.disposed = true) };
     },
     random: () => randomValue,
+    log: (line) => logs.push(line),
   });
   return {
     clock,
@@ -72,6 +76,7 @@ function setup(used: string[] = [A]) {
     sent,
     timers,
     refreshCalls,
+    logs,
     pusher,
     setRefreshed: (s: StoredSession) => (refreshed = s),
     setRandom: (r: number) => (randomValue = r),
@@ -223,6 +228,96 @@ describe('TokenPusher', () => {
       { serverUrl: A, accessToken: session(A, 'n').accessToken, kind: 'oauth' },
     ]);
     expect(t.timers).toHaveLength(2);
+  });
+
+  it('retries a failed timer refresh after 10 s, then every 60 s', async () => {
+    const t = setup([A]);
+    const s = session(A, 'a');
+    await t.sessions.write(s);
+    await t.pusher.pushAll();
+    t.clock.set(s.expiresAt! - 330_000); // the timer fires with 5.5 minutes left; the refresh fails
+    t.timers[0]!.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.timers.map((x) => x.ms).slice(1)).toEqual([RETRY_AFTER_FAILURE_MS]);
+    expect(t.timers[0]!.disposed).toBe(true);
+    t.timers[1]!.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    t.timers[2]!.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.timers.map((x) => x.ms).slice(1)).toEqual([
+      RETRY_AFTER_FAILURE_MS,
+      RETRY_FLOOR_MS,
+      RETRY_FLOOR_MS,
+    ]);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('refreshes for real when the timer fires and pushes the new token', async () => {
+    const fresh = session(A, 'f', { expiresAt: 1_800_000_000_000 + 7_200_000 });
+    const t = setup([A], () =>
+      Promise.resolve({
+        ok: true,
+        tokens: {
+          accessToken: fresh.accessToken,
+          refreshToken: fresh.refreshToken!,
+          expiresAt: fresh.expiresAt!,
+          scopes: ['api:read'],
+        },
+      }),
+    );
+    const s = session(A, 'a');
+    await t.sessions.write(s);
+    await t.pusher.pushAll();
+    t.clock.set(s.expiresAt! - 330_000);
+    t.timers[0]!.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.sent.at(-1)).toEqual({ serverUrl: A, accessToken: fresh.accessToken, kind: 'oauth' });
+    expect(t.timers.at(-1)!.ms).toBe(fresh.expiresAt! - t.clock.now() - 300_000 - 60_000);
+  });
+
+  it('logs a failed timer run without a token and re-arms', async () => {
+    const t = setup([A]);
+    await t.sessions.write(session(A, 'a'));
+    await t.pusher.pushAll();
+    const original = t.sessions.read.bind(t.sessions);
+    t.sessions.read = () => Promise.reject(new Error('store unavailable'));
+    t.timers[0]!.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    t.sessions.read = original;
+    expect(t.logs).toEqual(['Scheduled refresh for a.example.com failed: store unavailable']);
+    expect(t.timers.at(-1)!.ms).toBe(RETRY_AFTER_FAILURE_MS);
+  });
+
+  it('clamps the timer delay to the largest setTimeout value', async () => {
+    const t = setup([A]);
+    await t.sessions.write(session(A, 'a', { expiresAt: t.clock.now() + 90 * 86_400_000 }));
+    await t.pusher.pushAll();
+    expect(t.timers[0]!.ms).toBe(2 ** 31 - 1);
+  });
+
+  it('forget disposes the timers, and a timer for an unused server does nothing', async () => {
+    const t = setup([A]);
+    await t.sessions.write(session(A, 'a'));
+    await t.pusher.pushAll();
+    const timer = t.timers[0]!;
+    t.servers.delete(A);
+    timer.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(t.refreshCalls).toHaveLength(1); // only pushAll's call
+    t.servers.add(A);
+    await t.pusher.pushAll();
+    t.pusher.forget();
+    expect(t.timers.at(-1)!.disposed).toBe(true);
+  });
+
+  it('after dispose, an in-flight pushAll neither sends nor re-arms', async () => {
+    const t = setup([A]);
+    await t.sessions.write(session(A, 'a'));
+    const pending = t.pusher.pushAll();
+    t.pusher.dispose();
+    await pending;
+    expect(t.sent).toEqual([]);
+    expect(t.timers).toEqual([]);
   });
 
   it('dispose disposes every timer', async () => {

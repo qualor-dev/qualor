@@ -68,7 +68,10 @@ function parseSession(raw: string, serverUrl: string): StoredSession | null {
   };
 }
 
-/** Sessions in SecretStorage: one entry per server, plus an index of the server URLs. */
+/**
+ * Sessions in SecretStorage: one entry per server, plus an index of the server URLs. The index
+ * read-modify-write is not atomic across windows; a lost entry heals on that session's next write.
+ */
 export class SessionStore {
   constructor(private readonly store: SecretStore) {}
 
