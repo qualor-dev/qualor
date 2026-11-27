@@ -63,6 +63,21 @@ describe('resolveFolderRoot', () => {
     writeFileSync(path.join(repo, 'pkg', 'qualor.yml'), 'version: 1\n');
     expect(resolveFolderRoot(deep)).toBe(path.join(repo, 'pkg'));
   });
+
+  it('never takes the home directory for the root: a dotfiles ~/.git or a ~/qualor.yml keeps the folder', () => {
+    const home = tmp();
+    mkdirSync(path.join(home, '.git'));
+    writeFileSync(path.join(home, 'qualor.yml'), 'version: 1\n');
+    const folder = path.join(home, 'projects', 'app');
+    mkdirSync(folder, { recursive: true });
+    expect(resolveFolderRoot(folder, home)).toBe(folder);
+    // Not even when the folder is the home directory's child, or its own marker sits below home.
+    expect(resolveFolderRoot(path.join(home, 'projects'), home)).toBe(path.join(home, 'projects'));
+    mkdirSync(path.join(home, 'projects', '.git'));
+    expect(resolveFolderRoot(folder, home)).toBe(path.join(home, 'projects'));
+    // A folder opened at the home directory itself is its own root.
+    expect(resolveFolderRoot(home, home)).toBe(home);
+  });
 });
 
 describe('folderFor', () => {

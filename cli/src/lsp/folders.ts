@@ -1,4 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { QualorConfig } from '@qualor/shared';
@@ -45,13 +46,28 @@ export function uriToPath(uri: string): string | null {
   }
 }
 
-/** The workspace folder, or its nearest ancestor (inclusive) holding qualor.yml or .git: where qualor scan runs. */
-export function resolveFolderRoot(folderPath: string): string {
+/** The user's home directory; '' when the system cannot tell. */
+function homeDir(): string {
+  try {
+    return os.homedir();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The workspace folder, or its nearest ancestor (inclusive) holding qualor.yml or .git: where
+ * qualor scan runs. The walk stops below the home directory and the filesystem root, which are never
+ * the root (a dotfiles ~/.git or a ~/qualor.yml would put every engines directory below home "inside
+ * the workspace folder"); without a marker below them the folder itself is the root.
+ */
+export function resolveFolderRoot(folderPath: string, home: string = homeDir()): string {
+  const isHome = (dir: string): boolean => home !== '' && path.relative(home, dir) === '';
   let dir = folderPath;
   for (;;) {
-    if (existsSync(path.join(dir, CONFIG_NAME)) || existsSync(path.join(dir, '.git'))) return dir;
     const parent = path.dirname(dir);
-    if (parent === dir) return folderPath;
+    if (parent === dir || isHome(dir)) return folderPath;
+    if (existsSync(path.join(dir, CONFIG_NAME)) || existsSync(path.join(dir, '.git'))) return dir;
     dir = parent;
   }
 }
