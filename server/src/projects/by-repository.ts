@@ -50,7 +50,7 @@ export function parseRemote(remote: string): RemoteRef | null {
 
 /** Where the connection's repositories are served on the web: GitHub's API root maps to its site. */
 export function connectionWebBase(provider: ScmProvider, baseUrl: string): string {
-  return provider === 'github' ? githubWebBase(baseUrl) : baseUrl;
+  return provider === 'github' ? githubWebBase(baseUrl) : baseUrl; // provider-guard: only GitHub serves its API on a different host than its web site
 }
 
 export function remoteMatches(
