@@ -120,7 +120,7 @@ export function normalRelPath(p: string, platform: NodeJS.Platform = process.pla
   return n.startsWith('./') ? n.slice(2) : n;
 }
 
-function httpHref(helpUri: string | null): string | null {
+export function httpHref(helpUri: string | null): string | null {
   if (helpUri === null) return null;
   try {
     const url = new URL(helpUri);
