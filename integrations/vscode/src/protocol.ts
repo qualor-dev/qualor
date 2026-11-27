@@ -1,0 +1,97 @@
+/** The LSP contract between the extension and `qualor lsp` (contracts C5, C6, C8). */
+
+// C8 method names.
+export const SET_TOKEN = 'qualor/setToken';
+export const REFRESH = 'qualor/refresh';
+export const RULE_DESCRIPTION = 'qualor/ruleDescription';
+export const TRANSITION = 'qualor/transition';
+export const AI = 'qualor/ai';
+export const TOKEN_EXPIRED = 'qualor/tokenExpired';
+export const BINDING = 'qualor/binding';
+export const SELECT_PROJECT = 'qualor/selectProject';
+
+/** C5. */
+export interface InitializationOptions {
+  clientName: string;
+  clientVersion: string;
+  uriScheme: string;
+}
+
+/** C5. */
+export interface QualorSettings {
+  serverUrl: string | null;
+  projectKey: string | null;
+  caFile: string | null;
+  localAnalysis: { qualor: boolean; gitleaks: boolean; ruff: boolean };
+  securityRulesWhileTyping: boolean;
+}
+
+/** C6. */
+export interface QualorDiagnosticData {
+  ruleKey: string;
+  engine: string;
+  origin: 'local' | 'server' | 'both';
+  issueId?: string;
+  stale?: boolean;
+  folderUri: string;
+}
+
+/** C8, client to server. `accessToken: null` clears. */
+export interface SetTokenParams {
+  serverUrl: string;
+  accessToken: string | null;
+  kind: 'oauth' | 'pat';
+}
+
+export interface RuleDescriptionParams {
+  folderUri: string;
+  ruleKey: string;
+}
+export interface RuleDescriptionResult {
+  title: string;
+  markdown: string | null;
+  helpUri: string | null;
+}
+
+export interface TransitionParams {
+  folderUri: string;
+  issueId: string;
+  status: 'false_positive' | 'wont_fix';
+  comment: string;
+}
+
+/** Derived: C8 spells the failure shape out twice, for transition and ai; it is one type here. */
+export type FailureResult = { ok: false; status: number; code: string | null; title: string };
+export type TransitionResult = { ok: true } | FailureResult;
+
+export interface AiParams {
+  folderUri: string;
+  issueId: string;
+  feature: 'explain';
+}
+export type AiResult = { ok: true; markdown: string } | FailureResult;
+
+/** C8, server to client. */
+export interface TokenExpiredParams {
+  serverUrl: string;
+}
+
+export interface QualorBinding {
+  folderUri: string;
+  state: 'local' | 'signedOut' | 'connected' | 'limited' | 'error';
+  serverUrl: string | null;
+  serverVersion: string | null;
+  project: { id: string; key: string; name: string } | null;
+  branch: { id: string; name: string; source: 'branch' | 'mergeRequest' | 'mainFallback' } | null;
+  lastAnalysisAt: string | null;
+  aiAvailable: boolean;
+  message: string | null;
+}
+
+export interface SelectProjectParams {
+  folderUri: string;
+  candidates: Array<{ id: string; key: string; name: string }>;
+}
+export interface SelectProjectResult {
+  projectId: string | null;
+}
