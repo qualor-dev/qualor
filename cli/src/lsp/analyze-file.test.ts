@@ -254,7 +254,8 @@ describe('analyzeFile', () => {
     async () => {
       const repo = repoWith({
         '.gitignore': 'ignored.py\n',
-        'app/a.py': `import os\r\nprint("${SECRET}")\r\neval(input())\r\nexec(cmd)\r\n`,
+        // Two equal T201 findings on one line: their fingerprints differ by occurrence only.
+        'app/a.py': `import os\r\nprint("${SECRET}")\r\neval(input())\r\nexec(cmd)\r\nprint(1); print(2)\r\n`,
         'web/b.ts':
           "export const run = (s: string) => eval(s);\nexport const t = 'qk7-tokentoken42';\n",
         'tests/test_a.py': 'import os\nprint("test")\neval("1")\n',
@@ -292,6 +293,10 @@ describe('analyzeFile', () => {
           expect(result.inScope, p).toBe(false);
         }
       }
+      const twins = reportRows(report, 'app/a.py').filter((r) => r.startLine === 5);
+      expect(twins).toHaveLength(2);
+      expect(new Set(twins.map((r) => `${r.ruleKey} ${r.lineHash} ${r.contextHash}`)).size).toBe(1);
+      expect(new Set(twins.map((r) => r.fingerprint)).size).toBe(2);
       const keys = reportRows(report, 'app/a.py').map((r) => r.ruleKey);
       expect(keys).toEqual(
         expect.arrayContaining([
@@ -421,7 +426,12 @@ describe('analyzeFile', () => {
     const { analyzers, spies } = spiedFakes();
     const workDir = tmp('qualor-lsp-work-');
     const text = 'import os\n'.repeat(110_000); // 1.1 MB
-    const result = await analyzeFile(input(repo, 'app/a.py', { text, workDir }), { analyzers });
+    const lines: string[] = [];
+    const result = await analyzeFile(input(repo, 'app/a.py', { text, workDir }), {
+      analyzers,
+      log: createLogger('debug', (t) => lines.push(t)),
+    });
+    expect(lines).toEqual([`debug: app/a.py: ${TOO_LARGE}\n`]);
     expect(result).toEqual({
       inScope: true,
       file: { language: 'python', kind: 'main' },
@@ -478,11 +488,119 @@ describe('analyzeFile', () => {
     const ruff = analyzer('ruff', (ctx) => Promise.resolve(nodeRun(ctx, 'process.exit(2)')), [
       'python',
     ]);
-    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks', 'ruff'] }), {
-      analyzers: { gitleaks: fakeEngines().gitleaks, ruff },
-    });
+    const workDir = tmp('qualor-lsp-work-');
+    const analyzers = { gitleaks: fakeEngines().gitleaks, ruff };
+    const at = (level: 'info' | 'debug') => {
+      const lines: string[] = [];
+      return { lines, log: createLogger(level, (t) => lines.push(t)) };
+    };
+    // The caller logs `skipped` once per folder and engine: the runner's own lines stay at debug.
+    const info = at('info');
+    const result = await analyzeFile(
+      input(repo, 'app/a.py', { enabled: ['gitleaks', 'ruff'], workDir }),
+      { analyzers, log: info.log },
+    );
     expect(result.skipped).toEqual([{ engine: 'ruff', reason: 'exited with code 2' }]);
     expect(result.findings.map((f) => f.ruleKey)).toEqual(['gitleaks:fake-secret']);
+    expect(info.lines).toEqual([]);
+    expect(readdirSync(workDir)).toEqual([]);
+    const debug = at('debug');
+    await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks', 'ruff'] }), {
+      analyzers,
+      log: debug.log,
+    });
+    expect(debug.lines).toContain('debug: ruff: failed (exited with code 2)\n');
+    expect(debug.lines.every((l) => l.startsWith('debug: '))).toBe(true);
+  });
+
+  it("writes an engine's stderr to the log only after onSecrets, with the secret it found masked", async () => {
+    const repo = repoWith({ 'app/a.py': `key = "${SECRET}"\n` });
+    const outside = tmp('qualor-lsp-outside-');
+    const sarif = path.join(outside, 'gitleaks.sarif');
+    writeFileSync(
+      sarif,
+      JSON.stringify({
+        version: '2.1.0',
+        runs: [
+          {
+            tool: { driver: { name: 'gitleaks', version: '8.30.1', rules: [{ id: 'leak' }] } },
+            results: [
+              {
+                ruleId: 'leak',
+                message: { text: 'a secret' },
+                locations: [
+                  {
+                    physicalLocation: {
+                      artifactLocation: { uri: 'app/a.py' },
+                      region: {
+                        startLine: 1,
+                        startColumn: 8,
+                        endColumn: 8 + SECRET.length,
+                        snippet: { text: SECRET },
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    // A Gitleaks that prints what it found on stderr and writes its SARIF.
+    const gitleaks = analyzer('gitleaks', (ctx) => {
+      const prep = nodeRun(
+        ctx,
+        "const fs = require('fs'); process.stderr.write('found ' + process.argv[3] + '\\n'); fs.copyFileSync(process.argv[1], process.argv[2]);",
+        [sarif, path.join(ctx.workDir, 'out.sarif'), SECRET],
+      );
+      return Promise.resolve(prep);
+    });
+    const events: string[] = [];
+    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks'] }), {
+      analyzers: { gitleaks },
+      log: createLogger('debug', (t) => events.push(`log ${t}`)),
+      onSecrets: (texts) => events.push(`secrets ${texts.length}`),
+    });
+    expect(result.findings.map((f) => f.ruleKey)).toEqual(['gitleaks:leak']);
+    expect(events.join('')).not.toContain(SECRET);
+    const secretsAt = events.indexOf('secrets 1');
+    const stderrAt = events.findIndex((e) => e.includes(`found ${REDACTED}`));
+    expect(secretsAt).toBeGreaterThanOrEqual(0);
+    expect(stderrAt).toBeGreaterThan(secretsAt);
+  });
+
+  it("leaves out an aborted run's engine log lines, whose secrets are not known", async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const started = path.join(tmp('qualor-lsp-outside-'), 'pid.txt');
+    const ruff = analyzer(
+      'ruff',
+      (ctx) =>
+        Promise.resolve(
+          nodeRun(
+            ctx,
+            `process.stderr.write('${SECRET}\\n'); require('fs').writeFileSync(process.argv[1], 'x'); setInterval(() => {}, 1000);`,
+            [started],
+          ),
+        ),
+      ['python'],
+    );
+    const lines: string[] = [];
+    const controller = new AbortController();
+    const run = analyzeFile(
+      input(repo, 'app/a.py', { enabled: ['ruff'], signal: controller.signal }),
+      { analyzers: { ruff }, log: createLogger('debug', (t) => lines.push(t)) },
+    );
+    await vi.waitFor(
+      () => {
+        if (!existsSync(started)) throw new Error('not yet');
+      },
+      { timeout: 15_000, interval: 50 },
+    );
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(lines.join('')).not.toContain(SECRET);
+    expect(lines.join('')).toMatch(/engine log line\(s\) left out/);
   });
 
   it("drops the other engines' free text when the secret engine's output cannot be read", async () => {
@@ -508,11 +626,13 @@ describe('analyzeFile', () => {
     const repo = repoWith({ 'app/a.py': `print("${SECRET}")\nexec("${SECRET}")\n` });
     const lines: string[] = [];
     const onSecrets = vi.fn();
-    const result = await analyzeFile(input(repo, 'app/a.py'), {
+    const workDir = tmp('qualor-lsp-work-');
+    const result = await analyzeFile(input(repo, 'app/a.py', { workDir }), {
       analyzers: fakeEngines(),
       log: createLogger('debug', (t) => lines.push(t)),
       onSecrets,
     });
+    expect(readdirSync(workDir)).toEqual([]);
     const keys = result.findings.map((f) => f.ruleKey);
     expect(keys).toEqual(
       expect.arrayContaining(['gitleaks:fake-secret', 'ruff:T201', 'qualor:fake/exec-call']),

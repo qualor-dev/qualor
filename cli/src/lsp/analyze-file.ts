@@ -15,7 +15,12 @@ import { createGitleaksAnalyzer, gitleaksRepoFiles } from '../analyzers/gitleaks
 import { fileLines, normalizeCaptures } from '../analyzers/normalize';
 import { createQualorAnalyzer, QUALOR_LANGUAGES } from '../analyzers/qualor';
 import { ruffAnalyzer } from '../analyzers/ruff';
-import { releaseWorkDir, runAnalyzers, type ProbeCache } from '../analyzers/runner';
+import {
+  DISABLED_REASON,
+  releaseWorkDir,
+  runAnalyzers,
+  type ProbeCache,
+} from '../analyzers/runner';
 import type { Analyzer } from '../analyzers/types';
 import {
   MAX_ANALYZED_BYTES,
@@ -25,6 +30,7 @@ import {
 } from '../discovery/discover';
 import { readSourceLines } from '../discovery/source';
 import { silentLogger, type Logger } from '../log';
+import { maskSecrets, prepareSecrets } from '../review/redact';
 import { scrubFindingRuleIds } from '../scan/report';
 import { directoryProblem, resolveEngine } from './engines';
 import { copyIntoMirror, createRunDir, encodeBuffer, readDiskCopy, writeMirror } from './mirror';
@@ -79,7 +85,7 @@ export interface AnalyzeFileDeps {
   onSecrets?: (texts: readonly string[]) => void;
 }
 
-/** The scan analyses files up to this size (config.md Â§3.1); the editor analyses no larger buffer. */
+/** The scan analyses files up to this size (config.md §3.1); the editor analyses no larger buffer. */
 export const LSP_MAX_BUFFER_BYTES = MAX_ANALYZED_BYTES;
 /** Caps every engine's qualor.yml timeout while editing. */
 export const LSP_ENGINE_TIMEOUT_SECONDS = 60;
@@ -94,8 +100,6 @@ export const ENGINE_BINARIES: Readonly<Record<LocalEngine, string>> = {
 const LOCAL_ENGINES: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
 const BINARIES: ReadonlySet<string> = new Set(Object.values(ENGINE_BINARIES));
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
-/** The runner's own reason for an analyzer qualor.yml switches off. */
-const DISABLED = 'disabled in qualor.yml';
 
 const isLocalEngine = (id: string): id is LocalEngine =>
   (LOCAL_ENGINES as readonly string[]).includes(id);
@@ -125,8 +129,8 @@ export function localAnalyzers(engines: EngineSet): Record<LocalEngine, Analyzer
 
 /**
  * The findings that have a location, with what the server would take from their rule (its
- * metadata, else the engine's defaults, report-format.md Â§7.1) and their fingerprints, computed as
- * the server does over the report (data-model.md Â§5.1; the key holds engine, rule and path, so the
+ * metadata, else the engine's defaults, report-format.md §7.1) and their fingerprints, computed as
+ * the server does over the report (data-model.md §5.1; the key holds engine, rule and path, so the
  * file's findings alone give the same values).
  */
 export function toLocalFindings(
@@ -176,6 +180,12 @@ function inScopeResult(
   };
 }
 
+/** Why the engines directory, and the rules directory for qualor, cannot be used (or null each). */
+interface DirectoryProblems {
+  engines: string | null;
+  rules: string | null;
+}
+
 /**
  * Why an applicable engine does not run for this folder, decided before anything starts, or null:
  * switched off in qualor.yml, no usable engines (or, for qualor, rules) directory, or a
@@ -186,17 +196,46 @@ function preflight(
   analyzer: Analyzer,
   input: AnalyzeFileInput,
   env: Readonly<Record<string, string | undefined>>,
+  directories: DirectoryProblems,
 ): string | null {
-  const { root, config, engines } = input;
-  if (config.analyzers[id].enabled === false) return DISABLED;
-  const enginesProblem = directoryProblem(engines.enginesDir, root, 'engines');
-  if (enginesProblem !== null) return enginesProblem;
-  if (id === 'qualor') {
-    const rulesProblem = directoryProblem(engines.rulesDir, root, 'rules');
-    if (rulesProblem !== null) return rulesProblem;
-  }
+  const { root, config } = input;
+  if (config.analyzers[id].enabled === false) return DISABLED_REASON;
+  if (directories.engines !== null) return directories.engines;
+  if (id === 'qualor' && directories.rules !== null) return directories.rules;
   const problem = analyzer.checkConfig?.(root, config, env) ?? null;
   return problem === null ? null : `analyzers.${id}: ${problem}`;
+}
+
+/**
+ * The logger the runner, the adapters and the normaliser get. Their lines are held and written
+ * at debug: each outcome comes back in `skipped`, which the caller logs once per folder and engine
+ * (a warn of the runner's would repeat on every analysis while typing). Engine output (stderr) may
+ * quote a secret the run finds, so the lines are written only once the run's secrets are known,
+ * after `onSecrets`, masked with them; when they are not known (a cancelled or failed run, a secret
+ * scan whose output could not be read), only their count is.
+ */
+function heldLog(log: Logger): {
+  logger: Logger;
+  write(secrets: readonly string[]): void;
+  drop(): void;
+} {
+  const lines: string[] = [];
+  const hold = (message: string): void => {
+    lines.push(message);
+  };
+  return {
+    logger: { level: log.level, error: hold, warn: hold, info: hold, debug: hold },
+    write: (secrets) => {
+      const masks = prepareSecrets(secrets);
+      for (const line of lines.splice(0)) log.debug(maskSecrets(line, masks).text);
+    },
+    drop: () => {
+      const count = lines.splice(0).length;
+      if (count > 0) {
+        log.debug(`${count} engine log line(s) left out: the run's secrets are not known`);
+      }
+    },
+  };
 }
 
 interface Run {
@@ -216,6 +255,7 @@ interface Run {
  */
 async function runOnCopy(r: Run): Promise<{ engines: ReportEngine[]; findings: ReportFinding[] }> {
   const { root, relPath, config, engines, workDir, signal } = r.input;
+  const held = heldLog(r.log);
   // Engines may report real paths; the copy's root is one too (an 8.3 or linked temp directory).
   const runDir = real(createRunDir(workDir));
   try {
@@ -228,7 +268,7 @@ async function runOnCopy(r: Run): Promise<{ engines: ReportEngine[]; findings: R
       root: mirrorRoot,
       config,
       files: [file],
-      log: r.log,
+      log: held.logger,
       env: r.env,
       tempRoot: runDir,
       signalHandlers: false,
@@ -241,25 +281,28 @@ async function runOnCopy(r: Run): Promise<{ engines: ReportEngine[]; findings: R
     });
     signal.throwIfAborted();
     const rootLines = fileLines(root);
-    let secrets: readonly string[] = [];
+    const found: { texts: readonly string[]; unknown: boolean } = { texts: [], unknown: false };
     const normalized = normalizeCaptures(captures, {
       repoRoot: mirrorRoot,
       readLines: (p) => (p === file.path ? readSourceLines(absPath) : rootLines(p)),
       knownPaths: new Set([file.path]),
-      log: r.log,
-      onSecrets: (texts) => {
-        secrets = texts;
+      log: held.logger,
+      onSecrets: (texts, unknown) => {
+        found.texts = texts;
+        found.unknown = unknown;
       },
     });
-    if (secrets.length > 0) r.deps.onSecrets?.(secrets);
-    return scrubFindingRuleIds(normalized, secrets);
+    if (found.texts.length > 0) r.deps.onSecrets?.(found.texts);
+    if (!found.unknown) held.write(found.texts);
+    return scrubFindingRuleIds(normalized, found.texts);
   } finally {
+    held.drop();
     releaseWorkDir(runDir, r.log);
   }
 }
 
 /**
- * Contracts Â§C4: one buffer through the scan's own scope rules, adapters, normaliser and
+ * Contracts §C4: one buffer through the scan's own scope rules, adapters, normaliser and
  * fingerprints, so its findings are those `qualor scan` would report for the saved file. Engines
  * come only from `engines.enginesDir`, run on a private copy below `workDir` (nothing is written
  * into the folder), install no signal handler and are killed when `signal` aborts; the promise
@@ -285,11 +328,15 @@ export async function analyzeFile(
     return inScopeResult(scope.file, [], skipped, {});
   }
   const local = localAnalyzers(engines);
+  const directories: DirectoryProblems = {
+    engines: directoryProblem(engines.enginesDir, root, 'engines'),
+    rules: applicable.includes('qualor') ? directoryProblem(engines.rulesDir, root, 'rules') : null,
+  };
   const skipped: Skip[] = [];
   const runnable: Analyzer[] = [];
   for (const id of applicable) {
     const analyzer = deps.analyzers?.[id] ?? local[id];
-    const reason = preflight(id, analyzer, input, env);
+    const reason = preflight(id, analyzer, input, env, directories);
     if (reason === null) runnable.push(analyzer);
     else skipped.push({ engine: id, reason });
   }

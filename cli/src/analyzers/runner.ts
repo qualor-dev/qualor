@@ -70,6 +70,9 @@ export function createProbeCache(): ProbeCache {
 /** The capture reason of an analyzer whose run was aborted by `RunAnalyzersOptions.signal`. */
 export const CANCELLED_REASON = 'cancelled';
 
+/** The capture reason of an analyzer qualor.yml switches off (`enabled: false`). */
+export const DISABLED_REASON = 'disabled in qualor.yml';
+
 export interface RunAnalyzersOptions {
   root: string;
   config: QualorConfig;
@@ -346,7 +349,7 @@ async function capture(
     ...(analyzer.ruleLanguages !== undefined && { ruleLanguages: analyzer.ruleLanguages }),
   };
   if (settings.enabled === false) {
-    return skippedCapture(base, o.log, 'disabled in qualor.yml', false);
+    return skippedCapture(base, o.log, DISABLED_REASON, false);
   }
   if (
     settings.enabled === 'auto' &&
