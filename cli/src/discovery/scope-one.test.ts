@@ -160,6 +160,33 @@ describe('scopeOne', () => {
     }
   });
 
+  it('refuses backslash, dot, empty and trailing-slash paths, also through a junction or onto a directory', () => {
+    const root = tmp();
+    const outside = tmp();
+    writeTree(root, { 'src/a.ts': 'x\n', 'rep/.git': 'gitdir: x\n', 'rep/n.ts': 'x\n' });
+    writeTree(outside, { 'o.ts': 'x\n' });
+    symlinkSync(outside, path.join(root, 'linked'), 'junction');
+    const config = parseConfig({ version: 1 });
+    const bad = [
+      'src\\a.ts',
+      'linked\\o.ts',
+      'rep\\n.ts',
+      'src/../src/a.ts',
+      'src//a.ts',
+      './src/a.ts',
+      'src/./a.ts',
+      'src/',
+      'src/a.ts/',
+      '/src/a.ts',
+      'src',
+    ];
+    for (const p of bad) {
+      const r = one(root, p, config);
+      expect(r, p).toEqual({ inScope: false, reason: 'path' });
+    }
+    expect(one(root, 'linked/o.ts', config)).toEqual({ inScope: false, reason: 'symlink' });
+  });
+
   it('accepts a file that is not on disk yet when its directories are in scope', () => {
     const root = tmp();
     mkdirSync(path.join(root, 'src'));

@@ -7,6 +7,7 @@ import {
   readSync,
   statSync,
   type Dirent,
+  type Stats,
 } from 'node:fs';
 import path from 'node:path';
 import {
@@ -255,12 +256,31 @@ export type ScopeOneResult =
   | { inScope: true; file: Pick<ScopeFile, 'path' | 'language' | 'grammar' | 'kind'> }
   | { inScope: false; reason: OutOfScope };
 
-function isLink(abs: string): boolean {
+/**
+ * relPath as the walk would have built it: `/`-separated segments, none empty, `.`, `..` or holding
+ * a backslash, no drive letter, and equal to its normalised report path. Null when it is not.
+ */
+function strictRepoPath(relPath: string): string | null {
+  if (relPath === '' || relPath.includes('\\') || /^[A-Za-z]:/.test(relPath)) return null;
+  if (relPath.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return null;
   try {
-    return lstatSync(abs).isSymbolicLink();
+    const repoPath = normalizeRepoPath(relPath);
+    return repoPath === relPath.normalize('NFC') ? repoPath : null;
   } catch {
-    return false; // not on disk (yet)
+    return null;
   }
+}
+
+function lstatOrNull(abs: string): Stats | null {
+  try {
+    return lstatSync(abs);
+  } catch {
+    return null; // not on disk (yet)
+  }
+}
+
+function isLink(abs: string): boolean {
+  return lstatOrNull(abs)?.isSymbolicLink() === true;
 }
 
 /** The first reason a directory on the way to the file keeps the walk out of it, if any. */
@@ -287,15 +307,8 @@ function refuseDirectory(
  */
 export function scopeOne(o: ScopeOneOptions): ScopeOneResult {
   const { root, relPath, config, content } = o;
-  let repoPath: string;
-  try {
-    repoPath = normalizeRepoPath(relPath);
-  } catch {
-    return { inScope: false, reason: 'path' };
-  }
-  if (process.platform !== 'win32' && relPath.includes('\\')) {
-    return { inScope: false, reason: 'path' };
-  }
+  const repoPath = strictRepoPath(relPath);
+  if (repoPath === null) return { inScope: false, reason: 'path' };
   const walk = createWalk({ ...o, config, warnings: new Warnings() });
   let layers = walk.pending[0]?.layers ?? [];
   const segments = relPath.split('/');
@@ -306,7 +319,9 @@ export function scopeOne(o: ScopeOneOptions): ScopeOneResult {
     layers = layersBelow(walk, { abs: path.join(root, rel), rel, layers });
   }
   if (walk.excluded(relPath)) return { inScope: false, reason: 'excluded' };
-  if (isLink(path.join(root, relPath))) return { inScope: false, reason: 'symlink' };
+  const entry = lstatOrNull(path.join(root, relPath));
+  if (entry?.isSymbolicLink() === true) return { inScope: false, reason: 'symlink' };
+  if (entry !== null && !entry.isFile()) return { inScope: false, reason: 'path' };
   if (!walk.include(repoPath)) return { inScope: false, reason: 'not-included' };
   if (walk.excluded(repoPath)) return { inScope: false, reason: 'excluded' };
   if (walk.useGitignore && isIgnored(layers, relPath, false)) {
