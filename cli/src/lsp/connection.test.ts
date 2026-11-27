@@ -16,6 +16,7 @@ interface Harness {
   server: LspConnection;
   client: ProtocolConnection;
   toServer: PassThrough;
+  fromServer: PassThrough;
 }
 
 const open: Harness[] = [];
@@ -31,7 +32,7 @@ function start(opts: { parentCheckMs?: number; isAlive?: (pid: number) => boolea
     new StreamMessageWriter(toServer),
   );
   client.listen();
-  const h = { server, client, toServer };
+  const h = { server, client, toServer, fromServer };
   open.push(h);
   return h;
 }
@@ -87,6 +88,37 @@ describe('createLspConnection', () => {
     await initialize(client, 4242);
     expect(await server.exited).toBe(1);
     expect(isAlive).toHaveBeenCalledWith(4242);
+  });
+
+  it('leaves no unhandled rejection when a request is answered after dispose', async () => {
+    const rejections: unknown[] = [];
+    const record = (e: unknown): void => {
+      rejections.push(e);
+    };
+    process.on('unhandledRejection', record);
+    try {
+      const { server, client, fromServer } = start();
+      let answer: (() => void) | undefined;
+      server.connection.onRequest(
+        'test/slow',
+        () =>
+          new Promise<null>((resolve) => {
+            answer = () => resolve(null);
+          }),
+      );
+      await initialize(client);
+      void client.sendRequest('test/slow').catch(() => undefined);
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      server.dispose();
+      // The reply cannot be written: the protocol connection logs that through the client
+      // console, which throws once the connection is disposed.
+      fromServer.destroy();
+      answer?.();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', record);
+    }
   });
 
   it('dispose destroys the input stream, and twice is harmless', () => {

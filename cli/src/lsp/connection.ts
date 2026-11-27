@@ -2,6 +2,7 @@ import {
   createProtocolConnection,
   StreamMessageReader,
   StreamMessageWriter,
+  type Logger,
 } from 'vscode-languageserver-protocol/node';
 import {
   createConnection,
@@ -31,6 +32,29 @@ function processAlive(pid: number): boolean {
     // EPERM: the process exists but is not ours.
     return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
+}
+
+/**
+ * The protocol connection reports its own failures (a reply it cannot write) through the client
+ * console, whose send throws once the connection is disposed: from a handler that finishes after
+ * the session ended, that became an unhandled rejection, which ends the process. Never throws.
+ */
+function guarded(logger: Logger): Logger {
+  const safe =
+    (log: (message: string) => void) =>
+    (message: string): void => {
+      try {
+        log(message);
+      } catch {
+        // The connection is gone; there is no one left to tell.
+      }
+    };
+  return {
+    error: safe((m) => logger.error(m)),
+    warn: safe((m) => logger.warn(m)),
+    info: safe((m) => logger.info(m)),
+    log: safe((m) => logger.log(m)),
+  };
 }
 
 /**
@@ -81,7 +105,7 @@ export function createLspConnection(o: {
       createProtocolConnection(
         new StreamMessageReader(o.input),
         new StreamMessageWriter(o.output),
-        logger,
+        guarded(logger),
       ),
     watchDog,
     ProposedFeatures.all,

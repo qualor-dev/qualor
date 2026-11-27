@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { FIX_LIMITS } from '@qualor/shared/fix';
 import { CliError, EXIT } from './errors';
@@ -50,6 +51,13 @@ export interface FixFlags {
   timeoutSeconds: number;
 }
 
+/** `qualor lsp` (contracts §C5): absolute paths; null when not given. */
+export interface LspFlags {
+  enginesDir: string | null;
+  rulesDir: string | null;
+  logFile?: string;
+}
+
 /** import-sonarqube.md §3: the steps of `--only`, in the order they run. */
 export const IMPORT_STEPS = ['profiles', 'gates', 'projects', 'issues'] as const;
 export type ImportStep = (typeof IMPORT_STEPS)[number];
@@ -89,6 +97,7 @@ export type Command =
   | { name: 'import-sonarqube'; flags: ImportFlags }
   | { name: 'upload-sbom'; flags: UploadSbomFlags }
   | { name: 'fix'; flags: FixFlags }
+  | { name: 'lsp'; flags: LspFlags }
   | { name: 'dotnet-begin'; config?: string }
   | { name: 'dotnet-end'; flags: ScanFlags }
   | { name: 'dotnet-abort' };
@@ -112,6 +121,7 @@ export const USAGE = `Usage:
   qualor dotnet begin [--config PATH]
   qualor dotnet end [qualor scan options]
   qualor dotnet abort [--config PATH]
+  qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--log-file FILE]
   qualor validate [--config PATH]
   qualor version
 `;
@@ -488,6 +498,43 @@ function parseFix(args: string[]): Command {
   return { name: 'fix', flags };
 }
 
+/** A path flag of `qualor lsp`: absent, or a non-empty absolute path (contracts §C5). */
+function absolute(name: string, v: string | undefined): string | undefined {
+  const given = value(name, v);
+  if (given !== undefined && !path.isAbsolute(given)) {
+    throw usageError(`--${name} must be an absolute path`);
+  }
+  return given;
+}
+
+/**
+ * `qualor lsp --stdio` (contracts §C5): the editor's language server. `--stdio` is required and
+ * may repeat (the VS Code client appends one); there is no server URL or token flag.
+ */
+function parseLsp(args: string[]): Command {
+  const { values: v } = strict(() =>
+    parseArgs({
+      args,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        stdio: { type: 'boolean' },
+        'engines-dir': { type: 'string' },
+        'rules-dir': { type: 'string' },
+        'log-file': { type: 'string' },
+      },
+    }),
+  );
+  if (v.stdio !== true) throw usageError('qualor lsp needs --stdio');
+  const flags: LspFlags = {
+    enginesDir: absolute('engines-dir', v['engines-dir']) ?? null,
+    rulesDir: absolute('rules-dir', v['rules-dir']) ?? null,
+  };
+  const logFile = absolute('log-file', v['log-file']);
+  if (logFile !== undefined) flags.logFile = logFile;
+  return { name: 'lsp', flags };
+}
+
 const isHelp = (arg: string) => arg === '--help' || arg === '-h';
 
 export function parseCommandLine(argv: readonly string[]): Command {
@@ -506,6 +553,7 @@ export function parseCommandLine(argv: readonly string[]): Command {
   if (name === 'import') return parseImport(rest);
   if (name === 'upload-sbom') return parseUploadSbom(rest);
   if (name === 'fix') return parseFix(rest);
+  if (name === 'lsp') return parseLsp(rest);
   if (name === 'dotnet') return parseDotnet(rest);
   throw usageError(`unknown command ${JSON.stringify(name)}`);
 }
