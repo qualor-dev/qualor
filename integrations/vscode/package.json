@@ -1,0 +1,217 @@
+{
+  "name": "@qualor/vscode-extension",
+  "private": true,
+  "publisher": "qualor",
+  "displayName": "Qualor",
+  "description": "Security issues and leaked secrets as you type, and your Qualor server's issues in the files you open.",
+  "version": "0.17.0",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "./dist/extension.js",
+  "categories": [
+    "Linters"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qualor-dev/qualor"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onLanguage:javascript",
+    "onLanguage:javascriptreact",
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
+    "onLanguage:python",
+    "onLanguage:java",
+    "onLanguage:csharp",
+    "onLanguage:go",
+    "onLanguage:php",
+    "onLanguage:ruby",
+    "onLanguage:c",
+    "onLanguage:cpp",
+    "onLanguage:kotlin",
+    "onLanguage:swift",
+    "onLanguage:html",
+    "onLanguage:css",
+    "workspaceContains:**/qualor.yml",
+    "onUri",
+    "onAuthenticationRequest:qualor"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode, Qualor checks files locally and connects to your server only after you trust the workspace.",
+      "restrictedConfigurations": [
+        "qualor.serverUrl",
+        "qualor.projectKey"
+      ]
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Qualor needs the files on disk."
+    }
+  },
+  "contributes": {
+    "authentication": [
+      {
+        "id": "qualor",
+        "label": "Qualor"
+      }
+    ],
+    "commands": [
+      {
+        "command": "qualor.signIn",
+        "title": "Sign In",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.signOut",
+        "title": "Sign Out",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.selectProject",
+        "title": "Select Project",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.showOutput",
+        "title": "Show Output",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.refresh",
+        "title": "Refresh",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.showRule",
+        "title": "Show Rule Description",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.markFalsePositive",
+        "title": "Mark as False Positive",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.markWontFix",
+        "title": "Mark as Won't Fix",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.explain",
+        "title": "Explain Issue",
+        "category": "Qualor"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "qualor.showRule",
+          "when": "false"
+        },
+        {
+          "command": "qualor.markFalsePositive",
+          "when": "false"
+        },
+        {
+          "command": "qualor.markWontFix",
+          "when": "false"
+        },
+        {
+          "command": "qualor.explain",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Qualor",
+      "properties": {
+        "qualor.serverUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "Address of your Qualor server, for example `https://qualor.example.com`. Leave empty to check files locally only."
+        },
+        "qualor.projectKey": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "The project's key on the server. Leave empty to use the key in `qualor.yml` or find the project from the git remote."
+        },
+        "qualor.caFile": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "A PEM file with extra CA certificates for your Qualor server."
+        },
+        "qualor.localAnalysis.qualor": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check Qualor's security rules in the editor."
+        },
+        "qualor.localAnalysis.gitleaks": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Find leaked secrets in the editor."
+        },
+        "qualor.localAnalysis.ruff": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check Python files with Ruff in the editor."
+        },
+        "qualor.securityRulesWhileTyping": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "markdownDescription": "Check security rules while you type. When off, they run when you save."
+        },
+        "qualor.enginesPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "A folder with your own `opengrep`, `gitleaks` and `ruff`, used instead of the bundled ones."
+        },
+        "qualor.cliPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The Qualor CLI to run, needed only where this extension has no build for your platform."
+        },
+        "qualor.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "scope": "window",
+          "markdownDescription": "Log the messages between the editor and Qualor, for troubleshooting."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsx scripts/build.ts",
+    "build:test": "tsx scripts/build-tests.ts",
+    "test:integration": "tsx scripts/build.ts && tsx scripts/build-tests.ts && vscode-test"
+  },
+  "dependencies": {
+    "marked": "18.0.14",
+    "vscode-languageclient": "11.0.1"
+  },
+  "devDependencies": {
+    "@types/vscode": "1.91.0",
+    "esbuild": "0.28.2"
+  }
+}

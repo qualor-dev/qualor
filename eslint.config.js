@@ -149,6 +149,7 @@ export default defineConfig(
       '**/node_modules/**',
       '**/dist/**',
       '**/dist-ext/**',
+      '**/.vscode-test/**',
       '**/.tmp/**',
       '**/.angular/**',
       'fixtures/**',
@@ -192,6 +193,11 @@ export default defineConfig(
   },
   {
     files: ['packages/**/*.ts'],
+    rules: restrict(noEnterprise, noEnterpriseRoot, noServer, noServerRoot, noApps, noAppsRoot),
+  },
+  {
+    files: ['integrations/vscode/src/**/*.ts'],
+    ignores: TESTS,
     rules: restrict(noEnterprise, noEnterpriseRoot, noServer, noServerRoot, noApps, noAppsRoot),
   },
   {

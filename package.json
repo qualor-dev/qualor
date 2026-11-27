@@ -55,6 +55,8 @@
     }
   },
   "scripts": {
+    "vscode:build": "pnpm --filter @qualor/vscode-extension build",
+    "vscode:test": "pnpm --filter @qualor/vscode-extension test:integration",
     "azure:probe": "tsx tools/azure/probe.ts",
     "lint": "eslint .",
     "typecheck": "tsc -b && pnpm --filter @qualor/ui typecheck",

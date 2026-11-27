@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 
-const ignored = ['**/node_modules/**', 'fixtures/**', 'ui/**'];
+const ignored = ['**/node_modules/**', 'fixtures/**', 'ui/**', '**/.vscode-test/**'];
 /**
  * scm.md §11: the opt-in real-GitLab checks (`pnpm gitlab:real`) are never part of `pnpm test`:
  * GitLab CE in Docker, or (`--url`, `--project`) a GitLab that is already running.
