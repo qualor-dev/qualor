@@ -61,7 +61,8 @@ export interface LineIndex {
  * to the last.
  */
 export function lineIndex(text: string): LineIndex {
-  const starts = [text.startsWith('﻿') ? 1 : 0];
+  // The text as the client sent it: a leading U+FEFF counts as one character, as TextDocument counts it.
+  const starts = [0];
   const ends: number[] = [];
   for (const m of text.matchAll(/\r?\n/g)) {
     ends.push(m.index);
@@ -96,15 +97,24 @@ export function reportRangeToLsp(index: LineIndex, loc: ReportRange): Range {
   };
 }
 
-/** A range in a file whose text is not at hand: no clamping. */
+/** A range in a file whose text is not at hand: no upper clamp, never below 0. */
 function rawRange(loc: ReportRange): Range {
   const endLine = loc.endLine ?? loc.startLine;
-  const start = { line: loc.startLine - 1, character: (loc.startColumn ?? 1) - 1 };
+  const start = {
+    line: Math.max(loc.startLine - 1, 0),
+    character: Math.max((loc.startColumn ?? 1) - 1, 0),
+  };
   const end = {
-    line: endLine - 1,
-    character: loc.endColumn ?? (loc.startColumn === undefined ? 0 : start.character),
+    line: Math.max(endLine - 1, 0),
+    character: Math.max(loc.endColumn ?? (loc.startColumn === undefined ? 0 : start.character), 0),
   };
   return { start, end };
+}
+
+/** './src/a.ts', 'src//a.ts' and (on win32) backslashes all name 'src/a.ts'. */
+function normalRelPath(p: string): string {
+  const n = path.posix.normalize(p.replaceAll('\\', '/'));
+  return n.startsWith('./') ? n.slice(2) : n;
 }
 
 function httpHref(helpUri: string | null): string | null {
@@ -127,7 +137,7 @@ export function toDiagnostic(
   for (const s of f.finding.secondaryLocations ?? []) {
     let uri: string;
     let range: Range;
-    if (s.path === ctx.relPath) {
+    if (normalRelPath(s.path) === ctx.relPath) {
       uri = ctx.documentUri;
       range = reportRangeToLsp(ctx.index, s);
     } else {

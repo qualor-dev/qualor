@@ -183,3 +183,51 @@ describe('qualorDiagnosticDataSchema', () => {
     expect(qualorDiagnosticDataSchema.safeParse(null).success).toBe(false);
   });
 });
+
+describe('fix round 1', () => {
+  it('counts a leading U+FEFF as one character, as the client sent it', () => {
+    const idx = lineIndex('﻿abc\nd');
+    expect(idx.position(1, 1)).toEqual({ line: 0, character: 0 });
+    expect(idx.position(1, 3)).toEqual({ line: 0, character: 2 });
+  });
+  it('clamps line 0 and column 0 to the start in the document and in other files', () => {
+    expect(reportRangeToLsp(lineIndex('abc\n'), { startLine: 0, startColumn: 0 }).start).toEqual({
+      line: 0,
+      character: 0,
+    });
+    const d = toDiagnostic(
+      local({}, {
+        location: { path: 'src/a.ts', startLine: 0 },
+        secondaryLocations: [{ path: 'lib/b.ts', startLine: 0, startColumn: 0, endColumn: 0 }],
+      } as never),
+      ctx('abc\n'),
+    );
+    expect(d.range.start).toEqual({ line: 0, character: 0 });
+    expect(d.relatedInformation?.[0]?.location.range).toEqual({
+      start: { line: 0, character: 0 },
+      end: { line: 0, character: 0 },
+    });
+  });
+  it("treats a secondary path that normalises to the document's own as the document", () => {
+    const c = ctx('abcdef\n');
+    const d = toDiagnostic(
+      local(
+        {},
+        {
+          secondaryLocations: [
+            { path: './src/a.ts', startLine: 1, startColumn: 1, endColumn: 99 },
+            { path: 'src//a.ts', startLine: 1 },
+            { path: 'src\\a.ts', startLine: 1 },
+          ],
+        },
+      ),
+      c,
+    );
+    expect(d.relatedInformation?.map((r) => r.location.uri)).toEqual([
+      c.documentUri,
+      c.documentUri,
+      c.documentUri,
+    ]);
+    expect(d.relatedInformation?.[0]?.location.range.end).toEqual({ line: 0, character: 6 });
+  });
+});
