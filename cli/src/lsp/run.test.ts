@@ -381,7 +381,7 @@ describe('qualor lsp', () => {
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
-  it('takes an empty --engines-dir and --rules-dir from the command line as not given (ruling F8)', async () => {
+  it('takes an empty --engines-dir and --rules-dir from the command line as not given', async () => {
     const enginesDir = tmp('qualor-lsp-empty-engines-');
     const rulesDir = tmp('qualor-lsp-empty-rules-');
     const command = parseCommandLine([
@@ -720,7 +720,7 @@ describe('qualor lsp', () => {
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
-  it('attaches the extension before the first configuration pull completes, so a notification sent right after initialized reaches it (ruling F2)', async () => {
+  it('attaches the extension before the first configuration pull completes, so a notification sent right after initialized reaches it', async () => {
     const folder = folderWith();
     const received: unknown[] = [];
     const extension: LspExtension = {
@@ -788,7 +788,7 @@ describe('qualor lsp', () => {
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
-  it('runs nothing for a folder until its settings arrive, then analyses with them (ruling F3)', async () => {
+  it('runs nothing for a folder until its settings arrive, then analyses with them', async () => {
     const folder = folderWith();
     const uri = folder.file('app/main.py');
     const { analyze, calls } = fakeAnalyze();
@@ -811,7 +811,7 @@ describe('qualor lsp', () => {
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
-  it('keeps a notification the server sent before nextNotification was called (ruling F4)', async () => {
+  it('keeps a notification the server sent before nextNotification was called', async () => {
     const extension: LspExtension = {
       ...LOCAL_ONLY,
       attach: (host) => {
