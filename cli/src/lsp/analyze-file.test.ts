@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -37,7 +38,7 @@ import {
   type LocalEngine,
 } from './analyze-file';
 import { directoryProblem } from './engines';
-import { encodeBuffer } from './mirror';
+import { createLspWorkDir, encodeBuffer } from './mirror';
 
 const tmp = useTempDirs();
 
@@ -1025,6 +1026,17 @@ describe('analyzeFile', () => {
     const ts = await analyzeFile(input(repo, 'web/b.ts', { enabled: ['qualor', 'ruff'] }), deps);
     expect(Object.keys(ts.timingsMs)).toEqual(['qualor']);
     expect(ts.skipped).toEqual([]);
+  });
+
+  it('analyses again after a temp cleaner removed the work directory, which it makes again', async () => {
+    const repo = repoWith({ 'app/a.py': `key = "${SECRET}"\n` });
+    const workDir = createLspWorkDir(tmp('qualor-lsp-tmproot-'));
+    rmSync(workDir, { recursive: true, force: true });
+    const result = await analyzeFile(input(repo, 'app/a.py', { workDir }), {
+      analyzers: fakeEngines(),
+    });
+    expect(result.findings.map((f) => f.ruleKey)).toContain('gitleaks:fake-secret');
+    expect(existsSync(path.join(workDir, 'owner.json'))).toBe(true);
   });
 
   it('writes nothing into the workspace folder', async () => {

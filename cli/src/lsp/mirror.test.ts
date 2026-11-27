@@ -186,6 +186,20 @@ describe('work directories', () => {
     expect(existsSync(dir)).toBe(false);
   });
 
+  it('createRunDir makes the work directory and its owner.json again when a temp cleaner removed it', () => {
+    const root = tmp();
+    const dir = createLspWorkDir(root);
+    rmSync(dir, { recursive: true, force: true });
+    const run = createRunDir(dir);
+    expect(path.dirname(run)).toBe(dir);
+    expect(existsSync(run)).toBe(true);
+    const owner = JSON.parse(readFileSync(path.join(dir, 'owner.json'), 'utf8')) as { pid: number };
+    expect(owner.pid).toBe(process.pid);
+    // Another LSP's sweep keeps it: its owner is alive.
+    expect(sweepStaleWorkDirs(root, silentLogger)).toBe(0);
+    expect(existsSync(dir)).toBe(true);
+  });
+
   it("sweepStaleWorkDirs removes the directory of a dead owner, and keeps a live owner's, one without owner.json and other names", () => {
     const root = tmp();
     const make = (name: string, pid: number | null): string => {

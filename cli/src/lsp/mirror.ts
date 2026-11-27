@@ -94,7 +94,20 @@ export function readDiskCopy(root: string, relPath: string): Uint8Array | null {
   }
 }
 
+/**
+ * A new directory for one run below the LSP work directory. When a temp cleaner removed the work
+ * directory, it is made again with its owner.json (so another LSP's sweep keeps it); never one that
+ * something else made under that name in the meantime.
+ */
 export function createRunDir(workDir: string): string {
+  try {
+    return mkdtempSync(path.join(workDir, 'r'));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  // Not recursive: an existing directory (or a missing temp root) fails here.
+  mkdirSync(workDir, { mode: 0o700 });
+  writeOwner(workDir);
   return mkdtempSync(path.join(workDir, 'r'));
 }
 
@@ -145,12 +158,16 @@ const WORK_PREFIX = 'qualor-lsp-';
 /** Same retries as the runner's work directories: Windows can hold a just-closed file briefly. */
 const RM_OPTIONS = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 } as const;
 
-export function createLspWorkDir(tmpRoot: string = os.tmpdir()): string {
-  const dir = mkdtempSync(path.join(tmpRoot, WORK_PREFIX));
+function writeOwner(dir: string): void {
   writeFileSync(
     path.join(dir, 'owner.json'),
     JSON.stringify({ pid: process.pid, started: new Date().toISOString() }),
   );
+}
+
+export function createLspWorkDir(tmpRoot: string = os.tmpdir()): string {
+  const dir = mkdtempSync(path.join(tmpRoot, WORK_PREFIX));
+  writeOwner(dir);
   return dir;
 }
 
