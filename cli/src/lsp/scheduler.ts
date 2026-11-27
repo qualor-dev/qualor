@@ -1,0 +1,481 @@
+import {
+  contextHash,
+  lineHash,
+  reportFingerprints,
+  splitSourceLines,
+  type ReportFinding,
+} from '@qualor/shared';
+import {
+  LSPErrorCodes,
+  ResponseError,
+  type CancellationToken,
+  type DiagnosticServerCancellationData,
+  type Disposable,
+} from 'vscode-languageserver';
+import type { Logger } from '../log';
+import type { AnalyzeFileResult, LocalEngine, LocalFinding } from './analyze-file';
+import { enabledEngines, type QualorSettings } from './settings';
+
+export type Trigger = 'open' | 'change' | 'save';
+
+/** A change is analysed once typing has paused this long. */
+export const LSP_DEBOUNCE_MS = 500;
+/** Documents analysed at the same time; the others wait for a slot, first come first served. */
+export const MAX_CONCURRENT_DOCUMENTS = 2;
+
+/** open, save: every enabled engine; change: without qualor when !securityRulesWhileTyping. */
+export function enginesFor(trigger: Trigger, s: QualorSettings): ReadonlySet<LocalEngine> {
+  const engines = new Set(enabledEngines(s));
+  if (trigger === 'change' && !s.securityRulesWhileTyping) engines.delete('qualor');
+  return engines;
+}
+
+/**
+ * The findings with their fingerprints computed over the list, as the server computes them over
+ * a report (data-model.md §5.1): an occurrence index counts only the equal findings listed.
+ */
+function refingerprinted(findings: readonly LocalFinding[]): LocalFinding[] {
+  const fingerprints = reportFingerprints(findings.map((f) => f.finding));
+  return findings.map((f, i) => ({ ...f, fingerprint: fingerprints[i] ?? f.fingerprint }));
+}
+
+/** Whether the finding's hashes, taken as the normaliser takes them (report-format §7.3), hold at its lines. */
+function holds(finding: ReportFinding, lines: readonly string[]): boolean {
+  const location = finding.location;
+  if (location === null || location.startLine < 1 || location.startLine > lines.length) {
+    return false;
+  }
+  const end = Math.min(
+    Math.max(location.endLine ?? location.startLine, location.startLine),
+    lines.length,
+  );
+  return (
+    lineHash(lines, location.startLine, end) === finding.lineHash &&
+    contextHash(lines, location.startLine, end) === finding.contextHash
+  );
+}
+
+/** The previous findings of `engine` whose lineHash and contextHash still hold at their lines of `text`, re-fingerprinted. */
+export function carryOver(
+  previous: readonly LocalFinding[],
+  text: string,
+  engine: LocalEngine,
+): LocalFinding[] {
+  const lines = splitSourceLines(text);
+  return refingerprinted(
+    previous.filter((f) => f.finding.engineId === engine && holds(f.finding, lines)),
+  );
+}
+
+export interface DocumentSnapshot {
+  uri: string;
+  version: number;
+  text: string;
+}
+
+export interface SchedulerOptions {
+  debounceMs: number;
+  maxConcurrent: number;
+  log: Logger;
+  /** The settings of the document's folder, read when its analysis starts; null: nothing runs and its result is null. */
+  settingsOf(uri: string): QualorSettings | null;
+  run(
+    doc: DocumentSnapshot,
+    engines: ReadonlySet<LocalEngine>,
+    signal: AbortSignal,
+  ): Promise<AnalyzeFileResult | null>;
+  /** A result for (uri, version) settled; the caller refreshes when no request waits for it. */
+  onSettled(uri: string, version: number, waited: boolean): void;
+  timers?: { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
+}
+
+type Result = AnalyzeFileResult | null;
+
+interface Job {
+  trigger: Trigger;
+  doc: DocumentSnapshot;
+}
+
+interface Running {
+  readonly controller: AbortController;
+  readonly doc: DocumentSnapshot;
+}
+
+interface Waiter {
+  readonly version: number;
+  resolve(result: Result): void;
+  reject(error: unknown): void;
+  listener: Disposable | null;
+}
+
+/** The qualor findings of the document's last successful run that included qualor. */
+interface QualorFindings {
+  inScope: boolean;
+  file: AnalyzeFileResult['file'];
+  findings: LocalFinding[];
+}
+
+interface DocState {
+  readonly uri: string;
+  /** The newest version seen. */
+  latest: DocumentSnapshot;
+  /** The document's pending analysis: at most one of timer, queued and running is set. */
+  timer: { handle: unknown } | null;
+  queued: Job | null;
+  running: Running | null;
+  /** The result of `latest`, once settled; cleared by every newer analysis of the document. */
+  settled: { version: number; result: Result } | null;
+  qualor: QualorFindings | null;
+  /** A failure is logged; the next one is not until a run succeeds. */
+  failing: boolean;
+  readonly waiters: Set<Waiter>;
+}
+
+function superseded(): ResponseError<DiagnosticServerCancellationData> {
+  return new ResponseError(
+    LSPErrorCodes.ServerCancelled,
+    'the document changed; ask again for its newer version',
+    { retriggerRequest: true },
+  );
+}
+
+function cancelled(): ResponseError {
+  return new ResponseError(LSPErrorCodes.RequestCancelled, 'the request was cancelled');
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Local analyses of the open documents: one pending analysis per document, the newest version
+ * only. An open or a save runs at once, a change once typing pauses; a newer version aborts the
+ * document's run (analyzeFile kills its engines), whose result is then never stored or served. At
+ * most `maxConcurrent` runs at once (an aborted one until it settles); the others queue, first
+ * come first served, and a document that changes while queued keeps its place with the newer
+ * text. A change run without qualor carries the qualor findings of the last run with qualor over
+ * where their lines are unchanged.
+ */
+export class AnalysisScheduler {
+  private readonly o: SchedulerOptions;
+  private readonly timers: NonNullable<SchedulerOptions['timers']>;
+  private readonly docs = new Map<string, DocState>();
+  /** Documents waiting for a slot, oldest first; each one's job is its `queued`. */
+  private readonly queue: DocState[] = [];
+  /** Runs not yet settled, aborted ones included. They never reject. */
+  private readonly active = new Set<Promise<void>>();
+  private ended = false;
+  private disposed: Promise<void> | null = null;
+
+  constructor(o: SchedulerOptions) {
+    this.o = o;
+    this.timers = o.timers ?? {
+      set: (fn, ms) => setTimeout(fn, ms),
+      clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    };
+  }
+
+  /** Runs at once with every enabled engine. A document already open is closed first. */
+  opened(doc: DocumentSnapshot): void {
+    if (this.ended) return;
+    if (this.docs.has(doc.uri)) this.closed(doc.uri);
+    const state: DocState = {
+      uri: doc.uri,
+      latest: doc,
+      timer: null,
+      queued: null,
+      running: null,
+      settled: null,
+      qualor: null,
+      failing: false,
+      waiters: new Set(),
+    };
+    this.docs.set(doc.uri, state);
+    this.enqueue(state, 'open', doc);
+  }
+
+  /** Aborts this document's run and analyses the newest version once typing pauses. */
+  changed(doc: DocumentSnapshot): void {
+    const state = this.live(doc.uri);
+    if (state === null || !this.see(state, doc)) return;
+    if (state.queued !== null) {
+      state.queued.doc = doc;
+      return;
+    }
+    this.stop(state);
+    const timer: { handle: unknown } = { handle: null };
+    timer.handle = this.timers.set(() => {
+      if (state.timer !== timer) return;
+      state.timer = null;
+      this.enqueue(state, 'change', state.latest);
+    }, this.o.debounceMs);
+    state.timer = timer;
+  }
+
+  /** Aborts this document's run and runs at once with every enabled engine. */
+  saved(doc: DocumentSnapshot): void {
+    const state = this.live(doc.uri);
+    if (state === null || !this.see(state, doc)) return;
+    if (state.queued !== null) {
+      state.queued.doc = doc;
+      state.queued.trigger = 'save';
+      return;
+    }
+    this.stop(state);
+    this.enqueue(state, 'save', doc);
+  }
+
+  /** Aborts the document's run and forgets it; requests still waiting get null. */
+  closed(uri: string): void {
+    const state = this.live(uri);
+    if (state === null) return;
+    this.stop(state);
+    this.docs.delete(uri);
+    this.release(state);
+  }
+
+  /**
+   * Drops results (every document when `uri` is omitted), the qualor findings carried over with
+   * them, and the runs in flight. A document is analysed again with every enabled engine: at
+   * once when a request waits for it, else on the next request.
+   */
+  invalidate(uri?: string): void {
+    if (this.ended) return;
+    const states = uri === undefined ? [...this.docs.values()] : [this.docs.get(uri)];
+    for (const state of states) {
+      if (state === undefined) continue;
+      state.settled = null;
+      state.qualor = null;
+      if (state.queued !== null) {
+        state.queued.trigger = 'open';
+        continue;
+      }
+      this.stop(state);
+      const version = state.latest.version;
+      if ([...state.waiters].some((w) => w.version === version)) {
+        this.enqueue(state, 'open', state.latest);
+      }
+    }
+  }
+
+  /**
+   * Waits for `version`'s result; rejects ResponseError(LSPErrorCodes.ServerCancelled, …, { retriggerRequest: true }) once superseded, RequestCancelled on `token`.
+   * A version older than the newest seen is superseded at once; a newer one waits until it is
+   * seen. An unknown or closed document gives null.
+   */
+  resultFor(uri: string, version: number, token: CancellationToken): Promise<Result> {
+    const state = this.live(uri);
+    if (state === null) return Promise.resolve(null);
+    if (version < state.latest.version) return Promise.reject(superseded());
+    if (token.isCancellationRequested) return Promise.reject(cancelled());
+    const { settled } = state;
+    if (settled?.version === version) return Promise.resolve(settled.result);
+    const pending = new Promise<Result>((resolve, reject) => {
+      const waiter: Waiter = { version, resolve, reject, listener: null };
+      state.waiters.add(waiter);
+      waiter.listener = token.onCancellationRequested(() => {
+        if (!this.drop(state, waiter)) return;
+        reject(cancelled());
+      });
+    });
+    // Invalidated: no result and nothing pending.
+    if (version === state.latest.version && !this.pending(state)) {
+      this.enqueue(state, 'open', state.latest);
+    }
+    return pending;
+  }
+
+  /** Aborts every run, drops every timer, answers waiting requests with null and waits for the runs to settle. */
+  dispose(): Promise<void> {
+    if (this.disposed !== null) return this.disposed;
+    this.ended = true;
+    for (const state of this.docs.values()) {
+      this.stop(state);
+      this.release(state);
+    }
+    this.docs.clear();
+    this.queue.length = 0;
+    this.disposed = Promise.allSettled([...this.active]).then(() => undefined);
+    return this.disposed;
+  }
+
+  private live(uri: string): DocState | null {
+    return this.ended ? null : (this.docs.get(uri) ?? null);
+  }
+
+  /** Takes `doc` as the newest version (false, ignored, when it is older) and supersedes the requests for older ones. */
+  private see(state: DocState, doc: DocumentSnapshot): boolean {
+    if (doc.version < state.latest.version) return false;
+    state.latest = doc;
+    state.settled = null;
+    for (const waiter of [...state.waiters]) {
+      if (waiter.version < doc.version && this.drop(state, waiter)) waiter.reject(superseded());
+    }
+    return true;
+  }
+
+  private pending(state: DocState): boolean {
+    return state.timer !== null || state.queued !== null || state.running !== null;
+  }
+
+  /** Ends the document's pending analysis: clears its timer, leaves the queue, aborts its run. */
+  private stop(state: DocState): void {
+    if (state.timer !== null) {
+      this.timers.clear(state.timer.handle);
+      state.timer = null;
+    }
+    if (state.queued !== null) {
+      const at = this.queue.indexOf(state);
+      if (at >= 0) this.queue.splice(at, 1);
+      state.queued = null;
+    }
+    if (state.running !== null) {
+      state.running.controller.abort();
+      state.running = null;
+    }
+  }
+
+  private enqueue(state: DocState, trigger: Trigger, doc: DocumentSnapshot): void {
+    state.queued = { trigger, doc };
+    this.queue.push(state);
+    this.pump();
+  }
+
+  private pump(): void {
+    while (this.queue.length > 0 && this.active.size < this.o.maxConcurrent) {
+      const state = this.queue.shift();
+      const job = state?.queued;
+      if (state === undefined || job === null || job === undefined) continue;
+      state.queued = null;
+      this.start(state, job);
+    }
+  }
+
+  /** Runs the job, or settles it at once when there is no engine to run (no slot taken). */
+  private start(state: DocState, job: Job): void {
+    const settings = this.o.settingsOf(state.uri);
+    if (settings === null) {
+      this.settle(state, job.doc.version, null);
+      return;
+    }
+    const engines = enginesFor(job.trigger, settings);
+    const carries = enabledEngines(settings).has('qualor') && !engines.has('qualor');
+    if (engines.size === 0) {
+      this.settle(state, job.doc.version, carries ? this.carriedAlone(state, job.doc.text) : null);
+      return;
+    }
+    const running: Running = { controller: new AbortController(), doc: job.doc };
+    state.running = running;
+    let run: Promise<Result>;
+    try {
+      run = this.o.run(job.doc, engines, running.controller.signal);
+    } catch (e) {
+      run = Promise.reject(e);
+    }
+    const tracked: Promise<void> = run
+      .then(
+        (result) => this.finished(state, running, engines, carries, result),
+        (error: unknown) => this.failed(state, running, error),
+      )
+      .catch((e: unknown) => {
+        this.o.log.error(`handling the local analysis of ${state.uri} failed: ${messageOf(e)}`);
+      })
+      .finally(() => {
+        this.active.delete(tracked);
+        this.pump();
+      });
+    this.active.add(tracked);
+  }
+
+  /** The run is still the document's own: not aborted, the document still open. */
+  private current(state: DocState, running: Running): boolean {
+    return (
+      !running.controller.signal.aborted &&
+      state.running === running &&
+      this.docs.get(state.uri) === state
+    );
+  }
+
+  private finished(
+    state: DocState,
+    running: Running,
+    engines: ReadonlySet<LocalEngine>,
+    carries: boolean,
+    result: Result,
+  ): void {
+    if (!this.current(state, running)) return;
+    state.running = null;
+    state.failing = false;
+    if (engines.has('qualor')) {
+      state.qualor =
+        result === null
+          ? null
+          : {
+              inScope: result.inScope,
+              file: result.file,
+              findings: result.findings.filter((f) => f.finding.engineId === 'qualor'),
+            };
+    }
+    const carried =
+      carries && result?.inScope === true && state.qualor !== null
+        ? carryOver(state.qualor.findings, running.doc.text, 'qualor')
+        : [];
+    // A fingerprint's occurrence counts equal findings of one rule, so the run's own findings
+    // (other engines) leave the carried ones' fingerprints as carryOver computed them: they are
+    // reportFingerprints over the served findings.
+    const served =
+      result === null || carried.length === 0
+        ? result
+        : { ...result, findings: [...result.findings, ...carried] };
+    this.settle(state, running.doc.version, served);
+  }
+
+  private failed(state: DocState, running: Running, error: unknown): void {
+    if (!this.current(state, running)) return;
+    state.running = null;
+    if (!state.failing) {
+      state.failing = true;
+      this.o.log.warn(`local analysis of ${state.uri} failed: ${messageOf(error)}`);
+    }
+    this.settle(state, running.doc.version, null);
+  }
+
+  /** A change with no engine to run: the qualor findings still holding, or null without any. */
+  private carriedAlone(state: DocState, text: string): Result {
+    const base = state.qualor;
+    if (base === null) return null;
+    return {
+      inScope: base.inScope,
+      file: base.file,
+      findings: base.inScope ? carryOver(base.findings, text, 'qualor') : [],
+      skipped: [],
+      timingsMs: {},
+    };
+  }
+
+  private settle(state: DocState, version: number, result: Result): void {
+    state.settled = { version, result };
+    let waited = false;
+    for (const waiter of [...state.waiters]) {
+      if (waiter.version !== version || !this.drop(state, waiter)) continue;
+      waited = true;
+      waiter.resolve(result);
+    }
+    this.o.onSettled(state.uri, version, waited);
+  }
+
+  /** Answers every request still waiting with null. */
+  private release(state: DocState): void {
+    for (const waiter of [...state.waiters]) {
+      if (this.drop(state, waiter)) waiter.resolve(null);
+    }
+  }
+
+  /** Removes a waiter and its cancellation listener; false when it was already answered. */
+  private drop(state: DocState, waiter: Waiter): boolean {
+    if (!state.waiters.delete(waiter)) return false;
+    waiter.listener?.dispose();
+    waiter.listener = null;
+    return true;
+  }
+}
