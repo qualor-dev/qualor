@@ -3,30 +3,38 @@ import { REDACTED } from '@qualor/shared';
 import { CliError, EXIT } from '../errors';
 import { LOG_LEVELS, type Logger, type LogLevel } from '../log';
 import { maskSecrets, prepareSecrets } from '../review/redact';
-import { clean } from '../server/http';
 
 export const LOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
 export const MAX_LOG_SECRETS = 1_000;
 const MAX_LINE_CHARS = 2_000;
-/** `clean` cuts at 500 characters, so a line goes through it in pieces. */
-const CLEAN_PIECE = 400;
+const MIN_SECRET_CHARS = 8;
 
 const QUALOR_TOKEN = /qlr_(?:pat|prj|oat|ort|oac)_[0-9A-Za-z]+/g;
-const AUTHORIZATION = /(authorization\s*[:=]\s*)[^\r\n]*/gi;
+const AUTHORIZATION = /(authorization["']?\s*[:=]\s*)("[^"]*"?|'[^']*'?|[^\r\n]*)/gi;
 const BEARER = /(bearer\s+)[^\s"',;]+/gi;
+/* eslint-disable no-control-regex */
+const CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g;
+const WHITESPACE_CONTROL = /[\t\r\n]/g;
+const DROPPED = /[\u0000-\u001f\u007f-\u009f]|\p{Cf}/gu;
+/* eslint-enable no-control-regex */
 
-/** Masks registered secrets, qlr_xxx_ tokens, Bearer values and Authorization values; strips control characters; at most 2 000 characters. */
+/** ANSI sequences and control and invisible characters removed, tab and line ends as spaces: done before masking so no control character can split a secret. */
+function normalise(text: string): string {
+  return text.replace(CSI, '').replace(WHITESPACE_CONTROL, ' ').replace(DROPPED, '');
+}
+
+/**
+ * Masks registered secrets, qlr_xxx_ tokens, Bearer values and Authorization values; strips control
+ * characters; at most 2 000 characters. Order: normalise, mask, then cut (a cut never leaves half a
+ * secret). Accepted residual: a token split by a whitespace control (tab, CR) leaves the part after
+ * it readable.
+ */
 export function maskLogLine(line: string, secrets: readonly string[]): string {
-  let text = maskSecrets(line, prepareSecrets(secrets)).text;
-  text = text
-    .replace(QUALOR_TOKEN, REDACTED)
+  const masked = maskSecrets(normalise(line), prepareSecrets(secrets.map(normalise)))
+    .text.replace(QUALOR_TOKEN, REDACTED)
     .replace(AUTHORIZATION, `$1${REDACTED}`)
     .replace(BEARER, `$1${REDACTED}`);
-  const pieces = text.match(new RegExp(`[^ ]{1,${CLEAN_PIECE}}| `, 'g')) ?? [];
-  return pieces
-    .map((p) => (p === ' ' ? p : clean(p)))
-    .join('')
-    .slice(0, MAX_LINE_CHARS);
+  return masked.slice(0, MAX_LINE_CHARS);
 }
 
 type Sender = (level: LogLevel, line: string) => void;
@@ -39,6 +47,7 @@ export class LspLog implements Logger {
   private size = 0;
   private send: Sender | null = null;
   private secrets: string[] = [];
+  private prepared: string[] | null = null;
   private readonly seen = new Set<string>();
   private closed = false;
   private rotationFailed = false;
@@ -81,14 +90,14 @@ export class LspLog implements Logger {
   }
 
   addSecrets(texts: readonly string[]): void {
-    const usable = prepareSecrets(texts.filter((t) => t !== ''));
+    const usable = texts.filter((x) => x.length >= MIN_SECRET_CHARS);
     if (usable.length === 0) return;
-    const merged = [...new Set([...this.secrets, ...usable])];
-    this.secrets = merged.slice(-MAX_LOG_SECRETS);
+    this.secrets = [...new Set([...this.secrets, ...usable])].slice(-MAX_LOG_SECRETS);
+    this.prepared = null;
   }
 
   once(key: string, level: LogLevel, message: string): void {
-    if (this.seen.has(key)) return;
+    if (this.seen.has(key) || this.closed || !this.wanted(level)) return;
     this.seen.add(key);
     this.emit(level, message);
   }
@@ -109,6 +118,10 @@ export class LspLog implements Logger {
     this.fd = null;
   }
 
+  private preparedSecrets(): string[] {
+    return (this.prepared ??= prepareSecrets(this.secrets.map(normalise)));
+  }
+
   private wanted(level: LogLevel): boolean {
     if (level === 'warn' || level === 'error') return true;
     return LOG_LEVELS.indexOf(level) <= LOG_LEVELS.indexOf(this.level);
@@ -118,7 +131,7 @@ export class LspLog implements Logger {
     if (this.closed || !this.wanted(level)) return;
     let line: string;
     try {
-      line = maskLogLine(message, this.secrets);
+      line = maskLogLine(message, this.preparedSecrets());
     } catch {
       return;
     }
@@ -147,7 +160,7 @@ export class LspLog implements Logger {
         this.writeFailed = true;
         this.forward(
           'warn',
-          maskLogLine(`log file write failed: ${(e as Error).message}`, this.secrets),
+          maskLogLine(`log file write failed: ${(e as Error).message}`, this.preparedSecrets()),
         );
       }
     }
@@ -171,7 +184,7 @@ export class LspLog implements Logger {
         this.rotationFailed = true;
         this.forward(
           'warn',
-          maskLogLine(`log file rotation failed: ${(e as Error).message}`, this.secrets),
+          maskLogLine(`log file rotation failed: ${(e as Error).message}`, this.preparedSecrets()),
         );
       }
     }
