@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   closeAction,
+  launchChanged,
   mergeConfiguration,
   otherSections,
   sameLaunch,
@@ -132,5 +133,40 @@ describe('sameLaunch', () => {
     expect(sameLaunch(refused('no CLI'), refused('other'))).toBe(false);
     expect(sameLaunch(refused('no CLI'), run(bundled))).toBe(false);
     expect(sameLaunch(null, run(bundled))).toBe(false);
+  });
+});
+
+describe('launchChanged', () => {
+  const command = (engines: string): ServerCommand => ({
+    ok: true,
+    command: '/ext/bin/qualor',
+    args: ['lsp', '--stdio', '--engines-dir', engines],
+    env: {},
+    cli: 'bundled',
+  });
+
+  it('logs a launch command that cannot be built, message only, and keeps the running LSP', () => {
+    const logged: string[] = [];
+    const error = new Error("EACCES: permission denied, mkdir '/storage/no-engines'");
+    const changed = launchChanged(
+      command('/ext/engines'),
+      () => {
+        throw error;
+      },
+      (line) => logged.push(line),
+    );
+    expect(changed).toBe(false);
+    expect(logged).toEqual([
+      "Qualor did not apply the changed settings: EACCES: permission denied, mkdir '/storage/no-engines'",
+    ]);
+    // The message only: no stack frame.
+    expect(logged.join('\n')).not.toContain('    at ');
+  });
+
+  it('restarts only for another launch', () => {
+    const log = (): void => undefined;
+    expect(launchChanged(command('/a'), () => command('/a'), log)).toBe(false);
+    expect(launchChanged(command('/a'), () => command('/b'), log)).toBe(true);
+    expect(launchChanged(null, () => command('/a'), log)).toBe(true);
   });
 });

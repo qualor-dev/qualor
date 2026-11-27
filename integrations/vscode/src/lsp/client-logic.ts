@@ -70,3 +70,24 @@ export function sameLaunch(running: ServerCommand | null, next: ServerCommand): 
     running.args.every((arg, i) => arg === next.args[i])
   );
 }
+
+/**
+ * Whether the LSP must restart for a new launch command. `next` builds it and throws when a folder
+ * it names cannot be created: that is logged (the message only) and counts as no change, so the
+ * running LSP keeps the command it started with.
+ */
+export function launchChanged(
+  running: ServerCommand | null,
+  next: () => ServerCommand,
+  log: (line: string) => void,
+): boolean {
+  let command: ServerCommand;
+  try {
+    command = next();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(`Qualor did not apply the changed settings: ${message}`);
+    return false;
+  }
+  return !sameLaunch(running, command);
+}

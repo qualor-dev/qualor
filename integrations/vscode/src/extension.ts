@@ -22,7 +22,7 @@ import {
 } from './constants';
 import { serverHttp, userAgent, type HttpFn } from './http';
 import { QualorClient } from './lsp/client';
-import { sameLaunch } from './lsp/client-logic';
+import { launchChanged } from './lsp/client-logic';
 import { RedactingChannel } from './lsp/output';
 import {
   EMPTY_ENGINES,
@@ -299,17 +299,20 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     pushTokens();
     statusBar.update();
   };
-  /** Restarts the LSP when its launch command changed (enginesPath, cliPath, trust); false if not. */
+  /**
+   * Restarts the LSP when its launch command changed (enginesPath, cliPath, trust); false if not.
+   * A command that cannot be built is logged and leaves the running LSP as it is.
+   */
   const restartIfLaunchChanged = (): boolean => {
-    let next: ServerCommand;
-    try {
-      next = launchCommand(context, testMode);
-    } catch {
-      return false; // the start reports it
-    }
-    if (sameLaunch(launched, next)) return false;
-    void client.restart();
-    return true;
+    const changed = launchChanged(
+      launched,
+      () => launchCommand(context, testMode),
+      (line) => {
+        output.warn(line);
+      },
+    );
+    if (changed) void client.restart();
+    return changed;
   };
 
   /** The one source of the folder name in both picker placeholders. */
