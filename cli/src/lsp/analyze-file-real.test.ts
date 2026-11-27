@@ -1,0 +1,218 @@
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { parseConfig, type Report, type ReportFinding } from '@qualor/shared';
+import { parse } from 'yaml';
+import { expect, it } from 'vitest';
+import { gitleaksAnalyzer } from '../analyzers/gitleaks';
+import { createQualorAnalyzer } from '../analyzers/qualor';
+import { ruffAnalyzer } from '../analyzers/ruff';
+import { describeWithLocalEngines, localEnginesDir, localRulesDir } from '../../test/analyzers';
+import { FIXTURES_DIR } from '../../test/fixtures';
+import { commitAll, gitSync, initRepo, SCAN_TEST_ENV } from '../../test/git';
+import { dryRunReport, localRows, reportRows } from '../../test/lsp-parity';
+import { useTempDirs } from '../../test/tmp';
+import { analyzeFile, type AnalyzeFileResult, type LocalEngine } from './analyze-file';
+
+const tmp = useTempDirs();
+
+const ALL: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
+/** The engine each fixture is there for: its findings must not be empty. */
+const FIXTURE_ENGINE: Readonly<Record<string, LocalEngine>> = {
+  'qualor-security': 'qualor',
+  'mixed-secrets': 'gitleaks',
+  'python-basic': 'ruff',
+  'llm-prompts': 'gitleaks',
+};
+/**
+ * Skip reasons that say an engine has nothing to analyse (in the scan, or in one file): the
+ * runner's (`no python files in scope`) and the adapters' own.
+ */
+const NOTHING_TO_ANALYSE =
+  /^no (main|Python|JavaScript, TypeScript, Python, Java, Go or C#|[a-z]+(?:\/[a-z]+)*) files in scope$/;
+
+interface Engines {
+  enginesDir: string;
+  rulesDir: string;
+  /** The scan's and `analyzeFile`'s environment: the engines directory first on PATH, the pack. */
+  env: Record<string, string | undefined>;
+}
+
+/** The engines directory and the pack, which the run requires. */
+function engines(): Engines {
+  const enginesDir = localEnginesDir();
+  const rulesDir = localRulesDir();
+  expect(
+    enginesDir,
+    'opengrep, gitleaks and ruff are not installed in one directory (tools/analyzers/install.sh)',
+  ).not.toBeNull();
+  expect(
+    rulesDir,
+    'the rules pack is not installed (tools/analyzers/install-qualor-rules.sh)',
+  ).not.toBeNull();
+  const dirs = enginesDir as string;
+  // git (the scan needs its history) keeps its own place on PATH, after the engines.
+  const PATH = [dirs, SCAN_TEST_ENV['PATH']].filter((p) => p !== undefined).join(path.delimiter);
+  return {
+    enginesDir: dirs,
+    rulesDir: rulesDir as string,
+    env: { ...SCAN_TEST_ENV, PATH, QUALOR_RULES_DIR: rulesDir as string },
+  };
+}
+
+/** A one-commit git copy of `fixture`, `prepare` applied before the commit. */
+function gitCopy(fixture: string, prepare: (dir: string) => void = () => undefined): string {
+  const dir = tmp('qualor-lsp-real-');
+  cpSync(path.join(FIXTURES_DIR, fixture), dir, { recursive: true });
+  prepare(dir);
+  initRepo(dir);
+  commitAll(dir, 'fixture');
+  return dir;
+}
+
+/** `qualor scan --dry-run` of `repo` with the scan's adapters for the three local engines. */
+function scan(repo: string, e: Engines): Promise<Report> {
+  return dryRunReport(repo, [createQualorAnalyzer(), gitleaksAnalyzer, ruffAnalyzer], e.env);
+}
+
+/** `analyzeFile` on `relPath` of `repo`, the buffer being the file on disk unless `text` is given. */
+function analyze(
+  repo: string,
+  relPath: string,
+  e: Engines,
+  text = readFileSync(path.join(repo, ...relPath.split('/')), 'utf8'),
+): Promise<AnalyzeFileResult> {
+  return analyzeFile(
+    {
+      root: repo,
+      relPath,
+      text,
+      config: parseConfig(parse(readFileSync(path.join(repo, 'qualor.yml'), 'utf8'))),
+      engines: { enginesDir: e.enginesDir, rulesDir: e.rulesDir, enabled: new Set(ALL) },
+      workDir: tmp('qualor-lsp-work-'),
+      signal: new AbortController().signal,
+    },
+    { env: e.env },
+  );
+}
+
+/** Every local engine of the scan ran, or had nothing to analyse. */
+function expectEnginesRan(report: Report): void {
+  for (const engine of report.engines.filter((x) => (ALL as string[]).includes(x.id))) {
+    const fine = engine.status === 'ok' || NOTHING_TO_ANALYSE.test(engine.reason ?? '');
+    expect(fine, `${engine.id}: ${engine.status} ${engine.reason ?? ''}`).toBe(true);
+  }
+}
+
+/** The file's local engines ran, or had nothing to analyse in it. */
+function expectRan(result: AnalyzeFileResult, file: string): void {
+  expect(
+    result.skipped.filter((s) => !NOTHING_TO_ANALYSE.test(s.reason)),
+    file,
+  ).toEqual([]);
+}
+
+const ofEngine = (findings: readonly ReportFinding[], engine: string) =>
+  findings.filter((f) => f.engineId === engine);
+
+describeWithLocalEngines()(
+  'analyzeFile and qualor scan --dry-run (real OpenGrep, Gitleaks, Ruff and pack)',
+  { timeout: 600_000 },
+  () => {
+    it.each(['qualor-security', 'mixed-secrets', 'python-basic', 'llm-prompts'])(
+      "gives the scan's rule keys, severities, qualities, messages and fingerprints for every file of %s",
+      async (fixture) => {
+        const e = engines();
+        const repo = gitCopy(fixture);
+        const report = await scan(repo, e);
+        expectEnginesRan(report);
+        const files = gitSync(repo, 'ls-files').split('\n');
+        const listed = new Set(report.files.map((f) => f.path));
+        for (const p of listed) expect(files, p).toContain(p);
+        const local: ReportFinding[] = [];
+        for (const file of files) {
+          const result = await analyze(repo, file, e);
+          if (!listed.has(file)) {
+            expect(result.inScope, file).toBe(false);
+            continue;
+          }
+          expect(result.inScope, file).toBe(true);
+          expectRan(result, file);
+          expect(localRows(result), file).toEqual(reportRows(report, file));
+          local.push(...result.findings.map((f) => f.finding));
+        }
+        const engine = FIXTURE_ENGINE[fixture] as LocalEngine;
+        expect(ofEngine(local, engine), engine).not.toEqual([]);
+        expect(local).toHaveLength(
+          report.findings.filter((f) => (ALL as string[]).includes(f.engineId)).length,
+        );
+      },
+    );
+
+    it('keeps a .gitleaksignore entry working on one file', async () => {
+      const e = engines();
+      const [leak] = ofEngine((await scan(gitCopy('mixed-secrets'), e)).findings, 'gitleaks');
+      const at = leak?.location;
+      if (leak === undefined || at === null || at === undefined) {
+        throw new Error('the scan of mixed-secrets found no Gitleaks finding');
+      }
+      const entry = `${at.path}:${leak.ruleId}:${at.startLine}`;
+      const repo = gitCopy('mixed-secrets', (dir) => {
+        writeFileSync(path.join(dir, '.gitleaksignore'), `${entry}\n`);
+      });
+      const report = await scan(repo, e);
+      expectEnginesRan(report);
+      expect(ofEngine(report.findings, 'gitleaks'), entry).toEqual([]);
+      const result = await analyze(repo, at.path, e);
+      expectRan(result, at.path);
+      expect(result.timingsMs.gitleaks, 'gitleaks ran').toBeDefined();
+      expect(
+        ofEngine(
+          result.findings.map((f) => f.finding),
+          'gitleaks',
+        ),
+      ).toEqual([]);
+      expect(localRows(result)).toEqual(reportRows(report, at.path));
+    });
+
+    it("gives a CRLF copy of python-basic/app/store.py the scan's findings", async () => {
+      const e = engines();
+      const file = 'app/store.py';
+      const repo = gitCopy('python-basic', (dir) => {
+        const abs = path.join(dir, 'app', 'store.py');
+        const lf = readFileSync(abs, 'utf8').replaceAll('\r\n', '\n');
+        writeFileSync(abs, lf.replaceAll('\n', '\r\n'));
+      });
+      const text = readFileSync(path.join(repo, 'app', 'store.py'), 'utf8');
+      expect(text).toMatch(/^[^\n]*\r\n/);
+      const report = await scan(repo, e);
+      expectEnginesRan(report);
+      const rows = reportRows(report, file);
+      expect(rows.map((r) => r.ruleKey)).toContain('ruff:F401');
+      const result = await analyze(repo, file, e, text);
+      expectRan(result, file);
+      expect(localRows(result)).toEqual(rows);
+    });
+
+    it('names a file whose name starts with "-" after --, so Gitleaks reads it as a file, not a flag', async () => {
+      const e = engines();
+      // The fixture's own fake key (allowed by path in the repository's .gitleaks.toml).
+      const secret = readFileSync(path.join(FIXTURES_DIR, 'mixed-secrets/src/config.ts'), 'utf8');
+      const names = ['-x.ts', '--report-path=x.ts'];
+      const repo = gitCopy('python-basic', (dir) => {
+        for (const name of names) writeFileSync(path.join(dir, name), secret);
+      });
+      const report = await scan(repo, e);
+      expectEnginesRan(report);
+      for (const name of names) {
+        const rows = reportRows(report, name);
+        expect(
+          rows.map((r) => r.ruleKey),
+          name,
+        ).toContain('gitleaks:generic-api-key');
+        const result = await analyze(repo, name, e);
+        expectRan(result, name);
+        expect(localRows(result), name).toEqual(rows);
+      }
+    });
+  },
+);
