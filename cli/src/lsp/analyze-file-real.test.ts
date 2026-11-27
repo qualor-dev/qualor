@@ -193,6 +193,41 @@ describeWithLocalEngines()(
       expect(localRows(result)).toEqual(rows);
     });
 
+    it("sees a CRLF line's end as the scan does: a Gitleaks secret and a Ruff match that end their lines", async () => {
+      const e = engines();
+      const file = 'app/store.py';
+      // The fixture's own fake key (allowed by path in the repository's .gitleaks.toml).
+      const config = readFileSync(path.join(FIXTURES_DIR, 'mixed-secrets/src/config.ts'), 'utf8');
+      const key = /"([A-Za-z0-9]+)"/.exec(config)?.[1];
+      if (key === undefined) throw new Error('mixed-secrets/src/config.ts holds no quoted key');
+      const repo = gitCopy('python-basic', (dir) => {
+        const abs = path.join(dir, 'app', 'store.py');
+        const lf = `${readFileSync(abs, 'utf8').replaceAll('\r\n', '\n')}# api_key: ${key}\n`;
+        writeFileSync(abs, lf.replaceAll('\n', '\r\n'));
+      });
+      const text = readFileSync(path.join(repo, 'app', 'store.py'), 'utf8');
+      const lines = text.split('\r\n');
+      const report = await scan(repo, e);
+      expectEnginesRan(report);
+      const rows = reportRows(report, file);
+      const lineOf = (row: { startLine: number }) => lines[row.startLine - 1] ?? '';
+      // The secret is its line's last token: Gitleaks' match takes the line's \r with it, so the
+      // scan's end column lies one past the visible text (an LF copy would end one column earlier).
+      const leak = rows.find((r) => r.ruleKey === 'gitleaks:generic-api-key');
+      expect(leak, 'the secret ending its CRLF line').toBeDefined();
+      expect(lineOf(leak!).endsWith(key)).toBe(true);
+      expect(leak!.endColumn).toBe(lineOf(leak!).length + 1);
+      // Ruff's S608 (the query built with %) and F401 (import os) end at the end of their lines.
+      for (const code of ['ruff:S608', 'ruff:F401']) {
+        const match = rows.find((r) => r.ruleKey === code);
+        expect(match, code).toBeDefined();
+        expect(match!.endColumn, code).toBe(lineOf(match!).length);
+      }
+      const result = await analyze(repo, file, e, text);
+      expectRan(result, file);
+      expect(localRows(result)).toEqual(rows);
+    });
+
     it('names a file whose name starts with "-" after --, so Gitleaks reads it as a file, not a flag', async () => {
       const e = engines();
       // The fixture's own fake key (allowed by path in the repository's .gitleaks.toml).
