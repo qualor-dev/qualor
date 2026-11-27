@@ -96,6 +96,13 @@ export const ENGINE_BINARIES: Readonly<Record<LocalEngine, string>> = {
   ruff: 'ruff',
 };
 
+/**
+ * The most engine log lines one analysis holds until its secrets are known, and their bytes: room
+ * for the first and the latest lines of a failure, each process's stderr tail (64 KiB) among them.
+ */
+export const HELD_LOG_LINES = 200;
+export const HELD_LOG_BYTES = 256 * 1024;
+
 /** The local engines, in the order the results list them. */
 const LOCAL_ENGINES: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
 const BINARIES: ReadonlySet<string> = new Set(Object.values(ENGINE_BINARIES));
@@ -212,30 +219,93 @@ function preflight(
  * (a warn of the runner's would repeat on every analysis while typing). Engine output (stderr) may
  * quote a secret the run finds, so the lines are written only once the run's secrets are known,
  * after `onSecrets`, masked with them; when they are not known (a cancelled or failed run, a secret
- * scan whose output could not be read), only their count is.
+ * scan whose output could not be read), only their count is. At most `HELD_LOG_LINES` lines and
+ * `HELD_LOG_BYTES` are held (`HeldLines`), and nothing at all when `log` does not write debug.
  */
 function heldLog(log: Logger): {
   logger: Logger;
   write(secrets: readonly string[]): void;
   drop(): void;
 } {
-  const lines: string[] = [];
-  const hold = (message: string): void => {
-    lines.push(message);
-  };
+  const noop = (): void => undefined;
+  // Never written at this level: nothing is held.
+  if (log.level !== 'debug') {
+    return {
+      logger: { level: log.level, error: noop, warn: noop, info: noop, debug: noop },
+      write: noop,
+      drop: noop,
+    };
+  }
+  const held = new HeldLines();
+  const hold = (message: string): void => held.add(message);
   return {
     logger: { level: log.level, error: hold, warn: hold, info: hold, debug: hold },
     write: (secrets) => {
+      const { head, tail, dropped } = held.take();
       const masks = prepareSecrets(secrets);
-      for (const line of lines.splice(0)) log.debug(maskSecrets(line, masks).text);
+      const out = (line: string) => log.debug(maskSecrets(line, masks).text);
+      head.forEach(out);
+      if (dropped > 0) {
+        log.debug(
+          `${dropped} engine log line(s) left out here: more than ${HELD_LOG_LINES} lines or ${HELD_LOG_BYTES / 1024} KiB`,
+        );
+      }
+      tail.forEach(out);
     },
     drop: () => {
-      const count = lines.splice(0).length;
+      const { head, tail, dropped } = held.take();
+      const count = head.length + tail.length + dropped;
       if (count > 0) {
         log.debug(`${count} engine log line(s) left out: the run's secrets are not known`);
       }
     },
   };
+}
+
+/**
+ * The lines of one run, bounded by `HELD_LOG_LINES` and `HELD_LOG_BYTES`: the first lines up to
+ * half of each, then the latest within the other half; the ones between are counted. A line is
+ * never cut (a cut secret could no longer be masked), so one larger than a half is counted only.
+ */
+class HeldLines {
+  private readonly head: string[] = [];
+  private headBytes = 0;
+  private headOpen = true;
+  private readonly tail: { line: string; bytes: number }[] = [];
+  private tailBytes = 0;
+  private dropped = 0;
+
+  add(line: string): void {
+    const bytes = Buffer.byteLength(line);
+    const halfLines = HELD_LOG_LINES / 2;
+    const halfBytes = HELD_LOG_BYTES / 2;
+    if (this.headOpen && this.head.length < halfLines && this.headBytes + bytes <= halfBytes) {
+      this.head.push(line);
+      this.headBytes += bytes;
+      return;
+    }
+    this.headOpen = false;
+    this.tail.push({ line, bytes });
+    this.tailBytes += bytes;
+    while (this.tail.length > halfLines || this.tailBytes > halfBytes) {
+      this.tailBytes -= this.tail.shift()?.bytes ?? 0;
+      this.dropped++;
+    }
+  }
+
+  /** What is held, which is then forgotten. */
+  take(): { head: string[]; tail: string[]; dropped: number } {
+    const out = {
+      head: this.head.splice(0),
+      tail: this.tail.splice(0).map((t) => t.line),
+      dropped: this.dropped,
+    };
+    this.headBytes = 0;
+    this.headOpen = true;
+    this.tailBytes = 0;
+    this.dropped = 0;
+    return out;
+  }
 }
 
 interface Run {

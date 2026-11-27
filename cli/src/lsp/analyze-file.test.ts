@@ -20,13 +20,15 @@ import {
 } from '@qualor/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { Analyzer, Preparation } from '../analyzers/types';
-import { createLogger } from '../log';
+import { createLogger, type Logger } from '../log';
 import { commitAll, initRepo } from '../../test/git';
 import { dryRunReport, fakeEngines, localRows, reportRows } from '../../test/lsp-parity';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import {
   analyzeFile,
   applicableEngines,
+  HELD_LOG_BYTES,
+  HELD_LOG_LINES,
   toLocalFindings,
   type AnalyzeFileDeps,
   type AnalyzeFileInput,
@@ -643,6 +645,106 @@ describe('analyzeFile', () => {
     expect(JSON.stringify(result)).not.toContain(SECRET);
     expect(lines.join('')).not.toContain(SECRET);
     expect(onSecrets).toHaveBeenCalledWith(expect.arrayContaining([SECRET]));
+  });
+
+  describe('engine log lines', () => {
+    /** A Ruff that logs `count` lines, then prints `stderrBytes` on stderr and exits 2. */
+    const chatty = (count: number, line: (i: number) => string, stderrBytes = 0) =>
+      analyzer(
+        'ruff',
+        (ctx) => {
+          for (let i = 0; i < count; i++) ctx.log.warn(line(i));
+          return Promise.resolve(
+            nodeRun(ctx, `process.stderr.write('e'.repeat(${stderrBytes})); process.exit(2);`),
+          );
+        },
+        ['python'],
+      );
+    const LEFT_OUT = /^debug: (\d+) engine log line\(s\) left out here/;
+    async function logged(repo: string, ruff: Analyzer) {
+      const lines: string[] = [];
+      await analyzeFile(input(repo, 'app/a.py', { enabled: ['ruff'] }), {
+        analyzers: { ruff },
+        log: createLogger('debug', (t) => lines.push(t)),
+      });
+      return {
+        kept: lines.filter((l) => !LEFT_OUT.test(l)),
+        leftOut: lines.filter((l) => LEFT_OUT.test(l)),
+      };
+    }
+
+    it('holds at most HELD_LOG_LINES lines and HELD_LOG_BYTES, the first and the latest', async () => {
+      const repo = repoWith({ 'app/a.py': 'import os\n' });
+      // Many short lines, then a 1 MiB stderr (the runner keeps its last 64 KiB).
+      const many = await logged(
+        repo,
+        chatty(5000, (i) => `line ${i}`, 1024 * 1024),
+      );
+      expect(many.kept).toHaveLength(HELD_LOG_LINES);
+      expect(many.kept[0]).toBe('debug: line 0\n');
+      expect(many.kept.some((l) => l.includes('e'.repeat(60 * 1024)))).toBe(true);
+      expect(many.kept.at(-1)).toBe('debug: ruff: failed (exited with code 2)\n');
+      expect(many.leftOut).toHaveLength(1);
+      const dropped = Number(LEFT_OUT.exec(many.leftOut[0] ?? '')?.[1]);
+      expect(dropped).toBeGreaterThanOrEqual(5000 - HELD_LOG_LINES);
+      // Fewer, larger lines: the bytes bound them.
+      const large = await logged(
+        repo,
+        chatty(100, (i) => `${i} ${'x'.repeat(8 * 1024)}`),
+      );
+      expect(Buffer.byteLength(large.kept.join(''))).toBeLessThanOrEqual(HELD_LOG_BYTES + 4096);
+      expect(large.kept.length).toBeLessThan(100);
+      expect(large.kept[0]).toMatch(/^debug: 0 x/);
+      expect(large.kept.some((l) => l.startsWith('debug: 99 x'))).toBe(true);
+      expect(large.leftOut).toHaveLength(1);
+    });
+
+    it('holds no line for a log that does not write debug', async () => {
+      const repo = repoWith({ 'app/a.py': 'import os\n' });
+      const debugCalls: string[] = [];
+      const noop = () => undefined;
+      const log: Logger = {
+        level: 'info',
+        error: noop,
+        warn: noop,
+        info: noop,
+        debug: (m) => debugCalls.push(m),
+      };
+      await analyzeFile(input(repo, 'app/a.py', { enabled: ['ruff'] }), {
+        analyzers: { ruff: chatty(50, (i) => `line ${i}`) },
+        log,
+      });
+      expect(debugCalls).toEqual([]);
+    });
+
+    it("leaves out every line when the secret scan's output cannot be read, and says how many", async () => {
+      const repo = repoWith({ 'app/a.py': 'print("hello")\n' });
+      const fakes = fakeEngines();
+      const gitleaks: Analyzer = {
+        ...fakes.gitleaks,
+        prepare: () => collected({ version: '2.1.0', runs: 'none' }),
+      };
+      const ruff: Analyzer = {
+        ...fakes.ruff,
+        prepare: (ctx) => {
+          ctx.log.warn('ruff says hello');
+          return fakes.ruff.prepare(ctx);
+        },
+      };
+      const lines: string[] = [];
+      const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks', 'ruff'] }), {
+        analyzers: { gitleaks, ruff },
+        log: createLogger('debug', (t) => lines.push(t)),
+      });
+      expect(result.skipped).toEqual([
+        { engine: 'gitleaks', reason: 'SARIF output does not match SARIF 2.1.0' },
+      ]);
+      expect(lines).toEqual([
+        expect.stringMatching(
+          /^debug: [1-9]\d* engine log line\(s\) left out: the run's secrets are not known\n$/,
+        ),
+      ]);
+    });
   });
 
   it('refuses an engines or rules directory inside the workspace folder and never runs a binary planted on PATH or in the folder', async () => {
