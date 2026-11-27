@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import {
@@ -108,6 +109,20 @@ function folderName(uri: string): string {
   }
 }
 
+/** The ends a client talks over, and how its session ends. */
+interface Wire {
+  /** The server's output. */
+  fromServer: NodeJS.ReadableStream;
+  /** The server's input. */
+  toServer: NodeJS.WritableStream;
+  /** The server's exit code, however the session ended. */
+  ended: Promise<number>;
+  /** Called once the session ended: releases the wire. */
+  release(): void;
+  /** Closes the server's input. */
+  endInput(): void;
+}
+
 /**
  * `runLsp` in this process on a pair of in-memory streams, and a client on their other ends. The
  * client keeps every notification and server request it receives; `env` is the CLI's environment
@@ -123,21 +138,93 @@ export function startInProcessLsp(o: {
   const env = o.env ?? {};
   const captured = captureIO({ env });
   const log = createLogger(parseLogLevel(env['QUALOR_LOG_LEVEL']), captured.io.stderr);
-  const client = createMessageConnection(
-    new StreamMessageReader(fromServer),
-    new StreamMessageWriter(toServer),
-  );
-
-  let code: number | null = null;
-  const exited = runLsp(o.flags, captured.io, log, {
+  const ended = runLsp(o.flags, captured.io, log, {
     ...o.deps,
     input: toServer,
     output: fromServer,
-  }).then((c) => {
+  });
+  return Promise.resolve(
+    clientOn({
+      fromServer,
+      toServer,
+      ended,
+      release() {
+        fromServer.destroy();
+        toServer.destroy();
+      },
+      endInput: () => toServer.end(),
+    }),
+  );
+}
+
+/** What a child `qualor lsp` leaves for the test to look at. */
+export type ChildLsp = TestLsp & { stdoutBytes(): Buffer; stderr(): string; pid: number };
+
+const CLI_ROOT = path.resolve(import.meta.dirname, '..');
+
+/**
+ * `node --import tsx <cli>/src/cli.ts lsp --stdio …` with cwd cli/ (the pattern of runner.test.ts).
+ * `env` is added to the test's own; an undefined value removes the variable. The flags are given
+ * as they are, relative or not.
+ */
+export function startChildLsp(o: {
+  flags: LspFlags;
+  env?: Record<string, string | undefined>;
+  extraArgs?: string[];
+}): Promise<ChildLsp> {
+  const args = ['--import', 'tsx', path.join(CLI_ROOT, 'src', 'cli.ts'), 'lsp', '--stdio'];
+  if (o.flags.enginesDir !== null) args.push('--engines-dir', o.flags.enginesDir);
+  if (o.flags.rulesDir !== null) args.push('--rules-dir', o.flags.rulesDir);
+  if (o.flags.logFile !== undefined) args.push('--log-file', o.flags.logFile);
+  args.push(...(o.extraArgs ?? []));
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    QUALOR_TELEMETRY: 'false',
+    ...o.env,
+  };
+  const child = spawn(process.execPath, args, {
+    cwd: CLI_ROOT,
+    env: Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const out: Buffer[] = [];
+  const err: Buffer[] = [];
+  child.stdout.on('data', (c: Buffer) => out.push(c));
+  child.stderr.on('data', (c: Buffer) => err.push(c));
+  const ended = new Promise<number>((resolve, reject) => {
+    child.once('error', reject);
+    // 'close', not 'exit': the output has been read to its end by then.
+    child.once('close', (code, signal) => resolve(code ?? (signal === null ? -1 : -2)));
+  });
+  // The child ending first (a usage error) must not raise EPIPE in the client's writes.
+  child.stdin.on('error', () => undefined);
+  const client = clientOn({
+    fromServer: child.stdout,
+    toServer: child.stdin,
+    ended,
+    release: () => child.kill(),
+    endInput: () => child.stdin.end(),
+  });
+  return Promise.resolve(
+    Object.assign(client, {
+      stdoutBytes: () => Buffer.concat(out),
+      stderr: () => Buffer.concat(err).toString('utf8'),
+      pid: child.pid ?? -1,
+    }),
+  );
+}
+
+/** A client of the server on the other end of `wire`. */
+function clientOn(wire: Wire): TestLsp {
+  const client = createMessageConnection(
+    new StreamMessageReader(wire.fromServer),
+    new StreamMessageWriter(wire.toServer),
+  );
+  let code: number | null = null;
+  const exited = wire.ended.then((c) => {
     code = c;
     client.dispose();
-    fromServer.destroy();
-    toServer.destroy();
+    wire.release();
     return c;
   });
 
@@ -330,9 +417,9 @@ export function startInProcessLsp(o: {
       return await exited;
     },
     async endInput() {
-      if (code === null) toServer.end();
+      if (code === null) wire.endInput();
       return await exited;
     },
   };
-  return Promise.resolve(lsp);
+  return lsp;
 }

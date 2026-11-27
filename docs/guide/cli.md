@@ -138,6 +138,25 @@ Server or SonarQube Cloud. It imports quality profiles as their rule mappings ar
 
 It prints the CLI version, its platform and the bundled grammars.
 
+## `qualor lsp`
+
+```text
+qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--log-file FILE]
+```
+
+The language server the Qualor extension for VS Code starts. You do not run it by hand; the
+extension is not released yet.
+
+| Flag | Meaning |
+| --- | --- |
+| `--stdio` | Speak LSP over stdin and stdout, the only transport. |
+| `--engines-dir DIR` | Absolute directory with OpenGrep, Gitleaks and Ruff. Engines come only from here, never from `PATH` or the repository. Without it, no local analysis runs. |
+| `--rules-dir DIR` | Absolute directory of Qualor's security rules pack. Without it, Qualor's security rules do not run locally. |
+| `--log-file FILE` | Append the log here. It never holds a token or a secret. |
+
+It exits 0 after the editor's `shutdown` and `exit`, 1 when the editor goes away without them, and
+2 on a usage error.
+
 ## Exit codes
 
 | Code | Meaning | What to do |

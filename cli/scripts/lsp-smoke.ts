@@ -1,25 +1,35 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import {
   createProtocolConnection,
+  DidOpenTextDocumentNotification,
+  DocumentDiagnosticRequest,
   ExitNotification,
   InitializedNotification,
   InitializeRequest,
   ShutdownRequest,
   StreamMessageReader,
   StreamMessageWriter,
+  type DocumentDiagnosticReport,
 } from 'vscode-languageserver-protocol/node';
+import { VERSION } from '../src/index';
 import { bun, BUN_VERSION, CLI_DIR, NO_AUTOLOAD } from './targets';
 
 /**
- * `pnpm --filter @qualor/cli smoke:lsp`: compiles `lsp-smoke.entry.ts` with the flags of every
- * shipped binary into a temporary directory (never cli/dist), drives initialize -> initialized ->
- * shutdown -> exit over its stdio and requires exit code 0 within 10 s and a stdout that holds
- * nothing but `Content-Length` frames (design §7.8: stdout is the protocol, nothing else).
+ * `pnpm --filter @qualor/cli smoke:lsp`: compiles `src/entry.bun.ts` with the flags of every
+ * shipped binary into a temporary directory (never cli/dist) as `qualor`, starts
+ * `qualor lsp --stdio --log-file <tmp>` with no engines (the universal VSIX case) and drives
+ * initialize -> initialized -> didOpen of a .py file -> textDocument/diagnostic -> shutdown -> exit.
+ * It requires empty diagnostics, exit code 0 within 10 s and a stdout that holds nothing but
+ * `Content-Length` frames (design §7.8: stdout is the protocol; in Bun the console methods are
+ * native, so only this run shows that the server's console routing holds there).
  */
+
+const TIMEOUT_MS = 10_000;
 
 /** Null when `stdout` is a sequence of well-formed `Content-Length` frames, else the reason. */
 export function framingVerdict(stdout: Buffer): string | null {
@@ -38,37 +48,96 @@ export function framingVerdict(stdout: Buffer): string | null {
   return frames > 0 ? null : 'the server wrote nothing';
 }
 
-async function drive(binary: string): Promise<{ code: number | null; stdout: Buffer }> {
-  const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'inherit'] });
+interface Run {
+  code: number | null;
+  stdout: Buffer;
+  serverName: string | undefined;
+  serverVersion: string | undefined;
+  diagnostics: DocumentDiagnosticReport;
+}
+
+async function drive(
+  binary: string,
+  cwd: string,
+  workspace: string,
+  logFile: string,
+): Promise<Run> {
+  const child = spawn(binary, ['lsp', '--stdio', '--log-file', logFile], {
+    cwd,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
   const chunks: Buffer[] = [];
   child.stdout.on('data', (c: Buffer) => chunks.push(c));
   const exit = new Promise<number | null>((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code) => resolve(code));
   });
-  const timer = setTimeout(() => child.kill(), 10_000);
   const input: Writable = child.stdin;
+  input.on('error', () => undefined);
   const client = createProtocolConnection(
     new StreamMessageReader(child.stdout),
     new StreamMessageWriter(input),
   );
   client.listen();
-  try {
-    await client.sendRequest(InitializeRequest.type, {
+  const folder = pathToFileURL(workspace).href;
+  const file = pathToFileURL(path.join(workspace, 'smoke.py')).href;
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`no exit within ${TIMEOUT_MS / 1000} s`)),
+      TIMEOUT_MS,
+    );
+  });
+  const conversation = async (): Promise<Run> => {
+    const init = await client.sendRequest(InitializeRequest.type, {
       processId: process.pid,
-      rootUri: null,
-      capabilities: {},
+      rootUri: folder,
+      workspaceFolders: [{ uri: folder, name: 'smoke' }],
+      capabilities: { textDocument: { diagnostic: { dynamicRegistration: false } } },
+      initializationOptions: {
+        clientName: 'qualor-smoke',
+        clientVersion: '0.0.0',
+        uriScheme: 'file',
+      },
     });
     await client.sendNotification(InitializedNotification.type, {});
+    await client.sendNotification(DidOpenTextDocumentNotification.type, {
+      textDocument: { uri: file, languageId: 'python', version: 1, text: 'import os\n' },
+    });
+    const diagnostics = await client.sendRequest(DocumentDiagnosticRequest.type, {
+      textDocument: { uri: file },
+    });
     await client.sendRequest(ShutdownRequest.type);
     await client.sendNotification(ExitNotification.type);
     const code = await exit;
-    return { code, stdout: Buffer.concat(chunks) };
+    return {
+      code,
+      stdout: Buffer.concat(chunks),
+      serverName: init.serverInfo?.name,
+      serverVersion: init.serverInfo?.version,
+      diagnostics,
+    };
+  };
+  try {
+    return await Promise.race([conversation(), timedOut]);
   } finally {
     clearTimeout(timer);
     client.dispose();
     child.kill();
   }
+}
+
+/** Null when the run is what the smoke requires, else why not. */
+function verdict(run: Run): string | null {
+  if (run.code !== 0) return `the server exited ${String(run.code)}, expected 0`;
+  if (run.serverName !== 'qualor' || run.serverVersion !== VERSION) {
+    return `serverInfo is ${run.serverName ?? '?'} ${run.serverVersion ?? '?'}, expected qualor ${VERSION}`;
+  }
+  if (run.diagnostics.kind !== 'full' || run.diagnostics.items.length !== 0) {
+    return `the diagnostics are ${JSON.stringify(run.diagnostics)}, expected a full report with no items`;
+  }
+  const framing = framingVerdict(run.stdout);
+  return framing === null ? null : `stdout is not pure LSP framing: ${framing}`;
 }
 
 async function lspSmoke(): Promise<number> {
@@ -80,24 +149,31 @@ async function lspSmoke(): Promise<number> {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'qualor-lsp-smoke-'));
   try {
     const exe = process.platform === 'win32' ? '.exe' : '';
-    const out = path.join(dir, `lsp-smoke${exe}`);
-    const entry = path.join(CLI_DIR, 'scripts', 'lsp-smoke.entry.ts');
+    const out = path.join(dir, `qualor${exe}`);
+    const entry = path.join(CLI_DIR, 'src', 'entry.bun.ts');
     const r = bun(['build', '--compile', ...NO_AUTOLOAD, entry, '--outfile', out], {
       cwd: CLI_DIR,
       stdio: 'inherit',
     });
     if (r.status !== 0) throw new Error(`bun build failed (exit ${r.status ?? 1})`);
-    const { code, stdout } = await drive(out);
-    if (code !== 0) {
-      console.error(`✗ lsp smoke: the server exited ${String(code)}, expected 0`);
+    const workspace = path.join(dir, 'workspace');
+    mkdirSync(workspace);
+    writeFileSync(path.join(workspace, 'smoke.py'), 'import os\n');
+    let run: Run;
+    try {
+      run = await drive(out, dir, workspace, path.join(dir, 'lsp.log'));
+    } catch (e) {
+      console.error(`✗ lsp smoke: ${e instanceof Error ? e.message : String(e)}`);
       return 1;
     }
-    const framing = framingVerdict(stdout);
-    if (framing !== null) {
-      console.error(`✗ lsp smoke: stdout is not pure LSP framing: ${framing}`);
+    const failure = verdict(run);
+    if (failure !== null) {
+      console.error(`✗ lsp smoke: ${failure}`);
       return 1;
     }
-    console.log(`✓ lsp smoke: exit 0 (${process.platform}-${process.arch})`);
+    console.log(
+      `✓ lsp smoke: exit 0 (${process.platform === 'win32' ? 'windows' : process.platform}-${process.arch})`,
+    );
     return 0;
   } finally {
     rmSync(dir, { recursive: true, force: true });

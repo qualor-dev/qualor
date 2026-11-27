@@ -111,6 +111,7 @@ cli-binary:
     - pnpm --filter @qualor/cli smoke:process
     - pnpm --filter @qualor/cli smoke:upload
     - pnpm --filter @qualor/cli smoke:autoload
+    - pnpm --filter @qualor/cli smoke:lsp
     - QUALOR_BIN=cli/dist/qualor-linux-x64 pnpm fixtures
     - QUALOR_BIN=cli/dist/qualor-linux-x64 pnpm exec vitest run --project db server/test/cli-e2e.db.test.ts
   artifacts:
