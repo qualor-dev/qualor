@@ -91,8 +91,10 @@ interface SerializableRequest {
  * whose default serializer emits `method`, `url`, `version`, `host`, `remoteAddress` (from `req.ip`)
  * and `remotePort` (fastify/lib/logger-pino.js, checked against the installed 5.12.5). This keeps the
  * same fields, so no existing log consumer changes, and additionally drops the query string of a URL
- * under `SSO_PATH_PREFIX` (it holds `code` and `state`, sso-scim.md §7.8) and of the stop-watching
- * link under `UNSUBSCRIBE_PATH` or routed to it (its token `t`, mail E3).
+ * under `SSO_PATH_PREFIX` (it holds `code` and `state`, sso-scim.md §7.8), of the stop-watching
+ * link under `UNSUBSCRIBE_PATH` or routed to it (its token `t`, mail E3), and of the repository
+ * lookup under `REPOSITORY_LOOKUP_PATH` or routed to it (its `remote` may carry credentials,
+ * contract C2).
  */
 function reqSerializer(req: SerializableRequest): Record<string, unknown> {
   const url = typeof req.url === 'string' ? req.url : undefined;

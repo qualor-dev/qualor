@@ -137,8 +137,12 @@ describe('GET /projects/by-repository', () => {
     expect([res.statusCode, res.json().code]).toEqual([403, 'TOKEN_NOT_ALLOWED']);
   });
 
-  it('refuses an empty or 2049-character remote with 422', async () => {
+  it('refuses an empty or 2049-character remote with 422, and takes 2048 characters', async () => {
+    const remote = (length: number) => `https://h/g/${'a'.repeat(length - 'https://h/g/'.length)}`;
+    expect(remote(2049)).toHaveLength(2049);
     expect((await get('')).statusCode).toBe(422);
-    expect((await get(`https://h/${'a'.repeat(2041)}`)).statusCode).toBe(422);
+    expect((await get(remote(2049))).statusCode).toBe(422);
+    const longest = await get(remote(2048));
+    expect([longest.statusCode, longest.json()]).toEqual([200, { items: [] }]);
   });
 });
