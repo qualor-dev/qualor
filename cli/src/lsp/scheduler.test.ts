@@ -35,8 +35,13 @@ const PATH = 'src/app.js';
 const ALL: ReadonlySet<LocalEngine> = new Set(['qualor', 'gitleaks', 'ruff']);
 const TYPING: ReadonlySet<LocalEngine> = new Set(['gitleaks', 'ruff']);
 const None = CancellationToken.None;
+/** Ten different lines. */
+const TEXT = 'a();\nb();\neval(x);\nc();\nd();\ne();\nf();\ng();\nh();\ni();\n';
 /** Ten lines; lines 3 and 8 hold the same code with the same two lines either side. */
-const TEXT = 'a();\nb();\neval(x);\nc();\nd();\na();\nb();\neval(x);\nc();\nd();\n';
+const TWINS = 'a();\nb();\neval(x);\nc();\nd();\na();\nb();\neval(x);\nc();\nd();\n';
+/** Five lines that flag their middle one (line 3 of the block). */
+const BLOCK = ['d();', 'e();', 'eval(x);', 'g();', 'h();'];
+const lines = (...l: string[]): string => `${l.join('\n')}\n`;
 
 function editLine(text: string, line: number, replacement: string): string {
   const lines = text.split('\n');
@@ -204,15 +209,90 @@ describe('carryOver', () => {
   it('recomputes the fingerprints of the findings it keeps', () => {
     // Two equal findings: occurrences 0 (line 3) and 1 (line 8) of one fingerprint key.
     const previous = local(
-      located(TEXT, 'qualor', 'js.eval', 3),
-      located(TEXT, 'qualor', 'js.eval', 8),
+      located(TWINS, 'qualor', 'js.eval', 3),
+      located(TWINS, 'qualor', 'js.eval', 8),
     );
     expect(previous[0]?.fingerprint).not.toBe(previous[1]?.fingerprint);
-    // Line 1 is in the context of line 3 only: line 8 stays and becomes occurrence 0.
-    const kept = carryOver(previous, editLine(TEXT, 1, 'z();'), 'qualor');
-    expect(kept.map((f) => f.finding.location?.startLine)).toEqual([8]);
+    // Line 1 is in the context of line 3 only: line 8 stays and becomes occurrence 0; line 3's
+    // finding cannot take line 8 too.
+    const kept = carryOver(previous, editLine(TWINS, 1, 'z();'), 'qualor');
+    expect(kept.map((f) => [f.finding.message, f.finding.location?.startLine])).toEqual([
+      ['js.eval on line 8', 8],
+    ]);
     expect(kept.map((f) => f.fingerprint)).toEqual(reportFingerprints(kept.map((f) => f.finding)));
     expect(kept[0]?.fingerprint).toBe(previous[0]?.fingerprint);
+  });
+
+  it('a change above the finding moves it', () => {
+    const text = lines('a();', 'b();', 'c();', ...BLOCK, 'i();', 'j();');
+    const span: ReportFinding = {
+      ...located(text, 'qualor', 'js.span', 6),
+      location: { path: PATH, startLine: 6, startColumn: 3, endLine: 7, endColumn: 4 },
+      snippet: { startLine: 4, lines: BLOCK },
+    };
+    const sl = splitSourceLines(text);
+    span.lineHash = lineHash(sl, 6, 7);
+    span.contextHash = contextHash(sl, 6, 7);
+    const previous = local(located(text, 'qualor', 'js.eval', 6), span);
+
+    // A line inserted above: both move down one line, spans and columns kept.
+    const inserted = carryOver(previous, `new();\n${text}`, 'qualor');
+    expect(inserted.map((f) => f.finding.location)).toEqual([
+      { path: PATH, startLine: 7, startColumn: 1, endLine: 7, endColumn: 5 },
+      { path: PATH, startLine: 7, startColumn: 3, endLine: 8, endColumn: 4 },
+    ]);
+    expect(inserted[1]?.finding.snippet).toEqual({ startLine: 5, lines: BLOCK });
+    expect(inserted.map((f) => f.fingerprint)).toEqual(
+      reportFingerprints(inserted.map((f) => f.finding)),
+    );
+
+    // A line deleted above: both move up one line.
+    const deleted = carryOver(previous, text.slice('a();\n'.length), 'qualor');
+    expect(
+      deleted.map((f) => [f.finding.location?.startLine, f.finding.location?.endLine]),
+    ).toEqual([
+      [5, 5],
+      [5, 6],
+    ]);
+  });
+
+  it('moves a finding to the nearest line where its hashes hold, the line above on a tie', () => {
+    const previous = local(
+      located(lines('a();', 'b();', 'c();', ...BLOCK), 'qualor', 'js.eval', 6),
+    );
+    const at = (text: string) =>
+      carryOver(previous, text, 'qualor').map((f) => f.finding.location?.startLine);
+    // Candidates on lines 4 and 11: 4 is nearer to line 6.
+    expect(at(lines('a();', ...BLOCK, 'y();', 'z();', ...BLOCK))).toEqual([4]);
+    // Candidates on lines 3 and 9, both 3 lines away: the line above wins.
+    expect(at(lines(...BLOCK, 'm();', ...BLOCK))).toEqual([3]);
+  });
+
+  it('moves equal findings to different lines, nearest pairs first', () => {
+    const previous = local(
+      located(TWINS, 'qualor', 'js.eval', 3),
+      located(TWINS, 'qualor', 'js.eval', 8),
+    );
+    const moves = (text: string) =>
+      carryOver(previous, text, 'qualor').map((f) => [
+        f.finding.message,
+        f.finding.location?.startLine,
+      ]);
+    // A line inserted at the top: both move down.
+    expect(moves(`new();\n${TWINS}`)).toEqual([
+      ['js.eval on line 3', 4],
+      ['js.eval on line 8', 9],
+    ]);
+    // The first line deleted: the context of the first eval changes, the second moves to line 7;
+    // the first does not take it (line 8 is the nearer old line).
+    expect(moves(TWINS.slice('a();\n'.length))).toEqual([['js.eval on line 8', 7]]);
+  });
+
+  it('drops a finding whose line is edited, wherever it would have moved', () => {
+    const text = lines('a();', 'b();', 'c();', ...BLOCK, 'i();', 'j();');
+    const previous = local(located(text, 'qualor', 'js.eval', 6));
+    expect(carryOver(previous, editLine(`new();\n${text}`, 7, 'eval(y);'), 'qualor')).toEqual([]);
+    expect(carryOver(previous, editLine(text, 6, 'eval(y);'), 'qualor')).toEqual([]);
   });
 });
 
@@ -340,14 +420,17 @@ describe('AnalysisScheduler', () => {
     expect((await h.scheduler.resultFor(URI, 3, None))?.findings).toEqual([]);
 
     // The carry-over starts from the qualor run, not from the last result: undoing the edit
-    // brings the finding back.
-    h.scheduler.changed(doc(4, far));
+    // brings the finding back, and with a line inserted above it moves down with its line.
+    const moved = `new();\n${far}`;
+    h.scheduler.changed(doc(4, moved));
     vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
     h.at(3).resolve(result([]));
     const back = await h.scheduler.resultFor(URI, 4, None);
-    expect(back?.findings.map((f) => f.ruleKey)).toEqual(['qualor:js.eval']);
+    expect(back?.findings.map((f) => [f.ruleKey, f.finding.location?.startLine])).toEqual([
+      ['qualor:js.eval', 4],
+    ]);
 
-    h.scheduler.saved(doc(4, far));
+    h.scheduler.saved(doc(4, moved));
     expect(h.at(4).engines).toEqual(ALL);
     h.at(4).resolve(result([]));
     await flush();
@@ -399,16 +482,16 @@ describe('AnalysisScheduler', () => {
 
   it('recomputes the fingerprints of the findings it keeps', async () => {
     const h = harness();
-    h.scheduler.opened(doc(1));
+    h.scheduler.opened(doc(1, TWINS));
     const before = local(
-      located(TEXT, 'qualor', 'js.eval', 3),
-      located(TEXT, 'qualor', 'js.eval', 8),
+      located(TWINS, 'qualor', 'js.eval', 3),
+      located(TWINS, 'qualor', 'js.eval', 8),
     );
     h.at(0).resolve(result(before));
     await flush();
 
     // Line 1 is in the context of line 3 only: line 8's finding stays, now occurrence 0.
-    const edited = editLine(TEXT, 1, 'z();');
+    const edited = editLine(TWINS, 1, 'z();');
     h.scheduler.changed(doc(2, edited));
     vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
     h.at(1).resolve(result(local(located(edited, 'gitleaks', 'generic-api-key', 1))));

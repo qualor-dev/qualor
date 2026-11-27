@@ -1,9 +1,9 @@
 import {
   contextHash,
   lineHash,
+  MAX_HASHED_LINES,
   reportFingerprints,
   splitSourceLines,
-  type ReportFinding,
 } from '@qualor/shared';
 import {
   LSPErrorCodes,
@@ -39,32 +39,144 @@ function refingerprinted(findings: readonly LocalFinding[]): LocalFinding[] {
   return findings.map((f, i) => ({ ...f, fingerprint: fingerprints[i] ?? f.fingerprint }));
 }
 
-/** Whether the finding's hashes, taken as the normaliser takes them (report-format §7.3), hold at its lines. */
-function holds(finding: ReportFinding, lines: readonly string[]): boolean {
-  const location = finding.location;
-  if (location === null || location.startLine < 1 || location.startLine > lines.length) {
-    return false;
+/**
+ * Both hashes cover at most MAX_HASHED_LINES flagged lines (report-format §7.3): a longer range
+ * hashes as its first ones, so a span (end line minus start line) above this hashes as this one.
+ */
+const MAX_SPAN = MAX_HASHED_LINES - 1;
+
+/** The lines of a text and, built once per span when needed, the start lines of each lineHash. */
+class LineHashes {
+  private readonly lines: readonly string[];
+  private readonly starts = new Map<number, Map<string, number[]>>();
+
+  constructor(lines: readonly string[]) {
+    this.lines = lines;
   }
-  const end = Math.min(
-    Math.max(location.endLine ?? location.startLine, location.startLine),
-    lines.length,
-  );
-  return (
-    lineHash(lines, location.startLine, end) === finding.lineHash &&
-    contextHash(lines, location.startLine, end) === finding.contextHash
-  );
+
+  /** Whether both hashes of the range from `start` over `span` more lines (clamped) are these. */
+  holds(start: number, span: number, line: string, context: string): boolean {
+    if (start < 1 || start > this.lines.length) return false;
+    const end = this.end(start, span);
+    return (
+      lineHash(this.lines, start, end) === line && contextHash(this.lines, start, end) === context
+    );
+  }
+
+  /** The start lines, ascending, where both hashes of a range over `span` more lines are these. */
+  matches(span: number, line: string, context: string): number[] {
+    let index = this.starts.get(span);
+    if (index === undefined) {
+      index = new Map();
+      for (let start = 1; start <= this.lines.length; start++) {
+        const hash = lineHash(this.lines, start, this.end(start, span));
+        const list = index.get(hash);
+        if (list === undefined) index.set(hash, [start]);
+        else list.push(start);
+      }
+      this.starts.set(span, index);
+    }
+    return (index.get(line) ?? []).filter(
+      (start) => contextHash(this.lines, start, this.end(start, span)) === context,
+    );
+  }
+
+  private end(start: number, span: number): number {
+    return Math.min(start + span, this.lines.length);
+  }
 }
 
-/** The previous findings of `engine` whose lineHash and contextHash still hold at their lines of `text`, re-fingerprinted. */
+/** Equal findings (one rule, one path, both hashes, one span) and the start lines they had. */
+interface EqualFindings {
+  line: string;
+  context: string;
+  span: number;
+  starts: Set<number>;
+}
+
+/**
+ * Where each old start line of equal findings goes: its own line while the hashes hold there,
+ * else the nearest line of the text where both hold (the line above on a tie). Nearest pairs are
+ * taken first and a line takes one old line, so equal findings never pile up on one line; an old
+ * line left without one is dropped.
+ */
+function relocate(group: EqualFindings, hashes: LineHashes): Map<number, number> {
+  const olds = [...group.starts].sort((a, b) => a - b);
+  const out = new Map<number, number>();
+  if (olds.every((old) => hashes.holds(old, group.span, group.line, group.context))) {
+    for (const old of olds) out.set(old, old);
+    return out;
+  }
+  const candidates = hashes.matches(group.span, group.line, group.context);
+  const pairs = olds.flatMap((old) =>
+    candidates.map((to) => ({ old, to, distance: Math.abs(to - old) })),
+  );
+  pairs.sort((a, b) => a.distance - b.distance || a.to - b.to || a.old - b.old);
+  const taken = new Set<number>();
+  for (const { old, to } of pairs) {
+    if (out.has(old) || taken.has(to)) continue;
+    out.set(old, to);
+    taken.add(to);
+  }
+  return out;
+}
+
+/** The finding moved by `delta` lines: its span and columns kept, its snippet moved with it. */
+function moved(f: LocalFinding, delta: number): LocalFinding {
+  const { location, snippet } = f.finding;
+  if (delta === 0 || location === null) return f;
+  return {
+    ...f,
+    finding: {
+      ...f.finding,
+      location: {
+        ...location,
+        startLine: location.startLine + delta,
+        ...(location.endLine !== undefined && { endLine: location.endLine + delta }),
+      },
+      ...(snippet !== undefined && {
+        snippet: { ...snippet, startLine: Math.max(1, snippet.startLine + delta) },
+      }),
+    },
+  };
+}
+
+/**
+ * The previous findings of `engine` whose lineHash and contextHash still hold at a line of
+ * `text`: at their own line, else moved to the nearest such line (the line above on a tie, F6),
+ * re-fingerprinted. Secondary locations are kept as they were.
+ */
 export function carryOver(
   previous: readonly LocalFinding[],
   text: string,
   engine: LocalEngine,
 ): LocalFinding[] {
-  const lines = splitSourceLines(text);
-  return refingerprinted(
-    previous.filter((f) => f.finding.engineId === engine && holds(f.finding, lines)),
-  );
+  const hashes = new LineHashes(splitSourceLines(text));
+  const groups = new Map<string, EqualFindings>();
+  const keys = new Map<LocalFinding, string>();
+  for (const f of previous) {
+    const { location, lineHash: line, contextHash: context } = f.finding;
+    if (f.finding.engineId !== engine || location === null) continue;
+    const span = Math.min(
+      Math.max((location.endLine ?? location.startLine) - location.startLine, 0),
+      MAX_SPAN,
+    );
+    const key = [f.ruleKey, location.path, line, context, span].join('\u0000');
+    const group = groups.get(key) ?? { line, context, span, starts: new Set<number>() };
+    group.starts.add(location.startLine);
+    groups.set(key, group);
+    keys.set(f, key);
+  }
+  const moves = new Map([...groups].map(([key, group]) => [key, relocate(group, hashes)]));
+  const kept: LocalFinding[] = [];
+  for (const f of previous) {
+    const key = keys.get(f);
+    const from = f.finding.location?.startLine;
+    if (key === undefined || from === undefined) continue;
+    const to = moves.get(key)?.get(from);
+    if (to !== undefined) kept.push(moved(f, to - from));
+  }
+  return refingerprinted(kept);
 }
 
 export interface DocumentSnapshot {
@@ -154,7 +266,7 @@ function messageOf(error: unknown): string {
  * most `maxConcurrent` runs at once (an aborted one until it settles); the others queue, first
  * come first served, and a document that changes while queued keeps its place with the newer
  * text. A change run without qualor carries the qualor findings of the last run with qualor over
- * where their lines are unchanged.
+ * while their lines are in the text, moved with them.
  */
 export class AnalysisScheduler {
   private readonly o: SchedulerOptions;
