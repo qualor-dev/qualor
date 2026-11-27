@@ -35,7 +35,7 @@ const KEYS_FILES: Readonly<Record<string, readonly string[]>> = {
   'rubocop-default-keys.json': rubocopDefaultKeys,
 };
 
-export type ProfileLanguage = Exclude<Language, 'other'>;
+export type SonarProfileLanguage = Exclude<Language, 'other'>;
 
 export interface RuleTarget {
   key: string;
@@ -45,7 +45,7 @@ export interface RuleTarget {
 }
 
 export interface SonarLanguage {
-  language: ProfileLanguage;
+  language: SonarProfileLanguage;
   engines: readonly BuiltinEngine[];
 }
 
@@ -61,7 +61,7 @@ const reason = z
   .min(1)
   .max(120)
   .regex(/^[^\n]*$/);
-const profileLanguages = LANGUAGES.filter((l): l is ProfileLanguage => l !== 'other');
+const profileLanguages = LANGUAGES.filter((l): l is SonarProfileLanguage => l !== 'other');
 
 const tableSchema = z.strictObject({
   $comment: z.string().optional(),
