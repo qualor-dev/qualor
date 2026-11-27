@@ -55,8 +55,22 @@ describe('gitleaks file mode and gitleaksRepoFiles', () => {
     const ctx = { ...fakeContext(root, { binaries: bin }), files: [one(root, 'src/config.ts')] };
     const prep = await createGitleaksAnalyzer({ target: 'file' }).prepare(ctx);
     if (!('run' in prep)) throw new Error(JSON.stringify(prep));
-    expect(prep.run.args.slice(0, 2)).toEqual(['dir', path.join('src', 'config.ts')]);
+    expect(prep.run.args[0]).toBe('dir');
+    expect(prep.run.args.slice(-2)).toEqual(['--', path.join('src', 'config.ts')]);
   });
+
+  it.each(['--report-path=x.ts', '-x.ts'])(
+    'in file mode, a file named %s comes after -- and no flag follows it',
+    async (name) => {
+      const root = tmp();
+      const ctx = { ...fakeContext(root, { binaries: bin }), files: [one(root, name)] };
+      const prep = await createGitleaksAnalyzer({ target: 'file' }).prepare(ctx);
+      if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+      const at = prep.run.args.indexOf('--');
+      expect(prep.run.args.slice(at)).toEqual(['--', name]);
+      expect(prep.run.args.indexOf(name)).toBe(at + 1);
+    },
+  );
 
   it('in file mode, skips unless exactly one file is in scope', async () => {
     const root = tmp();

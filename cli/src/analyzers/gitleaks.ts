@@ -231,9 +231,8 @@ async function prepare(ctx: AnalyzerContext, target: 'tree' | 'file'): Promise<P
       command: gitleaks,
       args: [
         // The working tree as it is (not the git history): the same files every other engine sees.
-        // File mode: the one file, named as `dir .` would report it (ignore fingerprints match).
         'dir',
-        target === 'file' ? path.relative(ctx.root, (ctx.files[0] as ScopeFile).absPath) : '.',
+        ...(target === 'tree' ? ['.'] : []),
         '--report-format',
         'sarif',
         '--report-path',
@@ -248,6 +247,12 @@ async function prepare(ctx: AnalyzerContext, target: 'tree' | 'file'): Promise<P
         // Leaks found still exit 0, so any non-zero exit is a real failure (a bad config, …).
         '--exit-code',
         '0',
+        // File mode: the one file, named as `dir .` would report it (ignore fingerprints match).
+        // After `--` (pflag ends flag parsing there) a repository file name starting with `-` can
+        // never be read as a flag.
+        ...(target === 'file'
+          ? ['--', path.relative(ctx.root, (ctx.files[0] as ScopeFile).absPath)]
+          : []),
       ],
       cwd: ctx.root,
       env: deadProxyEnv(),
