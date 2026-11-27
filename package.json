@@ -18,7 +18,7 @@
       "minimatch@^9": "11.0.3",
       "minimatch@^10": "11.0.3",
       "minimatch@^11": "11.0.3",
-      "serialize-javascript": "7.1.4",
+      "mocha>serialize-javascript": "7.1.4",
       "smtp-server>nodemailer": "10.1.4",
       "source-map-js": "1.2.2",
       "undici@^6": "6.29.1",
