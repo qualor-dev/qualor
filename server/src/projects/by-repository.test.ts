@@ -84,4 +84,24 @@ describe('remoteMatches', () => {
       }),
     ).toBe(false);
   });
+
+  it('does not match a bare id under a relative root, and survives a malformed escape in the base', () => {
+    const rooted = { provider: 'gitlab' as const, baseUrl: 'https://example.com/gitlab' };
+    expect(remoteMatches(remote('https://example.com/gitlab/7'), { ...rooted, ref: '7' })).toBe(
+      false,
+    );
+    const guid = '0b6e3c7e-1c9a-4d6b-8a0c-5f2d1e9b7a44';
+    expect(
+      remoteMatches(remote(`https://dev.azure.com/org/${guid}`), {
+        provider: 'azure',
+        baseUrl: 'https://dev.azure.com/org',
+        ref: guid,
+      }),
+    ).toBe(false);
+    const broken = { provider: 'gitlab' as const, baseUrl: 'https://example.com/%zz' };
+    expect(remoteMatches(remote('https://example.com/%zz/g/p'), { ...broken, ref: 'g/p' })).toBe(
+      true,
+    );
+    expect(remoteMatches(remote('https://example.com/g/p'), { ...broken, ref: 'g/p' })).toBe(true);
+  });
 });

@@ -64,10 +64,10 @@ export function remoteMatches(
     return false;
   }
   if (base.hostname.toLowerCase() !== remote.host) return false;
-  const basePath = decodeURIComponent(base.pathname)
-    .replace(/^\/+|\/+$/g, '')
-    .toLowerCase();
+  const basePath = base.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
   const ref = mapping.ref.toLowerCase();
+  // A single-segment ref (a GitLab numeric id, an Azure GUID) never names a remote path.
+  if (!ref.includes('/')) return false;
   return remote.path === ref || (basePath !== '' && remote.path === `${basePath}/${ref}`);
 }
 
