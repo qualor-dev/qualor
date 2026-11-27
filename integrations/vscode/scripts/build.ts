@@ -13,7 +13,8 @@ import { stagedManifest } from './stage';
 
 /**
  * Builds the extension into dist-ext/: dist/extension.js (src/extension.ts with every dependency
- * bundled in, only `vscode` left external), the staged package.json, the licence and, when they
+ * bundled in, only `vscode` left external, minified) and its dist/extension.js.map, the staged
+ * package.json, the licence and, when they
  * exist, media/ and README.md. dist-ext/ is what `vsce package` is pointed at.
  */
 const root = path.resolve(__dirname, '..');
@@ -33,7 +34,9 @@ async function main(): Promise<void> {
     format: 'cjs',
     external: ['vscode'],
     metafile: true,
-    minify: false,
+    // Minified to stay well under the 1 MiB budget (AGENTS.md rule 7); the map keeps stacks readable.
+    minify: true,
+    sourcemap: true,
     logLevel: 'warning',
   });
   mkdirSync(path.dirname(metafile), { recursive: true });
