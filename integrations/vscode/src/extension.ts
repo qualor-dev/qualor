@@ -309,6 +309,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     return true;
   };
 
+  /** The one source of the folder name in both picker placeholders. */
   const folderName = (uri: string): string =>
     folders().find((f) => f.uri.toString() === uri)?.name ?? uri;
   const askProject = async (
@@ -324,6 +325,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
   const picker = new ProjectPicker({
     memory: context.workspaceState,
     platform: process.platform,
+    folderName,
     pick: askProject,
   });
   const statusBar = new StatusBar({
@@ -358,17 +360,11 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
   const selectProject = async (): Promise<void> => {
     const uri = activeFolder()?.uri.toString() ?? statusBar.shownFolder();
     if (uri === undefined) return;
-    const candidates = picker.lastCandidates(uri);
-    if (candidates === null || candidates.length === 0) {
-      await picker.forget(uri);
-      refreshAll();
-      prompts.info(PROJECT_FROM_SETTINGS);
-      return;
-    }
-    const picked = await askProject(candidates, folderName(uri));
-    if (picked === undefined) return;
-    await picker.choose(uri, picked);
+    const result = await picker.pickAgain(uri);
+    if (result === 'dismissed') return;
+    if (result === 'none') await picker.forget(uri);
     refreshAll();
+    if (result === 'none') prompts.info(PROJECT_FROM_SETTINGS);
   };
 
   const signIn = new SignIn({
@@ -510,7 +506,9 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     output,
     client,
     statusBar,
-    refreshTriggers(refreshAll),
+    refreshTriggers(refreshAll, (message, error) => {
+      output.warn(message, error);
+    }),
     vscode.window.onDidChangeActiveTextEditor(() => {
       statusBar.update();
     }),
@@ -544,7 +542,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     // A removed folder's server gets its token cleared; an added one gets it.
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       pushTokens();
-      statusBar.update();
+      statusBar.foldersChanged();
     }),
     // Returns nothing: a command's result reaches any extension that runs it.
     vscode.commands.registerCommand(COMMANDS.signIn, async () => {
@@ -584,6 +582,10 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     },
     accounts: () => provider.getSessions(),
     status: () => statusBar.current(),
+    resetUi: () => {
+      picker.reset();
+      statusBar.reset();
+    },
   });
 }
 

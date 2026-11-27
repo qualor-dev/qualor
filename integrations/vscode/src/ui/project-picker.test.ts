@@ -27,6 +27,7 @@ function setup(pick: (ids: string[], name: string) => Promise<string | undefined
   const picker = new ProjectPicker({
     memory,
     platform: 'linux',
+    folderName: (uri) => decodeURIComponent(uri.split('/').pop() ?? ''),
     pick: (items, name) => {
       asked.push(name);
       return pick(
@@ -108,6 +109,43 @@ describe('ProjectPicker', () => {
     expect(events).toEqual(['start a', 'end a', 'start b']);
     releases[1]?.('p2');
     expect(await second).toEqual({ projectId: 'p2' });
+  });
+
+  it('forgets the kept candidates on reset', async () => {
+    const { picker } = setup(() => Promise.resolve(undefined));
+    await picker.answer({ folderUri: FOLDER, candidates: CANDIDATES });
+    picker.reset();
+    expect(picker.lastCandidates(FOLDER)).toBeNull();
+  });
+
+  it('asks again through the same queue as answer(), one picker at a time', async () => {
+    const events: string[] = [];
+    const releases: Array<(id: string) => void> = [];
+    const { picker, memory } = setup((_ids, name) => {
+      events.push(`start ${name}`);
+      return new Promise((resolve) => {
+        releases.push(resolve);
+      });
+    });
+    const first = picker.answer({ folderUri: 'file:///work/a', candidates: CANDIDATES });
+    await new Promise((r) => setTimeout(r, 10));
+    const again = picker.pickAgain('file:///work/a');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events).toEqual(['start a']);
+    releases[0]?.('p1');
+    await first;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(events).toEqual(['start a', 'start a']);
+    releases[1]?.('p2');
+    expect(await again).toBe('chosen');
+    expect(memory.data.get(STATE_KEYS.project(folderKey('file:///work/a', 'linux')))).toBe('p2');
+  });
+
+  it('pickAgain says none without candidates and dismissed when the pick is dismissed', async () => {
+    const { picker } = setup(() => Promise.resolve(undefined));
+    expect(await picker.pickAgain(FOLDER)).toBe('none');
+    await picker.answer({ folderUri: FOLDER, candidates: CANDIDATES });
+    expect(await picker.pickAgain(FOLDER)).toBe('dismissed');
   });
 
   it('chooses and forgets per folder', async () => {

@@ -48,6 +48,21 @@ export class StatusBar {
     this.update();
   }
 
+  /** A removed folder's binding goes, so a folder added again starts without one. */
+  foldersChanged(): void {
+    const keep = new Set(this.deps.folders().map((uri) => folderKey(uri, this.deps.platform)));
+    for (const key of [...this.bindings.keys()]) {
+      if (!keep.has(key)) this.bindings.delete(key);
+    }
+    this.update();
+  }
+
+  /** The test API's reset: no binding is kept. */
+  reset(): void {
+    this.bindings.clear();
+    this.update();
+  }
+
   /** The folder in view: the active editor's, else the only one, else the first not local. */
   shownFolder(): string | undefined {
     const all = this.deps.folders();

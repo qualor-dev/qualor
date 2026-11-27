@@ -68,6 +68,9 @@ function setup(state: 'running' | 'stopped' = 'running') {
       handled.push(uri);
     },
     status: () => ({ text: '$(check) Qualor: app', tooltip: 't', command: null }),
+    resetUi: () => {
+      calls.push('resetUi');
+    },
     accounts: () =>
       Promise.resolve([
         {
@@ -103,13 +106,13 @@ describe('createTestApi', () => {
     expect(await sessions.list()).toEqual([]);
     expect(globalState.keys()).toEqual(['other.global']);
     expect(workspaceState.keys()).toEqual(['other.workspace']);
-    expect(calls).toEqual(['resetRestartBudget']);
+    expect(calls).toEqual(['resetUi', 'resetRestartBudget']);
   });
 
   it('reset restarts a stopped LSP', async () => {
     const { api, calls } = setup('stopped');
     await api.reset();
-    expect(calls).toEqual(['resetRestartBudget', 'restart']);
+    expect(calls).toEqual(['resetUi', 'resetRestartBudget', 'restart']);
   });
 
   it('drives the LSP and reads the kept trace', () => {

@@ -17,7 +17,10 @@ interface GitExtension {
 }
 
 /** E9: window focus (at most every 30 s), a local branch change, and every 10 minutes. */
-export function refreshTriggers(onRefresh: () => void): vscode.Disposable {
+export function refreshTriggers(
+  onRefresh: () => void,
+  log: (message: string, error: unknown) => void = () => undefined,
+): vscode.Disposable {
   const subscriptions: vscode.Disposable[] = [];
   let disposed = false;
   const throttle = new Throttle(Date.now, FOCUS_GAP_MS);
@@ -50,8 +53,10 @@ export function refreshTriggers(onRefresh: () => void): vscode.Disposable {
     api.repositories.forEach(watch);
     subscriptions.push(api.onDidOpenRepository(watch));
   };
-  // No git extension, or one that is switched off: there is no branch trigger, and no error.
-  attach().catch(() => undefined);
+  // No git extension: no branch trigger, no error. A git extension that fails to attach is logged.
+  attach().catch((error: unknown) => {
+    log('The branch-change trigger could not attach to the git extension.', error);
+  });
 
   return {
     dispose: () => {

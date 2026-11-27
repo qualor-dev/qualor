@@ -51,7 +51,6 @@ describe('status bar and project picker', () => {
     (await api()).setPrompts(prompts);
   });
 
-  // First: the picker keeps the last candidates in memory, and the later tests send some.
   it('qualor.selectProject without candidates points to the settings and refreshes', async () => {
     const before = refreshes();
     await vscode.commands.executeCommand(COMMANDS.selectProject);

@@ -40,6 +40,8 @@ export interface TestApiDeps {
   accounts: () => Promise<readonly AccountSession[]>;
   /** The status bar's current view. */
   status: () => StatusView;
+  /** Drops what the picker and the status bar keep in memory (candidates, bindings). */
+  resetUi: () => void;
 }
 
 export function createTestApi(deps: TestApiDeps): QualorTestApi {
@@ -56,6 +58,7 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
       for (const key of deps.workspaceState.keys()) {
         if (key.startsWith(projectPrefix)) await deps.workspaceState.update(key, undefined);
       }
+      deps.resetUi();
       deps.client.resetRestartBudget();
       if (deps.client.state() === 'stopped') await deps.client.restart();
     },
