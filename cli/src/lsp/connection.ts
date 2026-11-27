@@ -16,7 +16,10 @@ export interface LspConnection {
   /** 0 after shutdown + exit; 1 on exit without shutdown, input end/close, or the parent pid gone. */
   exited: Promise<0 | 1>;
   shutdownReceived(): boolean;
-  /** Ends the protocol connection and clears the parent check. */
+  /**
+   * Ends the protocol connection, clears the parent check and destroys the input stream. After
+   * this nothing of the connection keeps the event loop alive. Idempotent.
+   */
   dispose(): void;
 }
 
@@ -100,6 +103,7 @@ export function createLspConnection(o: {
       o.input.removeListener('end', onEnd);
       o.input.removeListener('close', onEnd);
       connection.dispose();
+      (o.input as { destroy?: () => void }).destroy?.();
     },
   };
 }

@@ -88,4 +88,11 @@ describe('createLspConnection', () => {
     expect(await server.exited).toBe(1);
     expect(isAlive).toHaveBeenCalledWith(4242);
   });
+
+  it('dispose destroys the input stream, and twice is harmless', () => {
+    const { server, toServer } = start();
+    server.dispose();
+    expect(toServer.destroyed).toBe(true);
+    expect(() => server.dispose()).not.toThrow();
+  });
 });

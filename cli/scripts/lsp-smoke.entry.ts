@@ -2,13 +2,12 @@
 // size measurement: the LSP connection on stdio, with an initialize handler that offers nothing.
 import { createLspConnection } from '../src/lsp/connection';
 
-const { connection, exited } = createLspConnection({
+const { connection, exited, dispose } = createLspConnection({
   input: process.stdin,
   output: process.stdout,
 });
 connection.onInitialize(() => ({ capabilities: {} }));
 connection.listen();
 process.exitCode = await exited;
-// Nothing else may keep the event loop alive: the process ends by itself, without process.exit.
-connection.dispose();
-process.stdin.destroy();
+// dispose() releases stdin, so the process ends by itself, without process.exit.
+dispose();
