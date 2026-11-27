@@ -340,6 +340,7 @@ class Session {
     this.lsp = createLspConnection({
       input: deps.input ?? process.stdin,
       output: deps.output ?? process.stdout,
+      log,
       ...(deps.parentCheckMs !== undefined && { parentCheckMs: deps.parentCheckMs }),
     });
     this.scheduler = new AnalysisScheduler({

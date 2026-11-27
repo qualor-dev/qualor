@@ -973,6 +973,31 @@ describe('qualor lsp', () => {
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
+  it("masks the protocol library's own lines, such as a failing handler's message, in the log file and window/logMessage", async () => {
+    const logFile = path.join(tmp('qualor-lsp-log-'), 'lsp.log');
+    const extension: LspExtension = {
+      ...LOCAL_ONLY,
+      attach: (host) => {
+        host.log.addSecrets([SECRET]);
+        host.connection.onNotification('qualor/fails', () => {
+          throw new Error(`the handler read ${SECRET}`);
+        });
+      },
+    };
+    const lsp = await start({ flags: { logFile }, deps: { extension } });
+    await lsp.initialize({ folders: [folderWith().uri] });
+    await lsp.notify('qualor/fails', {});
+    const failed = "Notification handler 'qualor/fails' failed with message: the handler read";
+    await vi.waitFor(() =>
+      expect(lsp.logMessages.map((m) => m.message)).toContainEqual(expect.stringContaining(failed)),
+    );
+    expect(await lsp.shutdownAndExit()).toBe(0);
+    expect(JSON.stringify(lsp.logMessages)).not.toContain(SECRET);
+    const written = readFileSync(logFile, 'utf8');
+    expect(written).toContain(failed);
+    expect(written).not.toContain(SECRET);
+  });
+
   it('writes no secret Gitleaks found to the log file or window/logMessage, even at debug', async () => {
     const text = `import os\nprint("${SECRET}")\ntoken = "${SECRET}"\n`;
     const folder = folderWith({ 'app/a.py': text });

@@ -10,6 +10,7 @@ import {
   StreamMessageWriter,
   type ProtocolConnection,
 } from 'vscode-languageserver-protocol/node';
+import { silentLogger, type Logger } from '../log';
 import { createLspConnection, type LspConnection } from './connection';
 
 interface Harness {
@@ -21,10 +22,17 @@ interface Harness {
 
 const open: Harness[] = [];
 
-function start(opts: { parentCheckMs?: number; isAlive?: (pid: number) => boolean } = {}): Harness {
+function start(
+  opts: { parentCheckMs?: number; isAlive?: (pid: number) => boolean; log?: Logger } = {},
+): Harness {
   const toServer = new PassThrough();
   const fromServer = new PassThrough();
-  const server = createLspConnection({ input: toServer, output: fromServer, ...opts });
+  const server = createLspConnection({
+    input: toServer,
+    output: fromServer,
+    log: silentLogger,
+    ...opts,
+  });
   server.connection.onInitialize(() => ({ capabilities: {} }));
   server.connection.listen();
   const client = createProtocolConnection(
@@ -97,7 +105,12 @@ describe('createLspConnection', () => {
     };
     process.on('unhandledRejection', record);
     try {
-      const { server, client, fromServer } = start();
+      // A log whose every line throws, as sending to a client that is gone did.
+      const fail = (): never => {
+        throw new Error('the connection is disposed');
+      };
+      const log: Logger = { level: 'debug', error: fail, warn: fail, info: fail, debug: fail };
+      const { server, client, fromServer } = start({ log });
       let answer: (() => void) | undefined;
       server.connection.onRequest(
         'test/slow',
@@ -110,8 +123,7 @@ describe('createLspConnection', () => {
       void client.sendRequest('test/slow').catch(() => undefined);
       await vi.waitFor(() => expect(answer).toBeDefined());
       server.dispose();
-      // The reply cannot be written: the protocol connection logs that through the client
-      // console, which throws once the connection is disposed.
+      // The reply cannot be written: the protocol connection logs that, after dispose.
       fromServer.destroy();
       answer?.();
       await new Promise((resolve) => setTimeout(resolve, 50));

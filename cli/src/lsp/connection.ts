@@ -11,6 +11,7 @@ import {
   type InitializeParams,
   type WatchDog,
 } from 'vscode-languageserver';
+import type { Logger as CliLogger } from '../log';
 
 export interface LspConnection {
   connection: Connection;
@@ -35,25 +36,27 @@ function processAlive(pid: number): boolean {
 }
 
 /**
- * The protocol connection reports its own failures (a reply it cannot write) through the client
- * console, whose send throws once the connection is disposed: from a handler that finishes after
- * the session ended, that became an unhandled rejection, which ends the process. Never throws.
+ * The protocol library's own lines (a handler that failed with its message, a malformed message
+ * echoed whole, a reply it cannot write) go to `log`, which masks them like every other line,
+ * never unmasked to the client console. Its `log` level is our debug. Never throws: from a handler
+ * that finishes after the session ended, a throw became an unhandled rejection, which ends the
+ * process.
  */
-function guarded(logger: Logger): Logger {
+function libraryLogger(log: CliLogger): Logger {
   const safe =
-    (log: (message: string) => void) =>
+    (write: (message: string) => void) =>
     (message: string): void => {
       try {
-        log(message);
+        write(message);
       } catch {
         // The connection is gone; there is no one left to tell.
       }
     };
   return {
-    error: safe((m) => logger.error(m)),
-    warn: safe((m) => logger.warn(m)),
-    info: safe((m) => logger.info(m)),
-    log: safe((m) => logger.log(m)),
+    error: safe((m) => log.error(m)),
+    warn: safe((m) => log.warn(m)),
+    info: safe((m) => log.info(m)),
+    log: safe((m) => log.debug(m)),
   };
 }
 
@@ -66,6 +69,8 @@ function guarded(logger: Logger): Logger {
 export function createLspConnection(o: {
   input: NodeJS.ReadableStream;
   output: NodeJS.WritableStream;
+  /** Where the protocol library's own lines go (the session's LspLog). */
+  log: CliLogger;
   parentCheckMs?: number;
   isAlive?: (pid: number) => boolean;
 }): LspConnection {
@@ -101,11 +106,12 @@ export function createLspConnection(o: {
   };
 
   const connection = createConnection(
-    (logger) =>
+    // Not the client console the library hands in: it sends every line to the client unmasked.
+    () =>
       createProtocolConnection(
         new StreamMessageReader(o.input),
         new StreamMessageWriter(o.output),
-        guarded(logger),
+        libraryLogger(o.log),
       ),
     watchDog,
     ProposedFeatures.all,
