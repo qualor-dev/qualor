@@ -12,6 +12,8 @@ class BackoffGate {
   private failures = 0;
   private failedAt = 0;
   private logged = false;
+  /** Counts failures; a load remembers the epoch it started in. */
+  private epoch = 0;
 
   constructor(private readonly now: () => number) {}
 
@@ -21,12 +23,26 @@ class BackoffGate {
     return this.now() >= this.failedAt + wait;
   }
 
-  fail(): void {
-    this.failures += 1;
-    this.failedAt = this.now();
+  /** The epoch a load starts in, to hand back to `fail` / `succeed`. */
+  begin(): number {
+    return this.epoch;
   }
 
-  succeed(): void {
+  /**
+   * Counts a failure once per window: a load that started before the recorded failure (a sibling
+   * batch of the same burst) adds nothing. True when it was counted.
+   */
+  fail(started: number): boolean {
+    if (started !== this.epoch) return false;
+    this.failures += 1;
+    this.epoch += 1;
+    this.failedAt = this.now();
+    return true;
+  }
+
+  /** Resets only for a load that started after the last failure. */
+  succeed(started: number): void {
+    if (started !== this.epoch) return;
     this.failures = 0;
     this.logged = false;
   }
@@ -70,6 +86,35 @@ class Waiters {
   }
 }
 
+/** No token yet: not a server failure, so no backoff. */
+function isNotConnected(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 401 &&
+    (err.code === 'NOT_CONNECTED' || err.code === 'NOT_SIGNED_IN')
+  );
+}
+
+/** Calls a callback so that a throw is logged once and never becomes an unhandled rejection. */
+class Notifier {
+  private logged = false;
+  constructor(private readonly debug: ((line: string) => void) | undefined) {}
+
+  call(name: string, fn: () => void): void {
+    try {
+      fn();
+    } catch {
+      if (this.logged) return;
+      this.logged = true;
+      try {
+        this.debug?.(`${name} callback threw`);
+      } catch {
+        // A throwing logger changes nothing.
+      }
+    }
+  }
+}
+
 function describeFailure(err: unknown): string {
   return err instanceof ApiError && err.status > 0 ? String(err.status) : 'failed';
 }
@@ -90,7 +135,9 @@ export class IssueCache {
   private readonly entries = new Map<string, ServerIssue[]>();
   private readonly loading = new Map<string, Batch>();
   private queue: Batch[] = [];
-  private flushing = false;
+  private immediate: NodeJS.Immediate | undefined;
+  private readonly statusOverrides = new Map<string, ServerIssue['status']>();
+  private readonly notifier: Notifier;
   private dead = false;
   private disposed = false;
   private readonly waiters = new Waiters();
@@ -108,6 +155,7 @@ export class IssueCache {
     },
   ) {
     this.gate = new BackoffGate(o.now ?? Date.now);
+    this.notifier = new Notifier(o.debug);
   }
 
   /** The path's issues, waiting for a running or new load at most waitMs; undefined when not there in time. */
@@ -128,6 +176,8 @@ export class IssueCache {
 
   /** A transition's result, applied at once (the diagnostic goes before the next read). */
   setStatus(issueId: string, status: ServerIssue['status']): void {
+    // Kept for loads still on their way: an older answer must not undo a newer verdict.
+    this.statusOverrides.set(issueId, status);
     for (const [path, issues] of this.entries) {
       if (issues.some((i) => i.id === issueId)) {
         this.entries.set(
@@ -142,6 +192,8 @@ export class IssueCache {
   dispose(): void {
     this.disposed = true;
     this.queue = [];
+    if (this.immediate !== undefined) clearImmediate(this.immediate);
+    this.immediate = undefined;
     this.waiters.dispose();
   }
 
@@ -158,17 +210,15 @@ export class IssueCache {
     }
     batch.paths.push(path);
     this.loading.set(path, batch);
-    if (!this.flushing) {
-      this.flushing = true;
-      queueMicrotask(() => {
-        this.flush();
-      });
-    }
+    // After the current macrotask, so pulls of separate message handlers share a call.
+    this.immediate ??= setImmediate(() => {
+      this.flush();
+    });
     return batch;
   }
 
   private flush(): void {
-    this.flushing = false;
+    this.immediate = undefined;
     const batches = this.queue;
     this.queue = [];
     if (this.disposed) return;
@@ -176,29 +226,38 @@ export class IssueCache {
   }
 
   private async run(batch: Batch): Promise<void> {
+    const started = this.gate.begin();
+    let ok = false;
     try {
       const items = await this.o.load(batch.paths);
-      if (this.disposed) return;
-      this.gate.succeed();
-      for (const path of batch.paths) {
-        this.store(
-          path,
-          items.filter((i) => i.path === path),
-        );
+      if (!this.disposed) {
+        this.gate.succeed(started);
+        for (const path of batch.paths) {
+          this.store(
+            path,
+            items.filter((i) => i.path === path),
+          );
+        }
+        ok = true;
       }
     } catch (err) {
-      if (this.disposed) return;
-      this.fail(err);
+      if (!this.disposed) this.fail(err, started);
     } finally {
       for (const path of batch.paths) this.loading.delete(path);
       batch.settle();
     }
-    if (batch.abandoned && !this.disposed && !this.dead) this.o.onLoaded();
+    if (ok && batch.abandoned && !this.disposed) this.notifier.call('onLoaded', this.o.onLoaded);
   }
 
   private store(path: string, issues: ServerIssue[]): void {
     this.entries.delete(path);
-    this.entries.set(path, issues);
+    this.entries.set(
+      path,
+      issues.map((i) => {
+        const status = this.statusOverrides.get(i.id);
+        return status === undefined ? i : { ...i, status };
+      }),
+    );
     while (this.entries.size > MAX_CACHED_PATHS) {
       const oldest = this.entries.keys().next();
       if (oldest.done === true) break;
@@ -206,15 +265,20 @@ export class IssueCache {
     }
   }
 
-  private fail(err: unknown): void {
+  private fail(err: unknown, started: number): void {
+    if (isNotConnected(err)) return;
     if (err instanceof ApiError && err.status === 404) {
+      if (this.dead) return;
       this.dead = true;
-      this.o.onError(err);
+      this.notifier.call('onError', () => {
+        this.o.onError(err);
+      });
       return;
     }
     // Anything else (5xx, too many pages, no network, a refused token) keeps the last good data.
-    this.gate.fail();
-    if (this.gate.firstFailure()) this.o.debug?.(`GET /issues ${describeFailure(err)}`);
+    if (this.gate.fail(started) && this.gate.firstFailure()) {
+      this.o.debug?.(`GET /issues ${describeFailure(err)}`);
+    }
   }
 }
 
@@ -231,6 +295,7 @@ export class ProfileCache {
   private disposed = false;
   private readonly waiters = new Waiters();
   private readonly gate: BackoffGate;
+  private readonly notifier: Notifier;
 
   constructor(
     private readonly o: {
@@ -242,6 +307,7 @@ export class ProfileCache {
     },
   ) {
     this.gate = new BackoffGate(o.now ?? Date.now);
+    this.notifier = new Notifier(o.debug);
   }
 
   /** A lookup holding the file language's profile and '*', waiting at most waitMs; null when not loaded in time. */
@@ -296,20 +362,20 @@ export class ProfileCache {
     profile: { id: string; unknownRules: 'activate' | 'ignore' },
     load: ProfileLoad,
   ): Promise<void> {
+    const started = this.gate.begin();
     try {
       const rows = await this.o.rows(profile.id);
       if (this.disposed) return;
-      this.gate.succeed();
+      this.gate.succeed(started);
       load.view = {
         unknownRules: profile.unknownRules,
         rows: new Map(rows.map((r) => [r.ruleKey, r])),
       };
     } catch (err) {
       if (this.disposed) return;
-      // Forgotten, so the next lookup after the backoff asks again.
+      // Forgotten, so the next lookup after the backoff (or a token) asks again.
       this.loads.delete(profile.id);
-      this.gate.fail();
-      if (this.gate.firstFailure()) {
+      if (!isNotConnected(err) && this.gate.fail(started) && this.gate.firstFailure()) {
         this.o.debug?.(`GET /quality-profiles/rules ${describeFailure(err)}`);
       }
     } finally {
@@ -318,7 +384,7 @@ export class ProfileCache {
     // One report for a batch: the last abandoned load to land says so.
     if (load.view !== null && !this.disposed && this.inFlight === 0 && this.anyAbandoned()) {
       for (const l of this.loads.values()) l.abandoned = false;
-      this.o.onLoaded();
+      this.notifier.call('onLoaded', this.o.onLoaded);
     }
   }
 

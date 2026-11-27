@@ -226,6 +226,143 @@ describe('IssueCache', () => {
   });
 });
 
+const flushTicks = async () => {
+  for (let i = 0; i < 5; i += 1) await new Promise<void>((r) => setImmediate(r));
+};
+const unavailable = () => new ApiError(503, 'UNAVAILABLE', 'down', null);
+const some = (path: string): ServerIssue => ({ ...issue(1, path), id: `id-${path}` });
+
+describe('IssueCache concurrency and robustness', () => {
+  it('counts concurrent failures once, so the first backoff is BACKOFF_MS[0]', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const load = vi.fn<(paths: readonly string[]) => Promise<ServerIssue[]>>(() =>
+      Promise.reject(unavailable()),
+    );
+    const cache = new IssueCache({
+      load,
+      onLoaded: vi.fn(),
+      onError: vi.fn(),
+      now: () => Date.now(),
+    });
+    const paths = Array.from({ length: 45 }, (_, i) => `f${i}`);
+    await Promise.all(paths.map((p) => cache.get(p, 1_000)));
+    expect(load).toHaveBeenCalledTimes(3);
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[0] ?? 0));
+    await cache.get('f0', 1_000);
+    expect(load).toHaveBeenCalledTimes(4);
+    cache.dispose();
+  });
+
+  it('does not let a parallel success erase a failure', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const load = vi.fn((paths: readonly string[]) =>
+      paths.includes('f0')
+        ? Promise.reject<ServerIssue[]>(unavailable())
+        : Promise.resolve(paths.map(some)),
+    );
+    const cache = new IssueCache({
+      load,
+      onLoaded: vi.fn(),
+      onError: vi.fn(),
+      now: () => Date.now(),
+    });
+    const paths = Array.from({ length: 25 }, (_, i) => `f${i}`);
+    await Promise.all(paths.map((p) => cache.get(p, 1_000)));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(await cache.get('f0', 1_000)).toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[0] ?? 0));
+    await cache.get('f0', 1_000);
+    expect(load).toHaveBeenCalledTimes(3);
+    cache.dispose();
+  });
+
+  it('keeps a status set while the path was loading', async () => {
+    let release: (v: ServerIssue[]) => void = () => undefined;
+    const load = vi.fn(
+      () =>
+        new Promise<ServerIssue[]>((r) => {
+          release = r;
+        }),
+    );
+    const cache = new IssueCache({ load, onLoaded: vi.fn(), onError: vi.fn() });
+    expect(await cache.get('a', 10)).toBeUndefined();
+    cache.setStatus('id-a', 'false_positive');
+    release([some('a')]);
+    await flushTicks();
+    expect((await cache.get('a', 0))?.[0]?.status).toBe('false_positive');
+    cache.dispose();
+  });
+
+  it('survives a throwing onLoaded and onError', async () => {
+    const debug = vi.fn<(line: string) => void>();
+    let release: (v: ServerIssue[]) => void = () => undefined;
+    let n = 0;
+    const load = vi.fn(
+      () =>
+        new Promise<ServerIssue[]>((resolve, reject) => {
+          n += 1;
+          if (n === 1) release = resolve;
+          else reject(new ApiError(404, 'NOT_FOUND', 'gone', null));
+        }),
+    );
+    const cache = new IssueCache({
+      load,
+      onLoaded: () => {
+        throw new Error('loaded boom');
+      },
+      onError: () => {
+        throw new Error('error boom');
+      },
+      debug,
+    });
+    expect(await cache.get('a', 10)).toBeUndefined();
+    release([some('a')]);
+    await flushTicks();
+    expect(await cache.get('a', 0)).toHaveLength(1);
+    expect(await cache.get('b', 1_000)).toBeUndefined();
+    await flushTicks();
+    expect(debug).toHaveBeenCalledTimes(1);
+    cache.dispose();
+  });
+
+  it('shares one call between enqueues from separate macrotasks', async () => {
+    const load = vi.fn((paths: readonly string[]) => Promise.resolve(paths.map(some)));
+    const cache = new IssueCache({ load, onLoaded: vi.fn(), onError: vi.fn() });
+    const a = cache.get('a', 1_000);
+    await new Promise<void>((r) => process.nextTick(r));
+    const b = cache.get('b', 1_000);
+    await Promise.all([a, b]);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(load.mock.calls[0]?.[0]).toEqual(['a', 'b']);
+    cache.dispose();
+  });
+
+  it.each(['NOT_CONNECTED', 'NOT_SIGNED_IN'])('opens no backoff for %s', async (code) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let n = 0;
+    const debug = vi.fn();
+    const load = vi.fn((paths: readonly string[]) => {
+      n += 1;
+      return n === 1
+        ? Promise.reject<ServerIssue[]>(new ApiError(401, code, 'no token', null))
+        : Promise.resolve(paths.map(some));
+    });
+    const cache = new IssueCache({
+      load,
+      onLoaded: vi.fn(),
+      onError: vi.fn(),
+      debug,
+      now: () => Date.now(),
+    });
+    expect(await cache.get('a', 1_000)).toBeUndefined();
+    expect(await cache.get('a', 1_000)).toHaveLength(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(debug).not.toHaveBeenCalled();
+    cache.dispose();
+  });
+});
+
 describe('ProfileCache', () => {
   const row = (ruleKey: string): ProfileRow => ({
     ruleKey,
@@ -265,6 +402,26 @@ describe('ProfileCache', () => {
     expect(lookup?.('*')?.unknownRules).toBe('activate');
     expect(lookup?.('java')).toBeNull();
     expect(rows).toHaveBeenCalledTimes(2);
+    cache.dispose();
+  });
+
+  it('does not re-ask a failing profile because "*" succeeded', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = vi.fn((id: string) =>
+      id === 'ts' ? Promise.reject<ProfileRow[]>(unavailable()) : Promise.resolve<ProfileRow[]>([]),
+    );
+    const cache = new ProfileCache({
+      profiles: [
+        { language: 'typescript', profile: { id: 'ts', unknownRules: 'ignore' } },
+        { language: '*', profile: { id: 'any', unknownRules: 'activate' } },
+      ],
+      rows,
+      onLoaded: vi.fn(),
+      now: () => Date.now(),
+    });
+    expect(await cache.lookup('typescript', 1_000)).toBeNull();
+    expect(await cache.lookup('typescript', 1_000)).toBeNull();
+    expect(rows.mock.calls.filter((c) => c[0] === 'ts')).toHaveLength(1);
     cache.dispose();
   });
 
