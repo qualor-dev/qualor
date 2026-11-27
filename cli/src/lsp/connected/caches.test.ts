@@ -1,0 +1,301 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { startFakeQualor, type FakeIssue } from '../../../test/fake-qualor';
+import { useTestServers } from '../../../test/http';
+import { ApiError, httpConnectedApi, type ProfileRow, type ServerIssue } from './api';
+import { IssueCache, ProfileCache } from './caches';
+import { BACKOFF_MS, MAX_CACHED_PATHS, MAX_PATHS_PER_CALL, SERVER_WAIT_MS } from './limits';
+import { TokenStore } from './tokens';
+
+const BRANCH = '00000000-0000-7000-8000-000000000003';
+const serve = useTestServers();
+
+function issue(n: number, path: string): FakeIssue {
+  return {
+    id: `issue-${n}`,
+    branchId: BRANCH,
+    ruleKey: 'eslint:no-eval',
+    engine: 'eslint',
+    cwe: [95],
+    severity: 'high',
+    status: 'open',
+    message: `finding ${n}`,
+    path,
+    startLine: 1,
+    startColumn: 0,
+    endLine: 1,
+    endColumn: 4,
+    fingerprint: `fp-${n}`,
+    lineHash: `lh-${n}`,
+    contextHash: `ch-${n}`,
+  };
+}
+
+async function setup(issues: FakeIssue[]) {
+  const fake = await startFakeQualor(serve, { issues });
+  const tokens = new TokenStore();
+  tokens.set({ serverUrl: fake.url, accessToken: fake.token, kind: 'pat' });
+  const api = httpConnectedApi({
+    serverUrl: fake.url,
+    tokens,
+    onExpired: () => undefined,
+    tokenWaitMs: 500,
+  });
+  const onLoaded = vi.fn<() => void>();
+  const onError = vi.fn<(err: unknown) => void>();
+  const debug = vi.fn<(line: string) => void>();
+  const cache = new IssueCache({
+    load: (paths) => api.issues(BRANCH, paths),
+    onLoaded,
+    onError,
+    now: () => Date.now(),
+    debug,
+  });
+  const issueRequests = () => fake.requests.filter((r) => r.url.startsWith('/api/v0/issues'));
+  return { fake, cache, onLoaded, onError, debug, issueRequests };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('IssueCache', () => {
+  it('answers within the wait budget while the server is slow, then reports the load once', async () => {
+    const { fake, cache, onLoaded, issueRequests } = await setup([issue(1, 'src/a.ts')]);
+    fake.delay('issues', 2_000);
+    const t0 = performance.now();
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => cache.get('src/a.ts', SERVER_WAIT_MS)),
+    );
+    expect(performance.now() - t0).toBeLessThan(SERVER_WAIT_MS + 200);
+    expect(results.every((r) => r === undefined)).toBe(true);
+    expect(issueRequests()).toHaveLength(1);
+    await vi.waitFor(() => expect(onLoaded).toHaveBeenCalledTimes(1), { timeout: 4_000 });
+    expect((await cache.get('src/a.ts', 0))?.map((i) => i.id)).toEqual(['issue-1']);
+    cache.dispose();
+  });
+
+  it('does not report a load nobody stopped waiting for', async () => {
+    const { cache, onLoaded } = await setup([issue(1, 'src/a.ts')]);
+    expect(await cache.get('src/a.ts', 5_000)).toHaveLength(1);
+    expect(onLoaded).not.toHaveBeenCalled();
+    cache.dispose();
+  });
+
+  it('batches the paths of one tick into calls of at most 20', async () => {
+    const paths = Array.from({ length: 45 }, (_, i) => `src/f${String(i).padStart(2, '0')}.ts`);
+    const { cache, issueRequests } = await setup(paths.map((p, i) => issue(i, p)));
+    const results = await Promise.all(paths.map((p) => cache.get(p, 5_000)));
+    expect(results.every((r) => r?.length === 1)).toBe(true);
+    const calls = issueRequests();
+    expect(calls).toHaveLength(3);
+    for (const c of calls) {
+      expect(new URL(c.url, 'http://x').searchParams.getAll('path').length).toBeLessThanOrEqual(
+        MAX_PATHS_PER_CALL,
+      );
+    }
+    cache.dispose();
+  });
+
+  it('keeps the last good issues after a 5xx and does not ask again before the backoff ends', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { fake, cache, debug, issueRequests } = await setup([
+      issue(1, 'src/a.ts'),
+      issue(2, 'src/b.ts'),
+    ]);
+    expect(await cache.get('src/a.ts', 5_000)).toHaveLength(1);
+    expect(issueRequests()).toHaveLength(1);
+    fake.fail('issues', 503, 'UNAVAILABLE');
+    expect(await cache.get('src/b.ts', 5_000)).toBeUndefined();
+    expect(issueRequests()).toHaveLength(2);
+    expect(debug).toHaveBeenCalledTimes(1);
+    expect(debug.mock.calls[0]?.[0]).toBe('GET /issues 503');
+    // The old path is still served, and nothing goes out inside the backoff.
+    expect(await cache.get('src/a.ts', 5_000)).toHaveLength(1);
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[0] ?? 0) - 1);
+    expect(await cache.get('src/b.ts', 5_000)).toBeUndefined();
+    expect(issueRequests()).toHaveLength(2);
+    vi.setSystemTime(Date.now() + 1);
+    expect(await cache.get('src/b.ts', 5_000)).toHaveLength(1);
+    expect(issueRequests()).toHaveLength(3);
+    cache.dispose();
+  });
+
+  it('counts failures up the backoff ladder and resets it on success', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { fake, cache, issueRequests } = await setup([issue(1, 'src/a.ts')]);
+    fake.fail('issues', 503, 'UNAVAILABLE', { count: 2 });
+    await cache.get('src/a.ts', 5_000);
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[0] ?? 0));
+    await cache.get('src/a.ts', 5_000);
+    expect(issueRequests()).toHaveLength(2);
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[1] ?? 0) - 1);
+    await cache.get('src/a.ts', 5_000);
+    expect(issueRequests()).toHaveLength(2);
+    vi.setSystemTime(Date.now() + 1);
+    expect(await cache.get('src/a.ts', 5_000)).toHaveLength(1);
+    expect(issueRequests()).toHaveLength(3);
+    cache.dispose();
+  });
+
+  it('reports a 404 to onError without retrying', async () => {
+    const { fake, cache, onError, issueRequests } = await setup([issue(1, 'src/a.ts')]);
+    fake.fail('issues', 404, 'NOT_FOUND', { count: 5 });
+    expect(await cache.get('src/a.ts', 5_000)).toBeUndefined();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(ApiError);
+    expect(await cache.get('src/a.ts', 5_000)).toBeUndefined();
+    expect(await cache.get('src/b.ts', 5_000)).toBeUndefined();
+    expect(issueRequests()).toHaveLength(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    cache.dispose();
+  });
+
+  it('treats TOO_MANY_PAGES like a 5xx', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const load = vi.fn<(paths: readonly string[]) => Promise<ServerIssue[]>>(() =>
+      Promise.reject(new ApiError(0, 'TOO_MANY_PAGES', 'too many', null)),
+    );
+    const onError = vi.fn<(err: unknown) => void>();
+    const cache = new IssueCache({ load, onLoaded: vi.fn(), onError, now: () => Date.now() });
+    expect(await cache.get('a', 1_000)).toBeUndefined();
+    expect(await cache.get('a', 1_000)).toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+    cache.dispose();
+  });
+
+  it('setStatus hides a transitioned issue at once', async () => {
+    const { cache } = await setup([issue(1, 'src/a.ts')]);
+    expect((await cache.get('src/a.ts', 5_000))?.[0]?.status).toBe('open');
+    cache.setStatus('issue-1', 'false_positive');
+    expect((await cache.get('src/a.ts', 0))?.[0]?.status).toBe('false_positive');
+    cache.dispose();
+  });
+
+  it('keeps at most MAX_CACHED_PATHS paths, oldest first out', async () => {
+    const load = vi.fn((paths: readonly string[]) =>
+      Promise.resolve(paths.map((p) => ({ ...issue(0, p), id: p }) as ServerIssue)),
+    );
+    const cache = new IssueCache({ load, onLoaded: vi.fn(), onError: vi.fn() });
+    const paths = Array.from({ length: MAX_CACHED_PATHS + 1 }, (_, i) => `p${i}`);
+    for (let i = 0; i < paths.length; i += MAX_PATHS_PER_CALL) {
+      await Promise.all(paths.slice(i, i + MAX_PATHS_PER_CALL).map((p) => cache.get(p, 1_000)));
+    }
+    expect(await cache.get(`p${MAX_CACHED_PATHS}`, 0)).toHaveLength(1);
+    expect(await cache.get('p1', 0)).toHaveLength(1);
+    // p0 went out first; asking for it again loads it again.
+    const before = load.mock.calls.length;
+    expect(await cache.get('p0', 1_000)).toHaveLength(1);
+    expect(load.mock.calls.length).toBe(before + 1);
+    cache.dispose();
+  });
+
+  it('leaves nothing pending after dispose and ignores a late answer', async () => {
+    vi.useFakeTimers();
+    let release: (v: ServerIssue[]) => void = () => undefined;
+    const load = vi.fn(
+      () =>
+        new Promise<ServerIssue[]>((r) => {
+          release = r;
+        }),
+    );
+    const onLoaded = vi.fn();
+    const cache = new IssueCache({ load, onLoaded, onError: vi.fn() });
+    const waiting = cache.get('a', 60_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    cache.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await waiting).toBeUndefined();
+    release([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onLoaded).not.toHaveBeenCalled();
+    expect(await cache.get('a', 60_000)).toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('clears its wait timer once the load settles', async () => {
+    vi.useFakeTimers();
+    const load = vi.fn(() => Promise.resolve<ServerIssue[]>([]));
+    const cache = new IssueCache({ load, onLoaded: vi.fn(), onError: vi.fn() });
+    const p = cache.get('a', 60_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await p).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('ProfileCache', () => {
+  const row = (ruleKey: string): ProfileRow => ({
+    ruleKey,
+    active: false,
+    severityOverride: null,
+    scope: 'all',
+  });
+
+  it('loads the file language profile and "*" once each and returns null while they are loading', async () => {
+    const releases: (() => void)[] = [];
+    const rows = vi.fn(
+      (id: string) =>
+        new Promise<ProfileRow[]>((resolve) => {
+          releases.push(() => {
+            resolve([row(`rule-of-${id}`)]);
+          });
+        }),
+    );
+    const onLoaded = vi.fn();
+    const cache = new ProfileCache({
+      profiles: [
+        { language: 'typescript', profile: { id: 'ts', unknownRules: 'ignore' } },
+        { language: '*', profile: { id: 'any', unknownRules: 'activate' } },
+        { language: 'java', profile: { id: 'java', unknownRules: 'activate' } },
+      ],
+      rows,
+      onLoaded,
+    });
+    expect(await cache.lookup('typescript', 20)).toBeNull();
+    expect(await cache.lookup('typescript', 20)).toBeNull();
+    expect(rows.mock.calls.map((c) => c[0]).sort()).toEqual(['any', 'ts']);
+    for (const r of releases) r();
+    await vi.waitFor(() => expect(onLoaded).toHaveBeenCalledTimes(1));
+    const lookup = await cache.lookup('typescript', 0);
+    expect(lookup?.('typescript')?.unknownRules).toBe('ignore');
+    expect(lookup?.('typescript')?.rows.has('rule-of-ts')).toBe(true);
+    expect(lookup?.('*')?.unknownRules).toBe('activate');
+    expect(lookup?.('java')).toBeNull();
+    expect(rows).toHaveBeenCalledTimes(2);
+    cache.dispose();
+  });
+
+  it('answers at once for a language without a profile', async () => {
+    const rows = vi.fn(() => Promise.resolve<ProfileRow[]>([]));
+    const cache = new ProfileCache({
+      profiles: [{ language: '*', profile: { id: 'any', unknownRules: 'activate' } }],
+      rows,
+      onLoaded: vi.fn(),
+    });
+    const lookup = await cache.lookup('go', 1_000);
+    expect(lookup?.('go')).toBeNull();
+    expect(lookup?.('*')?.unknownRules).toBe('activate');
+    cache.dispose();
+  });
+
+  it('does not ask again before the backoff ends after a failure', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = vi.fn(() => Promise.reject(new ApiError(503, 'UNAVAILABLE', 'down', null)));
+    const cache = new ProfileCache({
+      profiles: [{ language: '*', profile: { id: 'any', unknownRules: 'activate' } }],
+      rows,
+      onLoaded: vi.fn(),
+      now: () => Date.now(),
+    });
+    expect(await cache.lookup(null, 1_000)).toBeNull();
+    expect(await cache.lookup(null, 1_000)).toBeNull();
+    expect(rows).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[0] ?? 0));
+    expect(await cache.lookup(null, 1_000)).toBeNull();
+    expect(rows).toHaveBeenCalledTimes(2);
+    cache.dispose();
+  });
+});
