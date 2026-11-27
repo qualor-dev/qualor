@@ -60,7 +60,7 @@ export function encodeBuffer(text: string, disk: Uint8Array | null): Uint8Array 
   if (
     text === utf8Lax.decode(disk) ||
     text === latin1Decoder.decode(disk) ||
-    text === Array.from(disk, (b) => String.fromCharCode(b)).join('')
+    text === Buffer.from(disk.buffer, disk.byteOffset, disk.byteLength).toString('latin1')
   ) {
     return disk;
   }

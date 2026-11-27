@@ -77,7 +77,11 @@ describe('encodeBuffer', () => {
         new TextDecoder('latin1').decode(disk), // windows-1252
         String.fromCharCode(0x61, b, 0x62), // ISO-8859-1
       ];
-      for (const view of views) expect([...encodeBuffer(view, disk)]).toEqual([...disk]);
+      for (const view of views) {
+        expect([...encodeBuffer(view, disk)]).toEqual([...disk]);
+        // An edited view goes through the single-byte encoding, byte for byte, in both views.
+        expect([...encodeBuffer(view + 'c', disk)]).toEqual([...disk, 0x63]);
+      }
     }
   });
 
