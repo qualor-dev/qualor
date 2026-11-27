@@ -72,6 +72,9 @@ export const SSO_PATH_PREFIX = '/api/v0/ee/sso/';
 /** mail E3 N5: the stop-watching token `t` rides in the query string of the unsubscribe link. */
 export const UNSUBSCRIBE_PATH = '/api/v0/notifications/unsubscribe';
 
+/** A git remote in the query of the repository lookup may carry credentials. */
+export const REPOSITORY_LOOKUP_PATH = '/api/v0/projects/by-repository';
+
 interface SerializableRequest {
   method?: string;
   url?: string;
@@ -96,7 +99,9 @@ function reqSerializer(req: SerializableRequest): Record<string, unknown> {
   const cut =
     url?.startsWith(SSO_PATH_PREFIX) ||
     url?.startsWith(UNSUBSCRIBE_PATH) ||
-    req.routeOptions?.url?.startsWith(UNSUBSCRIBE_PATH)
+    url?.startsWith(REPOSITORY_LOOKUP_PATH) ||
+    req.routeOptions?.url?.startsWith(UNSUBSCRIBE_PATH) ||
+    req.routeOptions?.url === REPOSITORY_LOOKUP_PATH
       ? url?.split('?', 1)[0]
       : url;
   return {

@@ -124,6 +124,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RouteRule>> = Object.fre
   'GET /projects': 'list:project.read',
   'POST /projects': 'org.projects.create',
   'GET /projects/by-key': 'project.read',
+  'GET /projects/by-repository': 'list:project.read',
   'GET /projects/:id': 'project.read',
   'PATCH /projects/:id': 'project.settings',
   'DELETE /projects/:id': 'project.delete',
