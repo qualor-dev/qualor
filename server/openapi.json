@@ -8099,7 +8099,7 @@
     },
     "/api/v0/projects/{id}/branches": {
       "get": {
-        "summary": "Branches and merge requests of a project",
+        "summary": "Branches and merge requests of a project; `name` keeps a branch of that name and the merge requests from it",
         "tags": [
           "branches"
         ],
@@ -8134,6 +8134,16 @@
             },
             "in": "query",
             "name": "kind",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "in": "query",
+            "name": "name",
             "required": false
           },
           {

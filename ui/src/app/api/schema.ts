@@ -4228,13 +4228,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Branches and merge requests of a project */
+        /** Branches and merge requests of a project; `name` keeps a branch of that name and the merge requests from it */
         get: {
             parameters: {
                 query?: {
                     limit?: number;
                     cursor?: string;
                     kind?: "branch" | "merge_request";
+                    name?: string;
                 };
                 header?: never;
                 path: {
