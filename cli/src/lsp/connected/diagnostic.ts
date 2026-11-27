@@ -61,7 +61,7 @@ export function shownToDiagnostic(s: ShownFinding, ctx: DiagnosticContext): Diag
     };
     return { ...d, severity: lspSeverity(s.severity), data };
   }
-  const href = httpHref(s.helpUri ?? ruleHelpUri(s.ruleKey, null));
+  const href = httpHref(ruleHelpUri(s.ruleKey, s.helpUri));
   const data: QualorDiagnosticData = {
     ruleKey: s.ruleKey,
     engine: s.engine,

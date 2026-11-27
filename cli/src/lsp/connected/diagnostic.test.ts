@@ -1,4 +1,10 @@
-import { contextHash, lineHash, splitSourceLines, type ReportFinding } from '@qualor/shared';
+import {
+  contextHash,
+  lineHash,
+  ruleHelpUri,
+  splitSourceLines,
+  type ReportFinding,
+} from '@qualor/shared';
 import type { CodeAction } from 'vscode-languageserver';
 import { describe, expect, it } from 'vitest';
 import type { LocalFinding } from '../analyze-file';
@@ -104,6 +110,7 @@ describe('shownToDiagnostic', () => {
       message: 'server msg',
       data: { ...DATA, issueId: ID, stale: true },
     });
+    expect(d.codeDescription?.href).toBe(ruleHelpUri('qualor:python/sqli', null));
     expect(d.codeDescription?.href).toMatch(/^https:/);
     expect(d.relatedInformation).toBeUndefined();
   });
