@@ -140,6 +140,7 @@ export async function warmOpengrep(
             env: deadProxyEnv(),
             dropEnv: isOpengrepVariable,
             timeoutMs: OPENGREP_WARM_TIMEOUT_MS,
+            reuse: true,
           }),
         ),
       {

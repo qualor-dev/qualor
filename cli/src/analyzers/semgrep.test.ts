@@ -582,11 +582,26 @@ describe("OpenGrep's self-unpacking cache across qualor scan processes", () => {
           env: deadProxyEnv(),
           dropEnv: isOpengrepVariable,
           timeoutMs: OPENGREP_WARM_TIMEOUT_MS,
+          reuse: true,
         },
         locked: true,
       },
     ]);
     expect(existsSync(lockOf(home))).toBe(false);
+  });
+
+  it('marks its version probe reusable', async () => {
+    const seen: (boolean | undefined)[] = [];
+    const ctx = fakeContext(tmp(), {
+      binaries: { opengrep: '/o' },
+      env: cacheEnv(tmp()),
+      exec: (_c, _a, options) => {
+        seen.push(options.reuse);
+        return ok;
+      },
+    });
+    await warmOpengrep(ctx, '/o');
+    expect(seen).toEqual([true]);
   });
 
   it('lets one process unpack at a time, and leaves a failed launch to the scan itself', async () => {

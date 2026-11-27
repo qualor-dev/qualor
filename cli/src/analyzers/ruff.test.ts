@@ -50,6 +50,23 @@ function repo(files: string[]): { root: string; scope: ScopeFile[] } {
 }
 
 describe('ruffAnalyzer.prepare', () => {
+  it('marks its version probe reusable', async () => {
+    const { root, scope } = repo(['a.py']);
+    const reuse: (boolean | undefined)[] = [];
+    await ruffAnalyzer.prepare({
+      ...fakeContext(root, {
+        binaries: { ruff: RUFF },
+        workDir: tmp(),
+        exec: (c, a, options) => {
+          if (a[0] === '--version') reuse.push(options.reuse);
+          return versionOut(RUFF_VERSION)();
+        },
+      }),
+      files: scope,
+    });
+    expect(reuse).toEqual([true]);
+  });
+
   it('runs ruff check --isolated on an argfile of the in-scope .py files, with qualor-default', async () => {
     const { root, scope } = repo(['app/a.py', 'b c/#d.py']);
     const work = tmp();

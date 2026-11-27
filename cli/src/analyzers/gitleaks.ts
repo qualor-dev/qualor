@@ -195,7 +195,7 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
     return { unavailable: 'Gitleaks is not installed (gitleaks on PATH or in the scanner image)' };
   }
   // Gitleaks writes a placeholder version (v8.0.0) into its SARIF, so ask the binary itself.
-  const probe = await ctx.exec(gitleaks, ['version'], { timeoutMs: 30_000 });
+  const probe = await ctx.exec(gitleaks, ['version'], { timeoutMs: 30_000, reuse: true });
   const out = path.join(ctx.workDir, 'gitleaks.sarif');
   return {
     run: {

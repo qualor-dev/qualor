@@ -14,11 +14,15 @@ export interface ProcessSpec {
   timeoutMs: number;
   /** How much of the end of each stream to keep (64 KiB unless given; ruling T12j). */
   outputLimitBytes?: number;
+  /** Aborted: the process tree is killed with `killTreeAsync`; nothing is spawned if already aborted. */
+  signal?: AbortSignal;
 }
 
 export interface ProcessResult {
   exitCode: number | null;
   timedOut: boolean;
+  /** The `signal` aborted (before or during the run). */
+  cancelled?: boolean;
   durationMs: number;
   /** The end of each stream: the last 64 KiB unless `outputLimitBytes` says (config.md §6). */
   stdout: string;
@@ -205,6 +209,31 @@ export function killTrees(pids: readonly number[]): void {
   else for (const pid of pids) killPosixTree(pid);
 }
 
+/**
+ * Kills a process and everything it started without blocking the event loop: `taskkill /T /F`
+ * spawned asynchronously on Windows (no process-table sweep), the process group elsewhere.
+ * Resolves once the kill command has finished; never rejects.
+ */
+export function killTreeAsync(pid: number | undefined): Promise<void> {
+  if (pid === undefined) return Promise.resolve();
+  if (process.platform !== 'win32') {
+    killPosixTree(pid);
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    try {
+      const k = spawn(taskkillPath(), ['/pid', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      k.on('error', () => resolve());
+      k.on('close', () => resolve());
+    } catch {
+      resolve();
+    }
+  });
+}
+
 /** Kills a process and everything it started (Review Focus 5). */
 export function killTree(pid: number | undefined): void {
   if (pid !== undefined) killTrees([pid]);
@@ -228,9 +257,21 @@ export function killActiveProcesses(): void {
 export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResult> {
   return new Promise((resolve) => {
     const started = performance.now();
+    if (spec.signal?.aborted === true) {
+      resolve({
+        exitCode: null,
+        timedOut: false,
+        cancelled: true,
+        durationMs: 0,
+        stdout: '',
+        stderr: '',
+      });
+      return;
+    }
     const stdout = new Tail(spec.outputLimitBytes ?? TAIL_BYTES);
     const stderr = new Tail(spec.outputLimitBytes ?? TAIL_BYTES);
     let timedOut = false;
+    let cancelled = false;
     let settled = false;
     let exitCode: number | null = null;
     const child = spawn(spec.command, [...spec.args], {
@@ -246,6 +287,7 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      spec.signal?.removeEventListener('abort', onAbort);
       if (child.pid !== undefined) activePids.delete(child.pid);
       const durationMs = performance.now() - started;
       log.debug(`${spec.command} exited ${exitCode ?? 'null'} after ${Math.round(durationMs)} ms`);
@@ -254,6 +296,7 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       resolve({
         exitCode,
         timedOut,
+        ...(cancelled && { cancelled }),
         durationMs,
         stdout: stdout.text(),
         stderr: err,
@@ -265,6 +308,11 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       timedOut = true;
       killTree(child.pid);
     }, spec.timeoutMs);
+    const onAbort = () => {
+      cancelled = true;
+      void killTreeAsync(child.pid);
+    };
+    spec.signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.on('data', (chunk: Buffer) => stdout.add(chunk));
     child.stderr.on('data', (chunk: Buffer) => stderr.add(chunk));
     child.on('error', (err: NodeJS.ErrnoException) =>

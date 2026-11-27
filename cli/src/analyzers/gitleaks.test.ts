@@ -33,6 +33,20 @@ const tmp = useTempDirs();
 const SECRET = 'Zx9Qe4Lr8Tn2Vb7Mk3Hs6Jp1';
 
 describe('gitleaksAnalyzer.prepare', () => {
+  it('marks its version probe reusable', async () => {
+    const root = tmp();
+    const seen: { args: readonly string[]; reuse: boolean | undefined }[] = [];
+    const ctx = fakeContext(root, {
+      binaries: { gitleaks: '/opt/qualor/bin/gitleaks' },
+      exec: (_c, args, options) => {
+        seen.push({ args, reuse: options.reuse });
+        return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '8.30.1\n', stderr: '' };
+      },
+    });
+    await gitleaksAnalyzer.prepare(ctx);
+    expect(seen).toEqual([{ args: ['version'], reuse: true }]);
+  });
+
   it('scans the working tree with SARIF output and exit code 0 on leaks, and asks for the version', async () => {
     const root = tmp();
     writeTree(root, { '.gitleaks.custom.toml': 'title = "x"\n' });

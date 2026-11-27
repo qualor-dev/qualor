@@ -94,7 +94,7 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
           : 'Ruff is not installed (ruff on PATH or in the qualor/scanner image; a ruff inside the repository is not used)',
     };
   }
-  const probe = await ctx.exec(ruff, ['--version'], { timeoutMs: 30_000 });
+  const probe = await ctx.exec(ruff, ['--version'], { timeoutMs: 30_000, reuse: true });
   const version = probe.exitCode === 0 ? parseRuffVersion(probe.stdout) : null;
   if (version === null) return { unavailable: 'ruff --version did not report a version' };
   if (!ruffVersionSupported(version)) {
