@@ -47,6 +47,8 @@ export const QUALOR_LANGUAGES: readonly Language[] = [
   'csharp',
 ];
 
+export const OPENGREP_NOT_INSTALLED = 'OpenGrep is not installed';
+
 export const QUALOR_RULES_NOT_INSTALLED =
   "Qualor's security rules are not installed (set QUALOR_RULES_DIR to a rules release, or use a qualor/scanner image that includes them)";
 
@@ -667,7 +669,7 @@ export function createQualorAnalyzer(
     const fallbackWarnings = taintWarnings(taint, pack.manifest, opengrep === null);
     if (opengrep === null) {
       return {
-        unavailable: 'OpenGrep is not installed',
+        unavailable: OPENGREP_NOT_INSTALLED,
         ...(salvage && { salvage }),
         ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
       };

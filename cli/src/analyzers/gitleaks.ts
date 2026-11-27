@@ -11,6 +11,9 @@ import type { Analyzer, AnalyzerContext, Preparation } from './types';
 /** At most this many configs are followed through `[extend] path` (Gitleaks stops at depth 2). */
 const MAX_EXTENDED_CONFIGS = 32;
 
+export const GITLEAKS_NOT_INSTALLED =
+  'Gitleaks is not installed (gitleaks on PATH or in the scanner image)';
+
 type Env = Readonly<Record<string, string | undefined>>;
 
 /** `gitleaks version` prints `8.30.1` (some builds `v8.30.1`). */
@@ -221,7 +224,7 @@ async function prepare(ctx: AnalyzerContext, target: 'tree' | 'file'): Promise<P
   if (file !== null) configArgs.push('--config', file);
   const gitleaks = ctx.resolveBinary('gitleaks');
   if (gitleaks === null) {
-    return { unavailable: 'Gitleaks is not installed (gitleaks on PATH or in the scanner image)' };
+    return { unavailable: GITLEAKS_NOT_INSTALLED };
   }
   // Gitleaks writes a placeholder version (v8.0.0) into its SARIF, so ask the binary itself.
   const probe = await ctx.exec(gitleaks, ['version'], { timeoutMs: 30_000, reuse: true });

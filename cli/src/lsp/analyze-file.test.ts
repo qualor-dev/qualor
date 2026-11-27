@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -19,6 +20,7 @@ import {
   type ReportFinding,
 } from '@qualor/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { QUALOR_RULES_NOT_INSTALLED } from '../analyzers/qualor';
 import type { Analyzer, Preparation } from '../analyzers/types';
 import { createLogger, type Logger } from '../log';
 import { commitAll, initRepo } from '../../test/git';
@@ -522,12 +524,50 @@ describe('analyzeFile', () => {
       analyzers: { gitleaks: fakeEngines().gitleaks },
     });
     expect(result.skipped).toEqual([
-      {
-        engine: 'ruff',
-        reason: 'Ruff is not installed (ruff on PATH or in the qualor/scanner image)',
-      },
+      { engine: 'ruff', reason: 'ruff is not in the engines directory' },
     ]);
     expect(result.findings.map((f) => f.ruleKey)).toEqual(['gitleaks:fake-secret']);
+  });
+
+  it("says an engine missing from the engines directory and a rules directory without a pack in the editor's words, not the scan's", async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    // A synthetic pack (never a real rule) with a Python rule, so the qualor engine looks for OpenGrep.
+    const rulesDir = tmp('qualor-lsp-pack-');
+    const rule = 'rules/python/x/synthetic.yml';
+    writeTree(rulesDir, { [rule]: 'rules: []\n' });
+    const manifest = {
+      version: '2026.10.0',
+      opengrep: '1.30.0',
+      rules: [
+        {
+          id: 'python/synthetic',
+          path: rule,
+          sha256: createHash('sha256').update('rules: []\n').digest('hex'),
+          languages: ['python'],
+          kind: 'issue',
+          severity: 'high',
+          cwe: [],
+          title: 'A synthetic rule',
+        },
+      ],
+    };
+    writeFileSync(path.join(rulesDir, 'manifest.json'), JSON.stringify(manifest));
+    // The real adapters; the engines directory holds none of their binaries.
+    const missing = await analyzeFile(input(repo, 'app/a.py', { rulesDir }));
+    expect(missing.skipped).toEqual([
+      { engine: 'qualor', reason: 'opengrep is not in the engines directory' },
+      { engine: 'gitleaks', reason: 'gitleaks is not in the engines directory' },
+      { engine: 'ruff', reason: 'ruff is not in the engines directory' },
+    ]);
+    // The scan's reason for a pack that is not there names QUALOR_RULES_DIR.
+    const noPack = await analyzeFile(input(repo, 'app/a.py', { enabled: ['qualor'] }), {
+      analyzers: {
+        qualor: analyzer('qualor', () => Promise.resolve({ skip: QUALOR_RULES_NOT_INSTALLED })),
+      },
+    });
+    expect(noPack.skipped).toEqual([
+      { engine: 'qualor', reason: 'the rules directory has no Qualor rules pack' },
+    ]);
   });
 
   it('reports a crashing engine with its fixed reason and keeps the others’ findings', async () => {
@@ -820,10 +860,7 @@ describe('analyzeFile', () => {
     ]);
     const without = await analyzeFile(input(repo, 'app/a.py', ruffOnly), deps);
     expect(without.skipped).toEqual([
-      {
-        engine: 'ruff',
-        reason: 'Ruff is not installed (ruff on PATH or in the qualor/scanner image)',
-      },
+      { engine: 'ruff', reason: 'ruff is not in the engines directory' },
     ]);
     const inside = await analyzeFile(
       input(repo, 'app/a.py', { ...ruffOnly, enginesDir: bin }),

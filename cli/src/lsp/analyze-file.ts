@@ -11,10 +11,23 @@ import {
   type Severity,
 } from '@qualor/shared';
 import { real } from '../analyzers/binary';
-import { createGitleaksAnalyzer, gitleaksRepoFiles } from '../analyzers/gitleaks';
+import {
+  createGitleaksAnalyzer,
+  GITLEAKS_NOT_INSTALLED,
+  gitleaksRepoFiles,
+} from '../analyzers/gitleaks';
 import { fileLines, normalizeCaptures } from '../analyzers/normalize';
-import { createQualorAnalyzer, QUALOR_LANGUAGES } from '../analyzers/qualor';
-import { ruffAnalyzer } from '../analyzers/ruff';
+import {
+  createQualorAnalyzer,
+  OPENGREP_NOT_INSTALLED,
+  QUALOR_LANGUAGES,
+  QUALOR_RULES_NOT_INSTALLED,
+} from '../analyzers/qualor';
+import {
+  RUFF_NOT_INSTALLED,
+  RUFF_NOT_INSTALLED_REPO_BINARY,
+  ruffAnalyzer,
+} from '../analyzers/ruff';
 import {
   DISABLED_REASON,
   releaseWorkDir,
@@ -107,6 +120,22 @@ export const HELD_LOG_BYTES = 256 * 1024;
 const LOCAL_ENGINES: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
 const BINARIES: ReadonlySet<string> = new Set(Object.values(ENGINE_BINARIES));
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
+
+const notInEnginesDir = (engine: LocalEngine): string =>
+  `${ENGINE_BINARIES[engine]} is not in the engines directory`;
+
+/**
+ * The scan's skip reasons that point at its own setup (PATH, the scanner image, QUALOR_RULES_DIR),
+ * in the words of an editor user, whose engines come from --engines-dir and whose rules pack comes
+ * from --rules-dir only. The scan keeps its own wording.
+ */
+const LSP_REASONS: ReadonlyMap<string, string> = new Map([
+  [OPENGREP_NOT_INSTALLED, notInEnginesDir('qualor')],
+  [GITLEAKS_NOT_INSTALLED, notInEnginesDir('gitleaks')],
+  [RUFF_NOT_INSTALLED, notInEnginesDir('ruff')],
+  [RUFF_NOT_INSTALLED_REPO_BINARY, notInEnginesDir('ruff')],
+  [QUALOR_RULES_NOT_INSTALLED, 'the rules directory has no Qualor rules pack'],
+]);
 
 const isLocalEngine = (id: string): id is LocalEngine =>
   (LOCAL_ENGINES as readonly string[]).includes(id);
@@ -425,7 +454,9 @@ export async function analyzeFile(
   for (const e of ran.engines) {
     if (!isLocalEngine(e.id)) continue;
     timingsMs[e.id] = e.durationMs;
-    if (e.status !== 'ok') skipped.push({ engine: e.id, reason: e.reason ?? e.status });
+    if (e.status === 'ok') continue;
+    const reason = e.reason ?? e.status;
+    skipped.push({ engine: e.id, reason: LSP_REASONS.get(reason) ?? reason });
   }
   // Ruling F12: a finding without a location has no place in the file, so it is no diagnostic.
   const unplaced = ran.findings.filter((f) => f.location === null).length;
