@@ -1,4 +1,5 @@
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import type { FastifyBaseLogger } from 'fastify';
 import type { Db, Executor } from '../db/client';
 import { first } from '../db/rows';
 import type { OAuthGrantPrincipal } from '../auth/principal';
@@ -613,6 +614,7 @@ export async function refresh(
   },
   now = new Date(),
   onRevoked?: OnGrantRevoked,
+  log?: Pick<FastifyBaseLogger, 'info'>,
 ): Promise<TokenResult> {
   const parsed = parseOAuthSecret(input.refreshToken);
   if (!parsed || parsed.kind !== 'refresh') return INVALID;
@@ -678,6 +680,12 @@ export async function refresh(
         .update(oauthTokens)
         .set({ replacedBy: pair.refreshId })
         .where(eq(oauthTokens.id, token.id));
+    } else {
+      // Not reuse, but a trace of it: the grant and the client, never a token or its hash.
+      log?.info(
+        { grantId: grant.id, clientId },
+        'refresh token presented again inside the grace window',
+      );
     }
     return {
       ok: true,

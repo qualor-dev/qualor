@@ -425,12 +425,28 @@ describe('POST /oauth/token and /oauth/revoke', () => {
 
   it('accepts a replaced refresh token for 30 seconds from the same client: a fresh pair, the grant kept', async () => {
     const t = await oauthTokens(ctx, alice);
+    const from = ctx.logs.length;
     const r1 = await tokenRequest(ctx, refreshForm(t));
     expect(r1.statusCode).toBe(200);
     const again = await tokenRequest(ctx, refreshForm(t));
     expect(again.statusCode).toBe(200);
     expect(again.json().refresh_token).not.toBe(r1.json().refresh_token);
     expect(await grantRevokedAt(t.refreshToken)).toBeNull();
+    // The grace presentation, not the first rotation, leaves one info line: grant and client only.
+    const [row] = await ctx.db
+      .select({ grantId: tokensTable.grantId })
+      .from(tokensTable)
+      .where(eq(tokensTable.prefix, t.refreshToken.slice(0, 12)));
+    const lines = ctx.logs.slice(from);
+    const grace = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.msg === 'refresh token presented again inside the grace window');
+    expect(grace).toEqual([
+      expect.objectContaining({ level: 30, grantId: row?.grantId, clientId: t.clientId }),
+    ]);
+    for (const token of [t.refreshToken, r1.json().refresh_token, again.json().refresh_token]) {
+      expect(lines.join('\n')).not.toContain(token);
+    }
   });
 
   it('keeps every token issued from one predecessor inside the window valid until its first use', async () => {

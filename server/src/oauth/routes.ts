@@ -382,6 +382,7 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
             { refreshToken: token, clientId, scopes, resource, resources: urls },
             new Date(),
             onRevoked(request),
+            request.log,
           ),
         );
       }
