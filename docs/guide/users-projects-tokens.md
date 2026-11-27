@@ -336,6 +336,13 @@ on the [MCP address](./mcp.md). You see these apps in **Settings → Connected a
 them there. An administrator can do the same for any user. They do not appear under **Access
 tokens**.
 
+Editor extensions, such as the Qualor extension for VS Code, sign in the same way. Their login works
+on the REST API (`/api/v0`) only, never on `/mcp`, and an MCP app's login works on `/mcp` only.
+The consent page asks "Read your projects and issues", and optionally "Change issue statuses and use
+the AI assistant". With that box, the extension may mark issues and ask the AI assistant to explain
+or fix, and nothing else. Every other change answers 403 `INSUFFICIENT_SCOPE`. Your role still
+decides. Details are in [MCP](./mcp.md#editor-extensions).
+
 ### Which token where
 
 | Use | Token |
@@ -344,6 +351,8 @@ tokens**.
 | One CI token for many repositories | a personal token (**Upload analyses**) of a dedicated bot user. The projects must exist |
 | Scripts and automation (onboarding, reports) | a personal token with **Read**, **Write** or **Admin**, as needed |
 | `qualor import sonarqube` | a personal token with **Admin**, of an org admin |
+| An AI agent over MCP | no token: the app signs in through the browser ([MCP](./mcp.md)) |
+| An editor extension | no token: it signs in through the browser. Where the administrator allows no such app, a personal token (**Read**; **Write** to mark issues) |
 
 Keep `QUALOR_TOKEN` in the CI's secret store: a masked GitLab variable, a GitHub Actions secret or
 an Azure Pipelines secret variable. Never put it in `qualor.yml`: the CLI refuses a config file that
