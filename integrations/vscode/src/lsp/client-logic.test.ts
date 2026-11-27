@@ -48,24 +48,24 @@ describe('workspace/configuration', () => {
 describe('versionRefusal (E11)', () => {
   it('refuses a universal-build CLI with another major.minor', () => {
     expect(
-      versionRefusal({ build: 'universal', expectVersion: '0.18.0', serverVersion: '0.17.4' }),
+      versionRefusal({ build: 'universal', expectVersion: '1.2.0', serverVersion: '1.1.4' }),
     ).toBe(
-      "Qualor's analysis stopped: qualor.cliPath runs Qualor 0.17.4, and this extension (0.18.0) needs 0.18.x.",
+      "Qualor's analysis stopped: qualor.cliPath runs Qualor 1.1.4, and this extension (1.2.0) needs 1.2.x.",
     );
   });
 
   it('accepts a universal-build CLI with the same major.minor', () => {
     expect(
-      versionRefusal({ build: 'universal', expectVersion: '0.18.0', serverVersion: '0.18.5' }),
+      versionRefusal({ build: 'universal', expectVersion: '1.2.0', serverVersion: '1.2.5' }),
     ).toBeNull();
   });
 
   it('does not check the platform build', () => {
     expect(
-      versionRefusal({ build: 'platform', expectVersion: '0.18.0', serverVersion: '0.17.4' }),
+      versionRefusal({ build: 'platform', expectVersion: '1.2.0', serverVersion: '1.1.4' }),
     ).toBeNull();
     expect(
-      versionRefusal({ build: 'platform', expectVersion: '0.18.0', serverVersion: undefined }),
+      versionRefusal({ build: 'platform', expectVersion: '1.2.0', serverVersion: undefined }),
     ).toBeNull();
   });
 });

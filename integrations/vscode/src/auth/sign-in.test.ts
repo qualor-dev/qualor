@@ -137,8 +137,8 @@ describe('SignIn', () => {
     expect(await r.sessions.read(r.server.url)).toEqual(session);
   });
 
-  it('goes straight to a personal token on a 0.17 server', async () => {
-    const r = await rig({ fake: { oauth: 'mcp-only', version: '0.17.0' } });
+  it('goes straight to a personal token on a server without OAuth for the API', async () => {
+    const r = await rig({ fake: { oauth: 'mcp-only', version: '1.1.0' } });
     r.server.addPersonalToken(PAT, { id: 'u1', username: 'grace', displayName: 'Grace' });
     r.prompts.inputAnswers.push(PAT);
     const session = await r.signIn.run(r.server.url);

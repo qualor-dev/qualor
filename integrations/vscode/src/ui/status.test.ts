@@ -9,7 +9,7 @@ function binding(over: Partial<QualorBinding> = {}): QualorBinding {
     folderUri: 'file:///work/app',
     state: 'connected',
     serverUrl: `https://${HOST}`,
-    serverVersion: '0.18.0',
+    serverVersion: '1.2.0',
     project: { id: 'p1', key: 'app', name: 'The App' },
     branch: { id: 'b1', name: 'main', source: 'branch' },
     lastAnalysisAt: null,

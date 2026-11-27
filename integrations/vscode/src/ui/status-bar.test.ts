@@ -12,7 +12,7 @@ function binding(folderUri: string, over: Partial<QualorBinding> = {}): QualorBi
     folderUri,
     state: 'connected',
     serverUrl: 'https://q.example.com/some/path?token=secret',
-    serverVersion: '0.18.0',
+    serverVersion: '1.2.0',
     project: { id: 'p1', key: folderUri.slice(-1), name: 'P' },
     branch: { id: 'b1', name: 'main', source: 'branch' },
     lastAnalysisAt: null,

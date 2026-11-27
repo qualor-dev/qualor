@@ -25,13 +25,13 @@ describe('personal token', () => {
   });
 
   it('checks the server version and the user', async () => {
-    fake = await startFakeQualor({ version: '0.18.0' });
+    fake = await startFakeQualor({ version: '1.2.0' });
     fake.addPersonalToken(PAT, { id: 'u1', username: 'ada', displayName: 'Ada L.' });
     const res = await validatePersonalToken(fake.url, PAT, httpFor(fake.url));
     expect(res).toEqual({
       ok: true,
       account: { id: 'u1', label: 'Ada L.' },
-      serverVersion: '0.18.0',
+      serverVersion: '1.2.0',
     });
     expect(fake.requests.map((r) => [r.path, r.authorized])).toEqual([
       ['/api/v0/system/version', true],
@@ -80,7 +80,7 @@ describe('personal token', () => {
     const http = (req: { url: string }) =>
       Promise.resolve(
         req.url.endsWith('/system/version')
-          ? { status: 200, headers: {}, body: JSON.stringify({ version: '0.18.0' }) }
+          ? { status: 200, headers: {}, body: JSON.stringify({ version: '1.2.0' }) }
           : { status: 401, headers: {}, body: '' },
       );
     const res = await validatePersonalToken('https://q.example.com', PAT, http);

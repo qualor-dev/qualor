@@ -16,7 +16,7 @@ function binding(over: Partial<QualorBinding> = {}): QualorBinding {
     folderUri: workspaceFolder().uri.toString(),
     state: 'connected',
     serverUrl: 'https://qualor.example.com/some/path?token=secret',
-    serverVersion: '0.18.0',
+    serverVersion: '1.2.0',
     project: { id: 'p1', key: 'app-a', name: 'App A' },
     branch: { id: 'b1', name: 'feature-x', source: 'branch' },
     lastAnalysisAt: null,

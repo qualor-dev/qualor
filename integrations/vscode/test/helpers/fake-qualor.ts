@@ -130,7 +130,7 @@ export async function startFakeQualor(o: FakeQualorOptions = {}): Promise<FakeQu
     }
     if (method === 'GET' && path === '/api/v0/system/version') {
       if (caller(req) === null) return send(res, 401, { error: 'unauthorized' });
-      return send(res, 200, { version: o.version ?? '0.18.0' });
+      return send(res, 200, { version: o.version ?? '1.2.0' });
     }
     if (method === 'GET' && path === '/api/v0/auth/me') {
       const user = caller(req);
