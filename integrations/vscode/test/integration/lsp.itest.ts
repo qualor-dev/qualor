@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import * as vscode from 'vscode';
 import { COMMANDS, EXTENSION_ID } from '../../src/constants';
+import { STOPPED_AFTER_CRASHES } from '../../src/lsp/client-logic';
 import {
   allRecords,
   api,
@@ -200,6 +201,7 @@ describe('qualor lsp', () => {
     }
     await waitFor(() => qualor.clientState() === 'stopped', 20_000, 'the client stopped');
     assert.equal(count('initialize'), 4);
+    assert.ok(qualor.traceText().includes(STOPPED_AFTER_CRASHES), 'the stop is in the output');
 
     await vscode.commands.executeCommand(COMMANDS.refresh);
     await waitFor(

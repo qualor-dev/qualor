@@ -110,10 +110,15 @@ function folderOf(uri: string): string {
   return (inside ?? folders[0])?.uri ?? '';
 }
 
+/** Pulls the qualor section per folder; a failed pull is recorded, never left unhandled. */
 async function pullConfiguration(): Promise<void> {
   const items = folders.map((f) => ({ scopeUri: f.uri, section: 'qualor' }));
-  const result: unknown = await connection.sendRequest(ConfigurationRequest.type, { items });
-  record('response', ConfigurationRequest.method, result);
+  try {
+    const result: unknown = await connection.sendRequest(ConfigurationRequest.type, { items });
+    record('response', ConfigurationRequest.method, result);
+  } catch (error) {
+    record('response', ConfigurationRequest.method, { error: String(error) });
+  }
 }
 
 connection.onInitialize((params) => {
@@ -150,7 +155,7 @@ connection.languages.diagnostics.on((params) => {
     items.push({
       range: { start: { line: 1, character: 4 }, end: { line: 1, character: 10 } },
       severity: DiagnosticSeverity.Warning,
-      source: 'qualor',
+      source: 'Qualor',
       code: data.ruleKey,
       message: 'Use of `assert` detected',
       data,

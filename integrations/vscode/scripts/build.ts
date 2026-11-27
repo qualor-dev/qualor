@@ -14,8 +14,8 @@ import { stagedManifest } from './stage';
 /**
  * Builds the extension into dist-ext/: dist/extension.js (src/extension.ts with every dependency
  * bundled in, only `vscode` left external, minified) and its dist/extension.js.map, the staged
- * package.json, the licence and, when they
- * exist, media/ and README.md. dist-ext/ is what `vsce package` is pointed at.
+ * package.json, the licence and, when they exist, media/ and README.md. dist-ext/ is what
+ * `vsce package` is pointed at.
  */
 const root = path.resolve(__dirname, '..');
 const out = path.join(root, 'dist-ext');

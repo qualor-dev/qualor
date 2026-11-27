@@ -28,14 +28,18 @@ import {
 import type { RedactingChannel } from './output';
 import { RestartPolicy } from './restart-policy';
 import type { ServerCommand } from './server-command';
-import { versionMismatch } from './version-check';
+import {
+  closeAction,
+  mergeConfiguration,
+  otherSections,
+  STOPPED_AFTER_CRASHES,
+  versionRefusal,
+} from './client-logic';
 
 export const CLIENT_NAME = 'qualor-vscode';
-export const STOPPED_AFTER_CRASHES = "Qualor's analysis stopped after it crashed 5 times.";
 const RESTARTING = "Qualor's analysis stopped unexpectedly and is restarting.";
 const START_FAILED = "Qualor's analysis could not start. See the output for details.";
 const NOT_RUNNING = "Qualor's analysis is not running.";
-const SECTION = 'qualor';
 
 export interface QualorClientDeps {
   context: vscode.ExtensionContext;
@@ -52,7 +56,10 @@ export interface QualorClientDeps {
   /** After every start, restarts included, once the LSP is initialized. */
   onRunning: () => void;
   onStopped: (reason: string) => void;
-  /** E11: the extension's version, which a universal-build CLI must match in major.minor. */
+  /**
+   * E11: the extension's version, read once by the caller. It is sent as clientVersion, and a
+   * universal-build CLI must match its major.minor.
+   */
   expectVersion: string | null;
 }
 
@@ -64,7 +71,7 @@ export class QualorClient implements vscode.Disposable {
   private client: LanguageClient | undefined;
   private subscription: vscode.Disposable | undefined;
   private current: ClientState = 'stopped';
-  private universal = false;
+  private build: 'platform' | 'universal' = 'platform';
   private generation = 0;
   private settling: Promise<void> = Promise.resolve();
   private queue: Promise<void> = Promise.resolve();
@@ -150,7 +157,7 @@ export class QualorClient implements vscode.Disposable {
     }
     this.current = 'starting';
     await this.discard();
-    this.universal = command.build === 'universal';
+    this.build = command.build;
     const client = this.create(command);
     this.client = client;
     try {
@@ -176,9 +183,11 @@ export class QualorClient implements vscode.Disposable {
     };
     const initializationOptions: InitializationOptions = {
       clientName: CLIENT_NAME,
-      clientVersion: this.extensionVersion(),
+      clientVersion: this.deps.expectVersion ?? '',
       uriScheme: vscode.env.uriScheme,
     };
+    /** The client this handler belongs to, set once it exists. */
+    const owner: { client?: LanguageClient } = {};
     const clientOptions: LanguageClientOptions = {
       documentSelector: [{ scheme: 'file' }],
       diagnosticCollectionName: 'qualor',
@@ -194,10 +203,11 @@ export class QualorClient implements vscode.Disposable {
       },
       errorHandler: {
         error: () => ({ action: ErrorAction.Continue, handled: true }),
-        closed: () => this.closed(),
+        closed: () => this.closed(owner.client),
       },
     };
     const client = new LanguageClient('qualor', 'Qualor', serverOptions, clientOptions);
+    owner.client = client;
     client.onNotification(BINDING, (binding: QualorBinding) => {
       this.deps.onBinding(binding);
     });
@@ -215,38 +225,31 @@ export class QualorClient implements vscode.Disposable {
     return client;
   }
 
-  private extensionVersion(): string {
-    const version = (this.deps.context.extension.packageJSON as { version?: unknown }).version;
-    return typeof version === 'string' ? version : '';
-  }
-
   /** Section `qualor` is answered here, per folder; any other section goes to the default. */
   private async configuration(
     params: ConfigurationParams,
     token: CancellationToken,
     next: ConfigurationRequest.HandlerSignature,
   ): Promise<LSPAny[] | ResponseError<void>> {
-    const others = params.items.filter((item) => item.section !== SECTION);
+    const others = otherSections(params.items);
     let answered: LSPAny[] = [];
     if (others.length > 0) {
       const result = await next({ items: others }, token);
       if (result instanceof ResponseError) return result;
       answered = result;
     }
-    let k = 0;
-    return params.items.map((item) =>
-      item.section === SECTION
-        ? (this.deps.settingsFor(item.scopeUri) as unknown as LSPAny)
-        : (answered[k++] ?? null),
-    );
+    return mergeConfiguration(params.items, answered, this.deps.settingsFor) as LSPAny[];
   }
 
   /** The connection closed without a stop: restart within the budget, else stop for good. */
-  private closed(): CloseHandlerResult {
-    if (this.current === 'stopped') {
-      return { action: CloseAction.DoNotRestart, handled: true };
-    }
-    if (this.policy.onClosed() === 'restart') {
+  private closed(client: LanguageClient | undefined): CloseHandlerResult {
+    const action = closeAction({
+      current: client !== undefined && client === this.client,
+      stopped: this.current === 'stopped',
+      policy: this.policy,
+    });
+    if (action === 'ignore') return { action: CloseAction.DoNotRestart, handled: true };
+    if (action === 'restart') {
       this.current = 'starting';
       return { action: CloseAction.Restart, handled: true, message: RESTARTING };
     }
@@ -284,10 +287,11 @@ export class QualorClient implements vscode.Disposable {
       this.current !== 'starting' ||
       client.state !== State.Running;
     if (stale) return;
-    const problem =
-      this.universal && this.deps.expectVersion !== null
-        ? versionMismatch(this.deps.expectVersion, client.initializeResult?.serverInfo?.version)
-        : null;
+    const problem = versionRefusal({
+      build: this.build,
+      expectVersion: this.deps.expectVersion,
+      serverVersion: client.initializeResult?.serverInfo?.version,
+    });
     if (problem !== null) {
       this.current = 'stopped';
       this.deps.output.error(problem);

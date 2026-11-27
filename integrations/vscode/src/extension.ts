@@ -45,6 +45,13 @@ function realPath(value: string): string {
   }
 }
 
+/** The stub LSP of the integration tests; outside ExtensionMode.Test the variable is never read. */
+function testStub(testMode: boolean): string | null {
+  if (!testMode) return null;
+  const stub = process.env.QUALOR_VSCODE_TEST_LSP ?? '';
+  return stub === '' ? null : stub;
+}
+
 /** The launch command, after creating the folders it names (none exist on a fresh profile). */
 function launchCommand(context: vscode.ExtensionContext, testMode: boolean): ServerCommand {
   const storageDir = context.globalStorageUri.fsPath;
@@ -57,7 +64,6 @@ function launchCommand(context: vscode.ExtensionContext, testMode: boolean): Ser
     fs.mkdirSync(dir, { recursive: true });
   }
   const machine = readMachineSettings();
-  const stub = process.env.QUALOR_VSCODE_TEST_LSP ?? '';
   return serverCommand({
     extensionPath: context.extensionPath,
     platform: process.platform,
@@ -71,7 +77,7 @@ function launchCommand(context: vscode.ExtensionContext, testMode: boolean): Ser
     logFile: path.join(logDir, 'lsp.log'),
     env: process.env,
     exists: (p) => fs.existsSync(p),
-    testStub: testMode && stub !== '' ? stub : null,
+    testStub: testStub(testMode),
     nodePath: process.execPath,
   });
 }
@@ -86,6 +92,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
   const sessions = new SessionStore(secretStore(context.secrets));
   /** The dialogs every flow uses; the integration tests replace them. */
   const prompts: { current: Prompts | null } = { current: null };
+  /** Read once: the LSP gets it as clientVersion, and E11 compares the CLI's version with it. */
   const version = (context.extension.packageJSON as { version?: unknown }).version;
 
   const client = new QualorClient({
@@ -126,6 +133,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     client,
     output,
     globalState: context.globalState,
+    workspaceState: context.workspaceState,
     sessions,
     setPrompts: (p) => {
       prompts.current = p;

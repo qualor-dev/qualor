@@ -16,10 +16,15 @@ export interface QualorTestApi {
   traceText(): string;
 }
 
+type StateStore = Pick<vscode.Memento, 'keys' | 'update'>;
+
 export interface TestApiDeps {
-  client: QualorClient;
-  output: RedactingChannel;
-  globalState: vscode.Memento;
+  client: Pick<QualorClient, 'state' | 'restart' | 'resetRestartBudget' | 'notify'>;
+  output: Pick<RedactingChannel, 'text'>;
+  /** Server confirmations live here. */
+  globalState: StateStore;
+  /** Project choices live here, per folder (E7). */
+  workspaceState: StateStore;
   sessions: SessionStore;
   setPrompts: (p: Prompts) => void;
 }
@@ -35,8 +40,8 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
       }
       await deps.globalState.update(STATE_KEYS.confirmedServers, undefined);
       const projectPrefix = STATE_KEYS.project('');
-      for (const key of deps.globalState.keys()) {
-        if (key.startsWith(projectPrefix)) await deps.globalState.update(key, undefined);
+      for (const key of deps.workspaceState.keys()) {
+        if (key.startsWith(projectPrefix)) await deps.workspaceState.update(key, undefined);
       }
       deps.client.resetRestartBudget();
       if (deps.client.state() === 'stopped') await deps.client.restart();
