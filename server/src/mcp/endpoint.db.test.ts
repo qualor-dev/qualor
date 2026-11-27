@@ -326,6 +326,25 @@ describe('POST /mcp scope and route checks', () => {
     expect(statuses).toEqual(Array(8).fill(401));
   });
 
+  it('answers 401 invalid_token to a token whose grant holds only api: scopes, without counting it as a failed check', async () => {
+    const a = await createUser(ctx, { username: 'erin' });
+    const erin = await login(ctx, a.username, a.password);
+    const api = (await runOAuth(ctx, erin, ['api:read', 'api:write'])).accessToken;
+    const answers = [];
+    for (let i = 0; i < 4; i += 1) {
+      answers.push(await mcpCall({ ...ctx, app: bare }, api, 'tools/list'));
+    }
+    // Four presentations, more than the limit of 3: the next test's 401, 401, 401, 429 proves
+    // none of them spent the address's budget.
+    expect(answers.map((r) => r.status)).toEqual(Array(4).fill(401));
+    for (const res of answers) {
+      expect(res.headers['www-authenticate']).toBe(
+        `Bearer error="invalid_token", resource_metadata="${RESOURCE_METADATA}"`,
+      );
+      expect(res.body).toMatchObject({ error: 'invalid_token' });
+    }
+  });
+
   it('answers 429 once one address has failed the bearer check too often', async () => {
     const bad = () => mcpCall({ ...ctx, app: bare }, 'qlr_oat_nonsense', 'tools/list');
     const statuses: number[] = [];

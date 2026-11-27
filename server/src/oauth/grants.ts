@@ -1,10 +1,10 @@
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import type { Db, Executor } from '../db/client';
 import { first } from '../db/rows';
-import { TOUCH_INTERVAL_MS, type OAuthPrincipal } from '../auth/principal';
-import { hashesEqual, hashToken } from '../auth/tokens';
+import type { OAuthGrantPrincipal } from '../auth/principal';
+import { hashesEqual, hashToken, TOUCH_INTERVAL_MS } from '../auth/tokens';
 import { oauthClients, oauthGrants, oauthRequests, oauthTokens, users } from '../db/schema';
-import { isMcpScope, normaliseScopes, resourceAllowed } from './scopes';
+import { isApiScope, isMcpScope, normaliseScopes, resourceAllowed } from './scopes';
 import type { McpUrls } from './urls';
 import { redirectTargetLabel } from './redirect';
 import { clientAllowed } from './clients';
@@ -720,12 +720,15 @@ export async function revokeToken(
   });
 }
 
-/** Spec §4.3: a live `qlr_oat_` of a live grant whose user is active; else null. */
+/**
+ * Spec §4.3: a live `qlr_oat_` of a live grant whose user is active, with the grant's scopes split
+ * by family (contract C1: /mcp needs an `mcp:` one, /api/v0 an `api:` one); else null.
+ */
 export async function resolveAccessToken(
   db: Executor,
   token: string,
   now = new Date(),
-): Promise<Omit<OAuthPrincipal, 'scopes'> | null> {
+): Promise<OAuthGrantPrincipal | null> {
   return (await lookupAccessToken(db, token, now)).principal;
 }
 
@@ -737,7 +740,7 @@ export async function lookupAccessToken(
   db: Executor,
   token: string,
   now = new Date(),
-): Promise<{ principal: Omit<OAuthPrincipal, 'scopes'> | null; known: boolean }> {
+): Promise<{ principal: OAuthGrantPrincipal | null; known: boolean }> {
   const parsed = parseOAuthSecret(token);
   if (!parsed || parsed.kind !== 'access') return { principal: null, known: false };
   const candidates = await db
@@ -764,6 +767,7 @@ export async function lookupAccessToken(
   if (!grant.lastUsedAt || now.getTime() - grant.lastUsedAt.getTime() >= TOUCH_INTERVAL_MS) {
     await db.update(oauthGrants).set({ lastUsedAt: now }).where(eq(oauthGrants.id, grant.id));
   }
+  const scopes = grant.scopes as OAuthScope[];
   return {
     principal: {
       kind: 'oauth',
@@ -771,7 +775,8 @@ export async function lookupAccessToken(
       grantId: grant.id,
       clientId: client.clientId,
       clientName: client.name,
-      mcpScopes: (grant.scopes as OAuthScope[]).filter(isMcpScope),
+      mcpScopes: scopes.filter(isMcpScope),
+      apiScopes: scopes.filter(isApiScope),
     },
     known: true,
   };

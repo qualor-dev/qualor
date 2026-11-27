@@ -7,6 +7,8 @@ const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 const TOKEN_PATTERN = /^qlr_(pat|prj)_[0-9A-Za-z]{32}$/;
 export const TOKEN_SECRET_LENGTH = 32;
 export const TOKEN_PREFIX_LENGTH = 12;
+/** How often a `last_used_at` is written at most: PATs (principal.ts), OAuth grants (grants.ts). */
+export const TOUCH_INTERVAL_MS = 60_000;
 
 /** Rejection sampling: bytes ≥ 248 (= 4 × 62) are discarded so every character is equally likely. */
 export function randomBase62(length: number): string {

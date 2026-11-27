@@ -3,6 +3,7 @@ import type { RouteDeps } from '../app';
 import { INTERNAL_HEADER, type InternalCalls } from '../mcp/internal';
 import { ProblemError, unauthenticated } from '../http/problem';
 import { isDemoUser } from './demo';
+import { apiBearerScopes } from './oauth-api';
 import { resolveRequestPrincipal, type UserPrincipal } from './principal';
 import { csrfTokenFor, isSsoSession, safeEqual, SESSION_COOKIE } from './sessions';
 
@@ -23,7 +24,8 @@ const ALLOWED_BEFORE_PASSWORD_CHANGE = new Set([
 /**
  * Global onRequest hook (ruling R14): unknown routes fall through to the 404 handler, `config:
  * { public: true }` routes skip authentication entirely, everything else needs a valid principal
- * (401 before the body is parsed), then cookie-authenticated mutations need a matching
+ * (401 before the body is parsed), an OAuth bearer one of the changes its `api:` scopes allow
+ * (403 INSUFFICIENT_SCOPE), then cookie-authenticated mutations need a matching
  * X-Qualor-CSRF header (403), then users flagged `passwordChangeRequired` may only reach the
  * handful of routes that let them change it (403), unless an SSO sign-in made the session. The
  * demo account (QUALOR_DEMO_USER) may change nothing but sign out (403), whatever its role.
@@ -39,9 +41,11 @@ export function installAuthentication(
     typeof key === 'string' ? internalCalls.take(key) : null;
   app.addHook('onRequest', async (request) => {
     if (request.is404 || request.routeOptions.config.public === true) return;
-    // Ruling R4: the header is guarded by its one-time key alone; an OAuth bearer never gets here.
+    // Ruling R4: the header is guarded by its one-time key alone, as before. An OAuth bearer gets
+    // here only through resolveRequestPrincipal, with an `api:` scope, and runs with the REST
+    // scopes apiBearerScopes gives this route (contract C1).
     const internal = request.headers[INTERNAL_HEADER];
-    const principal =
+    const resolved =
       internal !== undefined
         ? internalPrincipal(internal)
         : await resolveRequestPrincipal(
@@ -49,8 +53,19 @@ export function installAuthentication(
             request.headers.authorization,
             request.cookies[SESSION_COOKIE],
           );
+    if (!resolved) throw unauthenticated();
+    const principal =
+      resolved.kind === 'oauth' && resolved.audience === 'api'
+        ? {
+            ...resolved,
+            scopes: apiBearerScopes(resolved.apiScopes, {
+              method: request.method,
+              url: request.routeOptions.url,
+              params: request.params,
+            }),
+          }
+        : resolved;
     request.principal = principal;
-    if (!principal) throw unauthenticated();
     if (principal.kind === 'session' && MUTATING.has(request.method)) {
       const header = request.headers['x-qualor-csrf'];
       const expected = csrfTokenFor(deps.config.secretKey, principal.sessionSecret);

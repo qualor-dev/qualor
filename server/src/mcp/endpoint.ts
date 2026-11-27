@@ -89,9 +89,10 @@ export function scopeCovers(granted: readonly McpScope[], access: ToolAccess): b
 
 /**
  * Spec §4.2: `POST /mcp`, stateless, one JSON response per request, for both protocol eras. The
- * bearer must be a live `qlr_oat_` (spec §4.3); a PAT, a session or nothing answers 401 with the
- * RFC 9728 challenge. A tools/call the token's scopes do not cover answers 403 insufficient_scope
- * before the SDK runs, so the client can step up its grant (spec §5).
+ * bearer must be a live `qlr_oat_` whose grant holds an `mcp:` scope (spec §4.3, contract C1); one
+ * holding only `api:` scopes, a PAT, a session or nothing answers 401 with the RFC 9728
+ * challenge. A tools/call the token's scopes do not cover answers 403 insufficient_scope before
+ * the SDK runs, so the client can step up its grant (spec §5).
  *
  * The SDK's 2025-era stateless fallback always streams (SSE); to keep JSON responses, 2025 traffic
  * is routed here with `isLegacyRequest` to a stateless transport with `enableJsonResponse`, and
@@ -280,7 +281,9 @@ export const mcpEndpoint: FastifyPluginAsync<{
         const { principal, known } = match?.[1]
           ? await lookupAccessToken(deps.db, match[1])
           : { principal: null, known: false };
-        if (!principal) {
+        // Contract C1: a grant without an `mcp:` scope is no credential here. Its token is one
+        // Qualor issued (`known`), so it does not count against the address either.
+        if (!principal || principal.mcpScopes.length === 0) {
           if (!known && !failures.hit(request.ip)) {
             return rpcError(
               reply.header('retry-after', '60'),
@@ -291,7 +294,7 @@ export const mcpEndpoint: FastifyPluginAsync<{
           }
           return challenge(reply, request.headers.authorization !== undefined);
         }
-        request.mcpPrincipal = principal;
+        request.mcpPrincipal = { ...principal, audience: 'mcp' };
       },
     },
     async (request, reply) => {
