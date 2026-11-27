@@ -596,8 +596,11 @@ export async function exchangeCode(
 /**
  * Spec §6 step 8: rotates the refresh token. A replaced token coming back after
  * REFRESH_REUSE_GRACE_SECONDS means it leaked: the grant is revoked (inside the window the same
- * client gets a pair of its own, see the check below). Ruling P2: a wider `scope` is refused, an equal or narrower one accepted, and
- * the answer carries the grant's scopes (nothing is stored per token).
+ * client gets a pair of its own, see the check below). A `resource`, when given, must be one the
+ * grant covers (the MCP resource with an `mcp:` scope, the API resource with an `api:` scope), else
+ * `invalid_target`; null (missing or blank) checks none. Ruling P2: a wider `scope` is refused, an
+ * equal or narrower one accepted, and the answer carries the grant's scopes (nothing is stored per
+ * token).
  */
 export async function refresh(
   db: Db,

@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import { describe, expect, it } from 'vitest';
-import { DUPLICATE, errorPage, installFormParser, oauthError } from './http';
+import { DUPLICATE, errorPage, installFormParser, oauthError, param } from './http';
 
 async function formApp() {
   const app = Fastify();
@@ -41,6 +41,16 @@ describe('OAuth form parser', () => {
     expect(res.json().duplicates).toEqual([]);
     expect(res.json().body.constructor).toBe('x');
     await app.close();
+  });
+});
+
+describe('param', () => {
+  it('treats a parameter sent without a value as omitted (RFC 6749 §3.2)', () => {
+    expect(param({ scope: '' }, 'scope')).toBeNull();
+    expect(param({ scope: 'api:read' }, 'scope')).toBe('api:read');
+    expect(param({ scope: DUPLICATE }, 'scope')).toBeNull();
+    expect(param({}, 'scope')).toBeNull();
+    expect(param(undefined, 'scope')).toBeNull();
   });
 });
 

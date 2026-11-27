@@ -32,11 +32,14 @@ export function installFormParser(app: FastifyInstance): void {
   );
 }
 
-/** One string parameter, or null when missing, repeated or not a string. */
+/**
+ * One string parameter, or null when missing, repeated or not a string. RFC 6749 §3.2: one sent
+ * without a value is treated as omitted, so it is null too.
+ */
 export function param(body: unknown, name: string): string | null {
   if (typeof body !== 'object' || body === null) return null;
   const value = (body as Record<string, unknown>)[name];
-  return typeof value === 'string' ? value : null;
+  return typeof value === 'string' && value !== '' ? value : null;
 }
 
 export function hasDuplicate(body: unknown): boolean {

@@ -137,7 +137,8 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
     { config: { public: true, rateLimit: { max: AUTHORIZE_PER_MINUTE, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const q = request.query as Record<string, unknown>;
-      const str = (k: string) => (typeof q[k] === 'string' ? q[k] : null);
+      // RFC 6749 §3.2: a parameter sent without a value is treated as omitted.
+      const str = (k: string) => (typeof q[k] === 'string' && q[k] !== '' ? q[k] : null);
       // Present but not a single string (a repeated parameter): never fall back to a default.
       const malformed = (k: string) => k in q && typeof q[k] !== 'string';
       if (malformed('client_id') || malformed('redirect_uri')) {

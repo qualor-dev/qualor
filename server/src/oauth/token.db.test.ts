@@ -125,6 +125,30 @@ describe('POST /oauth/token and /oauth/revoke', () => {
     expect(refreshed.json().scope).toBe('api:read api:write');
   });
 
+  it('treats a blank scope and resource as omitted on exchange and refresh (RFC 6749 §3.2)', async () => {
+    const clientId = await registerClient(ctx);
+    const { code, verifier, redirectUri } = await authorizeAndApprove(ctx, alice, clientId, [
+      'api:read',
+    ]);
+    const exchanged = await tokenRequest(ctx, {
+      grant_type: 'authorization_code',
+      code,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+      resource: '',
+    });
+    expect([exchanged.statusCode, exchanged.json().scope]).toEqual([200, 'api:read']);
+    const refreshed = await tokenRequest(ctx, {
+      grant_type: 'refresh_token',
+      refresh_token: exchanged.json().refresh_token,
+      client_id: clientId,
+      scope: '',
+      resource: '',
+    });
+    expect([refreshed.statusCode, refreshed.json().scope]).toEqual([200, 'api:read']);
+  });
+
   it('checks the resource of a code against its request and of a refresh against the grant', async () => {
     const clientId = await registerClient(ctx);
     const { code, verifier, redirectUri } = await authorizeAndApprove(ctx, alice, clientId, [

@@ -146,6 +146,23 @@ describe('GET /oauth/authorize and the consent API', () => {
     expect(row?.resource).toBe('https://q.example/api');
   });
 
+  it('treats a blank scope, resource and state as omitted (RFC 6749 §3.2)', async () => {
+    const blank = await authorize({ scope: '', resource: '', state: '' });
+    const [row] = await ctx.db
+      .select()
+      .from(oauthRequests)
+      .where(eq(oauthRequests.id, consentRequestId(blank.headers.location)));
+    expect(row?.scopes).toEqual(['mcp:read']);
+    expect(row?.resource).toBe('https://q.example/mcp');
+    expect(row?.state).toBeNull();
+    const api = await authorize({ scope: 'api:read', resource: '' });
+    const [apiRow] = await ctx.db
+      .select()
+      .from(oauthRequests)
+      .where(eq(oauthRequests.id, consentRequestId(api.headers.location)));
+    expect(apiRow?.resource).toBe('https://q.example/api');
+  });
+
   it('refuses api scopes with the MCP resource, and mcp scopes with the API resource, as invalid_target', async () => {
     for (const over of [
       { scope: 'api:read', resource: 'https://q.example/mcp' },
