@@ -95,10 +95,10 @@ at the project's main branch.
   assistant and changing an issue's status need Maintainer or above, as in the web UI
   ([Roles](./roles-and-audit.md#roles)). Anything you could not do yourself answers "forbidden".
 - **An agent allowed only to read cannot change an issue**, whatever it tries.
-- **An editor extension's login works on the REST API only.** An MCP app's login works on `/mcp` only. See [Editor extensions](#editor-extensions).
+- **An editor extension's login works on the REST API only.** An MCP app's login works on `/mcp` only. An app you allowed both ways, in two consents, works on both addresses, each with the rights of its own consent. See [Editor extensions](#editor-extensions).
 - **A status change by the agent says so.** Its comment ends with a line naming the app, so
   reviewers can tell it from your own.
-- **The token works only on the MCP address.** It cannot call the REST API, the CLI or the web UI,
+- **The token works only on the addresses you allowed.** It cannot sign in to the web UI,
   and it does not replace a [personal token](./users-projects-tokens.md#tokens).
 - **The AI assistant keeps its own rules.** `qualor_explain` and `qualor_suggest_fix` send the same
   redacted data as the buttons in the issue view, and only when an administrator switched the
@@ -116,8 +116,8 @@ same connected-apps list and the same revoking. The difference is the address it
 | | MCP app | Editor extension |
 |---|---|---|
 | Works on | `/mcp` only | `/api/v0` only |
-| Read scope | "Read your projects and issues" | "Read what you can see in Qualor: projects, issues and source files" |
-| Optional scope | "Change issue statuses" | "Change issue statuses and use the AI assistant" |
+| Read scope | "Read projects, quality gates, issues and measures" and "Ask the AI assistant" | "Read what you can see in Qualor: projects, issues and source files" |
+| Optional scope | "Change issue statuses (false positive, won’t fix) with a comment" | "Change issue statuses and use the AI assistant" |
 
 With the optional box ticked, the extension may mark issues and ask the AI assistant to explain or
 fix, and nothing else a Write token may do. Every other change answers 403 `INSUFFICIENT_SCOPE`.
