@@ -8,6 +8,15 @@ describe('commentProblem', () => {
     expect(commentProblem('not reachable')).toBeNull();
   });
 
+  it('refuses a comment holding U+0000, which the server refuses', () => {
+    for (const text of ['a\u0000b', '\u0000', ` x\u0000 `]) {
+      expect(commentProblem(text), JSON.stringify(text)).toBe(
+        'A comment cannot contain a NUL character.',
+      );
+    }
+    expect(commentProblem('a\u0001b')).toBeNull();
+  });
+
   it('counts the trimmed text, as the transition sends it', () => {
     expect(COMMENT_MAX).toBe(2_000);
     expect(commentProblem(` ${'x'.repeat(2_000)} `)).toBeNull();
