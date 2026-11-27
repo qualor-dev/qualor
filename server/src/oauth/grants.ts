@@ -17,6 +17,7 @@ import {
   parseOAuthSecret,
   PENDING_TTL_SECONDS,
   pkceMatches,
+  REFRESH_REUSE_GRACE_SECONDS,
   REFRESH_TTL_DAYS,
   type OAuthScope,
 } from './tokens';
@@ -351,6 +352,7 @@ async function issuePair(tx: Executor, grant: { id: string; clientRowId: string 
     prefix: access.prefix,
     secretHash: access.secretHash,
     expiresAt: new Date(now.getTime() + ACCESS_TTL_SECONDS * 1000),
+    createdAt: now,
   });
   const refreshRow = first(
     await tx
@@ -361,6 +363,8 @@ async function issuePair(tx: Executor, grant: { id: string; clientRowId: string 
         prefix: refreshSecret.prefix,
         secretHash: refreshSecret.secretHash,
         expiresAt: new Date(now.getTime() + REFRESH_TTL_DAYS * DAY_MS),
+        // The caller's clock: the grace window of the token this one replaces starts here.
+        createdAt: now,
       })
       .returning({ id: oauthTokens.id }),
   );
@@ -371,6 +375,15 @@ async function issuePair(tx: Executor, grant: { id: string; clientRowId: string 
     .set({ lastUsedAt: now })
     .where(eq(oauthClients.id, grant.clientRowId));
   return { accessToken: access.token, refreshToken: refreshSecret.token, refreshId: refreshRow.id };
+}
+
+/** True when the refresh row `replacedBy` exists and was created at most the grace period before `now`. */
+async function replacedWithinGrace(tx: Executor, replacedBy: string, now: Date): Promise<boolean> {
+  const [row] = await tx
+    .select({ createdAt: oauthTokens.createdAt })
+    .from(oauthTokens)
+    .where(eq(oauthTokens.id, replacedBy));
+  return !!row && now.getTime() - row.createdAt.getTime() <= REFRESH_REUSE_GRACE_SECONDS * 1000;
 }
 
 /** A grant that may still issue tokens: live, used within 90 days, its user active. */
@@ -627,7 +640,10 @@ export async function refresh(
       .where(eq(oauthTokens.id, match.token.id))
       .for('update');
     if (!token) return INVALID;
-    if (token.replacedBy !== null) {
+    // Contract C1, design §7.2: a client whose response was lost, or that raced itself, presents
+    // the token again. For REFRESH_REUSE_GRACE_SECONDS after the rotation that is not theft: the
+    // presentation gets a pair of its own, and the window stays where the first rotation put it.
+    if (token.replacedBy !== null && !(await replacedWithinGrace(tx, token.replacedBy, now))) {
       if (await revokeGrant(tx, token.grantId, null, now)) {
         await onRevoked?.(tx, { id: token.grantId, clientId, reason: 'refresh_reuse' });
         return {
@@ -653,10 +669,12 @@ export async function refresh(
       return { ok: false, error: 'invalid_scope' };
     }
     const pair = await issuePair(tx, grant, now);
-    await tx
-      .update(oauthTokens)
-      .set({ replacedBy: pair.refreshId })
-      .where(eq(oauthTokens.id, token.id));
+    if (token.replacedBy === null) {
+      await tx
+        .update(oauthTokens)
+        .set({ replacedBy: pair.refreshId })
+        .where(eq(oauthTokens.id, token.id));
+    }
     return {
       ok: true,
       accessToken: pair.accessToken,

@@ -11,10 +11,25 @@ import {
 import { authorizeAndApprove, oauthTokens, registerClient, tokenRequest } from '../../test/oauth';
 import { rbacContext } from '../../test/rbac';
 import { auditEvents, oauthGrants, oauthTokens as tokensTable, users } from '../db/schema';
-import { revokeGrant } from './grants';
+import { refresh, revokeGrant } from './grants';
 import { writeMcpPolicy } from './policy';
+import { REFRESH_REUSE_GRACE_SECONDS } from './tokens';
+import { mcpUrls } from './urls';
 
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
+
+/** Moves the replacement time of a rotated refresh token: the created_at of the row replaced_by names. */
+async function ageReplacement(ctx: TestContext, refreshToken: string, seconds: number) {
+  const [row] = await ctx.db
+    .select({ replacedBy: tokensTable.replacedBy })
+    .from(tokensTable)
+    .where(eq(tokensTable.prefix, refreshToken.slice(0, 12)));
+  if (!row?.replacedBy) throw new Error('the token has no replacement');
+  await ctx.db
+    .update(tokensTable)
+    .set({ createdAt: new Date(Date.now() - seconds * 1000) })
+    .where(eq(tokensTable.id, row.replacedBy));
+}
 
 describe('POST /oauth/token and /oauth/revoke', () => {
   let ctx: TestContext;
@@ -210,7 +225,7 @@ describe('POST /oauth/token and /oauth/revoke', () => {
     expect(res.json().error).toBe('invalid_grant');
   });
 
-  it('rotates refresh tokens and revokes the grant when a replaced one comes back', async () => {
+  it('rotates refresh tokens, and revokes the grant when a replaced one comes back after the grace period', async () => {
     const t = await oauthTokens(ctx, alice);
     const first = await tokenRequest(ctx, {
       grant_type: 'refresh_token',
@@ -220,6 +235,7 @@ describe('POST /oauth/token and /oauth/revoke', () => {
     expect(first.statusCode).toBe(200);
     const next = first.json().refresh_token as string;
     expect(next).not.toBe(t.refreshToken);
+    await ageReplacement(ctx, t.refreshToken, 31);
     const reuse = await tokenRequest(ctx, {
       grant_type: 'refresh_token',
       refresh_token: t.refreshToken,
@@ -318,7 +334,7 @@ describe('POST /oauth/token and /oauth/revoke', () => {
     expect(still.statusCode).toBe(200);
   });
 
-  it('answers two simultaneous refreshes of one token with at most one pair, and revokes the grant', async () => {
+  it('answers two simultaneous refreshes of one token with a pair each, keeping the grant', async () => {
     const t = await oauthTokens(ctx, alice);
     const form = {
       grant_type: 'refresh_token',
@@ -326,17 +342,16 @@ describe('POST /oauth/token and /oauth/revoke', () => {
       client_id: t.clientId,
     };
     const [a, b] = await Promise.all([tokenRequest(ctx, form), tokenRequest(ctx, form)]);
-    const ok = [a, b].filter((r) => r.statusCode === 200);
-    expect(ok.length).toBeLessThanOrEqual(1);
-    // The loser saw the winner's rotation: reuse, so the grant (and the winner's pair) is dead.
-    for (const r of ok) {
+    // The loser saw the winner's rotation inside the grace window: a pair of its own.
+    expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+    expect(a.json().refresh_token).not.toBe(b.json().refresh_token);
+    for (const r of [a, b]) {
       const next = await tokenRequest(ctx, {
         ...form,
         refresh_token: r.json().refresh_token as string,
       });
-      expect(next.json().error).toBe('invalid_grant');
+      expect(next.statusCode).toBe(200);
     }
-    expect([a, b].filter((r) => r.statusCode === 400)).toHaveLength(2 - ok.length);
   });
 
   const refreshForm = (t: { refreshToken: string; clientId: string }) => ({
@@ -352,6 +367,7 @@ describe('POST /oauth/token and /oauth/revoke', () => {
       const first = await tokenRequest(ctx, refreshForm(t));
       expect(first.statusCode).toBe(200);
       const current = first.json().refresh_token as string;
+      await ageReplacement(ctx, t.refreshToken, 31);
       const [a, b] = await Promise.all([
         tokenRequest(ctx, refreshForm({ ...t, refreshToken: current })),
         tokenRequest(ctx, refreshForm(t)),
@@ -365,6 +381,108 @@ describe('POST /oauth/token and /oauth/revoke', () => {
         .where(eq(tokensTable.prefix, t.refreshToken.slice(0, 12)));
       expect(grant?.revokedAt).not.toBeNull();
     }
+  });
+
+  const grantRevokedAt = async (refreshToken: string) => {
+    const [grant] = await ctx.db
+      .select({ revokedAt: oauthGrants.revokedAt })
+      .from(oauthGrants)
+      .innerJoin(tokensTable, eq(tokensTable.grantId, oauthGrants.id))
+      .where(eq(tokensTable.prefix, refreshToken.slice(0, 12)));
+    return grant?.revokedAt ?? null;
+  };
+  const replacedByOf = async (refreshToken: string) => {
+    const [row] = await ctx.db
+      .select({ replacedBy: tokensTable.replacedBy })
+      .from(tokensTable)
+      .where(eq(tokensTable.prefix, refreshToken.slice(0, 12)));
+    return row?.replacedBy ?? null;
+  };
+
+  it('accepts a replaced refresh token for 30 seconds from the same client: a fresh pair, the grant kept', async () => {
+    const t = await oauthTokens(ctx, alice);
+    const r1 = await tokenRequest(ctx, refreshForm(t));
+    expect(r1.statusCode).toBe(200);
+    const again = await tokenRequest(ctx, refreshForm(t));
+    expect(again.statusCode).toBe(200);
+    expect(again.json().refresh_token).not.toBe(r1.json().refresh_token);
+    expect(await grantRevokedAt(t.refreshToken)).toBeNull();
+  });
+
+  it('keeps every token issued from one predecessor inside the window valid until its first use', async () => {
+    const t = await oauthTokens(ctx, alice);
+    const r1 = (await tokenRequest(ctx, refreshForm(t))).json().refresh_token as string;
+    const r2 = (await tokenRequest(ctx, refreshForm(t))).json().refresh_token as string;
+    const r3 = await tokenRequest(ctx, refreshForm({ ...t, refreshToken: r1 }));
+    const r4 = await tokenRequest(ctx, refreshForm({ ...t, refreshToken: r2 }));
+    expect([r3.statusCode, r4.statusCode]).toEqual([200, 200]);
+    await ageReplacement(ctx, r2, 31);
+    const late = await tokenRequest(ctx, refreshForm({ ...t, refreshToken: r2 }));
+    expect(late.json().error).toBe('invalid_grant');
+    expect(await grantRevokedAt(t.refreshToken)).not.toBeNull();
+  });
+
+  it('keeps the window fixed: a second presentation inside it works and the replacement time does not move', async () => {
+    const t = await oauthTokens(ctx, alice);
+    const r1 = (await tokenRequest(ctx, refreshForm(t))).json().refresh_token as string;
+    const before = await replacedByOf(t.refreshToken);
+    expect((await tokenRequest(ctx, refreshForm(t))).statusCode).toBe(200);
+    expect((await tokenRequest(ctx, refreshForm(t))).statusCode).toBe(200);
+    expect(await replacedByOf(t.refreshToken)).toBe(before);
+    const [named] = await ctx.db
+      .select({ prefix: tokensTable.prefix })
+      .from(tokensTable)
+      .where(eq(tokensTable.id, before!));
+    expect(named?.prefix).toBe(r1.slice(0, 12));
+  });
+
+  it('refuses a replaced token from another client inside the window without revoking the grant', async () => {
+    const t = await oauthTokens(ctx, alice);
+    expect((await tokenRequest(ctx, refreshForm(t))).statusCode).toBe(200);
+    const other = await registerClient(ctx);
+    const res = await tokenRequest(ctx, refreshForm({ ...t, clientId: other }));
+    expect(res.json().error).toBe('invalid_grant');
+    expect(await grantRevokedAt(t.refreshToken)).toBeNull();
+  });
+
+  it('treats a replaced token whose replacement row is gone as reuse', async () => {
+    const t = await oauthTokens(ctx, alice);
+    expect((await tokenRequest(ctx, refreshForm(t))).statusCode).toBe(200);
+    // replaced_by has no foreign key, so the row can disappear (a purge of old tokens).
+    await ctx.db
+      .delete(tokensTable)
+      .where(eq(tokensTable.id, (await replacedByOf(t.refreshToken))!));
+    const res = await tokenRequest(ctx, refreshForm(t));
+    expect(res.json().error).toBe('invalid_grant');
+    expect(await grantRevokedAt(t.refreshToken)).not.toBeNull();
+  });
+
+  it('counts the window inclusively: 30 000 ms is inside, 30 001 ms is outside', async () => {
+    expect(REFRESH_REUSE_GRACE_SECONDS).toBe(30);
+    const resources = mcpUrls('https://q.example')!;
+    const t0 = new Date(Date.now() + 1000);
+    const call = (t: { refreshToken: string; clientId: string }, at: Date) =>
+      refresh(
+        ctx.db,
+        {
+          refreshToken: t.refreshToken,
+          clientId: t.clientId,
+          scopes: null,
+          resource: null,
+          resources,
+        },
+        at,
+      );
+    const inside = await oauthTokens(ctx, alice);
+    expect((await call(inside, t0)).ok).toBe(true);
+    expect((await call(inside, new Date(t0.getTime() + 30_000))).ok).toBe(true);
+    const outside = await oauthTokens(ctx, alice);
+    expect((await call(outside, t0)).ok).toBe(true);
+    expect(await call(outside, new Date(t0.getTime() + 30_001))).toMatchObject({
+      ok: false,
+      error: 'invalid_grant',
+      revokedGrant: { reason: 'refresh_reuse' },
+    });
   });
 
   it('refuses a refresh from another client, an expired token, a wrong resource and a revoked grant', async () => {
@@ -469,6 +587,7 @@ describe('OAuth grant revocation audit', () => {
         client_id: t.clientId,
       };
       expect((await tokenRequest(ctx, form)).statusCode).toBe(200);
+      await ageReplacement(ctx, t.refreshToken, 31);
       expect((await tokenRequest(ctx, form)).statusCode).toBe(400);
       const reuse = await latest();
       // The request context is kept: no user acted, but the address and user agent are known.
