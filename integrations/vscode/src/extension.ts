@@ -1,10 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
+import { callbackQuery, PendingSignIns, redirectUriOf } from './auth/authorize';
+import { QualorAuthProvider } from './auth/provider';
+import { TokenRefresher } from './auth/refresher';
 import type { SecretStore } from './auth/secret-store';
-import { SessionStore } from './auth/session-store';
-import { COMMANDS } from './constants';
+import { SessionStore, type StoredSession } from './auth/session-store';
+import { SignIn } from './auth/sign-in';
+import { signOut } from './auth/sign-out';
+import { signInTarget, signOutTarget, type ServerChoice } from './auth/targets';
+import { refreshTokens, type TokenResult } from './auth/token-endpoint';
+import { TokenPusher } from './auth/token-pusher';
+import {
+  AUTH_PROVIDER_ID,
+  AUTH_PROVIDER_LABEL,
+  COMMANDS,
+  EXTENSION_ID,
+  URI_AUTH_PATH,
+  URI_OPEN_PATH,
+} from './constants';
+import { serverHttp, userAgent, type HttpFn } from './http';
 import { QualorClient } from './lsp/client';
+import { sameLaunch } from './lsp/client-logic';
 import { RedactingChannel } from './lsp/output';
 import {
   EMPTY_ENGINES,
@@ -12,12 +29,34 @@ import {
   serverCommand,
   type ServerCommand,
 } from './lsp/server-command';
-import { REFRESH } from './protocol';
+import { REFRESH, SET_TOKEN } from './protocol';
+import { normalizeServerUrl, serverHost } from './server-url';
 import { ServerConfirmations } from './settings/confirmations';
 import { readMachineSettings, readRawSettings } from './settings/reader';
-import { toLspSettings } from './settings/settings';
+import {
+  effectiveServer,
+  toLspSettings,
+  usedServers,
+  type EffectiveServer,
+  type TrustGate,
+} from './settings/settings';
 import { createTestApi, type QualorTestApi } from './test-api';
-import type { Prompts } from './ui/prompts';
+import { PromptsRef } from './ui/prompts';
+import { vscodePrompts } from './ui/vscode-prompts';
+
+const OPEN_LATER = "Opening issues from Qualor's UI comes in a later version.";
+const PAT_SIGNED_OUT =
+  'Signed out. Your personal access token stays valid until you revoke it in Qualor.';
+const CONFIRM_DETAIL =
+  "The address comes from the workspace's settings, which the repository can change. Your Qualor sign-in is sent only to servers you confirm.";
+const ADDRESS_PROMPT = 'Address of your Qualor server';
+const NOT_AN_ADDRESS = 'Enter an https:// address, for example https://qualor.example.com.';
+const PICK_SIGN_IN = 'Choose the Qualor server to sign in to';
+const PICK_SIGN_OUT = 'Choose the Qualor server to sign out of';
+const NOT_SIGNED_IN = 'You are not signed in to a Qualor server.';
+
+const ignored = (reason: string): string =>
+  `Ignored a sign-in answer that matches no sign-in in progress (${reason}).`;
 
 let running: QualorClient | undefined;
 
@@ -82,6 +121,44 @@ function launchCommand(context: vscode.ExtensionContext, testMode: boolean): Ser
   });
 }
 
+/** `refreshTokens` for a stored OAuth session; a session without its endpoint cannot refresh. */
+function refreshSession(
+  s: StoredSession,
+  http: (serverUrl: string) => HttpFn,
+): Promise<TokenResult> {
+  if (
+    s.tokenEndpoint === null ||
+    s.issuer === null ||
+    s.clientId === null ||
+    s.refreshToken === null
+  ) {
+    return Promise.resolve({
+      ok: false,
+      error: 'other',
+      message: 'the session has no token endpoint',
+    });
+  }
+  return refreshTokens(
+    {
+      tokenEndpoint: s.tokenEndpoint,
+      issuer: s.issuer,
+      clientId: s.clientId,
+      refreshToken: s.refreshToken,
+    },
+    http(s.serverUrl),
+    Date.now,
+  );
+}
+
+/** The folder a command acts on: the active editor's, else the only one. */
+function activeFolder(): vscode.WorkspaceFolder | undefined {
+  const uri = vscode.window.activeTextEditor?.document.uri;
+  const own = uri === undefined ? undefined : vscode.workspace.getWorkspaceFolder(uri);
+  if (own !== undefined) return own;
+  const all = vscode.workspace.workspaceFolders ?? [];
+  return all.length === 1 ? all[0] : undefined;
+}
+
 export function activate(context: vscode.ExtensionContext): QualorTestApi | undefined {
   const testMode = context.extensionMode === vscode.ExtensionMode.Test;
   const output = new RedactingChannel(
@@ -89,36 +166,290 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     testMode,
   );
   const confirmations = new ServerConfirmations(context.globalState);
-  const sessions = new SessionStore(secretStore(context.secrets));
-  /** The dialogs every flow uses; the integration tests replace them. */
-  const prompts: { current: Prompts | null } = { current: null };
+  const secrets = secretStore(context.secrets);
+  const sessions = new SessionStore(secrets);
+  const pending = new PendingSignIns(Date.now);
+  /** The dialogs every flow uses; the integration tests replace them through the test API. */
+  const prompts = new PromptsRef(vscodePrompts());
   /** Read once: the LSP gets it as clientVersion, and E11 compares the CLI's version with it. */
-  const version = (context.extension.packageJSON as { version?: unknown }).version;
+  const packageVersion = (context.extension.packageJSON as { version?: unknown }).version;
+  const version = typeof packageVersion === 'string' ? packageVersion : null;
 
+  const gate = (): TrustGate => ({
+    trusted: vscode.workspace.isTrusted,
+    confirmed: confirmations.all(),
+  });
+  const http = (serverUrl: string): HttpFn =>
+    serverHttp(serverUrl, {
+      caFile: readMachineSettings().caFile || null,
+      userAgent: userAgent(version ?? 'unknown'),
+    });
+  const folders = (): readonly vscode.WorkspaceFolder[] => vscode.workspace.workspaceFolders ?? [];
+  const serverOf = (folder: vscode.WorkspaceFolder): EffectiveServer =>
+    effectiveServer(readRawSettings(folder.uri).serverUrl, gate());
+  /** The servers that get tokens: the folders' LSP serverUrls, past the trust and confirmation gates. */
+  const servers = (): Set<string> =>
+    usedServers(folders().map((f) => toLspSettings(readRawSettings(f.uri), gate())));
+
+  const refresher = new TokenRefresher({
+    sessions,
+    now: Date.now,
+    refresh: (s) => refreshSession(s, http),
+    onSignedOut: (_serverUrl, message) => {
+      prompts.error(message);
+    },
+    log: (line) => {
+      output.warn(line);
+    },
+  });
+  const pusher = new TokenPusher({
+    sessions,
+    refresher,
+    servers,
+    send: (p) => {
+      client.notify(SET_TOKEN, p);
+    },
+    now: Date.now,
+    setTimer: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      return {
+        dispose: () => {
+          clearTimeout(timer);
+        },
+      };
+    },
+    random: Math.random,
+    log: (line) => {
+      output.warn(line);
+    },
+  });
+  const pushTokens = (): void => {
+    pusher.pushAll().catch((error: unknown) => {
+      output.error('Sending the sign-in to Qualor failed.', error);
+    });
+  };
+
+  /** The launch command of the LSP started last: a change of it restarts the LSP. */
+  let launched: ServerCommand | null = null;
   const client = new QualorClient({
     context,
     output,
-    command: () => launchCommand(context, testMode),
+    command: () => {
+      launched = launchCommand(context, testMode);
+      return launched;
+    },
     settingsFor: (scopeUri) =>
       toLspSettings(
         readRawSettings(scopeUri === undefined ? undefined : vscode.Uri.parse(scopeUri)),
-        {
-          trusted: vscode.workspace.isTrusted,
-          confirmed: confirmations.all(),
-        },
+        gate(),
       ),
     onBinding: () => undefined,
-    onTokenExpired: () => undefined,
+    onTokenExpired: (serverUrl) => {
+      pusher.onTokenExpired(serverUrl).catch((error: unknown) => {
+        output.error('Refreshing the sign-in failed.', error);
+      });
+    },
     onSelectProject: () => Promise.resolve({ projectId: null }),
-    onRunning: () => undefined,
+    // A started LSP holds no token: every one is sent again.
+    onRunning: () => {
+      pusher.forget();
+      pushTokens();
+    },
     onStopped: () => undefined,
-    expectVersion: typeof version === 'string' ? version : null,
+    expectVersion: version,
   });
   running = client;
+
+  /** E8: the LSP pulls its configuration again, and the tokens follow the servers in use. */
+  const settingsChanged = (): void => {
+    client.configurationChanged();
+    pushTokens();
+  };
+  /** Restarts the LSP when its launch command changed (enginesPath, cliPath, trust); false if not. */
+  const restartIfLaunchChanged = (): boolean => {
+    let next: ServerCommand;
+    try {
+      next = launchCommand(context, testMode);
+    } catch {
+      return false; // the start reports it
+    }
+    if (sameLaunch(launched, next)) return false;
+    void client.restart();
+    return true;
+  };
+
+  const signIn = new SignIn({
+    secrets,
+    sessions,
+    pending,
+    prompts,
+    http,
+    redirectUri: async () => {
+      const own = vscode.Uri.parse(`${vscode.env.uriScheme}://${EXTENSION_ID}${URI_AUTH_PATH}`);
+      const external = await vscode.env.asExternalUri(own);
+      return redirectUriOf(own.toString(true), external.toString(true));
+    },
+    webUi: vscode.env.uiKind === vscode.UIKind.Web,
+    appName: vscode.env.appName,
+    now: Date.now,
+  });
+
+  const pickServer = async (
+    choices: readonly ServerChoice[],
+    placeHolder: string,
+  ): Promise<ServerChoice | null> => {
+    const picked = await prompts.quickPick(
+      choices.map((choice) => ({ label: serverHost(choice.url), description: choice.url, choice })),
+      { placeHolder },
+    );
+    return picked?.choice ?? null;
+  };
+
+  /** Asks for the server's address and keeps it in the user settings. */
+  const askServer = async (): Promise<ServerChoice | null> => {
+    const typed = await prompts.inputBox({
+      prompt: ADDRESS_PROMPT,
+      placeHolder: 'https://qualor.example.com',
+      validate: (value) => (normalizeServerUrl(value) === null ? NOT_AN_ADDRESS : null),
+    });
+    if (typed === undefined) return null;
+    const url = normalizeServerUrl(typed);
+    if (url === null) {
+      prompts.error(NOT_AN_ADDRESS);
+      return null;
+    }
+    await vscode.workspace
+      .getConfiguration('qualor')
+      .update('serverUrl', url, vscode.ConfigurationTarget.Global);
+    return { url, needsConfirmation: false };
+  };
+
+  /**
+   * The server qualor.signIn signs in to. A server the workspace names is confirmed first: until
+   * then the LSP has no server for the folder and no request goes to it.
+   */
+  const chooseSignInServer = async (): Promise<string | null> => {
+    const active = activeFolder();
+    const target = signInTarget(
+      active === undefined ? undefined : serverOf(active),
+      folders().map(serverOf),
+    );
+    let choice: ServerChoice | null;
+    if (target.kind === 'problem') {
+      prompts.error(target.message);
+      return null;
+    } else if (target.kind === 'server') {
+      choice = target.server;
+    } else if (target.kind === 'pick') {
+      choice = await pickServer(target.servers, PICK_SIGN_IN);
+    } else {
+      choice = await askServer();
+    }
+    if (choice === null) return null;
+    if (choice.needsConfirmation) {
+      const host = serverHost(choice.url);
+      const confirmed = await prompts.confirm(
+        `This workspace connects Qualor to ${host}.`,
+        CONFIRM_DETAIL,
+        `Use ${host}`,
+      );
+      if (!confirmed) return null;
+      await confirmations.add(choice.url);
+      settingsChanged();
+    }
+    return choice.url;
+  };
+
+  /** qualor.signIn and the Accounts menu's sign-in. A given `serverUrl` skips the choice and the confirmation. */
+  const signInFlow = async (serverUrl?: string): Promise<StoredSession | null> => {
+    const url = serverUrl ?? (await chooseSignInServer());
+    return url === null ? null : signIn.run(url);
+  };
+
+  const signOutOf = async (serverUrl: string): Promise<void> => {
+    const result = await signOut(serverUrl, { sessions, http });
+    if (!result.removed) return;
+    prompts.info(
+      result.kind === 'pat' ? PAT_SIGNED_OUT : `Signed out of ${serverHost(serverUrl)}.`,
+    );
+  };
+
+  const signOutCommand = async (): Promise<void> => {
+    const active = activeFolder();
+    const signedIn = (await sessions.list()).map((s) => s.serverUrl);
+    const target = signOutTarget(active === undefined ? null : serverOf(active).url, signedIn);
+    if (target.kind === 'none') {
+      prompts.info(NOT_SIGNED_IN);
+      return;
+    }
+    const url =
+      target.kind === 'server'
+        ? target.url
+        : (
+            await pickServer(
+              target.urls.map((u) => ({ url: u, needsConfirmation: false })),
+              PICK_SIGN_OUT,
+            )
+          )?.url;
+    if (url !== undefined) await signOutOf(url);
+  };
+
+  const provider = new QualorAuthProvider({ sessions, signIn: signInFlow, signOut: signOutOf });
+
+  /** Registered once. Never throws; it logs no part of the URI, only why an answer was ignored. */
+  const uriHandler: vscode.UriHandler = {
+    handleUri: (uri) => {
+      try {
+        if (uri.path === URI_AUTH_PATH) {
+          // Uri.query is percent-decoded: callbackQuery rebuilds what the server sent.
+          const answer = pending.deliver(callbackQuery(uri.query));
+          if (answer.result === 'ignored') output.warn(ignored(answer.reason));
+        } else if (uri.path === URI_OPEN_PATH) {
+          output.info(OPEN_LATER);
+        }
+      } catch {
+        // A link from outside never breaks the extension.
+      }
+    },
+  };
 
   context.subscriptions.push(
     output,
     client,
+    provider,
+    { dispose: () => pusher.dispose() },
+    vscode.authentication.registerAuthenticationProvider(
+      AUTH_PROVIDER_ID,
+      AUTH_PROVIDER_LABEL,
+      provider,
+      { supportsMultipleAccounts: false },
+    ),
+    vscode.window.registerUriHandler(uriHandler),
+    sessions.onDidChange((serverUrl) => {
+      provider.fire(serverUrl).catch((error: unknown) => {
+        output.error('Updating the Accounts menu failed.', error);
+      });
+      pushTokens();
+    }),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (!e.affectsConfiguration('qualor')) return;
+      const launch =
+        e.affectsConfiguration('qualor.enginesPath') || e.affectsConfiguration('qualor.cliPath');
+      if (launch && restartIfLaunchChanged()) return;
+      settingsChanged();
+    }),
+    vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      if (!restartIfLaunchChanged()) settingsChanged();
+    }),
+    // A removed folder's server gets its token cleared; an added one gets it.
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      pushTokens();
+    }),
+    // Returns nothing: a command's result reaches any extension that runs it.
+    vscode.commands.registerCommand(COMMANDS.signIn, async () => {
+      await signInFlow();
+    }),
+    vscode.commands.registerCommand(COMMANDS.signOut, () => signOutCommand()),
     vscode.commands.registerCommand(COMMANDS.showOutput, () => {
       output.show(true);
     }),
@@ -136,8 +467,12 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     workspaceState: context.workspaceState,
     sessions,
     setPrompts: (p) => {
-      prompts.current = p;
+      prompts.set(p);
     },
+    handleUri: (uri) => {
+      uriHandler.handleUri(vscode.Uri.parse(uri));
+    },
+    accounts: () => provider.getSessions(),
   });
 }
 

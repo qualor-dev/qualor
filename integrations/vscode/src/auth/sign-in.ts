@@ -211,7 +211,8 @@ export class SignIn {
       prompt: `Personal access token for ${host}`,
       placeHolder: 'qlr_pat_…',
       password: true,
-      validate: patFormatProblem,
+      // A pasted token often brings a line end along; the trimmed value is what is stored.
+      validate: (value) => patFormatProblem(value.trim()),
     });
     if (token === undefined) return null;
     const trimmed = token.trim();

@@ -3,10 +3,12 @@ import {
   closeAction,
   mergeConfiguration,
   otherSections,
+  sameLaunch,
   STOPPED_AFTER_CRASHES,
   versionRefusal,
 } from './client-logic';
 import { RestartPolicy } from './restart-policy';
+import type { ServerCommand } from './server-command';
 
 describe('workspace/configuration', () => {
   const items = [
@@ -101,5 +103,38 @@ describe('closeAction', () => {
     );
     expect(actions).toEqual(['restart', 'restart', 'restart', 'restart', 'stop']);
     expect(STOPPED_AFTER_CRASHES).toBe("Qualor's analysis stopped after it crashed 5 times.");
+  });
+});
+
+describe('sameLaunch', () => {
+  const run = (args: string[], over: Partial<Extract<ServerCommand, { ok: true }>> = {}) =>
+    ({
+      ok: true,
+      command: '/ext/bin/qualor',
+      args,
+      env: { QUALOR_TELEMETRY: 'false' },
+      build: 'platform',
+      ...over,
+    }) satisfies ServerCommand;
+  const refused = (message: string): ServerCommand => ({ ok: false, reason: 'no-cli', message });
+  const bundled = ['lsp', '--stdio', '--engines-dir', '/ext/engines'];
+
+  it('is the same launch when the command and its arguments are', () => {
+    expect(sameLaunch(run(bundled), run([...bundled]))).toBe(true);
+    // The environment is the editor's own: a difference there does not restart.
+    expect(sameLaunch(run(bundled), run(bundled, { env: { PATH: '/bin' } }))).toBe(true);
+  });
+
+  it('is another launch when the engines folder, the CLI or the build changes', () => {
+    expect(sameLaunch(run(bundled), run(['lsp', '--stdio', '--engines-dir', '/mine']))).toBe(false);
+    expect(sameLaunch(run(bundled), run(bundled, { command: '/opt/qualor' }))).toBe(false);
+    expect(sameLaunch(run(bundled), run(bundled, { build: 'universal' }))).toBe(false);
+  });
+
+  it('compares a refusal by its message, and a refusal with a launch as different', () => {
+    expect(sameLaunch(refused('no CLI'), refused('no CLI'))).toBe(true);
+    expect(sameLaunch(refused('no CLI'), refused('other'))).toBe(false);
+    expect(sameLaunch(refused('no CLI'), run(bundled))).toBe(false);
+    expect(sameLaunch(null, run(bundled))).toBe(false);
   });
 });

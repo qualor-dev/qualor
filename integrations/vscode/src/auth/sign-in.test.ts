@@ -166,6 +166,18 @@ describe('SignIn', () => {
     expect(await r.sessions.list()).toEqual([]);
   });
 
+  it('accepts a pasted token with a trailing newline, and stores it trimmed', async () => {
+    const r = await rig({ fake: { oauth: 'off' } });
+    r.server.addPersonalToken(PAT, { id: 'u1', username: 'grace', displayName: null });
+    r.prompts.inputAnswers.push(` ${PAT}\n`);
+    const session = await r.signIn.run(r.server.url);
+    const [input] = r.prompts.callsOf('inputBox')[0] ?? [];
+    const validate = (input as { validate: (v: string) => string | null }).validate;
+    expect(validate(`${PAT}\n`)).toBeNull();
+    expect(validate(` ${PAT}\r\n`)).toBeNull();
+    expect(session?.accessToken).toBe(PAT);
+  });
+
   it('stores nothing when the server refuses the personal token', async () => {
     const r = await rig({ fake: { oauth: 'off' } });
     r.prompts.inputAnswers.push(PAT);

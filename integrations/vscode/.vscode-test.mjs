@@ -38,6 +38,10 @@ export default defineConfig({
     '--disable-extensions',
     '--disable-workspace-trust',
     '--password-store=basic',
+    // The Qualor channel at level Trace: vscode-languageclient writes the LSP trace only then,
+    // and the auth suite checks that the trace holds no token. One argument: VS Code 1.91 exits
+    // at once (code -1) when the value is passed as a second one.
+    '--log=qualor.qualor-vscode:trace',
     '--user-data-dir',
     userData,
   ],

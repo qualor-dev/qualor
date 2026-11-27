@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode';
+import type { AccountSession } from './auth/accounts';
 import type { SessionStore } from './auth/session-store';
 import { STATE_KEYS } from './constants';
 import type { QualorClient } from './lsp/client';
@@ -14,6 +15,10 @@ export interface QualorTestApi {
   notifyLsp(method: string, params?: unknown): void;
   clientState(): ReturnType<QualorClient['state']>;
   traceText(): string;
+  /** Plays the browser's callback: the URI handler gets `uri`, parsed as VS Code parses it. */
+  handleUri(uri: string): void;
+  /** What the Accounts menu lists, as the auth provider reports it; tokens left out. */
+  accounts(): Promise<Array<{ id: string; label: string; scopes: readonly string[] }>>;
 }
 
 type StateStore = Pick<vscode.Memento, 'keys' | 'update'>;
@@ -27,6 +32,9 @@ export interface TestApiDeps {
   workspaceState: StateStore;
   sessions: SessionStore;
   setPrompts: (p: Prompts) => void;
+  handleUri: (uri: string) => void;
+  /** The auth provider's getSessions(). */
+  accounts: () => Promise<readonly AccountSession[]>;
 }
 
 export function createTestApi(deps: TestApiDeps): QualorTestApi {
@@ -51,5 +59,10 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
     },
     clientState: () => deps.client.state(),
     traceText: () => deps.output.text(),
+    handleUri: (uri) => {
+      deps.handleUri(uri);
+    },
+    accounts: async () =>
+      (await deps.accounts()).map((s) => ({ id: s.id, label: s.account.label, scopes: s.scopes })),
   };
 }

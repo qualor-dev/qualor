@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { authorizeUrl, PENDING_TTL_MS, PendingSignIns, type PendingSignIn } from './authorize';
+import {
+  authorizeUrl,
+  callbackQuery,
+  PENDING_TTL_MS,
+  PendingSignIns,
+  redirectUriOf,
+  type PendingSignIn,
+} from './authorize';
 import type { AuthServerMetadata } from './metadata';
 
 const ISS = 'https://q.example.com';
@@ -176,5 +183,89 @@ describe('PendingSignIns', () => {
     });
     pend.deliver(q({ state: 'S2', iss: ISS, code: 'new' }));
     await expect(second).resolves.toEqual({ code: 'new' });
+  });
+});
+
+/** What VS Code's Uri.query holds: every run of %XX escapes decoded, '+' left as it is. */
+function vscodeQuery(query: string): string {
+  return query.replace(/(%[0-9A-Za-z][0-9A-Za-z])+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+/** The query of a callback the server built with URLSearchParams, as the server does. */
+function serverQuery(params: Record<string, string>): string {
+  return new URLSearchParams(params).toString();
+}
+
+describe('callbackQuery', () => {
+  it('gives back the values the server wrote, after VS Code decoded the query', () => {
+    const params = {
+      error: 'access_denied',
+      error_description: 'Denied: a & b = c, 100% sure (%41 stays)',
+      state: 'Zm9v-bar_baz',
+      iss: 'https://q.example.com/qualor',
+    };
+    const decoded = vscodeQuery(serverQuery(params));
+    // The decoded form loses the description and turns %41 into A.
+    expect(new URLSearchParams(decoded).get('error_description')).not.toBe(
+      params.error_description,
+    );
+    expect(Object.fromEntries(new URLSearchParams(callbackQuery(decoded)))).toEqual(params);
+  });
+
+  it('reads a value escaped with %20 as well as one with +', () => {
+    const decoded = vscodeQuery('code=c1&state=s1&error_description=a%20b+c');
+    expect(Object.fromEntries(new URLSearchParams(callbackQuery(decoded)))).toEqual({
+      code: 'c1',
+      state: 's1',
+      error_description: 'a b c',
+    });
+  });
+
+  it('keeps a parameter the server added after the known ones', () => {
+    const decoded = vscodeQuery(serverQuery({ code: 'c1', state: 's1', iss: ISS, extra: 'x' }));
+    expect(Object.fromEntries(new URLSearchParams(callbackQuery(decoded)))).toEqual({
+      code: 'c1',
+      state: 's1',
+      iss: ISS,
+      extra: 'x',
+    });
+  });
+
+  it('lets deliver find the sign-in and the description', async () => {
+    const pend = new PendingSignIns(() => 0);
+    const answer = pend.start(pending(), new AbortController().signal);
+    const decoded = vscodeQuery(
+      serverQuery({ error: 'access_denied', error_description: 'x & y = 5%', state: S, iss: ISS }),
+    );
+    expect(pend.deliver(callbackQuery(decoded))).toEqual({ result: 'delivered' });
+    await expect(answer).resolves.toEqual({ error: 'x & y = 5%' });
+  });
+
+  it('never throws: a query it cannot escape again gives an empty one', () => {
+    expect(callbackQuery('state=\uD800')).toBe('');
+    expect(callbackQuery('')).toBe('');
+  });
+});
+
+describe('redirectUriOf', () => {
+  it('drops the windowId query desktop VS Code adds to its own scheme', () => {
+    expect(redirectUriOf(REDIRECT, `${REDIRECT}?windowId=1`)).toBe(REDIRECT);
+    expect(redirectUriOf(REDIRECT, `${REDIRECT}?windowId=12`)).toBe(REDIRECT);
+    expect(redirectUriOf(REDIRECT, REDIRECT)).toBe(REDIRECT);
+  });
+
+  it('keeps any other address asExternalUri gives', () => {
+    const forwarded = 'https://example-1234.app.github.dev/callback?windowId=1';
+    expect(redirectUriOf(REDIRECT, forwarded)).toBe(forwarded);
+    expect(redirectUriOf(REDIRECT, `${REDIRECT}?windowId=1&x=2`)).toBe(
+      `${REDIRECT}?windowId=1&x=2`,
+    );
+    expect(redirectUriOf(REDIRECT, `${REDIRECT}?other=1`)).toBe(`${REDIRECT}?other=1`);
   });
 });

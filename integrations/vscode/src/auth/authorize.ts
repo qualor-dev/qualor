@@ -37,6 +37,58 @@ export interface PendingSignIn {
 
 export type SignInAnswer = { code: string } | { error: string };
 
+/**
+ * The redirect URI to send, from the editor's own one and what `env.asExternalUri` made of it.
+ * Desktop VS Code appends `?windowId=<n>` to a URI of its own scheme (to route the answer to that
+ * window). The CIMD document lists the URIs without it and the server compares redirect URIs
+ * exactly (C3), so that query is dropped; the answer then goes to the last active window. Any
+ * other address (a forwarded https one) is kept as it is.
+ */
+export function redirectUriOf(own: string, external: string): string {
+  return external.startsWith(`${own}?`) && /^windowId=[^&]*$/.test(external.slice(own.length + 1))
+    ? own
+    : external;
+}
+
+/** A `&` starts a parameter only when a name of unreserved characters and `=` follow it. */
+const PARAMETER_START = /^[A-Za-z0-9._~-]+=/;
+
+/**
+ * The query for `PendingSignIns.deliver`, rebuilt from the callback URI's `Uri.query`.
+ *
+ * VS Code percent-decodes the query before the extension sees it, and `Uri.toString()` escapes
+ * every `&` and `=` in it again, so neither reads as the server wrote it. In the decoded query a
+ * `&` followed by a parameter name and `=` starts a parameter, and any other `&` is part of a
+ * value. A `+` is a space, as in the server's form encoding. Each name and value is then escaped
+ * again, so URLSearchParams reads the server's values back. Lost for good: a `&name=` inside a
+ * value (split there), and a `+` the server escaped (read as a space). Never throws: a query it
+ * cannot escape (a lone surrogate) gives ''.
+ */
+export function callbackQuery(decoded: string): string {
+  const parts: string[] = [];
+  for (const piece of decoded.split('&')) {
+    if (parts.length > 0 && !PARAMETER_START.test(piece)) {
+      parts[parts.length - 1] += `&${piece}`;
+    } else {
+      parts.push(piece);
+    }
+  }
+  try {
+    return parts
+      .filter((part) => part !== '')
+      .map((part) => {
+        const at = part.indexOf('=');
+        const name = at < 0 ? part : part.slice(0, at);
+        const value = at < 0 ? '' : part.slice(at + 1);
+        const plain = (text: string): string => encodeURIComponent(text.replace(/\+/g, ' '));
+        return `${plain(name)}=${plain(value)}`;
+      })
+      .join('&');
+  } catch {
+    return '';
+  }
+}
+
 /** The server's PENDING_TTL_SECONDS. */
 export const PENDING_TTL_MS = 600_000;
 

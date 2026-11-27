@@ -1,3 +1,4 @@
+import type { ServerCommand } from './server-command';
 import { versionMismatch } from './version-check';
 
 /** The decisions of QualorClient, kept free of VS Code so unit tests can run them. */
@@ -51,4 +52,21 @@ export function closeAction(i: {
 }): 'ignore' | 'restart' | 'stop' {
   if (!i.current || i.stopped) return 'ignore';
   return i.policy.onClosed();
+}
+
+/**
+ * Whether a new launch command starts the same LSP as the one in use (null: none yet). The
+ * environment is the editor's own and is not compared; a refusal compares by its message.
+ */
+export function sameLaunch(running: ServerCommand | null, next: ServerCommand): boolean {
+  if (running === null) return false;
+  if (!running.ok || !next.ok) {
+    return !running.ok && !next.ok && running.message === next.message;
+  }
+  return (
+    running.command === next.command &&
+    running.build === next.build &&
+    running.args.length === next.args.length &&
+    running.args.every((arg, i) => arg === next.args[i])
+  );
 }

@@ -56,6 +56,7 @@ function setup(state: 'running' | 'stopped' = 'running') {
   });
   const sessions = new SessionStore(new FakeSecretStore());
   const { client, calls } = fakeClient(state);
+  const handled: string[] = [];
   const api = createTestApi({
     client,
     output: { text: () => 'kept text' },
@@ -63,8 +64,20 @@ function setup(state: 'running' | 'stopped' = 'running') {
     workspaceState,
     sessions,
     setPrompts: () => undefined,
+    handleUri: (uri) => {
+      handled.push(uri);
+    },
+    accounts: () =>
+      Promise.resolve([
+        {
+          id: 'https://q.example.com',
+          accessToken: 'qlr_pat_x',
+          account: { id: 'u1', label: 'Ada (q.example.com)' },
+          scopes: [],
+        },
+      ]),
   });
-  return { api, globalState, workspaceState, sessions, calls };
+  return { api, globalState, workspaceState, sessions, calls, handled };
 }
 
 describe('createTestApi', () => {
@@ -105,5 +118,14 @@ describe('createTestApi', () => {
     expect(calls).toEqual(['notify stub/crash {}', 'notify stub/binding {"folderUri":"f"}']);
     expect(api.clientState()).toBe('running');
     expect(api.traceText()).toBe('kept text');
+  });
+
+  it('hands a URI to the URI handler and lists the accounts without their tokens', async () => {
+    const { api, handled } = setup();
+    api.handleUri('vscode://qualor.qualor-vscode/auth?code=c&state=s');
+    expect(handled).toEqual(['vscode://qualor.qualor-vscode/auth?code=c&state=s']);
+    expect(await api.accounts()).toEqual([
+      { id: 'https://q.example.com', label: 'Ada (q.example.com)', scopes: [] },
+    ]);
   });
 });
