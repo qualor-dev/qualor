@@ -16,6 +16,7 @@ import { analyzeFile, type AnalyzeFileResult, type LocalEngine } from './analyze
 const tmp = useTempDirs();
 
 const ALL: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 /** The engine each fixture is there for: its findings must not be empty. */
 const FIXTURE_ENGINE: Readonly<Record<string, LocalEngine>> = {
   'qualor-security': 'qualor',
@@ -226,6 +227,38 @@ describeWithLocalEngines()(
       const result = await analyze(repo, file, e, text);
       expectRan(result, file);
       expect(localRows(result)).toEqual(rows);
+    });
+
+    it("gives a UTF-8 file with a BOM the scan's line-1 findings, unmodified and edited as the editor would save it", async () => {
+      const e = engines();
+      const file = 'app/bom.py';
+      // The fixture's own fake key (allowed by path in the repository's .gitleaks.toml).
+      const config = readFileSync(path.join(FIXTURES_DIR, 'mixed-secrets/src/config.ts'), 'utf8');
+      const key = /"([A-Za-z0-9]+)"/.exec(config)?.[1];
+      if (key === undefined) throw new Error('mixed-secrets/src/config.ts holds no quoted key');
+      // What the editor shows: the text without the BOM it hides. LF line ends only.
+      const unmodified = `import os  # api_key: ${key}\n`;
+      const edited = `${unmodified}value = 1\n`;
+      const withBom = (text: string) => (dir: string) => {
+        writeFileSync(path.join(dir, file), Buffer.concat([UTF8_BOM, Buffer.from(text, 'utf8')]));
+      };
+      const repo = gitCopy('python-basic', withBom(unmodified));
+      // The edited buffer saved: the editor writes the BOM back.
+      const saved = gitCopy('python-basic', withBom(edited));
+      for (const [scanned, text] of [
+        [repo, unmodified],
+        [saved, edited],
+      ] as const) {
+        const report = await scan(scanned, e);
+        expectEnginesRan(report);
+        const rows = reportRows(report, file);
+        const onLine1 = rows.filter((r) => r.startLine === 1).map((r) => r.ruleKey);
+        expect(onLine1).toEqual(expect.arrayContaining(['gitleaks:generic-api-key', 'ruff:F401']));
+        // The buffer of the file on disk in `repo`, as it is or edited.
+        const result = await analyze(repo, file, e, text);
+        expectRan(result, file);
+        expect(localRows(result), text === edited ? 'edited' : 'unmodified').toEqual(rows);
+      }
     });
 
     it('names a file whose name starts with "-" after --, so Gitleaks reads it as a file, not a flag', async () => {

@@ -46,11 +46,18 @@ function toLatin1(text: string): Uint8Array | null {
   return out;
 }
 
+const UTF8_BOM = Uint8Array.of(0xef, 0xbb, 0xbf);
+const BOM_CHAR = String.fromCharCode(0xfeff);
+
+const startsWithBom = (bytes: Uint8Array): boolean => UTF8_BOM.every((b, i) => bytes[i] === b);
+
 /**
  * How the scan would see the buffer once saved: `readSource` reads UTF-8, else Latin-1.
  * An unmodified view of the disk file (UTF-8 with replacement characters, windows-1252 or
- * ISO-8859-1): the disk bytes. Otherwise, missing or UTF-8 file: UTF-8 of the text; non-UTF-8 file
- * and a text every character of which a single byte holds: Latin-1 of the text; else UTF-8.
+ * ISO-8859-1): the disk bytes. Otherwise, missing or UTF-8 file: UTF-8 of the text, after the disk
+ * file's BOM when the text does not start with U+FEFF itself (the editor hides the BOM and saves it
+ * back); non-UTF-8 file and a text every character of which a single byte holds: Latin-1 of the
+ * text; else UTF-8.
  */
 export function encodeBuffer(text: string, disk: Uint8Array | null): Uint8Array {
   const utf8 = (): Uint8Array => new TextEncoder().encode(text);
@@ -64,7 +71,14 @@ export function encodeBuffer(text: string, disk: Uint8Array | null): Uint8Array 
   ) {
     return disk;
   }
-  if (isUtf8(disk)) return utf8();
+  if (isUtf8(disk)) {
+    if (!startsWithBom(disk) || text.startsWith(BOM_CHAR)) return utf8();
+    const body = utf8();
+    const out = new Uint8Array(UTF8_BOM.length + body.length);
+    out.set(UTF8_BOM);
+    out.set(body, UTF8_BOM.length);
+    return out;
+  }
   return toLatin1(text) ?? utf8();
 }
 

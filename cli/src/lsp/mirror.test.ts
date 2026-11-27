@@ -85,10 +85,14 @@ describe('encodeBuffer', () => {
     }
   });
 
-  it('keeps a UTF-8 BOM the editor hides, and still follows an edit', () => {
+  it('keeps a UTF-8 BOM the editor hides, also in an edited buffer, as the editor saves it', () => {
     const disk = Uint8Array.of(0xef, 0xbb, 0xbf, 0x61, 0x0a);
     expect([...encodeBuffer('a\n', disk)]).toEqual([...disk]);
-    expect([...encodeBuffer('ab\n', disk)]).toEqual([0x61, 0x62, 0x0a]);
+    expect([...encodeBuffer('ab\n', disk)]).toEqual([0xef, 0xbb, 0xbf, 0x61, 0x62, 0x0a]);
+    // A buffer that shows the BOM as its first character holds it already: one BOM, not two.
+    expect([...encodeBuffer('\uFEFFab\n', disk)]).toEqual([0xef, 0xbb, 0xbf, 0x61, 0x62, 0x0a]);
+    // No BOM on disk, none in the copy.
+    expect([...encodeBuffer('ab\n', Uint8Array.of(0x61, 0x0a))]).toEqual([0x61, 0x62, 0x0a]);
   });
 
   it('keeps CRLF line ends byte for byte', () => {
