@@ -85,6 +85,91 @@ describe('POST /oauth/token and /oauth/revoke', () => {
     expect([res.statusCode, res.json().error]).toEqual([400, 'invalid_grant']);
   });
 
+  it('exchanges and refreshes an api grant; the answer names the api scopes', async () => {
+    const clientId = await registerClient(ctx);
+    const { code, verifier, redirectUri } = await authorizeAndApprove(ctx, alice, clientId, [
+      'api:read',
+      'api:write',
+    ]);
+    const res = await tokenRequest(ctx, {
+      grant_type: 'authorization_code',
+      code,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+      resource: 'https://q.example/api',
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().scope).toBe('api:read api:write');
+    const refreshed = await tokenRequest(ctx, {
+      grant_type: 'refresh_token',
+      refresh_token: res.json().refresh_token,
+      client_id: clientId,
+    });
+    expect(refreshed.statusCode).toBe(200);
+    expect(refreshed.json().scope).toBe('api:read api:write');
+  });
+
+  it('checks the resource of a code against its request and of a refresh against the grant', async () => {
+    const clientId = await registerClient(ctx);
+    const { code, verifier, redirectUri } = await authorizeAndApprove(ctx, alice, clientId, [
+      'api:read',
+    ]);
+    const form = {
+      grant_type: 'authorization_code',
+      code,
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    };
+    const wrong = await tokenRequest(ctx, { ...form, resource: 'https://q.example/mcp' });
+    expect(wrong.json().error).toBe('invalid_target');
+    // The failed try did not spend the code.
+    const ok = await tokenRequest(ctx, form);
+    expect(ok.statusCode).toBe(200);
+    const refresh = (token: string, resource: string) =>
+      tokenRequest(ctx, {
+        grant_type: 'refresh_token',
+        refresh_token: token,
+        client_id: clientId,
+        resource,
+      });
+    const bad = await refresh(ok.json().refresh_token, 'https://q.example/mcp');
+    expect(bad.json().error).toBe('invalid_target');
+    const good = await refresh(ok.json().refresh_token, 'https://q.example/api');
+    expect(good.statusCode).toBe(200);
+  });
+
+  it('accepts a refresh that echoes the scope of a grant holding both families', async () => {
+    const clientId = await registerClient(ctx);
+    const exchange = (c: { code: string; verifier: string; redirectUri: string }) =>
+      tokenRequest(ctx, {
+        grant_type: 'authorization_code',
+        code: c.code,
+        client_id: clientId,
+        redirect_uri: c.redirectUri,
+        code_verifier: c.verifier,
+      });
+    await exchange(await authorizeAndApprove(ctx, alice, clientId, ['mcp:read']));
+    const pair = await exchange(await authorizeAndApprove(ctx, alice, clientId, ['api:read']));
+    expect(pair.json().scope).toBe('mcp:read api:read');
+    const echoed = await tokenRequest(ctx, {
+      grant_type: 'refresh_token',
+      refresh_token: pair.json().refresh_token,
+      client_id: clientId,
+      scope: 'mcp:read api:read',
+    });
+    expect(echoed.statusCode).toBe(200);
+    // Wider than the grant stays refused.
+    const wider = await tokenRequest(ctx, {
+      grant_type: 'refresh_token',
+      refresh_token: echoed.json().refresh_token,
+      client_id: clientId,
+      scope: 'mcp:read api:write',
+    });
+    expect(wider.json().error).toBe('invalid_scope');
+  });
+
   it('refuses a wrong resource, an unknown grant type and a repeated parameter', async () => {
     const clientId = await registerClient(ctx);
     const { code, verifier, redirectUri } = await authorizeAndApprove(ctx, alice, clientId);

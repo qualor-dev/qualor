@@ -1,4 +1,4 @@
-import { pkceS256, type McpScope } from '../src/oauth/tokens';
+import { pkceS256, type OAuthScope } from '../src/oauth/tokens';
 import { nextIp, type Session, type TestContext } from './app';
 
 export const TEST_VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
@@ -24,7 +24,7 @@ export async function authorizeAndApprove(
   ctx: TestContext,
   session: Session,
   clientId: string,
-  scopes: McpScope[] = ['mcp:read', 'mcp:write'],
+  scopes: OAuthScope[] = ['mcp:read', 'mcp:write'],
 ): Promise<{ code: string; verifier: string; redirectUri: string }> {
   const q = new URLSearchParams({
     response_type: 'code',
@@ -77,7 +77,7 @@ export function tokenRequest(
 export async function oauthTokens(
   ctx: TestContext,
   session: Session,
-  scopes: McpScope[] = ['mcp:read', 'mcp:write'],
+  scopes: OAuthScope[] = ['mcp:read', 'mcp:write'],
 ): Promise<{ clientId: string; accessToken: string; refreshToken: string }> {
   const clientId = await registerClient(ctx);
   const { code, verifier, redirectUri } = await authorizeAndApprove(ctx, session, clientId, scopes);

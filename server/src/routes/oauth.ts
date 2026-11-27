@@ -15,10 +15,10 @@ import {
   type GrantView,
   type RevokedGrant,
 } from '../oauth/grants';
-import { MCP_SCOPES } from '../oauth/tokens';
+import { OAUTH_SCOPES } from '../oauth/tokens';
 import { mcpUrls } from '../oauth/urls';
 
-const scope = z.enum(MCP_SCOPES);
+const scope = z.enum(OAUTH_SCOPES);
 const pendingSchema = z.object({
   id: z.uuid(),
   client: z.object({
@@ -192,7 +192,8 @@ export const oauthConsentRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = as
     {
       schema: {
         tags: ['oauth'],
-        summary: 'The apps connected to your account through OAuth (MCP clients)',
+        summary:
+          'The apps connected to your account through OAuth (MCP clients and editor extensions)',
         response: { 200: grantsResponse },
       },
     },
@@ -229,7 +230,7 @@ export const oauthConsentRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = as
     {
       schema: {
         tags: ['oauth'],
-        summary: 'A user’s connected apps',
+        summary: 'A user’s connected apps (MCP clients and editor extensions)',
         params: idParams,
         response: { 200: grantsResponse },
       },

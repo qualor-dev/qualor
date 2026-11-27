@@ -4,6 +4,8 @@ import { first } from '../db/rows';
 import { TOUCH_INTERVAL_MS, type OAuthPrincipal } from '../auth/principal';
 import { hashesEqual, hashToken } from '../auth/tokens';
 import { oauthClients, oauthGrants, oauthRequests, oauthTokens, users } from '../db/schema';
+import { isMcpScope, normaliseScopes, resourceAllowed } from './scopes';
+import type { McpUrls } from './urls';
 import { redirectTargetLabel } from './redirect';
 import { clientAllowed } from './clients';
 import { readMcpPolicy } from './policy';
@@ -12,21 +14,12 @@ import {
   CODE_TTL_SECONDS,
   generateOAuthSecret,
   GRANT_IDLE_DAYS,
-  MCP_SCOPES,
   parseOAuthSecret,
   PENDING_TTL_SECONDS,
   pkceMatches,
   REFRESH_TTL_DAYS,
-  type McpScope,
+  type OAuthScope,
 } from './tokens';
-
-/** Spec §6 step 1: a missing scope is `mcp:read`; `mcp:write` brings `mcp:read`; unknown is null. */
-export function parseScopes(raw: string | null): McpScope[] | null {
-  if (raw === null || raw.trim() === '') return ['mcp:read'];
-  const asked = raw.trim().split(/ +/);
-  if (!asked.every((s) => (MCP_SCOPES as readonly string[]).includes(s))) return null;
-  return asked.includes('mcp:write') ? ['mcp:read', 'mcp:write'] : ['mcp:read'];
-}
 
 /** Spec §4.5: a grant unused for GRANT_IDLE_DAYS (since its creation, if never used) has expired. */
 export function isGrantIdle(
@@ -53,7 +46,7 @@ export async function createPendingRequest(
     clientRowId: string;
     redirectUri: string;
     state: string | null;
-    scopes: McpScope[];
+    scopes: OAuthScope[];
     codeChallenge: string;
     resource: string;
   },
@@ -78,7 +71,7 @@ export interface PendingView {
     redirectTarget: string;
     redirectUri: string;
   };
-  scopes: McpScope[];
+  scopes: OAuthScope[];
   expiresAt: Date;
   /** A live grant for this client already covers every scope asked: the UI approves at once. */
   coveredByGrant: boolean;
@@ -124,7 +117,7 @@ export async function pendingRequestFor(
         isNull(oauthGrants.revokedAt),
       ),
     );
-  const scopes = request.scopes as McpScope[];
+  const scopes = request.scopes as OAuthScope[];
   return {
     id: request.id,
     client: {
@@ -145,7 +138,7 @@ export async function pendingRequestFor(
 
 export interface GrantChange {
   id: string;
-  scopes: McpScope[];
+  scopes: OAuthScope[];
   clientId: string;
   clientName: string;
 }
@@ -165,9 +158,6 @@ export interface DecisionHooks {
 type RequestRow = typeof oauthRequests.$inferSelect;
 type ClientRow = typeof oauthClients.$inferSelect;
 
-/** Read-only, or read and write: a write grant always carries read. */
-const scopeSet = (write: boolean): McpScope[] => (write ? ['mcp:read', 'mcp:write'] : ['mcp:read']);
-
 /**
  * The live grant of this user and client after an approval of `scopes`: an idle one is replaced,
  * a live one is never narrowed (an auto-approved read-only request keeps mcp:write). `changed`
@@ -175,9 +165,9 @@ const scopeSet = (write: boolean): McpScope[] => (write ? ['mcp:read', 'mcp:writ
  */
 async function upsertGrant(
   tx: Executor,
-  ctx: { request: RequestRow; client: ClientRow; userId: string; scopes: McpScope[]; now: Date },
+  ctx: { request: RequestRow; client: ClientRow; userId: string; scopes: OAuthScope[]; now: Date },
   onIdleRevoked: DecisionHooks['onIdleRevoked'],
-): Promise<{ id: string; scopes: McpScope[]; changed: boolean } | null> {
+): Promise<{ id: string; scopes: OAuthScope[]; changed: boolean } | null> {
   const { request, client, userId, scopes, now } = ctx;
   const lockLive = async () =>
     (
@@ -216,7 +206,7 @@ async function upsertGrant(
     live = await lockLive();
     if (!live) return null;
   }
-  const union = scopeSet(scopes.includes('mcp:write') || live.scopes.includes('mcp:write'));
+  const union = normaliseScopes([...(live.scopes as OAuthScope[]), ...scopes]);
   if (union.length === live.scopes.length) return { id: live.id, scopes: union, changed: false };
   await tx.update(oauthGrants).set({ scopes: union }).where(eq(oauthGrants.id, live.id));
   return { id: live.id, scopes: union, changed: true };
@@ -233,7 +223,7 @@ export async function decide(
   input: {
     requestId: string;
     userId: string;
-    decision: { approve: true; scopes: McpScope[] } | { approve: false };
+    decision: { approve: true; scopes: OAuthScope[] } | { approve: false };
     issuer: string;
     now?: Date;
   },
@@ -270,7 +260,7 @@ export async function decide(
         grant: null,
       };
     }
-    const scopes = scopeSet(decision.scopes.includes('mcp:write'));
+    const scopes = normaliseScopes(decision.scopes);
     if (!scopes.every((s) => request.scopes.includes(s))) {
       return { ok: false, reason: 'scope_not_requested' };
     }
@@ -332,7 +322,7 @@ export type TokenResult =
       accessToken: string;
       refreshToken: string;
       expiresIn: number;
-      scopes: McpScope[];
+      scopes: OAuthScope[];
       grantId: string;
     }
   | {
@@ -403,7 +393,7 @@ export interface GrantView {
     logoUri: string | null;
     clientUri: string | null;
   };
-  scopes: McpScope[];
+  scopes: OAuthScope[];
   createdAt: Date;
   lastUsedAt: Date | null;
 }
@@ -431,7 +421,7 @@ export async function listGrants(
         logoUri: client.logoUri,
         clientUri: client.clientUri,
       },
-      scopes: grant.scopes as McpScope[],
+      scopes: grant.scopes as OAuthScope[],
       createdAt: grant.createdAt,
       lastUsedAt: grant.lastUsedAt,
     }));
@@ -533,14 +523,10 @@ export async function exchangeCode(
     redirectUri: string | null;
     verifier: string;
     resource: string | null;
-    resourceExpected: string;
   },
   now = new Date(),
   onRevoked?: OnGrantRevoked,
 ): Promise<TokenResult> {
-  if (input.resource !== null && input.resource !== input.resourceExpected) {
-    return { ok: false, error: 'invalid_target' };
-  }
   const parsed = parseOAuthSecret(input.code);
   if (!parsed || parsed.kind !== 'code') return INVALID;
   return db.transaction(async (tx): Promise<TokenResult> => {
@@ -575,6 +561,10 @@ export async function exchangeCode(
     if (!request) return INVALID;
     if (request.status === 'used') return revokeReusedCode(tx, { request, client, now }, onRevoked);
     if (!request.grantId || !codeRedeemable({ request, client }, input, now)) return INVALID;
+    // Before the code is spent: a wrong resource must not burn it.
+    if (input.resource !== null && input.resource !== request.resource) {
+      return { ok: false, error: 'invalid_target' };
+    }
     await tx.update(oauthRequests).set({ status: 'used' }).where(eq(oauthRequests.id, request.id));
     const grant = await liveGrant(tx, request.grantId, now);
     if (!grant) return INVALID;
@@ -584,7 +574,7 @@ export async function exchangeCode(
       accessToken: pair.accessToken,
       refreshToken: pair.refreshToken,
       expiresIn: ACCESS_TTL_SECONDS,
-      scopes: grant.scopes as McpScope[],
+      scopes: grant.scopes as OAuthScope[],
       grantId: grant.id,
     };
   });
@@ -600,16 +590,13 @@ export async function refresh(
   input: {
     refreshToken: string;
     clientId: string;
-    scopes: McpScope[] | null;
+    scopes: OAuthScope[] | null;
     resource: string | null;
-    resourceExpected: string;
+    resources: Pick<McpUrls, 'resource' | 'apiResource'>;
   },
   now = new Date(),
   onRevoked?: OnGrantRevoked,
 ): Promise<TokenResult> {
-  if (input.resource !== null && input.resource !== input.resourceExpected) {
-    return { ok: false, error: 'invalid_target' };
-  }
   const parsed = parseOAuthSecret(input.refreshToken);
   if (!parsed || parsed.kind !== 'refresh') return INVALID;
   return db.transaction(async (tx): Promise<TokenResult> => {
@@ -658,7 +645,10 @@ export async function refresh(
     if (!clientAllowed(policy, clientId) || !(source === 'dcr' ? policy.dcr : policy.cimd)) {
       return INVALID;
     }
-    const granted = grant.scopes as McpScope[];
+    const granted = grant.scopes as OAuthScope[];
+    if (input.resource !== null && !resourceAllowed(input.resource, granted, input.resources)) {
+      return { ok: false, error: 'invalid_target' };
+    }
     if (input.scopes && !input.scopes.every((s) => granted.includes(s))) {
       return { ok: false, error: 'invalid_scope' };
     }
@@ -762,7 +752,7 @@ export async function lookupAccessToken(
       grantId: grant.id,
       clientId: client.clientId,
       clientName: client.name,
-      mcpScopes: grant.scopes as McpScope[],
+      mcpScopes: (grant.scopes as OAuthScope[]).filter(isMcpScope),
     },
     known: true,
   };

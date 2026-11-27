@@ -9,7 +9,6 @@ import {
   authorizationRedirect,
   createPendingRequest,
   exchangeCode,
-  parseScopes,
   refresh,
   revokeToken,
   type OnGrantRevoked,
@@ -26,7 +25,8 @@ import {
 } from './http';
 import { readMcpPolicy } from './policy';
 import { redirectUriAllowed, redirectUriMatches } from './redirect';
-import { isCodeChallenge, MCP_SCOPES } from './tokens';
+import { parseScopes, resourceFor, scopeFamily } from './scopes';
+import { isCodeChallenge, MCP_SCOPES, OAUTH_SCOPES } from './tokens';
 import type { McpUrls } from './urls';
 
 /** `/mcp` has its own CORS in the MCP plugin (mcp/endpoint.ts). */
@@ -112,7 +112,7 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       revocation_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: [...MCP_SCOPES],
+      scopes_supported: [...OAUTH_SCOPES],
       client_id_metadata_document_supported: policy.cimd,
       authorization_response_iss_parameter_supported: true,
     };
@@ -200,10 +200,16 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
         return fail('invalid_request', 'PKCE with S256 is required');
       }
       const scopes = parseScopes(str('scope'));
-      if (!scopes) return fail('invalid_scope', 'Only mcp:read and mcp:write exist');
-      const resource = str('resource') ?? urls.resource;
-      if (resource !== urls.resource)
-        return fail('invalid_target', `The only resource is ${urls.resource}`);
+      const family = scopes && scopeFamily(scopes);
+      if (!scopes || !family)
+        return fail(
+          'invalid_scope',
+          'Ask for mcp:read and mcp:write, or for api:read and api:write',
+        );
+      const expected = resourceFor(family, urls);
+      const resource = str('resource') ?? expected;
+      if (resource !== expected)
+        return fail('invalid_target', `The resource for these scopes is ${expected}`);
       const pending = await createPendingRequest(deps.db, {
         clientRowId: client.id,
         redirectUri,
@@ -355,7 +361,6 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
               verifier,
               redirectUri: param(body, 'redirect_uri'),
               resource,
-              resourceExpected: urls.resource,
             },
             new Date(),
             onRevoked(request),
@@ -373,14 +378,15 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
           );
         }
         const scopeParam = param(body, 'scope');
-        const scopes = scopeParam === null ? null : parseScopes(scopeParam);
+        // Lenient: a grant holding both families echoes both.
+        const scopes = scopeParam === null ? null : parseScopes(scopeParam, { mixed: true });
         if (scopeParam !== null && !scopes) {
           return oauthError(reply, 400, 'invalid_scope', 'Unknown scope');
         }
         return answer(
           await refresh(
             deps.db,
-            { refreshToken: token, clientId, scopes, resource, resourceExpected: urls.resource },
+            { refreshToken: token, clientId, scopes, resource, resources: urls },
             new Date(),
             onRevoked(request),
           ),

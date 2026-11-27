@@ -36276,7 +36276,9 @@
                         "type": "string",
                         "enum": [
                           "mcp:read",
-                          "mcp:write"
+                          "mcp:write",
+                          "api:read",
+                          "api:write"
                         ]
                       }
                     },
@@ -36373,7 +36375,9 @@
                           "type": "string",
                           "enum": [
                             "mcp:read",
-                            "mcp:write"
+                            "mcp:write",
+                            "api:read",
+                            "api:write"
                           ]
                         }
                       }
@@ -36491,7 +36495,7 @@
     },
     "/api/v0/me/oauth-grants": {
       "get": {
-        "summary": "The apps connected to your account through OAuth (MCP clients)",
+        "summary": "The apps connected to your account through OAuth (MCP clients and editor extensions)",
         "tags": [
           "oauth"
         ],
@@ -36557,7 +36561,9 @@
                               "type": "string",
                               "enum": [
                                 "mcp:read",
-                                "mcp:write"
+                                "mcp:write",
+                                "api:read",
+                                "api:write"
                               ]
                             }
                           },
@@ -36688,7 +36694,7 @@
     },
     "/api/v0/users/{id}/oauth-grants": {
       "get": {
-        "summary": "A user’s connected apps",
+        "summary": "A user’s connected apps (MCP clients and editor extensions)",
         "tags": [
           "oauth"
         ],
@@ -36766,7 +36772,9 @@
                               "type": "string",
                               "enum": [
                                 "mcp:read",
-                                "mcp:write"
+                                "mcp:write",
+                                "api:read",
+                                "api:write"
                               ]
                             }
                           },

@@ -9,6 +9,7 @@ import {
 import { FIX_FAMILIES } from '@qualor/shared/fix';
 import { z } from 'zod';
 import { JIRA_ISSUE_KEY_PATTERN, ORGANIZATION_KEY_PATTERN, PROJECT_KEY_PATTERN } from '../patterns';
+import { OAUTH_SCOPES } from '../oauth/tokens';
 import { REVIEW_SCOPES } from '../review/schema';
 import type { AuditJson } from './canonical';
 import { auditHashString, auditSeqString } from './settings';
@@ -459,7 +460,7 @@ export const AUDIT_CATALOGUE = {
     details: z.strictObject({
       clientId: url,
       clientName: str,
-      scopes: z.array(z.enum(['mcp:read', 'mcp:write'])).max(2),
+      scopes: z.array(z.enum(OAUTH_SCOPES)).max(4),
     }),
   },
   'oauth.grant_revoked': {

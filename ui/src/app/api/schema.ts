@@ -15195,7 +15195,7 @@ export interface paths {
                                 redirectTarget: string;
                                 redirectUri: string;
                             };
-                            scopes: ("mcp:read" | "mcp:write")[];
+                            scopes: ("mcp:read" | "mcp:write" | "api:read" | "api:write")[];
                             /** Format: date-time */
                             expiresAt: string;
                             coveredByGrant: boolean;
@@ -15272,7 +15272,7 @@ export interface paths {
                     "application/json": {
                         /** @enum {string} */
                         decision: "approve";
-                        scopes: ("mcp:read" | "mcp:write")[];
+                        scopes: ("mcp:read" | "mcp:write" | "api:read" | "api:write")[];
                     } | {
                         /** @enum {string} */
                         decision: "deny";
@@ -15351,7 +15351,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The apps connected to your account through OAuth (MCP clients) */
+        /** The apps connected to your account through OAuth (MCP clients and editor extensions) */
         get: {
             parameters: {
                 query?: never;
@@ -15379,7 +15379,7 @@ export interface paths {
                                     logoUri: string | null;
                                     clientUri: string | null;
                                 };
-                                scopes: ("mcp:read" | "mcp:write")[];
+                                scopes: ("mcp:read" | "mcp:write" | "api:read" | "api:write")[];
                                 /** Format: date-time */
                                 createdAt: string;
                                 lastUsedAt: string | null;
@@ -15494,7 +15494,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A user’s connected apps */
+        /** A user’s connected apps (MCP clients and editor extensions) */
         get: {
             parameters: {
                 query?: never;
@@ -15524,7 +15524,7 @@ export interface paths {
                                     logoUri: string | null;
                                     clientUri: string | null;
                                 };
-                                scopes: ("mcp:read" | "mcp:write")[];
+                                scopes: ("mcp:read" | "mcp:write" | "api:read" | "api:write")[];
                                 /** Format: date-time */
                                 createdAt: string;
                                 lastUsedAt: string | null;

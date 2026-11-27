@@ -17,6 +17,11 @@ const KIND_OF: Partial<Record<string, OAuthSecretKind>> = {
 
 export const MCP_SCOPES = ['mcp:read', 'mcp:write'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
+export const API_SCOPES = ['api:read', 'api:write'] as const;
+export type ApiScope = (typeof API_SCOPES)[number];
+/** Canonical order: a grant's scope list is always kept in it. */
+export const OAUTH_SCOPES = [...MCP_SCOPES, ...API_SCOPES] as const;
+export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 
 export const ACCESS_TTL_SECONDS = 3600;
 export const REFRESH_TTL_DAYS = 30;

@@ -14,7 +14,7 @@ import {
 } from '../../test/app';
 import { rbacContext } from '../../test/rbac';
 import { SESSION_COOKIE } from '../auth/sessions';
-import { auditEvents, oauthClients, oauthGrants, oauthRequests } from '../db/schema';
+import { auditEvents, oauthClients, oauthGrants, oauthRequests, users } from '../db/schema';
 import { decide } from './grants';
 import { pkceS256 } from './tokens';
 
@@ -123,6 +123,60 @@ describe('GET /oauth/authorize and the consent API', () => {
     expect(location.searchParams.get('error')).toBe(error);
     expect(location.searchParams.get('state')).toBe('st-1');
     expect(location.searchParams.get('iss')).toBe('https://q.example');
+  });
+
+  it('sends an api:read api:write request to the consent screen, with the API resource', async () => {
+    const res = await authorize({ scope: 'api:read api:write', resource: 'https://q.example/api' });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toMatch(/^\/oauth\/consent\?request=[0-9a-f-]{36}$/);
+    const [row] = await ctx.db
+      .select()
+      .from(oauthRequests)
+      .where(eq(oauthRequests.id, consentRequestId(res.headers.location)));
+    expect(row?.scopes).toEqual(['api:read', 'api:write']);
+    expect(row?.resource).toBe('https://q.example/api');
+  });
+
+  it('defaults the resource from the scope family', async () => {
+    const res = await authorize({ scope: 'api:read', resource: undefined });
+    const [row] = await ctx.db
+      .select()
+      .from(oauthRequests)
+      .where(eq(oauthRequests.id, consentRequestId(res.headers.location)));
+    expect(row?.resource).toBe('https://q.example/api');
+  });
+
+  it('refuses api scopes with the MCP resource, and mcp scopes with the API resource, as invalid_target', async () => {
+    for (const over of [
+      { scope: 'api:read', resource: 'https://q.example/mcp' },
+      { scope: 'mcp:read', resource: 'https://q.example/api' },
+    ]) {
+      const res = await authorize(over);
+      expect(res.statusCode).toBe(302);
+      expect(new URL(res.headers.location as string).searchParams.get('error')).toBe(
+        'invalid_target',
+      );
+    }
+  });
+
+  it('refuses mcp and api scopes asked together as invalid_scope', async () => {
+    const res = await authorize({ scope: 'mcp:read api:read', resource: undefined });
+    expect(new URL(res.headers.location as string).searchParams.get('error')).toBe('invalid_scope');
+  });
+
+  it('approves api:read alone when the user unticks write, and refuses mcp scopes for an api request', async () => {
+    const id = await requestId({ scope: 'api:read api:write', resource: undefined });
+    await view(id, bob);
+    const wrong = await decision(id, bob, { decision: 'approve', scopes: ['mcp:read'] });
+    expect(wrong.statusCode).toBe(422);
+    const res = await decision(id, bob, { decision: 'approve', scopes: ['api:read'] });
+    expect(res.statusCode).toBe(200);
+    const [row] = await ctx.db
+      .select({ scopes: oauthGrants.scopes })
+      .from(oauthGrants)
+      .innerJoin(users, eq(users.id, oauthGrants.userId))
+      .where(eq(users.username, 'bob'));
+    expect(row?.scopes).toEqual(['api:read']);
   });
 
   it('shows the request to the user who opens it first, and to nobody else', async () => {
@@ -296,6 +350,51 @@ describe('POST /oauth/requests/:id/decision audit', () => {
       expect(revoked?.targetId).toBe(idle?.id);
       expect(revoked?.details).toMatchObject({ clientId, reason: 'user' });
       expect(await events()).toHaveLength(3);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('widens a live MCP grant with api scopes on a second consent', async () => {
+    const ctx = await rbacContext({
+      now: () => new Date('2027-01-01T00:00:00Z'),
+      config: { publicUrl: 'https://q.example' },
+    });
+    try {
+      const user = await createUser(ctx, { username: 'dave' });
+      const dave = await login(ctx, user.username, user.password);
+      const authorize = authorizeWith(ctx, await registerClient(ctx), 'https://q.example');
+      const approve = async (scope: string, scopes: string[]) => {
+        const id = consentRequestId(
+          (await authorize({ scope, resource: undefined })).headers.location,
+        );
+        await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v0/oauth/requests/${id}`,
+          headers: dave.headers,
+        });
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url: `/api/v0/oauth/requests/${id}/decision`,
+          headers: dave.headers,
+          payload: { decision: 'approve', scopes },
+        });
+        expect(res.statusCode).toBe(200);
+      };
+      await approve('mcp:read mcp:write', ['mcp:read', 'mcp:write']);
+      await approve('api:read api:write', ['api:read', 'api:write']);
+      const [grant] = await ctx.db
+        .select()
+        .from(oauthGrants)
+        .where(eq(oauthGrants.userId, user.id));
+      const all = ['mcp:read', 'mcp:write', 'api:read', 'api:write'];
+      expect(grant?.scopes).toEqual(all);
+      const [latest] = await ctx.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.action, 'oauth.grant_created'))
+        .orderBy(desc(auditEvents.seq));
+      expect(latest?.details).toMatchObject({ scopes: all });
     } finally {
       await ctx.close();
     }
