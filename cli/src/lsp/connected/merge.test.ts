@@ -14,6 +14,7 @@ function local(
   over: Partial<LocalFinding> = {},
   engineId = 'qualor',
   ruleId = 'r1',
+  buffer: readonly string[] = lines,
 ): LocalFinding {
   return {
     finding: {
@@ -21,8 +22,8 @@ function local(
       ruleId,
       message: 'local msg',
       location: { path: REL, startLine: line, startColumn: 2, endLine: line, endColumn: 6 },
-      lineHash: lineHash(lines, line, line),
-      contextHash: contextHash(lines, line, line),
+      lineHash: lineHash(buffer, line, line),
+      contextHash: contextHash(buffer, line, line),
     } as ReportFinding,
     ruleKey: `${engineId}:${ruleId}`,
     quality: 'security',
@@ -119,10 +120,12 @@ describe('mergeFile', () => {
   });
 
   it('keeps one both item for a Gitleaks finding whose server line hash is of redacted text', () => {
+    // the server hashed redacted text: the hashes differ, the line and message agree (pass 4)
     const l = local(2, { fingerprint: 'same' }, 'gitleaks', 'key');
     const i = issue(2, {
       ruleKey: 'gitleaks:key',
       engine: 'gitleaks',
+      message: 'local msg',
       fingerprint: 'same',
       lineHash: 'f'.repeat(32),
       contextHash: 'e'.repeat(32),
@@ -146,14 +149,50 @@ describe('mergeFile', () => {
     expect(out[0]!.origin).toBe('both');
   });
 
-  it("matches a CRLF buffer's local finding with the issue of the LF analysis", () => {
-    const crlf = splitSourceLines(TEXT.replace(/\n/g, '\r\n'));
-    const out = mergeFile(base({ lines: crlf, result: result([local(2)]), issues: [issue(2)] }));
-    expect(out.map((o) => o.origin)).toEqual(['both']);
-    const out2 = mergeFile(
-      base({ lines: crlf, result: result([local(2)]), issues: [issue(2, { fingerprint: 'x' })] }),
+  it.each([
+    ['CRLF', TEXT.replace(/\n/g, '\r\n')],
+    ['a BOM', '\uFEFF' + TEXT],
+    ['mixed endings', TEXT.replace('\n', '\r\n').replace(/\n(?=danger)/, '\r\n')],
+  ])("matches a %s buffer's local finding with the issue of the LF analysis", (_n, text) => {
+    const buf = splitSourceLines(text);
+    // the buffer's own hashes equal the LF analysis' (the real functions drop CR and the BOM)
+    expect(lineHash(buf, 2, 2)).toBe(lineHash(lines, 2, 2));
+    const out = mergeFile(
+      base({ lines: buf, result: result([local(2, {}, 'qualor', 'r1', buf)]), issues: [issue(2)] }),
     );
-    expect(out2.map((o) => o.origin)).toEqual(['both']);
+    expect(out.map((o) => [o.origin, o.issueId])).toEqual([['both', 'i2']]);
+  });
+
+  it('keeps a false positive hidden after a line was inserted above it (line hash alone)', () => {
+    const buf = splitSourceLines(['// new', ...TEXT.split('\n')].join('\n'));
+    const fp = issue(2, { status: 'false_positive', message: 'older wording' });
+    const out = mergeFile(
+      base({ lines: buf, result: result([local(3, {}, 'qualor', 'r1', buf)]), issues: [fp] }),
+    );
+    expect(out).toEqual([]);
+  });
+
+  it('hides the duplicate of a false-positive primary on the same line', () => {
+    const q = issue(2, { ruleKey: 'qualor:sqli', cwe: [89], status: 'false_positive' });
+    const r = local(2, { cwe: [89] }, 'ruff', 'S608');
+    expect(mergeFile(base({ result: result([r], ['ruff'], 'python'), issues: [q] }))).toEqual([]);
+  });
+
+  it('leaves an issue with no start line out of the dedupe (never grouped on line 1)', () => {
+    const q = issue(2, { ruleKey: 'qualor:sqli', cwe: [89], startLine: null, id: 'nl' });
+    const r = local(1, { cwe: [89] }, 'ruff', 'S608');
+    const out = mergeFile(base({ result: result([r], ['ruff'], 'python'), issues: [q] }));
+    expect(out.map((o) => o.ruleKey).sort()).toEqual(['qualor:sqli', 'ruff:S608']);
+  });
+
+  it('puts the date part of a full lastAnalyzedAt into the stale note', () => {
+    const un = issue(4, { engine: 'eslint', ruleKey: 'eslint:x', lineHash: 'a'.repeat(32) });
+    const out = mergeFile(
+      base({ result: null, issues: [un], analysisDate: '2026-11-20T08:15:30.000Z' }),
+    );
+    expect(out[0]!.message).toBe(
+      'server msg (from the analysis of 2026-11-20; the line may have changed)',
+    );
   });
 
   it.each(['false_positive', 'wont_fix'] as const)(
@@ -217,9 +256,9 @@ describe('mergeFile', () => {
   });
 
   it('never shows false positive or wont-fix issues on their own', () => {
-    expect(
-      mergeFile(base({ result: null, issues: [issue(2, { status: 'wont_fix' })] })),
-    ).toEqual([]);
+    expect(mergeFile(base({ result: null, issues: [issue(2, { status: 'wont_fix' })] }))).toEqual(
+      [],
+    );
   });
 
   it('hides a local finding whose rule the profile switched off, and one scoped to main code on a test file', () => {
@@ -304,14 +343,15 @@ describe('mergeFile', () => {
   });
 
   it("a renamed file shows its local findings as local, and the old path's verdicts do not hide them", () => {
-    const out = mergeFile(base({ relPath: 'src/b.ts', result: result([local(2)]), issues: [] }));
+    const old = issue(2, { status: 'false_positive' }); // the old path's verdict, same hashes
+    const out = mergeFile(base({ relPath: 'src/b.ts', result: result([local(2)]), issues: [old] }));
     expect(out.map((o) => o.origin)).toEqual(['local']);
   });
 
   it('drops issues of other paths', () => {
-    expect(
-      mergeFile(base({ result: null, issues: [issue(2, { path: 'src/a.tsx' })] })),
-    ).toEqual([]);
+    expect(mergeFile(base({ result: null, issues: [issue(2, { path: 'src/a.tsx' })] }))).toEqual(
+      [],
+    );
   });
 
   it('passes local findings through, filtered by the profile, while issues are not loaded (issues null)', () => {
