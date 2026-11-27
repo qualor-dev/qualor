@@ -155,6 +155,21 @@ describe('branches', () => {
     expect(page2.json().items).toHaveLength(1);
   });
 
+  it("shows the scanner version of each branch's last analysis, null before the first", async () => {
+    const [analysis] = await ctx.db
+      .insert(analyses)
+      .values({ projectId, branchId: featureId, status: 'failed', scannerVersion: '0.17.2' })
+      .returning();
+    await ctx.db
+      .update(branches)
+      .set({ lastAnalysisId: analysis!.id })
+      .where(eq(branches.id, featureId));
+    const res = await call('GET', `/projects/${projectId}/branches`, member.headers);
+    const items = res.json().items as { id: string; lastScannerVersion: string | null }[];
+    expect(items.find((b) => b.id === featureId)?.lastScannerVersion).toBe('0.17.2');
+    expect(items.find((b) => b.id === mainId)?.lastScannerVersion).toBeNull();
+  });
+
   it('validates and authorises the list (422/401/404)', async () => {
     const bad = await call('GET', `/projects/${projectId}/branches?kind=tag`, member.headers);
     expect(bad.json().errors[0].path).toBe('query.kind');

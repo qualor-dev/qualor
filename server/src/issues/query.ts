@@ -127,6 +127,12 @@ export interface IssueListRow {
   confidence: string | null;
   /** A Trivy issue's package (its vulnerability is the rule's id); null for others. */
   packageName: string | null;
+  /** How Qualor follows the issue as its file changes (the editor places server issues with them). */
+  fingerprint: string;
+  lineHash: string;
+  contextHash: string;
+  /** The rule's CWE numbers. */
+  ruleCwe: number[];
   firstSeenAt: Date;
   resolvedAt: Date | null;
   closedAt: Date | null;
@@ -158,6 +164,10 @@ const listColumns = {
   duplicateOfIssueId: issues.duplicateOfIssueId,
   confidence: issues.confidence,
   packageName: issues.packageName,
+  fingerprint: issues.fingerprint,
+  lineHash: issues.lineHash,
+  contextHash: issues.contextHash,
+  ruleCwe: rules.cwe,
   firstSeenAt: issues.firstSeenAt,
   resolvedAt: issues.resolvedAt,
   closedAt: issues.closedAt,

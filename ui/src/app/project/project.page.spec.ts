@@ -34,6 +34,7 @@ const PROJECT = {
     gateStatus: 'failed',
     lastAnalysisId: 'a1',
     lastAnalyzedAt: '2026-09-15T09:00:00.000Z',
+    lastScannerVersion: null,
     measures: { issues: 7 },
   },
 };
@@ -255,6 +256,7 @@ describe('ProjectPage', () => {
         mrUrl: null,
         lastAnalysisId: null,
         lastAnalyzedAt: null,
+        lastScannerVersion: null,
         gateStatus: null,
         measures: {},
       }),

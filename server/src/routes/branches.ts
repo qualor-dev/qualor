@@ -26,6 +26,8 @@ export const branchSchema = z.object({
   mrUrl: z.string().nullable(),
   lastAnalysisId: z.uuid().nullable(),
   lastAnalyzedAt: timestamp.nullable(),
+  /** The Qualor release that made the last analysis; null before the first one. */
+  lastScannerVersion: z.string().nullable(),
   gateStatus: gateStatusSchema.nullable(),
   measures: z.record(z.string(), z.number().nullable()),
 });
@@ -34,6 +36,7 @@ export function branchDto(
   branch: BranchRow,
   gateStatus: GateStatus | null,
   measures: Record<string, number | null> = {},
+  scannerVersion: string | null = null,
 ): z.infer<typeof branchSchema> {
   return {
     id: branch.id,
@@ -47,6 +50,7 @@ export function branchDto(
     mrUrl: branch.mrUrl,
     lastAnalysisId: branch.lastAnalysisId,
     lastAnalyzedAt: isoOrNull(branch.lastAnalyzedAt),
+    lastScannerVersion: scannerVersion,
     gateStatus,
     measures,
   };
@@ -78,7 +82,11 @@ export const branchRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (a
       );
       const after = decodeCursor(request.query.cursor);
       const rows = await deps.db
-        .select({ branch: branches, gateStatus: analyses.gateStatus })
+        .select({
+          branch: branches,
+          gateStatus: analyses.gateStatus,
+          scannerVersion: analyses.scannerVersion,
+        })
         .from(branches)
         .leftJoin(analyses, eq(analyses.id, branches.lastAnalysisId))
         .where(
@@ -113,6 +121,7 @@ export const branchRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (a
             r.branch,
             r.gateStatus,
             r.branch.lastAnalysisId ? headlines.get(r.branch.lastAnalysisId) : undefined,
+            r.scannerVersion,
           ),
         ),
         nextCursor: page.nextCursor,

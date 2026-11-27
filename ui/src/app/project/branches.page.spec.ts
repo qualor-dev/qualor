@@ -27,6 +27,7 @@ const branch = (id: string, overrides: Partial<Branch> = {}): Branch => ({
   mrUrl: null,
   lastAnalysisId: null,
   lastAnalyzedAt: null,
+  lastScannerVersion: null,
   gateStatus: null,
   measures: {},
   ...overrides,

@@ -8341,6 +8341,12 @@
                               }
                             ]
                           },
+                          "lastScannerVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "gateStatus": {
                             "anyOf": [
                               {
@@ -8382,6 +8388,7 @@
                           "mrUrl",
                           "lastAnalysisId",
                           "lastAnalyzedAt",
+                          "lastScannerVersion",
                           "gateStatus",
                           "measures"
                         ],
@@ -17093,14 +17100,32 @@
                               },
                               "engine": {
                                 "type": "string"
+                              },
+                              "cwe": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
                               }
                             },
                             "required": [
                               "key",
                               "name",
-                              "engine"
+                              "engine",
+                              "cwe"
                             ],
                             "additionalProperties": false
+                          },
+                          "fingerprint": {
+                            "type": "string"
+                          },
+                          "lineHash": {
+                            "type": "string"
+                          },
+                          "contextHash": {
+                            "type": "string"
                           },
                           "severity": {
                             "type": "string",
@@ -17682,6 +17707,9 @@
                           "projectId",
                           "branchId",
                           "rule",
+                          "fingerprint",
+                          "lineHash",
+                          "contextHash",
                           "severity",
                           "severityOverridden",
                           "quality",
@@ -17926,6 +17954,15 @@
                       ],
                       "additionalProperties": false
                     },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "lineHash": {
+                      "type": "string"
+                    },
+                    "contextHash": {
+                      "type": "string"
+                    },
                     "severity": {
                       "type": "string",
                       "enum": [
@@ -18500,9 +18537,6 @@
                         "null"
                       ]
                     },
-                    "fingerprint": {
-                      "type": "string"
-                    },
                     "snippet": {},
                     "secondaryLocations": {
                       "type": "array",
@@ -18810,6 +18844,9 @@
                     "projectId",
                     "branchId",
                     "rule",
+                    "fingerprint",
+                    "lineHash",
+                    "contextHash",
                     "severity",
                     "severityOverridden",
                     "quality",
@@ -18836,7 +18873,6 @@
                     "fix",
                     "fixable",
                     "fixEcosystem",
-                    "fingerprint",
                     "snippet",
                     "secondaryLocations",
                     "firstSeenAnalysisId",
@@ -19037,6 +19073,15 @@
                       ],
                       "additionalProperties": false
                     },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "lineHash": {
+                      "type": "string"
+                    },
+                    "contextHash": {
+                      "type": "string"
+                    },
                     "severity": {
                       "type": "string",
                       "enum": [
@@ -19611,9 +19656,6 @@
                         "null"
                       ]
                     },
-                    "fingerprint": {
-                      "type": "string"
-                    },
                     "snippet": {},
                     "secondaryLocations": {
                       "type": "array",
@@ -19921,6 +19963,9 @@
                     "projectId",
                     "branchId",
                     "rule",
+                    "fingerprint",
+                    "lineHash",
+                    "contextHash",
                     "severity",
                     "severityOverridden",
                     "quality",
@@ -19947,7 +19992,6 @@
                     "fix",
                     "fixable",
                     "fixEcosystem",
-                    "fingerprint",
                     "snippet",
                     "secondaryLocations",
                     "firstSeenAnalysisId",
@@ -20198,6 +20242,15 @@
                       ],
                       "additionalProperties": false
                     },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "lineHash": {
+                      "type": "string"
+                    },
+                    "contextHash": {
+                      "type": "string"
+                    },
                     "severity": {
                       "type": "string",
                       "enum": [
@@ -20772,9 +20825,6 @@
                         "null"
                       ]
                     },
-                    "fingerprint": {
-                      "type": "string"
-                    },
                     "snippet": {},
                     "secondaryLocations": {
                       "type": "array",
@@ -21082,6 +21132,9 @@
                     "projectId",
                     "branchId",
                     "rule",
+                    "fingerprint",
+                    "lineHash",
+                    "contextHash",
                     "severity",
                     "severityOverridden",
                     "quality",
@@ -21108,7 +21161,6 @@
                     "fix",
                     "fixable",
                     "fixEcosystem",
-                    "fingerprint",
                     "snippet",
                     "secondaryLocations",
                     "firstSeenAnalysisId",

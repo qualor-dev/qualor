@@ -76,7 +76,16 @@ export const issueSchema = z.object({
   id: z.uuid(),
   projectId: z.uuid(),
   branchId: z.uuid(),
-  rule: z.object({ key: z.string(), name: z.string(), engine: z.string() }),
+  rule: z.object({
+    key: z.string(),
+    name: z.string(),
+    engine: z.string(),
+    cwe: z.array(z.number().int()),
+  }),
+  /** How Qualor follows the issue as its file changes; with the two hashes below it places the issue on edited text. */
+  fingerprint: z.string(),
+  lineHash: z.string(),
+  contextHash: z.string(),
   severity: z.enum(SEVERITIES),
   severityOverridden: z.boolean(),
   quality: z.enum(QUALITIES),
@@ -217,7 +226,6 @@ export const issueDetailSchema = issueSchema.extend({
     tags: z.array(z.string()),
     cwe: z.array(z.number().int()),
   }),
-  fingerprint: z.string(),
   snippet: z.unknown(),
   secondaryLocations: z.array(secondaryLocation),
   firstSeenAnalysisId: z.uuid().nullable(),
@@ -335,7 +343,10 @@ export function issueDto(row: IssueListRow, trackers: IssueTrackers, fix: FixFac
     id: row.id,
     projectId: row.projectId,
     branchId: row.branchId,
-    rule: { key: row.ruleKey, name: row.ruleName, engine: row.engineId },
+    rule: { key: row.ruleKey, name: row.ruleName, engine: row.engineId, cwe: row.ruleCwe },
+    fingerprint: row.fingerprint,
+    lineHash: row.lineHash,
+    contextHash: row.contextHash,
     severity: row.severity as IssueDto['severity'],
     severityOverridden: row.severityOverridden,
     quality: row.quality as IssueDto['quality'],
@@ -508,6 +519,7 @@ export const issueRoutes: FastifyPluginAsyncZod<{
       ruleName: rule.name,
       engineId: rule.engineId,
       engineRuleId: rule.engineRuleId,
+      ruleCwe: rule.cwe,
     };
     const trackers = await trackersOf(issue.projectId, branch, settings, [row]);
     const fix = await fixOf(issue.projectId, branch, [row]);
