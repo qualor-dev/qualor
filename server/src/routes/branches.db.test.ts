@@ -281,3 +281,102 @@ describe('branches', () => {
     expect(mains[0]!.name).toBe(row!.mainBranchName);
   });
 });
+
+describe('GET /projects/:id/branches?name= (contract C2)', () => {
+  let ctx: TestContext;
+  let member: Session;
+  let outsider: Session;
+  let projectId: string;
+
+  const list = (session: Session, query: string) =>
+    ctx.app.inject({
+      method: 'GET',
+      url: `/api/v0/projects/${projectId}/branches?${query}`,
+      headers: session.headers,
+    });
+  const names = (res: { json(): { items: { name: string }[] } }) =>
+    res
+      .json()
+      .items.map((b) => b.name)
+      .sort();
+
+  beforeAll(async () => {
+    ctx = await createTestContext();
+    const admin = await login(ctx, 'admin', ADMIN_PASSWORD);
+    const defaultOrg = await organizationId(ctx, 'default');
+    const otherOrg = (
+      await ctx.app.inject({
+        method: 'POST',
+        url: '/api/v0/organizations',
+        headers: admin.headers,
+        payload: { key: 'other', name: 'Other' },
+      })
+    ).json().id;
+    const m = await createUser(ctx, { username: 'n-member' });
+    const o = await createUser(ctx, { username: 'n-outsider' });
+    await addMember(ctx, defaultOrg, m.id, 'member');
+    await addMember(ctx, otherOrg, o.id, 'member');
+    member = await login(ctx, m.username, m.password);
+    outsider = await login(ctx, o.username, o.password);
+    projectId = (
+      await createProject(ctx, admin, { organizationId: defaultOrg, key: 'acme/byname' })
+    ).id;
+    await ctx.db.insert(branches).values([
+      { projectId, kind: 'branch', name: 'feature/login' },
+      { projectId, kind: 'branch', name: 'feature/other' },
+      {
+        projectId,
+        kind: 'merge_request',
+        name: '7',
+        mrSourceBranch: 'feature/login',
+        mrTargetBranch: 'main',
+      },
+      {
+        projectId,
+        kind: 'merge_request',
+        name: '8',
+        mrSourceBranch: 'feature/login',
+        mrTargetBranch: 'develop',
+      },
+      {
+        projectId,
+        kind: 'merge_request',
+        name: '9',
+        mrSourceBranch: 'feature/other',
+        mrTargetBranch: 'main',
+      },
+    ]);
+  });
+  afterAll(async () => {
+    await ctx.close();
+  });
+
+  it('lists the branch of that name and the merge requests from it', async () => {
+    const res = await list(member, 'name=feature/login');
+    expect(res.statusCode).toBe(200);
+    expect(names(res)).toEqual(['7', '8', 'feature/login']);
+  });
+
+  it('combines name with kind', async () => {
+    const res = await list(member, 'kind=merge_request&name=feature/login');
+    expect(names(res)).toEqual(['7', '8']);
+  });
+
+  it('matches the whole name exactly, case included', async () => {
+    for (const name of ['Feature/Login', 'feature']) {
+      const res = await list(member, `name=${encodeURIComponent(name)}`);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().items).toEqual([]);
+    }
+  });
+
+  it('refuses an empty, a 256-character or a NUL name with 422', async () => {
+    for (const name of ['', 'a'.repeat(256), 'a%00b']) {
+      expect((await list(member, `name=${name}`)).statusCode).toBe(422);
+    }
+  });
+
+  it('keeps project.read: an outsider gets 404', async () => {
+    expect((await list(outsider, 'name=feature/login')).statusCode).toBe(404);
+  });
+});

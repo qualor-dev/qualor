@@ -9,7 +9,6 @@ import {
   authorizationRedirect,
   createPendingRequest,
   exchangeCode,
-  parseScopes,
   refresh,
   revokeToken,
   type OnGrantRevoked,
@@ -26,7 +25,8 @@ import {
 } from './http';
 import { readMcpPolicy } from './policy';
 import { redirectUriAllowed, redirectUriMatches } from './redirect';
-import { isCodeChallenge, MCP_SCOPES } from './tokens';
+import { authorizationScopes, parseScopes } from './scopes';
+import { isCodeChallenge, MCP_SCOPES, OAUTH_SCOPES } from './tokens';
 import type { McpUrls } from './urls';
 
 /** `/mcp` has its own CORS in the MCP plugin (mcp/endpoint.ts). */
@@ -112,7 +112,7 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       revocation_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: [...MCP_SCOPES],
+      scopes_supported: [...OAUTH_SCOPES],
       client_id_metadata_document_supported: policy.cimd,
       authorization_response_iss_parameter_supported: true,
     };
@@ -137,7 +137,8 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
     { config: { public: true, rateLimit: { max: AUTHORIZE_PER_MINUTE, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const q = request.query as Record<string, unknown>;
-      const str = (k: string) => (typeof q[k] === 'string' ? q[k] : null);
+      // RFC 6749 §3.2: a parameter sent without a value is treated as omitted.
+      const str = (k: string) => (typeof q[k] === 'string' && q[k] !== '' ? q[k] : null);
       // Present but not a single string (a repeated parameter): never fall back to a default.
       const malformed = (k: string) => k in q && typeof q[k] !== 'string';
       if (malformed('client_id') || malformed('redirect_uri')) {
@@ -199,18 +200,16 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
       if (!challenge || !isCodeChallenge(challenge) || str('code_challenge_method') !== 'S256') {
         return fail('invalid_request', 'PKCE with S256 is required');
       }
-      const scopes = parseScopes(str('scope'));
-      if (!scopes) return fail('invalid_scope', 'Only mcp:read and mcp:write exist');
-      const resource = str('resource') ?? urls.resource;
-      if (resource !== urls.resource)
-        return fail('invalid_target', `The only resource is ${urls.resource}`);
+      // Narrowed to one family: the request, so the consent and the grant, hold only that one.
+      const asked = authorizationScopes(str('scope'), str('resource'), urls);
+      if (!asked.ok) return fail(asked.error, asked.description);
       const pending = await createPendingRequest(deps.db, {
         clientRowId: client.id,
         redirectUri,
         state,
-        scopes,
+        scopes: asked.scopes,
         codeChallenge: challenge,
-        resource,
+        resource: asked.resource,
       });
       // The UI lives next to the API under the public URL's path (the proxy strips it before us).
       const basePath = new URL(urls.issuer).pathname.replace(/\/+$/, '');
@@ -355,7 +354,6 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
               verifier,
               redirectUri: param(body, 'redirect_uri'),
               resource,
-              resourceExpected: urls.resource,
             },
             new Date(),
             onRevoked(request),
@@ -373,6 +371,7 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
           );
         }
         const scopeParam = param(body, 'scope');
+        // Lenient: a grant holding both families echoes both.
         const scopes = scopeParam === null ? null : parseScopes(scopeParam);
         if (scopeParam !== null && !scopes) {
           return oauthError(reply, 400, 'invalid_scope', 'Unknown scope');
@@ -380,9 +379,10 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
         return answer(
           await refresh(
             deps.db,
-            { refreshToken: token, clientId, scopes, resource, resourceExpected: urls.resource },
+            { refreshToken: token, clientId, scopes, resource, resources: urls },
             new Date(),
             onRevoked(request),
+            request.log,
           ),
         );
       }

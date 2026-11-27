@@ -143,8 +143,15 @@ The API lives under `/api/v0`. It is JSON over HTTPS, described by OpenAPI 3.1 i
 `Authorization: Bearer <token>`. Version 0 can change between releases.
 
 The [MCP server](./mcp.md) and its OAuth sign-in endpoints (`/mcp`, `/oauth/*` and `/.well-known/*`)
-are outside `/api/v0`. Their tokens belong to the app a person allowed and work only on `/mcp`. They
-are not API tokens, and an API token does not work on `/mcp`.
+are outside `/api/v0`. Two kinds of app sign in there, and each login works on one address only:
+
+| App | Login works on | Scopes |
+|---|---|---|
+| An MCP app (Claude Code, Cursor) | `/mcp` only | `mcp:read`, `mcp:write` |
+| An editor extension (VS Code) | `/api/v0` only | `api:read`, `api:write` |
+
+Neither login is a personal token, and a personal token does not work on `/mcp`. What `api:write`
+allows is in [Editor extensions](./mcp.md#editor-extensions).
 
 ```sh
 export QUALOR_URL=https://qualor.example.com QUALOR_TOKEN=qlr_pat_…
@@ -160,8 +167,8 @@ q "$QUALOR_URL/api/v0/issues?branchId=<id>&severity=blocker&severity=high&inNewC
 | Area | Endpoints |
 |---|---|
 | System | `GET /healthz`, `GET /readyz`, `GET /api/v0/system/info` (version, edition, features), `GET /api/v0/system/version` (the version alone, for any token, project analysis tokens too); instance admins: `GET/PUT/DELETE /api/v0/license` ([Enterprise](./enterprise.md#the-licence-api)) |
-| Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}`, `GET /projects/by-key`, `POST/GET/DELETE /projects/{id}/tokens`, `GET /projects/{id}/members` and `PUT/DELETE /projects/{id}/members/{userId}` (a role on one project, [Roles and the audit log](./roles-and-audit.md#managing-members)) |
-| Branches and analyses | `GET /projects/{id}/branches`, `GET /branches/{id}/analyses`, `GET /analyses/{id}`, `DELETE /branches/{id}` |
+| Projects | `GET/POST /projects`, `GET/PATCH/DELETE /projects/{id}`, `GET /projects/by-key`, `GET /projects/by-repository?remote=` (the projects mapped to a git remote, at most 20; GitHub `owner/repo` and GitLab path mappings, so GitLab numeric ids and Azure DevOps GUIDs do not match), `POST/GET/DELETE /projects/{id}/tokens`, `GET /projects/{id}/members` and `PUT/DELETE /projects/{id}/members/{userId}` (a role on one project, [Roles and the audit log](./roles-and-audit.md#managing-members)) |
+| Branches and analyses | `GET /projects/{id}/branches` (takes `?name=`), `GET /branches/{id}/analyses`, `GET /analyses/{id}`, `DELETE /branches/{id}` |
 | Measures | `GET /branches/{id}/measures`, `GET /branches/{id}/measures/history`, `GET /branches/{id}/files`, `GET /branches/{id}/file?path=` |
 | Dependencies | `GET /projects/{id}/dependencies` (every edition): the dependencies of a branch or a version, and their licences. Takes `?branch=`, `?mr=` or `?version=`, filters and paging ([Dependency licences](./dependency-licenses.md#the-api)) |
 | Versions | `GET /projects/{id}/versions`, `PATCH /projects/{id}/versions/{versionId}` (a version's `tracking`), `DELETE /projects/{id}/versions/{versionId}` (project settings; the **Admin** scope on a personal token), `GET/PUT /projects/{id}/vulnerability-monitoring` (which branches and versions are tracked) ([Releases and versions](./releases.md#the-api)) |

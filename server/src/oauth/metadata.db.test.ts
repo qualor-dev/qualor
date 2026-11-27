@@ -28,7 +28,7 @@ describe('OAuth metadata (RFC 8414, RFC 9728)', () => {
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
       revocation_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: ['mcp:read', 'mcp:write'],
+      scopes_supported: ['mcp:read', 'mcp:write', 'api:read', 'api:write'],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
     });

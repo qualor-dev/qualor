@@ -3361,6 +3361,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v0/projects/by-repository": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find the projects mapped to a git remote */
+        get: {
+            parameters: {
+                query: {
+                    remote: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                /** Format: uuid */
+                                id: string;
+                                key: string;
+                                name: string;
+                                /** Format: uuid */
+                                organizationId: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Validation failed (VALIDATION_FAILED; errors[] names each field) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v0/projects/{id}": {
         parameters: {
             query?: never;
@@ -4228,13 +4302,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Branches and merge requests of a project */
+        /** Branches and merge requests of a project; `name` keeps a branch of that name and the merge requests from it */
         get: {
             parameters: {
                 query?: {
                     limit?: number;
                     cursor?: string;
                     kind?: "branch" | "merge_request";
+                    name?: string;
                 };
                 header?: never;
                 path: {
@@ -15195,7 +15270,7 @@ export interface paths {
                                 redirectTarget: string;
                                 redirectUri: string;
                             };
-                            scopes: ("mcp:read" | "mcp:write")[];
+                            scopes: ("mcp:read" | "mcp:write" | "api:read" | "api:write")[];
                             /** Format: date-time */
                             expiresAt: string;
                             coveredByGrant: boolean;
@@ -15272,7 +15347,7 @@ export interface paths {
                     "application/json": {
                         /** @enum {string} */
                         decision: "approve";
-                        scopes: ("mcp:read" | "mcp:write")[];
+                        scopes: ("mcp:read" | "mcp:write" | "api:read" | "api:write")[];
                     } | {
                         /** @enum {string} */
                         decision: "deny";
@@ -15351,7 +15426,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The apps connected to your account through OAuth (MCP clients) */
+        /** The apps connected to your account through OAuth (MCP clients and editor extensions) */
         get: {
             parameters: {
                 query?: never;
@@ -15379,7 +15454,7 @@ export interface paths {
                                     logoUri: string | null;
                                     clientUri: string | null;
                                 };
-                                scopes: ("mcp:read" | "mcp:write")[];
+                                scopes: ("mcp:read" | "mcp:write" | "api:read" | "api:write")[];
                                 /** Format: date-time */
                                 createdAt: string;
                                 lastUsedAt: string | null;
@@ -15494,7 +15569,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A user’s connected apps */
+        /** A user’s connected apps (MCP clients and editor extensions) */
         get: {
             parameters: {
                 query?: never;
@@ -15524,7 +15599,7 @@ export interface paths {
                                     logoUri: string | null;
                                     clientUri: string | null;
                                 };
-                                scopes: ("mcp:read" | "mcp:write")[];
+                                scopes: ("mcp:read" | "mcp:write" | "api:read" | "api:write")[];
                                 /** Format: date-time */
                                 createdAt: string;
                                 lastUsedAt: string | null;

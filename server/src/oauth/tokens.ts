@@ -17,10 +17,17 @@ const KIND_OF: Partial<Record<string, OAuthSecretKind>> = {
 
 export const MCP_SCOPES = ['mcp:read', 'mcp:write'] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
+export const API_SCOPES = ['api:read', 'api:write'] as const;
+export type ApiScope = (typeof API_SCOPES)[number];
+/** Canonical order: a grant's scope list is always kept in it. */
+export const OAUTH_SCOPES = [...MCP_SCOPES, ...API_SCOPES] as const;
+export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 
 export const ACCESS_TTL_SECONDS = 3600;
 export const REFRESH_TTL_DAYS = 30;
 export const GRANT_IDLE_DAYS = 90;
+/** A refresh token replaced at most this long ago still gets a pair when its own client presents it again; the window starts at the rotation and does not move (design §7.2, C1). */
+export const REFRESH_REUSE_GRACE_SECONDS = 30;
 export const CODE_TTL_SECONDS = 60;
 export const PENDING_TTL_SECONDS = 600;
 

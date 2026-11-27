@@ -57,6 +57,7 @@ import { headlineMeasures } from '../measures/read';
 import { containsPattern } from '../issues/query';
 import { PROJECT_KEY_PATTERN } from '../patterns';
 import { projectForUser, type ProjectRow } from '../projects/access';
+import { parseRemote, projectsForRemote } from '../projects/by-repository';
 import { createProject } from '../projects/create';
 import { createProjectToken } from '../projects/tokens';
 import { queueRemapPurgeIfCopies, queueSnapshotPurge } from '../review/jobs';
@@ -648,6 +649,38 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
         access,
         user: principal.user,
       });
+    },
+  );
+
+  app.get(
+    '/projects/by-repository',
+    {
+      schema: {
+        tags: ['projects'],
+        summary: 'Find the projects mapped to a git remote',
+        querystring: z.strictObject({ remote: text(2048) }),
+        response: {
+          200: z.object({
+            items: z
+              .array(
+                z.object({
+                  id: z.uuid(),
+                  key: z.string(),
+                  name: z.string(),
+                  organizationId: z.uuid(),
+                }),
+              )
+              .max(20),
+          }),
+        },
+      },
+    },
+    async (request) => {
+      const principal = requireUser(request);
+      const remote = parseRemote(request.query.remote);
+      if (!remote) return { items: [] };
+      const visible = visibleProjectsCondition(accessOf(deps), principal.user);
+      return { items: await projectsForRemote(deps.db, remote, visible) };
     },
   );
 

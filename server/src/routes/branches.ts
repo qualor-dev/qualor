@@ -1,4 +1,4 @@
-import { and, asc, eq, gt } from 'drizzle-orm';
+import { and, asc, eq, gt, or } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
@@ -8,7 +8,7 @@ import { accessOf, requireUser } from '../auth/access';
 import { analyses, branches, projects, type GateStatus } from '../db/schema';
 import { decodeCursor, pageQuery, pageSchema, toPage } from '../http/pagination';
 import { conflict, notFound } from '../http/problem';
-import { gateStatusSchema, idParams, isoOrNull, noContent, timestamp } from '../http/schemas';
+import { gateStatusSchema, idParams, isoOrNull, noContent, text, timestamp } from '../http/schemas';
 import { headlineMeasures } from '../measures/read';
 import { projectForUser } from '../projects/access';
 
@@ -58,11 +58,13 @@ export const branchRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (a
     {
       schema: {
         tags: ['branches'],
-        summary: 'Branches and merge requests of a project',
+        summary:
+          'Branches and merge requests of a project; `name` keeps a branch of that name and the merge requests from it',
         params: idParams,
         querystring: z.strictObject({
           ...pageQuery,
           kind: z.enum(['branch', 'merge_request']).optional(),
+          name: text(255).optional(),
         }),
         response: { 200: pageSchema(branchSchema) },
       },
@@ -83,6 +85,15 @@ export const branchRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (a
           and(
             eq(branches.projectId, project.id),
             request.query.kind ? eq(branches.kind, request.query.kind) : undefined,
+            request.query.name
+              ? or(
+                  and(eq(branches.kind, 'branch'), eq(branches.name, request.query.name)),
+                  and(
+                    eq(branches.kind, 'merge_request'),
+                    eq(branches.mrSourceBranch, request.query.name),
+                  ),
+                )
+              : undefined,
             after ? gt(branches.id, after) : undefined,
           ),
         )

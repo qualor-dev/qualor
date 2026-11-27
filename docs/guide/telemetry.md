@@ -189,6 +189,16 @@ set one, else the official one.
 Telemetry: disabled. The Trivy vulnerability database is downloaded from ghcr.io, CISA KEV from www.cisa.gov and FIRST EPSS from epss.empiricalsecurity.com while Vulnerability monitoring is on (see /docs/vulnerability-database)
 ```
 
+## Sign-in from the VS Code extension
+
+When someone signs in from the Qualor extension for VS Code, the server fetches
+`https://qualor.dev/clients/vscode/<install id>.json`. It is an anonymous `GET`, and the server
+caches the answer for up to a day.
+
+`QUALOR_TELEMETRY=false` does not change it. Turning CIMD off in **Settings → MCP** does: the
+extension then registers itself and the server fetches nothing. qualor.dev keeps no record beyond
+the load balancer's 30-day logs.
+
 ## What happens on our side
 
 qualor.dev stores one report per installation id and day, and keeps it for 24 months. The stored

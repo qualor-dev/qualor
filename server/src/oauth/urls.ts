@@ -2,6 +2,8 @@
 export interface McpUrls {
   issuer: string;
   resource: string;
+  /** The REST API's resource, for `api:` scopes. */
+  apiResource: string;
   /** RFC 9728 §3.1: `/.well-known/oauth-protected-resource` inserted before the resource's path. */
   resourceMetadata: string;
   /** RFC 8414 §3.1: `/.well-known/oauth-authorization-server` inserted before the issuer's path. */
@@ -21,6 +23,7 @@ export function mcpUrls(publicUrl: string | null): McpUrls | null {
   return {
     issuer,
     resource: `${issuer}/mcp`,
+    apiResource: `${issuer}/api`,
     resourceMetadata: `${origin}/.well-known/oauth-protected-resource${path}/mcp`,
     authorizationServerMetadata: `${origin}/.well-known/oauth-authorization-server${path}`,
     authorize: `${issuer}/oauth/authorize`,

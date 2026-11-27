@@ -27,6 +27,9 @@ export interface GrantSource {
 }
 
 export function grantScopeLabel(grant: OAuthGrant): string {
+  if (grant.scopes.includes('api:write')) {
+    return $localize`:@@oauthGrants.scope.apiWrite:Read, change issue statuses and use the AI assistant`;
+  }
   return grant.scopes.includes('mcp:write')
     ? $localize`:@@oauthGrants.scope.write:Read and change issue statuses`
     : $localize`:@@oauthGrants.scope.read:Read`;

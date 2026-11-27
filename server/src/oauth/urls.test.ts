@@ -10,6 +10,7 @@ describe('mcpUrls', () => {
     expect(mcpUrls('https://q.example.com/qualor')).toEqual({
       issuer: 'https://q.example.com/qualor',
       resource: 'https://q.example.com/qualor/mcp',
+      apiResource: 'https://q.example.com/qualor/api',
       resourceMetadata: 'https://q.example.com/.well-known/oauth-protected-resource/qualor/mcp',
       authorizationServerMetadata:
         'https://q.example.com/.well-known/oauth-authorization-server/qualor',

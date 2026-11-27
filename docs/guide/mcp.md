@@ -95,9 +95,10 @@ at the project's main branch.
   assistant and changing an issue's status need Maintainer or above, as in the web UI
   ([Roles](./roles-and-audit.md#roles)). Anything you could not do yourself answers "forbidden".
 - **An agent allowed only to read cannot change an issue**, whatever it tries.
+- **An editor extension's login works on the REST API only.** An MCP app's login works on `/mcp` only. An app you allowed both ways, in two consents, works on both addresses, each with the rights of its own consent. See [Editor extensions](#editor-extensions).
 - **A status change by the agent says so.** Its comment ends with a line naming the app, so
   reviewers can tell it from your own.
-- **The token works only on the MCP address.** It cannot call the REST API, the CLI or the web UI,
+- **The token works only on the addresses you allowed.** It cannot sign in to the web UI,
   and it does not replace a [personal token](./users-projects-tokens.md#tokens).
 - **The AI assistant keeps its own rules.** `qualor_explain` and `qualor_suggest_fix` send the same
   redacted data as the buttons in the issue view, and only when an administrator switched the
@@ -106,6 +107,21 @@ at the project's main branch.
 
 Access tokens last an hour, and the app renews them by itself. An app unused for 90 days is
 disconnected.
+
+## Editor extensions
+
+An editor extension signs in through the browser like an MCP app, with the same consent page, the
+same connected-apps list and the same revoking. The difference is the address its login works on.
+
+| | MCP app | Editor extension |
+|---|---|---|
+| Works on | `/mcp` only | `/api/v0` only |
+| Read scope | "Read projects, quality gates, issues and measures" and "Ask the AI assistant" | "Read what you can see in Qualor: projects, issues and source files" |
+| Optional scope | "Change issue statuses (false positive, won’t fix) with a comment" | "Change issue statuses and use the AI assistant" |
+
+With the optional box ticked, the extension may mark issues and ask the AI assistant to explain or
+fix, and nothing else a Write token may do. Every other change answers 403 `INSUFFICIENT_SCOPE`.
+Your role still decides: a Viewer cannot change an issue whatever the extension asks.
 
 ## The agent's loop
 
@@ -157,6 +173,15 @@ for example when someone leaves or a laptop is lost.
   but an app already connected keeps working until its current login runs out, up to an hour. To
   stop it at once, disconnect it in **Settings → Users → Connected apps**.
 
+| To allow | Add to **Allowed apps** |
+|---|---|
+| The Qualor extension for VS Code | `https://qualor.dev/clients/vscode/` (a prefix: each installation has its own client id under it) |
+
+With **Accept apps identified by a metadata URL (CIMD)** off, the extension registers itself
+instead, so it needs **Let apps register themselves** (dynamic registration) on. With both switches off, people use a
+[personal token](./users-projects-tokens.md#tokens) in the extension: **Read**, or **Write** to mark
+issues.
+
 With an audit log ([Roles and the audit log](./roles-and-audit.md)), Qualor records
 `oauth.client_registered`, `oauth.grant_created`, `oauth.grant_revoked` (with who ended it, or that
 a refresh token or authorization code was reused) and `oauth.settings_changed`, in the log and in
@@ -176,6 +201,6 @@ its export.
 | "Matches several commits" (`AMBIGUOUS_COMMIT`) | The short SHA fits more than one commit. The agent should send more characters |
 | "Searched the first … branches" (`SEARCH_INCOMPLETE`) | The project has very many branches or analyses, and the one asked for was not among the newest. Name it exactly |
 | Forbidden when changing an issue | Your role in the project cannot triage, or the app may only read. Connect the app again and tick **Change issue statuses** (shown only if the app asks for it) |
-| An agent that runs several processes with one login is signed out from time to time | Qualor ends a login when the same refresh token is used twice, which is what a stolen token looks like. Processes that share a login and renew at the same moment trigger it. Connect again; if it happens often, run the agent's MCP connection in one process |
+| An agent that runs several processes with one login is signed out from time to time | Qualor ends a login when a replaced refresh token is used again, which is what a stolen token looks like. Renewals of one login within 30 seconds of each other are accepted, so processes that renew at about the same moment are fine. A replaced refresh token used later than that ends the login. Connect again; if it happens often, run the agent's MCP connection in one process |
 
 More errors are in [Troubleshooting](./troubleshooting.md).

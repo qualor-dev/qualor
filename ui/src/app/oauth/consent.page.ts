@@ -79,8 +79,12 @@ export class ConsentPage {
   protected readonly pending = signal<Pending | null>(null);
   /** The "change issue statuses" box, when the client asked for `mcp:write`. */
   protected readonly write = signal(false);
+  /** Editor apps ask for `api:` scopes (the REST API), agents for `mcp:` ones. */
+  protected readonly family = computed<'mcp' | 'api'>(() =>
+    this.pending()?.scopes.some((s) => s.startsWith('api:')) === true ? 'api' : 'mcp',
+  );
   protected readonly asksWrite = computed(
-    () => this.pending()?.scopes.includes('mcp:write') === true,
+    () => this.pending()?.scopes.includes(`${this.family()}:write` as Scope) === true,
   );
   /** A grant covers the request and its approval is on its way: no form. */
   protected readonly automatic = signal(false);
@@ -151,7 +155,7 @@ export class ConsentPage {
       return;
     }
     this.pending.set(p);
-    this.write.set(p.scopes.includes('mcp:write'));
+    this.write.set(p.scopes.some((s) => s.endsWith(':write')));
     if (p.coveredByGrant && !this.demo()) {
       this.automatic.set(true);
       await this.answer('approve');
@@ -166,7 +170,8 @@ export class ConsentPage {
     this.busy.set(true);
     this.error.set(null);
     try {
-      const scopes: Scope[] = this.write() ? ['mcp:read', 'mcp:write'] : ['mcp:read'];
+      const f = this.family();
+      const scopes: Scope[] = this.write() ? [`${f}:read`, `${f}:write`] : [`${f}:read`];
       const { redirectTo } = await ok(
         this.api.client.POST('/api/v0/oauth/requests/{id}/decision', {
           params: { path: { id: p.id } },

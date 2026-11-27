@@ -1,6 +1,6 @@
 import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { describe, expect, it } from 'vitest';
-import { createLogger, SSO_PATH_PREFIX, UNSUBSCRIBE_PATH } from './logger';
+import { createLogger, REPOSITORY_LOOKUP_PATH, SSO_PATH_PREFIX, UNSUBSCRIBE_PATH } from './logger';
 
 function capture(level: 'info' | 'warn' = 'info') {
   const lines: string[] = [];
@@ -241,5 +241,34 @@ describe('createLogger (api.md §4 redaction)', () => {
     expect(out).not.toContain('VULN-TOKEN');
     expect(out).toContain('"url":"/api/v0/notifications/unsubscrib%65"');
     expect(out).toContain(`"url":"${UNSUBSCRIBE_PATH}/"`);
+  });
+
+  it('drops the query string of the repository lookup, which may carry credentials', () => {
+    const { lines, logger } = capture();
+    logger.info(
+      {
+        req: {
+          method: 'GET',
+          url: `${REPOSITORY_LOOKUP_PATH}?remote=https%3A%2F%2Fu%3Aglpat-s3cret%40h%2Fg%2Fp`,
+        },
+      },
+      'plain',
+    );
+    // A spelling the router decodes (%79 for y) is still the route.
+    logger.info(
+      {
+        req: {
+          method: 'GET',
+          url: '/api/v0/projects/by-repositor%79?remote=https%3A%2F%2Fu%3Aglpat-enc%40h%2Fg%2Fp',
+          routeOptions: { url: REPOSITORY_LOOKUP_PATH },
+        },
+      },
+      'encoded',
+    );
+    const out = lines.join('\n');
+    expect(out).not.toContain('glpat-s3cret');
+    expect(out).not.toContain('glpat-enc');
+    expect(out).toContain(`"url":"${REPOSITORY_LOOKUP_PATH}"`);
+    expect(out).toContain('"url":"/api/v0/projects/by-repositor%79"');
   });
 });

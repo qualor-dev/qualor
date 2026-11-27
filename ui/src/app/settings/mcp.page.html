@@ -7,8 +7,9 @@
       </p>
     } @else {
       <p class="muted" i18n="@@mcp.intro">
-        AI agents such as Claude Code and Cursor connect to Qualor through MCP. Each person signs in
-        and allows the app, which then works with that person's rights.
+        AI agents such as Claude Code and Cursor connect to Qualor through MCP, and the Qualor
+        extension for VS Code through the REST API. Each person signs in and allows the app, which
+        then works with that person's rights.
       </p>
     }
   </div>
@@ -88,7 +89,8 @@
         <div class="setting-text">
           <label for="mcp-allowed" i18n="@@mcp.allowed">Allowed apps</label>
           <p id="mcp-allowed-hint" i18n="@@mcp.allowedHint">
-            One client id per line, or a URL prefix ending in /. Empty allows every app.
+            One client id per line, or a URL prefix ending in /. Empty allows every app. The VS Code
+            extension's prefix is https://qualor.dev/clients/vscode/
           </p>
         </div>
         <div class="setting-field">

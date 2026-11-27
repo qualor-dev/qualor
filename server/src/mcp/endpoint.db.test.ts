@@ -47,7 +47,9 @@ describe('POST /mcp', () => {
   it('answers 401 with the resource metadata challenge without a token', async () => {
     const res = await mcpCall(ctx, null, 'tools/list');
     expect(res.status).toBe(401);
-    expect(res.headers['www-authenticate']).toBe(`Bearer resource_metadata="${RESOURCE_METADATA}"`);
+    expect(res.headers['www-authenticate']).toBe(
+      `Bearer scope="mcp:read mcp:write", resource_metadata="${RESOURCE_METADATA}"`,
+    );
     expect(res.body).toMatchObject({ error: 'invalid_token' });
     const garbage = await mcpCall(ctx, 'qlr_oat_nonsense', 'tools/list');
     expect(garbage.status).toBe(401);
@@ -324,6 +326,25 @@ describe('POST /mcp scope and route checks', () => {
     // Eight presentations, more than the limit of 3: all 401, and none used the address's budget
     // (the next test still sees its first three unknown tokens answered 401).
     expect(statuses).toEqual(Array(8).fill(401));
+  });
+
+  it('answers 401 invalid_token to a token whose grant holds only api: scopes, without counting it as a failed check', async () => {
+    const a = await createUser(ctx, { username: 'erin' });
+    const erin = await login(ctx, a.username, a.password);
+    const api = (await runOAuth(ctx, erin, ['api:read', 'api:write'])).accessToken;
+    const answers = [];
+    for (let i = 0; i < 4; i += 1) {
+      answers.push(await mcpCall({ ...ctx, app: bare }, api, 'tools/list'));
+    }
+    // Four presentations, more than the limit of 3: the next test's 401, 401, 401, 429 proves
+    // none of them spent the address's budget.
+    expect(answers.map((r) => r.status)).toEqual(Array(4).fill(401));
+    for (const res of answers) {
+      expect(res.headers['www-authenticate']).toBe(
+        `Bearer error="invalid_token", scope="mcp:read mcp:write", resource_metadata="${RESOURCE_METADATA}"`,
+      );
+      expect(res.body).toMatchObject({ error: 'invalid_token' });
+    }
   });
 
   it('answers 429 once one address has failed the bearer check too often', async () => {
