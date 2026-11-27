@@ -60,6 +60,7 @@ describeWithLocalEngines()(
           path: repo,
           root: repo,
           settings: DEFAULT_SETTINGS,
+          settingsReady: true,
           config: { kind: 'error', message: 'not used' },
         };
         const config = parseConfig(parse(readFileSync(path.join(repo, 'qualor.yml'), 'utf8')));

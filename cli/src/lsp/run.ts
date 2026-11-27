@@ -289,10 +289,10 @@ const snapshot = (doc: TextDocument): DocumentSnapshot => ({
 });
 
 interface FolderState {
+  /** Until `folder.settingsReady` (ruling F3), nothing of the folder is analysed. */
   readonly folder: LspFolder;
-  /** The folder's settings were pulled (ruling F3): until then nothing of it is analysed. */
-  ready: boolean;
   readonly whenReady: Promise<void>;
+  /** Sets `folder.settingsReady` and resolves `whenReady`. */
   markReady(): void;
 }
 
@@ -496,17 +496,23 @@ class Session {
     const root = resolveFolderRoot(folderPath);
     const { config, changed } = this.configs.get(root);
     if (changed) this.configChanged(root, config);
-    const folder: LspFolder = { uri, path: folderPath, root, settings: DEFAULT_SETTINGS, config };
+    const folder: LspFolder = {
+      uri,
+      path: folderPath,
+      root,
+      settings: DEFAULT_SETTINGS,
+      settingsReady: false,
+      config,
+    };
     let resolve: () => void = () => undefined;
     const whenReady = new Promise<void>((r) => {
       resolve = r;
     });
     const state: FolderState = {
       folder,
-      ready: false,
       whenReady,
       markReady: () => {
-        state.ready = true;
+        folder.settingsReady = true;
         resolve();
       },
     };
@@ -517,13 +523,13 @@ class Session {
   private settingsOf(uri: string): QualorSettings | null {
     const at = this.locate(uri);
     if (at === null) return null;
-    return this.folders.get(at.folder.uri)?.ready === true ? at.folder.settings : null;
+    return at.folder.settingsReady ? at.folder.settings : null;
   }
 
   /** Resolves once the folder's settings arrived; rejects RequestCancelled on `token`. */
   private settingsReady(folder: LspFolder, token: CancellationToken): Promise<void> {
     const state = this.folders.get(folder.uri);
-    if (state === undefined || state.ready) return Promise.resolve();
+    if (state === undefined || state.folder.settingsReady) return Promise.resolve();
     if (token.isCancellationRequested) return Promise.reject(cancelled());
     return new Promise((resolve, reject) => {
       const listener = token.onCancellationRequested(() => {
@@ -693,8 +699,8 @@ class Session {
     }
     this.applySettings(
       seq,
-      states.filter((s) => !s.ready),
-      states.filter((s) => !s.ready).map(() => DEFAULT_SETTINGS),
+      states.filter((s) => !s.folder.settingsReady),
+      states.filter((s) => !s.folder.settingsReady).map(() => DEFAULT_SETTINGS),
     );
     this.applySettings(seq, states, await answer);
   }
@@ -713,7 +719,7 @@ class Session {
     const changed = states.filter((s, i) => {
       if (this.folders.get(s.folder.uri) !== s) return false;
       const next = values[i] ?? DEFAULT_SETTINGS;
-      if (s.ready && sameSettings(s.folder.settings, next)) return false;
+      if (s.folder.settingsReady && sameSettings(s.folder.settings, next)) return false;
       s.folder.settings = next;
       return true;
     });

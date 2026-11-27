@@ -31,6 +31,7 @@ function folder(p: string): LspFolder {
     path: p,
     root: p,
     settings: DEFAULT_SETTINGS,
+    settingsReady: true,
     config: { kind: 'error', message: 'unused' },
   };
 }

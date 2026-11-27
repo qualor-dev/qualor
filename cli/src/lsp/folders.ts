@@ -16,7 +16,13 @@ export interface LspFolder {
   uri: string;
   path: string;
   root: string;
+  /** DEFAULT_SETTINGS until `settingsReady`. */
   settings: QualorSettings;
+  /**
+   * False until the folder's first workspace/configuration answer, or the defaults that stand in
+   * for it (the client cannot answer, the pull failed or timed out), has been applied.
+   */
+  settingsReady: boolean;
   config: FolderConfig;
 }
 

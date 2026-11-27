@@ -32,13 +32,21 @@ export interface LspHost {
 
 /** The seam plan 4 implements. */
 export interface LspExtension {
-  /** Once, after `initialized`. */
+  /**
+   * Once, after `initialized` and before the first settings pull is answered. Until
+   * `foldersChanged` reports a folder with `settingsReady: true`, `host.folders()` holds it with
+   * `settingsReady: false` and the default settings, not the client's.
+   */
   attach(host: LspHost): void;
   /** Merge, profile, verdicts. */
   diagnostics(input: DiagnosticsInput, token: CancellationToken): Promise<Diagnostic[]>;
   /** markFalsePositive, markWontFix, explain. */
   codeActions(data: QualorDiagnosticData): CodeAction[];
-  /** Added, removed, settings or qualor.yml changed. */
+  /**
+   * Added, removed, settings or qualor.yml changed. A folder with `settingsReady: false` (one added
+   * while its first settings pull is open) holds the defaults; once its settings are applied it is
+   * reported again with `settingsReady: true`.
+   */
   foldersChanged(folders: readonly LspFolder[]): void;
   dispose(): Promise<void>;
 }

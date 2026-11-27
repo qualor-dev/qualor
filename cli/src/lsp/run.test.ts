@@ -748,6 +748,46 @@ describe('qualor lsp', () => {
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
+  it('reports each folder with settingsReady false during the first settings pull, then tells the extension of the pulled settings with settingsReady true', async () => {
+    const folder = folderWith();
+    const hosts: LspHost[] = [];
+    const changes: Array<Array<{ uri: string; settingsReady: boolean; gitleaks: boolean }>> = [];
+    const extension: LspExtension = {
+      ...LOCAL_ONLY,
+      attach: (host) => {
+        hosts.push(host);
+      },
+      foldersChanged: (folders) => {
+        changes.push(
+          folders.map((f) => ({
+            uri: f.uri,
+            settingsReady: f.settingsReady,
+            gitleaks: f.settings.localAnalysis.gitleaks,
+          })),
+        );
+      },
+    };
+    const configuration = gate();
+    const lsp = await start({ deps: { extension } });
+    lsp.onRequest('workspace/configuration', async (params) => {
+      await configuration.wait;
+      return (params as ConfigurationParams).items.map(() => ({
+        localAnalysis: { gitleaks: false },
+      }));
+    });
+    await lsp.initialize({ folders: [folder.uri] });
+    await vi.waitFor(() => expect(configurationPulls(lsp)).toHaveLength(1));
+    const [host] = hosts;
+    expect(host?.folders().map((f) => [f.uri, f.settingsReady])).toEqual([[folder.uri, false]]);
+    expect(changes.flat().some((f) => f.settingsReady)).toBe(false);
+    configuration.open();
+    await vi.waitFor(() =>
+      expect(changes.at(-1)).toEqual([{ uri: folder.uri, settingsReady: true, gitleaks: false }]),
+    );
+    expect(host?.folders().map((f) => [f.uri, f.settingsReady])).toEqual([[folder.uri, true]]);
+    expect(await lsp.shutdownAndExit()).toBe(0);
+  });
+
   it('runs nothing for a folder until its settings arrive, then analyses with them (ruling F3)', async () => {
     const folder = folderWith();
     const uri = folder.file('app/main.py');
