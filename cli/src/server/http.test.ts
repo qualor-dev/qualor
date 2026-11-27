@@ -47,6 +47,13 @@ describe('targetUrl', () => {
     );
   });
 
+  it('repeats a query parameter given as a list, in order', () => {
+    expect(
+      targetUrl('https://q.test', 'api/v0/issues', { branchId: 'b', path: ['a.ts', 'b c.ts'] })
+        .search,
+    ).toBe('?branchId=b&path=a.ts&path=b+c.ts');
+  });
+
   it.each([
     '//evil.test/x',
     '/api/v0/x',

@@ -103,7 +103,8 @@ export interface RequestOptions {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** Relative to the base URL, without a leading slash (`api/v0/analyses`). */
   path: string;
-  query?: Readonly<Record<string, string | undefined>>;
+  /** A list repeats the parameter, in order (`path=a&path=b`). */
+  query?: Readonly<Record<string, string | readonly string[] | undefined>>;
   headers?: Readonly<Record<string, string>>;
   /** Streamed request body; with `contentLength` it is sent with `Expect: 100-continue`. */
   body?: { stream: () => Readable; contentLength: number };
@@ -197,7 +198,11 @@ export function targetUrl(base: string, p: string, query: RequestOptions['query'
   const url = new URL(root.href);
   url.pathname = `${prefix}${segments.join('/')}`;
   if (url.origin !== root.origin || !url.pathname.startsWith(prefix)) throw refuse();
-  for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
+  for (const [k, v] of Object.entries(query)) {
+    if (v === undefined) continue;
+    if (typeof v === 'string') url.searchParams.set(k, v);
+    else for (const item of v) url.searchParams.append(k, item);
+  }
   return url;
 }
 
