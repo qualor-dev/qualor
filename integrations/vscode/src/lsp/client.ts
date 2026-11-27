@@ -116,7 +116,10 @@ export class QualorClient implements vscode.Disposable {
   async request<R>(method: string, params: unknown, token?: vscode.CancellationToken): Promise<R> {
     const client = this.client;
     if (this.current !== 'running' || client === undefined) throw new Error(NOT_RUNNING);
-    return client.sendRequest<R>(method, params, token);
+    // An explicit `undefined` token would reach vscode-jsonrpc as a second positional parameter.
+    return token === undefined
+      ? client.sendRequest<R>(method, params)
+      : client.sendRequest<R>(method, params, token);
   }
 
   /** E8: the LSP pulls workspace/configuration again. */

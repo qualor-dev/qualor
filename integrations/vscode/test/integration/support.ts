@@ -11,6 +11,8 @@ export interface StubRecord {
   kind: 'argv' | 'env' | 'request' | 'notification' | 'response' | 'cancelled';
   method: string | null;
   params: unknown;
+  /** The JSON-RPC id of a request the stub received. */
+  id?: number | string;
 }
 
 function recordFile(): string {

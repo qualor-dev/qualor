@@ -35,6 +35,7 @@ import {
   type SelectProjectParams,
   type SelectProjectResult,
   type TokenExpiredParams,
+  type TransitionParams,
   type TransitionResult,
 } from '../../src/protocol';
 
@@ -46,9 +47,9 @@ import {
  */
 const recordFile = process.env.STUB_LSP_RECORD ?? '';
 
-function record(kind: string, method: string | null, params: unknown): void {
+function record(kind: string, method: string | null, params: unknown, id?: number | string): void {
   if (recordFile === '') return;
-  appendFileSync(recordFile, `${JSON.stringify({ t: Date.now(), kind, method, params })}\n`);
+  appendFileSync(recordFile, `${JSON.stringify({ t: Date.now(), kind, method, params, id })}\n`);
 }
 
 /** Records every message the client sends before the connection handles it. */
@@ -69,8 +70,9 @@ class RecordingReader implements MessageReader {
 
   listen(callback: DataCallback): Disposable {
     return this.inner.listen((message) => {
-      if (Message.isRequest(message)) record('request', message.method, message.params ?? null);
-      else if (Message.isNotification(message)) {
+      if (Message.isRequest(message)) {
+        record('request', message.method, message.params ?? null, message.id ?? undefined);
+      } else if (Message.isNotification(message)) {
         record('notification', message.method, message.params ?? null);
       }
       callback(message);
@@ -195,8 +197,17 @@ connection.onCodeAction((params) => {
 const RULES: Record<string, RuleDescriptionResult> = {
   'ruff:S101': {
     title: 'Use of assert detected',
-    markdown: '## Use of `assert` detected\n\nPython removes assertions when it runs with `-O`.',
+    // Hostile pieces on purpose: the page must show them as text and keep no javascript: link.
+    markdown:
+      '## Use of `assert` detected\n\nPython removes assertions when it runs with `-O`.\n\n' +
+      '<script>alert(1)</script>\n\n[run it](javascript:alert(1))',
     helpUri: 'https://docs.astral.sh/ruff/rules/assert/',
+  },
+  // A rule the server has only a page for.
+  'custom:R1': {
+    title: 'Custom rule',
+    markdown: null,
+    helpUri: 'https://rules.example.com/custom/R1',
   },
 };
 
@@ -206,7 +217,15 @@ connection.onRequest(
     RULES[params.ruleKey] ?? { title: params.ruleKey, markdown: null, helpUri: null },
 );
 
-connection.onRequest<TransitionResult, unknown>(TRANSITION, () => ({ ok: true }));
+/** The issue the server refuses to change (HTTP 403). */
+const FORBIDDEN_ISSUE = 'i403';
+const FORBIDDEN_TITLE = 'You may not change this issue.';
+
+connection.onRequest<TransitionResult, TransitionParams>(TRANSITION, (params): TransitionResult =>
+  params.issueId === FORBIDDEN_ISSUE
+    ? { ok: false, status: 403, code: 'forbidden', title: FORBIDDEN_TITLE }
+    : { ok: true },
+);
 
 const AI_MS = 2_000;
 

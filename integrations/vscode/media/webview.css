@@ -1,0 +1,80 @@
+body {
+  margin: 0;
+  padding: 0 20px 24px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  font-weight: var(--vscode-font-weight);
+  line-height: 1.5;
+}
+
+main {
+  max-width: 760px;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  color: var(--vscode-foreground);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+a {
+  color: var(--vscode-textLink-foreground);
+}
+
+a:hover {
+  color: var(--vscode-textLink-activeForeground);
+}
+
+code {
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+  background: var(--vscode-textCodeBlock-background);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+pre {
+  background: var(--vscode-textCodeBlock-background);
+  padding: 10px 12px;
+  border-radius: 4px;
+  overflow-x: auto;
+}
+
+pre code {
+  padding: 0;
+  background: none;
+}
+
+blockquote {
+  margin: 8px 0;
+  padding: 0 12px;
+  background: var(--vscode-textBlockQuote-background);
+  border-left: 4px solid var(--vscode-textBlockQuote-border);
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 4px 10px;
+  border: 1px solid var(--vscode-editorWidget-border);
+  text-align: left;
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--vscode-editorWidget-border);
+}
+
+.more {
+  margin-top: 24px;
+}

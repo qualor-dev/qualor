@@ -22,6 +22,8 @@ export interface QualorTestApi {
   accounts(): Promise<Array<{ id: string; label: string; scopes: readonly string[] }>>;
   /** What the status bar item shows now. */
   status(): StatusView;
+  /** The HTML last set in the rule or explanation panel, or null. */
+  lastPanelHtml(kind: 'rule' | 'explain'): string | null;
 }
 
 type StateStore = Pick<vscode.Memento, 'keys' | 'update'>;
@@ -40,6 +42,8 @@ export interface TestApiDeps {
   accounts: () => Promise<readonly AccountSession[]>;
   /** The status bar's current view. */
   status: () => StatusView;
+  /** The HTML last set per panel kind. */
+  lastPanelHtml: (kind: 'rule' | 'explain') => string | null;
   /** Drops what the picker and the status bar keep in memory (candidates, bindings). */
   resetUi: () => void;
 }
@@ -71,6 +75,7 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
       deps.handleUri(uri);
     },
     status: () => deps.status(),
+    lastPanelHtml: (kind) => deps.lastPanelHtml(kind),
     accounts: async () =>
       (await deps.accounts()).map((s) => ({ id: s.id, label: s.account.label, scopes: s.scopes })),
   };

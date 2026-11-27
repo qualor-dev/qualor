@@ -68,6 +68,7 @@ function setup(state: 'running' | 'stopped' = 'running') {
       handled.push(uri);
     },
     status: () => ({ text: '$(check) Qualor: app', tooltip: 't', command: null }),
+    lastPanelHtml: (kind) => (kind === 'rule' ? '<p>rule</p>' : null),
     resetUi: () => {
       calls.push('resetUi');
     },

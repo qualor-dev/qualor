@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
+import { registerActions } from './actions/commands';
 import { callbackQuery, PendingSignIns, redirectUriOf } from './auth/authorize';
 import { QualorAuthProvider } from './auth/provider';
 import { TokenRefresher } from './auth/refresher';
@@ -46,6 +47,7 @@ import { PromptsRef } from './ui/prompts';
 import { refreshTriggers } from './ui/refresh-triggers';
 import { StatusBar, type StatusItem } from './ui/status-bar';
 import { vscodePrompts } from './ui/vscode-prompts';
+import { MarkdownPanels } from './webview/panel';
 
 const OPEN_LATER = "Opening issues from Qualor's UI comes in a later version.";
 const PAT_SIGNED_OUT =
@@ -193,6 +195,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
   const pending = new PendingSignIns(Date.now);
   /** The dialogs every flow uses; the integration tests replace them through the test API. */
   const prompts = new PromptsRef(vscodePrompts());
+  const panels = new MarkdownPanels(context.extensionUri);
   /** Read once: the LSP gets it as clientVersion, and E11 compares the CLI's version with it. */
   const packageVersion = (context.extension.packageJSON as { version?: unknown }).version;
   const version = typeof packageVersion === 'string' ? packageVersion : null;
@@ -513,6 +516,8 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
       statusBar.update();
     }),
     provider,
+    panels,
+    registerActions({ client, prompts: () => prompts, panels }),
     { dispose: () => pusher.dispose() },
     vscode.authentication.registerAuthenticationProvider(
       AUTH_PROVIDER_ID,
@@ -582,6 +587,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     },
     accounts: () => provider.getSessions(),
     status: () => statusBar.current(),
+    lastPanelHtml: (kind) => panels.lastHtml(kind),
     resetUi: () => {
       picker.reset();
       statusBar.reset();
