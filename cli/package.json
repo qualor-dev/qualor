@@ -21,6 +21,7 @@
     "@qualor/shared": "workspace:*",
     "@tree-sitter-grammars/tree-sitter-kotlin": "1.1.0",
     "ignore": "^7.0.10",
+    "marked": "18.0.14",
     "picomatch": "^4.0.7",
     "saxes": "^6.0.0",
     "tree-sitter-c": "0.24.1",

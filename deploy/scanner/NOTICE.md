@@ -226,7 +226,7 @@ OpenSSL, zlib and zstd, musl, the GCC runtime (GCC Runtime Library Exception), a
 8 `libtinfo` (ncurses), `libffi`, `libuuid`, `libbz2`, `liblzma`, OpenSSL 1.1.1k, SQLite and
 mpdecimal. The Python packages are MIT, BSD, Apache-2.0, PSF or 0BSD (chardet 7).
 
-The npm packages compiled into the `qualor` binary are ignore, picomatch, saxes, xmlchars, yaml,
+The npm packages compiled into the `qualor` binary are ignore, marked 18.0.14, picomatch, saxes, xmlchars, yaml,
 zod, semver, @renovatebot/pep440, smol-toml, web-tree-sitter, vscode-languageserver 11.0.1,
 vscode-languageserver-protocol 3.18.6, vscode-jsonrpc 10.0.1, vscode-languageserver-types 3.18.6 and
 vscode-languageserver-textdocument 1.0.16 (Microsoft, MIT) and the tree-sitter grammars for Java,
