@@ -369,9 +369,9 @@ async function capture(
   const analyzerEnv = confineAnalyzerEnv(sanitizeAnalyzerEnv(parentEnv), o.root, o.confineRoots);
   try {
     const ctx = analyzerContext(o, languages, workDir, parentEnv, analyzerEnv);
-    const prep = await prepareSafely(state, ctx);
-    if ('status' in prep) return prep;
+    const prep = await prepareSafely(state, ctx, o.signal);
     if (isAborted(o.signal)) return cancelledCapture(state);
+    if ('status' in prep) return prep;
     if ('skip' in prep || 'unavailable' in prep) return notRunCapture(state, prep);
     if ('collected' in prep) return collectedCapture(state, prep.collected);
     return await runCapture(state, ctx, prep.run, {
@@ -468,15 +468,13 @@ function analyzerContext(
 }
 
 /** The key of a reusable probe: the command line and the identity of the binary. */
-function probeKey(command: string, args: readonly string[]): string {
-  let identity = 'missing';
+function probeKey(command: string, args: readonly string[]): string | null {
   try {
     const st = statSync(command);
-    identity = `${st.mtimeMs}:${st.size}`;
+    return [command, args.join('\0'), `${st.mtimeMs}:${st.size}`].join('\0');
   } catch {
-    // an unreadable binary is keyed as missing: the probe runs and reports it
+    return null; // a binary that cannot be stat-ed is never cached
   }
-  return [command, args.join('\0'), identity].join('\0');
 }
 
 /** `start()`, or its earlier result when the cache holds one; only a run that exited 0 is kept. */
@@ -487,6 +485,7 @@ function reusedProbe(
   start: () => Promise<ProcessResult>,
 ): Promise<ProcessResult> {
   const key = probeKey(command, args);
+  if (key === null) return start();
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
   const result = start();
@@ -502,11 +501,14 @@ function reusedProbe(
 async function prepareSafely(
   state: CaptureState,
   ctx: AnalyzerContext,
+  signal?: AbortSignal,
 ): Promise<Preparation | SarifCapture> {
   const id = state.analyzer.id;
   try {
     return await state.analyzer.prepare(ctx);
   } catch (err) {
+    // An aborted run: the throw is the abort's doing, not a broken adapter.
+    if (isAborted(signal)) return cancelledCapture(state);
     // Fix-round finding 9: a throwing adapter must not crash the whole analyzer batch (which
     // `mapLimit`'s `Promise.all` would otherwise propagate as a full-scan failure) — record it
     // as a failed engine and let the other analyzers continue.
@@ -636,7 +638,7 @@ function finishedCapture(
 ): SarifCapture {
   if (reason !== null && reason !== CANCELLED_REASON)
     state.log.warn(`${state.analyzer.id}: ${status} (${reason})`);
-  const keep = status !== 'ok' && run.salvage !== undefined;
+  const keep = status !== 'ok' && reason !== CANCELLED_REASON && run.salvage !== undefined;
   const roots = state.analyzer.sourceRoots?.(ctx);
   return {
     ...state.base,

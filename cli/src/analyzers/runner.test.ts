@@ -17,6 +17,7 @@ import { useTempDirs, writeTree } from '../../test/tmp';
 import type { ScopeFile } from '../discovery/discover';
 import type { Logger } from '../log';
 import { silentLogger } from '../log';
+import { findRepoBinary } from './binary';
 import { createDetektAnalyzer } from './detekt';
 import { builtinAnalyzers } from './registry';
 import {
@@ -1096,6 +1097,73 @@ describe('long-lived callers (qualor lsp)', () => {
     },
   );
 
+  it(
+    'records a cancelled run as cancelled even when prepare throws because its probe was aborted',
+    { timeout: 20_000 },
+    async () => {
+      const { root, files, toolPath } = setup();
+      const errors: string[] = [];
+      const log: Logger = { ...silentLogger, error: (m: string) => errors.push(m) };
+      const analyzer: Analyzer = {
+        id: 'eslint',
+        languages: [],
+        prepare: async (ctx) => {
+          const r = await ctx.exec(process.execPath, [toolPath, 'hang', 'x'], {
+            timeoutMs: 60_000,
+          });
+          if (r.cancelled === true) throw new Error('probe aborted');
+          return { skip: 'probe' };
+        },
+      };
+      const controller = new AbortController();
+      const promise = runAnalyzers([analyzer], {
+        root,
+        files,
+        config: config(),
+        log,
+        signalHandlers: false,
+        signal: controller.signal,
+      });
+      await sleep(700);
+      controller.abort();
+      const [c] = await promise;
+      expect(c).toMatchObject({ status: 'failed', reason: 'cancelled' });
+      expect(errors).toEqual([]);
+    },
+  );
+
+  it(
+    'keeps no salvaged SARIF on a cancelled run and leaves its reason bare',
+    { timeout: 20_000 },
+    async () => {
+      const { root, files, toolPath } = setup();
+      const analyzer: Analyzer = {
+        id: 'eslint',
+        languages: [],
+        prepare: async (ctx) => {
+          const prep = await fake('eslint', toolPath, 'hang').prepare(ctx);
+          if (!('run' in prep)) throw new Error('no run');
+          return { run: { ...prep.run, salvage: { sarif: SARIF, version: 'engine 1' } } };
+        },
+      };
+      const controller = new AbortController();
+      const promise = runAnalyzers([analyzer], {
+        root,
+        files,
+        config: config(),
+        log: silentLogger,
+        signalHandlers: false,
+        signal: controller.signal,
+      });
+      await sleep(700);
+      controller.abort();
+      const [c] = await promise;
+      expect(c).toMatchObject({ status: 'failed', reason: 'cancelled' });
+      expect(c?.salvaged).toBeUndefined();
+      expect(c?.sarif).toBeUndefined();
+    },
+  );
+
   it('starts nothing once the signal has aborted', async () => {
     const { root, files, toolPath } = setup();
     const prepare = vi.fn(fake('eslint', toolPath, 'ok').prepare);
@@ -1113,10 +1181,14 @@ describe('long-lived callers (qualor lsp)', () => {
 
   it('resolves binaries only through resolveBinary when given, and never offers a repository copy', async () => {
     const { root, files } = setup();
-    const exe = process.platform === 'win32' ? '.cmd' : '';
+    const exe = process.platform === 'win32' ? '.exe' : '';
     const bin = path.join(root, 'node_modules', '.bin');
     writeTree(root, { [`node_modules/.bin/eslint${exe}`]: '#!/bin/sh\n' });
     chmodSync(path.join(bin, `eslint${exe}`), 0o755);
+    // Guard: without the override the planted copy is found, so the null below is the override's.
+    expect(findRepoBinary('eslint', { root, env: process.env })).toBe(
+      path.join(bin, `eslint${exe}`),
+    );
     const seen: unknown[] = [];
     const probe: Analyzer = {
       id: 'eslint',
@@ -1232,6 +1304,20 @@ describe('long-lived callers (qualor lsp)', () => {
       utimesSync(command, later, later);
       await run(analyzer, root, files, probes);
       expect(starts(log)).toBe(2);
+    });
+
+    it('never caches a probe whose command cannot be stat-ed', async () => {
+      const { root, files } = setup();
+      const script = path.join(root, 'probe.cjs');
+      writeFileSync(script, SCRIPT(0));
+      const log = path.join(root, 'starts.log');
+      // A bare name is resolved through PATH when spawned, but stat-ed in the working directory.
+      const analyzer = probing('node', script, log);
+      const probes = createProbeCache();
+      await run(analyzer, root, files, probes);
+      await run(analyzer, root, files, probes);
+      expect(starts(log)).toBe(2);
+      expect(probes.size).toBe(0);
     });
 
     it('never reuses a probe that exited non-zero', async () => {
