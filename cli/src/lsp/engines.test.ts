@@ -54,11 +54,7 @@ describe('resolveEngine', () => {
     expect(resolveEngine(inside, 'ruff', { root })).toBeNull();
     expect(resolveEngine(inside, 'ruff', { root, platform: 'win32' })).toBeNull();
     const outside = tmp();
-    try {
-      symlinkSync(inside, path.join(outside, 'linked'), 'junction');
-    } catch {
-      return; // no symlink right on this host
-    }
+    symlinkSync(inside, path.join(outside, 'linked'), 'junction');
     expect(resolveEngine(path.join(outside, 'linked'), 'ruff', { root })).toBeNull();
     expect(
       resolveEngine(path.join(outside, 'linked'), 'ruff', { root, platform: 'win32' }),

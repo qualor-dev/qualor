@@ -70,6 +70,23 @@ describe('encodeBuffer', () => {
     expect(encodeBuffer(text, LATIN1_DISK)).toEqual(new TextEncoder().encode(text));
   });
 
+  it('gives byte-identical copies for all 256 bytes seen as windows-1252 or ISO-8859-1', () => {
+    for (let b = 0; b < 256; b++) {
+      const disk = Uint8Array.of(0x61, b, 0x62);
+      const views = [
+        new TextDecoder('latin1').decode(disk), // windows-1252
+        String.fromCharCode(0x61, b, 0x62), // ISO-8859-1
+      ];
+      for (const view of views) expect([...encodeBuffer(view, disk)]).toEqual([...disk]);
+    }
+  });
+
+  it('keeps a UTF-8 BOM the editor hides, and still follows an edit', () => {
+    const disk = Uint8Array.of(0xef, 0xbb, 0xbf, 0x61, 0x0a);
+    expect([...encodeBuffer('a\n', disk)]).toEqual([...disk]);
+    expect([...encodeBuffer('ab\n', disk)]).toEqual([0x61, 0x62, 0x0a]);
+  });
+
   it('keeps CRLF line ends byte for byte', () => {
     const text = 'a\r\nb\rc\n';
     expect([...encodeBuffer(text, null)]).toEqual([0x61, 13, 10, 0x62, 13, 0x63, 10]);
@@ -84,28 +101,31 @@ describe('readDiskCopy', () => {
     writeFileSync(path.join(root, 'src', 'a.ts'), 'hi');
     expect(Buffer.from(readDiskCopy(root, 'src/a.ts') ?? []).toString()).toBe('hi');
     expect(readDiskCopy(root, 'src/missing.ts')).toBeNull();
+    const nested = path.join(root, 'sub');
+    mkdirSync(nested);
+    writeFileSync(path.join(root, 'x'), 'outside the nested root');
+    expect(readDiskCopy(nested, '../x')).toBeNull();
+    expect(readDiskCopy(root, '')).toBeNull();
   });
 
-  it('refuses a linked segment, a directory and a file over 1 MiB', () => {
+  it('refuses a linked segment, a directory and a file over 1 MiB', (ctx) => {
     const root = tmp();
     const outside = tmp();
     writeFileSync(path.join(outside, 'secret.ts'), 'secret');
     mkdirSync(path.join(root, 'dir'));
     writeFileSync(path.join(root, 'big.ts'), Buffer.alloc(1024 * 1024 + 1, 0x61));
     writeFileSync(path.join(root, 'ok.ts'), 'ok');
-    let linked = true;
-    try {
-      symlinkSync(outside, path.join(root, 'link'), 'junction');
-      symlinkSync(path.join(root, 'ok.ts'), path.join(root, 'filelink.ts'));
-    } catch {
-      linked = false; // no symlink right on this host
-    }
-    if (linked) {
-      expect(readDiskCopy(root, 'link/secret.ts')).toBeNull();
-      expect(readDiskCopy(root, 'filelink.ts')).toBeNull();
-    }
+    symlinkSync(outside, path.join(root, 'link'), 'junction');
+    expect(readDiskCopy(root, 'link/secret.ts')).toBeNull();
     expect(readDiskCopy(root, 'dir')).toBeNull();
     expect(readDiskCopy(root, 'big.ts')).toBeNull();
+    try {
+      symlinkSync(path.join(root, 'ok.ts'), path.join(root, 'filelink.ts'));
+      expect(readDiskCopy(root, 'filelink.ts')).toBeNull();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM') throw err;
+      ctx.skip(); // file symlinks need a privilege on this host; the junction case ran above
+    }
   });
 });
 
@@ -131,15 +151,15 @@ describe('copyIntoMirror', () => {
     writeFileSync(path.join(root, 'src', 'a.ts'), 'a');
     writeFileSync(path.join(root, 'b.json'), '{}');
     writeFileSync(path.join(base, 'outside.ts'), 'secret');
-    const mirror = path.join(base, 'mirror');
-    mkdirSync(mirror);
+    // The mirror sits one level down, so an escaped target (<base>/m/outside.ts) is a NEW path.
+    const mirror = path.join(base, 'm', 't');
+    mkdirSync(mirror, { recursive: true });
     copyIntoMirror(root, mirror, ['src/a.ts', 'b.json', '../outside.ts', 'missing.ts', 'src']);
     expect(readFileSync(path.join(mirror, 'src', 'a.ts'), 'utf8')).toBe('a');
     expect(readFileSync(path.join(mirror, 'b.json'), 'utf8')).toBe('{}');
-    expect(existsSync(path.join(base, 'mirror', '..', 'mirror', 'missing.ts'))).toBe(false);
-    expect(existsSync(path.join(base, 'outside.ts'))).toBe(true);
+    expect(existsSync(path.join(base, 'm', 'outside.ts'))).toBe(false);
     expect(existsSync(path.join(mirror, 'outside.ts'))).toBe(false);
-    expect(existsSync(path.join(mirror, '..', 'outside.ts'))).toBe(true);
+    expect(existsSync(path.join(mirror, 'missing.ts'))).toBe(false);
   });
 });
 
@@ -183,11 +203,7 @@ describe('work directories', () => {
     const root = tmp();
     const target = tmp();
     writeFileSync(path.join(target, 'owner.json'), JSON.stringify({ pid: 111 }));
-    try {
-      symlinkSync(target, path.join(root, 'qualor-lsp-link'), 'junction');
-    } catch {
-      return;
-    }
+    symlinkSync(target, path.join(root, 'qualor-lsp-link'), 'junction');
     expect(sweepStaleWorkDirs(root, silentLogger, () => false)).toBe(0);
     expect(existsSync(path.join(target, 'owner.json'))).toBe(true);
   });

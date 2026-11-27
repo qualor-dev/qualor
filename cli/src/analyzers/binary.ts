@@ -30,6 +30,19 @@ export function within(root: string, file: string): boolean {
 }
 
 /**
+ * On Windows the native form resolves 8.3 short names and the long-path prefix (backslash backslash question mark backslash) that the JS form keeps
+ * as written, so an alias cannot hide a path inside the repository.
+ */
+function realOf(p: string): string {
+  if (process.platform !== 'win32') return realpathSync(p);
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return realpathSync(p);
+  }
+}
+
+/**
  * The real path of `p`; for a path that does not exist (yet), the real path of its longest
  * existing prefix with the rest appended, so a missing entry below a link into the repository
  * still counts as inside it.
@@ -40,7 +53,7 @@ export function real(p: string): string {
   let current = abs;
   for (;;) {
     try {
-      return path.join(realpathSync(current), ...rest);
+      return path.join(realOf(current), ...rest);
     } catch {
       const parent = path.dirname(current);
       if (parent === current) return abs;

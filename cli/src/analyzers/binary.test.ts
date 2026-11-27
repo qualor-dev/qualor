@@ -110,4 +110,16 @@ describe('real paths of missing entries (fix round 1 of tasks 3-4)', () => {
     expect(isInside(root, missing)).toBe(true);
     expect(real(path.join(outside, 'nothing'))).toBe(path.join(outside, 'nothing'));
   });
+
+  // 8.3 short names (RUNNER~1) resolve the same way through the native realpath; they are
+  // disabled on the dev host's E: volume, so only the long-path prefix is exercised here.
+  it.runIf(process.platform === 'win32')(
+    'sees through the long-path prefix, so an alias does not hide a path inside the root',
+    () => {
+      const root = tmp();
+      const aliased = '\\\\?\\' + path.join(root, 'tools', 'ruff.exe');
+      expect(isInside(root, aliased)).toBe(true);
+      expect(isInside(tmp(), aliased)).toBe(false);
+    },
+  );
 });

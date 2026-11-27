@@ -36,7 +36,10 @@ function isUtf8(bytes: Uint8Array): boolean {
 function toLatin1(text: string): Uint8Array | null {
   const out = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) {
-    const byte = LATIN1_BYTE.get(text[i] as string);
+    const c = text[i] as string;
+    // windows-1252 view first, then ISO-8859-1 (identity) for the code points it adds.
+    const code = c.charCodeAt(0);
+    const byte = LATIN1_BYTE.get(c) ?? (code <= 0xff ? code : undefined);
     if (byte === undefined) return null;
     out[i] = byte;
   }
@@ -45,23 +48,32 @@ function toLatin1(text: string): Uint8Array | null {
 
 /**
  * How the scan would see the buffer once saved: `readSource` reads UTF-8, else Latin-1.
- * Missing or UTF-8 file on disk: UTF-8 of the text. Non-UTF-8 file and a text every character of
- * which Latin-1 holds: Latin-1 of the text. The editor's unmodified view of a non-UTF-8 file
- * (replacement characters): the disk bytes. Anything else: UTF-8 of the text.
+ * An unmodified view of the disk file (UTF-8 with replacement characters, windows-1252 or
+ * ISO-8859-1): the disk bytes. Otherwise, missing or UTF-8 file: UTF-8 of the text; non-UTF-8 file
+ * and a text every character of which a single byte holds: Latin-1 of the text; else UTF-8.
  */
 export function encodeBuffer(text: string, disk: Uint8Array | null): Uint8Array {
   const utf8 = (): Uint8Array => new TextEncoder().encode(text);
-  if (disk === null || isUtf8(disk)) return utf8();
-  const latin1 = toLatin1(text);
-  if (latin1 !== null) return latin1;
-  if (text === utf8Lax.decode(disk)) return disk;
-  return utf8();
+  if (disk === null) return utf8();
+  // The editor showed the file unchanged (any decoding it may have chosen): keep the disk bytes,
+  // which also keeps a UTF-8 BOM the editor hides.
+  if (
+    text === utf8Lax.decode(disk) ||
+    text === latin1Decoder.decode(disk) ||
+    text === Array.from(disk, (b) => String.fromCharCode(b)).join('')
+  ) {
+    return disk;
+  }
+  if (isUtf8(disk)) return utf8();
+  return toLatin1(text) ?? utf8();
 }
 
 /** The file's bytes when it is a regular file, reached through no link, at most 1 MiB; else null. */
 export function readDiskCopy(root: string, relPath: string): Uint8Array | null {
+  const abs = path.join(root, ...relPath.split('/'));
+  if (!within(root, abs) || abs === root) return null;
   try {
-    const bytes = readPlainFile(root, realpathSync(root), path.join(root, ...relPath.split('/')));
+    const bytes = readPlainFile(root, realpathSync(root), abs);
     return bytes === null ? null : new Uint8Array(bytes);
   } catch {
     return null;
