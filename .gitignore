@@ -18,3 +18,4 @@ tools/analyzers/sonarjs/categories.json
 /tools/analyzers/qualor-rules/*
 !/tools/analyzers/qualor-rules/README.md
 dist-ext/
+.vscode-test/

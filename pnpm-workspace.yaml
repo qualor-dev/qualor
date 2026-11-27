@@ -5,3 +5,4 @@ packages:
   - enterprise
   - packages/*
   - integrations/azure-devops/extension
+  - integrations/vscode

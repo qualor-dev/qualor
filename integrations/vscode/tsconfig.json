@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "../../node_modules/.cache/tsc/vscode-extension",
+    "rootDir": ".",
+    "types": ["node", "vscode"]
+  },
+  "include": ["src", "scripts", "test"],
+  "references": [{ "path": "../../cli" }]
+}

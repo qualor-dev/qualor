@@ -53,6 +53,14 @@ const noCli = {
   message: 'server/src never imports the CLI; only server/test may, for test helpers.',
 };
 const noCliRoot = relativeRoot(['cli'], noCli.message);
+/**
+ * Plan 0.18-5 F17: the VS Code extension's code reaches Qualor over LSP and HTTP only. Its tests
+ * are not covered: they may import cli/test/tls.ts and cli/src's VERSION and LSP settings.
+ */
+const vscodeMessage =
+  'integrations/vscode/src imports no cli/, ui/, server/ or enterprise/ code: the extension reaches Qualor over LSP and HTTP only.';
+const noCliTest = { group: ['**/cli/test/**'], message: vscodeMessage };
+const forVscode = (pattern) => ({ ...pattern, message: vscodeMessage });
 const restrict = (...patterns) => ({ 'no-restricted-imports': ['error', { patterns }] });
 /** The `node` entry of vscode-languageserver arms an exit timer and a watchdog that call process.exit. */
 const noLspNodeEntry = {
@@ -155,6 +163,7 @@ export default defineConfig(
       '**/node_modules/**',
       '**/dist/**',
       '**/dist-ext/**',
+      '**/.vscode-test/**',
       '**/.tmp/**',
       '**/.angular/**',
       'fixtures/**',
@@ -199,6 +208,21 @@ export default defineConfig(
   {
     files: ['packages/**/*.ts'],
     rules: restrict(noEnterprise, noEnterpriseRoot, noServer, noServerRoot, noApps, noAppsRoot),
+  },
+  {
+    files: ['integrations/vscode/src/**/*.ts'],
+    ignores: TESTS,
+    rules: restrict(
+      ...[
+        noEnterprise,
+        noEnterpriseRoot,
+        noServer,
+        noServerRoot,
+        noApps,
+        noAppsRoot,
+        noCliTest,
+      ].map(forVscode),
+    ),
   },
   {
     files: ['cli/**/*.ts', 'ui/**/*.ts', 'packages/**/*.ts', 'server/**/*.ts'],

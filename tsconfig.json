@@ -6,6 +6,7 @@
     { "path": "server" },
     { "path": "tools" },
     { "path": "enterprise" },
-    { "path": "integrations/azure-devops/extension" }
+    { "path": "integrations/azure-devops/extension" },
+    { "path": "integrations/vscode" }
   ]
 }

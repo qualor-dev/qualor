@@ -18,6 +18,7 @@
       "minimatch@^9": "11.0.3",
       "minimatch@^10": "11.0.3",
       "minimatch@^11": "11.0.3",
+      "mocha>serialize-javascript": "7.1.4",
       "smtp-server>nodemailer": "10.1.4",
       "source-map-js": "1.2.2",
       "undici@^6": "6.29.1",
@@ -55,6 +56,8 @@
     }
   },
   "scripts": {
+    "vscode:build": "pnpm --filter @qualor/vscode-extension build",
+    "vscode:test": "pnpm --filter @qualor/vscode-extension test:integration",
     "azure:probe": "tsx tools/azure/probe.ts",
     "lint": "eslint .",
     "typecheck": "tsc -b && pnpm --filter @qualor/ui typecheck",

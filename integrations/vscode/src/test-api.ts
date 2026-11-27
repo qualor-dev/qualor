@@ -1,0 +1,87 @@
+import type * as vscode from 'vscode';
+import type { AccountSession } from './auth/accounts';
+import type { SessionStore } from './auth/session-store';
+import { STATE_KEYS } from './constants';
+import type { QualorClient } from './lsp/client';
+import type { RedactingChannel } from './lsp/output';
+import type { Prompts } from './ui/prompts';
+import type { StatusView } from './ui/status';
+
+/** What `activate` returns in ExtensionMode.Test, for the integration tests only. */
+export interface QualorTestApi {
+  setPrompts(p: Prompts): void;
+  /** Sessions, confirmations and project memory removed; the LSP running with a fresh restart budget. */
+  reset(): Promise<void>;
+  /** Drives the stub LSP: stub/crash, stub/binding, stub/selectProject, stub/tokenExpired. */
+  notifyLsp(method: string, params?: unknown): void;
+  clientState(): ReturnType<QualorClient['state']>;
+  traceText(): string;
+  /** Plays the browser's callback: the URI handler gets `uri`, parsed as VS Code parses it. */
+  handleUri(uri: string): void;
+  /** What the Accounts menu lists, as the auth provider reports it; tokens left out. */
+  accounts(): Promise<Array<{ id: string; label: string; scopes: readonly string[] }>>;
+  /** The Accounts menu's "Sign in" (the auth provider's createSession): the new entry's id. */
+  createSession(): Promise<string>;
+  /** What the status bar item shows now. */
+  status(): StatusView;
+  /** The HTML last set in the rule or explanation panel, or null. */
+  lastPanelHtml(kind: 'rule' | 'explain'): string | null;
+}
+
+type StateStore = Pick<vscode.Memento, 'keys' | 'update'>;
+
+export interface TestApiDeps {
+  client: Pick<QualorClient, 'state' | 'restart' | 'resetRestartBudget' | 'notify'>;
+  output: Pick<RedactingChannel, 'text'>;
+  /** Server confirmations live here. */
+  globalState: StateStore;
+  /** Project choices live here, per folder (E7). */
+  workspaceState: StateStore;
+  sessions: SessionStore;
+  setPrompts: (p: Prompts) => void;
+  handleUri: (uri: string) => void;
+  /** The auth provider's getSessions(). */
+  accounts: () => Promise<readonly AccountSession[]>;
+  /** The auth provider's createSession(). */
+  createSession: () => Promise<AccountSession>;
+  /** The status bar's current view. */
+  status: () => StatusView;
+  /** The HTML last set per panel kind. */
+  lastPanelHtml: (kind: 'rule' | 'explain') => string | null;
+  /** Drops what the picker and the status bar keep in memory (candidates, bindings). */
+  resetUi: () => void;
+}
+
+export function createTestApi(deps: TestApiDeps): QualorTestApi {
+  return {
+    setPrompts: (p) => {
+      deps.setPrompts(p);
+    },
+    reset: async () => {
+      for (const session of await deps.sessions.list()) {
+        await deps.sessions.remove(session.serverUrl);
+      }
+      await deps.globalState.update(STATE_KEYS.confirmedServers, undefined);
+      const projectPrefix = STATE_KEYS.project('');
+      for (const key of deps.workspaceState.keys()) {
+        if (key.startsWith(projectPrefix)) await deps.workspaceState.update(key, undefined);
+      }
+      deps.resetUi();
+      deps.client.resetRestartBudget();
+      if (deps.client.state() === 'stopped') await deps.client.restart();
+    },
+    notifyLsp: (method, params) => {
+      deps.client.notify(method, params ?? {});
+    },
+    clientState: () => deps.client.state(),
+    traceText: () => deps.output.text(),
+    handleUri: (uri) => {
+      deps.handleUri(uri);
+    },
+    status: () => deps.status(),
+    lastPanelHtml: (kind) => deps.lastPanelHtml(kind),
+    accounts: async () =>
+      (await deps.accounts()).map((s) => ({ id: s.id, label: s.account.label, scopes: s.scopes })),
+    createSession: async () => (await deps.createSession()).id,
+  };
+}

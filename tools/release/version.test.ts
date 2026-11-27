@@ -33,6 +33,7 @@ import {
   TASK_FILE,
   versionArgument,
   versionProblems,
+  VSCODE_EXTENSION_FILE,
   type Version,
 } from './version';
 
@@ -44,6 +45,7 @@ const ALL_FILES = [
   CHART_FILE,
   EXTENSION_FILE,
   TASK_FILE,
+  VSCODE_EXTENSION_FILE,
   ...AZURE_EXAMPLES.map((e) => e.file),
 ];
 
@@ -211,6 +213,50 @@ describe('the Azure Pipelines extension follows VERSION', () => {
     const before = ALL_FILES.map((f) => readFileSync(path.join(dir, f), 'utf8'));
     expect(() => setVersion(dir, parseVersion('0.1.0'))).toThrow(/task\.json: no version found/);
     expect(ALL_FILES.map((f) => readFileSync(path.join(dir, f), 'utf8'))).toEqual(before);
+  });
+});
+
+describe('the VS Code extension manifest follows VERSION', () => {
+  let dir = '';
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const copy = (): void => {
+    dir = mkdtempSync(path.join(tmpdir(), 'qualor-version-'));
+    for (const f of ALL_FILES) {
+      mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      cpSync(f, path.join(dir, f));
+    }
+  };
+  const manifest = (): { version: string; engines: { vscode: string } } =>
+    JSON.parse(readFileSync(path.join(dir, VSCODE_EXTENSION_FILE), 'utf8')) as {
+      version: string;
+      engines: { vscode: string };
+    };
+
+  it('rewrites the manifest version and nothing else in it', () => {
+    expect(VSCODE_EXTENSION_FILE).toBe('integrations/vscode/package.json');
+    copy();
+    const before = readFileSync(path.join(dir, VSCODE_EXTENSION_FILE), 'utf8');
+    const engines = manifest().engines.vscode;
+    expect(setVersion(dir, parseVersion('1.4.2'))).toContain(VSCODE_EXTENSION_FILE);
+    expect(manifest().version).toBe('1.4.2');
+    expect(manifest().engines.vscode).toBe(engines);
+    const after = readFileSync(path.join(dir, VSCODE_EXTENSION_FILE), 'utf8');
+    expect(after.replace(/"version": "[^"]*"/, '')).toBe(before.replace(/"version": "[^"]*"/, ''));
+    expect(versionProblems(readVersions(dir))).toEqual([]);
+  });
+
+  it('keeps x.y.z for a pre-release: the Marketplace takes numbers only', () => {
+    copy();
+    setVersion(dir, parseVersion('1.5.0-rc.1'));
+    expect(manifest().version).toBe('1.5.0');
+    expect(versionProblems(readVersions(dir))).toEqual([]);
+  });
+
+  it('reports a manifest version that differs', () => {
+    copy();
+    const p = path.join(dir, VSCODE_EXTENSION_FILE);
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/"version": "[^"]*"/, '"version": "9.9.9"'));
+    expect(versionProblems(readVersions(dir))[0]).toContain(`${VSCODE_EXTENSION_FILE} 9.9.9`);
   });
 });
 
