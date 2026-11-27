@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthenticationProvider } from 'vscode';
 import { FakeSecretStore } from '../../test/helpers/fake-secrets';
-import { QualorAuthProvider } from './provider';
+import { QualorAuthProvider, type AuthProviderDeps } from './provider';
 import { SessionStore, type StoredSession } from './session-store';
 
 /** The one part of `vscode` the provider uses. */
@@ -93,6 +93,25 @@ describe('QualorAuthProvider', () => {
     const created = await asVsCode.createSession(['api:read']);
     expect(created).toMatchObject({ id: PAT.serverUrl, accessToken: '', scopes: [] });
     expectNoToken(created);
+  });
+
+  it('asks the sign-in flow for a session without naming a server', async () => {
+    const calls: unknown[][] = [];
+    const deps: AuthProviderDeps = {
+      sessions: new SessionStore(new FakeSecretStore()),
+      signIn: (...args: unknown[]) => {
+        calls.push(args);
+        return Promise.resolve(PAT);
+      },
+      signOut: () => Promise.resolve(),
+    };
+    await new QualorAuthProvider(deps).createSession();
+    expect(calls).toEqual([[]]);
+    // No caller can hand the flow a server: that would skip the choice and the confirmation.
+    const withServer = (): unknown =>
+      // @ts-expect-error signIn takes no server
+      deps.signIn(PAT.serverUrl);
+    expect(withServer).toBeTypeOf('function');
   });
 
   it('fails createSession when the sign-in did not finish', async () => {

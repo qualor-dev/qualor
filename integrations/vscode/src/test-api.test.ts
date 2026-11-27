@@ -72,6 +72,13 @@ function setup(state: 'running' | 'stopped' = 'running') {
     resetUi: () => {
       calls.push('resetUi');
     },
+    createSession: () =>
+      Promise.resolve({
+        id: 'https://new.example.com',
+        accessToken: '',
+        account: { id: 'u2', label: 'Grace (new.example.com)' },
+        scopes: [],
+      }),
     accounts: () =>
       Promise.resolve([
         {
@@ -127,6 +134,10 @@ describe('createTestApi', () => {
 
   it('reports what the status bar shows', () => {
     expect(setup().api.status().text).toBe('$(check) Qualor: app');
+  });
+
+  it("signs in through the auth provider's createSession and returns the entry's id", async () => {
+    expect(await setup().api.createSession()).toBe('https://new.example.com');
   });
 
   it('hands a URI to the URI handler and lists the accounts without their tokens', async () => {

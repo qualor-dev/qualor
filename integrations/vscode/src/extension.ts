@@ -452,9 +452,9 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     return choice.url;
   };
 
-  /** qualor.signIn and the Accounts menu's sign-in. A given `serverUrl` skips the choice and the confirmation. */
-  const signInFlow = async (serverUrl?: string): Promise<StoredSession | null> => {
-    const url = serverUrl ?? (await chooseSignInServer());
+  /** qualor.signIn and the Accounts menu's sign-in: always through the choice and the confirmation. */
+  const signInFlow = async (): Promise<StoredSession | null> => {
+    const url = await chooseSignInServer();
     return url === null ? null : signIn.run(url);
   };
 
@@ -586,6 +586,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
       uriHandler.handleUri(vscode.Uri.parse(uri));
     },
     accounts: () => provider.getSessions(),
+    createSession: () => provider.createSession(),
     status: () => statusBar.current(),
     lastPanelHtml: (kind) => panels.lastHtml(kind),
     resetUi: () => {

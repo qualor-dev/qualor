@@ -20,6 +20,8 @@ export interface QualorTestApi {
   handleUri(uri: string): void;
   /** What the Accounts menu lists, as the auth provider reports it; tokens left out. */
   accounts(): Promise<Array<{ id: string; label: string; scopes: readonly string[] }>>;
+  /** The Accounts menu's "Sign in" (the auth provider's createSession): the new entry's id. */
+  createSession(): Promise<string>;
   /** What the status bar item shows now. */
   status(): StatusView;
   /** The HTML last set in the rule or explanation panel, or null. */
@@ -40,6 +42,8 @@ export interface TestApiDeps {
   handleUri: (uri: string) => void;
   /** The auth provider's getSessions(). */
   accounts: () => Promise<readonly AccountSession[]>;
+  /** The auth provider's createSession(). */
+  createSession: () => Promise<AccountSession>;
   /** The status bar's current view. */
   status: () => StatusView;
   /** The HTML last set per panel kind. */
@@ -78,5 +82,6 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
     lastPanelHtml: (kind) => deps.lastPanelHtml(kind),
     accounts: async () =>
       (await deps.accounts()).map((s) => ({ id: s.id, label: s.account.label, scopes: s.scopes })),
+    createSession: async () => (await deps.createSession()).id,
   };
 }

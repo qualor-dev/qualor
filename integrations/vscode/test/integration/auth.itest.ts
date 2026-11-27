@@ -332,4 +332,22 @@ describe('sign-in', () => {
       await other.close();
     }
   });
+
+  it("asks before the Accounts menu's sign-in uses a workspace-named server", async () => {
+    const other = await startFakeQualor(); // a second origin
+    try {
+      const qualor = await api();
+      await config().update('serverUrl', other.url, vscode.ConfigurationTarget.Workspace);
+      prompts.confirmAnswers.push(false);
+      await assert.rejects(qualor.createSession(), /Sign-in did not finish\./);
+      assert.deepEqual(
+        prompts.callsOf('confirm').map((call) => call[0]),
+        [`This workspace connects Qualor to ${new URL(other.url).host}.`],
+      );
+      assert.equal(other.requests.length, 0);
+      assert.deepEqual(await qualor.accounts(), []);
+    } finally {
+      await other.close();
+    }
+  });
 });

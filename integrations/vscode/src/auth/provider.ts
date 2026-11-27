@@ -4,8 +4,11 @@ import type { SessionStore, StoredSession } from './session-store';
 
 export interface AuthProviderDeps {
   sessions: SessionStore;
-  /** qualor.signIn's flow; null when the user cancelled or it failed (already reported). */
-  signIn: (serverUrl?: string) => Promise<StoredSession | null>;
+  /**
+   * qualor.signIn's flow, which chooses the server and confirms one the workspace names: no caller
+   * can hand it a server. Null when the user cancelled or it failed (already reported).
+   */
+  signIn: () => Promise<StoredSession | null>;
   signOut: (serverUrl: string) => Promise<void>;
 }
 
