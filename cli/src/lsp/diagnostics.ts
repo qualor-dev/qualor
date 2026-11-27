@@ -111,9 +111,12 @@ function rawRange(loc: ReportRange): Range {
   return { start, end };
 }
 
-/** './src/a.ts', 'src//a.ts' and (on win32) backslashes all name 'src/a.ts'. */
-export function normalRelPath(p: string): string {
-  const n = path.posix.normalize(p.replaceAll('\\', '/'));
+/**
+ * './src/a.ts' and 'src//a.ts' name 'src/a.ts'; on win32 so does 'src\a.ts'. Elsewhere a backslash
+ * is a character of the file name and stays.
+ */
+export function normalRelPath(p: string, platform: NodeJS.Platform = process.platform): string {
+  const n = path.posix.normalize(platform === 'win32' ? p.replaceAll('\\', '/') : p);
   return n.startsWith('./') ? n.slice(2) : n;
 }
 

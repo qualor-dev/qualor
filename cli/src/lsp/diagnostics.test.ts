@@ -6,6 +6,7 @@ import type { LocalFinding } from './analyze-file';
 import {
   lineIndex,
   lspSeverity,
+  normalRelPath,
   qualorDiagnosticDataSchema,
   reportRangeToLsp,
   toDiagnostic,
@@ -184,9 +185,9 @@ describe('qualorDiagnosticDataSchema', () => {
   });
 });
 
-describe('fix round 1', () => {
+describe('positions at the edges, and a secondary location in the document itself', () => {
   it('counts a leading U+FEFF as one character, as the client sent it', () => {
-    const idx = lineIndex('﻿abc\nd');
+    const idx = lineIndex('\uFEFFabc\nd');
     expect(idx.position(1, 1)).toEqual({ line: 0, character: 0 });
     expect(idx.position(1, 3)).toEqual({ line: 0, character: 2 });
   });
@@ -217,7 +218,6 @@ describe('fix round 1', () => {
           secondaryLocations: [
             { path: './src/a.ts', startLine: 1, startColumn: 1, endColumn: 99 },
             { path: 'src//a.ts', startLine: 1 },
-            { path: 'src\\a.ts', startLine: 1 },
           ],
         },
       ),
@@ -226,8 +226,21 @@ describe('fix round 1', () => {
     expect(d.relatedInformation?.map((r) => r.location.uri)).toEqual([
       c.documentUri,
       c.documentUri,
-      c.documentUri,
     ]);
     expect(d.relatedInformation?.[0]?.location.range.end).toEqual({ line: 0, character: 6 });
+  });
+});
+
+describe('normalRelPath', () => {
+  it('drops ./ and doubled slashes, and takes a backslash for a separator on win32 only', () => {
+    for (const platform of ['win32', 'linux', 'darwin'] as const) {
+      expect(normalRelPath('./src/a.ts', platform), platform).toBe('src/a.ts');
+      expect(normalRelPath('src//a.ts', platform), platform).toBe('src/a.ts');
+    }
+    expect(normalRelPath('src\\a.ts', 'win32')).toBe('src/a.ts');
+    expect(normalRelPath('.\\src\\a.ts', 'win32')).toBe('src/a.ts');
+    // On Linux and macOS a backslash is a character of the file name.
+    expect(normalRelPath('src\\a.ts', 'linux')).toBe('src\\a.ts');
+    expect(normalRelPath('src\\a.ts', 'darwin')).toBe('src\\a.ts');
   });
 });
