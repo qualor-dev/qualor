@@ -169,12 +169,15 @@ export type ChildLsp = TestLsp & {
 
 /** How long `stopChild` lets a child end on its own before it kills it. */
 export const STOP_GRACE_MS = 3_000;
+/** How long `stopChild` waits for the child to be gone after the kill. */
+export const STOP_KILL_WAIT_MS = 5_000;
 
 /**
  * The backstop of a test's cleanup: closes the child's input, gives it STOP_GRACE_MS to end, then
- * kills its process tree and waits for it to be gone. Never rejects.
+ * kills its process tree and waits up to STOP_KILL_WAIT_MS for it to be gone. Never rejects or
+ * hangs; false (and a line on stderr) when the child was still there after the kill.
  */
-export async function stopChild(lsp: ChildLsp, graceMs = STOP_GRACE_MS): Promise<void> {
+export async function stopChild(lsp: ChildLsp, graceMs = STOP_GRACE_MS): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   const grace = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, graceMs);
@@ -188,10 +191,21 @@ export async function stopChild(lsp: ChildLsp, graceMs = STOP_GRACE_MS): Promise
   ]);
   clearTimeout(timer);
   await lsp.kill();
-  await lsp.exited.then(
-    () => undefined,
-    () => undefined,
-  );
+  let gone: NodeJS.Timeout | undefined;
+  const bound = new Promise<boolean>((resolve) => {
+    gone = setTimeout(() => resolve(false), STOP_KILL_WAIT_MS);
+  });
+  const ended = await Promise.race([
+    lsp.exited.then(
+      () => true,
+      () => true,
+    ),
+    bound,
+  ]);
+  clearTimeout(gone);
+  if (!ended)
+    console.error(`stopChild: pid ${lsp.pid} did not end ${STOP_KILL_WAIT_MS} ms after its kill`);
+  return ended;
 }
 
 const CLI_ROOT = path.resolve(import.meta.dirname, '..');

@@ -15,6 +15,15 @@ import type { LspFolder } from './folders';
 import { DEFAULT_SETTINGS } from './settings';
 
 const tmp = useTempDirs();
+
+/** `work`, or a rejection after 20 s: a hung child fails the test at once. */
+function within<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('the child did not end within 20 s')), 20_000);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 const started: ChildLsp[] = [];
 
 afterEach(async () => {
@@ -96,6 +105,7 @@ describeWithLocalEngines()(
         }
         // A file the engines find nothing in gets no diagnostics through the child either.
         const clean = [...expectedClean][0];
+        expect(clean, `${fixture} has no in-scope file without findings`).toBeDefined();
         if (clean !== undefined) {
           const abs = path.join(repo, ...clean.split('/'));
           const uri = pathToFileURL(abs).href;
@@ -103,7 +113,7 @@ describeWithLocalEngines()(
           await lsp.save(uri);
           expect(await lsp.pull(uri), clean).toMatchObject({ kind: 'full', items: [] });
         }
-        expect(await lsp.shutdownAndExit()).toBe(0);
+        expect(await within(lsp.shutdownAndExit())).toBe(0);
       },
     );
   },
