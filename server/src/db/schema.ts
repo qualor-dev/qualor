@@ -2613,7 +2613,7 @@ export const oauthTokens = pgTable(
     prefix: text('prefix').notNull(),
     secretHash: bytea('secret_hash').notNull(),
     expiresAt: at('expires_at').notNull(),
-    /** Refresh rotation: the token that replaced this one; presenting a replaced one is reuse. */
+    /** Refresh rotation: the token that replaced this one; presenting a replaced one after the refresh reuse grace period is reuse. */
     replacedBy: uuid('replaced_by'),
     revokedAt: at('revoked_at'),
     createdAt: createdAt(),

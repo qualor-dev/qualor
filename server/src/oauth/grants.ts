@@ -594,8 +594,9 @@ export async function exchangeCode(
 }
 
 /**
- * Spec §6 step 8: rotates the refresh token. A replaced token coming back means it leaked: the
- * grant is revoked. Ruling P2: a wider `scope` is refused, an equal or narrower one accepted, and
+ * Spec §6 step 8: rotates the refresh token. A replaced token coming back after
+ * REFRESH_REUSE_GRACE_SECONDS means it leaked: the grant is revoked (inside the window the same
+ * client gets a pair of its own, see the check below). Ruling P2: a wider `scope` is refused, an equal or narrower one accepted, and
  * the answer carries the grant's scopes (nothing is stored per token).
  */
 export async function refresh(
@@ -615,8 +616,8 @@ export async function refresh(
   return db.transaction(async (tx): Promise<TokenResult> => {
     // Lock order: grant first, then the token row (see exchangeCode, which also states decide()'s
     // request-then-grant exception). Two simultaneous presentations of one token serialise on the
-    // grant; the loser re-reads the token as replaced, which is reuse, so the grant is revoked (the
-    // safe outcome).
+    // grant; the loser re-reads the token as replaced, which is inside the grace window and gets a
+    // pair of its own (after REFRESH_REUSE_GRACE_SECONDS it would be reuse and revoke the grant).
     const candidates = await tx
       .select({ token: oauthTokens, clientId: oauthClients.clientId, source: oauthClients.source })
       .from(oauthTokens)

@@ -26,7 +26,7 @@ export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 export const ACCESS_TTL_SECONDS = 3600;
 export const REFRESH_TTL_DAYS = 30;
 export const GRANT_IDLE_DAYS = 90;
-/** A refresh token replaced at most this long ago may still be presented once more (design ง7.2, C1). */
+/** A refresh token replaced at most this long ago still gets a pair when its own client presents it again; the window starts at the rotation and does not move (design ยง7.2, C1). */
 export const REFRESH_REUSE_GRACE_SECONDS = 30;
 export const CODE_TTL_SECONDS = 60;
 export const PENDING_TTL_SECONDS = 600;
