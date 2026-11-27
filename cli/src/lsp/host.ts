@@ -22,6 +22,10 @@ export interface DiagnosticsInput {
 /** What the server offers an extension (connected mode, plan 4). */
 export interface LspHost {
   readonly connection: Connection;
+  /**
+   * Every line masked. `addSecrets` for texts the engines found (the newest MAX_LOG_SECRETS are
+   * kept); `addPinnedSecrets` for access tokens, which are never evicted.
+   */
   readonly log: LspLog;
   readonly client: LspClientInfo | null;
   folders(): readonly LspFolder[];

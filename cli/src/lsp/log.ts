@@ -52,6 +52,8 @@ export class LspLog implements Logger {
   private size = 0;
   private send: Sender | null = null;
   private secrets: string[] = [];
+  /** addPinnedSecrets': never evicted, not counted against MAX_LOG_SECRETS. */
+  private pinned: string[] = [];
   private prepared: string[] | null = null;
   private readonly seen = new Set<string>();
   private closed = false;
@@ -94,10 +96,22 @@ export class LspLog implements Logger {
     this.send = send;
   }
 
+  /** Texts the engines found: the newest MAX_LOG_SECRETS are masked. */
   addSecrets(texts: readonly string[]): void {
     const usable = texts.filter((x) => x.length >= MIN_SECRET_CHARS);
     if (usable.length === 0) return;
     this.secrets = [...new Set([...this.secrets, ...usable])].slice(-MAX_LOG_SECRETS);
+    this.prepared = null;
+  }
+
+  /**
+   * Texts masked for the rest of the session, whatever the engines find later (access tokens):
+   * kept apart from addSecrets', never evicted and not counted against MAX_LOG_SECRETS.
+   */
+  addPinnedSecrets(texts: readonly string[]): void {
+    const usable = texts.filter((x) => x.length >= MIN_SECRET_CHARS);
+    if (usable.length === 0) return;
+    this.pinned = [...new Set([...this.pinned, ...usable])];
     this.prepared = null;
   }
 
@@ -124,7 +138,7 @@ export class LspLog implements Logger {
   }
 
   private preparedSecrets(): string[] {
-    return (this.prepared ??= prepareSecrets(this.secrets.map(normalise)));
+    return (this.prepared ??= prepareSecrets([...this.pinned, ...this.secrets].map(normalise)));
   }
 
   private wanted(level: LogLevel): boolean {

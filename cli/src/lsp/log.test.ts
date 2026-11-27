@@ -108,6 +108,30 @@ describe('LspLog', () => {
     expect(text).not.toContain('secret-001004');
   });
 
+  it('never evicts a pinned secret, however many found secrets follow, nor counts it against MAX_LOG_SECRETS', () => {
+    const file = path.join(tmp(), 'lsp.log');
+    const log = new LspLog({ level: 'info', file });
+    const sent: string[] = [];
+    log.attach((_l, m) => sent.push(m));
+    log.addPinnedSecrets(['', 'short', 'pinned-access-token']);
+    const found = Array.from(
+      { length: MAX_LOG_SECRETS + 1 },
+      (_, i) => `found-${String(i).padStart(6, '0')}`,
+    );
+    log.addSecrets(found);
+    log.info('pinned-access-token found-000000 found-000001 found-001000 short');
+    log.close();
+    const text = readFileSync(file, 'utf8');
+    expect(text).not.toContain('pinned-access-token');
+    expect(sent.join('\n')).not.toContain('pinned-access-token');
+    // The found ones keep their own cap: the oldest is evicted, the newest MAX_LOG_SECRETS stay.
+    expect(text).toContain('found-000000');
+    expect(text).not.toContain('found-000001');
+    expect(text).not.toContain('found-001000');
+    // Pinned or found, a text under 8 characters is never a secret.
+    expect(text).toContain('short');
+  });
+
   it('keeps the newest secrets across batches whatever their lengths', () => {
     const file = path.join(tmp(), 'lsp.log');
     const log = new LspLog({ level: 'info', file });
