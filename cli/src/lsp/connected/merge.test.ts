@@ -120,7 +120,7 @@ describe('mergeFile', () => {
   });
 
   it('keeps one both item for a Gitleaks finding whose server line hash is of redacted text', () => {
-    // the server hashed redacted text: the hashes differ, the line and message agree (pass 4)
+    // Pins matcher pass 3 (line + message): the hashes differ, the line and the message agree.
     const l = local(2, { fingerprint: 'same' }, 'gitleaks', 'key');
     const i = issue(2, {
       ruleKey: 'gitleaks:key',
@@ -134,6 +134,21 @@ describe('mergeFile', () => {
     expect(out.map((o) => o.origin)).toEqual(['both']);
   });
 
+  it('pairs a Gitleaks finding that moved with its issue by the equal redacted-text hashes (pass 1)', () => {
+    const l = local(4, {}, 'gitleaks', 'key');
+    const i = issue(2, {
+      ruleKey: 'gitleaks:key',
+      engine: 'gitleaks',
+      message: 'server msg',
+      startLine: 6,
+      endLine: 6,
+      lineHash: l.finding.lineHash,
+      contextHash: l.finding.contextHash,
+    });
+    const out = mergeFile(base({ result: result([l], ['gitleaks']), issues: [i] }));
+    expect(out.map((o) => o.origin)).toEqual(['both']);
+  });
+
   it('unions the CWE lists of a both item', () => {
     const out = mergeFile(
       base({ result: result([local(2, { cwe: [89] })]), issues: [issue(2, { cwe: [79, 89] })] }),
@@ -141,9 +156,9 @@ describe('mergeFile', () => {
     expect([...out[0]!.cwe].sort()).toEqual([79, 89]);
   });
 
-  it('matches by rule and line hash after the issue moved, when the fingerprint differs', () => {
-    // analysed when the same line sat at 4; placement finds it at 2 inside the window
-    const moved = issue(2, { startLine: 4, endLine: 4, fingerprint: 'other' });
+  it('pairs by rule and line hash after the issue moved (matcher pass 2)', () => {
+    // analysed when the same line sat at 4; the matcher pairs it by its hashes
+    const moved = issue(2, { startLine: 4, endLine: 4 });
     const out = mergeFile(base({ result: result([local(2)]), issues: [moved] }));
     expect(out).toHaveLength(1);
     expect(out[0]!.origin).toBe('both');
@@ -156,11 +171,18 @@ describe('mergeFile', () => {
   ])("matches a %s buffer's local finding with the issue of the LF analysis", (_n, text) => {
     const buf = splitSourceLines(text);
     // the buffer's own hashes equal the LF analysis' (the real functions drop CR and the BOM)
-    expect(lineHash(buf, 2, 2)).toBe(lineHash(lines, 2, 2));
-    const out = mergeFile(
-      base({ lines: buf, result: result([local(2, {}, 'qualor', 'r1', buf)]), issues: [issue(2)] }),
-    );
-    expect(out.map((o) => [o.origin, o.issueId])).toEqual([['both', 'i2']]);
+    expect(lineHash(buf, 1, 1)).toBe(lineHash(lines, 1, 1));
+    expect(contextHash(buf, 1, 1)).toBe(contextHash(lines, 1, 1));
+    for (const line of [1, 2]) {
+      const out = mergeFile(
+        base({
+          lines: buf,
+          result: result([local(line, {}, 'qualor', 'r1', buf)]),
+          issues: [issue(line)],
+        }),
+      );
+      expect(out.map((o) => [o.origin, o.issueId])).toEqual([['both', `i${line}`]]);
+    }
   });
 
   it('keeps a false positive hidden after a line was inserted above it (line hash alone)', () => {
@@ -176,6 +198,55 @@ describe('mergeFile', () => {
     const q = issue(2, { ruleKey: 'qualor:sqli', cwe: [89], status: 'false_positive' });
     const r = local(2, { cwe: [89] }, 'ruff', 'S608');
     expect(mergeFile(base({ result: result([r], ['ruff'], 'python'), issues: [q] }))).toEqual([]);
+  });
+
+  it.each(['false_positive', 'wont_fix'] as const)(
+    'hides the duplicate of a paired %s primary',
+    (status) => {
+      const q = local(2, { cwe: [89] }, 'qualor', 'sqli');
+      const r = local(2, { cwe: [89] }, 'ruff', 'S608');
+      const iss = issue(2, { ruleKey: 'qualor:sqli', cwe: [89], status });
+      expect(
+        mergeFile(base({ result: result([q, r], ['qualor', 'ruff'], 'python'), issues: [iss] })),
+      ).toEqual([]);
+    },
+  );
+
+  describe('a moved server-only primary', () => {
+    // semgrep analysed the text with the finding at line 4; the buffer now has it at line 2.
+    const semgrep = (status: ServerIssue['status']) =>
+      issue(2, {
+        engine: 'semgrep',
+        ruleKey: 'semgrep:sqli',
+        cwe: [89],
+        status,
+        startLine: 4,
+        endLine: 4,
+        fingerprint: 'sg',
+      });
+    const dup = local(2, { cwe: [89] }, 'ruff', 'S608');
+    const onOldLine = local(4, { cwe: [89] }, 'ruff', 'S608');
+    const run = (status: ServerIssue['status']) =>
+      mergeFile(
+        base({
+          result: result([dup, onOldLine], ['ruff'], 'python'),
+          issues: [semgrep(status)],
+        }),
+      );
+
+    it('collapses the local duplicate on the placed line and leaves the old line alone', () => {
+      const out = run('open');
+      expect(out.map((o) => [o.ruleKey, o.location.startLine])).toEqual([
+        ['semgrep:sqli', 2],
+        ['ruff:S608', 4],
+      ]);
+    });
+
+    it('hides the duplicate when the primary is false positive, and still leaves the old line', () => {
+      expect(run('false_positive').map((o) => [o.ruleKey, o.location.startLine])).toEqual([
+        ['ruff:S608', 4],
+      ]);
+    });
   });
 
   it('leaves an issue with no start line out of the dedupe (never grouped on line 1)', () => {

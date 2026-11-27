@@ -209,7 +209,14 @@ export function mergeFile(i: MergeInput): ShownFinding[] {
   const ran = enginesRun(i.result);
   for (const issue of issues) {
     if (used.has(issue) || (ran as ReadonlySet<string>).has(issue.engine)) continue;
-    cands.push({ item: serverOnly(issue, i), status: issue.status, dedupeLine: issue.startLine });
+    const item = serverOnly(issue, i);
+    // The dedupe line is the line the item is shown at (placed, or the clamped original when
+    // stale), as for local items; an issue with no start line stays ungrouped, as on the server.
+    cands.push({
+      item,
+      status: issue.status,
+      dedupeLine: issue.startLine === null ? null : item.location.startLine,
+    });
   }
 
   // Duplicates are decided over every candidate, a closed verdict included, as the server does;
