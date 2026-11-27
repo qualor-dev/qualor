@@ -13,7 +13,9 @@ import {
   type DependencyIgnore,
   type QualorConfig,
   type Report,
+  type ReportEngine,
   type ReportFile,
+  type ReportFinding,
 } from '@qualor/shared';
 import type { NormalizedEngines } from '../analyzers/normalize';
 import { platformId } from '../commands/version';
@@ -131,6 +133,17 @@ export function scrubSecretValues(report: Report, secrets: readonly (string | nu
  * way, so a finding has one key everywhere. Returns the report itself when nothing changes.
  */
 export function scrubRuleIds(report: Report, secrets: readonly string[]): Report {
+  const parts = scrubFindingRuleIds(report, secrets);
+  if (parts.engines === report.engines && parts.findings === report.findings) return report;
+  return { ...report, ...parts };
+}
+
+/** `scrubRuleIds` for the engines and findings alone; the same arrays when nothing changes. */
+export function scrubFindingRuleIds(
+  parts: { engines: ReportEngine[]; findings: ReportFinding[] },
+  secrets: readonly string[],
+): { engines: ReportEngine[]; findings: ReportFinding[] } {
+  const report = parts;
   const values = [...new Set(secrets)]
     .filter((s) => s.length >= MIN_SCRUBBED_SECRET_LENGTH)
     .sort((a, b) => b.length - a.length);
@@ -138,9 +151,8 @@ export function scrubRuleIds(report: Report, secrets: readonly string[]): Report
   const touched =
     report.findings.some((f) => scrub(f.ruleId) !== f.ruleId) ||
     report.engines.some((e) => (e.rules ?? []).some((r) => scrub(r.id) !== r.id));
-  if (!touched) return report;
+  if (!touched) return parts;
   return {
-    ...report,
     engines: report.engines.map((e) =>
       e.rules === undefined ? e : { ...e, rules: e.rules.map((r) => ({ ...r, id: scrub(r.id) })) },
     ),

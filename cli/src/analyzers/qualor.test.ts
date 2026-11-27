@@ -184,6 +184,71 @@ describe('loadQualorPack (config.md §6, plan 6B-1)', () => {
   });
 });
 
+describe('qualorAnalyzer.prepare single-file modes', () => {
+  const TWO = {
+    'rules/python/sql/sql-injection.yml': 'rules: []\n',
+    'rules/python/crypto/weak-hash.yml': 'rules: []\n',
+    'rules/js/xss/inner-html.yml': 'rules: []\n',
+  };
+  const twoLanguages = (m: Record<string, unknown>) => ({
+    ...m,
+    rules: (m['rules'] as { id: string; languages: string[] }[]).map((r) =>
+      r.id.startsWith('js/') ? { ...r, languages: ['javascript', 'typescript'] } : r,
+    ),
+  });
+
+  it("with ruleSubset file-languages, passes one --config per pack rule of the file's language and none of the others", async () => {
+    const pack = writePack(tmp(), TWO, twoLanguages);
+    const root = tmp();
+    const analyzer = createQualorAnalyzer({ defaultDir: pack, ruleSubset: 'file-languages' });
+    const prep = await analyzer.prepare(
+      context(root, { files: [scopeFile(root, 'a.py', 'python')] }),
+    );
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    const configs = prep.run.args.flatMap((a, i, all) => (all[i - 1] === '--config' ? [a] : []));
+    expect(configs).toEqual([
+      path.join(pack, 'rules/python/crypto/weak-hash.yml'),
+      path.join(pack, 'rules/python/sql/sql-injection.yml'),
+    ]);
+    expect(prep.run.args).not.toContain(path.join(pack, 'rules'));
+    const js = await analyzer.prepare(
+      context(root, { files: [scopeFile(root, 'a.ts', 'typescript')] }),
+    );
+    if (!('run' in js)) throw new Error(JSON.stringify(js));
+    expect(js.run.args.filter((a) => a.endsWith('.yml'))).toEqual([
+      path.join(pack, 'rules/js/xss/inner-html.yml'),
+    ]);
+  });
+
+  it("skips with ruleSubset file-languages when the pack has no rule for the file's language", async () => {
+    const root = tmp();
+    const analyzer = createQualorAnalyzer({
+      defaultDir: writePack(tmp()),
+      ruleSubset: 'file-languages',
+    });
+    const prep = await analyzer.prepare(context(root, { files: [scopeFile(root, 'a.go', 'go')] }));
+    expect(prep).toEqual({ skip: 'the rules pack has no rules for this language' });
+  });
+
+  it('reads only packDir when it is given, whatever QUALOR_RULES_DIR says', async () => {
+    const root = tmp();
+    const pack = writePack(tmp());
+    const prep = await createQualorAnalyzer({ packDir: pack }).prepare(
+      context(root, { env: { QUALOR_RULES_DIR: path.join(tmp(), 'missing') } }),
+    );
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(prep.run.args.slice(0, 3)).toEqual(['scan', '--config', path.join(pack, 'rules')]);
+  });
+
+  it('keeps --config <pack>/rules without a subset', async () => {
+    const root = tmp();
+    const pack = writePack(tmp());
+    const prep = await createQualorAnalyzer({ defaultDir: pack }).prepare(context(root));
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(prep.run.args.slice(0, 3)).toEqual(['scan', '--config', path.join(pack, 'rules')]);
+  });
+});
+
 describe('qualorAnalyzer.prepare (config.md §6, plan 6B-1)', () => {
   it('runs for the languages of the pack, and gives its rules those languages', () => {
     expect(qualorAnalyzer.id).toBe('qualor');
