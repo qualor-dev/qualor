@@ -166,6 +166,40 @@ describe('ConsentPage (spec §6 step 6)', () => {
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
+  it('names what an editor app asks for: reading, and changing statuses with the AI assistant', async () => {
+    setup(pending({ scopes: ['api:read', 'api:write'] }));
+    const { root } = await render();
+    expect(root.textContent).toContain('Read your projects and issues');
+    expect(root.querySelector('label[for="consent-write"]')?.textContent).toContain(
+      'Change issue statuses and use the AI assistant',
+    );
+    expect(root.textContent).not.toContain('Ask the AI assistant');
+    expect(root.textContent).not.toContain('Read projects, quality gates, issues and measures');
+  });
+
+  it('approves an editor app with both api scopes, or with api:read alone once the box is unticked', async () => {
+    const { server, leave } = setup(pending({ scopes: ['api:read', 'api:write'] }));
+    server.on('POST', DECISION, { body: { redirectTo: BACK } });
+    const first = await render();
+    button(first.root, 'Allow')!.click();
+    await settle(first.fixture);
+    expect(server.requestsTo('POST', DECISION)[0]?.body).toEqual({
+      decision: 'approve',
+      scopes: ['api:read', 'api:write'],
+    });
+    const second = await render();
+    const write = second.root.querySelector<HTMLInputElement>('#consent-write')!;
+    write.checked = false;
+    write.dispatchEvent(new Event('change'));
+    button(second.root, 'Allow')!.click();
+    await settle(second.fixture);
+    expect(server.requestsTo('POST', DECISION)[1]?.body).toEqual({
+      decision: 'approve',
+      scopes: ['api:read'],
+    });
+    expect(leave).toHaveBeenCalledWith(BACK);
+  });
+
   it('Deny sends the refusal and follows its address', async () => {
     const { server, leave } = setup();
     const denied = 'https://agent.example/callback?error=access_denied&state=s1';

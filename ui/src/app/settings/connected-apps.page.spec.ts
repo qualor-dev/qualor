@@ -106,6 +106,14 @@ describe('ConnectedAppsPage (spec §8)', () => {
     );
   });
 
+  it('labels an editor app that may change statuses', async () => {
+    setup([grant(G1, { scopes: ['api:read', 'api:write'] })]);
+    const { root } = await render();
+    expect(row(root, G1)!.textContent).toContain(
+      'Read, change issue statuses and use the AI assistant',
+    );
+  });
+
   it('disconnects after a confirmation, and sends nothing without one', async () => {
     const server = setup([grant(G1)]);
     server.on('DELETE', `${GRANTS}/${G1}`, { status: 204 });

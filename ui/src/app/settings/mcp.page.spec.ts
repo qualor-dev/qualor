@@ -72,6 +72,15 @@ describe('McpPage (spec §9)', () => {
     expect(root.textContent).not.toContain('QUALOR_PUBLIC_URL');
   });
 
+  it('names the VS Code extension and its allow-list prefix', async () => {
+    setup(settings());
+    const { root } = await render();
+    expect(root.textContent).toContain('the Qualor extension for VS Code through the REST API');
+    expect(root.querySelector('#mcp-allowed-hint')?.textContent).toContain(
+      'https://qualor.dev/clients/vscode/',
+    );
+  });
+
   it('saves the switches and the allow-list, one entry per line', async () => {
     const server = setup();
     server.on('PUT', MCP, (request) => ({

@@ -36,8 +36,12 @@
       } @else {
         <p class="consent-can" i18n="@@consent.canDo">It will be able to:</p>
         <ul class="consent-scopes">
-          <li i18n="@@consent.scope.read">Read projects, quality gates, issues and measures</li>
-          <li i18n="@@consent.scope.ai">Ask the AI assistant</li>
+          @if (family() === 'api') {
+            <li i18n="@@consent.scope.apiRead">Read your projects and issues</li>
+          } @else {
+            <li i18n="@@consent.scope.read">Read projects, quality gates, issues and measures</li>
+            <li i18n="@@consent.scope.ai">Ask the AI assistant</li>
+          }
           @if (asksWrite()) {
             <li class="consent-write">
               <input
@@ -46,9 +50,15 @@
                 [checked]="write()"
                 (change)="setWrite($event)"
               />
-              <label for="consent-write" i18n="@@consent.scope.write"
-                >Change issue statuses (false positive, won’t fix) with a comment</label
-              >
+              @if (family() === 'api') {
+                <label for="consent-write" i18n="@@consent.scope.apiWrite"
+                  >Change issue statuses and use the AI assistant</label
+                >
+              } @else {
+                <label for="consent-write" i18n="@@consent.scope.write"
+                  >Change issue statuses (false positive, won’t fix) with a comment</label
+                >
+              }
             </li>
           }
         </ul>
