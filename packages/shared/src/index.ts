@@ -44,4 +44,5 @@ export * from './review/snapshot';
 export * from './sbom';
 export * from './scm';
 export * from './rules/dedupe';
+export * from './rules/match';
 export * from './rules/profile-language';
