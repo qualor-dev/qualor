@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VERSION } from '../../../cli/src/index';
+import { SECURITY_RULES_WHILE_TYPING_DEFAULT } from '../../../cli/src/lsp/settings';
 
-// The SECURITY_RULES_WHILE_TYPING_DEFAULT tie test (plan 3, cli/src/lsp/settings.ts) joins in Task 13.
 interface Manifest {
   devDependencies: Record<string, string>;
   dependencies: Record<string, string>;
@@ -188,6 +188,12 @@ describe('the extension manifest', () => {
 
   it('contributes exactly the C9 settings, with their types, defaults and scopes', () => {
     expect(pkg.contributes.configuration.properties).toEqual(Object.fromEntries(SETTINGS));
+  });
+
+  it("defaults securityRulesWhileTyping to the CLI's SECURITY_RULES_WHILE_TYPING_DEFAULT", () => {
+    expect(
+      pkg.contributes.configuration.properties['qualor.securityRulesWhileTyping']?.['default'],
+    ).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
   });
 
   it('keeps the settings that name a program or a certificate out of the workspace', () => {
