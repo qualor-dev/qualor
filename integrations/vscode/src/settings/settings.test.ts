@@ -100,6 +100,42 @@ describe('effectiveServer', () => {
     }
   });
 
+  it('lets a valid workspace server override an invalid user value', () => {
+    expect(effectiveServer(raw({ user: 'nope', workspace: B }).serverUrl, open)).toEqual({
+      url: B,
+      source: 'workspace',
+      needsConfirmation: true,
+      problem: null,
+    });
+    expect(
+      effectiveServer(raw({ user: 'nope', workspace: B }).serverUrl, {
+        trusted: true,
+        confirmed: new Set([B]),
+      }).needsConfirmation,
+    ).toBe(false);
+  });
+
+  it('never falls back to a lower source when the value in effect is invalid', () => {
+    const problem = 'qualor.serverUrl is not an http(s) address.';
+    for (const bad of [
+      { user: A, workspace: 'nope' },
+      { user: A, workspace: B, folder: 'nope' },
+    ]) {
+      expect(effectiveServer(raw(bad).serverUrl, open)).toEqual({
+        url: null,
+        source: null,
+        needsConfirmation: false,
+        problem,
+      });
+    }
+  });
+
+  it('has no server in an untrusted workspace that only names a workspace server', () => {
+    expect(
+      effectiveServer(raw({ workspace: B }).serverUrl, { trusted: false, confirmed: new Set([B]) }),
+    ).toEqual({ url: null, source: null, needsConfirmation: false, problem: null });
+  });
+
   it('treats an empty value as unset', () => {
     expect(effectiveServer(raw({ user: A, workspace: '  ' }).serverUrl, open).url).toBe(A);
   });
@@ -128,6 +164,11 @@ describe('toLspSettings', () => {
       localAnalysis: { qualor: true, gitleaks: true, ruff: true },
       securityRulesWhileTyping: DEFAULT,
     }));
+
+  it('turns a whitespace-only project key and CA file into null', () => {
+    const settings = toLspSettings(raw({}, { projectKey: '  ', caFile: ' ' }), open);
+    expect(settings).toMatchObject({ projectKey: null, caFile: null });
+  });
 
   it('keeps non-empty project key and CA file', () => {
     const settings = toLspSettings(raw({}, { projectKey: 'p', caFile: '/ca.pem' }), open);

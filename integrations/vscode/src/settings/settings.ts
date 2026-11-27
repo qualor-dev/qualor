@@ -32,7 +32,10 @@ function set(value: string | undefined): string | undefined {
 }
 
 /**
- * Which server a folder uses. A workspace or folder value (a cloned repository can set it) is
+ * Which server a folder uses. Precedence is folder, then workspace, then user; only the value in
+ * effect is validated, and an invalid one gives url null and never falls back to a lower source.
+ * A user value overridden by a workspace or folder value does not affect that folder.
+ * A workspace or folder value (a cloned repository can set it) is
  * used only in a trusted workspace, and only after the user confirmed that server, unless it
  * names the user's own server.
  */
@@ -54,13 +57,18 @@ export function effectiveServer(raw: RawSettings['serverUrl'], gate: TrustGate):
   return { url, source: 'workspace', needsConfirmation: !gate.confirmed.has(url), problem: null };
 }
 
+function blankToNull(value: string): string | null {
+  const text = value.trim();
+  return text === '' ? null : text;
+}
+
 /** What the LSP is told: no server until the gates (trust, confirmation) are passed. */
 export function toLspSettings(raw: RawSettings, gate: TrustGate): QualorSettings {
   const server = effectiveServer(raw.serverUrl, gate);
   return {
     serverUrl: !gate.trusted || server.needsConfirmation ? null : server.url,
-    projectKey: raw.projectKey === '' ? null : raw.projectKey,
-    caFile: raw.caFile === '' ? null : raw.caFile,
+    projectKey: blankToNull(raw.projectKey),
+    caFile: blankToNull(raw.caFile),
     localAnalysis: { ...raw.localAnalysis },
     securityRulesWhileTyping: raw.securityRulesWhileTyping,
   };

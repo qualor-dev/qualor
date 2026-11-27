@@ -28,7 +28,7 @@ export function readRawSettings(scope: vscode.Uri | undefined): RawSettings {
       gitleaks: configuration.get<boolean>('localAnalysis.gitleaks', true),
       ruff: configuration.get<boolean>('localAnalysis.ruff', true),
     },
-    securityRulesWhileTyping: configuration.get<boolean>('securityRulesWhileTyping', false),
+    securityRulesWhileTyping: configuration.get<boolean>('securityRulesWhileTyping') === true,
   };
 }
 
