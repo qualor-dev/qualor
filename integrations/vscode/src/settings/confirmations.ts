@@ -1,4 +1,4 @@
-﻿import { STATE_KEYS } from '../constants';
+import { STATE_KEYS } from '../constants';
 import { normalizeServerUrl } from '../server-url';
 
 export interface Memento {

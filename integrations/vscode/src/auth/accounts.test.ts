@@ -25,10 +25,26 @@ describe('accountSession', () => {
   it('names the server in the label and gives an OAuth session the API scopes', () => {
     expect(accountSession(stored())).toEqual({
       id: URL_A,
-      accessToken: `qlr_oat_${'1'.repeat(32)}`,
+      accessToken: '',
       account: { id: 'u1', label: 'Ada (q.example.com)' },
       scopes: ['api:read', 'api:write'],
     });
+  });
+
+  it('never carries a token: the access, refresh or personal one', () => {
+    const oauth = stored();
+    const pat = stored({
+      kind: 'pat',
+      accessToken: `qlr_pat_${'3'.repeat(32)}`,
+      refreshToken: null,
+    });
+    for (const s of [oauth, pat]) {
+      const text = JSON.stringify(accountSession(s));
+      expect(accountSession(s).accessToken).toBe('');
+      expect(text).not.toContain(s.accessToken);
+      if (s.refreshToken !== null) expect(text).not.toContain(s.refreshToken);
+      expect(text).not.toMatch(/qlr_/);
+    }
   });
 
   it('gives a personal token no scopes, and keeps the port in the label', () => {
@@ -65,15 +81,17 @@ describe('sessionChange', () => {
     expect(sessionChange(a, undefined)).toEqual({ added: [], removed: [a], changed: [] });
   });
 
-  it('reports a refreshed token or another account as changed', () => {
-    const refreshed = accountSession(stored({ accessToken: `qlr_oat_${'2'.repeat(32)}` }));
-    expect(sessionChange(a, refreshed)).toEqual({ added: [], removed: [], changed: [refreshed] });
+  it('reports another account, or a personal token replaced by OAuth, as changed', () => {
     const other = accountSession(stored({ account: { id: 'u9', label: 'Bea' } }));
     expect(sessionChange(a, other)).toEqual({ added: [], removed: [], changed: [other] });
+    const pat = accountSession(stored({ kind: 'pat' }));
+    expect(sessionChange(pat, a)).toEqual({ added: [], removed: [], changed: [a] });
   });
 
-  it('reports nothing when nothing changed', () => {
+  it('reports nothing when nothing it shows changed, a refreshed token included', () => {
     expect(sessionChange(a, accountSession(stored()))).toBeNull();
+    const refreshed = accountSession(stored({ accessToken: `qlr_oat_${'2'.repeat(32)}` }));
+    expect(sessionChange(a, refreshed)).toBeNull();
     expect(sessionChange(undefined, undefined)).toBeNull();
   });
 });

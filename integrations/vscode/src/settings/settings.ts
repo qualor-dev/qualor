@@ -1,4 +1,4 @@
-﻿import type { QualorSettings } from '../protocol';
+import type { QualorSettings } from '../protocol';
 import { normalizeServerUrl } from '../server-url';
 
 export interface RawSettings {

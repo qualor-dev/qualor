@@ -71,7 +71,7 @@ function setup(state: 'running' | 'stopped' = 'running') {
       Promise.resolve([
         {
           id: 'https://q.example.com',
-          accessToken: 'qlr_pat_x',
+          accessToken: '',
           account: { id: 'u1', label: 'Ada (q.example.com)' },
           scopes: [],
         },

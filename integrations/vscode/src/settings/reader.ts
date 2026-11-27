@@ -1,4 +1,4 @@
-﻿import * as vscode from 'vscode';
+import * as vscode from 'vscode';
 import type { RawSettings } from './settings';
 
 const SECTION = 'qualor';

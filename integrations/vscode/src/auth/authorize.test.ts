@@ -258,14 +258,21 @@ describe('redirectUriOf', () => {
     expect(redirectUriOf(REDIRECT, `${REDIRECT}?windowId=1`)).toBe(REDIRECT);
     expect(redirectUriOf(REDIRECT, `${REDIRECT}?windowId=12`)).toBe(REDIRECT);
     expect(redirectUriOf(REDIRECT, REDIRECT)).toBe(REDIRECT);
+    // A fork's own scheme too: its URI is then not one of C3's, and DCR registers it as it is.
+    const fork = 'trae://qualor.qualor-vscode/auth';
+    expect(redirectUriOf(fork, `${fork}?windowId=3`)).toBe(fork);
   });
 
-  it('keeps any other address asExternalUri gives', () => {
+  it('leaves every other URI as asExternalUri gave it', () => {
     const forwarded = 'https://example-1234.app.github.dev/callback?windowId=1';
     expect(redirectUriOf(REDIRECT, forwarded)).toBe(forwarded);
-    expect(redirectUriOf(REDIRECT, `${REDIRECT}?windowId=1&x=2`)).toBe(
-      `${REDIRECT}?windowId=1&x=2`,
+    const otherExtension = 'vscode://other.extension/auth?windowId=1';
+    expect(redirectUriOf(REDIRECT, otherExtension)).toBe(otherExtension);
+    for (const query of ['windowId=1&x=2', 'x=2&windowId=1', 'other=1', 'windowid=1', 'windowId']) {
+      expect(redirectUriOf(REDIRECT, `${REDIRECT}?${query}`)).toBe(`${REDIRECT}?${query}`);
+    }
+    expect(redirectUriOf(REDIRECT, `${REDIRECT}/more?windowId=1`)).toBe(
+      `${REDIRECT}/more?windowId=1`,
     );
-    expect(redirectUriOf(REDIRECT, `${REDIRECT}?other=1`)).toBe(`${REDIRECT}?other=1`);
   });
 });

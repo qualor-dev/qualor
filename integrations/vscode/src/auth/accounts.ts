@@ -5,7 +5,8 @@ import type { StoredSession } from './session-store';
 /** A `vscode.AuthenticationSession`, without loading `vscode`. */
 export interface AccountSession {
   id: string;
-  accessToken: string;
+  /** Always '': see accountSession. */
+  accessToken: '';
   account: { id: string; label: string };
   scopes: readonly string[];
 }
@@ -13,11 +14,15 @@ export interface AccountSession {
 /**
  * The Accounts menu entry of a stored session: one per server (the id is the server URL), the
  * server's host in the label. A personal token has no scopes the extension knows of.
+ *
+ * It carries no token (accessToken ''). VS Code hands a provider's sessions to any extension the
+ * user lets use the account; in 0.18 the entry is only for the Accounts menu, and the token goes
+ * to the LSP alone, through qualor/setToken.
  */
 export function accountSession(s: StoredSession): AccountSession {
   return {
     id: s.serverUrl,
-    accessToken: s.accessToken,
+    accessToken: '',
     account: { id: s.account.id, label: `${s.account.label} (${serverHost(s.serverUrl)})` },
     scopes: s.kind === 'oauth' ? [...API_SCOPES] : [],
   };
@@ -37,7 +42,6 @@ export interface SessionChange {
 function same(a: AccountSession, b: AccountSession): boolean {
   return (
     a.id === b.id &&
-    a.accessToken === b.accessToken &&
     a.account.id === b.account.id &&
     a.account.label === b.account.label &&
     a.scopes.join(' ') === b.scopes.join(' ')

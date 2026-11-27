@@ -12,6 +12,10 @@ export interface AuthProviderDeps {
 /**
  * The Accounts menu entries: one session per signed-in server. The sessions live in
  * SessionStore; this only reports them, and `fire` tells VS Code when one changes.
+ *
+ * No session it returns carries a token (AccountSession's accessToken is ''): VS Code passes a
+ * provider's sessions to any extension the user lets use the account, and in 0.18 the token goes
+ * to the LSP alone, through qualor/setToken.
  */
 export class QualorAuthProvider implements vscode.AuthenticationProvider, vscode.Disposable {
   private readonly emitter =
@@ -24,14 +28,14 @@ export class QualorAuthProvider implements vscode.AuthenticationProvider, vscode
 
   constructor(private readonly deps: AuthProviderDeps) {}
 
-  async getSessions(scopes?: readonly string[]): Promise<vscode.AuthenticationSession[]> {
+  async getSessions(scopes?: readonly string[]): Promise<AccountSession[]> {
     const all = (await this.deps.sessions.list()).map(accountSession);
     for (const session of all) this.known.set(session.id, session);
     return all.filter((session) => hasScopes(session, scopes));
   }
 
   /** The Accounts menu's "Sign in", or an extension's request: qualor.signIn picks the server. */
-  async createSession(): Promise<vscode.AuthenticationSession> {
+  async createSession(): Promise<AccountSession> {
     const stored = await this.deps.signIn();
     if (stored === null) throw new Error('Sign-in did not finish.');
     return accountSession(stored);
