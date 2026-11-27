@@ -41,7 +41,10 @@ import {
   type TrustGate,
 } from './settings/settings';
 import { createTestApi, type QualorTestApi } from './test-api';
+import { ProjectPicker } from './ui/project-picker';
 import { PromptsRef } from './ui/prompts';
+import { refreshTriggers } from './ui/refresh-triggers';
+import { StatusBar, type StatusItem } from './ui/status-bar';
 import { vscodePrompts } from './ui/vscode-prompts';
 
 const OPEN_LATER = "Opening issues from Qualor's UI comes in a later version.";
@@ -54,6 +57,8 @@ const NOT_AN_ADDRESS = 'Enter an https:// address, for example https://qualor.ex
 const PICK_SIGN_IN = 'Choose the Qualor server to sign in to';
 const PICK_SIGN_OUT = 'Choose the Qualor server to sign out of';
 const NOT_SIGNED_IN = 'You are not signed in to a Qualor server.';
+const PROJECT_FROM_SETTINGS =
+  "This folder's project comes from qualor.projectKey, qualor.yml or the git remote. Set qualor.projectKey to choose another.";
 
 const ignored = (reason: string): string =>
   `Ignored a sign-in answer that matches no sign-in in progress (${reason}).`;
@@ -159,6 +164,23 @@ function activeFolder(): vscode.WorkspaceFolder | undefined {
   return all.length === 1 ? all[0] : undefined;
 }
 
+/** The status bar item behind the view StatusBar renders. */
+function statusItem(item: vscode.StatusBarItem): StatusItem {
+  return {
+    render: (view) => {
+      item.text = view.text;
+      item.tooltip = view.tooltip;
+      item.command = view.command ?? undefined;
+    },
+    show: () => {
+      item.show();
+    },
+    dispose: () => {
+      item.dispose();
+    },
+  };
+}
+
 export function activate(context: vscode.ExtensionContext): QualorTestApi | undefined {
   const testMode = context.extensionMode === vscode.ExtensionMode.Test;
   const output = new RedactingChannel(
@@ -229,6 +251,8 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     });
   };
 
+  /** Why the LSP last stopped or could not start (the status bar tooltip of `unavailable`). */
+  let stopReason: string | undefined;
   /** The launch command of the LSP started last: a change of it restarts the LSP. */
   let launched: ServerCommand | null = null;
   const client = new QualorClient({
@@ -243,19 +267,25 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
         readRawSettings(scopeUri === undefined ? undefined : vscode.Uri.parse(scopeUri)),
         gate(),
       ),
-    onBinding: () => undefined,
+    onBinding: (binding) => {
+      statusBar.setBinding(binding);
+    },
     onTokenExpired: (serverUrl) => {
       pusher.onTokenExpired(serverUrl).catch((error: unknown) => {
         output.error('Refreshing the sign-in failed.', error);
       });
     },
-    onSelectProject: () => Promise.resolve({ projectId: null }),
+    onSelectProject: (p) => picker.answer(p),
     // A started LSP holds no token: every one is sent again.
     onRunning: () => {
       pusher.forget();
       pushTokens();
+      statusBar.update();
     },
-    onStopped: () => undefined,
+    onStopped: (reason) => {
+      stopReason = reason;
+      statusBar.update();
+    },
     expectVersion: version,
   });
   running = client;
@@ -264,6 +294,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
   const settingsChanged = (): void => {
     client.configurationChanged();
     pushTokens();
+    statusBar.update();
   };
   /** Restarts the LSP when its launch command changed (enginesPath, cliPath, trust); false if not. */
   const restartIfLaunchChanged = (): boolean => {
@@ -276,6 +307,68 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     if (sameLaunch(launched, next)) return false;
     void client.restart();
     return true;
+  };
+
+  const folderName = (uri: string): string =>
+    folders().find((f) => f.uri.toString() === uri)?.name ?? uri;
+  const askProject = async (
+    items: ReadonlyArray<{ id: string; key: string; name: string }>,
+    name: string,
+  ): Promise<string | undefined> => {
+    const picked = await prompts.quickPick(
+      items.map((c) => ({ label: c.key, description: c.name, id: c.id })),
+      { placeHolder: `Qualor project for ${name}` },
+    );
+    return picked?.id;
+  };
+  const picker = new ProjectPicker({
+    memory: context.workspaceState,
+    platform: process.platform,
+    pick: askProject,
+  });
+  const statusBar = new StatusBar({
+    item: statusItem(vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100)),
+    platform: process.platform,
+    folders: () => folders().map((f) => f.uri.toString()),
+    activeFolder: () => activeFolder()?.uri.toString(),
+    clientState: () => client.state(),
+    unavailableMessage: () => stopReason,
+    folderGate: (uri) => {
+      const folder = folders().find((f) => f.uri.toString() === uri);
+      if (folder === undefined) return { gate: null };
+      if (!vscode.workspace.isTrusted) {
+        const named = readRawSettings(folder.uri).serverUrl;
+        return named.folder !== undefined || named.workspace !== undefined
+          ? { gate: 'untrusted' }
+          : { gate: null };
+      }
+      const server = serverOf(folder);
+      if (server.needsConfirmation && server.url !== null) {
+        return { gate: 'unconfirmed', host: serverHost(server.url) };
+      }
+      return { gate: null };
+    },
+  });
+  /** The window focus, a branch change, the 10-minute timer and qualor.refresh end here (E9). */
+  const refreshAll = (): void => {
+    client.notify(REFRESH, {});
+    pushTokens();
+  };
+
+  const selectProject = async (): Promise<void> => {
+    const uri = activeFolder()?.uri.toString() ?? statusBar.shownFolder();
+    if (uri === undefined) return;
+    const candidates = picker.lastCandidates(uri);
+    if (candidates === null || candidates.length === 0) {
+      await picker.forget(uri);
+      refreshAll();
+      prompts.info(PROJECT_FROM_SETTINGS);
+      return;
+    }
+    const picked = await askProject(candidates, folderName(uri));
+    if (picked === undefined) return;
+    await picker.choose(uri, picked);
+    refreshAll();
   };
 
   const signIn = new SignIn({
@@ -416,6 +509,11 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
   context.subscriptions.push(
     output,
     client,
+    statusBar,
+    refreshTriggers(refreshAll),
+    vscode.window.onDidChangeActiveTextEditor(() => {
+      statusBar.update();
+    }),
     provider,
     { dispose: () => pusher.dispose() },
     vscode.authentication.registerAuthenticationProvider(
@@ -433,6 +531,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('qualor')) return;
+      statusBar.update();
       const launch =
         e.affectsConfiguration('qualor.enginesPath') || e.affectsConfiguration('qualor.cliPath');
       if (launch && restartIfLaunchChanged()) return;
@@ -440,10 +539,12 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
       if (!restartIfLaunchChanged()) settingsChanged();
+      statusBar.update();
     }),
     // A removed folder's server gets its token cleared; an added one gets it.
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       pushTokens();
+      statusBar.update();
     }),
     // Returns nothing: a command's result reaches any extension that runs it.
     vscode.commands.registerCommand(COMMANDS.signIn, async () => {
@@ -454,10 +555,19 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
       output.show(true);
     }),
     vscode.commands.registerCommand(COMMANDS.refresh, () =>
-      client.state() === 'stopped' ? client.restart() : client.notify(REFRESH, {}),
+      client.state() === 'stopped'
+        ? client.restart().finally(() => {
+            statusBar.update();
+          })
+        : refreshAll(),
     ),
+    vscode.commands.registerCommand(COMMANDS.selectProject, () => selectProject()),
   );
   void client.start();
+  // After the start began: the item shows "starting", not the initial "stopped".
+  void Promise.resolve().then(() => {
+    statusBar.update();
+  });
 
   if (!testMode) return undefined;
   return createTestApi({
@@ -473,6 +583,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
       uriHandler.handleUri(vscode.Uri.parse(uri));
     },
     accounts: () => provider.getSessions(),
+    status: () => statusBar.current(),
   });
 }
 

@@ -5,6 +5,7 @@ import { STATE_KEYS } from './constants';
 import type { QualorClient } from './lsp/client';
 import type { RedactingChannel } from './lsp/output';
 import type { Prompts } from './ui/prompts';
+import type { StatusView } from './ui/status';
 
 /** What `activate` returns in ExtensionMode.Test, for the integration tests only. */
 export interface QualorTestApi {
@@ -19,6 +20,8 @@ export interface QualorTestApi {
   handleUri(uri: string): void;
   /** What the Accounts menu lists, as the auth provider reports it; tokens left out. */
   accounts(): Promise<Array<{ id: string; label: string; scopes: readonly string[] }>>;
+  /** What the status bar item shows now. */
+  status(): StatusView;
 }
 
 type StateStore = Pick<vscode.Memento, 'keys' | 'update'>;
@@ -35,6 +38,8 @@ export interface TestApiDeps {
   handleUri: (uri: string) => void;
   /** The auth provider's getSessions(). */
   accounts: () => Promise<readonly AccountSession[]>;
+  /** The status bar's current view. */
+  status: () => StatusView;
 }
 
 export function createTestApi(deps: TestApiDeps): QualorTestApi {
@@ -62,6 +67,7 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
     handleUri: (uri) => {
       deps.handleUri(uri);
     },
+    status: () => deps.status(),
     accounts: async () =>
       (await deps.accounts()).map((s) => ({ id: s.id, label: s.account.label, scopes: s.scopes })),
   };

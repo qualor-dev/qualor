@@ -67,6 +67,7 @@ function setup(state: 'running' | 'stopped' = 'running') {
     handleUri: (uri) => {
       handled.push(uri);
     },
+    status: () => ({ text: '$(check) Qualor: app', tooltip: 't', command: null }),
     accounts: () =>
       Promise.resolve([
         {
@@ -118,6 +119,10 @@ describe('createTestApi', () => {
     expect(calls).toEqual(['notify stub/crash {}', 'notify stub/binding {"folderUri":"f"}']);
     expect(api.clientState()).toBe('running');
     expect(api.traceText()).toBe('kept text');
+  });
+
+  it('reports what the status bar shows', () => {
+    expect(setup().api.status().text).toBe('$(check) Qualor: app');
   });
 
   it('hands a URI to the URI handler and lists the accounts without their tokens', async () => {
