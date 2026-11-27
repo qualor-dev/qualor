@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { json, useTestServers } from '../../../test/http';
 import { startFakeQualor, type FakeBranch, type FakeIssue } from '../../../test/fake-qualor';
+import { MAX_ISSUE_PAGES } from './limits';
 import { ApiError, httpConnectedApi, type ConnectedApi } from './api';
 import { TokenStore } from './tokens';
 
@@ -349,6 +350,47 @@ describe('httpConnectedApi', () => {
     expect(err.name).toBe('UnreachableError');
     expect(err.message).not.toContain(fake.token);
     expect(String(err.stack)).not.toContain(fake.token);
+  });
+
+  describe('paged lists', () => {
+    const lists: [string, (api: ConnectedApi) => Promise<unknown>][] = [
+      ['issues', (api) => api.issues(BRANCH, ['src/a.ts'])],
+      ['branches', (api) => api.branches(PROJECT)],
+      ['branchesByName', (api) => api.branchesByName(PROJECT, 'x')],
+      ['profileRows', (api) => api.profileRows('p1')],
+    ];
+    async function endless(cursorAtPage: (n: number) => string | null) {
+      let n = 0;
+      const srv = await serve((_q, r) => {
+        n += 1;
+        json(r, 200, { items: [], nextCursor: cursorAtPage(n) });
+      });
+      const tokens = new TokenStore();
+      const t = ['qlr_pat_', 'q'.repeat(32)].join('');
+      tokens.set({ serverUrl: srv.url, accessToken: t, kind: 'pat' });
+      const api = httpConnectedApi({ serverUrl: srv.url, tokens, onExpired: () => undefined });
+      return { api, srv };
+    }
+
+    it.each(lists)('%s rejects when a cursor is left after the last page', async (_name, read) => {
+      const { api, srv } = await endless((n) => String(n));
+      const err = await read(api).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err).toMatchObject({
+        status: 0,
+        code: 'TOO_MANY_PAGES',
+        title: 'The server returned more pages than the editor reads',
+        detail: null,
+        retryAfterMs: null,
+      });
+      expect(srv.requests).toHaveLength(MAX_ISSUE_PAGES);
+    });
+
+    it.each(lists)('%s resolves when the last allowed page has no cursor', async (_name, read) => {
+      const { api, srv } = await endless((n) => (n < MAX_ISSUE_PAGES ? String(n) : null));
+      await expect(read(api)).resolves.toEqual([]);
+      expect(srv.requests).toHaveLength(MAX_ISSUE_PAGES);
+    });
   });
 
   it('refuses a response larger than the limit without a token in the message', async () => {

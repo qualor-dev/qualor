@@ -319,7 +319,7 @@ export function httpConnectedApi(o: {
     return parse(res, schema, what);
   }
 
-  /** Every page of a list, `ISSUE_PAGE_LIMIT` items at a time, at most `MAX_ISSUE_PAGES` pages. */
+  /** Every page of a list, `ISSUE_PAGE_LIMIT` items at a time, at most `MAX_ISSUE_PAGES` pages (more is an ApiError). */
   async function allPages<T>(
     path: string,
     query: Record<string, string | readonly string[]>,
@@ -335,10 +335,16 @@ export function httpConnectedApi(o: {
         ...(cursor !== undefined && { cursor }),
       });
       out.push(...body.items);
-      if (body.nextCursor === null || body.nextCursor === undefined) break;
+      if (body.nextCursor === null || body.nextCursor === undefined) return out;
       cursor = body.nextCursor;
     }
-    return out;
+    // A prefix of a list would read as the whole list (no analysis yet, a smaller profile).
+    throw new ApiError(
+      0,
+      'TOO_MANY_PAGES',
+      'The server returned more pages than the editor reads',
+      null,
+    );
   }
 
   const aiAnswer = (res: HttpResponse) => ({
