@@ -29,6 +29,7 @@ import {
   type LogMessageParams,
 } from 'vscode-languageserver-protocol/node';
 import type { LspFlags } from '../src/args';
+import { killTreeAsync } from '../src/analyzers/process';
 import { createLogger, parseLogLevel } from '../src/log';
 import { runLsp, type LspDeps } from '../src/lsp/run';
 import { captureIO } from './io';
@@ -158,21 +159,62 @@ export function startInProcessLsp(o: {
 }
 
 /** What a child `qualor lsp` leaves for the test to look at. */
-export type ChildLsp = TestLsp & { stdoutBytes(): Buffer; stderr(): string; pid: number };
+export type ChildLsp = TestLsp & {
+  stdoutBytes(): Buffer;
+  stderr(): string;
+  pid: number;
+  /** Kills the child and everything it started; resolves once the kill command ran. */
+  kill(): Promise<void>;
+};
+
+/** How long `stopChild` lets a child end on its own before it kills it. */
+export const STOP_GRACE_MS = 3_000;
+
+/**
+ * The backstop of a test's cleanup: closes the child's input, gives it STOP_GRACE_MS to end, then
+ * kills its process tree and waits for it to be gone. Never rejects.
+ */
+export async function stopChild(lsp: ChildLsp, graceMs = STOP_GRACE_MS): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const grace = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, graceMs);
+  });
+  await Promise.race([
+    lsp.endInput().then(
+      () => undefined,
+      () => undefined,
+    ),
+    grace,
+  ]);
+  clearTimeout(timer);
+  await lsp.kill();
+  await lsp.exited.then(
+    () => undefined,
+    () => undefined,
+  );
+}
 
 const CLI_ROOT = path.resolve(import.meta.dirname, '..');
 
 /**
  * `node --import tsx <cli>/src/cli.ts lsp --stdio …` with cwd cli/ (the pattern of runner.test.ts).
  * `env` is added to the test's own; an undefined value removes the variable. The flags are given
- * as they are, relative or not.
+ * as they are, relative or not. `entry` replaces the CLI's script (a test of the cleanup uses a
+ * child that ignores its input).
  */
 export function startChildLsp(o: {
   flags: LspFlags;
   env?: Record<string, string | undefined>;
   extraArgs?: string[];
+  entry?: string;
 }): Promise<ChildLsp> {
-  const args = ['--import', 'tsx', path.join(CLI_ROOT, 'src', 'cli.ts'), 'lsp', '--stdio'];
+  const args = [
+    '--import',
+    'tsx',
+    o.entry ?? path.join(CLI_ROOT, 'src', 'cli.ts'),
+    'lsp',
+    '--stdio',
+  ];
   if (o.flags.enginesDir !== null) args.push('--engines-dir', o.flags.enginesDir);
   if (o.flags.rulesDir !== null) args.push('--rules-dir', o.flags.rulesDir);
   if (o.flags.logFile !== undefined) args.push('--log-file', o.flags.logFile);
@@ -186,6 +228,7 @@ export function startChildLsp(o: {
     cwd: CLI_ROOT,
     env: Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)),
     stdio: ['pipe', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
   });
   const out: Buffer[] = [];
   const err: Buffer[] = [];
@@ -202,7 +245,7 @@ export function startChildLsp(o: {
     fromServer: child.stdout,
     toServer: child.stdin,
     ended,
-    release: () => child.kill(),
+    release: () => void killTreeAsync(child.pid),
     endInput: () => child.stdin.end(),
   });
   return Promise.resolve(
@@ -210,6 +253,7 @@ export function startChildLsp(o: {
       stdoutBytes: () => Buffer.concat(out),
       stderr: () => Buffer.concat(err).toString('utf8'),
       pid: child.pid ?? -1,
+      kill: () => killTreeAsync(child.pid),
     }),
   );
 }

@@ -2,16 +2,17 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
-import { startChildLsp, type ChildLsp } from '../../test/lsp-client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { USAGE } from '../args';
+import { startChildLsp, stopChild, type ChildLsp } from '../../test/lsp-client';
 import { useTempDirs } from '../../test/tmp';
 
 const tmp = useTempDirs();
 const started: ChildLsp[] = [];
 
 afterEach(async () => {
-  // A child a failed test left running is ended (exit without shutdown) and awaited.
-  await Promise.all(started.splice(0).map((c) => c.endInput().catch(() => undefined)));
+  // A child a failed test left running is ended (input closed), and killed if it does not end.
+  await Promise.all(started.splice(0).map((c) => stopChild(c)));
 });
 
 interface Frames {
@@ -57,6 +58,15 @@ async function child(
   return lsp;
 }
 
+/** `work`, or a rejection after `ms`: a hung child fails the test instead of waiting for its timeout. */
+function within<T>(work: Promise<T>, ms = 20_000): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 const lspDirs = (dir: string): string[] =>
   readdirSync(dir).filter((n) => n.startsWith('qualor-lsp'));
 
@@ -71,7 +81,7 @@ describe('qualor lsp as a process', { timeout: 60_000 }, () => {
     const uri = pathToFileURL(file).href;
     await lsp.open(uri, 'python', 'import os\n');
     await lsp.pull(uri);
-    expect(await lsp.shutdownAndExit()).toBe(0);
+    expect(await within(lsp.shutdownAndExit())).toBe(0);
     const out = frames(lsp.stdoutBytes());
     expect(out.problem).toBeNull();
     expect(out.count).toBeGreaterThan(3);
@@ -83,11 +93,11 @@ describe('qualor lsp as a process', { timeout: 60_000 }, () => {
     const tmpDir = tmp();
     const lsp = await child(tmpDir);
     await lsp.initialize({ folders: [] });
-    await vi_waitFor(() => lspDirs(tmpDir).length === 1);
+    await vi.waitFor(() => expect(lspDirs(tmpDir)).toHaveLength(1), { timeout: 10_000 });
     const began = Date.now();
     await lsp.request('shutdown', undefined);
     await lsp.notify('exit', undefined);
-    expect(await lsp.exited).toBe(0);
+    expect(await within(lsp.exited, 5_000)).toBe(0);
     expect(Date.now() - began).toBeLessThan(5_000);
     expect(lspDirs(tmpDir)).toEqual([]);
   });
@@ -96,9 +106,21 @@ describe('qualor lsp as a process', { timeout: 60_000 }, () => {
     const tmpDir = tmp();
     const lsp = await child(tmpDir);
     await lsp.initialize({ folders: [] });
-    await vi_waitFor(() => lspDirs(tmpDir).length === 1);
-    expect(await lsp.endInput()).toBe(1);
+    await vi.waitFor(() => expect(lspDirs(tmpDir)).toHaveLength(1), { timeout: 10_000 });
+    expect(await within(lsp.endInput())).toBe(1);
     expect(lspDirs(tmpDir)).toEqual([]);
+  });
+
+  it('kills a child that ignores the closed input after the grace period', async () => {
+    const script = path.join(tmp(), 'hang.mjs');
+    writeFileSync(script, 'setInterval(() => undefined, 1000);');
+    const lsp = await startChildLsp({ flags: { enginesDir: null, rulesDir: null }, entry: script });
+    started.push(lsp);
+    const began = Date.now();
+    await stopChild(lsp, 500);
+    expect(Date.now() - began).toBeLessThan(15_000);
+    expect(await within(lsp.exited, 5_000)).not.toBe(0);
+    expect(() => process.kill(lsp.pid, 0)).toThrow();
   });
 
   it.each([
@@ -109,9 +131,9 @@ describe('qualor lsp as a process', { timeout: 60_000 }, () => {
     async (_name, extraArgs, flags) => {
       const lsp = await startChildLsp({ flags, extraArgs });
       started.push(lsp);
-      expect(await lsp.exited).toBe(2);
+      expect(await within(lsp.exited)).toBe(2);
       expect(lsp.stdoutBytes().length).toBe(0);
-      expect(lsp.stderr()).toMatch(/Usage:|qualor lsp/);
+      expect(lsp.stderr()).toContain(USAGE.split('\n').find((l) => l.includes('qualor lsp')));
     },
   );
 
@@ -127,7 +149,7 @@ describe('qualor lsp as a process', { timeout: 60_000 }, () => {
     const lsp = await child(tmpDir);
     await lsp.initialize({ folders: [] });
     expect(existsSync(stale)).toBe(false);
-    expect(await lsp.shutdownAndExit()).toBe(0);
+    expect(await within(lsp.shutdownAndExit())).toBe(0);
   });
 
   it.each([
@@ -146,18 +168,9 @@ describe('qualor lsp as a process', { timeout: 60_000 }, () => {
       await lsp.change(uri, version, `import os\n# ${version}\n`);
       expect(await lsp.pull(uri)).toMatchObject({ kind: 'full', items: [] });
     }
-    expect(await lsp.shutdownAndExit()).toBe(0);
+    expect(await within(lsp.shutdownAndExit())).toBe(0);
     const off = lsp.logMessages.filter((m) => m.message.includes('local analysis is off'));
     expect(off).toHaveLength(1);
     expect(frames(lsp.stdoutBytes()).problem).toBeNull();
   });
 });
-
-/** Polls `done` for up to 10 s. */
-async function vi_waitFor(done: () => boolean): Promise<void> {
-  const until = Date.now() + 10_000;
-  while (!done()) {
-    if (Date.now() > until) throw new Error('the condition did not hold within 10 s');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}

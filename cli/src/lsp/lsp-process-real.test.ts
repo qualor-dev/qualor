@@ -7,7 +7,7 @@ import { afterEach, expect, it } from 'vitest';
 import { describeWithLocalEngines, localEnginesDir, localRulesDir } from '../../test/analyzers';
 import { FIXTURES_DIR } from '../../test/fixtures';
 import { commitAll, gitSync, initRepo } from '../../test/git';
-import { startChildLsp, type ChildLsp } from '../../test/lsp-client';
+import { startChildLsp, stopChild, type ChildLsp } from '../../test/lsp-client';
 import { useTempDirs } from '../../test/tmp';
 import { analyzeFile } from './analyze-file';
 import { localDiagnostics } from './diagnostics';
@@ -18,7 +18,7 @@ const tmp = useTempDirs();
 const started: ChildLsp[] = [];
 
 afterEach(async () => {
-  await Promise.all(started.splice(0).map((c) => c.endInput().catch(() => undefined)));
+  await Promise.all(started.splice(0).map((c) => stopChild(c)));
 });
 
 /** What a test compares: the code, the severity and the range of each diagnostic, in one order. */
@@ -56,6 +56,7 @@ describeWithLocalEngines()(
         const config = parseConfig(parse(readFileSync(path.join(repo, 'qualor.yml'), 'utf8')));
 
         // What analyzeFile gives, file by file: the expected diagnostics.
+        const expectedClean = new Set<string>();
         const expected = new Map<string, ReturnType<typeof localDiagnostics>>();
         for (const relPath of gitSync(repo, 'ls-files').split('\n')) {
           const text = readFileSync(path.join(repo, ...relPath.split('/')), 'utf8');
@@ -76,6 +77,7 @@ describeWithLocalEngines()(
             local: result,
           });
           if (items.length > 0) expected.set(relPath, items);
+          else if (result.inScope) expectedClean.add(relPath);
         }
         expect(expected.size, `${fixture} gives no diagnostics at all`).toBeGreaterThan(0);
 
@@ -91,6 +93,15 @@ describeWithLocalEngines()(
           await lsp.save(uri);
           const got = await lsp.pullUntil(uri, (d) => d.length >= items.length, 120_000);
           expect(shape(got), relPath).toEqual(shape(items));
+        }
+        // A file the engines find nothing in gets no diagnostics through the child either.
+        const clean = [...expectedClean][0];
+        if (clean !== undefined) {
+          const abs = path.join(repo, ...clean.split('/'));
+          const uri = pathToFileURL(abs).href;
+          await lsp.open(uri, 'plaintext', readFileSync(abs, 'utf8'));
+          await lsp.save(uri);
+          expect(await lsp.pull(uri), clean).toMatchObject({ kind: 'full', items: [] });
         }
         expect(await lsp.shutdownAndExit()).toBe(0);
       },
