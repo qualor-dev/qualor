@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
+import { Console } from 'node:console';
 import { readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import { format } from 'node:util';
 import {
   CodeActionKind,
@@ -24,6 +26,7 @@ import {
   type WorkspaceFoldersChangeEvent,
 } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
+import { isInside } from '../analyzers/binary';
 import { killActiveProcesses } from '../analyzers/process';
 import { createProbeCache } from '../analyzers/runner';
 import type { LspFlags } from '../args';
@@ -31,7 +34,12 @@ import { CliError, type ExitCode } from '../errors';
 import { VERSION } from '../index';
 import type { CliIO } from '../io';
 import { parseLogLevel, type Logger, type LogLevel } from '../log';
-import { analyzeFile, type AnalyzeFileResult, type LocalEngine } from './analyze-file';
+import {
+  analyzeFile,
+  applicableEngines,
+  type AnalyzeFileResult,
+  type LocalEngine,
+} from './analyze-file';
 import { codeActionsFor } from './code-actions';
 import { createLspConnection, type LspConnection } from './connection';
 import { directoryProblem } from './engines';
@@ -68,12 +76,16 @@ export interface LspDeps {
   parentCheckMs?: number;
   /** Where the work directory is made (and stale ones swept); os.tmpdir() unless given. */
   tmpRoot?: string;
+  /** CONFIG_PULL_TIMEOUT_MS unless given (tests). */
+  configTimeoutMs?: number;
 }
 
 /** workspace/diagnostic/refresh requests within this time go out as one. */
 const REFRESH_COALESCE_MS = 50;
 /** Contracts §C5 initializationOptions: each a string of at most this many characters. */
 const MAX_CLIENT_FIELD_CHARS = 200;
+/** The longest a workspace/configuration pull is waited for before the defaults apply. */
+export const CONFIG_PULL_TIMEOUT_MS = 5_000;
 /** The longest the end of the session waits for the analyses, then the extension, to settle. */
 const TEARDOWN_WAIT_MS = 5_000;
 
@@ -102,26 +114,101 @@ const MESSAGE_TYPES: Readonly<Record<LogLevel, MessageType>> = {
   debug: MessageType.Log,
 };
 
-/** The console methods a library might call, and the log level each one writes at. */
-const CONSOLE_LEVELS = {
+/** The console methods that write one message, and the level each writes at. */
+const CONSOLE_LEVELS: Readonly<Record<string, LogLevel>> = {
   log: 'info',
   info: 'info',
   debug: 'debug',
-  trace: 'debug',
   warn: 'warn',
   error: 'error',
-} as const satisfies Record<string, LogLevel>;
+};
+/** Console functions that write nothing (a constructor, a factory of other consoles, a task). */
+const CONSOLE_KEPT: ReadonlySet<string> = new Set(['Console', 'context', 'createTask']);
 
-/** Sends console output to `log` (stdout carries the protocol only); returns the undo. */
-function routeConsole(log: Logger): () => void {
+const LF = '\n';
+
+/** A stream that hands each line written to it to `write`. */
+function lineSink(write: (line: string) => void): Writable {
+  let pending = '';
+  return new Writable({
+    write(chunk: Buffer | string, _encoding, done) {
+      pending += String(chunk);
+      for (let i = pending.indexOf(LF); i >= 0; i = pending.indexOf(LF)) {
+        write(pending.slice(0, i));
+        pending = pending.slice(i + 1);
+      }
+      done();
+    },
+  });
+}
+
+/** Every function of the console, own or inherited, but those that write nothing. */
+function consoleFunctions(target: Record<string, unknown>): string[] {
+  const names = new Set<string>();
+  for (let o: object | null = target; o !== null && o !== Object.prototype;) {
+    for (const name of Object.getOwnPropertyNames(o)) {
+      if (!CONSOLE_KEPT.has(name) && !name.startsWith('_') && typeof target[name] === 'function') {
+        names.add(name);
+      }
+    }
+    o = Object.getPrototypeOf(o) as object | null;
+  }
+  return [...names];
+}
+
+/**
+ * While sessions run, every console function writes to the newest session's log: stdout carries
+ * the protocol only, in Node and in Bun. Sessions may overlap (tests run several in one process)
+ * and end in any order; the console is restored when the last one ends.
+ */
+const consoleRoute: { logs: Logger[]; restore: (() => void) | null } = {
+  logs: [],
+  restore: null,
+};
+
+function installConsoleRoute(): () => void {
   const target = console as unknown as Record<string, unknown>;
-  const saved = new Map<string, unknown>();
-  for (const [name, level] of Object.entries(CONSOLE_LEVELS)) {
-    saved.set(name, target[name]);
-    target[name] = (...args: unknown[]) => log[level](format(...args));
+  const newest = (): Logger | undefined => consoleRoute.logs.at(-1);
+  // table, dir, count, group, trace, assert…: formatted by a Console of our own, its stdout lines
+  // at info and its stderr lines at warn.
+  const sink = new Console({
+    stdout: lineSink((line) => newest()?.info(line)),
+    stderr: lineSink((line) => newest()?.warn(line)),
+    colorMode: false,
+  }) as unknown as Record<string, unknown>;
+  const saved: Array<{ name: string; own: boolean; value: unknown }> = [];
+  for (const name of consoleFunctions(target)) {
+    saved.push({ name, own: Object.hasOwn(target, name), value: target[name] });
+    const level = CONSOLE_LEVELS[name];
+    const formatted = sink[name];
+    target[name] =
+      level !== undefined
+        ? (...args: unknown[]) => newest()?.[level](format(...args))
+        : typeof formatted === 'function'
+          ? (formatted as (...args: unknown[]) => unknown).bind(sink)
+          : (...args: unknown[]) => newest()?.info(format(...args));
   }
   return () => {
-    for (const [name, fn] of saved) target[name] = fn;
+    for (const { name, own, value } of saved) {
+      // An inherited one shows through again once our own property is gone.
+      if (own) target[name] = value;
+      else Reflect.deleteProperty(target, name);
+    }
+  };
+}
+
+/** Routes the console to `log` until the returned function is called. */
+function routeConsole(log: Logger): () => void {
+  consoleRoute.logs.push(log);
+  consoleRoute.restore ??= installConsoleRoute();
+  let routed = true;
+  return () => {
+    if (!routed) return;
+    routed = false;
+    consoleRoute.logs.splice(consoleRoute.logs.lastIndexOf(log), 1);
+    if (consoleRoute.logs.length > 0) return;
+    consoleRoute.restore?.();
+    consoleRoute.restore = null;
   };
 }
 
@@ -175,6 +262,23 @@ function clientInfo(options: unknown): LspClientInfo | null {
   return { clientName, clientVersion, uriScheme };
 }
 
+/** The local engines in the order analyzeFile lists their skip reasons. */
+const ENGINE_ORDER: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
+
+/** `result` with a skip reason for each withheld engine that would have analysed its file. */
+function withWithheld(
+  result: AnalyzeFileResult,
+  withheld: ReadonlyMap<LocalEngine, string>,
+): AnalyzeFileResult {
+  if (withheld.size === 0 || result.file === null) return result;
+  const added = applicableEngines(result.file.language, new Set(withheld.keys())).map((engine) => ({
+    engine,
+    reason: withheld.get(engine) ?? '',
+  }));
+  const order = (s: { engine: LocalEngine }) => ENGINE_ORDER.indexOf(s.engine);
+  return { ...result, skipped: [...result.skipped, ...added].sort((a, b) => order(a) - order(b)) };
+}
+
 const sameSettings = (a: QualorSettings, b: QualorSettings): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -208,6 +312,9 @@ class Session {
   private client: LspClientInfo | null = null;
   private caps = { configuration: false, refresh: false, dynamic: false, folders: false };
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The time limits of settings pulls still waited for. */
+  private readonly pullTimers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly configTimeoutMs: number;
   /** The newest settings pull; an older one's answer is dropped. */
   private pulls = 0;
   private ended = false;
@@ -224,6 +331,7 @@ class Session {
     this.workDir = createLspWorkDir(tmpRoot);
     this.extension = deps.extension ?? LOCAL_ONLY;
     this.analyze = deps.analyze ?? analyzeFile;
+    this.configTimeoutMs = deps.configTimeoutMs ?? CONFIG_PULL_TIMEOUT_MS;
     this.dirs = {
       enginesDir: offReason(flags.enginesDir, 'engines') === null ? (flags.enginesDir ?? '') : '',
       rulesDir: offReason(flags.rulesDir, 'rules') === null ? (flags.rulesDir ?? '') : '',
@@ -261,11 +369,18 @@ class Session {
     c.listen();
 
     const code = await this.lsp.exited;
-    // Without shutdown nothing has stopped the engines yet: kill every tree at once.
-    if (!this.lsp.shutdownReceived()) killActiveProcesses();
-    await this.tearDown();
-    this.log.attach(() => undefined);
-    this.lsp.dispose();
+    try {
+      // Without shutdown nothing has stopped the engines yet: kill every tree at once.
+      if (!this.lsp.shutdownReceived()) killActiveProcesses();
+    } finally {
+      try {
+        await this.tearDown();
+      } finally {
+        // Whatever failed above: the connection ends and the input is released.
+        this.log.attach(() => undefined);
+        this.lsp.dispose();
+      }
+    }
     return code;
   }
 
@@ -442,13 +557,14 @@ class Session {
       return null;
     }
     const started = performance.now();
-    const result = await this.analyze(
+    const withheld = this.withheld(engines);
+    const analysed = await this.analyze(
       {
         root: folder.root,
         relPath,
         text: doc.text,
         config: config.config,
-        engines: { ...this.dirs, enabled: engines },
+        engines: { ...this.dirs, enabled: new Set([...engines].filter((e) => !withheld.has(e))) },
         workDir: this.workDir,
         signal,
       },
@@ -459,6 +575,7 @@ class Session {
         onSecrets: (texts) => this.log.addSecrets(texts),
       },
     );
+    const result = withWithheld(analysed, withheld);
     // Not given (or empty) is said once, by the info line at initialized.
     const quiet = new Set([
       directoryProblem('', folder.root, 'engines'),
@@ -476,6 +593,31 @@ class Session {
       `${relPath} (version ${doc.version}) in ${folder.uri}: ${result.findings.length} finding(s) from ${[...engines].join(', ') || 'no engine'} in ${Math.round(performance.now() - started)} ms`,
     );
     return result;
+  }
+
+  /**
+   * The engines a directory inside any workspace folder's root withholds, and why: an engines
+   * directory every engine, a rules directory the qualor engine (design §7.4 Safety). analyzeFile
+   * refuses one inside the document's own folder; this covers the other folders of the workspace.
+   */
+  private withheld(engines: ReadonlySet<LocalEngine>): Map<LocalEngine, string> {
+    const owner = (dir: string): LspFolder | undefined =>
+      dir === '' ? undefined : this.folderList().find((f) => isInside(f.root, dir));
+    const out = new Map<LocalEngine, string>();
+    const enginesIn = owner(this.dirs.enginesDir);
+    if (enginesIn !== undefined) {
+      const reason = `--engines-dir lies inside the workspace folder ${enginesIn.uri}; engines are never taken from a repository`;
+      for (const engine of engines) out.set(engine, reason);
+      return out;
+    }
+    const rulesIn = owner(this.dirs.rulesDir);
+    if (rulesIn !== undefined && engines.has('qualor')) {
+      out.set(
+        'qualor',
+        `--rules-dir lies inside the workspace folder ${rulesIn.uri}; rules are never taken from a repository`,
+      );
+    }
+    return out;
   }
 
   /**
@@ -524,15 +666,49 @@ class Session {
   }
 
   /**
-   * Pulls the qualor section of every folder (the defaults without workspace/configuration or
-   * when the pull fails). The documents of the folders whose settings arrived or changed are
-   * analysed again, the extension hears of it and the client is asked to pull.
+   * Pulls the qualor section of every folder: the defaults without workspace/configuration, when
+   * the pull fails or, for the folders still waiting, when no answer comes within the time limit.
    */
   private async pullSettings(): Promise<void> {
+    // Nothing is asked of the client once the session is ending.
+    if (this.ended) return;
     const seq = ++this.pulls;
     const states = [...this.folders.values()];
     if (states.length === 0) return;
-    const values = await this.readSettings(states);
+    const answer = this.readSettings(states);
+    const first = await this.within(answer, this.configTimeoutMs);
+    if (first !== 'late') {
+      this.applySettings(seq, states, first.value);
+      return;
+    }
+    if (this.ended || seq !== this.pulls) return;
+    // A client that does not answer must not hold every folder back: the defaults apply to the
+    // folders still waiting, and the answer, if it comes, applies as a settings change.
+    for (const s of states) {
+      this.log.once(
+        `${s.folder.uri}|settings late`,
+        'warn',
+        `the qualor settings of ${s.folder.uri} did not arrive within ${this.configTimeoutMs} ms, so the defaults apply until they do`,
+      );
+    }
+    this.applySettings(
+      seq,
+      states.filter((s) => !s.ready),
+      states.filter((s) => !s.ready).map(() => DEFAULT_SETTINGS),
+    );
+    this.applySettings(seq, states, await answer);
+  }
+
+  /**
+   * Takes the settings of a pull that is still the newest. The documents of the folders whose
+   * settings arrived or changed are analysed again, the extension hears of it and the client is
+   * asked to pull.
+   */
+  private applySettings(
+    seq: number,
+    states: readonly FolderState[],
+    values: readonly QualorSettings[],
+  ): void {
     if (this.ended || seq !== this.pulls) return;
     const changed = states.filter((s, i) => {
       if (this.folders.get(s.folder.uri) !== s) return false;
@@ -552,6 +728,23 @@ class Session {
     this.refresh();
   }
 
+  /** `work`'s value, or 'late' once `ms` passed; the timer is cleared either way, and at teardown. */
+  private within<T>(work: Promise<T>, ms: number): Promise<{ value: T } | 'late'> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pullTimers.delete(timer);
+        resolve('late');
+      }, ms);
+      this.pullTimers.add(timer);
+      void work.then((value) => {
+        clearTimeout(timer);
+        this.pullTimers.delete(timer);
+        resolve({ value });
+      });
+    });
+  }
+
+  /** The folders' settings; the defaults when the client cannot give them. Never rejects. */
   private async readSettings(states: readonly FolderState[]): Promise<QualorSettings[]> {
     if (!this.caps.configuration) return states.map(() => DEFAULT_SETTINGS);
     try {
@@ -617,6 +810,8 @@ class Session {
     this.ended = true;
     if (this.refreshTimer !== null) clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
+    for (const timer of this.pullTimers) clearTimeout(timer);
+    this.pullTimers.clear();
     for (const s of this.folders.values()) s.markReady();
     await this.settled('the local analyses', this.scheduler.dispose());
     await this.settled(

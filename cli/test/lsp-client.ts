@@ -284,11 +284,12 @@ export function startInProcessLsp(o: {
       return (actions ?? []).filter((a): a is CodeAction => typeof a.command !== 'string');
     },
     request<R>(method: string, params: unknown, token?: CancellationToken): Promise<R> {
-      return (
-        token === undefined
-          ? client.sendRequest(method, params)
-          : client.sendRequest(method, params, token)
-      ) as Promise<R>;
+      // Undefined params send none (jsonrpc would send [null]), as for shutdown.
+      const args: unknown[] = [
+        ...(params === undefined ? [] : [params]),
+        ...(token === undefined ? [] : [token]),
+      ];
+      return client.sendRequest<R>(method, ...args);
     },
     notify: (method, params) => client.sendNotification(method, params),
     nextNotification(method, timeoutMs = DEFAULT_TIMEOUT_MS) {

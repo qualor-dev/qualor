@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { contextHash, lineHash, splitSourceLines, type ReportFinding } from '@qualor/shared';
 import {
@@ -18,6 +19,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Analyzer } from '../analyzers/types';
 import { parseCommandLine, type LspFlags } from '../args';
 import { VERSION } from '../index';
+import { createLogger } from '../log';
+import { captureIO } from '../../test/io';
 import { startInProcessLsp, type TestLsp } from '../../test/lsp-client';
 import { fakeEngines } from '../../test/lsp-parity';
 import { useTempDirs, writeTree } from '../../test/tmp';
@@ -32,11 +35,14 @@ import {
 import { SHOW_RULE_COMMAND } from './code-actions';
 import type { QualorDiagnosticData } from './diagnostics';
 import { LOCAL_ONLY, type DiagnosticsInput, type LspExtension, type LspHost } from './host';
-import { serverCapabilities, type LspDeps } from './run';
+import { runLsp, serverCapabilities, type LspDeps } from './run';
 import { LSP_DEBOUNCE_MS } from './scheduler';
 
-/** Counts killActiveProcesses calls (it still kills): only an exit without shutdown makes one. */
-const kills = vi.hoisted(() => ({ count: 0 }));
+/**
+ * Counts killActiveProcesses calls (it still kills): only an exit without shutdown makes one.
+ * `fail` makes the next call throw once.
+ */
+const kills = vi.hoisted(() => ({ count: 0, fail: false }));
 vi.mock('../analyzers/process', async (importOriginal) => {
   const actual = await importOriginal<{ killActiveProcesses(): void }>();
   return {
@@ -44,6 +50,10 @@ vi.mock('../analyzers/process', async (importOriginal) => {
     killActiveProcesses: () => {
       kills.count++;
       actual.killActiveProcesses();
+      if (kills.fail) {
+        kills.fail = false;
+        throw new Error('killing the engines failed');
+      }
     },
   };
 });
@@ -957,10 +967,27 @@ describe('qualor lsp', () => {
     await lsp.open(uri, 'python', 'print(1)\n');
     await lsp.pullUntil(uri, (d) => d.length === 1);
     console.log('a stray console line');
+    console.dir({ marker: 'dir-marker' });
+    console.table([{ marker: 'table-marker' }]);
+    console.count('count-marker');
+    console.group('group-marker');
+    console.groupEnd();
+    console.trace('trace-marker');
+    console.assert(false, 'assert-marker');
     expect(await lsp.shutdownAndExit()).toBe(0);
     expect(console.log).toBe(original);
     const written = readFileSync(logFile, 'utf8');
     expect(written).toMatch(/ INFO .*a stray console line/);
+    for (const marker of [
+      'dir-marker',
+      'table-marker',
+      'count-marker: 1',
+      'group-marker',
+      'trace-marker',
+      'assert-marker',
+    ]) {
+      expect(written, marker).toContain(marker);
+    }
     expect(written).toMatch(/ INFO .*--engines-dir/);
     expect(written).not.toMatch(/ DEBUG /);
     expect(lsp.logMessages.some((m) => m.type === MessageType.Log)).toBe(false);
@@ -973,5 +1000,142 @@ describe('qualor lsp', () => {
     const lsp = await start({ flags: { logFile }, deps: { tmpRoot } });
     expect(await lsp.exited).toBe(2);
     expect(workDirsIn(tmpRoot)).toEqual([]);
+  });
+
+  it('applies the default settings when the client does not answer workspace/configuration in time, and warns once per folder', async () => {
+    const folder = folderWith();
+    const uri = folder.file('app/main.py');
+    const { analyze, calls } = fakeAnalyze();
+    const lsp = await start({ deps: { analyze, configTimeoutMs: 200 } });
+    lsp.onRequest('workspace/configuration', () => new Promise(() => undefined));
+    await lsp.initialize({ folders: [folder.uri] });
+    const opened = performance.now();
+    await lsp.open(uri, 'python', 'eval(x)\nprint(x)\n');
+    expect(await lsp.pullUntil(uri, (d) => d.length === 2, 3_000)).toHaveLength(2);
+    expect(performance.now() - opened).toBeLessThan(3_000);
+    expect(calls.map((c) => c.enabled)).toEqual([['gitleaks', 'qualor', 'ruff']]);
+    // A second pull left unanswered too says nothing more.
+    await lsp.notify('workspace/didChangeConfiguration', { settings: null });
+    await vi.waitFor(() => expect(configurationPulls(lsp)).toHaveLength(2));
+    await delay(400);
+    const late = warnings(lsp.logMessages).filter((m) => m.message.includes('did not arrive'));
+    expect(late).toHaveLength(1);
+    expect(late[0]?.message).toContain(folder.uri);
+    expect(await lsp.shutdownAndExit()).toBe(0);
+  });
+
+  it('applies settings that arrive after the timeout as a settings change', async () => {
+    const folder = folderWith();
+    const uri = folder.file('app/main.py');
+    const { analyze, calls } = fakeAnalyze();
+    const configuration = gate();
+    const lsp = await start({ deps: { analyze, configTimeoutMs: 100 } });
+    lsp.onRequest('workspace/configuration', async (params) => {
+      await configuration.wait;
+      return (params as ConfigurationParams).items.map(() => ({ localAnalysis: { ruff: false } }));
+    });
+    await lsp.initialize({ folders: [folder.uri] });
+    await lsp.open(uri, 'python', 'print(x)\n');
+    expect(await lsp.pullUntil(uri, (d) => d.length === 1, 3_000)).toHaveLength(1);
+    configuration.open();
+    expect(await lsp.pullUntil(uri, (d) => d.length === 0)).toEqual([]);
+    expect(calls.at(-1)?.enabled).toEqual(['gitleaks', 'qualor']);
+    expect(await lsp.shutdownAndExit()).toBe(0);
+  });
+
+  it("refuses an engines or rules directory inside any workspace folder, not only the document's own", async () => {
+    const a = folderWith({ 'app/a.py': 'print(1)\n' });
+    const b = folderWith({ 'tools/bin/README.txt': 'x\n', 'tools/rules/README.txt': 'x\n' });
+    const cases = [
+      {
+        flags: { enginesDir: path.join(b.dir, 'tools', 'bin'), rulesDir: filledDir() },
+        withheld: ['qualor', 'gitleaks', 'ruff'],
+        dir: '--engines-dir',
+      },
+      {
+        flags: { enginesDir: filledDir(), rulesDir: path.join(b.dir, 'tools', 'rules') },
+        withheld: ['qualor'],
+        dir: '--rules-dir',
+      },
+    ];
+    for (const { flags, withheld, dir } of cases) {
+      const fakes = fakeEngines();
+      const prepares = new Map(
+        (['qualor', 'gitleaks', 'ruff'] as const).map((id) => {
+          const spy = vi.fn(fakes[id].prepare);
+          fakes[id] = { ...fakes[id], prepare: spy };
+          return [id, spy] as const;
+        }),
+      );
+      const rec = recording();
+      const lsp = await start({
+        flags,
+        deps: { analyze: withFakeEngines(fakes), extension: rec.extension },
+      });
+      await lsp.initialize({ folders: [a.uri, b.uri] });
+      const uri = a.file('app/a.py');
+      await lsp.open(uri, 'python', 'print(1)\n');
+      await lsp.pullUntil(uri, () => true);
+      const skipped = rec.inputs.at(-1)?.local?.skipped ?? [];
+      expect(skipped.map((s) => s.engine)).toEqual(withheld);
+      for (const s of skipped) {
+        expect(s.reason).toContain(`${dir} lies inside the workspace folder ${b.uri}`);
+      }
+      for (const [id, spy] of prepares) {
+        expect(spy.mock.calls.length > 0, id).toBe(!withheld.includes(id));
+      }
+      expect(warnings(lsp.logMessages).some((m) => m.message.includes(`${dir} lies inside`))).toBe(
+        true,
+      );
+      expect(await lsp.shutdownAndExit()).toBe(0);
+    }
+  });
+
+  it('destroys its input stream itself when the session ends, even when cleaning up fails', async () => {
+    for (const fail of [false, true]) {
+      const tmpRoot = tmp('qualor-lsp-tmproot-');
+      const input = new PassThrough();
+      const output = new PassThrough();
+      const done = runLsp(
+        { enginesDir: null, rulesDir: null },
+        captureIO().io,
+        createLogger('error', () => undefined),
+        { input, output, tmpRoot },
+      );
+      kills.fail = fail;
+      input.end();
+      if (fail) await expect(done).rejects.toThrow('killing the engines failed');
+      else expect(await done).toBe(1);
+      expect(input.destroyed).toBe(true);
+      expect(workDirsIn(tmpRoot)).toEqual([]);
+    }
+  });
+
+  it('keeps console output routed while another session still runs, whichever ends first', async () => {
+    const original = console.log;
+    const fileA = path.join(tmp('qualor-lsp-log-'), 'a.log');
+    const fileB = path.join(tmp('qualor-lsp-log-'), 'b.log');
+    const a = await start({ flags: { logFile: fileA } });
+    await a.initialize({ folders: [folderWith().uri] });
+    const b = await start({ flags: { logFile: fileB } });
+    await b.initialize({ folders: [folderWith().uri] });
+    expect(await a.shutdownAndExit()).toBe(0);
+    expect(console.log).not.toBe(original);
+    console.log('after the first session ended');
+    expect(await b.shutdownAndExit()).toBe(0);
+    expect(console.log).toBe(original);
+    expect(readFileSync(fileB, 'utf8')).toContain('after the first session ended');
+    expect(readFileSync(fileA, 'utf8')).not.toContain('after the first session ended');
+  });
+
+  it('sends no workspace/configuration pull after shutdown', async () => {
+    const lsp = await start();
+    await lsp.initialize({ folders: [folderWith().uri] });
+    await vi.waitFor(() => expect(configurationPulls(lsp)).toHaveLength(1));
+    await lsp.request('shutdown', undefined);
+    await lsp.notify('workspace/didChangeConfiguration', { settings: null });
+    await delay(150);
+    expect(configurationPulls(lsp)).toHaveLength(1);
+    expect(await lsp.exitOnly()).toBe(0);
   });
 });
