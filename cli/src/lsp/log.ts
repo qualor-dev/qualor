@@ -30,7 +30,12 @@ function normalise(text: string): string {
  * it readable.
  */
 export function maskLogLine(line: string, secrets: readonly string[]): string {
-  const masked = maskSecrets(normalise(line), prepareSecrets(secrets.map(normalise)))
+  return maskWithPrepared(line, prepareSecrets(secrets.map(normalise)));
+}
+
+/** `maskLogLine` with secrets already normalised and prepared (LspLog caches them). */
+function maskWithPrepared(line: string, prepared: readonly string[]): string {
+  const masked = maskSecrets(normalise(line), prepared)
     .text.replace(QUALOR_TOKEN, REDACTED)
     .replace(AUTHORIZATION, `$1${REDACTED}`)
     .replace(BEARER, `$1${REDACTED}`);
@@ -131,7 +136,7 @@ export class LspLog implements Logger {
     if (this.closed || !this.wanted(level)) return;
     let line: string;
     try {
-      line = maskLogLine(message, this.preparedSecrets());
+      line = maskWithPrepared(message, this.preparedSecrets());
     } catch {
       return;
     }
@@ -160,7 +165,10 @@ export class LspLog implements Logger {
         this.writeFailed = true;
         this.forward(
           'warn',
-          maskLogLine(`log file write failed: ${(e as Error).message}`, this.preparedSecrets()),
+          maskWithPrepared(
+            `log file write failed: ${(e as Error).message}`,
+            this.preparedSecrets(),
+          ),
         );
       }
     }
@@ -184,7 +192,10 @@ export class LspLog implements Logger {
         this.rotationFailed = true;
         this.forward(
           'warn',
-          maskLogLine(`log file rotation failed: ${(e as Error).message}`, this.preparedSecrets()),
+          maskWithPrepared(
+            `log file rotation failed: ${(e as Error).message}`,
+            this.preparedSecrets(),
+          ),
         );
       }
     }
