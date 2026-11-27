@@ -1,0 +1,180 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { authorizeUrl, PENDING_TTL_MS, PendingSignIns, type PendingSignIn } from './authorize';
+import type { AuthServerMetadata } from './metadata';
+
+const ISS = 'https://q.example.com';
+const metadata: AuthServerMetadata = {
+  issuer: ISS,
+  authorizationEndpoint: `${ISS}/oauth/authorize`,
+  tokenEndpoint: `${ISS}/oauth/token`,
+  revocationEndpoint: `${ISS}/oauth/revoke`,
+  registrationEndpoint: `${ISS}/oauth/register`,
+  cimdSupported: true,
+};
+const CIMD = 'https://qualor.dev/clients/vscode/abcdefghijklmnopqrstuvwx.json';
+const S = 'state-1';
+const C = 'challenge-1';
+const REDIRECT = 'vscode://qualor.qualor-vscode/auth';
+
+const pending = (over: Partial<PendingSignIn> = {}): PendingSignIn => ({
+  serverUrl: ISS,
+  issuer: ISS,
+  state: S,
+  verifier: 'v',
+  clientId: CIMD,
+  redirectUri: REDIRECT,
+  ...over,
+});
+
+describe('authorizeUrl', () => {
+  const raw = authorizeUrl({
+    metadata,
+    clientId: CIMD,
+    redirectUri: REDIRECT,
+    state: S,
+    challenge: C,
+  });
+  it('builds the authorization URL', () => {
+    const u = new URL(raw);
+    expect(u.origin + u.pathname).toBe(`${ISS}/oauth/authorize`);
+    expect(Object.fromEntries(u.searchParams)).toEqual({
+      response_type: 'code',
+      client_id: CIMD,
+      redirect_uri: REDIRECT,
+      scope: 'api:read api:write',
+      state: S,
+      code_challenge: C,
+      code_challenge_method: 'S256',
+      resource: 'https://q.example.com/api',
+    });
+  });
+  it('encodes spaces as %20, never +', () => {
+    expect(raw).toContain('scope=api%3Aread%20api%3Awrite');
+    expect(raw).not.toContain('+');
+  });
+});
+
+describe('PendingSignIns', () => {
+  afterEach(() => vi.useRealTimers());
+  const q = (o: Record<string, string>) => new URLSearchParams(o).toString();
+  const make = (now = () => 1000) => ({
+    pend: new PendingSignIns(now),
+    ctl: new AbortController(),
+  });
+
+  it('hands the code to the sign-in whose state matches, once', async () => {
+    const { pend, ctl } = make();
+    const p = pend.start(pending(), ctl.signal);
+    expect(pend.deliver(`?${q({ state: S, iss: ISS, code: 'abc' })}`)).toEqual({
+      result: 'delivered',
+    });
+    await expect(p).resolves.toEqual({ code: 'abc' });
+    expect(pend.deliver(q({ state: S, iss: ISS, code: 'abc' }))).toEqual({
+      result: 'ignored',
+      reason: 'unknown-state',
+    });
+  });
+
+  it('ignores a callback with an unknown state and keeps the sign-in waiting', async () => {
+    const { pend, ctl } = make();
+    const p = pend.start(pending(), ctl.signal);
+    expect(pend.deliver(q({ state: 'other', iss: ISS, code: 'x' }))).toEqual({
+      result: 'ignored',
+      reason: 'unknown-state',
+    });
+    expect(pend.deliver(q({ code: 'x' }))).toEqual({ result: 'ignored', reason: 'no-state' });
+    pend.deliver(q({ state: S, iss: ISS, code: 'good' }));
+    await expect(p).resolves.toEqual({ code: 'good' });
+  });
+
+  it('never throws, whatever the input', () => {
+    const { pend } = make();
+    expect(() => pend.deliver('%E0%A4%A&&=&state')).not.toThrow();
+    expect(pend.deliver('')).toEqual({ result: 'ignored', reason: 'no-state' });
+  });
+
+  it('ignores a callback after ten minutes', async () => {
+    let t = 1000;
+    const { pend, ctl } = make(() => t);
+    const p = pend.start(pending(), ctl.signal);
+    const caught = p.catch((e: unknown) => e);
+    t += PENDING_TTL_MS + 1;
+    expect(pend.deliver(q({ state: S, iss: ISS, code: 'late' }))).toEqual({
+      result: 'ignored',
+      reason: 'expired',
+    });
+    expect(String(await caught)).toContain('timed out');
+    expect(pend.deliver(q({ state: S, iss: ISS, code: 'late' }))).toEqual({
+      result: 'ignored',
+      reason: 'unknown-state',
+    });
+  });
+
+  it('times out by its own timer and forgets the state', async () => {
+    vi.useFakeTimers();
+    const { pend, ctl } = make();
+    const p = pend.start(pending(), ctl.signal);
+    const caught = p.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(PENDING_TTL_MS);
+    expect(String(await caught)).toContain('timed out');
+    expect(pend.deliver(q({ state: S, iss: ISS, code: 'x' }))).toEqual({
+      result: 'ignored',
+      reason: 'unknown-state',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('rejects with AbortError on abort and clears the timer', async () => {
+    vi.useFakeTimers();
+    const { pend, ctl } = make();
+    const p = pend.start(pending(), ctl.signal);
+    const caught = p.catch((e: unknown) => e);
+    ctl.abort();
+    expect(await caught).toMatchObject({ name: 'AbortError' });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(pend.deliver(q({ state: S, iss: ISS, code: 'x' }))).toMatchObject({ result: 'ignored' });
+  });
+
+  it('fails the sign-in when iss names another issuer or is missing', async () => {
+    for (const extra of [{ iss: 'https://evil.example.com' }, {}] as Record<string, string>[]) {
+      const { pend, ctl } = make();
+      const p = pend.start(pending(), ctl.signal);
+      pend.deliver(q({ state: S, code: 'c', ...extra }));
+      await expect(p).resolves.toEqual({ error: 'The answer came from another server.' });
+    }
+  });
+
+  it("fails the sign-in with the server's error description", async () => {
+    const { pend, ctl } = make();
+    const p = pend.start(pending(), ctl.signal);
+    pend.deliver(
+      q({
+        state: S,
+        iss: ISS,
+        error: 'access_denied',
+        error_description: `no\u0000\u001b${'x'.repeat(400)}`,
+      }),
+    );
+    const answer = (await p) as { error: string };
+    expect(answer.error).toBe(`no${'x'.repeat(298)}`);
+
+    const second = pend.start(pending({ state: 'S2' }), ctl.signal);
+    pend.deliver(q({ state: 'S2', iss: ISS, error: 'access_denied' }));
+    await expect(second).resolves.toEqual({
+      error: 'The server refused the sign-in (access_denied).',
+    });
+  });
+
+  it('a new sign-in to the same server replaces the waiting one', async () => {
+    const { pend, ctl } = make();
+    const first = pend.start(pending(), ctl.signal);
+    const firstCaught = first.catch((e: unknown) => e);
+    const second = pend.start(pending({ state: 'S2' }), ctl.signal);
+    expect(await firstCaught).toMatchObject({ name: 'AbortError' });
+    expect(pend.deliver(q({ state: S, iss: ISS, code: 'old' }))).toMatchObject({
+      reason: 'unknown-state',
+    });
+    pend.deliver(q({ state: 'S2', iss: ISS, code: 'new' }));
+    await expect(second).resolves.toEqual({ code: 'new' });
+  });
+});
