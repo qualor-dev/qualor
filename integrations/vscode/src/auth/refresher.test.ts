@@ -224,6 +224,39 @@ describe('TokenRefresher', () => {
     t.clock.set(t.initial.expiresAt! - 1_000);
     expect(await refresher.current(URL_)).toEqual(t.initial);
     expect(t.signedOut).toEqual([]);
+    expect(t.logs).toEqual([
+      'Could not refresh the session for q.example.com: The server refused (HTTP 500).',
+    ]);
+  });
+
+  it('signs out when the server no longer knows the client', async () => {
+    const t = setup();
+    const { sessions, refresher } = t.refresherOn(t.backing, {
+      refresh: () =>
+        Promise.resolve({ ok: false, error: 'invalid_client', message: 'unknown editor' }),
+    });
+    await sessions.write(t.initial);
+    t.clock.set(t.initial.expiresAt! - 1_000);
+    expect(await refresher.current(URL_)).toBeNull();
+    expect(t.signedOut).toEqual([
+      [URL_, 'Your Qualor session for q.example.com ended. Sign in again.'],
+    ]);
+    expect(await sessions.read(URL_)).toBeNull();
+  });
+
+  it('adopts the newer stored token when the server answers invalid_client', async () => {
+    const t = setup();
+    const { sessions, refresher } = t.refresherOn(t.backing, {
+      refresh: async (s) => {
+        await sessions.write({ ...s, ...t.grant.issue() });
+        return { ok: false, error: 'invalid_client', message: 'unknown editor' };
+      },
+    });
+    await sessions.write(t.initial);
+    t.clock.set(t.initial.expiresAt! - 1_000);
+    const s = await refresher.current(URL_);
+    expect(s).toEqual(await sessions.read(URL_));
+    expect(t.signedOut).toEqual([]);
   });
 
   it('signs out a personal token the server refused', async () => {

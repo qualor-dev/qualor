@@ -88,7 +88,8 @@ export class TokenRefresher {
       return t ?? next;
     }
 
-    if (result.error === 'invalid_grant') {
+    // invalid_client is not transient (client deleted, CIMD/DCR off): same as a revoked grant.
+    if (result.error === 'invalid_grant' || result.error === 'invalid_client') {
       const t = await sessions.read(serverUrl);
       if (t && t.refreshToken !== s.refreshToken) return t;
       await this.signOut(serverUrl, `Your Qualor session for ${host} ended. Sign in again.`);
