@@ -36,7 +36,7 @@ export function gitProbe(env: Readonly<Record<string, string | undefined>>): Git
   };
 }
 
-const SCP = /^([^@/\\s:]+)@([^@/\\s:]+):(?!\/\/)(\S+)$/;
+const SCP = /^([^@/\\\s:]+)@([^@/\\\s:]+):(?!\/\/)(\S+)$/;
 
 /**
  * The remote for `GET /projects/by-repository`: http(s) loses its userinfo; ssh:// and the scp
