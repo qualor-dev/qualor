@@ -336,12 +336,8 @@ on the [MCP address](./mcp.md). You see these apps in **Settings → Connected a
 them there. An administrator can do the same for any user. They do not appear under **Access
 tokens**.
 
-Editor extensions, such as the Qualor extension for VS Code, sign in the same way. Their login works
-on the REST API (`/api/v0`) only, never on `/mcp`, and an MCP app's login works on `/mcp` only.
-The consent page asks "Read your projects and issues", and optionally "Change issue statuses and use
-the AI assistant". With that box, the extension may mark issues and ask the AI assistant to explain
-or fix, and nothing else. Every other change answers 403 `INSUFFICIENT_SCOPE`. Your role still
-decides. Details are in [MCP](./mcp.md#editor-extensions).
+Editor extensions, such as the Qualor extension for VS Code, sign in the same way, but their login
+works on the REST API only ([Editor extensions](./mcp.md#editor-extensions)).
 
 ### Which token where
 

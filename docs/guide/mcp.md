@@ -95,12 +95,11 @@ at the project's main branch.
   assistant and changing an issue's status need Maintainer or above, as in the web UI
   ([Roles](./roles-and-audit.md#roles)). Anything you could not do yourself answers "forbidden".
 - **An agent allowed only to read cannot change an issue**, whatever it tries.
-- **An editor extension gets less than an MCP app.** The [Qualor extension for VS Code](#editor-extensions) and similar editor extensions sign in the same way, but their login works on the REST API only. Its consent page asks "Read your projects and issues", and optionally "Change issue statuses and use the AI assistant".
+- **An editor extension's login works on the REST API only.** An MCP app's login works on `/mcp` only. See [Editor extensions](#editor-extensions).
 - **A status change by the agent says so.** Its comment ends with a line naming the app, so
   reviewers can tell it from your own.
 - **The token works only on the MCP address.** It cannot call the REST API, the CLI or the web UI,
-  and it does not replace a [personal token](./users-projects-tokens.md#tokens). An editor
-  extension's login is the mirror image: it works on `/api/v0` only, never on `/mcp`.
+  and it does not replace a [personal token](./users-projects-tokens.md#tokens).
 - **The AI assistant keeps its own rules.** `qualor_explain` and `qualor_suggest_fix` send the same
   redacted data as the buttons in the issue view, and only when an administrator switched the
   assistant on for the organisation ([What is sent](./ai-assistant.md#what-is-sent-and-where)).
@@ -179,7 +178,7 @@ for example when someone leaves or a laptop is lost.
 | The Qualor extension for VS Code | `https://qualor.dev/clients/vscode/` (a prefix: each installation has its own client id under it) |
 
 With **Accept apps identified by a metadata URL (CIMD)** off, the extension registers itself
-instead, so it needs the first switch. With both switches off, people use a
+instead, so it needs **Let apps register themselves** (dynamic registration) on. With both switches off, people use a
 [personal token](./users-projects-tokens.md#tokens) in the extension: **Read**, or **Write** to mark
 issues.
 

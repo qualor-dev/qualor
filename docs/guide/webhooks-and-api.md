@@ -150,10 +150,8 @@ are outside `/api/v0`. Two kinds of app sign in there, and each login works on o
 | An MCP app (Claude Code, Cursor) | `/mcp` only | `mcp:read`, `mcp:write` |
 | An editor extension (VS Code) | `/api/v0` only | `api:read`, `api:write` |
 
-An `api:write` login may mark issues (`POST /issues/{id}/transition`) and ask the AI assistant to
-explain or fix (`POST /issues/{id}/ai/{feature}`). Every other change answers 403
-`INSUFFICIENT_SCOPE`. Neither login is a personal token, and a personal token does not work on
-`/mcp`. See [MCP](./mcp.md#editor-extensions).
+Neither login is a personal token, and a personal token does not work on `/mcp`. What `api:write`
+allows is in [Editor extensions](./mcp.md#editor-extensions).
 
 ```sh
 export QUALOR_URL=https://qualor.example.com QUALOR_TOKEN=qlr_pat_…
