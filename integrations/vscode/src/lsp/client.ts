@@ -5,6 +5,7 @@ import {
   ErrorAction,
   LanguageClient,
   ResponseError,
+  RevealOutputChannelOn,
   State,
   type CancellationToken,
   type CloseHandlerResult,
@@ -197,6 +198,9 @@ export class QualorClient implements vscode.Disposable {
       diagnosticPullOptions: { onChange: true, onSave: true },
       outputChannel: this.deps.output,
       traceOutputChannel: this.deps.output,
+      // languageclient's own popups ("Request X failed." with the error's data) are not shown:
+      // the line goes to the channel, redacted, and the extension reports what the user needs.
+      revealOutputChannelOn: RevealOutputChannelOn.Never,
       initializationOptions,
       markdown: { isTrusted: false, supportHtml: false },
       middleware: {
