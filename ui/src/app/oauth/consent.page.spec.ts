@@ -169,7 +169,9 @@ describe('ConsentPage (spec §6 step 6)', () => {
   it('names what an editor app asks for: reading, and changing statuses with the AI assistant', async () => {
     setup(pending({ scopes: ['api:read', 'api:write'] }));
     const { root } = await render();
-    expect(root.textContent).toContain('Read your projects and issues');
+    expect(root.textContent).toContain(
+      'Read what you can see in Qualor: projects, issues and source files',
+    );
     expect(root.querySelector('label[for="consent-write"]')?.textContent).toContain(
       'Change issue statuses and use the AI assistant',
     );

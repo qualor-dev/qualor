@@ -116,7 +116,7 @@ same connected-apps list and the same revoking. The difference is the address it
 | | MCP app | Editor extension |
 |---|---|---|
 | Works on | `/mcp` only | `/api/v0` only |
-| Read scope | "Read your projects and issues" | "Read your projects and issues" |
+| Read scope | "Read your projects and issues" | "Read what you can see in Qualor: projects, issues and source files" |
 | Optional scope | "Change issue statuses" | "Change issue statuses and use the AI assistant" |
 
 With the optional box ticked, the extension may mark issues and ask the AI assistant to explain or

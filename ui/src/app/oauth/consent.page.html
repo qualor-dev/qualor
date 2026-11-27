@@ -37,7 +37,9 @@
         <p class="consent-can" i18n="@@consent.canDo">It will be able to:</p>
         <ul class="consent-scopes">
           @if (family() === 'api') {
-            <li i18n="@@consent.scope.apiRead">Read your projects and issues</li>
+            <li i18n="@@consent.scope.apiRead">
+              Read what you can see in Qualor: projects, issues and source files
+            </li>
           } @else {
             <li i18n="@@consent.scope.read">Read projects, quality gates, issues and measures</li>
             <li i18n="@@consent.scope.ai">Ask the AI assistant</li>

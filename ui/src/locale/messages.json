@@ -787,7 +787,7 @@
     "consent.unverified": " Not verified: this app registered itself. ",
     "consent.connecting": "Connecting…",
     "consent.canDo": "It will be able to:",
-    "consent.scope.apiRead": "Read your projects and issues",
+    "consent.scope.apiRead": " Read what you can see in Qualor: projects, issues and source files ",
     "consent.scope.read": "Read projects, quality gates, issues and measures",
     "consent.scope.ai": "Ask the AI assistant",
     "consent.scope.apiWrite": "Change issue statuses and use the AI assistant",
