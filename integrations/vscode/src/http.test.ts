@@ -269,6 +269,32 @@ describe('serverHttp', () => {
     );
   });
 
+  it('admits the sign-in metadata address of a server under a path prefix, and nothing beside it', async () => {
+    const s = await listen((req, res) => res.end(req.url));
+    const call = serverHttp(`${s.url}/qualor/`, OPTS);
+    const meta = '/.well-known/oauth-authorization-server';
+    for (const path of [
+      `${meta}/other`,
+      `${meta}/qualorx`,
+      `${meta}/qualor/`,
+      `${meta}/qualor/x`,
+      `${meta}/qualor?x=1`,
+      `${meta}/qualor/../other`,
+      meta,
+    ]) {
+      await expect(
+        call({ method: 'GET', url: `${s.url}${path}`, headers: bearer('t') }),
+      ).rejects.toMatchObject({ kind: 'foreign-origin' });
+    }
+    await expect(
+      call({ method: 'POST', url: `${s.url}${meta}/qualor`, json: {} }),
+    ).rejects.toMatchObject({ kind: 'foreign-origin' });
+    expect(s.count()).toBe(0);
+    expect((await call({ method: 'GET', url: `${s.url}${meta}/qualor` })).body).toBe(
+      `${meta}/qualor`,
+    );
+  });
+
   it('refuses another origin without a request', async () => {
     const s = await listen((_req, res) => res.end('x'));
     const other = await listen((_req, res) => res.end('y'));

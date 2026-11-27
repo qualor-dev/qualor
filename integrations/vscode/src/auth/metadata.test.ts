@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { HttpFn, HttpRequest, HttpResponse } from '../http';
+import { startFakeQualor } from '../../test/helpers/fake-qualor';
+import { serverHttp, type HttpFn, type HttpRequest, type HttpResponse } from '../http';
 import { apiResource, fetchMetadata, metadataUrl } from './metadata';
 
 const SERVER = 'https://q.example.com';
@@ -34,6 +35,24 @@ describe('metadata', () => {
     expect(metadataUrl('https://q.example.com/qualor')).toBe(
       'https://q.example.com/.well-known/oauth-authorization-server/qualor',
     );
+  });
+
+  it('fetches the metadata of a server under a path prefix through serverHttp, and no sibling', async () => {
+    const fake = await startFakeQualor({ basePath: '/qualor' });
+    try {
+      const http = serverHttp(fake.url, { caFile: null, userAgent: 'test' });
+      expect(await fetchMetadata(fake.url, http)).toMatchObject({
+        ok: true,
+        metadata: { issuer: fake.url, tokenEndpoint: `${fake.url}/oauth/token` },
+      });
+      const sibling = `${new URL(fake.url).origin}/other`;
+      await expect(fetchMetadata(sibling, http)).rejects.toMatchObject({ kind: 'foreign-origin' });
+      expect(fake.requests.map((q) => q.path)).toEqual([
+        '/.well-known/oauth-authorization-server/qualor',
+      ]);
+    } finally {
+      await fake.close();
+    }
   });
 
   it('sends a GET asking for JSON', async () => {

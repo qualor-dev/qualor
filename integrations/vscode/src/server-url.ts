@@ -25,6 +25,13 @@ export function normalizeServerUrl(input: string): string | null {
   return `${url.origin}${path}`;
 }
 
+/** RFC 8414 §3.1: the sign-in metadata address, the well-known path before the server's path. */
+export function authServerMetadataUrl(serverUrl: string): string {
+  const url = new URL(serverUrl);
+  const path = url.pathname.replace(/\/+$/, '');
+  return `${url.origin}/.well-known/oauth-authorization-server${path}`;
+}
+
 export function serverOrigin(url: string): string {
   return new URL(url).origin;
 }

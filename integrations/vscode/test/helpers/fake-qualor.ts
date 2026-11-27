@@ -10,6 +10,8 @@ export interface FakeQualorOptions {
   cimd?: boolean;
   dcr?: boolean;
   issuer?: string;
+  /** Serves the server under this path ('/qualor'): `url` ends with it, the metadata is at RFC 8414's address. */
+  basePath?: string;
 }
 
 export interface FakeUser {
@@ -94,12 +96,19 @@ export async function startFakeQualor(o: FakeQualorOptions = {}): Promise<FakeQu
     scope: 'api:read api:write',
   });
 
+  const base = o.basePath ?? '';
+  const metadataPath = `/.well-known/oauth-authorization-server${base}`;
+
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    const fullPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
     const method = req.method ?? 'GET';
     const raw = method === 'POST' ? await readBody(req) : '';
     const type = req.headers['content-type'] ?? '';
-    const record: RecordedRequest = { method, path, authorized: bearerToken(req) !== null };
+    const record: RecordedRequest = {
+      method,
+      path: fullPath,
+      authorized: bearerToken(req) !== null,
+    };
     let form: Record<string, string> | undefined;
     if (raw !== '' && type.startsWith('application/x-www-form-urlencoded')) {
       form = Object.fromEntries(new URLSearchParams(raw));
@@ -115,7 +124,7 @@ export async function startFakeQualor(o: FakeQualorOptions = {}): Promise<FakeQu
     }
     requests.push(record);
 
-    if (method === 'GET' && path === '/.well-known/oauth-authorization-server') {
+    if (method === 'GET' && fullPath === metadataPath) {
       if (oauth === 'off') return send(res, 404);
       return send(res, 200, {
         issuer: o.issuer ?? url,
@@ -128,6 +137,9 @@ export async function startFakeQualor(o: FakeQualorOptions = {}): Promise<FakeQu
         client_id_metadata_document_supported: o.cimd !== false,
       });
     }
+    // Every other route lives under the base path.
+    if (base !== '' && !fullPath.startsWith(`${base}/`)) return send(res, 404);
+    const path = fullPath.slice(base.length);
     if (method === 'GET' && path === '/api/v0/system/version') {
       if (caller(req) === null) return send(res, 401, { error: 'unauthorized' });
       return send(res, 200, { version: o.version ?? '1.2.0' });
@@ -177,7 +189,7 @@ export async function startFakeQualor(o: FakeQualorOptions = {}): Promise<FakeQu
     handle(req, res).catch(() => send(res, 500));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}${base}`;
 
   return {
     url,

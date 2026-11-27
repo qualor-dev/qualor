@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import http, { type ClientRequest } from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
-import { isLoopbackHttp, serverOrigin } from './server-url';
+import { authServerMetadataUrl, isLoopbackHttp, serverOrigin } from './server-url';
 
 export type HttpErrorKind =
   'unreachable' | 'timeout' | 'redirect' | 'too-large' | 'ca-file' | 'foreign-origin';
@@ -214,22 +214,31 @@ export function httpRequest(req: HttpRequest, options: HttpOptions): Promise<Htt
 
 /**
  * Refuses (HttpError 'foreign-origin', no request) any URL outside serverUrl: another origin, or
- * a path not under the server's base path (on a segment boundary).
+ * a path not under the server's base path (on a segment boundary). The one exception is a GET of
+ * the server's sign-in metadata, which RFC 8414 puts outside a base path
+ * (`/.well-known/oauth-authorization-server/qualor` for `https://host/qualor`): that exact
+ * address, without a query.
  */
 export function serverHttp(serverUrl: string, options: HttpOptions): HttpFn {
   const origin = serverOrigin(serverUrl);
   const base = new URL(serverUrl).pathname.replace(/\/+$/, '');
+  const metadataPath = new URL(authServerMetadataUrl(serverUrl)).pathname;
   return (req) => {
-    let sameOrigin = false;
+    let allowed = false;
     try {
       const target = new URL(req.url);
-      sameOrigin =
+      const metadata =
+        req.method === 'GET' &&
+        target.pathname === metadataPath &&
+        target.search === '' &&
+        target.hash === '';
+      allowed =
         target.origin === origin &&
-        (target.pathname === base || target.pathname.startsWith(`${base}/`));
+        (target.pathname === base || target.pathname.startsWith(`${base}/`) || metadata);
     } catch {
       // not a URL
     }
-    if (!sameOrigin) {
+    if (!allowed) {
       return Promise.reject(
         new HttpError(
           'foreign-origin',

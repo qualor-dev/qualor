@@ -1,6 +1,6 @@
 import { API_SCOPES } from '../constants';
 import type { HttpFn } from '../http';
-import { normalizeServerUrl, serverHost } from '../server-url';
+import { authServerMetadataUrl, normalizeServerUrl, serverHost } from '../server-url';
 
 export interface AuthServerMetadata {
   issuer: string;
@@ -29,9 +29,7 @@ const fail = (reason: Failure['reason'], message: string): Failure => ({
 
 /** RFC 8414: the well-known path goes between the host and the issuer path. */
 export function metadataUrl(serverUrl: string): string {
-  const url = new URL(serverUrl);
-  const path = url.pathname.replace(/\/+$/, '');
-  return `${url.origin}/.well-known/oauth-authorization-server${path}`;
+  return authServerMetadataUrl(serverUrl);
 }
 
 /** E6: the `resource` of the REST API, `${issuer}/api`. */

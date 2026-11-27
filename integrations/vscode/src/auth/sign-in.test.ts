@@ -102,6 +102,24 @@ describe('SignIn', () => {
     expect(r.server.grant.accessValid(session?.accessToken ?? '', Date.now())).toBe(true);
   });
 
+  it('signs in through the browser to a server under a path prefix', async () => {
+    const r = await rig({ fake: { basePath: '/qualor' } });
+    r.prompts.onOpen = (u) => r.approve(u);
+    const session = await r.signIn.run(r.server.url);
+    expect(r.server.url).toMatch(/\/qualor$/);
+    expect(session).toMatchObject({
+      kind: 'oauth',
+      serverUrl: r.server.url,
+      issuer: r.server.url,
+      tokenEndpoint: `${r.server.url}/oauth/token`,
+      account: { id: 'u-oauth', label: 'Ada' },
+    });
+    expect(r.server.requests[0]?.path).toBe('/.well-known/oauth-authorization-server/qualor');
+    expect(r.prompts.callsOf('inputBox')).toEqual([]);
+    expect(r.prompts.infos).toEqual([`Signed in to ${new URL(r.server.url).host} as Ada.`]);
+    expect(await r.sessions.read(r.server.url)).toEqual(session);
+  });
+
   it('never sends a request to a host other than the server', async () => {
     const r = await rig({ fake: { dcr: true } });
     r.prompts.onOpen = (u) => r.approve(u);
