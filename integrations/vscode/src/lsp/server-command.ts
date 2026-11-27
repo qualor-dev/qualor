@@ -15,13 +15,16 @@ export interface ServerCommandInput {
   nodePath: string;
 }
 
+/** The CLI that runs: E11 checks the version of one from qualor.cliPath. */
+export type CliKind = 'stub' | 'cliPath' | 'bundled';
+
 export type ServerCommand =
   | {
       ok: true;
       command: string;
       args: string[];
       env: Record<string, string>;
-      build: 'platform' | 'universal';
+      cli: CliKind;
     }
   | { ok: false; reason: 'no-cli' | 'inside-workspace' | 'not-absolute'; message: string };
 
@@ -71,13 +74,17 @@ export function lspEnv(base: NodeJS.ProcessEnv): Record<string, string> {
  * Pure: returns paths, creates nothing. The caller passes canonical (real) paths for the
  * workspace folders, qualor.enginesPath and qualor.cliPath; 8.3 names and junctions are not
  * resolved here.
+ *
+ * The CLI (F5): the test stub, else qualor.cliPath on any build, else the bundled `bin/` CLI,
+ * else none. The stub and the bundled CLI get the bundled `engines/` and `rules/`; a CLI from
+ * qualor.cliPath gets each of them when the build has it, and the empty folder otherwise. In a
+ * trusted workspace qualor.enginesPath replaces the engines folder.
  */
 export function serverCommand(input: ServerCommandInput): ServerCommand {
   const win = input.platform === 'win32';
   const ci = win || input.platform === 'darwin';
   const api: PathApi = win ? path.win32 : path.posix;
   const bundled = api.join(input.extensionPath, 'bin', win ? 'qualor.exe' : 'qualor');
-  const universal = input.testStub === null && !input.exists(bundled);
 
   const check = (
     raw: string,
@@ -111,28 +118,33 @@ export function serverCommand(input: ServerCommandInput): ServerCommand {
     return null;
   };
 
-  let enginesDir: string;
-  let rulesDir: string;
-  if (universal) {
-    if (input.cliPath === '') {
-      return {
-        ok: false,
-        reason: 'no-cli',
-        message: 'Qualor has no build for this platform. Set qualor.cliPath to a Qualor CLI.',
-      };
-    }
+  let cli: CliKind;
+  if (input.testStub !== null) {
+    cli = 'stub';
+  } else if (input.cliPath !== '') {
     const bad = check(input.cliPath, 'qualor.cliPath', 'a CLI');
     if (bad) return bad;
-    enginesDir = api.join(input.storageDir, EMPTY_ENGINES);
-    rulesDir = api.join(input.storageDir, EMPTY_RULES);
+    cli = 'cliPath';
+  } else if (input.exists(bundled)) {
+    cli = 'bundled';
   } else {
-    enginesDir = api.join(input.extensionPath, 'engines');
-    rulesDir = api.join(input.extensionPath, 'rules');
-    if (input.trusted && input.enginesPath !== '') {
-      const bad = check(input.enginesPath, 'qualor.enginesPath', 'engines');
-      if (bad) return bad;
-      enginesDir = input.enginesPath;
-    }
+    return {
+      ok: false,
+      reason: 'no-cli',
+      message: 'Qualor has no build for this platform. Set qualor.cliPath to a Qualor CLI.',
+    };
+  }
+
+  const folder = (name: string, empty: string): string => {
+    const own = api.join(input.extensionPath, name);
+    return cli !== 'cliPath' || input.exists(own) ? own : api.join(input.storageDir, empty);
+  };
+  let enginesDir = folder('engines', EMPTY_ENGINES);
+  const rulesDir = folder('rules', EMPTY_RULES);
+  if (input.trusted && input.enginesPath !== '') {
+    const bad = check(input.enginesPath, 'qualor.enginesPath', 'engines');
+    if (bad) return bad;
+    enginesDir = input.enginesPath;
   }
 
   const lspArgs = [
@@ -148,19 +160,13 @@ export function serverCommand(input: ServerCommandInput): ServerCommand {
   const env = lspEnv(input.env);
   if (input.testStub !== null) {
     env.ELECTRON_RUN_AS_NODE = '1';
-    return {
-      ok: true,
-      command: input.nodePath,
-      args: [input.testStub, ...lspArgs],
-      env,
-      build: 'platform',
-    };
+    return { ok: true, command: input.nodePath, args: [input.testStub, ...lspArgs], env, cli };
   }
   return {
     ok: true,
-    command: universal ? input.cliPath : bundled,
+    command: cli === 'cliPath' ? input.cliPath : bundled,
     args: lspArgs,
     env,
-    build: universal ? 'universal' : 'platform',
+    cli,
   };
 }

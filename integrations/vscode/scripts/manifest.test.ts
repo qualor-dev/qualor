@@ -139,7 +139,7 @@ const SETTINGS: [string, Record<string, unknown>][] = [
       default: '',
       scope: 'machine',
       markdownDescription:
-        'The Qualor CLI to run, needed only where this extension has no build for your platform.',
+        'A Qualor CLI to run instead of the bundled one. Needed where this extension has no build for your platform.',
     },
   ],
   [

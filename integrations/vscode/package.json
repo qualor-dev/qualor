@@ -188,7 +188,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "The Qualor CLI to run, needed only where this extension has no build for your platform."
+          "markdownDescription": "A Qualor CLI to run instead of the bundled one. Needed where this extension has no build for your platform."
         },
         "qualor.trace.server": {
           "type": "string",

@@ -27,7 +27,7 @@ import {
 } from '../protocol';
 import type { RedactingChannel } from './output';
 import { RestartPolicy } from './restart-policy';
-import type { ServerCommand } from './server-command';
+import type { CliKind, ServerCommand } from './server-command';
 import {
   closeAction,
   mergeConfiguration,
@@ -58,7 +58,7 @@ export interface QualorClientDeps {
   onStopped: (reason: string) => void;
   /**
    * E11: the extension's version, read once by the caller. It is sent as clientVersion, and a
-   * universal-build CLI must match its major.minor.
+   * CLI from qualor.cliPath must match its major.minor.
    */
   expectVersion: string | null;
 }
@@ -71,7 +71,7 @@ export class QualorClient implements vscode.Disposable {
   private client: LanguageClient | undefined;
   private subscription: vscode.Disposable | undefined;
   private current: ClientState = 'stopped';
-  private build: 'platform' | 'universal' = 'platform';
+  private cli: CliKind = 'bundled';
   private generation = 0;
   private settling: Promise<void> = Promise.resolve();
   private queue: Promise<void> = Promise.resolve();
@@ -160,7 +160,7 @@ export class QualorClient implements vscode.Disposable {
     }
     this.current = 'starting';
     await this.discard();
-    this.build = command.build;
+    this.cli = command.cli;
     const client = this.create(command);
     this.client = client;
     try {
@@ -276,7 +276,7 @@ export class QualorClient implements vscode.Disposable {
 
   /**
    * Runs once the start that reached State.Running has finished (initialized sent): the E11 check
-   * for a universal-build CLI, then onRunning.
+   * for a CLI from qualor.cliPath, then onRunning.
    */
   private async settle(client: LanguageClient, generation: number): Promise<void> {
     try {
@@ -291,7 +291,7 @@ export class QualorClient implements vscode.Disposable {
       client.state !== State.Running;
     if (stale) return;
     const problem = versionRefusal({
-      build: this.build,
+      cli: this.cli,
       expectVersion: this.deps.expectVersion,
       serverVersion: client.initializeResult?.serverInfo?.version,
     });

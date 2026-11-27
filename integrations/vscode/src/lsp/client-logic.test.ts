@@ -46,27 +46,23 @@ describe('workspace/configuration', () => {
 });
 
 describe('versionRefusal (E11)', () => {
-  it('refuses a universal-build CLI with another major.minor', () => {
-    expect(
-      versionRefusal({ build: 'universal', expectVersion: '1.2.0', serverVersion: '1.1.4' }),
-    ).toBe(
+  it('refuses a qualor.cliPath CLI with another major.minor', () => {
+    expect(versionRefusal({ cli: 'cliPath', expectVersion: '1.2.0', serverVersion: '1.1.4' })).toBe(
       "Qualor's analysis stopped: qualor.cliPath runs Qualor 1.1.4, and this extension (1.2.0) needs 1.2.x.",
     );
   });
 
-  it('accepts a universal-build CLI with the same major.minor', () => {
+  it('accepts a qualor.cliPath CLI with the same major.minor', () => {
     expect(
-      versionRefusal({ build: 'universal', expectVersion: '1.2.0', serverVersion: '1.2.5' }),
+      versionRefusal({ cli: 'cliPath', expectVersion: '1.2.0', serverVersion: '1.2.5' }),
     ).toBeNull();
   });
 
-  it('does not check the platform build', () => {
-    expect(
-      versionRefusal({ build: 'platform', expectVersion: '1.2.0', serverVersion: '1.1.4' }),
-    ).toBeNull();
-    expect(
-      versionRefusal({ build: 'platform', expectVersion: '1.2.0', serverVersion: undefined }),
-    ).toBeNull();
+  it('does not check the bundled CLI or the test stub', () => {
+    for (const cli of ['bundled', 'stub'] as const) {
+      expect(versionRefusal({ cli, expectVersion: '1.2.0', serverVersion: '1.1.4' })).toBeNull();
+      expect(versionRefusal({ cli, expectVersion: '1.2.0', serverVersion: undefined })).toBeNull();
+    }
   });
 });
 
@@ -113,7 +109,7 @@ describe('sameLaunch', () => {
       command: '/ext/bin/qualor',
       args,
       env: { QUALOR_TELEMETRY: 'false' },
-      build: 'platform',
+      cli: 'bundled',
       ...over,
     }) satisfies ServerCommand;
   const refused = (message: string): ServerCommand => ({ ok: false, reason: 'no-cli', message });
@@ -125,10 +121,10 @@ describe('sameLaunch', () => {
     expect(sameLaunch(run(bundled), run(bundled, { env: { PATH: '/bin' } }))).toBe(true);
   });
 
-  it('is another launch when the engines folder, the CLI or the build changes', () => {
+  it('is another launch when the engines folder, the command or the CLI kind changes', () => {
     expect(sameLaunch(run(bundled), run(['lsp', '--stdio', '--engines-dir', '/mine']))).toBe(false);
     expect(sameLaunch(run(bundled), run(bundled, { command: '/opt/qualor' }))).toBe(false);
-    expect(sameLaunch(run(bundled), run(bundled, { build: 'universal' }))).toBe(false);
+    expect(sameLaunch(run(bundled), run(bundled, { cli: 'cliPath' }))).toBe(false);
   });
 
   it('compares a refusal by its message, and a refusal with a launch as different', () => {

@@ -1,4 +1,4 @@
-import type { ServerCommand } from './server-command';
+import type { CliKind, ServerCommand } from './server-command';
 import { versionMismatch } from './version-check';
 
 /** The decisions of QualorClient, kept free of VS Code so unit tests can run them. */
@@ -31,13 +31,13 @@ export function mergeConfiguration(
   );
 }
 
-/** E11: why an initialized LSP is refused, or null. Only the universal build (qualor.cliPath) is checked. */
+/** E11: why an initialized LSP is refused, or null. Only a CLI from qualor.cliPath is checked, on any build. */
 export function versionRefusal(i: {
-  build: 'platform' | 'universal';
+  cli: CliKind;
   expectVersion: string | null;
   serverVersion: string | undefined;
 }): string | null {
-  if (i.build !== 'universal' || i.expectVersion === null) return null;
+  if (i.cli !== 'cliPath' || i.expectVersion === null) return null;
   return versionMismatch(i.expectVersion, i.serverVersion);
 }
 
@@ -65,7 +65,7 @@ export function sameLaunch(running: ServerCommand | null, next: ServerCommand): 
   }
   return (
     running.command === next.command &&
-    running.build === next.build &&
+    running.cli === next.cli &&
     running.args.length === next.args.length &&
     running.args.every((arg, i) => arg === next.args[i])
   );
