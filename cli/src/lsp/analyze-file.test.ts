@@ -1,0 +1,737 @@
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import {
+  parseConfig,
+  QUALOR_KIND_PROPERTY,
+  QUALOR_SEVERITY_PROPERTY,
+  REDACTED,
+  reportFingerprints,
+  type QualorConfig,
+  type ReportEngine,
+  type ReportFinding,
+} from '@qualor/shared';
+import { describe, expect, it, vi } from 'vitest';
+import type { Analyzer, Preparation } from '../analyzers/types';
+import { createLogger } from '../log';
+import { commitAll, initRepo } from '../../test/git';
+import { dryRunReport, fakeEngines, localRows, reportRows } from '../../test/lsp-parity';
+import { useTempDirs, writeTree } from '../../test/tmp';
+import {
+  analyzeFile,
+  applicableEngines,
+  toLocalFindings,
+  type AnalyzeFileDeps,
+  type AnalyzeFileInput,
+  type LocalEngine,
+} from './analyze-file';
+import { directoryProblem } from './engines';
+
+const tmp = useTempDirs();
+
+const ALL: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
+const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
+const SECRET = 'qk7-abcdefgh1234';
+/** The qualor.yml every repository below holds, and the configuration it loads to. */
+const QUALOR_YML = 'version: 1\nsources:\n  exclude:\n    - "gen/**"\n';
+const CONFIG: QualorConfig = parseConfig({ version: 1, sources: { exclude: ['gen/**'] } });
+
+/** A repository (git, committed) with `files` and the qualor.yml above. */
+function repoWith(files: Record<string, string | Uint8Array>): string {
+  const repo = tmp('qualor-lsp-repo-');
+  writeTree(repo, { 'qualor.yml': QUALOR_YML, ...files });
+  initRepo(repo);
+  commitAll(repo, 'files');
+  return repo;
+}
+
+/** An engines or rules directory outside the folder, holding one file so it is not "empty". */
+function filledDir(): string {
+  const dir = tmp('qualor-lsp-dir-');
+  writeFileSync(path.join(dir, 'README.txt'), 'placeholder\n');
+  return dir;
+}
+
+interface InputOptions {
+  text?: string;
+  enabled?: readonly LocalEngine[];
+  enginesDir?: string;
+  rulesDir?: string;
+  workDir?: string;
+  signal?: AbortSignal;
+  config?: QualorConfig;
+}
+
+/** The input for `relPath` of `root`: the text on disk unless given, every engine enabled. */
+function input(root: string, relPath: string, o: InputOptions = {}): AnalyzeFileInput {
+  return {
+    root,
+    relPath,
+    text: o.text ?? readFileSync(path.join(root, ...relPath.split('/')), 'utf8'),
+    config: o.config ?? CONFIG,
+    engines: {
+      enginesDir: o.enginesDir ?? filledDir(),
+      rulesDir: o.rulesDir ?? filledDir(),
+      enabled: new Set(o.enabled ?? ALL),
+    },
+    workDir: o.workDir ?? tmp('qualor-lsp-work-'),
+    signal: o.signal ?? new AbortController().signal,
+  };
+}
+
+/** The fake engines with every `prepare` a spy. */
+function spiedFakes() {
+  const fakes = fakeEngines();
+  const spied = (a: Analyzer) => ({ ...a, prepare: vi.fn(a.prepare) });
+  const analyzers = {
+    qualor: spied(fakes.qualor),
+    gitleaks: spied(fakes.gitleaks),
+    ruff: spied(fakes.ruff),
+  };
+  return { analyzers, spies: ALL.map((id) => analyzers[id].prepare) };
+}
+
+/** An analyzer named `id` whose preparation is `prepare`. */
+function analyzer(
+  id: LocalEngine,
+  prepare: Analyzer['prepare'],
+  languages: Analyzer['languages'] = [],
+): Analyzer {
+  return { id, languages, prepare };
+}
+
+/** A preparation that runs `node -e code ...args` in the analyzer's root. */
+function nodeRun(
+  ctx: Parameters<Analyzer['prepare']>[0],
+  code: string,
+  args: readonly string[] = [],
+): Preparation {
+  return {
+    run: {
+      command: process.execPath,
+      args: ['-e', code, ...args],
+      cwd: ctx.root,
+      sarifPath: path.join(ctx.workDir, 'out.sarif'),
+      okExitCodes: [0, 1],
+    },
+  };
+}
+
+function collected(sarif: unknown): Promise<Preparation> {
+  return Promise.resolve({ collected: { sarif, version: '1.0.0' } });
+}
+
+/** One SARIF run of `rules` with one result per entry of `results` (rule id, line), on `uri`. */
+function sarifOf(
+  rules: readonly Record<string, unknown>[],
+  uri: string,
+  results: readonly { ruleId: string; line: number | null }[],
+): unknown {
+  return {
+    version: '2.1.0',
+    runs: [
+      {
+        tool: { driver: { name: 'test', version: '1.0.0', rules } },
+        results: results.map((r) => ({
+          ruleId: r.ruleId,
+          message: { text: `found by ${r.ruleId}` },
+          ...(r.line !== null && {
+            locations: [
+              {
+                physicalLocation: { artifactLocation: { uri }, region: { startLine: r.line } },
+              },
+            ],
+          }),
+        })),
+      },
+    ],
+  };
+}
+
+/** Every entry below `dir`, links not followed, with its kind, size and modification time. */
+function treeState(dir: string): string[] {
+  return (readdirSync(dir, { recursive: true }) as string[])
+    .map((rel) => {
+      const s = lstatSync(path.join(dir, rel));
+      return `${rel} ${s.isDirectory() ? 'd' : 'f'} ${s.size} ${s.mtimeMs}`;
+    })
+    .sort();
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+describe('applicableEngines', () => {
+  it("runs qualor on the pack's languages, ruff on Python and gitleaks on any file, among the enabled", () => {
+    const all = new Set(ALL);
+    expect(applicableEngines('python', all)).toEqual(['qualor', 'gitleaks', 'ruff']);
+    expect(applicableEngines('typescript', all)).toEqual(['qualor', 'gitleaks']);
+    expect(applicableEngines('other', all)).toEqual(['gitleaks']);
+    expect(applicableEngines('python', new Set<LocalEngine>(['ruff']))).toEqual(['ruff']);
+  });
+});
+
+describe('toLocalFindings', () => {
+  const hash = '0'.repeat(32);
+  const finding = (over: Partial<ReportFinding>): ReportFinding => ({
+    engineId: 'ruff',
+    ruleId: 'S608',
+    message: 'm',
+    location: { path: 'a.py', startLine: 1 },
+    lineHash: hash,
+    contextHash: hash,
+    ...over,
+  });
+
+  it("falls back from the finding's severity to its rule's, then the engine's, and drops a finding without a location", () => {
+    const engines: ReportEngine[] = [
+      {
+        id: 'ruff',
+        kind: 'builtin',
+        status: 'ok',
+        reason: null,
+        durationMs: 1,
+        rules: [
+          {
+            id: 'S608',
+            defaultSeverity: 'high',
+            quality: 'security',
+            kind: 'hotspot',
+            cwe: [89],
+            helpUri: 'https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/',
+          },
+        ],
+      },
+    ];
+    const findings = [
+      finding({}),
+      finding({ engineId: 'gitleaks', ruleId: 'generic-api-key' }),
+      finding({ ruleId: 'S608', location: null }),
+      finding({ severity: 'low', location: { path: 'a.py', startLine: 2 } }),
+    ];
+    const local = toLocalFindings(engines, findings);
+    const fingerprints = reportFingerprints(findings);
+    expect(local.map((l) => l.finding)).toEqual([findings[0], findings[1], findings[3]]);
+    expect(local[0]).toMatchObject({
+      ruleKey: 'ruff:S608',
+      severity: 'high',
+      quality: 'security',
+      kind: 'hotspot',
+      cwe: [89],
+      helpUri: 'https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/',
+      fingerprint: fingerprints[0],
+    });
+    expect(local[1]).toMatchObject({
+      ruleKey: 'gitleaks:generic-api-key',
+      severity: 'blocker',
+      quality: 'security',
+      kind: 'issue',
+      cwe: [],
+      helpUri: null,
+      fingerprint: fingerprints[1],
+    });
+    expect(local[2]).toMatchObject({ severity: 'low', fingerprint: fingerprints[3] });
+  });
+});
+
+describe('analyzeFile', () => {
+  it(
+    'matches qualor scan --dry-run for every file of a repository with the same engine output',
+    { timeout: 120_000 },
+    async () => {
+      const repo = repoWith({
+        '.gitignore': 'ignored.py\n',
+        'app/a.py': `import os\r\nprint("${SECRET}")\r\neval(input())\r\nexec(cmd)\r\n`,
+        'web/b.ts':
+          "export const run = (s: string) => eval(s);\nexport const t = 'qk7-tokentoken42';\n",
+        'tests/test_a.py': 'import os\nprint("test")\neval("1")\n',
+        'ignored.py': 'import os\n',
+        'gen/x.py': 'import os\n',
+      });
+      // A nested repository, made after the commit so the outer one never records it.
+      const nested = path.join(repo, 'vendor', 'lib');
+      mkdirSync(nested, { recursive: true });
+      initRepo(nested);
+      writeTree(nested, { 'c.py': 'import os\n' });
+      const report = await dryRunReport(repo, Object.values(fakeEngines()), {});
+      const listed = new Set(report.files.map((f) => f.path));
+      for (const p of ['app/a.py', 'web/b.ts', 'tests/test_a.py']) expect(listed).toContain(p);
+      const paths = [
+        'qualor.yml',
+        '.gitignore',
+        'app/a.py',
+        'web/b.ts',
+        'tests/test_a.py',
+        'ignored.py',
+        'gen/x.py',
+        'vendor/lib/c.py',
+      ];
+      const enginesDir = filledDir();
+      const rulesDir = filledDir();
+      for (const p of paths) {
+        const result = await analyzeFile(input(repo, p, { enginesDir, rulesDir }), {
+          analyzers: fakeEngines(),
+        });
+        if (listed.has(p)) {
+          expect(result.inScope, p).toBe(true);
+          expect(localRows(result), p).toEqual(reportRows(report, p));
+        } else {
+          expect(result.inScope, p).toBe(false);
+        }
+      }
+      const keys = reportRows(report, 'app/a.py').map((r) => r.ruleKey);
+      expect(keys).toEqual(
+        expect.arrayContaining([
+          'qualor:fake/eval-call',
+          'qualor:fake/exec-call',
+          'gitleaks:fake-secret',
+          'ruff:F401',
+          'ruff:T201',
+        ]),
+      );
+      expect(reportRows(report, 'web/b.ts').length).toBeGreaterThan(0);
+      expect(reportRows(report, 'tests/test_a.py').length).toBeGreaterThan(0);
+    },
+  );
+
+  it('returns inScope false and runs nothing for an excluded, ignored, binary or nested-repository file', async () => {
+    const repo = repoWith({
+      '.gitignore': 'ignored.py\n',
+      'ignored.py': 'import os\n',
+      'gen/x.py': 'import os\n',
+      'data.py': 'import os\n',
+    });
+    mkdirSync(path.join(repo, 'vendor', 'lib'), { recursive: true });
+    initRepo(path.join(repo, 'vendor', 'lib'));
+    writeTree(repo, { 'vendor/lib/c.py': 'import os\n' });
+    const { analyzers, spies } = spiedFakes();
+    const cases: [string, string | undefined][] = [
+      ['gen/x.py', undefined],
+      ['ignored.py', undefined],
+      ['data.py', 'import os\u0000\n'],
+      ['vendor/lib/c.py', undefined],
+    ];
+    for (const [p, text] of cases) {
+      const result = await analyzeFile(input(repo, p, text === undefined ? {} : { text }), {
+        analyzers,
+      });
+      expect(result, p).toEqual({
+        inScope: false,
+        file: null,
+        findings: [],
+        skipped: [],
+        timingsMs: {},
+      });
+    }
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("names the file's language and kind", async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n', 'tests/test_a.py': 'import os\n' });
+    const deps = { analyzers: fakeEngines() };
+    expect((await analyzeFile(input(repo, 'app/a.py'), deps)).file).toEqual({
+      language: 'python',
+      kind: 'main',
+    });
+    expect((await analyzeFile(input(repo, 'tests/test_a.py'), deps)).file).toEqual({
+      language: 'python',
+      kind: 'test',
+    });
+  });
+
+  it("carries each finding's effective severity and its rule's CWE", async () => {
+    const repo = repoWith({ 'app/a.py': 'query(q)\nrun(x)\n' });
+    const rules = [
+      {
+        id: 'python/sql-injection',
+        properties: {
+          [QUALOR_KIND_PROPERTY]: 'issue',
+          [QUALOR_SEVERITY_PROPERTY]: 'high',
+          tags: ['CWE-89', 'security'],
+        },
+      },
+      { id: 'python/plain', properties: { tags: ['security'] } },
+    ];
+    // Results without a level: the severity is the rule's.
+    const qualor = analyzer('qualor', () =>
+      collected(
+        sarifOf(rules, 'app/a.py', [
+          { ruleId: 'python/sql-injection', line: 1 },
+          { ruleId: 'python/plain', line: 2 },
+        ]),
+      ),
+    );
+    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['qualor'] }), {
+      analyzers: { qualor },
+    });
+    expect(result.skipped).toEqual([]);
+    expect(
+      result.findings.map((f) => ({ ruleKey: f.ruleKey, severity: f.severity, cwe: f.cwe })),
+    ).toEqual([
+      { ruleKey: 'qualor:python/sql-injection', severity: 'high', cwe: [89] },
+      { ruleKey: 'qualor:python/plain', severity: 'medium', cwe: [] },
+    ]);
+  });
+
+  it('drops a finding without a location and says so in the debug log', async () => {
+    const repo = repoWith({ 'app/a.py': 'run(x)\n' });
+    const lines: string[] = [];
+    const qualor = analyzer('qualor', () =>
+      collected(
+        sarifOf([{ id: 'python/a' }], 'app/a.py', [
+          { ruleId: 'python/a', line: 1 },
+          { ruleId: 'python/a', line: null },
+        ]),
+      ),
+    );
+    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['qualor'] }), {
+      analyzers: { qualor },
+      log: createLogger('debug', (t) => lines.push(t)),
+    });
+    expect(result.findings.map((f) => f.finding.location?.startLine)).toEqual([1]);
+    expect(lines.join('')).toContain('debug: 1 finding(s) without a location dropped');
+  });
+
+  it('skips the qualor engine on a test file and still returns gitleaks and ruff findings', async () => {
+    const repo = repoWith({ 'tests/test_a.py': `import os\nprint("${SECRET}")\n` });
+    const result = await analyzeFile(input(repo, 'tests/test_a.py'), {
+      analyzers: fakeEngines(),
+    });
+    expect(result.skipped).toEqual([{ engine: 'qualor', reason: 'no main files in scope' }]);
+    expect(result.findings.map((f) => f.ruleKey)).toEqual(
+      expect.arrayContaining(['gitleaks:fake-secret', 'ruff:F401', 'ruff:T201']),
+    );
+  });
+
+  it('analyses nothing in a buffer over 1 MiB and says why for each engine', async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const { analyzers, spies } = spiedFakes();
+    const workDir = tmp('qualor-lsp-work-');
+    const text = 'import os\n'.repeat(110_000); // 1.1 MB
+    const result = await analyzeFile(input(repo, 'app/a.py', { text, workDir }), { analyzers });
+    expect(result).toEqual({
+      inScope: true,
+      file: { language: 'python', kind: 'main' },
+      findings: [],
+      skipped: ALL.map((engine) => ({ engine, reason: TOO_LARGE })),
+      timingsMs: {},
+    });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    expect(readdirSync(workDir)).toEqual([]);
+  });
+
+  it('gives a CRLF buffer the hashes and fingerprints of the same text with LF', async () => {
+    const lf = `import os\nprint("${SECRET}")\neval(input())\nexec(cmd)\n`;
+    const repo = repoWith({ 'app/a.py': lf });
+    const deps = { analyzers: fakeEngines() };
+    const withLf = localRows(await analyzeFile(input(repo, 'app/a.py', { text: lf }), deps));
+    const crlf = lf.replaceAll('\n', '\r\n');
+    const withCrlf = localRows(await analyzeFile(input(repo, 'app/a.py', { text: crlf }), deps));
+    expect(withLf.length).toBeGreaterThanOrEqual(5);
+    expect(withCrlf).toEqual(withLf);
+  });
+
+  it("gives an unmodified Latin-1 file the scan's hashes, decoded by the editor as Latin-1 or as UTF-8", async () => {
+    const disk = Buffer.from('# caf\xe9\nimport os\n', 'latin1');
+    const repo = repoWith({ 'app/l.py': disk });
+    const report = await dryRunReport(repo, Object.values(fakeEngines()), {});
+    const scan = reportRows(report, 'app/l.py');
+    expect(scan.map((r) => r.ruleKey)).toContain('ruff:F401');
+    for (const text of ['# café\nimport os\n', '# caf�\nimport os\n']) {
+      const result = await analyzeFile(input(repo, 'app/l.py', { text }), {
+        analyzers: fakeEngines(),
+      });
+      expect(localRows(result), JSON.stringify(text)).toEqual(scan);
+    }
+  });
+
+  it("reports a missing engine as skipped and still returns the others' findings", async () => {
+    const repo = repoWith({ 'app/a.py': `import os\nkey = "${SECRET}"\n` });
+    // The real Ruff adapter; the engines directory holds no ruff (an empty one counts as not given).
+    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks', 'ruff'] }), {
+      analyzers: { gitleaks: fakeEngines().gitleaks },
+    });
+    expect(result.skipped).toEqual([
+      {
+        engine: 'ruff',
+        reason: 'Ruff is not installed (ruff on PATH or in the qualor/scanner image)',
+      },
+    ]);
+    expect(result.findings.map((f) => f.ruleKey)).toEqual(['gitleaks:fake-secret']);
+  });
+
+  it('reports a crashing engine with its fixed reason and keeps the others’ findings', async () => {
+    const repo = repoWith({ 'app/a.py': `import os\nkey = "${SECRET}"\n` });
+    const ruff = analyzer('ruff', (ctx) => Promise.resolve(nodeRun(ctx, 'process.exit(2)')), [
+      'python',
+    ]);
+    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks', 'ruff'] }), {
+      analyzers: { gitleaks: fakeEngines().gitleaks, ruff },
+    });
+    expect(result.skipped).toEqual([{ engine: 'ruff', reason: 'exited with code 2' }]);
+    expect(result.findings.map((f) => f.ruleKey)).toEqual(['gitleaks:fake-secret']);
+  });
+
+  it("drops the other engines' free text when the secret engine's output cannot be read", async () => {
+    const repo = repoWith({ 'app/a.py': 'print("hello")\n' });
+    const gitleaks: Analyzer = {
+      ...fakeEngines().gitleaks,
+      prepare: () => collected({ version: '2.1.0', runs: 'none' }),
+    };
+    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks', 'ruff'] }), {
+      analyzers: { gitleaks, ruff: fakeEngines().ruff },
+    });
+    expect(result.skipped).toEqual([
+      { engine: 'gitleaks', reason: 'SARIF output does not match SARIF 2.1.0' },
+    ]);
+    expect(result.findings).toHaveLength(1);
+    const [print] = result.findings;
+    expect(print?.ruleKey).toBe('ruff:T201');
+    expect(print?.finding.message).toBe('print');
+    expect(print?.finding.snippet).toBeUndefined();
+  });
+
+  it("masks a secret Gitleaks found in every other finding's message, and hands its text to onSecrets only", async () => {
+    const repo = repoWith({ 'app/a.py': `print("${SECRET}")\nexec("${SECRET}")\n` });
+    const lines: string[] = [];
+    const onSecrets = vi.fn();
+    const result = await analyzeFile(input(repo, 'app/a.py'), {
+      analyzers: fakeEngines(),
+      log: createLogger('debug', (t) => lines.push(t)),
+      onSecrets,
+    });
+    const keys = result.findings.map((f) => f.ruleKey);
+    expect(keys).toEqual(
+      expect.arrayContaining(['gitleaks:fake-secret', 'ruff:T201', 'qualor:fake/exec-call']),
+    );
+    for (const f of result.findings.filter((x) => x.ruleKey !== 'gitleaks:fake-secret')) {
+      expect(f.finding.message).toContain(REDACTED);
+    }
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+    expect(lines.join('')).not.toContain(SECRET);
+    expect(onSecrets).toHaveBeenCalledWith(expect.arrayContaining([SECRET]));
+  });
+
+  it('refuses an engines or rules directory inside the workspace folder and never runs a binary planted on PATH or in the folder', async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const marker = path.join(tmp('qualor-lsp-outside-'), 'ran.txt');
+    // On POSIX the stand-ins leave the marker when they run. On Windows a ruff.exe that was found
+    // would change the skip reason ("ruff --version did not report a version"): the reasons below
+    // are the evidence there.
+    const script = `#!/bin/sh\necho ran >> '${marker}'\necho 'ruff 0.16.9'\n`;
+    const bin = path.join(repo, 'bin');
+    for (const dir of [repo, bin]) {
+      mkdirSync(dir, { recursive: true });
+      for (const name of ['ruff', 'ruff.exe']) {
+        writeFileSync(path.join(dir, name), script);
+        chmodSync(path.join(dir, name), 0o755);
+      }
+    }
+    const deps: AnalyzeFileDeps = { env: { PATH: repo, Path: repo } };
+    const ruffOnly = { enabled: ['ruff'] as LocalEngine[] };
+
+    const empty = tmp('qualor-lsp-empty-');
+    const notGiven = await analyzeFile(
+      input(repo, 'app/a.py', { ...ruffOnly, enginesDir: empty }),
+      deps,
+    );
+    expect(notGiven.skipped).toEqual([
+      { engine: 'ruff', reason: directoryProblem(empty, repo, 'engines') },
+    ]);
+    const without = await analyzeFile(input(repo, 'app/a.py', ruffOnly), deps);
+    expect(without.skipped).toEqual([
+      {
+        engine: 'ruff',
+        reason: 'Ruff is not installed (ruff on PATH or in the qualor/scanner image)',
+      },
+    ]);
+    const inside = await analyzeFile(
+      input(repo, 'app/a.py', { ...ruffOnly, enginesDir: bin }),
+      deps,
+    );
+    expect(inside.skipped).toEqual([
+      {
+        engine: 'ruff',
+        reason:
+          '--engines-dir lies inside the workspace folder; engines are never taken from the repository',
+      },
+    ]);
+    const rules = await analyzeFile(
+      input(repo, 'app/a.py', { enabled: ['qualor'], rulesDir: path.join(repo, 'rules') }),
+      deps,
+    );
+    expect(rules.skipped).toEqual([
+      {
+        engine: 'qualor',
+        reason:
+          '--rules-dir lies inside the workspace folder; rules are never taken from the repository',
+      },
+    ]);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('keeps the workspace folder off the PATH an engine and its preparation see', async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const outside = tmp('qualor-lsp-outside-');
+    const seen = path.join(outside, 'path.txt');
+    let prepared: string | undefined;
+    const ruff = analyzer(
+      'ruff',
+      (ctx) => {
+        prepared = ctx.env['PATH'];
+        return Promise.resolve(
+          nodeRun(ctx, "require('fs').writeFileSync(process.argv[1], process.env.PATH ?? '')", [
+            seen,
+          ]),
+        );
+      },
+      ['python'],
+    );
+    const env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'),
+      ),
+      PATH: [repo, path.join(repo, 'bin'), outside].join(path.delimiter),
+    };
+    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['ruff'] }), {
+      analyzers: { ruff },
+      env,
+    });
+    expect(result.skipped).toEqual([{ engine: 'ruff', reason: 'produced no SARIF output' }]);
+    expect(prepared).toBe(outside);
+    expect(readFileSync(seen, 'utf8')).toBe(outside);
+  });
+
+  it("names a check's configuration error and a switched-off engine as their skip reasons", async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const config = parseConfig({
+      version: 1,
+      analyzers: { gitleaks: { configFile: '../outside.toml' }, ruff: { enabled: false } },
+    });
+    const { analyzers, spies } = spiedFakes();
+    const result = await analyzeFile(input(repo, 'app/a.py', { config }), { analyzers });
+    expect(result.skipped).toEqual([
+      {
+        engine: 'gitleaks',
+        reason: 'analyzers.gitleaks: configFile ../outside.toml is outside the repository',
+      },
+      { engine: 'ruff', reason: 'disabled in qualor.yml' },
+    ]);
+    expect(result.findings.map((f) => f.ruleKey)).toEqual([]);
+    expect(spies[0]).toHaveBeenCalledOnce();
+    expect(spies[1]).not.toHaveBeenCalled();
+    expect(spies[2]).not.toHaveBeenCalled();
+  });
+
+  it('rejects with the abort reason when the signal aborts, kills the run and leaves no run directory', async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const started = path.join(tmp('qualor-lsp-outside-'), 'pid.txt');
+    const hanging = analyzer(
+      'ruff',
+      (ctx) =>
+        Promise.resolve(
+          nodeRun(
+            ctx,
+            "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);",
+            [started],
+          ),
+        ),
+      ['python'],
+    );
+    const workDir = tmp('qualor-lsp-work-');
+    const controller = new AbortController();
+    const run = analyzeFile(
+      input(repo, 'app/a.py', { enabled: ['ruff'], workDir, signal: controller.signal }),
+      { analyzers: { ruff: hanging } },
+    );
+    await vi.waitFor(
+      () => {
+        if (!existsSync(started) || readFileSync(started, 'utf8') === '')
+          throw new Error('not yet');
+      },
+      { timeout: 15_000, interval: 50 },
+    );
+    const pid = Number(readFileSync(started, 'utf8'));
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(readdirSync(workDir)).toEqual([]);
+    expect(alive(pid)).toBe(false);
+  });
+
+  it('rejects at once for a signal aborted before the call', async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const { analyzers, spies } = spiedFakes();
+    const controller = new AbortController();
+    controller.abort(new Error('gone'));
+    await expect(
+      analyzeFile(input(repo, 'app/a.py', { signal: controller.signal }), { analyzers }),
+    ).rejects.toThrow('gone');
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('installs no signal handler while it runs', async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+    const count = () => signals.map((s) => process.listenerCount(s));
+    const before = count();
+    let during: number[] = [];
+    const fakes = fakeEngines();
+    const ruff: Analyzer = {
+      ...fakes.ruff,
+      prepare: (ctx) => {
+        during = count();
+        return fakes.ruff.prepare(ctx);
+      },
+    };
+    const result = await analyzeFile(input(repo, 'app/a.py'), { analyzers: { ...fakes, ruff } });
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(during).toEqual(before);
+    expect(count()).toEqual(before);
+  });
+
+  it("reports each engine's time in timingsMs", async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n', 'web/b.ts': 'eval(s);\n' });
+    const fakes = fakeEngines();
+    const ruff: Analyzer = {
+      ...fakes.ruff,
+      prepare: async (ctx) => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return fakes.ruff.prepare(ctx);
+      },
+    };
+    const deps = { analyzers: { ...fakes, ruff } };
+    const py = await analyzeFile(input(repo, 'app/a.py'), deps);
+    expect(Object.keys(py.timingsMs).sort()).toEqual(['gitleaks', 'qualor', 'ruff']);
+    expect(py.timingsMs.ruff).toBeGreaterThanOrEqual(50);
+    expect(py.timingsMs.qualor).toBeGreaterThanOrEqual(0);
+    // Ruff does not apply to TypeScript, and a switched-off engine is not applicable either.
+    const ts = await analyzeFile(input(repo, 'web/b.ts', { enabled: ['qualor', 'ruff'] }), deps);
+    expect(Object.keys(ts.timingsMs)).toEqual(['qualor']);
+    expect(ts.skipped).toEqual([]);
+  });
+
+  it('writes nothing into the workspace folder', async () => {
+    const repo = repoWith({
+      'app/a.py': `import os\nprint("${SECRET}")\n`,
+      '.gitleaks.toml': '[extend]\nuseDefault = true\n',
+    });
+    const before = treeState(repo);
+    await analyzeFile(input(repo, 'app/a.py'), { analyzers: fakeEngines() });
+    // The real adapters too, which find no engine and no pack here.
+    await analyzeFile(input(repo, 'app/a.py'), {});
+    expect(treeState(repo)).toEqual(before);
+  });
+});
