@@ -27,6 +27,7 @@ function setup(initial: {
   active?: string;
   clientState?: ReturnType<StatusBarDeps['clientState']>;
   gate?: ReturnType<StatusBarDeps['folderGate']>;
+  stopReason?: string;
 }) {
   const state = { ...initial, clientState: initial.clientState ?? 'running' };
   const shown: StatusView[] = [];
@@ -42,7 +43,7 @@ function setup(initial: {
     folders: () => state.folders,
     activeFolder: () => state.active,
     clientState: () => state.clientState,
-    unavailableMessage: () => 'No CLI.',
+    stopReason: () => state.stopReason ?? 'No CLI.',
     folderGate: () => state.gate ?? { gate: null },
   });
   return { bar, state, text: (): string | undefined => shown[shown.length - 1]?.text };
@@ -132,6 +133,26 @@ describe('StatusBar', () => {
     state.clientState = 'unavailable';
     bar.update();
     expect(bar.current().tooltip).toBe('No CLI.');
+  });
+
+  it('shows local only, not starting, for a loose file with no folder open', () => {
+    const { bar, state, text } = setup({ folders: [], clientState: 'starting' });
+    expect(text()).toBe('$(sync~spin) Qualor');
+    state.clientState = 'running';
+    bar.update();
+    expect(text()).toBe('$(circle-outline) Qualor: local only');
+    expect(bar.current().command).toBeNull();
+  });
+
+  it('says in the stopped tooltip why the analysis stopped', () => {
+    const { bar } = setup({
+      folders: [A],
+      clientState: 'stopped',
+      stopReason: "Qualor's analysis stopped after it crashed 5 times.",
+    });
+    expect(bar.current().tooltip).toBe(
+      "Qualor's analysis stopped after it crashed 5 times. Click to restart it.",
+    );
   });
 
   it('shows a host and no URL path or query', () => {

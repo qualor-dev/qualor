@@ -18,8 +18,8 @@ export interface StatusBarDeps {
   /** The folder of the active editor, if it is in one. */
   activeFolder: () => string | undefined;
   clientState: () => 'starting' | 'running' | 'stopped' | 'unavailable';
-  /** Why the LSP cannot run, from the launch command. */
-  unavailableMessage: () => string | undefined;
+  /** Why the LSP last stopped or cannot run (the launch command, a crash budget, E11). */
+  stopReason: () => string | undefined;
   /** The trust and confirmation gates for a folder; the server host is for 'unconfirmed'. */
   folderGate: (folderUri: string) => { gate: 'untrusted' | 'unconfirmed' | null; host?: string };
 }
@@ -89,7 +89,9 @@ export class StatusBar {
     const state = this.deps.clientState();
     let gate: ClientGate = state === 'running' ? null : state;
     let host = hostOf(binding?.serverUrl);
-    if (gate === null && folder !== undefined) {
+    if (gate === null && folder === undefined) {
+      gate = 'noFolder';
+    } else if (gate === null && folder !== undefined) {
       const own = this.deps.folderGate(folder);
       gate = own.gate;
       host = own.host ?? host;
@@ -97,7 +99,7 @@ export class StatusBar {
     this.view = statusView({
       gate,
       binding,
-      unavailableMessage: this.deps.unavailableMessage(),
+      stopReason: this.deps.stopReason(),
       serverHost: host,
     });
     this.deps.item.render(this.view);

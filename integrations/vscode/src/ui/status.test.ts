@@ -22,7 +22,7 @@ function binding(over: Partial<QualorBinding> = {}): QualorBinding {
 describe('statusView', () => {
   it('shows every row of the status table', () => {
     const view = (gate: Parameters<typeof statusView>[0]['gate'], b: QualorBinding | null = null) =>
-      statusView({ gate, binding: b, unavailableMessage: 'No CLI here.', serverHost: HOST });
+      statusView({ gate, binding: b, stopReason: 'No CLI here.', serverHost: HOST });
 
     expect(view('unavailable')).toEqual({
       text: '$(circle-slash) Qualor',
@@ -34,10 +34,15 @@ describe('statusView', () => {
       tooltip: 'Starting Qualor…',
       command: 'qualor.showOutput',
     });
-    expect(view('stopped')).toEqual({
+    expect(statusView({ gate: 'stopped', binding: null })).toEqual({
       text: '$(error) Qualor',
       tooltip: "Qualor's analysis stopped. Click to restart it.",
       command: 'qualor.refresh',
+    });
+    expect(view('noFolder')).toEqual({
+      text: '$(circle-outline) Qualor: local only',
+      tooltip: 'Qualor checks these files locally. Open a folder to connect a Qualor server.',
+      command: null,
     });
     expect(view('untrusted')).toEqual({
       text: '$(shield) Qualor: local only',
@@ -106,6 +111,16 @@ describe('statusView', () => {
     expect(statusView({ gate: null, binding: b, serverHost: HOST }).tooltip).toBe(
       `${HOST} · The App · main`,
     );
+  });
+
+  it('says why the analysis stopped, when it knows', () => {
+    const refused =
+      "Qualor's analysis stopped: qualor.cliPath runs Qualor 1.1.4, and this extension (1.2.0) needs 1.2.x.";
+    expect(statusView({ gate: 'stopped', binding: null, stopReason: refused })).toEqual({
+      text: '$(error) Qualor',
+      tooltip: `${refused} Click to restart it.`,
+      command: 'qualor.refresh',
+    });
   });
 
   it('shows the starting state until the LSP reports a binding', () => {

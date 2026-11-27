@@ -337,7 +337,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     folders: () => folders().map((f) => f.uri.toString()),
     activeFolder: () => activeFolder()?.uri.toString(),
     clientState: () => client.state(),
-    unavailableMessage: () => stopReason,
+    stopReason: () => stopReason,
     folderGate: (uri) => {
       const folder = folders().find((f) => f.uri.toString() === uri);
       if (folder === undefined) return { gate: null };

@@ -6,8 +6,9 @@ export interface StatusView {
   command: string | null;
 }
 
+/** What overrides a binding: a client state, a folder gate, or no folder at all (a loose file). */
 export type ClientGate =
-  'unavailable' | 'starting' | 'stopped' | 'untrusted' | 'unconfirmed' | null;
+  'unavailable' | 'starting' | 'stopped' | 'untrusted' | 'unconfirmed' | 'noFolder' | null;
 
 const LIMITED = 'Connected mode is limited until the server is upgraded.';
 const UNREACHABLE = 'Qualor could not reach the server.';
@@ -42,7 +43,8 @@ function connected(b: QualorBinding, host: string): StatusView {
 export function statusView(i: {
   gate: ClientGate;
   binding: QualorBinding | null;
-  unavailableMessage?: string;
+  /** Why the LSP last stopped or cannot run, for 'unavailable' and 'stopped'. */
+  stopReason?: string;
   serverHost?: string;
 }): StatusView {
   const host = i.serverHost ?? '';
@@ -50,7 +52,7 @@ export function statusView(i: {
     case 'unavailable':
       return {
         text: '$(circle-slash) Qualor',
-        tooltip: i.unavailableMessage ?? "Qualor's analysis is not available.",
+        tooltip: i.stopReason ?? "Qualor's analysis is not available.",
         command: 'qualor.showOutput',
       };
     case 'starting':
@@ -62,7 +64,7 @@ export function statusView(i: {
     case 'stopped':
       return {
         text: '$(error) Qualor',
-        tooltip: "Qualor's analysis stopped. Click to restart it.",
+        tooltip: `${i.stopReason ?? "Qualor's analysis stopped."} Click to restart it.`,
         command: 'qualor.refresh',
       };
     case 'untrusted':
@@ -76,6 +78,12 @@ export function statusView(i: {
         text: '$(warning) Qualor: confirm server',
         tooltip: `This workspace names the Qualor server ${host}. Click to use it.`,
         command: 'qualor.signIn',
+      };
+    case 'noFolder':
+      return {
+        text: '$(circle-outline) Qualor: local only',
+        tooltip: 'Qualor checks these files locally. Open a folder to connect a Qualor server.',
+        command: null,
       };
     case null:
       break;
