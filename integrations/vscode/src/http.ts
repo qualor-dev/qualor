@@ -1,5 +1,6 @@
+import { X509Certificate } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import http from 'node:http';
+import http, { type ClientRequest } from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
 import { isLoopbackHttp, serverOrigin } from './server-url';
@@ -70,6 +71,11 @@ export function readCaFile(file: string): string {
     }
     const pem = buf.subarray(0, read).toString('utf8');
     if (!pem.includes('-----BEGIN CERTIFICATE-----')) throw new Error('no PEM certificate in it');
+    // Each certificate must parse: a bad body would otherwise fail only later, in the handshake.
+    for (const block of pem.match(/-----BEGIN CERTIFICATE-----[^-]*-----END CERTIFICATE-----/g) ??
+      []) {
+      new X509Certificate(block);
+    }
     return pem;
   } catch (err) {
     const why = failureCode(err) ?? (err instanceof Error ? err.message : 'unreadable');
@@ -94,8 +100,9 @@ function encode(req: HttpRequest): { body: string | null; headers: Record<string
 
 /**
  * One request with `node:http(s)` (not `fetch`: the extension host patches `https.request` for the
- * proxy and the system certificates). TLS is verified; a CA file adds to the default store. A 3xx
- * is never followed, so a token cannot travel to another origin.
+ * proxy settings and the system certificates, so no explicit `agent` is passed). TLS is verified;
+ * a CA file adds to the default store. A 3xx is never followed, so a token cannot travel to
+ * another origin. `Connection: close` keeps connections from being reused; no cookies are kept.
  */
 export function httpRequest(req: HttpRequest, options: HttpOptions): Promise<HttpResponse> {
   let url: URL;
@@ -125,6 +132,7 @@ export function httpRequest(req: HttpRequest, options: HttpOptions): Promise<Htt
   const headers: Record<string, string> = {
     'user-agent': options.userAgent,
     accept: 'application/json',
+    connection: 'close',
     ...encoded.headers,
   };
   for (const [name, value] of Object.entries(req.headers ?? {})) {
@@ -136,7 +144,8 @@ export function httpRequest(req: HttpRequest, options: HttpOptions): Promise<Htt
 
   return new Promise<HttpResponse>((resolve, reject) => {
     let done = false;
-    const timer = setTimeout(() => fail('timeout', `${host} did not answer in time`), timeoutMs);
+    let request: ClientRequest | undefined;
+    let timer: NodeJS.Timeout | undefined;
     const finish = (fn: () => void) => {
       if (done) return;
       done = true;
@@ -145,13 +154,11 @@ export function httpRequest(req: HttpRequest, options: HttpOptions): Promise<Htt
     };
     const fail = (kind: HttpErrorKind, message: string) => {
       finish(() => reject(new HttpError(kind, message)));
-      request.destroy();
+      request?.destroy();
     };
     const lib = url.protocol === 'https:' ? https : http;
-    const request = lib.request(
-      url,
-      { method: req.method, headers, ...(ca ? { ca } : {}), agent: false },
-      (res) => {
+    try {
+      request = lib.request(url, { method: req.method, headers, ...(ca ? { ca } : {}) }, (res) => {
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
           let target = '';
@@ -189,20 +196,36 @@ export function httpRequest(req: HttpRequest, options: HttpOptions): Promise<Htt
           );
         });
         res.on('error', (err) => fail('unreachable', unreachable(err)));
-      },
-    );
-    request.on('error', (err) => fail('unreachable', unreachable(err)));
-    request.end(encoded.body ?? undefined);
+      });
+      request.on('error', (err) => fail('unreachable', unreachable(err)));
+      timer = setTimeout(() => fail('timeout', `${host} did not answer in time`), timeoutMs);
+      request.end(encoded.body ?? undefined);
+    } catch {
+      // A malformed header or CA certificate makes Node throw before anything is sent.
+      fail(
+        ca ? 'ca-file' : 'unreachable',
+        ca
+          ? 'Cannot use the CA file: not a valid certificate'
+          : `Cannot send the request to ${host}`,
+      );
+    }
   });
 }
 
-/** Refuses (HttpError 'foreign-origin', no request) any URL whose origin is not serverUrl's. */
+/**
+ * Refuses (HttpError 'foreign-origin', no request) any URL outside serverUrl: another origin, or
+ * a path not under the server's base path (on a segment boundary).
+ */
 export function serverHttp(serverUrl: string, options: HttpOptions): HttpFn {
   const origin = serverOrigin(serverUrl);
+  const base = new URL(serverUrl).pathname.replace(/\/+$/, '');
   return (req) => {
     let sameOrigin = false;
     try {
-      sameOrigin = new URL(req.url).origin === origin;
+      const target = new URL(req.url);
+      sameOrigin =
+        target.origin === origin &&
+        (target.pathname === base || target.pathname.startsWith(`${base}/`));
     } catch {
       // not a URL
     }

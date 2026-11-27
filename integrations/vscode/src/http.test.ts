@@ -4,7 +4,7 @@ import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TEST_CA_PEM, TEST_SERVER_CERT_PEM, TEST_SERVER_KEY_PEM } from '../../../cli/test/tls';
 import { bearer, HttpError, httpRequest, readCaFile, serverHttp, userAgent } from './http';
 
@@ -51,6 +51,8 @@ function tempFile(content: string): string {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const close of closers.splice(0)) close();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -193,6 +195,43 @@ describe('httpRequest', () => {
   });
 });
 
+describe('httpRequest failures before anything is sent', () => {
+  it('maps a bad header value to an HttpError and leaves no timer armed', async () => {
+    vi.useFakeTimers();
+    const err = await httpRequest(
+      { method: 'GET', url: 'http://127.0.0.1:9/x', headers: { 'x-a': 'a\nb' } },
+      OPTS,
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect((err as HttpError).kind).toBe('unreachable');
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(60_000);
+  });
+
+  it('maps a malformed CA certificate to ca-file and leaves no timer armed', async () => {
+    vi.useFakeTimers();
+    const file = tempFile(
+      '-----BEGIN CERTIFICATE-----\nnot base64 at all\n-----END CERTIFICATE-----\n',
+    );
+    const err = await httpRequest(
+      { method: 'GET', url: 'https://127.0.0.1:9/x' },
+      { ...OPTS, caFile: file },
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect((err as HttpError).kind).toBe('ca-file');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('passes no explicit agent (the editor proxy applies) and asks to close the connection', async () => {
+    const spy = vi.spyOn(http, 'request');
+    const s = await listen((_req, res) => res.end('ok'));
+    await httpRequest({ method: 'GET', url: s.url }, OPTS);
+    const options = spy.mock.calls[0]?.[1] as http.RequestOptions;
+    expect(options).not.toHaveProperty('agent');
+    expect((options.headers as Record<string, string>).connection).toBe('close');
+  });
+});
+
 describe('readCaFile', () => {
   it('refuses a folder, a file over 1 MiB and a file without a certificate', () => {
     const dir = tempDir();
@@ -215,6 +254,21 @@ describe('readCaFile', () => {
 });
 
 describe('serverHttp', () => {
+  it('keeps a server under a path prefix to that prefix', async () => {
+    const s = await listen((req, res) => res.end(req.url));
+    const call = serverHttp(`${s.url}/qualor/`, OPTS);
+    for (const path of ['/other', '/qualorx/a', '/', '/qualor/../other', '/qualor/%2e%2e/other']) {
+      await expect(
+        call({ method: 'GET', url: `${s.url}${path}`, headers: bearer('t') }),
+      ).rejects.toMatchObject({ kind: 'foreign-origin' });
+    }
+    expect(s.count()).toBe(0);
+    expect((await call({ method: 'GET', url: `${s.url}/qualor` })).body).toBe('/qualor');
+    expect((await call({ method: 'GET', url: `${s.url}/qualor/api/x` })).body).toBe(
+      '/qualor/api/x',
+    );
+  });
+
   it('refuses another origin without a request', async () => {
     const s = await listen((_req, res) => res.end('x'));
     const other = await listen((_req, res) => res.end('y'));
