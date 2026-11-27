@@ -76,6 +76,16 @@ describe('chooseClient', () => {
     ).toEqual({ kind: 'register' });
   });
 
+  it('uses the stored registration when preferDcr is set and the redirect URI matches', () =>
+    expect(
+      chooseClient({
+        ...base,
+        preferDcr: true,
+        storedDcr: { clientId: 'dcr-9', redirectUri: VSCODE },
+        metadata: metadata(),
+      }),
+    ).toEqual({ kind: 'dcr', clientId: 'dcr-9' }));
+
   it('prefers a stored or new registration once the user asked for it', () => {
     const stored = { clientId: 'dcr-1', redirectUri: VSCODE };
     expect(

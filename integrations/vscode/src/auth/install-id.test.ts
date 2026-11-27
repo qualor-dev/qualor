@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { SecretStore } from './secret-store';
 import { FakeSecretStore } from '../../test/helpers/fake-secrets';
 import { SECRET_KEYS } from '../constants';
 import { CIMD_REDIRECT_URIS, cimdClientId, createInstallId, installId } from './install-id';
@@ -26,11 +27,42 @@ describe('install id', () => {
     expect(store.data.get(SECRET_KEYS.installId)).toBe(replaced);
   });
 
-  it('converges when two hosts race on a fresh install', async () => {
+  it('after a real race the store holds one valid id and later calls return it', async () => {
     const store = new FakeSecretStore();
-    const [a, b] = await Promise.all([installId(store.view(0)), installId(store.view(40))]);
-    expect(a).toBe(b);
-    expect(store.data.get(SECRET_KEYS.installId)).toBe(a);
+    // Both hosts finish their first read (nothing stored) before either writes.
+    let firstReads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const host = (writeDelayMs: number): SecretStore => {
+      const inner = store.view(0);
+      let first = true;
+      return {
+        ...inner,
+        get: async (key) => {
+          const value = await inner.get(key);
+          if (first) {
+            first = false;
+            firstReads += 1;
+            if (firstReads === 2) release();
+            await gate;
+          }
+          return value;
+        },
+        store: async (key, value) => {
+          await new Promise((resolve) => setTimeout(resolve, writeDelayMs));
+          await inner.store(key, value);
+        },
+      };
+    };
+    const a = host(0);
+    const b = host(30);
+    const [idA, idB] = await Promise.all([installId(a), installId(b)]);
+    expect(firstReads).toBe(2);
+    const stored = store.data.get(SECRET_KEYS.installId);
+    expect(stored).toMatch(/^[a-z0-9]{24}$/);
+    expect([idA, idB]).toContain(stored);
+    expect(await installId(a)).toBe(stored);
+    expect(await installId(b)).toBe(stored);
   });
 
   it('builds the per-install CIMD client id', () =>

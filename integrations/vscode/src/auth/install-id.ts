@@ -32,6 +32,9 @@ export function createInstallId(): string {
 /**
  * The per-install id: the stored one when valid, otherwise a new one. After writing it re-reads,
  * so two hosts that race end with whatever was stored last.
+ * Residual window: on a fresh install two windows may both read before either writes and each use
+ * its own id once; the next call returns the stored one (a stray CIMD client id is harmless).
+ * No locking.
  */
 export async function installId(store: SecretStore): Promise<string> {
   const existing = await store.get(SECRET_KEYS.installId);

@@ -73,6 +73,15 @@ describe('metadata', () => {
     });
   });
 
+  it('treats another non-200 answer as invalid, naming the status but not the body', async () => {
+    const result = await fetchMetadata(SERVER, answer(503, 'secret body'));
+    expect(result).toEqual({
+      ok: false,
+      reason: 'invalid',
+      message: 'q.example.com answered HTTP 503 for its sign-in metadata.',
+    });
+  });
+
   it('reports a server without the api scopes (Qualor 0.16-0.17)', async () => {
     const mcpOnly = meta({ scopes_supported: ['mcp:read', 'mcp:write'] });
     expect(await fetchMetadata(SERVER, answer(200, mcpOnly))).toMatchObject({

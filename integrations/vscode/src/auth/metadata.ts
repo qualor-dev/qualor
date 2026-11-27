@@ -65,8 +65,9 @@ export async function fetchMetadata(serverUrl: string, http: HttpFn): Promise<Me
     url: metadataUrl(serverUrl),
     headers: { accept: 'application/json' },
   });
+  if (res.status === 404) return fail('oauth-off', `${host} does not offer browser sign-in.`);
   if (res.status !== 200) {
-    return fail('oauth-off', `${host} does not offer browser sign-in.`);
+    return fail('invalid', `${host} answered HTTP ${res.status} for its sign-in metadata.`);
   }
   let doc: unknown;
   try {
