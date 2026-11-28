@@ -68,6 +68,24 @@ describe('azureRepositoryOf', () => {
   });
 });
 
+describe('azureRepositoryOf refuses segments that leave the path', () => {
+  const services = 'https://dev.azure.com/acme';
+  it.each([
+    'https://dev.azure.com/acme/%2e%2e/_git/web',
+    'https://dev.azure.com/acme/%2E%2E/_git/web',
+    'https://dev.azure.com/acme/shop/_git/%2e%2e',
+    'https://dev.azure.com/acme/%2e/_git/web',
+    'https://dev.azure.com/acme/a%2Fb/_git/web',
+    'https://dev.azure.com/acme/shop/_git/a%5Cb',
+    'https://dev.azure.com/acme/shop/_git/a%00b',
+    'git@ssh.dev.azure.com:v3/acme/%2e%2e/web',
+    'git@ssh.dev.azure.com:v3/acme/shop/%2E%2E',
+    'git@ssh.dev.azure.com:v3/acme/sh%2Fop/web',
+  ])('%s gives null', (remote) => {
+    expect(azure(remote, services)).toBeNull();
+  });
+});
+
 describe('gitlabPathOf', () => {
   const path = (remote: string, base: string) => {
     const ref = parseRemote(remote);

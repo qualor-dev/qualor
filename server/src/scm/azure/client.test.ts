@@ -234,6 +234,21 @@ describe('repositories', () => {
     expect(apiVersion(request?.query ?? '')).toBe('7.0');
   });
 
+  it.each([
+    ['..', 'web'],
+    ['shop', '..'],
+    ['.', 'web'],
+    ['', 'web'],
+    ['a/b', 'web'],
+    ['shop', 'a\\b'],
+    ['shop', 'a\u0000b'],
+  ])('refuses the names %j / %j without sending anything', async (project, name) => {
+    services.clearRequests();
+    const err = await failure(clientOf(services).repositoryByName(project, name));
+    expect(err).toMatchObject({ kind: 'refused', reason: 'invalid_input' });
+    expect(services.requests).toHaveLength(0);
+  });
+
   it('refuses an id that is not a GUID without sending anything', async () => {
     const err = await failure(clientOf(server).repository('../_apis/projects'));
     expect(err).toMatchObject({ kind: 'refused', reason: 'invalid_input' });

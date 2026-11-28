@@ -14,6 +14,7 @@ import {
   type TestContext,
 } from '../../test/app';
 import { encryptionKey, encryptSecret } from '../crypto/secrets';
+import { grantProject } from '../../test/rbac';
 import { projects, scmConnections } from '../db/schema';
 import type { LookupClients } from '../projects/by-repository-scm';
 import { GitLabError } from '../scm/gitlab/client';
@@ -30,6 +31,8 @@ describe('GET /projects/by-repository', () => {
         project: async (path) => {
           asked.push(`gitlab:${path}`);
           if (path === 'group/proj') return { id: 42 };
+          if (path === 'group/visible-one') return { id: 4001 };
+          if (path === 'group/hidden-one') return { id: 4002 };
           throw new GitLabError('not_found', 'not found');
         },
       },
@@ -213,6 +216,35 @@ describe('GET /projects/by-repository', () => {
     const other = await get('https://dev.azure.com/acme/shop/_git/web', outsider.headers);
     expect([hidden.json(), other.json()]).toEqual([{ items: [] }, { items: [] }]);
     expect(asked.length).toBe(before + 1);
+  });
+
+  it('never returns a hidden project that shares a connection with a visible id-mapped one', async () => {
+    const [conn] = await ctx.db
+      .insert(scmConnections)
+      .values({
+        organizationId: defaultOrg,
+        provider: 'gitlab',
+        baseUrl: 'https://gitlab.example.com',
+        tokenEnc: encryptSecret(encryptionKey(ctx.config.secretKey), 'x', SCM_TOKEN_AAD),
+      })
+      .returning();
+    const place = async (key: string, ref: string) => {
+      const p = await createProject(ctx, admin, { organizationId: defaultOrg, key });
+      await ctx.db
+        .update(projects)
+        .set({ scmConnectionId: conn!.id, scmProjectRef: ref })
+        .where(eq(projects.id, p.id));
+      return p;
+    };
+    const visibleOne = await place('byrepo/visible-one', '4001');
+    await place('byrepo/hidden-one', '4002');
+    const u = await createUser(ctx, { username: 'byrepo-granted' });
+    await grantProject(ctx, visibleOne.id, u.id, 'viewer');
+    const granted = await login(ctx, u.username, u.password);
+    const hidden = await get('https://gitlab.example.com/group/hidden-one.git', granted.headers);
+    expect([hidden.statusCode, hidden.json()]).toEqual([200, { items: [] }]);
+    const own = await get('https://gitlab.example.com/group/visible-one.git', granted.headers);
+    expect(own.json().items.map((i: { id: string }) => i.id)).toEqual([visibleOne.id]);
   });
 
   it('refuses an empty or 2049-character remote with 422, and takes 2048 characters', async () => {

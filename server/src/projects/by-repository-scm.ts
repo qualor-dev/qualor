@@ -55,9 +55,14 @@ function segmentsOf(path: string): string[] {
     .filter(Boolean);
 }
 
+// eslint-disable-next-line no-control-regex
+const UNSAFE_SEGMENT = /^\.{0,2}$|[/\\\u0000-\u001f\u007f]/;
+
+/** The segments URL-decoded; null for a bad escape or a segment that is empty, a dot segment, or holds a separator or control character. */
 function decoded(segments: string[]): string[] | null {
   try {
-    return segments.map((s) => decodeURIComponent(s));
+    const out = segments.map((s) => decodeURIComponent(s));
+    return out.some((s) => UNSAFE_SEGMENT.test(s)) ? null : out;
   } catch {
     return null;
   }
