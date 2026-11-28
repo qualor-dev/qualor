@@ -1181,7 +1181,7 @@ Rules releases are published at <https://github.com/qualor-dev/qualor-rules/rele
 SHA-256. Unpack one, set `QUALOR_RULES_DIR` to it, and put the OpenGrep version that its
 `manifest.json` names (`opengrep`) on the `PATH`. With another version, the scan logs a warning.
 A release that lists [code quality rules](#code-quality-rules-qualor) also needs ast-grep 0.51.3 on
-the `PATH` ([Outside the image](#outside-the-image-1)).
+the `PATH` ([Outside the image: code quality rules](#outside-the-image-code-quality-rules)).
 
 Without the rules, the engine is skipped with the message "Qualor's security rules are not
 installed" (see [Troubleshooting](./troubleshooting.md)), and nothing else changes. A rules release
@@ -1200,10 +1200,9 @@ rules. More languages follow in the same rules release.
 |---|---|---|
 | Quality of the issue | security | reliability or maintainability |
 | Runs on | OpenGrep 1.30.0 | ast-grep 0.51.3 |
-| Key | `qualor:<lang>/<name>` | `qualor:<lang>/<name>` |
 
 Each rule has its own page, in the same place as the security rules' pages (see
-[Rule pages and versions](#rule-pages-and-versions)). The rule's documentation link opens it.
+[Rule pages and versions](#rule-pages-and-versions)). The link next to the issue in Qualor opens it.
 
 - Quality findings count as Reliability or Maintainability issues, by the rule's quality.
 - Turn a rule off in the language's quality profile, as for any rule
@@ -1213,7 +1212,8 @@ Each rule has its own page, in the same place as the security rules' pages (see
 - GitLab's SAST report holds security findings only, so quality findings do not appear there. The
   Code Quality report has them ([GitLab](./gitlab.md)).
 - In VS Code, the rules run while you type.
-- Configure the engine with `analyzers.qualor`, as for the security rules.
+- Configure the engine with `analyzers.qualor`, as for the
+  [security rules](#security-rules-qualor).
 
 ### Limits
 
@@ -1222,14 +1222,21 @@ Each rule has its own page, in the same place as the security rules' pages (see
 - Files that are not UTF-8 are skipped by the code quality rules, with one warning line in the scan
   log. The security rules still check them.
 
-### Outside the image
+### Outside the image: code quality rules
 
 A rules release that lists code quality rules needs ast-grep 0.51.3 on the `PATH`, besides the
-setup in [Outside the image](#outside-the-image) above (`QUALOR_RULES_DIR` and OpenGrep). Without
-ast-grep, the `qualor` engine is skipped, with the reason "ast-grep is not installed, so Qualor's
-code quality rules did not run". Its security findings are still reported, and no `qualor` issue is
-closed until ast-grep runs. Without OpenGrep, the code quality rules do not run either. A rules
-release without code quality rules needs no ast-grep.
+setup in [Outside the image](#outside-the-image) above (`QUALOR_RULES_DIR` and OpenGrep). A release
+without code quality rules needs no ast-grep. Without OpenGrep, the code quality rules do not run
+either.
+
+Without ast-grep, the `qualor` engine is skipped, with this reason:
+
+> ast-grep is not installed, so Qualor's code quality rules did not run; Qualor's security rules'
+> findings are included
+
+Its security findings are still reported, and no `qualor` issue is closed until ast-grep runs. When
+the engine is required (`enabled: true`, or `QUALOR_REQUIRE_ANALYZERS`), the scan fails instead
+([How analyzers run](#how-analyzers-run)).
 
 ## SAST patterns (OpenGrep, Semgrep)
 
