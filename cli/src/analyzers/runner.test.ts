@@ -1967,7 +1967,12 @@ describe('stdoutToFile and analyzer parts', () => {
 
   it("names the run before its reason when the salvage gives the run's name (plan 0.18-7)", async () => {
     const { root, files, tool } = partSetup();
-    const salvage = { sarif: { runs: [] }, version: null, note: 'custom note', runName: 'ast-grep' };
+    const salvage = {
+      sarif: { runs: [] },
+      version: null,
+      note: 'custom note',
+      runName: 'ast-grep',
+    };
     const run = (id: AnalyzerId, mode: string): Analyzer => ({
       id,
       languages: [],
@@ -1984,8 +1989,14 @@ describe('stdoutToFile and analyzer parts', () => {
       [run('eslint', 'crash'), run('qualor', 'hang'), u],
       opts(root, files),
     );
-    expect(c).toMatchObject({ reason: 'ast-grep: exited with code 2; custom note', salvaged: true });
-    expect(t).toMatchObject({ status: 'timeout', reason: 'ast-grep: timed out after 2 s; custom note' });
+    expect(c).toMatchObject({
+      reason: 'ast-grep: exited with code 2; custom note',
+      salvaged: true,
+    });
+    expect(t).toMatchObject({
+      status: 'timeout',
+      reason: 'ast-grep: timed out after 2 s; custom note',
+    });
     // A run that cannot start has no reason of its own to name: as an unavailable part's.
     expect(d?.reason).toBe('not installed; custom note');
   });

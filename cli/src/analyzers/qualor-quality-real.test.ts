@@ -257,7 +257,16 @@ describe.skipIf(AST_GREP === null)("Qualor's code quality rules with real ast-gr
       writeFileSync(sgconfig, `ruleDirs:\n  - ${JSON.stringify(path.join(pack, 'quality'))}\n`);
       const inspect = spawnSync(
         AST_GREP!,
-        ['scan', '--config', sgconfig, '--inspect', 'entity', '--', 'src/Big.java', 'src/Edge.java'],
+        [
+          'scan',
+          '--config',
+          sgconfig,
+          '--inspect',
+          'entity',
+          '--',
+          'src/Big.java',
+          'src/Edge.java',
+        ],
         { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
       );
       expect(inspect.stderr).toContain('src/Big.java: skipped=fileTooLarge');

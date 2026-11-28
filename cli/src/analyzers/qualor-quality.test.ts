@@ -876,7 +876,10 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       "qualor: Qualor's code quality rules skipped 4 files that ast-grep does not read (src/Big.java, src/Tail.java, src/Gone.java, …)",
     ]);
 
-    const one = context(root, [scopeFile(root, 'src/A.java', 'java'), scopeFile(root, 'src/Big.java', 'java')]);
+    const one = context(root, [
+      scopeFile(root, 'src/A.java', 'java'),
+      scopeFile(root, 'src/Big.java', 'java'),
+    ]);
     await createQualorAnalyzer({ defaultDir: pack }).prepare(one.ctx);
     expect(one.warnings).toEqual([
       "qualor: Qualor's code quality rules skipped 1 file that ast-grep does not read (src/Big.java)",
@@ -886,7 +889,11 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
   it('fails the part when ast-grep skips more of the named files than the empty ones', async () => {
     const root = tmp();
     const pack = writeQualityPack(tmp(), { quality: QUALITY });
-    writeTree(root, { 'src/A.java': 'class A {}\n', 'src/B.java': 'class B {}\n', 'src/E.java': '' });
+    writeTree(root, {
+      'src/A.java': 'class A {}\n',
+      'src/B.java': 'class B {}\n',
+      'src/E.java': '',
+    });
     const files = ['src/A.java', 'src/B.java', 'src/E.java'].map((r) => scopeFile(root, r, 'java'));
     const prep = await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(
       context(root, files).ctx,

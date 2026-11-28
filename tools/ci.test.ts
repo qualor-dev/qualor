@@ -352,9 +352,10 @@ describe('analyzer toolchain (plan 1D)', () => {
         .map((id) => id.replace(/[()]/g, '').trim()),
     );
     const notice = readFileSync('deploy/scanner/NOTICE.md', 'utf8').replace(/\s+/g, ' ');
-    const listed = /The ast-grep binary is the upstream release build.*?- The rest is under (.+?), alone or combined\./.exec(
-      notice,
-    )?.[1];
+    const listed =
+      /The ast-grep binary is the upstream release build.*?- The rest is under (.+?), alone or combined\./.exec(
+        notice,
+      )?.[1];
     expect(listed?.split(/, | or /).sort()).toEqual([...ids].sort());
   });
 
