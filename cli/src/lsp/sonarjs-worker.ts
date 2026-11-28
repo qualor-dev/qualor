@@ -97,6 +97,8 @@ export class SonarjsWorker {
   private tail: Promise<unknown> = Promise.resolve();
   private crashes: number[] = [];
   private gaveUp = false;
+  /** Roots whose typed lint stopped the worker: linted without type information from then on. */
+  private readonly untyped = new Set<string>();
   private disposed = false;
   private nextId = 1;
   private readonly now: () => number;
@@ -153,7 +155,19 @@ export class SonarjsWorker {
     const live = this.live;
     if (live === undefined)
       return { stopped: this.gaveUp ? SONARJS_STOPPING : 'the sonarjs worker stopped' };
-    return this.send(live, { ...req, id: this.nextId++ });
+    const sent = this.untyped.has(req.root) ? { ...req, typeChecking: false } : req;
+    const outcome = await this.send(live, { ...sent, id: this.nextId++ });
+    if ('stopped' in outcome && sent.typeChecking && !this.disposed) this.dropTypes(req.root);
+    return outcome;
+  }
+
+  /** A typed lint killed or lost the worker: the folder is checked untyped from now on. */
+  private dropTypes(root: string): void {
+    if (this.untyped.has(root)) return;
+    this.untyped.add(root);
+    this.o.log.warn(
+      `the sonarjs worker stopped while checking ${root} with type information; the editor checks that folder without type information until the language server restarts (analyzers.sonarjs.typeChecking: false in qualor.yml turns it off for good)`,
+    );
   }
 
   private async backoff(): Promise<void> {

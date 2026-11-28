@@ -150,7 +150,7 @@ extension is not released yet.
 | Flag | Meaning |
 | --- | --- |
 | `--stdio` | Speak LSP over stdin and stdout, the only transport. |
-| `--engines-dir DIR` | Absolute directory with OpenGrep, Gitleaks and Ruff. Engines come only from here, never from `PATH` or the repository. Without it, no local analysis runs. |
+| `--engines-dir DIR` | Absolute directory with the engines OpenGrep, Gitleaks, Ruff and ast-grep, and the sonarjs check (`sonarjs/worker.mjs`). Engines come only from here, never from `PATH` or the repository. Without it, no local analysis runs. |
 | `--rules-dir DIR` | Absolute directory of Qualor's security rules pack. Without it, Qualor's security rules do not run locally. |
 | `--node FILE` | Absolute path of the Node that runs the sonarjs check of JavaScript and TypeScript files. The extension passes it in a trusted workspace only; it is never taken from the repository. Without it, sonarjs does not run in the editor. |
 | `--log-file FILE` | Append the log here. It never holds a token or a secret. |

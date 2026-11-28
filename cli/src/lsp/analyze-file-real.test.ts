@@ -419,6 +419,8 @@ const SONARJS_TS =
     '    case 1:',
     '      return "one";',
     '  }',
+    '  const nums: number[] = [1, 2, 3];',
+    '  delete nums[0];',
     '  return label + String(b == 0);',
     '}',
   ].join('\n') + '\n';
@@ -450,6 +452,8 @@ describe.skipIf(sonarjsPass() === null)(
       expect(report.engines.find((x) => x.id === 'sonarjs')?.status).toBe('ok');
       const expected = reportRows(report, file);
       expect(expected.length).toBeGreaterThan(0);
+      // S2870 needs type information: the typed path is what both sides ran.
+      expect(expected.map((r) => r.ruleKey)).toContain('sonarjs:S2870');
       const worker = new SonarjsWorker({
         node: process.execPath,
         script: path.join(dir, 'worker.mjs'),
@@ -476,6 +480,7 @@ describe.skipIf(sonarjsPass() === null)(
         );
         expect(result.skipped).toEqual([]);
         expect(result.findings.every((f) => f.source === 'sonarjs')).toBe(true);
+        expect(localRows(result).map((r) => r.ruleKey)).toContain('sonarjs:S2870');
         expect(localRows(result)).toEqual(expected);
       } finally {
         await worker.dispose();

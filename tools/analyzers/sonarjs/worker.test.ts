@@ -10,6 +10,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 /**
@@ -72,8 +73,10 @@ class Worker {
   private nextId = 1;
   private readonly child: ChildProcessWithoutNullStreams;
 
-  constructor() {
-    this.child = spawn(process.execPath, [WORKER], { stdio: ['pipe', 'pipe', 'pipe'] });
+  constructor(nodeArgs: string[] = []) {
+    this.child = spawn(process.execPath, [...nodeArgs, WORKER], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
     this.child.stderr.setEncoding('utf8');
     this.child.stderr.on('data', (chunk: string) => this.stderr.push(chunk));
     this.child.on('exit', (code) => {
@@ -111,8 +114,8 @@ class Worker {
 }
 
 const workers: Worker[] = [];
-function start(): Worker {
-  const worker = new Worker();
+function start(nodeArgs: string[] = []): Worker {
+  const worker = new Worker(nodeArgs);
   workers.push(worker);
   return worker;
 }
@@ -243,6 +246,19 @@ describe.skipIf(!have && !required)('sonarjs worker', { timeout: 120_000 }, () =
     // The next buffer is linted from its own text again.
     const again = await worker.ask(buffer(root, 'a.ts', CLEAN, true));
     expect(again.results).toEqual([]);
+  });
+
+  it('keeps stdout clean when something calls console.log', async () => {
+    const dir = repo({
+      'noise.mjs': "setTimeout(() => console.log('noise from a dependency'), 200);",
+      'a.js': 'var x = 1;',
+    });
+    const worker = start(['--import', pathToFileURL(path.join(dir, 'noise.mjs')).href]);
+    expect(JSON.parse(await worker.line())).toMatchObject({ ready: true });
+    await new Promise((r) => setTimeout(r, 800));
+    expect(await worker.ask(buffer(dir, 'a.js', 'var x = 1;', false))).toMatchObject({ ok: true });
+    expect(worker.unread).toEqual([]);
+    expect(worker.stderr.join('')).toContain('noise from a dependency');
   });
 
   describe('falls back to an untyped lint', () => {

@@ -30,10 +30,16 @@ const SONARJS_VERSION = '2.0.4';
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_ROOTS = 2;
 
+// Anything a rule or dependency prints with console.log would read as a non-JSON answer line.
+for (const name of ['log', 'info', 'debug', 'dir'])
+  console[name] = (...args) =>
+    process.stderr.write(`sonarjs-worker: ${args.map(String).join(' ')}
+`);
+
 const debug = (line) => process.stderr.write(`sonarjs-worker: ${line}\n`);
 const keyOf = rspecKeys();
 
-/** root → { typed?: ESLint, untyped?: ESLint, disabled: Set }, least recently used first. */
+/** root → { typed?: ESLint, untyped?: ESLint, disabled: Set }, least recently used first. `disabled` stays empty: the cached instances run every rule. */
 const roots = new Map();
 
 function entryOf(root) {
@@ -75,7 +81,7 @@ function instanceOf(entry, root, typed) {
   return entry[slot];
 }
 
-/** The file when run.mjs would lint it (a regular JS/TS file inside root, no link, no node_modules or .git). */
+/** Whether run.mjs would refuse the file: true unless it is a regular JS/TS file inside root, no link, no node_modules or .git. */
 function refused(root, filePath) {
   if (typeof root !== 'string' || typeof filePath !== 'string') return true;
   if (!path.isAbsolute(root) || !path.isAbsolute(filePath)) return true;
@@ -91,17 +97,25 @@ async function lintBuffer(request) {
   const filePath = path.resolve(request.filePath);
   const entry = entryOf(root);
   const wantTypes = request.typeChecking === true && existsSync(path.join(root, 'tsconfig.json'));
-  // A rule that crashes is off for this root: the guard adds it to `disabled`, and the instances
-  // are dropped so that the next lint builds them again without it.
+  // A rule that crashes is off for this request only: the guard adds it to `off`, and the request
+  // is finished with a one-off instance without it. The cached instances keep every rule.
+  const off = new Set();
   const lint = (types) =>
     lintGuarded(
-      () => instanceOf(entry, root, types).lintText(request.text, { filePath }),
-      entry.disabled,
-      (line) => {
-        debug(line.trimEnd());
-        entry.typed = undefined;
-        entry.untyped = undefined;
-      },
+      () =>
+        (off.size === 0
+          ? instanceOf(entry, root, types)
+          : new ESLint(
+              eslintOptions(root, {
+                typed: types,
+                tsconfig: path.join(root, 'tsconfig.json'),
+                disabled: off,
+                excludes: [],
+              }),
+            )
+        ).lintText(request.text, { filePath }),
+      off,
+      (line) => debug(line.trimEnd()),
     );
   let typed = false;
   let results;

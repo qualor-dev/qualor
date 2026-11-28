@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AnalyzerContext } from '../analyzers/types';
-import { silentLogger } from '../log';
+import { createLogger, silentLogger } from '../log';
 import {
   createWarmSonarjsAnalyzer,
   SONARJS_STOPPING,
@@ -217,6 +217,65 @@ describe('SonarjsWorker', () => {
     expect(await w.worker.lint(REQ)).toEqual({ stopped: SONARJS_STOPPING });
     expect(marks().filter((m) => m.startsWith('start'))).toHaveLength(3);
   });
+
+  it('checks a folder untyped after a typed lint stopped the worker', { timeout: T }, async () => {
+    const lines: string[] = [];
+    const other = path.join(dir, 'other');
+    const w = client(
+      fake(`await onRequest(async (r) => {
+  if (r.typeChecking && r.root.endsWith('hang')) await new Promise(() => {});
+  if (r.typeChecking && r.root === ${JSON.stringify(dir)}) process.exit(3);
+  send(ok(r.id, { results: [{ typeChecking: r.typeChecking }] }));
+});`),
+      {
+        log: createLogger('warn', (t) => lines.push(t)),
+        requestTimeoutMs: 400,
+        sleep: async () => undefined,
+      },
+    );
+    const typed = (root: string) => ({ ...REQ, root, typeChecking: true });
+    expect(await w.lint(typed(dir))).toEqual({ stopped: 'the sonarjs worker stopped' });
+    expect(await w.lint(typed(dir))).toMatchObject({
+      ok: true,
+      results: [{ typeChecking: false }],
+    });
+    expect(await w.lint(typed(other))).toMatchObject({
+      ok: true,
+      results: [{ typeChecking: true }],
+    });
+    expect(await w.lint(typed(dir))).toMatchObject({ results: [{ typeChecking: false }] });
+    const warned = lines.filter((l) => l.includes('with type information'));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain(
+      `the sonarjs worker stopped while checking ${dir} with type information; the editor checks that folder without type information until the language server restarts (analyzers.sonarjs.typeChecking: false in qualor.yml turns it off for good)`,
+    );
+  });
+
+  it(
+    'also drops type information after a deadline kill, once per folder',
+    { timeout: T },
+    async () => {
+      const lines: string[] = [];
+      const hang = path.join(dir, 'hang');
+      const w = client(
+        fake(`await onRequest(async (r) => {
+  if (r.typeChecking && r.root.endsWith('hang')) await new Promise(() => {});
+  send(ok(r.id, { results: [{ typeChecking: r.typeChecking }] }));
+});`),
+        {
+          log: createLogger('warn', (t) => lines.push(t)),
+          requestTimeoutMs: 300,
+          sleep: async () => undefined,
+        },
+      );
+      const req = { ...REQ, root: hang, typeChecking: true };
+      expect(await w.lint(req)).toEqual({
+        stopped: 'the sonarjs worker did not answer within 60 s',
+      });
+      expect(await w.lint(req)).toMatchObject({ ok: true, results: [{ typeChecking: false }] });
+      expect(lines.filter((l) => l.includes('with type information'))).toHaveLength(1);
+    },
+  );
 
   it('kills the worker on an answer over 16 MiB', { timeout: T }, async () => {
     const w = client(
