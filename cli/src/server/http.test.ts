@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
 import { Readable } from 'node:stream';
@@ -584,5 +585,32 @@ describe('signal (plan 0.18-4 Task 11)', () => {
     );
     expect(err).toBeInstanceOf(CliError);
     expect(s.requests).toHaveLength(1);
+  });
+
+  it('leaves no abort listener on a long-lived signal, whatever way each request settled (M10)', async () => {
+    const ok = await serve((_req, res) => json(res, 200, { ok: true }));
+    const failing = await serve((_req, res) => problem(res, 503, 'UNAVAILABLE'));
+    const silent = await serve(() => {
+      // never answers
+    });
+    const refused = await serve((_req, res) => json(res, 200, {}));
+    const closedUrl = refused.url;
+    refused.server.closeAllConnections();
+    await new Promise<void>((resolve) => refused.server.close(() => resolve()));
+    const controller = new AbortController();
+    const { signal } = controller;
+    for (const keepAlive of [false, true]) {
+      const send = (url: string, timeoutMs = 5_000) =>
+        caught(
+          request(ep(url, { keepAlive, timeoutMs }), { method: 'GET', path: 'api/x', signal }),
+        );
+      expect(await send(ok.url)).toMatchObject({ status: 200 });
+      expect(await send(failing.url)).toMatchObject({ status: 503 });
+      expect(await send(silent.url, 200)).toBeInstanceOf(UnreachableError);
+      expect(await send(closedUrl)).toBeInstanceOf(UnreachableError);
+      await Promise.all([send(ok.url), send(ok.url), send(failing.url)]);
+    }
+    // Node drops its own listener when the request's stream closes, just after the answer.
+    await vi.waitFor(() => expect(getEventListeners(signal, 'abort')).toHaveLength(0));
   });
 });

@@ -1269,6 +1269,59 @@ describe('ConnectedMode', () => {
     }
   });
 
+  it('ends a removed folder: its bind in flight is aborted and it sends nothing more (M10)', async () => {
+    const { fake, port, mode, f: kept } = await bound();
+    const goneRoot = tmp('qualor-connected-');
+    const gone = folder({ serverUrl: fake.url, root: goneRoot });
+    mode.foldersChanged([kept, gone]);
+    await mode.idle();
+    expect(port.lastBinding(gone.uri)?.state).toBe('connected');
+    const sent = port.bindings(gone.uri).length;
+    // Both folders rebind slowly; the second one is removed meanwhile.
+    fake.delay('version', 300);
+    fake.state.projects[0]!.name = 'Acme X, renamed';
+    mode.refresh();
+    await vi.waitFor(() =>
+      expect(fake.requests.filter((r) => r.url === '/api/v0/system/version')).toHaveLength(4),
+    );
+    const started = performance.now();
+    mode.foldersChanged([kept]);
+    await mode.idle();
+    expect(port.bindings(gone.uri)).toHaveLength(sent);
+    expect(port.lastBinding(kept.uri)?.project?.name).toBe('Acme X, renamed');
+    expect(mode.binding(gone.uri)).toMatchObject({ state: 'local', project: null });
+    const local = localResult([localFinding(1)]);
+    expect(await mode.diagnostics(input(gone, local), quiet())).toEqual(
+      localDiagnostics(input(gone, local)),
+    );
+    expect(performance.now() - started).toBeLessThan(2_000);
+    // Added again, it is a new folder: it binds and sends its first binding again.
+    fake.delay('version', 0);
+    mode.foldersChanged([kept, gone]);
+    await mode.idle();
+    expect(port.bindings(gone.uri)).toHaveLength(sent + 1);
+  });
+
+  it.each([
+    ['project', 'project'],
+    ['the branch lookup', 'branchesByName'],
+  ] as const)(
+    'drops the data and says "not visible" when %s answers 404 at a rebind (M10)',
+    async (_name, route) => {
+      const { fake, port, mode, origin, pull } = await bound();
+      expect(await pull()).toHaveLength(1);
+      fake.fail(route, 404, 'NOT_FOUND');
+      mode.refresh();
+      await mode.idle();
+      expect(port.lastBinding(FOLDER)).toMatchObject({
+        state: 'error',
+        project: null,
+        message: `Project ${KEY} is not visible to you on ${origin}`,
+      });
+      expect(await pull()).toEqual([]);
+    },
+  );
+
   describe('dispose (F4, F12)', () => {
     it('aborts a request in flight to a slow server and leaves no timer or socket behind', async () => {
       const sockets: net.Socket[] = [];
