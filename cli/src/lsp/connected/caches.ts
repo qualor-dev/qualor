@@ -139,7 +139,9 @@ interface Batch {
  * waits longer than the caller allows; a load that lands late is reported once by `onLoaded`.
  */
 export class IssueCache {
-  private readonly entries = new Map<string, ServerIssue[]>();
+  private readonly entries = new Map<string, readonly ServerIssue[]>();
+  /** The issues of the analysis this cache replaces, by path, until a path's own load lands. */
+  private readonly previous: Map<string, readonly ServerIssue[]>;
   private readonly loading = new Map<string, Batch>();
   private queue: Batch[] = [];
   private immediate: NodeJS.Immediate | undefined;
@@ -161,26 +163,47 @@ export class IssueCache {
       now?: () => number;
       /** One line per failure state: method, path, status; never a token or header. */
       debug?: (line: string) => void;
+      /**
+       * The issues of the analysis this cache replaces ({@link IssueCache.snapshot}), shown for a
+       * path until its own load lands, so the first pull after a new analysis keeps its verdicts.
+       */
+      previous?: ReadonlyMap<string, readonly ServerIssue[]>;
     },
   ) {
     this.gate = new BackoffGate(o.now ?? Date.now);
     this.notifier = new Notifier(o.debug);
+    this.previous = new Map(o.previous);
   }
 
-  /** The path's issues, waiting for a running or new load at most waitMs; undefined when not there in time. */
+  /**
+   * The path's issues, waiting for a running or new load at most waitMs. Until its load lands (late
+   * or failed), the previous analysis' issues of the path; undefined when there are none.
+   */
   async get(path: string, waitMs: number): Promise<readonly ServerIssue[] | undefined> {
     if (this.disposed) return undefined;
     const known = this.entries.get(path);
     if (known !== undefined) return known;
     if (this.dead) return undefined;
     const batch = this.loading.get(path) ?? this.enqueue(path);
-    if (batch === undefined) return undefined;
+    if (batch === undefined) return this.previous.get(path);
     const done = await this.waiters.wait(batch.done, waitMs);
-    if (!done) {
-      batch.abandoned = true;
-      return undefined;
+    if (this.disposed || this.dead) return undefined;
+    if (!done) batch.abandoned = true;
+    return this.entries.get(path) ?? this.previous.get(path);
+  }
+
+  /** The issues a cache for the next analysis shows until its own loads land: this one's, by path. */
+  snapshot(): ReadonlyMap<string, readonly ServerIssue[]> {
+    const out = new Map(this.previous);
+    for (const [path, issues] of this.entries) {
+      out.delete(path);
+      out.set(path, issues);
     }
-    return this.entries.get(path);
+    for (const path of out.keys()) {
+      if (out.size <= MAX_CACHED_PATHS) break;
+      out.delete(path);
+    }
+    return out;
   }
 
   /** A load failed since the last success, or the project answered 404. */
@@ -192,12 +215,14 @@ export class IssueCache {
   setStatus(issueId: string, status: ServerIssue['status']): void {
     // Kept for loads still on their way: an older answer must not undo a newer verdict.
     this.statusOverrides.set(issueId, status);
-    for (const [path, issues] of this.entries) {
-      if (issues.some((i) => i.id === issueId)) {
-        this.entries.set(
-          path,
-          issues.map((i) => (i.id === issueId ? { ...i, status } : i)),
-        );
+    for (const map of [this.entries, this.previous]) {
+      for (const [path, issues] of map) {
+        if (issues.some((i) => i.id === issueId)) {
+          map.set(
+            path,
+            issues.map((i) => (i.id === issueId ? { ...i, status } : i)),
+          );
+        }
       }
     }
   }
@@ -265,6 +290,7 @@ export class IssueCache {
   }
 
   private store(path: string, issues: ServerIssue[]): void {
+    this.previous.delete(path);
     this.entries.delete(path);
     this.entries.set(
       path,
@@ -328,6 +354,11 @@ export class ProfileCache {
       /** One line per profile and failure state: method, path, status; never a token or header. */
       warn?: (line: string) => void;
       debug?: (line: string) => void;
+      /**
+       * The views of the cache this one replaces ({@link ProfileCache.views}), by language, used for
+       * a language until its own profile loads, so the first pull after a renewal keeps filtering.
+       */
+      previous?: ReadonlyMap<string, ProfileView>;
     },
   ) {
     this.notifier = new Notifier(o.debug);
@@ -357,11 +388,21 @@ export class ProfileCache {
     }
     const views = new Map<string, ProfileView>();
     for (const p of wanted) {
-      const view = p.profile === null ? undefined : this.loads.get(p.profile.id)?.view;
-      if (view !== null && view !== undefined) views.set(p.language, view);
+      const view = this.viewOf(p) ?? this.o.previous?.get(p.language);
+      if (view !== undefined) views.set(p.language, view);
     }
     if (views.size === 0) return null;
     return (language: ProfileLanguage) => views.get(language) ?? null;
+  }
+
+  /** What a cache that replaces this one uses until its own loads land: the views by language. */
+  views(): ReadonlyMap<string, ProfileView> {
+    const out = new Map(this.o.previous);
+    for (const p of this.o.profiles) {
+      const view = this.viewOf(p);
+      if (view !== undefined) out.set(p.language, view);
+    }
+    return out;
   }
 
   /** A load failed since the last success of its profile. */
@@ -375,6 +416,11 @@ export class ProfileCache {
     this.disposed = true;
     this.abort.abort();
     this.waiters.dispose();
+  }
+
+  /** The loaded view of a profile; undefined while it loads, after a failure, or for none. */
+  private viewOf(p: ProjectProfile): ProfileView | undefined {
+    return p.profile === null ? undefined : (this.loads.get(p.profile.id)?.view ?? undefined);
   }
 
   private gate(profileId: string): BackoffGate {
@@ -411,8 +457,12 @@ export class ProfileCache {
       // Forgotten, so the next lookup after the backoff (or a token) asks again.
       this.loads.delete(profile.id);
       if (!isNotConnected(err) && gate.fail(started) && gate.firstFailure()) {
+        const effect =
+          this.o.previous?.has(language) === true
+            ? 'filters with the rows read before'
+            : 'does not filter the local findings it governs';
         this.o.warn?.(
-          `GET /api/v0/quality-profiles/:id/rules failed (${describeFailure(err)}): the ${language} profile does not filter the local findings it governs`,
+          `GET /api/v0/quality-profiles/:id/rules failed (${describeFailure(err)}): the ${language} profile ${effect}`,
         );
       }
     } finally {

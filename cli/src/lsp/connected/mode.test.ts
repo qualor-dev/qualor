@@ -921,6 +921,64 @@ describe('ConnectedMode', () => {
     expect(port.logText()).not.toContain(TOKEN);
   });
 
+  it('shows the verdicts and the profile of the data it replaces until the new loads land (M-4)', async () => {
+    let clock = 1_000_000;
+    const FP = '00000000-0000-7000-8000-0000000000a2';
+    const { fake, port, mode, pull } = await bound({
+      options: { now: () => clock, serverWaitMs: 100 },
+      state: {
+        issues: [
+          serverIssue(),
+          serverIssue({
+            id: FP,
+            ruleKey: 'qualor:r2',
+            engine: 'qualor',
+            status: 'false_positive',
+            startLine: 3,
+            endLine: 3,
+            fingerprint: 'fp-3',
+            lineHash: lineHash(LINES, 3, 3),
+            contextHash: contextHash(LINES, 3, 3),
+          }),
+        ],
+        projectProfiles: {
+          [PROJECT]: [
+            { language: 'typescript', profile: { id: 'prof-ts', unknownRules: 'activate' } },
+          ],
+        },
+        profileRows: { 'prof-ts': [off('qualor:r1')] },
+      },
+    });
+    // qualor:r1 is off in the profile; qualor:r2 is a false positive on the server.
+    const marked = localFinding(3);
+    const local = () =>
+      localResult([
+        localFinding(1),
+        { ...marked, ruleKey: 'qualor:r2', finding: { ...marked.finding, ruleId: 'r2' } },
+      ]);
+    const codes = async () => (await pull(local())).map((d) => d.code);
+    expect(await codes()).toEqual(['eslint:no-eval']);
+
+    // A new analysis brings new caches, whose loads now take longer than the pull waits.
+    fake.state.branches.find((b) => b.id === FEAT)!.lastAnalysisId = 'analysis-feat-2';
+    fake.delay('issues', 400);
+    fake.delay('profileRows', 400);
+    mode.refresh();
+    await mode.idle();
+    let refreshes = port.refreshes();
+    expect(await codes()).toEqual(['eslint:no-eval']);
+    await vi.waitFor(() => expect(port.refreshes()).toBeGreaterThan(refreshes));
+    expect(await codes()).toEqual(['eslint:no-eval']);
+
+    // A profile renewal alone, past PROFILE_MAX_AGE_MS, keeps the rows it replaces too.
+    clock += PROFILE_MAX_AGE_MS;
+    mode.refresh();
+    await mode.idle();
+    refreshes = port.refreshes();
+    expect(await codes()).toEqual(['eslint:no-eval']);
+    await vi.waitFor(() => expect(port.refreshes()).toBeGreaterThan(refreshes));
+  });
+
   it('starts no timer: nothing is requested while the client sends nothing', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],

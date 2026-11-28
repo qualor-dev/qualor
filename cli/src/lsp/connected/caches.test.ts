@@ -4,6 +4,7 @@ import { useTestServers } from '../../../test/http';
 import { ApiError, httpConnectedApi, type ProfileRow, type ServerIssue } from './api';
 import { IssueCache, ProfileCache } from './caches';
 import { BACKOFF_MS, MAX_CACHED_PATHS, MAX_PATHS_PER_CALL, SERVER_WAIT_MS } from './limits';
+import type { ProfileView } from './profile';
 import { TokenStore } from './tokens';
 
 const BRANCH = '00000000-0000-7000-8000-000000000003';
@@ -258,6 +259,37 @@ const unavailable = () => new ApiError(503, 'UNAVAILABLE', 'down', null);
 const some = (path: string): ServerIssue => ({ ...issue(1, path), id: `id-${path}` });
 
 describe('IssueCache concurrency and robustness', () => {
+  it("shows the previous analysis' issues of a path until its own load lands (M-4)", async () => {
+    const releases: (() => void)[] = [];
+    const load = vi.fn(
+      (paths: readonly string[]) =>
+        new Promise<ServerIssue[]>((resolve) => {
+          releases.push(() => {
+            resolve(paths.map((p, n) => issue(10 + n, p)));
+          });
+        }),
+    );
+    const old = issue(1, 'src/a.ts');
+    const cache = new IssueCache({
+      load,
+      onLoaded: vi.fn(),
+      onError: vi.fn(),
+      previous: new Map([['src/a.ts', [old]]]),
+    });
+    expect(await cache.get('src/a.ts', 10)).toEqual([old]);
+    expect(await cache.get('src/b.ts', 10)).toBeUndefined();
+    // A verdict given meanwhile applies to the issue shown.
+    cache.setStatus(old.id, 'false_positive');
+    expect((await cache.get('src/a.ts', 10))?.[0]?.status).toBe('false_positive');
+    expect(cache.snapshot().get('src/a.ts')?.[0]?.status).toBe('false_positive');
+    for (const r of releases) r();
+    await vi.waitFor(async () => {
+      expect((await cache.get('src/a.ts', 0))?.[0]?.id).toBe('issue-10');
+    });
+    expect([...cache.snapshot().keys()].sort()).toEqual(['src/a.ts', 'src/b.ts']);
+    cache.dispose();
+  });
+
   it('counts concurrent failures once, so the first backoff is BACKOFF_MS[0]', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const load = vi.fn<(paths: readonly string[]) => Promise<ServerIssue[]>>(() =>
@@ -394,6 +426,50 @@ describe('ProfileCache', () => {
     active: false,
     severityOverride: null,
     scope: 'all',
+  });
+
+  it('uses the views of the cache it replaces until its own profiles load, and hands them on (M-4)', async () => {
+    const settle: (() => void)[] = [];
+    const rows = vi.fn(
+      (id: string) =>
+        new Promise<ProfileRow[]>((resolve, reject) => {
+          settle.push(() => {
+            if (id === 'any') reject(unavailable());
+            else resolve([row('new-ts')]);
+          });
+        }),
+    );
+    const before: ProfileView = { unknownRules: 'ignore', rows: new Map([['old', row('old')]]) };
+    const beforeAll: ProfileView = { unknownRules: 'activate', rows: new Map() };
+    const warn = vi.fn<(line: string) => void>();
+    const cache = new ProfileCache({
+      profiles: [
+        { language: 'typescript', profile: { id: 'ts', unknownRules: 'ignore' } },
+        { language: '*', profile: { id: 'any', unknownRules: 'activate' } },
+      ],
+      rows,
+      onLoaded: vi.fn(),
+      warn,
+      previous: new Map([
+        ['typescript', before],
+        ['*', beforeAll],
+      ]),
+    });
+    const first = await cache.lookup('typescript', 10);
+    expect(first?.('typescript')).toBe(before);
+    expect(first?.('*')).toBe(beforeAll);
+    for (const s of settle) s();
+    await vi.waitFor(async () => {
+      expect((await cache.lookup('typescript', 0))?.('typescript')?.rows.has('new-ts')).toBe(true);
+    });
+    // "*" failed: the rows read before still filter, and the warning says so.
+    expect((await cache.lookup('typescript', 0))?.('*')).toBe(beforeAll);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([
+      'GET /api/v0/quality-profiles/:id/rules failed (503): the * profile filters with the rows read before',
+    ]);
+    expect(cache.views().get('typescript')?.rows.has('new-ts')).toBe(true);
+    expect(cache.views().get('*')).toBe(beforeAll);
+    cache.dispose();
   });
 
   it('loads the file language profile and "*" once each and returns null while they are loading', async () => {

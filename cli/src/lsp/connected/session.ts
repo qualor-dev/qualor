@@ -15,6 +15,7 @@ import {
   type ConnectedApi,
   type ProjectProfile,
   type ProjectRef,
+  type ServerIssue,
 } from './api';
 import { caFileMessage, resolveBinding, whyUnreachable, type ResolvedBinding } from './binding';
 import { BackoffGate, IssueCache, ProfileCache } from './caches';
@@ -22,7 +23,7 @@ import { serverActions, shownToDiagnostic } from './diagnostic';
 import type { GitProbe } from './git';
 import { BRANCH_CHECK_MS, PROFILE_MAX_AGE_MS } from './limits';
 import { mergeFile } from './merge';
-import { localProfileRows } from './profile';
+import { localProfileRows, type ProfileView } from './profile';
 import type {
   AiParams,
   AiResult,
@@ -618,19 +619,27 @@ export class FolderSession {
     const prev = this.bound;
     const { resolved: r } = o;
     const branch = r.branch;
+    // A new cache for the same project shows the data of the one it replaces until its own loads
+    // land (M-4), so the first pull after a new analysis or a renewal keeps verdicts and profile.
+    const same = prev !== null && prev.resolved.project.id === r.project.id;
     const issues =
       reuse !== null && prev !== null
         ? prev.issues
         : branch === null
           ? null
-          : this.issueCache(o.api, branch.id, analysisKey(r));
+          : this.issueCache(
+              o.api,
+              branch.id,
+              analysisKey(r),
+              same ? prev.issues?.snapshot() : undefined,
+            );
     // Profiles that could not be read again keep the rows already loaded.
     const keepProfiles = reuse !== null && prev !== null && (reuse.fresh || profiles === null);
     const profileCache = keepProfiles
       ? prev.profiles
       : profiles === null
         ? null
-        : this.profileCache(o.api, profiles);
+        : this.profileCache(o.api, profiles, same ? prev.profiles?.views() : undefined);
     const profilesAt = keepProfiles ? prev.profilesAt : profiles === null ? 0 : this.deps.now();
     if (prev !== null && prev.issues !== issues) prev.issues?.dispose();
     if (prev !== null && prev.profiles !== profileCache) prev.profiles?.dispose();
@@ -775,8 +784,14 @@ export class FolderSession {
     return untilAborted(answer, signal);
   }
 
-  private issueCache(api: ConnectedApi, branchId: string, key: string): IssueCache {
+  private issueCache(
+    api: ConnectedApi,
+    branchId: string,
+    key: string,
+    previous: ReadonlyMap<string, readonly ServerIssue[]> | undefined,
+  ): IssueCache {
     const cache: IssueCache = new IssueCache({
+      ...(previous !== undefined && { previous }),
       load: async (paths, signal) => {
         const items = await api.issues(branchId, paths, signal);
         this.issuesRead(key);
@@ -796,8 +811,13 @@ export class FolderSession {
     return cache;
   }
 
-  private profileCache(api: ConnectedApi, profiles: ProjectProfile[]): ProfileCache {
+  private profileCache(
+    api: ConnectedApi,
+    profiles: ProjectProfile[],
+    previous: ReadonlyMap<string, ProfileView> | undefined,
+  ): ProfileCache {
     return new ProfileCache({
+      ...(previous !== undefined && { previous }),
       profiles,
       rows: (profileId, language, signal) => localProfileRows(api, profileId, language, signal),
       onLoaded: () => {
