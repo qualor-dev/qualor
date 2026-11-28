@@ -8,6 +8,18 @@ export function shown(name: string): string {
   return clean.length <= 200 ? clean : `${clean.slice(0, 199)}…`;
 }
 
+/**
+ * Thrown by a command's `transform` when the run did not do what it was asked (ast-grep skipped a
+ * file it was given): the engine fails with `reason`, a fixed text of the adapter's that never
+ * quotes tool output (config.md §6), instead of the conversion failure.
+ */
+export class TransformFailure extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = 'TransformFailure';
+  }
+}
+
 const MAX_DETAIL_CHARS = 300;
 
 /**

@@ -146,9 +146,11 @@ export interface AnalyzerCommand {
    * records the engine as failed with a fixed reason. `stdout` is the run's captured stdout tail
    * (same bound as `ProcessResult.stdout`), for a tool that reports extra detail there the SARIF
    * itself does not carry (sonarjs's one-line JSON summary); most adapters ignore it and return
-   * `output` unchanged or converted, as before this parameter existed.
+   * `output` unchanged or converted, as before this parameter existed. `stderr` is the stderr tail
+   * (the same bound), for a tool that reports there what it read (ast-grep's `--inspect summary`).
+   * A thrown `TransformFailure` (reason.ts) records the engine as failed with its own fixed reason.
    */
-  transform?(output: unknown, stdout: string): unknown;
+  transform?(output: unknown, stdout: string, stderr?: string): unknown;
   /**
    * A run whose exit code is not in `okExitCodes`: one line from the tool's stderr tail that says
    * why, or null. It is logged at warn so the user sees the reason (a configuration stylelint

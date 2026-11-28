@@ -12,6 +12,7 @@ import {
   runProcess,
   type ProcessResult,
 } from './process';
+import { TransformFailure } from './reason';
 import type {
   Analyzer,
   AnalyzerCommand,
@@ -727,7 +728,7 @@ async function runCapture(
   for (const line of run.configWarnings?.(result.stderr) ?? []) {
     state.log.warn(`${id}: ${line}`);
   }
-  return outputCapture(state, run, result.stdout, done);
+  return outputCapture(state, run, result, done);
 }
 
 /** The capture of a finished run, `status` logged at warn with its `reason`. */
@@ -759,7 +760,7 @@ function finishedCapture(
 function outputCapture(
   state: CaptureState,
   run: AnalyzerCommand,
-  stdout: string,
+  tails: Pick<ProcessResult, 'stdout' | 'stderr'>,
   done: FinishRun,
 ): SarifCapture {
   const sarif = readSarif(run.sarifPath, state.log, run.outputFormat ?? 'json');
@@ -769,8 +770,10 @@ function outputCapture(
   if (run.transform === undefined) return { ...done('ok', null), sarif: sarif.value };
   let converted: unknown;
   try {
-    converted = run.transform(sarif.value, stdout);
+    converted = run.transform(sarif.value, tails.stdout, tails.stderr);
   } catch (err) {
+    // The adapter's own fixed reason: the run did not do what it was asked.
+    if (err instanceof TransformFailure) return done('failed', err.reason);
     // Same rule as for invalid JSON: the detail (which may quote tool output) is debug-only.
     state.log.debug(
       `${state.label ?? state.analyzer.id}: output conversion failed: ${err instanceof Error ? err.message : String(err)}`,

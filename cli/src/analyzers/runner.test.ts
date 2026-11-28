@@ -19,6 +19,7 @@ import type { Logger } from '../log';
 import { silentLogger } from '../log';
 import { findRepoBinary } from './binary';
 import { createDetektAnalyzer } from './detekt';
+import { TransformFailure } from './reason';
 import { builtinAnalyzers } from './registry';
 import {
   createProbeCache,
@@ -282,6 +283,40 @@ describe('runAnalyzers', () => {
       reason: 'output could not be converted to SARIF',
     });
     expect(JSON.stringify(captures)).not.toContain(FAKE_SECRET);
+  });
+
+  it("hands transform the run's stderr tail, and fails with a TransformFailure's own reason (plan 0.18-7)", async () => {
+    const { root, files, toolPath } = setup();
+    const seen: (string | undefined)[] = [];
+    const withTransform = (id: AnalyzerId, transform: AnalyzerCommand['transform']): Analyzer => {
+      const base = fake(id, toolPath, 'okwarn');
+      return {
+        ...base,
+        prepare: async (ctx) => {
+          const prep = await base.prepare(ctx);
+          if (!('run' in prep)) throw new Error('unexpected');
+          return { run: { ...prep.run, transform } };
+        },
+      };
+    };
+    const captures = await runAnalyzers(
+      [
+        withTransform('eslint', (o, _stdout, stderr) => {
+          seen.push(stderr);
+          return o;
+        }),
+        withTransform('pmd', () => {
+          throw new TransformFailure('the tool skipped 2 of the files it was given');
+        }),
+      ],
+      { root, files, config: config(), log: silentLogger },
+    );
+    expect(seen).toEqual(['warning: setting ignored\n']);
+    expect(captures[0]).toMatchObject({ status: 'ok', sarif: SARIF });
+    expect(captures[1]).toMatchObject({
+      status: 'failed',
+      reason: 'the tool skipped 2 of the files it was given',
+    });
   });
 
   it("passes a text output's UTF-8 to transform when outputFormat is text (plan 9D)", async () => {
