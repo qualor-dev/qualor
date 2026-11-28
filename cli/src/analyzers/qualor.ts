@@ -22,6 +22,7 @@ import {
   MAIN_KEPT_NOTE,
   NO_QUALITY_RULES,
   PART_KEPT_NOTE,
+  pathKey,
   qualityCommand,
   qualityPlan,
   type AstGrepCommand,
@@ -527,11 +528,6 @@ function withEngineDriver(
   }
 }
 
-/** A repository path as compared with the engine's files: case-insensitive on Windows. */
-function pathKey(rel: string): string {
-  return process.platform === 'win32' ? rel.toLowerCase() : rel;
-}
-
 /** The repository path of an OpenGrep result's first location, or null. */
 function resultPath(result: Record<string, unknown>, root: string): string | null {
   const locations = result['locations'];
@@ -850,6 +846,8 @@ export function createQualorAnalyzer(
     if (mode === 'quality') {
       if (plan === null) return { skip: NO_QUALITY_RULES };
       const run = await quality(plan);
+      // No target is UTF-8 (logged): the rules ran on no file.
+      if ('empty' in run) return { collected: { sarif: run.empty, version: null } };
       return 'unavailable' in run ? run : { run };
     }
     const security = securityPreparation(
@@ -860,14 +858,16 @@ export function createQualorAnalyzer(
     );
     // No quality rule applies (a pack older than 0.18-7 has none): exactly as before.
     if (plan === null) return security;
-    if ('collected' in security)
-      return collectedWithQuality(security.collected, await quality(plan));
-    if (!('run' in security)) return security;
+    if (!('collected' in security) && !('run' in security)) return security;
+    const part = await quality(plan);
+    // No target is UTF-8 (logged): the security rules' run, as without a quality rule.
+    if ('empty' in part) return security;
+    if ('collected' in security) return collectedWithQuality(security.collected, part);
     return {
       run: security.run,
       part: {
         name: 'ast-grep',
-        run: await quality(plan),
+        run: part,
         mainKeptNote: MAIN_KEPT_NOTE,
         partKeptNote: PART_KEPT_NOTE,
       },

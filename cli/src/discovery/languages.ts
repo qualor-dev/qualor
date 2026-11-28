@@ -63,6 +63,14 @@ const BY_EXTENSION = new Map<string, LanguageInfo>([
   ['.ipp', CPP],
 ]);
 
+/**
+ * The extensions (lower case, with the dot) whose files discovery parses with `grammar`, in the
+ * map's order; detection ignores their case (`Store.CS` is C#).
+ */
+export function grammarExtensions(grammar: GrammarId): string[] {
+  return [...BY_EXTENSION].filter(([, info]) => info.grammar === grammar).map(([ext]) => ext);
+}
+
 /** Ruby files known by their whole name (plan 9B); case-sensitive, as Bundler and Rake are. */
 const BY_NAME = new Map<string, LanguageInfo>([
   ['Gemfile', RUBY],

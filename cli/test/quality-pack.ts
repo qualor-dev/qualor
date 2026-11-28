@@ -15,6 +15,8 @@ export interface QualityRuleSpec {
   /** Its ast-grep language. */
   language: string;
   quality?: 'reliability' | 'maintainability' | 'security';
+  /** Its manifest CWE list (default none). */
+  cwe?: string[];
   title?: string;
 }
 
@@ -65,7 +67,7 @@ export function writeQualityPack(
         languages: [r.language],
         kind: 'issue',
         severity: 'medium',
-        cwe: [],
+        cwe: r.cwe ?? [],
         title: r.title ?? 'A synthetic quality rule',
         quality: r.quality ?? 'reliability',
         engine: 'ast-grep',

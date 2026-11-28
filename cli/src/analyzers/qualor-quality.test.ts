@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
+  BUILTIN_EXCLUDES,
   ENGINE_MAPPINGS,
   engineMapping,
   parseConfig,
@@ -11,7 +12,7 @@ import {
   type SarifLog,
 } from '@qualor/shared';
 import { describe, expect, it } from 'vitest';
-import { fakeContext, findingKeys } from '../../test/analyzers';
+import { fakeContext, findingKeys, type FakeContextOptions } from '../../test/analyzers';
 import { SECURITY_RULE, writeQualityPack, type QualityRuleSpec } from '../../test/quality-pack';
 import { engineSarif } from '../../test/taint';
 import { useTempDirs, writeTree } from '../../test/tmp';
@@ -45,8 +46,15 @@ const JAVA_RULE = 'quality/java/errors/empty-catch.yml';
 const CSHARP_RULE = 'quality/csharp/conditions/nan-comparison.yml';
 const QUALITY: Record<string, QualityRuleSpec> = {
   [JAVA_RULE]: { text: 'id: java.empty-catch\n', language: 'java', quality: 'maintainability' },
-  [CSHARP_RULE]: { text: 'id: csharp.nan-comparison\n', language: 'csharp' },
+  [CSHARP_RULE]: { text: 'id: csharp.nan-comparison\n', language: 'csharp', cwe: ['CWE-1077'] },
 };
+
+/** A Java file with one Latin-1 byte (0xE9, `é`) in a comment: not UTF-8. */
+const LATIN1_JAVA = Buffer.concat([
+  Buffer.from('class L {\n  // caf'),
+  Buffer.from([0xe9]),
+  Buffer.from('\n  void f() { try { g(); } catch (Exception e) {} }\n}\n'),
+]);
 
 /** The pack's verified quality rules. */
 function qualityRules(dir: string): readonly QualorAstGrepRule[] {
@@ -93,6 +101,19 @@ function match(o: {
  */
 const NAN_LINE =
   '{"text":"x == double.NaN","range":{"byteOffset":{"start":57,"end":72},"start":{"line":4,"column":20},"end":{"line":4,"column":35}},"file":"src/A.cs","lines":"    var s = \\"\u03a9\ud83d\ude42\\" + (x == double.NaN);","charCount":{"leading":20,"trailing":2},"language":"CSharp","metaVariables":{"single":{"A":{"text":"x","range":{"byteOffset":{"start":57,"end":58},"start":{"line":4,"column":20},"end":{"line":4,"column":21}}}},"multi":{},"transformed":{}},"ruleId":"csharp.nan-comparison","severity":"warning","note":null,"message":"A test rule.","labels":[{"text":"x == double.NaN","range":{"byteOffset":{"start":57,"end":72},"start":{"line":4,"column":20},"end":{"line":4,"column":35}},"style":"primary"}]}';
+/** A file with a UTF-8 BOM and a match on line 1 (without the BOM). */
+const BOM_SOURCE = 'class B { bool F(double x) => x == double.NaN; }\n';
+
+/** Recorded from ast-grep 0.51.3 on a BOM + BOM_SOURCE: the BOM is column 0, so `x` is column 31. */
+const BOM_LINE = match({
+  ruleId: 'csharp.nan-comparison',
+  file: 'src/B.cs',
+  start: [0, 31],
+  end: [0, 46],
+  lines: `\uFEFF${BOM_SOURCE.trimEnd()}`,
+  text: 'x == double.NaN',
+});
+
 const NAN_SOURCE = [
   'class A',
   '{',
@@ -131,13 +152,18 @@ interface Recorded {
 function context(
   root: string,
   files: ScopeFile[],
-  o: { binaries?: Record<string, string>; version?: string } = {},
+  o: {
+    binaries?: Record<string, string>;
+    version?: string;
+    config?: FakeContextOptions['config'];
+  } = {},
 ): Recorded {
   const warnings: string[] = [];
   const asked: string[] = [];
   const execs: string[][] = [];
   const binaries = o.binaries ?? { opengrep: OPENGREP, 'ast-grep': AST_GREP };
   const base = fakeContext(root, {
+    ...(o.config !== undefined && { config: o.config }),
     binaries,
     exec: (command, args) => {
       execs.push([command, ...args]);
@@ -216,35 +242,20 @@ describe('astGrepSarif (0.18-7)', () => {
 
   it('maps ast-grep columns to SARIF UTF-16 columns', () => {
     const root = tmp();
-    writeTree(root, { 'src/A.cs': NAN_SOURCE });
-    const sarif = astGrepSarif(NAN_LINE, rules(), { ...SARIF_OPTIONS, root });
-    const out = normalizeCaptures(
-      [
-        {
-          engineId: 'qualor',
-          kind: 'builtin',
-          status: 'ok',
-          reason: null,
-          durationMs: 1,
-          version: null,
-          required: false,
-          sarif,
-          mapping: engineMapping('qualor')!,
-          ruleLanguages: QUALOR_LANGUAGES,
-        },
-      ],
-      {
-        repoRoot: root,
-        readLines: fileLines(root),
-        knownPaths: new Set(['src/A.cs']),
-        log: silentLogger,
-      },
-    );
-    const at = out.findings[0]!.location!;
+    writeTree(root, { 'src/A.cs': NAN_SOURCE, 'src/B.cs': `\uFEFF${BOM_SOURCE}` });
+    const sarif = astGrepSarif(`${NAN_LINE}\n${BOM_LINE}`, rules(), { ...SARIF_OPTIONS, root });
+    const out = normalizeIn(root, ok(sarif), ['src/A.cs', 'src/B.cs']);
+    const at = out.findings.find((f) => f.location?.path === 'src/A.cs')!.location!;
     expect(at).toMatchObject({ path: 'src/A.cs', startLine: 5, startColumn: 22, endColumn: 36 });
     // The region is the match itself, in the UTF-16 units every other engine's columns use.
     const line = NAN_SOURCE.split('\n')[4]!;
     expect(line.slice(at.startColumn! - 1, at.endColumn)).toBe('x == double.NaN');
+    // ast-grep counts a UTF-8 BOM as a column of line 1; the lines the normaliser reads (and an
+    // editor shows) have no BOM, so the column leaves it out.
+    const bom = out.findings.find((f) => f.location?.path === 'src/B.cs')!.location!;
+    expect(bom).toMatchObject({ startLine: 1, startColumn: 31, endColumn: 45 });
+    expect(fileLines(root)('src/B.cs')![0]).toBe(BOM_SOURCE.trimEnd());
+    expect(BOM_SOURCE.slice(bom.startColumn! - 1, bom.endColumn)).toBe('x == double.NaN');
     // A match over two lines: the end column counts along the last of its lines.
     const two = match({
       ruleId: 'java.empty-catch',
@@ -313,17 +324,20 @@ describe('astGrepSarif (0.18-7)', () => {
       lines: 'try',
       text: 'try',
     });
-    const run = firstRun(astGrepSarif(`${java}\n${NAN_LINE}\n${NAN_LINE}`, rules(), SARIF_OPTIONS));
+    const sarif = astGrepSarif(`${java}\n${NAN_LINE}\n${NAN_LINE}`, rules(), SARIF_OPTIONS);
+    const run = firstRun(sarif);
     expect(run.tool.driver.rules).toEqual([
       {
         id: 'csharp/nan-comparison',
         name: 'csharp/nan-comparison',
         shortDescription: { text: 'A synthetic quality rule' },
         helpUri: qualorRuleHelpUri('csharp/nan-comparison'),
+        // The manifest's CWE as tags, as the taint engine's rules carry theirs; no `security` tag.
         properties: {
           qualorKind: 'issue',
           qualorSeverity: 'medium',
           qualorQuality: 'reliability',
+          tags: ['CWE-1077'],
         },
       },
       {
@@ -331,6 +345,7 @@ describe('astGrepSarif (0.18-7)', () => {
         name: 'java/empty-catch',
         shortDescription: { text: 'A synthetic quality rule' },
         helpUri: qualorRuleHelpUri('java/empty-catch'),
+        // `cwe: []`: no tags.
         properties: {
           qualorKind: 'issue',
           qualorSeverity: 'medium',
@@ -343,6 +358,15 @@ describe('astGrepSarif (0.18-7)', () => {
       kind: 'issue',
       defaultSeverity: 'medium',
     });
+    // In the report: the CWE on the C# rule, none on the Java rule.
+    const root = tmp();
+    writeTree(root, { 'src/A.cs': NAN_SOURCE, 'src/A.java': 'try\ntry\n' });
+    const engine = normalizeIn(root, ok(sarif), ['src/A.cs', 'src/A.java']).engines[0]!;
+    expect(engine.rules.find((r) => r.id === 'csharp/nan-comparison')).toMatchObject({
+      cwe: [1077],
+      quality: 'reliability',
+    });
+    expect(engine.rules.find((r) => r.id === 'java/empty-catch')?.cwe ?? []).toEqual([]);
   });
 });
 
@@ -404,9 +428,11 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       '--',
       'src/A.java',
     ]);
-    // Only the directories of the rules that apply, from the pack itself.
+    // Only the directories of the rules that apply, from the pack itself, and their language's
+    // extensions in any case (ast-grep 0.51.3 skips `V.JAVA` without saying so otherwise).
     expect(readFileSync(sgconfig, 'utf8')).toBe(
-      `ruleDirs:\n  - ${JSON.stringify(path.join(pack, 'quality', 'java'))}\n`,
+      `ruleDirs:\n  - ${JSON.stringify(path.join(pack, 'quality', 'java'))}\n` +
+        'languageGlobs:\n  "java":\n    - "*.[jJ][aA][vV][aA]"\n',
     );
     // OpenGrep's run is today's: every in-scope main file.
     expect(targets(prep.run.args)).toEqual(['app.py', 'src/A.java']);
@@ -519,7 +545,9 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       scopeFile(root, 'src/B.java', 'java'),
       scopeFile(root, 'src/test/ATest.java', 'java', 'test'),
     ];
-    const { ctx, warnings } = context(root, files);
+    const { ctx, warnings } = context(root, files, {
+      config: { sources: { exclude: ['**/gen/**', 'docs/**'] } },
+    });
     const prep = await createQualorAnalyzer({
       defaultDir: pack,
       part: 'quality',
@@ -528,6 +556,26 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
     if (!('run' in prep)) throw new Error(JSON.stringify(prep));
     expect(prep.run.args.slice(-2)).toEqual(['--', '.']);
     expect(prep.run.args).toContain('vcs');
+    // What the scan never analyses stays out of ast-grep's walk, as out of OpenGrep's: the
+    // built-in excludes and the project's `**/` ones, each `**/<dir>/**` as its directory too.
+    const globs = prep.run.args.flatMap((a, i, all) => (all[i - 1] === '--globs' ? [a] : []));
+    const excluded = [...BUILTIN_EXCLUDES, '**/gen/**'];
+    expect(globs).toEqual(
+      excluded.flatMap((g) => [
+        `!${g}`,
+        ...(g.startsWith('**/') && g.endsWith('/**') ? [`!${g.slice(0, -2)}`] : []),
+      ]),
+    );
+    expect(globs).toContain('!**/node_modules/');
+    expect(globs).toContain('!.qualor/**');
+    expect(globs).not.toContain('!.qualor/');
+    expect(globs.some((g) => g.includes('docs'))).toBe(false);
+    expect(prep.run.args.indexOf('--globs')).toBeLessThan(prep.run.args.indexOf('--'));
+    // Named files need none.
+    const named = await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(
+      context(root, files).ctx,
+    );
+    expect('run' in named && named.run.args).not.toContain('--globs');
     expect(warnings).toEqual([
       "qualor: 2 files do not fit one command line; ast-grep selects the files itself and findings outside the scan's scope are dropped",
     ]);
@@ -619,6 +667,114 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       dotnet: { kind: 'collected', merged: MERGED, taint: taintOk(root) },
     });
     expect('collected' in engineOnly).toBe(true);
+  });
+
+  it('fails when ast-grep fails after the taint engine analysed every file, keeping its findings', async () => {
+    const { root, pack } = cSharpSetup();
+    const files = [scopeFile(root, 'src/A.cs', 'csharp')];
+    const [c] = await runFaked(
+      createQualorAnalyzer({ defaultDir: pack }),
+      root,
+      files,
+      { astGrep: `${NAN_LINE}\n${NAN_LINE.slice(0, 80)}` },
+      taintOk(root),
+    );
+    expect(c).toMatchObject({
+      status: 'failed',
+      reason:
+        "output could not be converted to SARIF; the Roslyn taint engine's findings are included",
+      salvaged: true,
+      version: 'qualor-taint unknown + qualor-rules 2026.12.0',
+    });
+    expect(findingKeys(normalizeIn(root, c!).findings)).toEqual([
+      'qualor:csharp/sql-injection src/A.cs:4 [high]',
+    ]);
+  });
+
+  it("names every applicable language's extensions, in any case, from discovery's map", async () => {
+    const root = tmp();
+    const rule = (language: string) => ({ text: `id: x.${language}\n`, language });
+    const pack = writeQualityPack(tmp(), {
+      quality: {
+        'quality/js/a/b-ts.yml': rule('typescript'),
+        'quality/js/a/b-tsx.yml': rule('tsx'),
+        'quality/js/a/b-js.yml': rule('javascript'),
+        'quality/python/a/b.yml': rule('python'),
+        'quality/go/a/b.yml': rule('go'),
+        [CSHARP_RULE]: QUALITY[CSHARP_RULE]!,
+      },
+    });
+    const files = [
+      scopeFile(root, 'a.ts', 'typescript'),
+      scopeFile(root, 'b.js', 'javascript'),
+      scopeFile(root, 'c.py', 'python'),
+      scopeFile(root, 'd.go', 'go'),
+      scopeFile(root, 'Store.CS', 'csharp'),
+    ];
+    const { ctx } = context(root, files);
+    const prep = await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(ctx);
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(targets(prep.run.args)).toEqual(['a.ts', 'b.js', 'c.py', 'd.go', 'Store.CS']);
+    const dirs = ['csharp', 'go', 'js', 'python'].map(
+      (d) => `  - ${JSON.stringify(path.join(pack, 'quality', d))}\n`,
+    );
+    const globs = (language: string, patterns: string[]) =>
+      `  "${language}":\n${patterns.map((p) => `    - "${p}"\n`).join('')}`;
+    expect(readFileSync(path.join(ctx.workDir, 'sgconfig.yml'), 'utf8')).toBe(
+      `ruleDirs:\n${dirs.join('')}languageGlobs:\n` +
+        globs('csharp', ['*.[cC][sS]']) +
+        globs('go', ['*.[gG][oO]']) +
+        globs('javascript', ['*.[jJ][sS]', '*.[mM][jJ][sS]', '*.[cC][jJ][sS]', '*.[jJ][sS][xX]']) +
+        globs('python', ['*.[pP][yY]']) +
+        globs('tsx', ['*.[tT][sS][xX]']) +
+        globs('typescript', ['*.[tT][sS]', '*.[mM][tT][sS]', '*.[cC][tT][sS]']),
+    );
+  });
+
+  it('leaves out the targets that are not UTF-8, saying so once', async () => {
+    const root = tmp();
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    writeTree(root, {
+      'src/A.java': 'class A {}\n',
+      // A BOM is UTF-8.
+      'src/Bom.java': '\uFEFFclass Bom {}\n',
+      'src/L1.java': LATIN1_JAVA,
+      'src/L2.java': LATIN1_JAVA,
+      'src/L3.java': LATIN1_JAVA,
+      'src/L4.java': LATIN1_JAVA,
+    });
+    const rels = ['src/A.java', 'src/Bom.java', 'src/L1.java', 'src/L2.java'];
+    const two = context(
+      root,
+      rels.map((r) => scopeFile(root, r, 'java')),
+    );
+    const prep = await createQualorAnalyzer({ defaultDir: pack }).prepare(two.ctx);
+    expect(targets(partCommand(prep).args)).toEqual(['src/A.java', 'src/Bom.java']);
+    expect(two.warnings).toEqual([
+      "qualor: Qualor's code quality rules read UTF-8 only and skipped 2 files that are not UTF-8 (src/L1.java, src/L2.java)",
+    ]);
+    // OpenGrep still reads them all; the engine's status does not depend on it.
+    expect('run' in prep && targets(prep.run.args)).toEqual(rels);
+
+    const four = context(
+      root,
+      [...rels, 'src/L3.java', 'src/L4.java'].map((r) => scopeFile(root, r, 'java')),
+    );
+    await createQualorAnalyzer({ defaultDir: pack }).prepare(four.ctx);
+    expect(four.warnings).toEqual([
+      "qualor: Qualor's code quality rules read UTF-8 only and skipped 4 files that are not UTF-8 (src/L1.java, src/L2.java, src/L3.java, …)",
+    ]);
+
+    // Nothing left to read: no part beside OpenGrep, and an empty run when the rules run alone.
+    const latin = ['src/L1.java'].map((r) => scopeFile(root, r, 'java'));
+    const all = await createQualorAnalyzer({ defaultDir: pack }).prepare(context(root, latin).ctx);
+    expect('run' in all && all.part).toBeUndefined();
+    const alone = await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(
+      context(root, latin).ctx,
+    );
+    if (!('collected' in alone)) throw new Error(JSON.stringify(alone));
+    expect(alone.collected.version).toBeNull();
+    expect((alone.collected.sarif as SarifLog).runs.map((r) => r.results)).toEqual([[]]);
   });
 });
 
@@ -786,11 +942,31 @@ async function runFaked(
   return captures.map((c) => ({ ...c, args }));
 }
 
-function normalizeIn(root: string, c: SarifCapture) {
+function normalizeIn(
+  root: string,
+  c: SarifCapture,
+  known: readonly string[] = ['app.py', 'src/A.cs'],
+) {
   return normalizeCaptures([c], {
     repoRoot: root,
     readLines: fileLines(root),
-    knownPaths: new Set(['app.py', 'src/A.cs']),
+    knownPaths: new Set(known),
     log: silentLogger,
   });
+}
+
+/** An ok capture of the qualor engine holding `sarif`. */
+function ok(sarif: unknown): SarifCapture {
+  return {
+    engineId: 'qualor',
+    kind: 'builtin',
+    status: 'ok',
+    reason: null,
+    durationMs: 1,
+    version: null,
+    required: false,
+    sarif,
+    mapping: engineMapping('qualor')!,
+    ruleLanguages: QUALOR_LANGUAGES,
+  };
 }

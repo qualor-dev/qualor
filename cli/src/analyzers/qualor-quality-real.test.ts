@@ -71,13 +71,38 @@ const JAVA = [
   '',
 ].join('\n');
 
+/** Our own C# test rule: a comparison with NaN. */
+const NAN_TEST = [
+  'id: csharp.nan-test',
+  'language: csharp',
+  'severity: warning',
+  'message: A test rule.',
+  'rule:',
+  '  pattern: $A == double.NaN',
+  '',
+].join('\n');
+
+const CSHARP = ['class Store', '{', '  bool F(double x) => x == double.NaN;', '}', ''].join('\n');
+
+/** JAVA with one Latin-1 byte (0xE9) in a comment: not UTF-8. */
+const LATIN1_JAVA = Buffer.concat([
+  Buffer.from('// caf'),
+  Buffer.from([0xe9]),
+  Buffer.from(`\n${JAVA}`),
+]);
+
 const QUALITY_RULE = 'quality/java/errors/empty-catch.yml';
 const SECURITY_RULE = 'rules/java/exec/test-exec.yml';
 
-const scopeFile = (root: string, rel: string, kind: ScopeFile['kind'] = 'main'): ScopeFile => ({
+const scopeFile = (
+  root: string,
+  rel: string,
+  kind: ScopeFile['kind'] = 'main',
+  language: ScopeFile['language'] = 'java',
+): ScopeFile => ({
   path: rel,
   absPath: path.join(root, ...rel.split('/')),
-  language: 'java',
+  language,
   grammar: null,
   kind,
   size: 1,
@@ -87,12 +112,12 @@ const scopeFile = (root: string, rel: string, kind: ScopeFile['kind'] = 'main'):
 const binaries = (name: string): string | null =>
   ({ 'ast-grep': AST_GREP, opengrep: OPENGREP })[name] ?? null;
 
-async function capture(analyzer: Analyzer, root: string, files: ScopeFile[]) {
+async function capture(analyzer: Analyzer, root: string, files: ScopeFile[], log = silentLogger) {
   const [c] = await runAnalyzers([analyzer], {
     root,
     config: parseConfig({ version: 1 }),
     files,
-    log: silentLogger,
+    log,
     signalHandlers: false,
     resolveBinary: binaries,
   });
@@ -118,6 +143,11 @@ describe.skipIf(AST_GREP === null)("Qualor's code quality rules with real ast-gr
       writeTree(root, {
         'src/Main.java': JAVA,
         '.config/Hidden.java': JAVA,
+        // Below a directory whose name starts like an excluded one (`**/build/**`).
+        'src/builder/Tool.java': JAVA,
+        // What the scan never analyses (and ast-grep, below `.`, never reads).
+        'node_modules/dep/Dep.java': JAVA,
+        'target/Gen.java': JAVA,
         // Not in the scan's scope, and a test file: never reported.
         'src/Other.java': JAVA,
         'src/test/MainTest.java': JAVA,
@@ -136,6 +166,7 @@ describe.skipIf(AST_GREP === null)("Qualor's code quality rules with real ast-gr
       const files = [
         scopeFile(root, 'src/Main.java'),
         scopeFile(root, '.config/Hidden.java'),
+        scopeFile(root, 'src/builder/Tool.java'),
         scopeFile(root, 'src/test/MainTest.java', 'test'),
       ];
       // Named on the command line, and below `.` when the list does not fit one.
@@ -150,8 +181,54 @@ describe.skipIf(AST_GREP === null)("Qualor's code quality rules with real ast-gr
         expect(keys, String(maxTargetArgBytes)).toEqual([
           'qualor:java/empty-catch .config/Hidden.java:6 [medium]',
           'qualor:java/empty-catch src/Main.java:6 [medium]',
+          'qualor:java/empty-catch src/builder/Tool.java:6 [medium]',
         ]);
         expect(c.variant).toBe('quality');
+      }
+    },
+  );
+
+  it(
+    'reads upper-case extensions and leaves out the files that are not UTF-8',
+    { timeout: 120_000 },
+    async () => {
+      const pack = writeQualityPack(tmp(), {
+        quality: {
+          [QUALITY_RULE]: { text: EMPTY_CATCH, language: 'java' },
+          'quality/csharp/conditions/nan-test.yml': { text: NAN_TEST, language: 'csharp' },
+        },
+      });
+      const root = tmp();
+      writeTree(root, {
+        'src/V.JAVA': JAVA,
+        'src/Store.CS': CSHARP,
+        'src/Latin.java': LATIN1_JAVA,
+        'src/Ok.java': JAVA,
+      });
+      const files = [
+        scopeFile(root, 'src/V.JAVA'),
+        scopeFile(root, 'src/Store.CS', 'main', 'csharp'),
+        scopeFile(root, 'src/Latin.java'),
+        scopeFile(root, 'src/Ok.java'),
+      ];
+      for (const maxTargetArgBytes of [undefined, 1]) {
+        const warnings: string[] = [];
+        const log = { ...silentLogger, warn: (m: string) => warnings.push(m) };
+        const analyzer = createQualorAnalyzer({
+          defaultDir: pack,
+          part: 'quality',
+          ...(maxTargetArgBytes !== undefined && { maxTargetArgBytes }),
+        });
+        const { c, keys } = await capture(analyzer, root, files, log);
+        expect(c.status, `${String(maxTargetArgBytes)}: ${c.reason ?? ''}`).toBe('ok');
+        expect(keys, String(maxTargetArgBytes)).toEqual([
+          'qualor:csharp/nan-test src/Store.CS:3 [medium]',
+          'qualor:java/empty-catch src/Ok.java:6 [medium]',
+          'qualor:java/empty-catch src/V.JAVA:6 [medium]',
+        ]);
+        expect(warnings).toContain(
+          "qualor: Qualor's code quality rules read UTF-8 only and skipped 1 files that are not UTF-8 (src/Latin.java)",
+        );
       }
     },
   );

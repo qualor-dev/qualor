@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   QUALOR_KIND_PROPERTY,
@@ -12,9 +12,12 @@ import {
   type SarifResult,
   type SarifRule,
 } from '@qualor/shared';
+import { grammarExtensions } from '../discovery/languages';
+import type { GrammarId } from '../parse/grammars';
 import { deadProxyEnv } from './offline';
 import type { QualorPack, QualorQuality } from './qualor';
-import { isObject } from './semgrep';
+import { shown } from './reason';
+import { excludeGlobs, isObject } from './semgrep';
 import type { AnalyzerContext, AnalyzerPart } from './types';
 
 // Qualor's code quality rules (plan 0.18-7): the pack's ast-grep rules, run as a part of the
@@ -33,15 +36,21 @@ export const NO_QUALITY_RULES = 'no code quality rules for these languages';
 /** The ast-grep command (an analyzer part's run). */
 export type AstGrepCommand = Extract<AnalyzerPart['run'], { command: string }>;
 
-/** The Qualor language each ast-grep language of the pack's rules analyses. */
-const RULE_LANGUAGES: ReadonlyMap<string, Language> = new Map<string, Language>([
-  ['csharp', 'csharp'],
-  ['java', 'java'],
-  ['python', 'python'],
-  ['go', 'go'],
-  ['javascript', 'javascript'],
-  ['typescript', 'typescript'],
-  ['tsx', 'typescript'],
+/**
+ * The Qualor language each ast-grep language of the pack's rules analyses, and discovery's grammar
+ * of its files (whose extensions it gets).
+ */
+const RULE_LANGUAGES: ReadonlyMap<string, { language: Language; grammar: GrammarId }> = new Map<
+  string,
+  { language: Language; grammar: GrammarId }
+>([
+  ['csharp', { language: 'csharp', grammar: 'csharp' }],
+  ['java', { language: 'java', grammar: 'java' }],
+  ['python', { language: 'python', grammar: 'python' }],
+  ['go', { language: 'go', grammar: 'go' }],
+  ['javascript', { language: 'javascript', grammar: 'javascript' }],
+  ['typescript', { language: 'typescript', grammar: 'typescript' }],
+  ['tsx', { language: 'typescript', grammar: 'tsx' }],
 ]);
 
 /** The quality rules whose ast-grep language is one of `languages` (csharp→csharp, java→java, python→python, go→go, javascript→javascript, typescript and tsx→typescript; any other never applies). */
@@ -50,7 +59,7 @@ export function applicableQualityRules(
   languages: ReadonlySet<Language>,
 ): QualorAstGrepRule[] {
   return rules.filter((r) => {
-    const language = RULE_LANGUAGES.get(r.languages[0]);
+    const language = RULE_LANGUAGES.get(r.languages[0])?.language;
     return language !== undefined && languages.has(language);
   });
 }
@@ -107,20 +116,27 @@ function parseMatch(text: string, n: number): AstGrepMatch {
   return { ruleId, file, message, lines, start, end };
 }
 
-/** The UTF-16 offset of code point `column` of `line` (ast-grep counts code points). */
-function utf16Column(line: string, column: number): number {
+/**
+ * The UTF-16 offset of code point `column` of 0-based line `n` of the file, whose text is `line`
+ * (ast-grep counts code points). A UTF-8 BOM, which ast-grep counts as the first column of line 0,
+ * is left out: the lines the normaliser reads, and an editor shows, have none.
+ */
+function utf16Column(line: string, column: number, n: number): number {
+  const bom = n === 0 && line.startsWith('\uFEFF');
+  const text = bom ? line.slice(1) : line;
+  const target = bom ? Math.max(0, column - 1) : column;
   let units = 0;
   let points = 0;
-  for (const ch of line) {
-    if (points === column) return units;
+  for (const ch of text) {
+    if (points === target) return units;
     units += ch.length;
     points += 1;
   }
-  return units + (column - points);
+  return units + (target - points);
 }
 
-/** A repository path as compared with the targets: case-insensitive on Windows. */
-function pathKey(rel: string): string {
+/** A repository path as compared with the files of a run: case-insensitive on Windows. */
+export function pathKey(rel: string): string {
   return process.platform === 'win32' ? rel.toLowerCase() : rel;
 }
 
@@ -147,9 +163,9 @@ function toResult(id: string, m: AstGrepMatch, root: string): SarifResult {
           artifactLocation: { uri: uriOf(repoPath(m.file, root)) },
           region: {
             startLine: m.start.line + 1,
-            startColumn: utf16Column(first, m.start.column) + 1,
+            startColumn: utf16Column(first, m.start.column, m.start.line) + 1,
             endLine: m.end.line + 1,
-            endColumn: utf16Column(last, m.end.column) + 1,
+            endColumn: utf16Column(last, m.end.column, m.end.line) + 1,
           },
         },
       },
@@ -157,7 +173,11 @@ function toResult(id: string, m: AstGrepMatch, root: string): SarifResult {
   };
 }
 
-/** A matched rule's descriptor: its page, title, kind, severity and quality from the manifest. */
+/**
+ * A matched rule's descriptor: its page, title, kind, severity and quality from the manifest, and
+ * its CWE as tags, as the taint engine's rules carry theirs (without a `security` tag: the quality
+ * is `qualorQuality`'s).
+ */
 function descriptor(rule: QualorAstGrepRule): SarifRule {
   const helpUri = qualorRuleHelpUri(rule.id);
   return {
@@ -169,6 +189,7 @@ function descriptor(rule: QualorAstGrepRule): SarifRule {
       [QUALOR_KIND_PROPERTY]: rule.kind,
       [QUALOR_SEVERITY_PROPERTY]: rule.severity,
       [QUALOR_QUALITY_PROPERTY]: rule.quality,
+      ...(rule.cwe.length > 0 && { tags: [...rule.cwe] }),
     },
   };
 }
@@ -260,7 +281,10 @@ export function qualityPlan(
   return rules.length === 0 ? null : { quality, rules };
 }
 
-/** ast-grep's flags that make the files below `.` scanned whatever .gitignore, .ignore or hidden names say. */
+/**
+ * ast-grep's flags that make the files below `.` scanned whatever .gitignore, .ignore or hidden
+ * names say (named files are scanned whatever they say).
+ */
 const NO_IGNORE = ['hidden', 'dot', 'exclude', 'global', 'parent', 'vcs'].flatMap((kind) => [
   '--no-ignore',
   kind,
@@ -284,12 +308,82 @@ async function probeVersion(ctx: AnalyzerContext, bin: string): Promise<string |
   }
 }
 
-/** sgconfig.yml naming the pack's own `quality/<lang>` directories of `rules`, by absolute path. */
+/** `*<ext>` in any case (`.java` → `*.[jJ][aA][vV][aA]`), as discovery reads extensions. */
+function anyCase(ext: string): string {
+  const letters = [...ext].map((c) =>
+    c.toLowerCase() === c.toUpperCase() ? c : `[${c.toLowerCase()}${c.toUpperCase()}]`,
+  );
+  return `*${letters.join('')}`;
+}
+
+/**
+ * sgconfig.yml naming the pack's own `quality/<lang>` directories of `rules` by absolute path, and
+ * for each of their ast-grep languages the extensions discovery gives it, in any case: ast-grep
+ * 0.51.3 knows only the lower-case ones and skips `V.JAVA` or `Store.CS` without a word.
+ */
 function sgconfig(packDir: string, rules: readonly QualorAstGrepRule[]): string {
-  const langs = [...new Set(rules.map((r) => r.path.split('/')[1] ?? ''))].sort();
+  const dirs = [...new Set(rules.map((r) => r.path.split('/')[1] ?? ''))].sort(byCodeUnits);
+  const languages = [...new Set(rules.map((r) => r.languages[0]))].sort(byCodeUnits);
   // A JSON string is a YAML double-quoted scalar: any path reads back as written.
-  const dirs = langs.map((l) => `  - ${JSON.stringify(path.join(packDir, 'quality', l))}\n`);
-  return `ruleDirs:\n${dirs.join('')}`;
+  const quoted = (s: string) => JSON.stringify(s);
+  const ruleDirs = dirs.map((d) => `  - ${quoted(path.join(packDir, 'quality', d))}\n`);
+  const globs = languages.map((l) => {
+    const grammar = RULE_LANGUAGES.get(l)?.grammar;
+    const patterns = grammar === undefined ? [] : grammarExtensions(grammar).map(anyCase);
+    return `  ${quoted(l)}:\n${patterns.map((p) => `    - ${quoted(p)}\n`).join('')}`;
+  });
+  return `ruleDirs:\n${ruleDirs.join('')}languageGlobs:\n${globs.join('')}`;
+}
+
+/**
+ * `--globs` exclusions below `.`: what the scan never analyses (the globs OpenGrep is given),
+ * each `**` + `/<dir>/**` also as the directory itself (a trailing `/` matches directories only),
+ * so ast-grep does not walk it. Tracked files that `.gitignore` names are still read.
+ */
+function excludedGlobs(ctx: AnalyzerContext): string[] {
+  return excludeGlobs(ctx.config, ctx.log, 'ast-grep').flatMap((g) => [
+    '--globs',
+    `!${g}`,
+    ...(g.startsWith('**/') && g.endsWith('/**') ? ['--globs', `!${g.slice(0, -2)}`] : []),
+  ]);
+}
+
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+/**
+ * Whether ast-grep 0.51.3 reads the file: it skips one that is not UTF-8 without a word (a BOM is
+ * UTF-8). A file that cannot be read here is left to it.
+ */
+function readsAsUtf8(absPath: string): boolean {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(absPath);
+  } catch {
+    return true;
+  }
+  try {
+    utf8.decode(bytes);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The targets ast-grep reads; one warn line names the others (never a report warning). */
+function readableTargets(ctx: AnalyzerContext, targets: readonly string[]): string[] {
+  const readable: string[] = [];
+  const skipped: string[] = [];
+  for (const rel of targets) {
+    (readsAsUtf8(path.join(ctx.root, ...rel.split('/'))) ? readable : skipped).push(rel);
+  }
+  if (skipped.length > 0) {
+    const n = skipped.length;
+    const names = skipped.slice(0, 3).map(shown).join(', ');
+    ctx.log.warn(
+      `qualor: Qualor's code quality rules read UTF-8 only and skipped ${n} files that are not UTF-8 (${names}${n > 3 ? ', …' : ''})`,
+    );
+  }
+  return readable;
 }
 
 /** The in-scope main files of the scan as the targets: repository path and language. */
@@ -300,7 +394,8 @@ export interface QualityFile {
 
 /**
  * The ast-grep command of a plan with rules on the `files` whose language has one of them, or why
- * it cannot run here. `fits` tells whether the targets fit one command line (it warns when not).
+ * it cannot run here, or (`empty`) the SARIF of a run on no file when none of them is UTF-8. `fits`
+ * tells whether the targets fit one command line (it warns when not).
  */
 export async function qualityCommand(
   ctx: AnalyzerContext,
@@ -310,7 +405,7 @@ export async function qualityCommand(
     files: readonly QualityFile[];
     fits: (targets: readonly string[]) => boolean;
   },
-): Promise<AstGrepCommand | { unavailable: string }> {
+): Promise<AstGrepCommand | { unavailable: string } | { empty: SarifLog }> {
   const bin = ctx.resolveBinary('ast-grep');
   if (bin === null) return { unavailable: AST_GREP_NOT_INSTALLED };
   if ('problem' in plan) return { unavailable: plan.problem };
@@ -321,15 +416,20 @@ export async function qualityCommand(
       `qualor: the rules pack ${manifest.version} is tested with ast-grep ${plan.quality.astGrep}, not ${version}`,
     );
   }
-  const languages = new Set(plan.rules.map((r) => RULE_LANGUAGES.get(r.languages[0])));
+  const rules = plan.quality.rules;
+  const sarifOptions = { root: ctx.root, version, packVersion: manifest.version };
+  const languages = new Set(plan.rules.map((r) => RULE_LANGUAGES.get(r.languages[0])?.language));
   // The C# taint engine's files too: its drop of OpenGrep's C# results never applies here.
-  const targets = o.files.filter((f) => languages.has(f.language)).map((f) => f.rel);
+  const targets = readableTargets(
+    ctx,
+    o.files.filter((f) => languages.has(f.language)).map((f) => f.rel),
+  );
+  // Never an empty list: ast-grep would scan `.` and report what the scan does not analyse.
+  if (targets.length === 0) return { empty: astGrepSarif('', rules, sarifOptions) };
   const explicit = o.fits(targets);
   const config = path.join(ctx.workDir, 'sgconfig.yml');
   writeFileSync(config, sgconfig(o.pack.dir, plan.rules));
   const inTargets = new Set(targets.map(pathKey));
-  const rules = plan.quality.rules;
-  const sarifOptions = { root: ctx.root, version, packVersion: manifest.version };
   return {
     command: bin,
     args: [
@@ -338,7 +438,10 @@ export async function qualityCommand(
       config,
       '--json=stream',
       ...NO_IGNORE,
+      ...(explicit ? [] : excludedGlobs(ctx)),
       // Every rule at severity warning: exit 0 with or without matches (an error match exits 1).
+      // It turns on a rule whose YAML says `severity: off` too: qualor-rules refuses `off` for
+      // its quality rules (tools/rules.mjs), so none is in a pack.
       '--warning',
       '--',
       ...(explicit ? targets : ['.']),
