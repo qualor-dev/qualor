@@ -10,6 +10,7 @@ import {
   qualorRuleId,
   type Language,
   type NormalizeWarning,
+  type QualorAstGrepRule,
   type QualorManifest,
   type SarifLog,
 } from '@qualor/shared';
@@ -62,9 +63,22 @@ export const MAX_TARGET_ARG_BYTES = process.platform === 'win32' ? 24_000 : 1_00
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_PACK_ENTRIES = 100_000;
 
+type PackTop = 'rules' | 'quality';
+
 export interface QualorPack {
   dir: string;
   manifest: QualorManifest;
+  /**
+   * The pack's ast-grep code quality rules, verified apart from the security rules (0.18-7): null
+   * when the manifest lists none (any quality/ directory is then ignored), else the rules or why
+   * they cannot run. A problem here never refuses the pack.
+   */
+  quality: QualorQuality | { problem: string } | null;
+}
+
+export interface QualorQuality {
+  astGrep: string;
+  rules: readonly QualorAstGrepRule[];
 }
 
 interface PackWalk {
@@ -100,19 +114,20 @@ function walkPackDir(dir: string, rel: string, walk: PackWalk): string | null {
 }
 
 /**
- * Every entry below `<dir>/rules` that is not a directory, as `rules/…` paths, whatever its name:
+ * Every entry below `<dir>/<top>` that is not a directory, as `<top>/…` paths, whatever its name:
  * OpenGrep reads any config it is given (a `.jsonnet` file too), so the manifest must list each one.
  * Any symbolic link is a problem.
  */
-function packFiles(dir: string): { files: string[] } | { problem: string } {
-  let top: Stats;
+function packFiles(dir: string, top: PackTop): { files: string[] } | { problem: string } {
+  const none = { problem: `the rules pack has no ${top}/ directory` };
+  let stat: Stats;
   try {
-    top = lstatSync(path.join(dir, 'rules'));
+    stat = lstatSync(path.join(dir, top));
   } catch {
-    return { problem: 'the rules pack has no rules/ directory' };
+    return none;
   }
-  if (!top.isDirectory()) return { problem: 'the rules pack has no rules/ directory' };
-  const walk: PackWalk = { stack: ['rules'], files: [], entries: 0 };
+  if (!stat.isDirectory()) return none;
+  const walk: PackWalk = { stack: [top], files: [], entries: 0 };
   while (walk.stack.length > 0) {
     const problem = walkPackDir(dir, walk.stack.pop() as string, walk);
     if (problem !== null) return { problem };
@@ -121,8 +136,61 @@ function packFiles(dir: string): { files: string[] } | { problem: string } {
 }
 
 /**
+ * Why `<dir>/<top>` is not exactly the files `listed` (path to SHA-256), each a regular file whose
+ * checksum matches, or null. `noun` names a file in the reasons.
+ */
+function verifyPackTree(
+  dir: string,
+  top: PackTop,
+  listed: ReadonlyMap<string, string>,
+  noun: string,
+): string | null {
+  const found = packFiles(dir, top);
+  if ('problem' in found) return found.problem;
+  for (const file of found.files) {
+    if (!listed.has(file)) {
+      return `the rules pack holds ${shown(file)}, which its manifest does not list`;
+    }
+  }
+  for (const [file, sha256] of listed) {
+    const full = path.join(dir, ...file.split('/'));
+    let s: Stats;
+    try {
+      s = lstatSync(full);
+    } catch {
+      return `the rules pack is missing ${file}`;
+    }
+    if (!s.isFile() || s.size > MAX_RULE_FILE_BYTES) {
+      return `${noun} ${file} is not a regular rule file`;
+    }
+    if (createHash('sha256').update(readFileSync(full)).digest('hex') !== sha256) {
+      return `${noun} ${file} does not match its manifest checksum`;
+    }
+  }
+  return null;
+}
+
+/** The quality part of a pack (see QualorPack.quality). */
+function loadQuality(dir: string, manifest: QualorManifest): QualorPack['quality'] {
+  const rules = manifest.astGrepRules;
+  if (rules === undefined) return null;
+  if (!Array.isArray(rules) || manifest.astGrep === undefined) {
+    return { problem: "the rules pack's code quality rules are not valid" };
+  }
+  const problem = verifyPackTree(
+    dir,
+    'quality',
+    new Map(rules.map((r) => [r.path, r.sha256])),
+    "the rules pack's code quality rule",
+  );
+  if (problem !== null) return { problem };
+  return { astGrep: manifest.astGrep, rules };
+}
+
+/**
  * config.md §6: the pack at `dir` when `rules/` holds exactly the files `manifest.json` lists, each
- * a regular file whose SHA-256 matches; else why not, as a fixed reason for the report.
+ * a regular file whose SHA-256 matches; else why not, as a fixed reason for the report. The quality
+ * rules are verified apart (`quality`): their problems never refuse the pack.
  */
 export function loadQualorPack(dir: string): QualorPack | { problem: string } {
   const manifestFile = path.join(dir, 'manifest.json');
@@ -142,30 +210,14 @@ export function loadQualorPack(dir: string): QualorPack | { problem: string } {
   } catch {
     return { problem: 'the rules pack manifest.json is not valid' };
   }
-  const found = packFiles(dir);
-  if ('problem' in found) return found;
-  const listed = new Map(manifest.rules.map((r) => [r.path, r.sha256]));
-  for (const file of found.files) {
-    if (!listed.has(file)) {
-      return { problem: `the rules pack holds ${shown(file)}, which its manifest does not list` };
-    }
-  }
-  for (const [file, sha256] of listed) {
-    const full = path.join(dir, ...file.split('/'));
-    let s: Stats;
-    try {
-      s = lstatSync(full);
-    } catch {
-      return { problem: `the rules pack is missing ${file}` };
-    }
-    if (!s.isFile() || s.size > MAX_RULE_FILE_BYTES) {
-      return { problem: `the rules pack file ${file} is not a regular rule file` };
-    }
-    if (createHash('sha256').update(readFileSync(full)).digest('hex') !== sha256) {
-      return { problem: `the rules pack file ${file} does not match its manifest checksum` };
-    }
-  }
-  return { dir, manifest };
+  const problem = verifyPackTree(
+    dir,
+    'rules',
+    new Map(manifest.rules.map((r) => [r.path, r.sha256])),
+    'the rules pack file',
+  );
+  if (problem !== null) return { problem };
+  return { dir, manifest, quality: loadQuality(dir, manifest) };
 }
 
 /** The engine version a SARIF driver names: its semantic version, else its version, else OpenGrep. */

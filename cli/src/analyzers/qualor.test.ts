@@ -184,6 +184,121 @@ describe('loadQualorPack (config.md §6, plan 6B-1)', () => {
   });
 });
 
+describe("loadQualorPack's code quality rules (0.18-7)", () => {
+  const QUALITY = 'quality/csharp/conditions/nan-comparison.yml';
+  const qualityRule = (text: string) => ({
+    id: 'csharp/nan-comparison',
+    path: QUALITY,
+    sha256: sha256(text),
+    languages: ['csharp'],
+    kind: 'issue',
+    severity: 'medium',
+    cwe: [],
+    title: 'A synthetic quality rule',
+    quality: 'reliability',
+    engine: 'ast-grep',
+  });
+  const withQuality = (
+    dir: string,
+    text = 'id: x\n',
+    edit: (m: Record<string, unknown>) => unknown = (m) => m,
+  ) => {
+    mkdirSync(path.dirname(path.join(dir, QUALITY)), { recursive: true });
+    writeFileSync(path.join(dir, QUALITY), text);
+    const file = path.join(dir, 'manifest.json');
+    const m = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    writeFileSync(
+      file,
+      JSON.stringify(edit({ ...m, astGrep: '0.51.3', astGrepRules: [qualityRule(text)] })),
+    );
+    return dir;
+  };
+  const load = (dir: string) => {
+    const pack = loadQualorPack(dir);
+    if ('problem' in pack) throw new Error(pack.problem);
+    return pack;
+  };
+
+  it('verifies quality/ against astGrepRules', () => {
+    const pack = load(withQuality(writePack(tmp())));
+    if (pack.quality === null || 'problem' in pack.quality) throw new Error('no quality');
+    expect(pack.quality.astGrep).toBe('0.51.3');
+    expect(pack.quality.rules.map((r) => r.id)).toEqual(['csharp/nan-comparison']);
+  });
+
+  it('an extra, missing, linked or changed file under quality/ is a quality problem, never a pack problem', () => {
+    const cases: [string, (d: string) => void, RegExp][] = [
+      [
+        'extra',
+        (d) => writeFileSync(path.join(d, 'quality/csharp/extra.yml'), 'id: y\n'),
+        /holds quality\/csharp\/extra\.yml, which its manifest does not list/,
+      ],
+      ['missing', (d) => rmSync(path.join(d, QUALITY)), /is missing quality\/csharp\/conditions/],
+      [
+        'changed',
+        (d) => writeFileSync(path.join(d, QUALITY), 'id: z\n'),
+        /^the rules pack's code quality rule quality\/.* does not match its manifest checksum$/,
+      ],
+      [
+        'a directory',
+        (d) => {
+          rmSync(path.join(d, QUALITY));
+          mkdirSync(path.join(d, QUALITY));
+        },
+        /^the rules pack's code quality rule quality\/.* is not a regular rule file$/,
+      ],
+      [
+        'no quality/',
+        (d) => rmSync(path.join(d, 'quality'), { recursive: true }),
+        /has no quality\/ directory/,
+      ],
+    ];
+    if (process.platform !== 'win32') {
+      cases.push([
+        'linked',
+        (d) => symlinkSync(path.join(d, QUALITY), path.join(d, 'quality/csharp/link.yml')),
+        /symbolic link/,
+      ]);
+    }
+    for (const [name, damage, reason] of cases) {
+      const dir = withQuality(writePack(tmp()));
+      damage(dir);
+      const pack = load(dir);
+      expect(
+        pack.manifest.rules.map((r) => r.id),
+        name,
+      ).toEqual(['python/sql-injection']);
+      expect(pack.quality && 'problem' in pack.quality ? pack.quality.problem : 'ok', name).toMatch(
+        reason,
+      );
+    }
+  });
+
+  it("astGrepRules { invalid } gives the problem the rules pack's code quality rules are not valid", () => {
+    const dir = withQuality(writePack(tmp()), 'id: x\n', (m) => ({ ...m, astGrep: undefined }));
+    expect(load(dir).quality).toEqual({
+      problem: "the rules pack's code quality rules are not valid",
+    });
+  });
+
+  it('a bad rule entry gives the same problem and keeps the security rules', () => {
+    const dir = withQuality(writePack(tmp()), 'id: x\n', (m) => ({
+      ...m,
+      astGrepRules: [{ id: 'nope' }],
+    }));
+    const pack = load(dir);
+    expect(pack.manifest.rules).toHaveLength(1);
+    expect(pack.quality).toEqual({ problem: "the rules pack's code quality rules are not valid" });
+  });
+
+  it('no astGrepRules and a stray quality/ directory give quality null', () => {
+    const dir = writePack(tmp());
+    mkdirSync(path.join(dir, 'quality/csharp'), { recursive: true });
+    writeFileSync(path.join(dir, 'quality/csharp/stray.yml'), 'id: s\n');
+    expect(load(dir).quality).toBeNull();
+  });
+});
+
 describe('qualorAnalyzer.prepare single-file modes', () => {
   const TWO = {
     'rules/python/sql/sql-injection.yml': 'rules: []\n',
