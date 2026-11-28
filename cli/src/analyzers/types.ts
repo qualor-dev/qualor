@@ -185,7 +185,11 @@ export interface SalvagedSarif {
 export interface AnalyzerPart {
   /** The prefix of a part's reason (`ast-grep`). */
   name: string;
-  run: AnalyzerCommand | { unavailable: string };
+  /**
+   * What runs. Only its SARIF joins the capture, so the fields that would be lost (a salvage,
+   * a database, warnings) cannot be set.
+   */
+  run: Omit<AnalyzerCommand, 'salvage' | 'database' | 'warnings'> | { unavailable: string };
   /** Appended when the main run's findings are kept but the part did not finish. */
   mainKeptNote: string;
   /** Appended when the part's findings are kept but the main run did not finish. */

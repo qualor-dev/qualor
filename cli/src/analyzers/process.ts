@@ -22,6 +22,8 @@ export interface ProcessSpec {
    * can tell an output over the bound from one that fits). The tail kept for logs is unchanged.
    */
   stdoutFile?: string;
+  /** The bound of `stdoutFile` (default `MAX_STDOUT_FILE_BYTES`); for tests of the bound. */
+  stdoutFileLimitBytes?: number;
 }
 
 export interface ProcessResult {
@@ -35,6 +37,11 @@ export interface ProcessResult {
   stderr: string;
   /** Whether either stream was longer than its limit, so its text is only the end (T15e). */
   truncated?: boolean;
+  /**
+   * `stdoutFile` is short: a write to it failed, or stdout had not ended when the result was taken
+   * (a grandchild held the pipe, or the process was killed). The file must not be trusted.
+   */
+  stdoutFileIncomplete?: boolean;
   spawnError?: string;
   /** The underlying `NodeJS.ErrnoException.code`, e.g. `'ENOENT'` (fix-round-2 finding 5). */
   spawnErrorCode?: string;
@@ -265,32 +272,50 @@ export function killActiveProcesses(): void {
 
 /**
  * A stdout file: writes stop once one byte more than the bound is in, which is all a reader needs
- * to tell a too large output from one that fits. A write error leaves the file short; the reader
- * then fails on what it finds.
+ * to tell a too large output from one that fits. After a write error nothing more is written and
+ * nothing waits for it (a failed stream never drains); `failed` tells the caller the file is short.
  */
 class StdoutFile {
   private readonly stream: WriteStream;
   private written = 0;
-  constructor(file: string) {
+  private onDrain: (() => void) | null = null;
+  failed = false;
+  constructor(
+    file: string,
+    private readonly limit: number,
+  ) {
     this.stream = createWriteStream(file);
-    this.stream.on('error', () => undefined);
+    this.stream.on('error', () => {
+      this.failed = true;
+      this.drained();
+    });
+    this.stream.on('drain', () => this.drained());
   }
 
-  /** Whether the caller may keep sending (false: wait for `drained`). */
+  /** Whether the caller may keep sending (false: wait for `whenDrained`). */
   write(chunk: Buffer): boolean {
-    const room = MAX_STDOUT_FILE_BYTES + 1 - this.written;
+    if (this.failed) return true;
+    const room = this.limit + 1 - this.written;
     if (room <= 0) return true;
     const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
     this.written += part.length;
     return this.stream.write(part);
   }
 
-  drained(fn: () => void): void {
-    this.stream.once('drain', fn);
+  whenDrained(fn: () => void): void {
+    this.onDrain = fn;
   }
 
+  private drained(): void {
+    const fn = this.onDrain;
+    this.onDrain = null;
+    fn?.();
+  }
+
+  /** Flushes and closes; `fn` runs once, also after an error. */
   end(fn: () => void): void {
-    this.stream.end(fn);
+    if (this.failed) fn();
+    else this.stream.end(fn);
   }
 }
 
@@ -314,7 +339,10 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
     let cancelled = false;
     let settled = false;
     let exitCode: number | null = null;
-    const file = spec.stdoutFile === undefined ? null : new StdoutFile(spec.stdoutFile);
+    const file =
+      spec.stdoutFile === undefined
+        ? null
+        : new StdoutFile(spec.stdoutFile, spec.stdoutFileLimitBytes ?? MAX_STDOUT_FILE_BYTES);
     const child = spawn(spec.command, [...spec.args], {
       cwd: spec.cwd,
       env: spec.env,
@@ -334,6 +362,8 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       log.debug(`${spec.command} exited ${exitCode ?? 'null'} after ${Math.round(durationMs)} ms`);
       const err = stderr.text();
       if (err !== '') log.debug(err);
+      // Read before the file is closed: a stream that ended is complete, one cut short is not.
+      const ended = child.stdout.readableEnded;
       const result: ProcessResult = {
         exitCode,
         timedOut,
@@ -346,7 +376,11 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       };
       // The file is complete before the caller reads it.
       if (file === null) resolve(result);
-      else file.end(() => resolve(result));
+      else {
+        file.end(() =>
+          resolve(file.failed || !ended ? { ...result, stdoutFileIncomplete: true } : result),
+        );
+      }
     };
     const timer = setTimeout(() => {
       timedOut = true;
@@ -361,7 +395,7 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       stdout.add(chunk);
       if (file !== null && !file.write(chunk)) {
         child.stdout.pause();
-        file.drained(() => child.stdout.resume());
+        file.whenDrained(() => child.stdout.resume());
       }
     });
     child.stderr.on('data', (chunk: Buffer) => stderr.add(chunk));

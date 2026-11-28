@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { useTempDirs } from '../../test/tmp';
 import { silentLogger } from '../log';
 import { sanitizeAnalyzerEnv } from './env';
-import { descendantsOf, killActiveProcesses, MAX_STDOUT_FILE_BYTES, runProcess } from './process';
+import { descendantsOf, killActiveProcesses, runProcess } from './process';
 
 const tmp = useTempDirs();
 const node = (code: string, timeoutMs = 10_000) => ({
@@ -298,6 +298,7 @@ describe('runProcess stdoutFile', () => {
     const written = readFileSync(file, 'utf8');
     expect(written.length).toBe(200 * 1024 + 3);
     expect(written.endsWith('aEND')).toBe(true);
+    expect(r.stdoutFileIncomplete).toBeUndefined();
   });
 
   it('leaves an empty file when the process prints nothing', async () => {
@@ -306,16 +307,40 @@ describe('runProcess stdoutFile', () => {
     expect(statSync(file).size).toBe(0);
   });
 
-  it(
-    'stops one byte past the bound so a reader can tell an output over it',
-    { timeout: 30_000 },
-    async () => {
-      const file = path.join(tmp(), 'out.txt');
-      const chunk = 1024 * 1024;
-      const code = `const b = Buffer.alloc(${chunk}, 97); let n = ${MAX_STDOUT_FILE_BYTES / chunk + 2}; (function go() { while (n > 0) { n--; if (!process.stdout.write(b)) return process.stdout.once('drain', go); } })();`;
-      const r = await runProcess({ ...node(code, 25_000), stdoutFile: file }, silentLogger);
-      expect(r.exitCode).toBe(0);
-      expect(statSync(file).size).toBe(MAX_STDOUT_FILE_BYTES + 1);
-    },
-  );
+  it('stops one byte past the bound so a reader can tell an output over it', async () => {
+    const file = path.join(tmp(), 'out.txt');
+    const r = await runProcess(
+      {
+        ...node("process.stdout.write('a'.repeat(3000))"),
+        stdoutFile: file,
+        stdoutFileLimitBytes: 1000,
+      },
+      silentLogger,
+    );
+    expect(r.exitCode).toBe(0);
+    expect(r.stdoutFileIncomplete).toBeUndefined();
+    expect(statSync(file).size).toBe(1001);
+  });
+
+  it('marks the file incomplete at once when it cannot be written, even for large output', async () => {
+    const file = path.join(tmp(), 'missing', 'out.txt');
+    const big = "process.stdout.write('a'.repeat(4 * 1024 * 1024))";
+    const r = await runProcess({ ...node(big, 4000), stdoutFile: file }, silentLogger);
+    expect(r).toMatchObject({ exitCode: 0, timedOut: false, stdoutFileIncomplete: true });
+    expect(r.durationMs).toBeLessThan(3500);
+    const small = await runProcess(
+      { ...node("process.stdout.write('a')"), stdoutFile: file },
+      silentLogger,
+    );
+    expect(small).toMatchObject({ exitCode: 0, stdoutFileIncomplete: true });
+  });
+
+  it('marks the file incomplete when stdout had not ended after the exit grace period', async () => {
+    const file = path.join(tmp(), 'out.txt');
+    // A grandchild keeps the pipe open past the 1 s grace after its parent exits.
+    const code =
+      "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit', detached: true }).unref(); process.stdout.write('x')";
+    const r = await runProcess({ ...node(code), stdoutFile: file }, silentLogger);
+    expect(r).toMatchObject({ exitCode: 0, timedOut: false, stdoutFileIncomplete: true });
+  });
 });

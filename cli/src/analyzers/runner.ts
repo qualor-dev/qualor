@@ -76,6 +76,9 @@ export function createProbeCache(): ProbeCache {
 /** The capture reason of an analyzer whose run was aborted by `RunAnalyzersOptions.signal`. */
 export const CANCELLED_REASON = 'cancelled';
 
+/** The reason of a run whose stdout file is short: a write failed, or stdout did not end. */
+export const STDOUT_FILE_REASON = 'could not save its output';
+
 /** The capture reason of an analyzer qualor.yml switches off (`enabled: false`). */
 export const DISABLED_REASON = 'disabled in qualor.yml';
 
@@ -325,6 +328,8 @@ type CaptureBase = Pick<
 
 /** One analyzer's capture once it has started: what its steps share. */
 interface CaptureState {
+  /** Names the source in log lines when it is not the analyzer (an analyzer part). */
+  label?: string;
   analyzer: Analyzer;
   log: Logger;
   base: CaptureBase;
@@ -547,23 +552,20 @@ function notRunCapture(
 ): SarifCapture {
   const unavailable = 'unavailable' in prep;
   const reason = 'unavailable' in prep ? prep.unavailable : prep.skip;
+  const note = 'salvage' in prep ? prep.salvage?.note : undefined;
   const kept: Partial<SarifCapture> = {
     ...('salvage' in prep && prep.salvage !== undefined && salvaged(prep.salvage)),
     ...('warnings' in prep && prep.warnings !== undefined && { warnings: prep.warnings }),
   };
   if (!state.base.required) {
     const s = skippedCapture(state.base, state.log, reason, false, unavailable);
-    const note = 'salvage' in prep ? prep.salvage?.note : undefined;
     return { ...s, ...kept, ...(kept.salvaged === true && { reason: withNote(reason, note) }) };
   }
   state.log.error(`${state.analyzer.id}: ${reason}`);
   return {
     ...state.base,
     status: 'failed',
-    reason:
-      kept.salvaged === true
-        ? withNote(reason, 'salvage' in prep ? prep.salvage?.note : undefined)
-        : reason,
+    reason: kept.salvaged === true ? withNote(reason, note) : reason,
     durationMs: performance.now() - state.started,
     ...(unavailable && { unavailable }),
     ...kept,
@@ -619,28 +621,39 @@ async function runComposed(
   part: AnalyzerPart,
   o: RunOptions,
 ): Promise<SarifCapture> {
-  const partCapture = 'unavailable' in part.run ? null : await runCapture(state, ctx, part.run, o);
-  if (partCapture?.reason === CANCELLED_REASON || isAborted(o.signal))
+  const partRun = part.run;
+  // The part's capture, or the text of why it cannot run here.
+  const partResult =
+    'unavailable' in partRun
+      ? partRun.unavailable
+      : await runCapture({ ...state, label: part.name }, ctx, partRun, o);
+  if (typeof partResult !== 'string' && partResult.reason === CANCELLED_REASON)
     return cancelledCapture(state);
+  if (isAborted(o.signal)) return cancelledCapture(state);
   const main = await runCapture(state, ctx, run, o);
   if (main.reason === CANCELLED_REASON) return main;
   if (main.status !== 'ok') {
     // The main run did not finish: the part's findings are kept only when the part did.
-    if (partCapture?.status !== 'ok') return main;
-    return {
+    if (typeof partResult === 'string' || partResult.status !== 'ok') return main;
+    return logged(state, {
       ...main,
       reason: `${main.reason ?? ''}; ${part.partKeptNote}`,
-      sarif: joinRuns(main.salvaged === true ? main.sarif : undefined, partCapture.sarif),
+      sarif: joinRuns(main.salvaged === true ? main.sarif : undefined, partResult.sarif),
       salvaged: true,
-    };
+    });
   }
-  if (partCapture?.status === 'ok') {
-    return { ...main, sarif: joinRuns(main.sarif, partCapture.sarif) };
+  if (typeof partResult === 'string') return mainKept(state, main, part, partResult);
+  if (partResult.status === 'ok') {
+    return { ...main, sarif: joinRuns(main.sarif, partResult.sarif) };
   }
-  if (partCapture === null)
-    return mainKept(state, main, part, (part.run as { unavailable: string }).unavailable);
-  const reason = `${part.name}: ${partCapture.reason ?? partCapture.status}; ${part.mainKeptNote}`;
-  return { ...main, status: partCapture.status, reason, salvaged: true };
+  const reason = `${part.name}: ${partResult.reason ?? partResult.status}; ${part.mainKeptNote}`;
+  return logged(state, { ...main, status: partResult.status, reason, salvaged: true });
+}
+
+/** A composed capture, its status and reason logged once at warn. */
+function logged(state: CaptureState, c: SarifCapture): SarifCapture {
+  state.log.warn(`${state.analyzer.id}: ${c.status} (${c.reason ?? ''})`);
+  return c;
 }
 
 /** The main run's findings with a part that cannot run here: skipped, or failed when required. */
@@ -669,7 +682,7 @@ async function runCapture(
   run: AnalyzerCommand,
   o: RunOptions,
 ): Promise<SarifCapture> {
-  const id = state.analyzer.id;
+  const id = state.label ?? state.analyzer.id;
   // Fix-round finding 3: analyzers run repo-controlled code (ESLint plugins, PMD rulesets,
   // Semgrep rules), so the server token (and anything else that looks like a Qualor secret)
   // must never reach their process environment.
@@ -710,6 +723,7 @@ async function runCapture(
     if (detail !== null) state.log.warn(`${id}: ${detail}`);
     return done('failed', `exited with code ${result.exitCode ?? 'null'}`);
   }
+  if (result.stdoutFileIncomplete === true) return done('failed', STDOUT_FILE_REASON);
   for (const line of run.configWarnings?.(result.stderr) ?? []) {
     state.log.warn(`${id}: ${line}`);
   }
@@ -725,7 +739,7 @@ function finishedCapture(
   reason: string | null,
 ): SarifCapture {
   if (reason !== null && reason !== CANCELLED_REASON)
-    state.log.warn(`${state.analyzer.id}: ${status} (${reason})`);
+    state.log.warn(`${state.label ?? state.analyzer.id}: ${status} (${reason})`);
   const keep = status !== 'ok' && reason !== CANCELLED_REASON && run.salvage !== undefined;
   const roots = state.analyzer.sourceRoots?.(ctx);
   return {
@@ -759,7 +773,7 @@ function outputCapture(
   } catch (err) {
     // Same rule as for invalid JSON: the detail (which may quote tool output) is debug-only.
     state.log.debug(
-      `${state.analyzer.id}: output conversion failed: ${err instanceof Error ? err.message : String(err)}`,
+      `${state.label ?? state.analyzer.id}: output conversion failed: ${err instanceof Error ? err.message : String(err)}`,
     );
     return done('failed', 'output could not be converted to SARIF');
   }

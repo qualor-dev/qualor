@@ -1562,10 +1562,12 @@ describe('analyzer duration lines', () => {
 
 const PART_TOOL = `
 import { writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
 const [mode, out, name] = process.argv.slice(2);
 const log = JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name } }, results: [] }] });
 if (mode === 'ok') writeFileSync(out, log);
-else if (mode === 'stdout') process.stdout.write('line-1\\nline-2\\n');
+else if (mode === 'stdout' || mode === 'stdout-missing') process.stdout.write('line-1\\nline-2\\n');
 else if (mode === 'stdout-big') process.stdout.write('x'.repeat(200 * 1024) + 'END\\n');
 else if (mode === 'stdout-huge') {
   const b = Buffer.alloc(1024 * 1024, 97);
@@ -1573,7 +1575,11 @@ else if (mode === 'stdout-huge') {
   (function go() { while (n > 0) { n--; if (!process.stdout.write(b)) return process.stdout.once('drain', go); } })();
 }
 else if (mode === 'crash') process.exit(2);
-else if (mode === 'hang') setInterval(() => {}, 1000);
+else if (mode === 'grandchild') {
+  spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit', detached: true }).unref();
+  process.stdout.write('x');
+}
+else if (mode === 'hang') { writeFileSync(path.join(process.cwd(), name + '.up'), ''); setInterval(() => {}, 1000); }
 `;
 
 describe('stdoutToFile and analyzer parts', () => {
@@ -1599,7 +1605,7 @@ describe('stdoutToFile and analyzer parts', () => {
     file: string,
   ): AnalyzerCommand {
     const sarifPath = path.join(ctx.workDir, file);
-    const toStdout = mode.startsWith('stdout');
+    const toStdout = mode.startsWith('stdout') || mode === 'grandchild';
     return {
       command: process.execPath,
       args: [tool, mode, sarifPath, name],
@@ -1784,6 +1790,13 @@ describe('stdoutToFile and analyzer parts', () => {
     expect(names(c)).toEqual(['Main', 'Part']);
   });
 
+  /** Waits until the tool's `hang` mode has started (it writes `<name>.up` in the root). */
+  async function started(root: string, name: string): Promise<void> {
+    const marker = path.join(root, `${name}.up`);
+    for (let i = 0; i < 200 && !existsSync(marker); i++) await sleep(50);
+    expect(existsSync(marker)).toBe(true);
+  }
+
   it.each(['main', 'part'])(
     'an aborted composed capture is cancelled while the %s runs',
     { timeout: 20_000 },
@@ -1800,7 +1813,7 @@ describe('stdoutToFile and analyzer parts', () => {
         config: config({ qualor: { timeoutSeconds: 30 } }),
         signal: controller.signal,
       });
-      await sleep(900);
+      await started(root, half === 'main' ? 'Main' : 'Part');
       controller.abort();
       const [c] = await promise;
       expect(c).toMatchObject({ status: 'failed', reason: 'cancelled' });
@@ -1808,6 +1821,85 @@ describe('stdoutToFile and analyzer parts', () => {
       expect(c?.salvaged).toBeUndefined();
     },
   );
+
+  it('an abort between the halves is cancelled and the main run never starts', async () => {
+    const { root, files, tool } = partSetup();
+    const controller = new AbortController();
+    const base = composed(tool, 'hang', 'stdout');
+    const analyzer: Analyzer = {
+      ...base,
+      prepare: async (ctx) => {
+        const prep = await base.prepare(ctx);
+        if (!('part' in prep) || prep.part === undefined || 'unavailable' in prep.part.run)
+          throw new Error('no part');
+        // The part's conversion runs after its process, before the main command would start.
+        const transform = () => {
+          controller.abort();
+          return { runs: [] };
+        };
+        return { ...prep, part: { ...prep.part, run: { ...prep.part.run, transform } } };
+      },
+    };
+    const [c] = await runAnalyzers([analyzer], { ...opts(root, files), signal: controller.signal });
+    expect(c).toMatchObject({ status: 'failed', reason: 'cancelled' });
+    expect(c?.sarif).toBeUndefined();
+    expect(existsSync(path.join(root, 'Main.up'))).toBe(false);
+  });
+
+  it('is as without a part when the main run fails and the part is unavailable', async () => {
+    const { root, files, tool } = partSetup();
+    const part = { unavailable: 'ast-grep is not installed' };
+    const [c] = await runAnalyzers([composed(tool, 'crash', part)], opts(root, files));
+    expect(c).toMatchObject({ status: 'failed', reason: 'exited with code 2' });
+    expect(c?.salvaged).toBeUndefined();
+    expect(c?.unavailable).toBeUndefined();
+  });
+
+  it.each([
+    ['a stdout file that cannot be written', 'stdout-missing'],
+    ['stdout still open after the grace period', 'grandchild'],
+  ])(
+    'a part with %s fails with a fixed reason, never ok or a timeout',
+    { timeout: 20_000 },
+    async (_what, mode) => {
+      const { root, files, tool } = partSetup();
+      const base = composed(tool, 'ok', mode);
+      const analyzer: Analyzer = {
+        ...base,
+        prepare: async (ctx) => {
+          const prep = await base.prepare(ctx);
+          if (!('part' in prep) || prep.part === undefined || 'unavailable' in prep.part.run)
+            throw new Error('no part');
+          const sarifPath =
+            mode === 'stdout-missing'
+              ? path.join(ctx.workDir, 'missing', 'part.out')
+              : prep.part.run.sarifPath;
+          return { ...prep, part: { ...prep.part, run: { ...prep.part.run, sarifPath } } };
+        },
+      };
+      const [c] = await runAnalyzers([analyzer], opts(root, files));
+      expect(c).toMatchObject({
+        status: 'failed',
+        reason: `ast-grep: could not save its output; ${NOTE_MAIN}`,
+        salvaged: true,
+      });
+      expect(names(c)).toEqual(['Main']);
+    },
+  );
+
+  it('fails a main stdout file that cannot be written', async () => {
+    const { root, files, tool } = partSetup();
+    const a: Analyzer = {
+      id: 'eslint',
+      languages: [],
+      prepare: (ctx) =>
+        Promise.resolve({
+          run: cmd(tool, ctx, 'stdout-big', 'One', path.join('missing', 'o.out')),
+        }),
+    };
+    const [c] = await runAnalyzers([a], opts(root, files));
+    expect(c).toMatchObject({ status: 'failed', reason: 'could not save its output' });
+  });
 
   it("copies the analyzer's variant to the capture", async () => {
     const { root, files, tool } = partSetup();
