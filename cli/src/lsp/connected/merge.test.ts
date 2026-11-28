@@ -449,4 +449,28 @@ describe('mergeFile', () => {
     const out = mergeFile(base({ result: result([local(4, {}, 'qualor', 'r2'), local(2)]) }));
     expect(out.map((o) => o.location.startLine)).toEqual([2, 4]);
   });
+
+  it('hashes a candidate line once per merge: 1 000 server-only issues on a 1 MB line in under 500 ms', () => {
+    const long = ['var a=1;'.repeat(131_072)];
+    const placed = lineHash(long, 1, 1);
+    const issues = Array.from({ length: 1_000 }, (_v, n) =>
+      issue(1, {
+        id: `i-${n}`,
+        ruleKey: `eslint:r${n}`,
+        engine: 'eslint',
+        fingerprint: null,
+        lineHash: n % 2 === 0 ? placed : 'moved',
+      }),
+    );
+    let best = Infinity;
+    let out: ReturnType<typeof mergeFile> = [];
+    for (let run = 0; run < 3; run++) {
+      const start = performance.now();
+      out = mergeFile(base({ lines: long, result: result([]), issues }));
+      best = Math.min(best, performance.now() - start);
+    }
+    expect(best).toBeLessThan(500);
+    expect(out).toHaveLength(1_000);
+    expect(out.filter((o) => o.stale === true)).toHaveLength(500);
+  });
 });

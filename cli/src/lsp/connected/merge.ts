@@ -8,7 +8,7 @@ import {
 import type { AnalyzeFileResult, LocalEngine, LocalFinding } from '../analyze-file';
 import type { ServerIssue } from './api';
 import { shownFromLocal, type ShownFinding } from './diagnostic';
-import { placeIssue } from './placement';
+import { lineHashes, placeIssue, type LineHashes } from './placement';
 import { ruleSetting, type ProfileLookup } from './profile';
 
 /** The engines that ran on this text: inScope, a timing recorded, not skipped. A null result: none. */
@@ -136,7 +136,7 @@ function localAllowed(f: LocalFinding, i: MergeInput): ShownFinding | null {
   return shown;
 }
 
-function serverOnly(issue: ServerIssue, i: MergeInput): ShownFinding {
+function serverOnly(issue: ServerIssue, i: MergeInput, hashes: LineHashes): ShownFinding {
   const base = {
     ruleKey: issue.ruleKey,
     engine: issue.engine,
@@ -156,7 +156,8 @@ function serverOnly(issue: ServerIssue, i: MergeInput): ShownFinding {
     return location;
   };
   if (issue.startLine === null) return { ...base, location: { startLine: 1 } };
-  const placed = i.tier === 'full' ? placeIssue(issue, i.lines) : { kind: 'unplaced' as const };
+  const placed =
+    i.tier === 'full' ? placeIssue(issue, i.lines, hashes) : { kind: 'unplaced' as const };
   if (placed.kind === 'placed') {
     return { ...base, location: withColumns(placed.startLine, placed.endLine) };
   }
@@ -207,9 +208,11 @@ export function mergeFile(i: MergeInput): ShownFinding[] {
   });
 
   const ran = enginesRun(i.result);
+  // Issues that share candidate lines (a long generated line, issues that moved) hash them once.
+  const hashes = lineHashes(i.lines);
   for (const issue of issues) {
     if (used.has(issue) || (ran as ReadonlySet<string>).has(issue.engine)) continue;
-    const item = serverOnly(issue, i);
+    const item = serverOnly(issue, i, hashes);
     // The dedupe line is the line the item is shown at (placed, or the clamped original when
     // stale), as for local items; an issue with no start line stays ungrouped, as on the server.
     cands.push({
