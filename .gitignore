@@ -12,6 +12,7 @@ dist/
 # Built from SonarSource's RSPEC metadata at image build (tools/analyzers/sonarjs/categories.mjs);
 # no SonarSource text is committed.
 tools/analyzers/sonarjs/categories.json
+tools/analyzers/sonarjs/scopes.json
 # Plan 6B-1: a local qualor-rules release that image builds use instead of downloading the pinned
 # one (tools/analyzers/install-qualor-rules.sh). The pack is not MIT; it is never committed here, so
 # the whole drop directory is ignored except its README.

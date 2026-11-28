@@ -9,7 +9,13 @@ export interface RawSettings {
   };
   projectKey: string;
   caFile: string;
-  localAnalysis: { qualor: boolean; quality: boolean; gitleaks: boolean; ruff: boolean };
+  localAnalysis: {
+    qualor: boolean;
+    quality: boolean;
+    sonarjs: boolean;
+    gitleaks: boolean;
+    ruff: boolean;
+  };
   securityRulesWhileTyping: boolean;
 }
 

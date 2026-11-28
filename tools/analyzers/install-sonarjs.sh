@@ -9,7 +9,7 @@
 # them there); it reads them with the same `grep`+`eval` this recipe has always used.
 #   sh tools/analyzers/install-sonarjs.sh
 # QUALOR_SONARJS_SRC (default: the sonarjs/ directory next to this script) names the directory that
-# holds sonarjs/package.json, package-lock.json, run.mjs and categories.mjs — the only four files
+# holds sonarjs/package.json, package-lock.json, run.mjs, worker.mjs and categories.mjs — the only five files
 # installed; the image and CI never carry run.test.ts or the dev-only *.mjs scripts (keys.mjs,
 # licences.mjs, decorated-pairs.mjs) this script leaves untouched in the checkout.
 # QUALOR_INSTALL_SH (default: install.sh next to this script) names the file the SONARJS_* pins are
@@ -34,8 +34,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
-cp "$SRC/package.json" "$SRC/package-lock.json" "$SRC/run.mjs" "$SRC/categories.mjs" "$DEST/"
-chmod 0644 "$DEST/package.json" "$DEST/package-lock.json" "$DEST/run.mjs" "$DEST/categories.mjs"
+cp "$SRC/package.json" "$SRC/package-lock.json" "$SRC/run.mjs" "$SRC/worker.mjs" "$SRC/categories.mjs" "$DEST/"
+chmod 0644 "$DEST/package.json" "$DEST/package-lock.json" "$DEST/run.mjs" "$DEST/worker.mjs" "$DEST/categories.mjs"
 
 npm_major="$(npm --version 2>/dev/null | cut -d. -f1)"
 [ "${npm_major:-0}" -ge 10 ] 2>/dev/null || {

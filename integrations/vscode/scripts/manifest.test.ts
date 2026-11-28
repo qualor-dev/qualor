@@ -108,6 +108,16 @@ const SETTINGS: [string, Record<string, unknown>][] = [
     },
   ],
   [
+    'qualor.localAnalysis.sonarjs',
+    {
+      type: 'boolean',
+      default: true,
+      scope: 'resource',
+      markdownDescription:
+        'Check JavaScript and TypeScript files with sonarjs in the editor (trusted workspaces only).',
+    },
+  ],
+  [
     'qualor.localAnalysis.gitleaks',
     {
       type: 'boolean',
@@ -206,6 +216,12 @@ describe('the extension manifest', () => {
     expect(
       pkg.contributes.configuration.properties['qualor.securityRulesWhileTyping']?.['default'],
     ).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
+  });
+
+  it("defaults localAnalysis.sonarjs to the CLI's default", () => {
+    expect(
+      pkg.contributes.configuration.properties['qualor.localAnalysis.sonarjs']?.['default'],
+    ).toBe(DEFAULT_SETTINGS.localAnalysis.sonarjs);
   });
 
   it("defaults localAnalysis.quality to the CLI's default", () => {

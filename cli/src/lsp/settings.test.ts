@@ -13,7 +13,7 @@ describe('parseSettings', () => {
         serverUrl: 'https://q.example',
         projectKey: 'acme/api',
         caFile: '',
-        localAnalysis: { qualor: true, quality: true, gitleaks: false, ruff: true },
+        localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: false, ruff: true },
         securityRulesWhileTyping: true,
         extra: 1,
       }),
@@ -21,7 +21,7 @@ describe('parseSettings', () => {
       serverUrl: 'https://q.example',
       projectKey: 'acme/api',
       caFile: null,
-      localAnalysis: { qualor: true, quality: true, gitleaks: false, ruff: true },
+      localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: false, ruff: true },
       securityRulesWhileTyping: true,
     });
   });
@@ -41,7 +41,13 @@ describe('parseSettings', () => {
     });
     expect(s.serverUrl).toBeNull();
     expect(s.projectKey).toBeNull();
-    expect(s.localAnalysis).toEqual({ qualor: true, quality: true, gitleaks: true, ruff: false });
+    expect(s.localAnalysis).toEqual({
+      qualor: true,
+      quality: true,
+      sonarjs: true,
+      gitleaks: true,
+      ruff: false,
+    });
     expect(s.securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
   });
 
@@ -52,6 +58,13 @@ describe('parseSettings', () => {
     expect(parseSettings({ localAnalysis: { quality: 'no' } }).localAnalysis.quality).toBe(true);
   });
 
+  it('turns sonarjs on by default and reads its switch', () => {
+    expect(DEFAULT_SETTINGS.localAnalysis.sonarjs).toBe(true);
+    expect(parseSettings({}).localAnalysis.sonarjs).toBe(true);
+    expect(parseSettings({ localAnalysis: { sonarjs: false } }).localAnalysis.sonarjs).toBe(false);
+    expect(parseSettings({ localAnalysis: { sonarjs: 1 } }).localAnalysis.sonarjs).toBe(true);
+  });
+
   it('defaults securityRulesWhileTyping to SECURITY_RULES_WHILE_TYPING_DEFAULT', () => {
     expect(DEFAULT_SETTINGS.securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
     expect(parseSettings({}).securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
@@ -60,6 +73,6 @@ describe('parseSettings', () => {
 
   it('enabledEngines lists the engines whose localAnalysis switch is on', () => {
     const s = parseSettings({ localAnalysis: { qualor: false, gitleaks: true, ruff: true } });
-    expect([...enabledEngines(s)].sort()).toEqual(['gitleaks', 'quality', 'ruff']);
+    expect([...enabledEngines(s)].sort()).toEqual(['gitleaks', 'quality', 'ruff', 'sonarjs']);
   });
 });

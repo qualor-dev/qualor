@@ -126,7 +126,7 @@ describe('qualor lsp', () => {
         serverUrl: null,
         projectKey: null,
         caFile: null,
-        localAnalysis: { qualor: true, quality: true, gitleaks: true, ruff: true },
+        localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: true, ruff: true },
         securityRulesWhileTyping: false,
       },
     ];

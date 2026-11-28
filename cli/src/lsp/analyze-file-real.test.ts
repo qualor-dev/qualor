@@ -1,11 +1,13 @@
-import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseConfig, type Report, type ReportFinding } from '@qualor/shared';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
+import { createLogger } from '../log';
 import { gitleaksAnalyzer } from '../analyzers/gitleaks';
 import { createQualorAnalyzer } from '../analyzers/qualor';
 import { ruffAnalyzer } from '../analyzers/ruff';
+import { sonarjsAnalyzer } from '../analyzers/sonarjs';
 import { describeWithLocalEngines, localEnginesDir, localRulesDir } from '../../test/analyzers';
 import { FIXTURES_DIR } from '../../test/fixtures';
 import { commitAll, gitSync, initRepo, SCAN_TEST_ENV } from '../../test/git';
@@ -13,6 +15,7 @@ import { testAstGrep, writeQualityPack } from '../../test/quality-pack';
 import { dryRunReport, localRows, reportRows } from '../../test/lsp-parity';
 import { useTempDirs } from '../../test/tmp';
 import { analyzeFile, type AnalyzeFileResult, type LocalEngine } from './analyze-file';
+import { SonarjsWorker } from './sonarjs-worker';
 
 const tmp = useTempDirs();
 
@@ -379,6 +382,109 @@ describe.skipIf(testAstGrep() === null)(
       expect(localRows(result)).toEqual(expected);
       // UTF-16 columns: the catch starts after "Ω🙂" (the emoji is two UTF-16 units).
       expect(expected[0]?.startColumn).toBe((java.split('\n')[2]?.indexOf('catch') ?? -2) + 1);
+    });
+  },
+);
+
+/**
+ * The sonarjs pass, found as tools/analyzers/sonarjs/run.test.ts finds it: QUALOR_SONARJS_DIR, else
+ * /opt/qualor/sonarjs when it holds run.mjs, else the source folder. The LSP takes the folder's
+ * parent as its engines directory (<enginesDir>/sonarjs/worker.mjs), so the folder must be named
+ * `sonarjs`.
+ */
+function sonarjsPass(): string | null {
+  const configured = process.env['QUALOR_SONARJS_DIR'];
+  const installed = '/opt/qualor/sonarjs';
+  const dir = configured
+    ? path.resolve(configured)
+    : existsSync(path.join(installed, 'run.mjs'))
+      ? installed
+      : path.resolve('tools/analyzers/sonarjs');
+  const complete = ['worker.mjs', 'node_modules/eslint-plugin-sonarjs', 'categories.json'].every(
+    (p) => existsSync(path.join(dir, p)),
+  );
+  return complete && path.basename(dir) === 'sonarjs' ? dir : null;
+}
+
+const SONARJS_TS =
+  [
+    'export function pick(a: number, b: number): string {',
+    '  const label = "Ω🙂"; let unused = 1; const other = 2;',
+    '  if (a === b) {',
+    '    return label;',
+    '  } else if (a === b) {',
+    '    return label;',
+    '  }',
+    '  switch (a) {',
+    '    case 1:',
+    '      return "one";',
+    '  }',
+    '  const nums: number[] = [1, 2, 3];',
+    '  delete nums[0];',
+    '  return label + String(b == 0);',
+    '}',
+  ].join('\n') + '\n';
+
+describe.skipIf(sonarjsPass() === null)(
+  'analyzeFile and qualor scan --dry-run: sonarjs (the real warm worker)',
+  { timeout: 300_000 },
+  () => {
+    it('the same TS file gives the same sonarjs keys, lines and columns in analyzeFile and in qualor scan', async () => {
+      const dir = sonarjsPass() as string;
+      const file = 'src/pick.ts';
+      const repo = tmp('qualor-lsp-repo-');
+      writeFileSync(path.join(repo, 'qualor.yml'), 'version: 1\n');
+      writeFileSync(
+        path.join(repo, 'tsconfig.json'),
+        JSON.stringify({ compilerOptions: { strict: true, target: 'es2020' }, include: ['src'] }),
+      );
+      mkdirSync(path.join(repo, 'src'));
+      writeFileSync(path.join(repo, file), SONARJS_TS);
+      initRepo(repo);
+      commitAll(repo, 'fixture');
+      const env: Record<string, string | undefined> = {
+        PATH: [path.dirname(process.execPath), SCAN_TEST_ENV['PATH']]
+          .filter((p) => p !== undefined)
+          .join(path.delimiter),
+        QUALOR_SONARJS_DIR: dir,
+      };
+      const report = await dryRunReport(repo, [sonarjsAnalyzer], env);
+      expect(report.engines.find((x) => x.id === 'sonarjs')?.status).toBe('ok');
+      const expected = reportRows(report, file);
+      expect(expected.length).toBeGreaterThan(0);
+      // S2870 needs type information: the typed path is what both sides ran.
+      expect(expected.map((r) => r.ruleKey)).toContain('sonarjs:S2870');
+      const worker = new SonarjsWorker({
+        node: process.execPath,
+        script: path.join(dir, 'worker.mjs'),
+        env: SCAN_TEST_ENV,
+        log: createLogger('error', () => undefined),
+        roots: () => [repo],
+      });
+      try {
+        const result = await analyzeFile(
+          {
+            root: repo,
+            relPath: file,
+            text: SONARJS_TS,
+            config: parseConfig({ version: 1 }),
+            engines: {
+              enginesDir: path.dirname(dir),
+              rulesDir: path.dirname(dir),
+              enabled: new Set<LocalEngine>(['sonarjs']),
+            },
+            workDir: tmp('qualor-lsp-work-'),
+            signal: new AbortController().signal,
+          },
+          { env, sonarjs: worker },
+        );
+        expect(result.skipped).toEqual([]);
+        expect(result.findings.every((f) => f.source === 'sonarjs')).toBe(true);
+        expect(localRows(result).map((r) => r.ruleKey)).toContain('sonarjs:S2870');
+        expect(localRows(result)).toEqual(expected);
+      } finally {
+        await worker.dispose();
+      }
     });
   },
 );

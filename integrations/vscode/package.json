@@ -166,6 +166,12 @@
           "scope": "resource",
           "markdownDescription": "Check Qualor's code quality rules in the editor."
         },
+        "qualor.localAnalysis.sonarjs": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check JavaScript and TypeScript files with sonarjs in the editor (trusted workspaces only)."
+        },
         "qualor.localAnalysis.gitleaks": {
           "type": "boolean",
           "default": true,

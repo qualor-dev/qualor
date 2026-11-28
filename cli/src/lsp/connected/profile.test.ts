@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProfileRow } from './api';
-import { profileEngines, ruleSetting, type ProfileView } from './profile';
+import { localProfileRows, profileEngines, ruleSetting, type ProfileView } from './profile';
 
 const view = (unknownRules: 'activate' | 'ignore', rows: ProfileRow[] = []): ProfileView => ({
   unknownRules,
@@ -33,18 +33,33 @@ describe('ruleSetting', () => {
   });
 });
 
+describe('localProfileRows', () => {
+  it('asks for the sonarjs rows of a JavaScript or TypeScript profile, one request per engine', async () => {
+    const prefixes: string[] = [];
+    const api = {
+      profileRows: (_id: string, q: string) => {
+        prefixes.push(q);
+        return Promise.resolve([] as ProfileRow[]);
+      },
+    };
+    await localProfileRows(api, 'p1', 'typescript', new AbortController().signal);
+    expect(prefixes).toEqual(['qualor:', 'sonarjs:']);
+  });
+});
+
 describe('profileEngines', () => {
   it('names the editor engines whose findings a profile governs, as the merge reads them', () => {
     expect(profileEngines('*')).toEqual(['gitleaks']);
     expect(profileEngines('python')).toEqual(['qualor', 'ruff']);
-    expect(profileEngines('typescript')).toEqual(['qualor']);
+    expect(profileEngines('typescript')).toEqual(['qualor', 'sonarjs']);
+    expect(profileEngines('javascript')).toEqual(['qualor', 'sonarjs']);
     expect(profileEngines('html')).toEqual([]);
     expect(profileEngines('cobol')).toEqual([]);
   });
 
   it('reads the quality rules with the qualor rows: the quality engine adds no request of its own', () => {
     // Every language Qualor's rules cover asks for `qualor:` once, as before the quality engine.
-    for (const language of ['java', 'csharp', 'go', 'javascript']) {
+    for (const language of ['java', 'csharp', 'go']) {
       expect(profileEngines(language)).toEqual(['qualor']);
     }
     expect(profileEngines('python')).not.toContain('quality');

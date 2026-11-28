@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import {
   engineRuleDefaults,
   reportFingerprints,
@@ -48,12 +50,14 @@ import { maskSecrets, prepareSecrets } from '../review/redact';
 import { scrubFindingRuleIds } from '../scan/report';
 import { directoryProblem, resolveEngine } from './engines';
 import { copyIntoMirror, createRunDir, encodeBuffer, readDiskCopy, writeMirror } from './mirror';
+import { createWarmSonarjsAnalyzer, type SonarjsWorker } from './sonarjs-worker';
 
 /**
  * The local engines, in the order the results list them. `quality` is Qualor's code quality rules
- * (ast-grep), `qualor` its security rules (OpenGrep); both report as engine `qualor`.
+ * (ast-grep), `qualor` its security rules (OpenGrep); both report as engine `qualor`. `sonarjs` is the
+ * sonarjs pass for JavaScript and TypeScript, run by a warm worker in trusted workspaces.
  */
-export const LOCAL_ENGINES = ['qualor', 'quality', 'gitleaks', 'ruff'] as const;
+export const LOCAL_ENGINES = ['qualor', 'quality', 'sonarjs', 'gitleaks', 'ruff'] as const;
 export type LocalEngine = (typeof LOCAL_ENGINES)[number];
 
 export interface EngineSet {
@@ -98,6 +102,11 @@ export interface AnalyzeFileResult {
 export interface AnalyzeFileDeps {
   /** Replaces the adapters of `localAnalyzers` (tests). */
   analyzers?: Partial<Record<LocalEngine, Analyzer>>;
+  /**
+   * The LSP's sonarjs worker. Without one (an untrusted workspace, or no --node) sonarjs is skipped:
+   * it is the only engine that runs the editor's own Node.
+   */
+  sonarjs?: SonarjsWorker;
   /** The CLI's environment; `process.env` by default. */
   env?: Readonly<Record<string, string | undefined>>;
   log?: Logger;
@@ -114,6 +123,7 @@ export const LSP_ENGINE_TIMEOUT_SECONDS = 60;
 export const ENGINE_BINARIES: Readonly<Record<LocalEngine, string>> = {
   qualor: 'opengrep',
   quality: 'ast-grep',
+  sonarjs: 'sonarjs/worker.mjs',
   gitleaks: 'gitleaks',
   ruff: 'ruff',
 };
@@ -126,6 +136,8 @@ export const HELD_LOG_LINES = 200;
 export const HELD_LOG_BYTES = 256 * 1024;
 
 const BINARIES: ReadonlySet<string> = new Set(Object.values(ENGINE_BINARIES));
+/** The reason sonarjs does not run without the editor's Node (`--node`, passed in a trusted workspace only). */
+export const SONARJS_UNTRUSTED = 'sonarjs runs in trusted workspaces only';
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
 
 const notInEnginesDir = (engine: LocalEngine): string =>
@@ -151,6 +163,7 @@ const isLocalEngine = (id: string): id is LocalEngine =>
 function applies(engine: LocalEngine, language: Language): boolean {
   if (engine === 'qualor' || engine === 'quality') return QUALOR_LANGUAGES.includes(language);
   if (engine === 'ruff') return language === 'python';
+  if (engine === 'sonarjs') return language === 'javascript' || language === 'typescript';
   return true; // gitleaks: secrets live in any file
 }
 
@@ -163,7 +176,9 @@ export function applicableEngines(
 }
 
 /** The scan's adapters, set for one file: the pack's rules of its language, Gitleaks on the file. */
-export function localAnalyzers(engines: EngineSet): Record<LocalEngine, Analyzer> {
+export function localAnalyzers(
+  engines: EngineSet,
+): Record<Exclude<LocalEngine, 'sonarjs'>, Analyzer> {
   return {
     qualor: createQualorAnalyzer({
       packDir: engines.rulesDir,
@@ -245,6 +260,24 @@ function inScopeResult(
   };
 }
 
+/**
+ * The sonarjs adapter for this file: the LSP's warm worker, told the real workspace file (the
+ * analysers run on a private copy), or none without a worker.
+ */
+function warmSonarjs(input: AnalyzeFileInput, deps: AnalyzeFileDeps): Analyzer | undefined {
+  if (deps.sonarjs === undefined) return undefined;
+  const { root, relPath, signal } = input;
+  return createWarmSonarjsAnalyzer(deps.sonarjs, { root, relPath }, signal);
+}
+
+/** Why the warm sonarjs adapter cannot run: no worker (an untrusted workspace) or no worker script in the engines directory. */
+function sonarjsProblem(analyzer: Analyzer | undefined, engines: EngineSet): string | null {
+  if (analyzer === undefined) return SONARJS_UNTRUSTED;
+  return existsSync(path.join(engines.enginesDir, 'sonarjs', 'worker.mjs'))
+    ? null
+    : notInEnginesDir('sonarjs');
+}
+
 /** Why the engines directory, and the rules directory for qualor, cannot be used (or null each). */
 interface DirectoryProblems {
   engines: string | null;
@@ -258,7 +291,7 @@ interface DirectoryProblems {
  */
 function preflight(
   id: LocalEngine,
-  analyzer: Analyzer,
+  analyzer: Analyzer | undefined,
   input: AnalyzeFileInput,
   env: Readonly<Record<string, string | undefined>>,
   directories: DirectoryProblems,
@@ -269,7 +302,7 @@ function preflight(
   if (config.analyzers[configId].enabled === false) return DISABLED_REASON;
   if (directories.engines !== null) return directories.engines;
   if ((id === 'qualor' || id === 'quality') && directories.rules !== null) return directories.rules;
-  const problem = analyzer.checkConfig?.(root, config, env) ?? null;
+  const problem = analyzer?.checkConfig?.(root, config, env) ?? null;
   return problem === null ? null : `analyzers.${configId}: ${problem}`;
 }
 
@@ -476,10 +509,13 @@ export async function analyzeFile(
   const skipped: Skip[] = [];
   const runnable: Analyzer[] = [];
   for (const id of applicable) {
-    const analyzer = deps.analyzers?.[id] ?? local[id];
-    const reason = preflight(id, analyzer, input, env, directories);
-    if (reason === null) runnable.push(analyzer);
-    else skipped.push({ engine: id, reason });
+    const replaced = deps.analyzers?.[id];
+    const analyzer = replaced ?? (id === 'sonarjs' ? warmSonarjs(input, deps) : local[id]);
+    const reason =
+      preflight(id, analyzer, input, env, directories) ??
+      (id === 'sonarjs' && replaced === undefined ? sonarjsProblem(analyzer, engines) : null);
+    if (reason === null && analyzer !== undefined) runnable.push(analyzer);
+    else skipped.push({ engine: id, reason: reason ?? SONARJS_UNTRUSTED });
   }
   if (runnable.length === 0) return inScopeResult(scope.file, [], skipped, {});
 

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Console } from 'node:console';
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -38,6 +38,7 @@ import {
   analyzeFile,
   applicableEngines,
   LOCAL_ENGINES,
+  SONARJS_UNTRUSTED,
   type AnalyzeFileResult,
   type LocalEngine,
 } from './analyze-file';
@@ -56,6 +57,7 @@ import {
 } from './folders';
 import { LOCAL_ONLY, type LspClientInfo, type LspExtension, type LspHost } from './host';
 import { LspLog } from './log';
+import { SonarjsWorker } from './sonarjs-worker';
 import { createLspWorkDir, releaseLspWorkDir, sweepStaleWorkDirs } from './mirror';
 import {
   AnalysisScheduler,
@@ -307,6 +309,8 @@ class Session {
   private readonly workDir: string;
   /** '' for a directory not given, empty or unreadable (ruling F8), as analyzeFile takes it. */
   private readonly dirs: { enginesDir: string; rulesDir: string };
+  /** The one sonarjs worker of the session; none without --node and a usable engines directory. */
+  private readonly sonarjs: SonarjsWorker | null;
   private client: LspClientInfo | null = null;
   private caps = { configuration: false, refresh: false, dynamic: false, folders: false };
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -334,6 +338,17 @@ class Session {
       enginesDir: offReason(flags.enginesDir, 'engines') === null ? (flags.enginesDir ?? '') : '',
       rulesDir: offReason(flags.rulesDir, 'rules') === null ? (flags.rulesDir ?? '') : '',
     };
+    // Nothing starts until the first lint; a --node that is missing or inside a folder never lints.
+    this.sonarjs =
+      flags.node !== undefined && this.dirs.enginesDir !== ''
+        ? new SonarjsWorker({
+            node: flags.node,
+            script: path.join(this.dirs.enginesDir, 'sonarjs', 'worker.mjs'),
+            env: io.env,
+            log,
+            roots: () => this.folderList().map((f) => f.root),
+          })
+        : null;
     this.configs = new FolderConfigCache({ env: io.env, log });
     this.lsp = createLspConnection({
       input: deps.input ?? process.stdin,
@@ -577,6 +592,7 @@ class Session {
         env: this.io.env,
         log: this.log,
         probes: this.probes,
+        ...(this.sonarjs !== null && { sonarjs: this.sonarjs }),
         onSecrets: (texts) => this.log.addSecrets(texts),
       },
     );
@@ -615,6 +631,7 @@ class Session {
       for (const engine of engines) out.set(engine, reason);
       return out;
     }
+    this.withholdSonarjs(engines, owner, out);
     const rulesIn = owner(this.dirs.rulesDir);
     if (rulesIn !== undefined) {
       const reason = `--rules-dir lies inside the workspace folder ${rulesIn.uri}; rules are never taken from a repository`;
@@ -623,6 +640,32 @@ class Session {
       }
     }
     return out;
+  }
+
+  /**
+   * sonarjs runs the editor's Node, which `--node` names, as --engines-dir names the engines: no
+   * --node (an untrusted workspace), a missing file, or one inside a workspace folder withholds it.
+   */
+  private withholdSonarjs(
+    engines: ReadonlySet<LocalEngine>,
+    owner: (dir: string) => LspFolder | undefined,
+    out: Map<LocalEngine, string>,
+  ): void {
+    if (!engines.has('sonarjs')) return;
+    const node = this.flags.node;
+    if (node === undefined) {
+      out.set('sonarjs', SONARJS_UNTRUSTED);
+      return;
+    }
+    const inside = owner(node);
+    if (inside !== undefined) {
+      out.set(
+        'sonarjs',
+        `--node lies inside the workspace folder ${inside.uri}; the editor's Node is never taken from a repository`,
+      );
+    } else if (!existsSync(node)) {
+      out.set('sonarjs', `--node ${node} does not exist`);
+    }
   }
 
   /**
@@ -819,6 +862,7 @@ class Session {
     this.pullTimers.clear();
     for (const s of this.folders.values()) s.markReady();
     await this.settled('the local analyses', this.scheduler.dispose());
+    await this.settled('the sonarjs worker', this.sonarjs?.dispose() ?? Promise.resolve());
     await this.settled(
       'the extension',
       Promise.resolve().then(() => this.extension.dispose()),

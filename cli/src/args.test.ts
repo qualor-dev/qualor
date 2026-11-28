@@ -510,6 +510,18 @@ describe('qualor lsp', () => {
     });
   });
 
+  it('parses --node as an absolute path, null without it', () => {
+    const node = path.resolve('/opt/editor/node');
+    expect(parseCommandLine(['lsp', '--stdio', '--node', node])).toEqual({
+      name: 'lsp',
+      flags: { enginesDir: null, rulesDir: null, node },
+    });
+    expect(parseCommandLine(['lsp', '--stdio'])).toEqual({
+      name: 'lsp',
+      flags: { enginesDir: null, rulesDir: null },
+    });
+  });
+
   it('accepts lsp without --engines-dir and --rules-dir', () => {
     expect(parseCommandLine(['lsp', '--stdio'])).toEqual({
       name: 'lsp',
@@ -531,6 +543,8 @@ describe('qualor lsp', () => {
       ['lsp', '--stdio', '--engines-dir', 'tools/bin'],
       ['lsp', '--stdio', '--rules-dir', './rules'],
       ['lsp', '--stdio', '--log-file', 'lsp.log'],
+      ['lsp', '--stdio', '--node', 'node'],
+      ['lsp', '--stdio', '--node', ''],
       ['lsp', '--stdio', '--engines-dir', ''],
       ['lsp', '--stdio', '--engines-dir='],
       ['lsp', '--stdio', '--rules-dir', '  '],
@@ -544,7 +558,7 @@ describe('qualor lsp', () => {
       const err = usageError(argv);
       expect(err.exitCode, argv.join(' ')).toBe(EXIT.USAGE);
       expect(err.message, argv.join(' ')).toContain(
-        'qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--log-file FILE]',
+        'qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--node FILE] [--log-file FILE]',
       );
     }
   });

@@ -623,7 +623,13 @@ describe('ConnectedMode', () => {
     await change(() => {
       f.settings = {
         ...f.settings,
-        localAnalysis: { qualor: false, quality: false, gitleaks: true, ruff: true },
+        localAnalysis: {
+          qualor: false,
+          quality: false,
+          sonarjs: false,
+          gitleaks: true,
+          ruff: true,
+        },
       };
     });
     expect(versions()).toBe(1);
@@ -824,12 +830,13 @@ describe('ConnectedMode', () => {
     const shown = await pull(localResult([localFinding(1)]));
     expect(shown.map((d) => d.code)).toEqual(['eslint:no-eval']);
     expect(reads(`/projects/${PROJECT}/quality-profiles`)).toBe(1);
-    expect(reads('/quality-profiles/prof-ts/rules')).toBe(1);
+    // One request per engine the profile governs: qualor: and sonarjs:.
+    expect(reads('/quality-profiles/prof-ts/rules')).toBe(2);
     mode.refresh();
     await mode.idle();
     await pull(localResult([localFinding(1)]));
     expect(reads(`/projects/${PROJECT}/quality-profiles`)).toBe(1);
-    expect(reads('/quality-profiles/prof-ts/rules')).toBe(1);
+    expect(reads('/quality-profiles/prof-ts/rules')).toBe(2);
     clock += PROFILE_MAX_AGE_MS;
     mode.refresh();
     await mode.idle();
@@ -837,7 +844,7 @@ describe('ConnectedMode', () => {
       'eslint:no-eval',
     ]);
     expect(reads(`/projects/${PROJECT}/quality-profiles`)).toBe(2);
-    expect(reads('/quality-profiles/prof-ts/rules')).toBe(2);
+    expect(reads('/quality-profiles/prof-ts/rules')).toBe(4);
   });
 
   /** A Gitleaks finding on line 3 of TEXT (governed by the `*` profile). */
@@ -880,7 +887,7 @@ describe('ConnectedMode', () => {
         .filter((r) => r.url.includes(`/quality-profiles/${profile}/rules`))
         .map((r) => new URL(r.url, 'http://x').searchParams.get('q'));
     expect(filters('prof-all')).toEqual(['gitleaks:']);
-    expect(filters('prof-ts')).toEqual(['qualor:']);
+    expect(filters('prof-ts')).toEqual(['qualor:', 'sonarjs:']);
   });
 
   it("keeps the TypeScript profile's filtering when the * profile cannot be read, and warns once", async () => {
