@@ -136,7 +136,7 @@ const unreachable = (origin: string, why: string) =>
 const notVisible = (key: string, origin: string) =>
   `Project ${key} is not visible to you on ${origin}`;
 const noProject = (origin: string) => `No project on ${origin} is bound to this folder`;
-/** Not in the copy table: a 0.18 server refused the project list (403 INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED). */
+/** Not in the copy table: a 0.18 server answered 403 to the project list (a scope, a token type). */
 const noProjectList = (origin: string) =>
   `${origin} does not allow this token to read its projects`;
 
