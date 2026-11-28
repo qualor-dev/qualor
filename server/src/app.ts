@@ -28,6 +28,7 @@ import { oauthRoutes } from './oauth/routes';
 import { mcpUrls } from './oauth/urls';
 import { mountPluginRoutes, type LoadedPlugins } from './plugins/mount';
 import type { PluginRegistry } from './plugins/registry';
+import type { LookupClients, RepositoryIdCache } from './projects/by-repository-scm';
 import type { ScmRuntime } from './scm/runtime';
 import { registerRoutes } from './routes';
 import type { UpdateSource } from './update-check/checker';
@@ -65,6 +66,8 @@ export interface AppDeps {
    * (tests), each request has its own.
    */
   scmRuntime?: Pick<ScmRuntime, 'azureTokens'>;
+  /** Tests only: the clients and the cache `projects/by-repository` asks the SCM with. */
+  repositoryLookup?: { cache?: RepositoryIdCache; clients?: LookupClients };
 }
 
 /**

@@ -1,0 +1,318 @@
+import { and, asc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import type { FastifyBaseLogger } from 'fastify';
+import type { Executor } from '../db/client';
+import { projects, scmConnections } from '../db/schema';
+import { azureClientFor } from '../scm/azure/connections';
+import { gitlabClientFor, type ScmConnectionRow, type ScmDeps } from '../scm/connections';
+import { ScmError } from '../scm/provider';
+import type { ScmRuntime } from '../scm/runtime';
+import type { RemoteRef, RepositoryMatch } from './by-repository';
+
+/** Bounds on asking the SCM which repository a git remote is (plan 0.18-10). */
+export const SCM_LOOKUP_TIMEOUT_MS = 5_000;
+export const MAX_SCM_LOOKUPS = 3;
+export const REPOSITORY_ID_TTL_MS = 600_000;
+export const REPOSITORY_MISS_TTL_MS = 60_000;
+export const MAX_CACHED_REPOSITORY_IDS = 1_000;
+
+const MAX_ITEMS = 20;
+
+/** The remote's repository id by connection and lookup; `null` is a cached "none". */
+export class RepositoryIdCache {
+  readonly #entries = new Map<string, { id: string | null; expiresAt: number }>();
+  readonly #now: () => number;
+
+  constructor(now: () => number = Date.now) {
+    this.#now = now;
+  }
+
+  /** undefined: not cached (or expired); null: cached "none". */
+  get(key: string): string | null | undefined {
+    const entry = this.#entries.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= this.#now()) {
+      this.#entries.delete(key);
+      return undefined;
+    }
+    return entry.id;
+  }
+
+  set(key: string, id: string | null, ttlMs: number): void {
+    this.#entries.delete(key);
+    this.#entries.set(key, { id, expiresAt: this.#now() + ttlMs });
+    while (this.#entries.size > MAX_CACHED_REPOSITORY_IDS) {
+      const oldest = this.#entries.keys().next();
+      if (oldest.done) break;
+      this.#entries.delete(oldest.value);
+    }
+  }
+}
+
+function segmentsOf(path: string): string[] {
+  return path
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .filter(Boolean);
+}
+
+function decoded(segments: string[]): string[] | null {
+  try {
+    return segments.map((s) => decodeURIComponent(s));
+  } catch {
+    return null;
+  }
+}
+
+function parsedBase(baseUrl: string): URL | null {
+  try {
+    return new URL(baseUrl);
+  } catch {
+    return null;
+  }
+}
+
+/** The remote's path below the connection's base path, when the remote is on the connection's host. */
+export function gitlabPathOf(remote: RemoteRef, baseUrl: string): string | null {
+  const base = parsedBase(baseUrl);
+  if (!base || base.hostname.toLowerCase() !== remote.host) return null;
+  const basePath = segmentsOf(base.pathname.toLowerCase()).join('/');
+  const path =
+    basePath !== '' && remote.path.startsWith(`${basePath}/`)
+      ? remote.path.slice(basePath.length + 1)
+      : remote.path;
+  return path.split('/').length >= 2 ? path : null;
+}
+
+/** `[<p>/]_git/<r>` read from the segments after the organisation or collection. */
+function gitForm(rest: string[]): { project: string; repository: string } | null {
+  const at = rest.indexOf('_git');
+  if (at < 0 || at > 1 || rest.length !== at + 2) return null;
+  const repository = rest[at + 1];
+  const project = at === 0 ? repository : rest[0];
+  if (!repository || !project) return null;
+  return { project, repository };
+}
+
+/** `v3/<org>/<p>/<r>`, the SSH form. */
+function sshForm(segments: string[], org: string): { project: string; repository: string } | null {
+  const [v3, name, project, repository] = segments;
+  if (segments.length !== 4 || v3 !== 'v3' || name?.toLowerCase() !== org) return null;
+  return project && repository ? { project, repository } : null;
+}
+
+/** The Azure DevOps project and repository names the remote names, on the connection's organisation. */
+export function azureRepositoryOf(
+  remote: RemoteRef,
+  baseUrl: string,
+): { project: string; repository: string } | null {
+  const base = parsedBase(baseUrl);
+  if (!base) return null;
+  const baseHost = base.hostname.toLowerCase();
+  const segments = decoded(segmentsOf(remote.path));
+  const baseSegments = decoded(segmentsOf(base.pathname));
+  if (!segments || !baseSegments) return null;
+  const lower = (list: string[]) => list.map((s) => s.toLowerCase());
+  let found: { project: string; repository: string } | null = null;
+  if (baseHost === 'dev.azure.com') {
+    const org = baseSegments[0]?.toLowerCase();
+    if (org === undefined) return null;
+    if (remote.host === 'dev.azure.com') {
+      found = segments[0]?.toLowerCase() === org ? gitForm(segments.slice(1)) : null;
+    } else if (remote.host === 'ssh.dev.azure.com') {
+      found = sshForm(segments, org);
+    }
+  } else if (baseHost.endsWith('.visualstudio.com')) {
+    const org = baseHost.slice(0, -'.visualstudio.com'.length);
+    if (remote.host === baseHost) {
+      const rest =
+        segments[0]?.toLowerCase() === 'defaultcollection' ? segments.slice(1) : segments;
+      found = gitForm(rest);
+    } else if (remote.host === 'vs-ssh.visualstudio.com') {
+      found = sshForm(segments, org);
+    }
+  } else if (remote.host === baseHost) {
+    const prefix = lower(baseSegments);
+    const head = lower(segments.slice(0, prefix.length));
+    found = head.join('/') === prefix.join('/') ? gitForm(segments.slice(prefix.length)) : null;
+  }
+  return found;
+}
+
+/** What the lookups need of a GitLab or Azure DevOps client (tests give fakes). */
+export interface LookupClients {
+  gitlab(
+    row: ScmConnectionRow,
+  ): { client: { project(ref: string): Promise<{ id: number }> } } | { problem: string };
+  azure(
+    row: ScmConnectionRow,
+  ):
+    | { client: { repositoryByName(project: string, name: string): Promise<{ id: string }> } }
+    | { problem: string };
+}
+
+/** The real clients, each with the lookup's own timeout. */
+export function lookupClientsOf(
+  scm: ScmDeps,
+  runtime?: Pick<ScmRuntime, 'azureTokens'>,
+): LookupClients {
+  const deps: ScmDeps = {
+    ...scm,
+    clientOptions: { ...scm.clientOptions, timeoutMs: SCM_LOOKUP_TIMEOUT_MS },
+    azureClientOptions: { ...scm.azureClientOptions, timeoutMs: SCM_LOOKUP_TIMEOUT_MS },
+  };
+  return {
+    gitlab: (row) => gitlabClientFor(row, deps),
+    azure: (row) => azureClientFor(row, deps, runtime),
+  };
+}
+
+function withTimeout<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const cut = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new ScmError('transient', 'The repository lookup timed out')),
+      SCM_LOOKUP_TIMEOUT_MS,
+    );
+  });
+  return Promise.race([work, cut]).finally(() => clearTimeout(timer));
+}
+
+export interface ScmLookupOptions {
+  scm: ScmDeps;
+  runtime?: Pick<ScmRuntime, 'azureTokens'> | undefined;
+  cache: RepositoryIdCache;
+  log: Pick<FastifyBaseLogger, 'warn'>;
+  /** Tests give fakes; default: the real clients of `scm`. */
+  clients?: LookupClients | undefined;
+}
+
+interface Lookup {
+  row: ScmConnectionRow;
+  /** The GitLab path, or `<project>/<repository>`. */
+  lookup: string;
+}
+
+function lookupOf(row: ScmConnectionRow, remote: RemoteRef): Lookup | null {
+  if (row.provider === 'gitlab') {
+    const path = gitlabPathOf(remote, row.baseUrl);
+    return path === null ? null : { row, lookup: path };
+  }
+  const found = azureRepositoryOf(remote, row.baseUrl);
+  return found === null ? null : { row, lookup: `${found.project}/${found.repository}` };
+}
+
+async function askScm(
+  { row, lookup }: Lookup,
+  remote: RemoteRef,
+  clients: LookupClients,
+): Promise<string> {
+  if (row.provider === 'gitlab') {
+    const made = clients.gitlab(row);
+    if ('problem' in made) throw new Error(made.problem);
+    return String((await made.client.project(lookup)).id);
+  }
+  const found = azureRepositoryOf(remote, row.baseUrl);
+  if (found === null) throw new Error('not an Azure DevOps remote');
+  const made = clients.azure(row);
+  if ('problem' in made) throw new Error(made.problem);
+  const repository = await made.client.repositoryByName(found.project, found.repository);
+  return repository.id.toLowerCase();
+}
+
+/** The repository id of the remote on the connection, null when there is none or it cannot be asked. */
+async function repositoryIdOf(
+  found: Lookup,
+  remote: RemoteRef,
+  clients: LookupClients,
+  o: ScmLookupOptions,
+): Promise<string | null> {
+  const key = `${found.row.id}\u0000${found.lookup}`;
+  const cached = o.cache.get(key);
+  if (cached !== undefined) return cached;
+  try {
+    const id = await withTimeout(askScm(found, remote, clients));
+    o.cache.set(key, id, REPOSITORY_ID_TTL_MS);
+    return id;
+  } catch (error) {
+    const kind = (error as { kind?: unknown }).kind;
+    o.cache.set(key, null, REPOSITORY_MISS_TTL_MS);
+    if (kind !== 'not_found') {
+      o.log.warn(
+        `repository lookup on connection ${found.row.id} failed (${typeof kind === 'string' ? kind : 'unknown'})`,
+      );
+    }
+    return null;
+  }
+}
+
+/**
+ * The visible projects mapped to the remote by a GitLab numeric id or an Azure DevOps repository
+ * GUID, which the remote itself does not carry: the connections whose host the remote is on, and
+ * that hold such a project the caller sees, are asked (at most {@link MAX_SCM_LOOKUPS}, in
+ * parallel, each bounded and cached). A lookup that fails matches nothing.
+ */
+export async function projectsByScmId(
+  db: Executor,
+  remote: RemoteRef,
+  visible: SQL | undefined,
+  o: ScmLookupOptions,
+): Promise<RepositoryMatch[]> {
+  const ids = await db
+    .selectDistinct({ id: scmConnections.id })
+    .from(projects)
+    .innerJoin(scmConnections, eq(scmConnections.id, projects.scmConnectionId))
+    .where(
+      and(
+        inArray(scmConnections.provider, ['gitlab', 'azure']),
+        isNull(scmConnections.problem),
+        sql`position('/' in ${projects.scmProjectRef}) = 0`,
+        visible,
+      ),
+    )
+    .orderBy(asc(scmConnections.id));
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select()
+    .from(scmConnections)
+    .where(
+      inArray(
+        scmConnections.id,
+        ids.map((r) => r.id),
+      ),
+    )
+    .orderBy(asc(scmConnections.id));
+  const lookups = rows
+    .map((row) => lookupOf(row, remote))
+    .filter((l): l is Lookup => l !== null)
+    .slice(0, MAX_SCM_LOOKUPS);
+  if (lookups.length === 0) return [];
+  const clients = o.clients ?? lookupClientsOf(o.scm, o.runtime);
+  const answers = await Promise.all(
+    lookups.map(async (l) => ({ id: l.row.id, ref: await repositoryIdOf(l, remote, clients, o) })),
+  );
+  const mapped = answers.filter((a): a is { id: string; ref: string } => a.ref !== null);
+  if (mapped.length === 0) return [];
+  return db
+    .select({
+      id: projects.id,
+      key: projects.key,
+      name: projects.name,
+      organizationId: projects.organizationId,
+    })
+    .from(projects)
+    .where(
+      and(
+        or(
+          ...mapped.map((m) =>
+            and(
+              eq(projects.scmConnectionId, m.id),
+              eq(sql`lower(${projects.scmProjectRef})`, m.ref),
+            ),
+          ),
+        ),
+        visible,
+      ),
+    )
+    .orderBy(asc(projects.key))
+    .limit(MAX_ITEMS);
+}

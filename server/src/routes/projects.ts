@@ -57,7 +57,8 @@ import { headlineMeasures } from '../measures/read';
 import { containsPattern } from '../issues/query';
 import { PROJECT_KEY_PATTERN } from '../patterns';
 import { projectForUser, type ProjectRow } from '../projects/access';
-import { parseRemote, projectsForRemote } from '../projects/by-repository';
+import { mergeMatches, parseRemote, projectsForRemote } from '../projects/by-repository';
+import { projectsByScmId, RepositoryIdCache } from '../projects/by-repository-scm';
 import { createProject } from '../projects/create';
 import { createProjectToken } from '../projects/tokens';
 import { queueRemapPurgeIfCopies, queueSnapshotPurge } from '../review/jobs';
@@ -652,6 +653,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     },
   );
 
+  const repositoryIds = deps.repositoryLookup?.cache ?? new RepositoryIdCache();
   app.get(
     '/projects/by-repository',
     {
@@ -680,7 +682,17 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       const remote = parseRemote(request.query.remote);
       if (!remote) return { items: [] };
       const visible = visibleProjectsCondition(accessOf(deps), principal.user);
-      return { items: await projectsForRemote(deps.db, remote, visible) };
+      const [byPath, byScmId] = await Promise.all([
+        projectsForRemote(deps.db, remote, visible),
+        projectsByScmId(deps.db, remote, visible, {
+          scm: scmDepsOf(deps.config),
+          runtime: deps.scmRuntime,
+          cache: repositoryIds,
+          log: request.log,
+          clients: deps.repositoryLookup?.clients,
+        }),
+      ]);
+      return { items: mergeMatches(byPath, byScmId) };
     },
   );
 

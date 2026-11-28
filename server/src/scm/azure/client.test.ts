@@ -226,6 +226,14 @@ describe('repositories', () => {
     expect(repository).toMatchObject({ id: probe!.id, name: 'probe', projectName: 'probe-org' });
   });
 
+  it('asks for a repository by project and name, every segment encoded', async () => {
+    services.clearRequests();
+    await failure(clientOf(services).repositoryByName('My Project', 'my repo'));
+    const [request] = services.requests;
+    expect(request?.path).toBe('/My%20Project/_apis/git/repositories/my%20repo');
+    expect(apiVersion(request?.query ?? '')).toBe('7.0');
+  });
+
   it('refuses an id that is not a GUID without sending anything', async () => {
     const err = await failure(clientOf(server).repository('../_apis/projects'));
     expect(err).toMatchObject({ kind: 'refused', reason: 'invalid_input' });

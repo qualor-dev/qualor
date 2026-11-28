@@ -81,6 +81,17 @@ function suffixesOf(path: string): string[] {
   return out;
 }
 
+/** Path matches first, then the SCM's, each project once, ordered by key, at most 20. */
+export function mergeMatches(
+  byPath: RepositoryMatch[],
+  byScmId: RepositoryMatch[],
+): RepositoryMatch[] {
+  if (byScmId.length === 0) return byPath;
+  const seen = new Set<string>();
+  const merged = [...byPath, ...byScmId].filter((m) => !seen.has(m.id) && seen.add(m.id));
+  return merged.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_ITEMS);
+}
+
 export async function projectsForRemote(
   db: Executor,
   remote: RemoteRef,
