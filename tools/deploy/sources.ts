@@ -9,8 +9,8 @@ import { REPO_ROOT } from './stack';
  * L1 and L2). For qualor/scanner: OpenGrep (with its submodules and what its release binary
  * links: GMP, GNU Readline, certifi), SpotBugs, the JavaScriptCore/WebKit and TinyCC that Bun
  * links into the `qualor` binary, the Temurin JRE, the MPL-2.0 Go modules compiled into Trivy
- * (plan 2B) and into Gitleaks, the MPL-2.0 crates compiled into Ruff (plan 8C) and the
- * FindSecBugs plugin of SpotBugs (plan 6A); for both images, every Debian source package
+ * (plan 2B) and into Gitleaks, the MPL-2.0 crates compiled into Ruff (plan 8C) and ast-grep
+ * (plan 0.18-7), and the FindSecBugs plugin of SpotBugs (plan 6A); for both images, every Debian source package
  * (debian-sources.ts). `pnpm deploy:sources` downloads them into sourcesDir(image), and the
  * companion images qualor/<image>-sources carry them.
  */
@@ -37,6 +37,7 @@ export type Component =
   | 'sonar-dotnet'
   | 'sonarjs'
   | 'ruff'
+  | 'ast-grep'
   | 'detekt'
   | 'cppcheck'
   | 'findsecbugs';
@@ -51,6 +52,7 @@ const COMPONENTS: readonly Component[] = [
   'sonar-dotnet',
   'sonarjs',
   'ruff',
+  'ast-grep',
   'detekt',
   'cppcheck',
   'findsecbugs',
@@ -64,7 +66,7 @@ export const ALLOWED_HOSTS = [
   'files.pythonhosted.org', // PyPI source distributions
   'repo1.maven.org', // Maven Central source jars
   'proxy.golang.org', // Go module zips (the MPL-2.0 modules inside Trivy and Gitleaks)
-  'static.crates.io', // crate archives (the MPL-2.0 crates inside Ruff)
+  'static.crates.io', // crate archives (the MPL-2.0 crates inside Ruff and ast-grep)
 ];
 
 export type Fetch =
@@ -202,6 +204,7 @@ export function installedVersion(
     | 'SONARANALYZER'
     | 'SONARJS'
     | 'RUFF'
+    | 'AST_GREP'
     | 'DETEKT'
     | 'CPPCHECK'
     | 'FINDSECBUGS',
@@ -262,6 +265,7 @@ export function pinnedVersions(root = REPO_ROOT): Pins {
     'sonar-dotnet': installedVersion(installDotnetSh, 'SONARANALYZER'),
     sonarjs: installedVersion(installSh, 'SONARJS'),
     ruff: installedVersion(installSh, 'RUFF'),
+    'ast-grep': installedVersion(installSh, 'AST_GREP'),
     detekt: installedVersion(installSh, 'DETEKT'),
     cppcheck: installedVersion(installCppcheckSh, 'CPPCHECK'),
     findsecbugs: installedVersion(installSh, 'FINDSECBUGS'),

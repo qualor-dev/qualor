@@ -172,6 +172,19 @@ describe('the pinned source manifest of the scanner image (rulings L1 and L2)', 
     }
   });
 
+  it('carries the MPL-2.0 option-ext crate compiled into ast-grep, from crates.io, checked against Cargo.lock (plan 0.18-7)', () => {
+    const crates = manifest.filter((e) => e.component === 'ast-grep');
+    expect(crates.map((e) => e.file)).toEqual(['ast-grep-0.51.3-crate-option-ext-0.2.0.crate']);
+    for (const e of crates) {
+      expect(e.licence, e.file).toBe('MPL-2.0');
+      expect(e.fetch, e.file).toEqual({
+        type: 'https',
+        url: 'https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate',
+      });
+      expect(e.componentVersion, e.file).toBe(installedVersion(installSh, 'AST_GREP'));
+    }
+  });
+
   it('pins WebKit and TinyCC to the full commits Bun pins, and SpotBugs to its release asset', () => {
     const webkit = byName('WebKit (JavaScriptCore), oven-sh fork');
     expect(webkit?.ref).toMatch(/^[0-9a-f]{40}$/);
@@ -245,6 +258,7 @@ describe('consistency with the shipped versions', () => {
       'sonar-dotnet': '9.32.0.97167',
       sonarjs: '2.0.4',
       ruff: '0.16.9',
+      'ast-grep': '0.51.3',
       detekt: detektVersion,
       cppcheck: cppcheckVersion,
       findsecbugs: fsbVersion,
@@ -294,6 +308,7 @@ describe('consistency with the shipped versions', () => {
       { 'sonar-dotnet': '9.33.0.0' },
       { sonarjs: '2.0.5' },
       { ruff: '0.17.0' },
+      { 'ast-grep': '0.52.0' },
       { cppcheck: '2.23.0' },
       { findsecbugs: '1.15.0' },
     ];

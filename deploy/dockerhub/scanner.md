@@ -97,6 +97,7 @@ The image is about 2.7 GB, and every base image is pinned by digest.
 | detekt                     | 1.23.8                                                                              | Kotlin                                               |
 | SwiftLint                  | 0.65.1 (static Linux build)                                                         | Swift                                                |
 | Ruff                       | 0.16.9                                                                              | Python                                               |
+| ast-grep                   | 0.51.3                                                                              | Qualor's code quality rules                          |
 | PHPStan                    | 2.2.16, on Debian's PHP 8.2                                                         | PHP                                                  |
 | RuboCop                    | RuboCop 1.91.0 on Ruby 4.0.7                                                        | Ruby                                                 |
 | staticcheck, go vet, gosec | 2026.2.1, Go 1.27.1, 2.29.0                                                         | Go, offline                                          |
@@ -164,6 +165,7 @@ The Qualor CLI is MIT-licensed. Qualor's security rules are under PolyForm Shiel
 | PMD                              | BSD-style, with Apache-2.0 parts                                                                                                |
 | Gitleaks, Trivy                  | MIT and Apache-2.0, with MPL-2.0 Go modules                                                                                     |
 | Ruff                             | MIT, with three MPL-2.0 crates compiled in                                                                                      |
+| ast-grep                         | MIT, with one MPL-2.0 crate compiled in                                                                                         |
 | detekt                           | Apache-2.0; Trove4J (LGPL-2.1) inside its jar                                                                                   |
 | PHPStan                          | MIT; its Composer packages MIT, BSD-3-Clause and Apache-2.0                                                                     |
 | PHP 8.2 (Debian)                 | PHP License 3.01                                                                                                                |

@@ -1,9 +1,10 @@
-// The licences of the Rust crates compiled into the Ruff binary the qualor/scanner image ships
-// (plan 8C). The release binaries are built from the release's Cargo.lock (every crate@version
-// the x86_64 binary names in its embedded source paths is in it, probe of 2026-09-30). Inputs:
+// The licences of the Rust crates compiled into the Ruff binary (plan 8C) and the ast-grep binary
+// (plan 0.18-7) the qualor/scanner image ships. The release binaries are built from the release's
+// Cargo.lock (every crate@version the x86_64 Ruff binary names in its embedded source paths is in
+// it, probe of 2026-09-30). One project per run, named first (see PROJECTS below). Inputs:
 // the `cargo metadata` of that source per Linux target, and its Cargo.lock. Every crate's
 // .crate archive is downloaded from static.crates.io, checked against Cargo.lock's checksum,
-// and its licence files are copied into deploy/scanner/licenses/RUFF-DEPENDENCIES.txt (for a
+// and its licence files are copied into deploy/scanner/licenses/<PROJECT>-DEPENDENCIES.txt (for a
 // crate that ships none: the standard SPDX texts of licence-texts/ and its Cargo.toml authors).
 // It fails on any licence outside the allowlist below, and on a crate without a licence file
 // whose licence has no standard text there.
@@ -15,12 +16,33 @@
 //     -v "$PWD/out:/out" rust:1-slim-bookworm@sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730 \
 //     sh -c 'for t in x86_64 aarch64; do cargo metadata --locked --format-version 1 \
 //       --filter-platform $t-unknown-linux-gnu --manifest-path /src/Cargo.toml > /out/meta-$t.json; done'
-//   node tools/analyzers/ruff-licences.mjs ruff-$V out/meta-x86_64.json out/meta-aarch64.json
+//   node tools/analyzers/ruff-licences.mjs ruff ruff-$V out/meta-x86_64.json out/meta-aarch64.json
+//
+// ast-grep: the same, from the tag's source archive (AST_GREP_SOURCE_SHA256), with
+//   node tools/analyzers/ruff-licences.mjs ast-grep ast-grep-$V out/meta-x86_64.json out/meta-aarch64.json
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+/** The projects this script writes a licence list for. */
+const PROJECTS = {
+  ruff: {
+    title: 'Ruff',
+    versionVar: 'RUFF_VERSION',
+    rootPackage: 'ruff',
+    binary: 'the ruff binary',
+    output: 'RUFF-DEPENDENCIES.txt',
+  },
+  'ast-grep': {
+    title: 'ast-grep',
+    versionVar: 'AST_GREP_VERSION',
+    rootPackage: 'ast-grep',
+    binary: 'the ast-grep binary',
+    output: 'AST-GREP-DEPENDENCIES.txt',
+  },
+};
 
 // Permissive licences (MIT, BSD, Apache-2.0, ISC and the like).
 const ALLOWED = new Set([
@@ -108,12 +130,12 @@ export function licenceProblem(name, expression) {
   return good ? null : `${name}: ${expression} is not an allowed licence`;
 }
 
-/** The registry crates the `ruff` package links: its normal-dependency closure, workspace crates left out. */
-export function shippedCrates(metadata) {
+/** The registry crates the workspace package `rootName` links: its normal-dependency closure, workspace crates left out. */
+export function shippedCrates(metadata, rootName = 'ruff') {
   const packages = new Map(metadata.packages.map((p) => [p.id, p]));
   const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
-  const root = metadata.packages.find((p) => p.name === 'ruff' && p.source === null);
-  if (!root) throw new Error('no workspace package ruff in the metadata');
+  const root = metadata.packages.find((p) => p.name === rootName && p.source === null);
+  if (!root) throw new Error(`no workspace package ${rootName} in the metadata`);
   const seen = new Set();
   const queue = [root.id];
   while (queue.length > 0) {
@@ -261,16 +283,21 @@ function crateLicenceFiles(file, c, lines) {
   return standard.files;
 }
 
-function main([sourceDir, ...metadataFiles]) {
+function main([project, sourceDir, ...metadataFiles]) {
+  const spec = PROJECTS[project];
+  if (!spec)
+    throw new Error(
+      `usage: ruff-licences.mjs <${Object.keys(PROJECTS).join('|')}> <source dir> <metadata.json>...`,
+    );
   const here = path.dirname(fileURLToPath(import.meta.url));
   const repo = path.resolve(here, '../..');
-  const version = /^RUFF_VERSION=(.+)$/m.exec(
+  const version = new RegExp(`^${spec.versionVar}=(.+)$`, 'm').exec(
     readFileSync(path.join(repo, 'tools/analyzers/install.sh'), 'utf8'),
   )?.[1];
   const checksums = lockChecksums(readFileSync(path.join(sourceDir, 'Cargo.lock'), 'utf8'));
   const crates = new Map();
   for (const file of metadataFiles) {
-    for (const c of shippedCrates(JSON.parse(readFileSync(file, 'utf8'))))
+    for (const c of shippedCrates(JSON.parse(readFileSync(file, 'utf8')), spec.rootPackage))
       crates.set(`${c.name}@${c.version}`, c);
   }
   const list = [...crates.values()].sort(byName);
@@ -295,7 +322,7 @@ function main([sourceDir, ...metadataFiles]) {
   const bar = '='.repeat(78);
   const body = [...texts].map(([text, n]) => `${bar}\ntext ${n}\n\n${text.trimEnd()}`).join('\n\n');
   const out = [
-    `The Rust crates compiled into Ruff ${version} (the ruff binary of /opt/qualor/bin), with the licence files`,
+    `The Rust crates compiled into ${spec.title} ${version} (${spec.binary} of /opt/qualor/bin), with the licence files`,
     'each crate ships (the standard SPDX text where it ships none). Each crate names its files by number;',
     'the texts follow the list, each printed once.',
     'Generated by tools/analyzers/ruff-licences.mjs; do not edit.',
@@ -305,7 +332,7 @@ function main([sourceDir, ...metadataFiles]) {
     body,
     '',
   ].join('\n');
-  writeFileSync(path.join(repo, 'deploy/scanner/licenses/RUFF-DEPENDENCIES.txt'), out);
+  writeFileSync(path.join(repo, 'deploy/scanner/licenses', spec.output), out);
   console.log(`${list.length} crates, ${texts.size} distinct licence texts`);
 }
 

@@ -1080,6 +1080,21 @@
       "why": "eslint-plugin-sonarjs 2.0.4 depends directly on eslint-plugin-jsx-a11y, which depends on axe-core; axe-core is the one weak-copyleft (MPL-2.0) package the sonarjs pass's installed npm tree carries (tools/analyzers/sonarjs/licences.mjs). This is its source on GitHub's own release tag archive."
     },
     {
+      "file": "ast-grep-0.51.3-crate-option-ext-0.2.0.crate",
+      "name": "option-ext (Rust crate compiled into ast-grep)",
+      "component": "ast-grep",
+      "componentVersion": "0.51.3",
+      "ref": "0.2.0",
+      "licence": "MPL-2.0",
+      "fetch": {
+        "type": "https",
+        "url": "https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate"
+      },
+      "sha256": "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d",
+      "pinnedAt": "Cargo.lock of ast-grep 0.51.3's tag archive (tools/analyzers/install.sh AST_GREP_VERSION, AST_GREP_SOURCE_SHA256)",
+      "why": "The scanner image ships the upstream ast-grep 0.51.3 binary (MIT), the upstream release build for glibc, a Rust program that compiles in this MPL-2.0 crate; the crates.io archive is the crate's source at that version."
+    },
+    {
       "file": "ruff-0.16.9-crate-colored-3.1.1.crate",
       "name": "colored (Rust crate compiled into Ruff)",
       "component": "ruff",
