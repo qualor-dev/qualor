@@ -28,7 +28,7 @@ function referencePlanDedupe(live: readonly LiveIssue[]): DuplicateChange[] {
     if (group.length < 2) continue;
     group.sort(
       (a, b) =>
-        enginePriority(b.engineId) - enginePriority(a.engineId) ||
+        enginePriority(b.engineId, b.quality) - enginePriority(a.engineId, a.quality) ||
         codeUnits(a.engineId, b.engineId) ||
         sameEngineRank(b.ruleKey) - sameEngineRank(a.ruleKey) ||
         codeUnits(a.id, b.id),
@@ -53,6 +53,7 @@ const issue = (id: string, ruleKey: string, cwe: number[], overrides: Partial<Li
     id,
     ruleKey,
     engineId: ruleKey.split(':')[0]!,
+    quality: 'security',
     cwe,
     path: 'src/config.ts',
     startLine: 2,
@@ -218,6 +219,7 @@ describe('planDedupe (data-model.md §5.3)', () => {
           id: `id-${random.int(1_000)}-${i}`,
           engineId,
           ruleKey: chosen ?? `${engineId}:r${random.int(4)}`,
+          quality: 'security',
           cwe,
           path: fileless ? null : ['a.ts', 'b.ts'][random.int(2)]!,
           startLine: fileless ? null : 1 + random.int(3),

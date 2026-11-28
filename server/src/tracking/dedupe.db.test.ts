@@ -4,7 +4,8 @@ import type { Report } from '@qualor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
 import { engine, file, finding, reportWith } from '../../test/reports';
-import { issues, rules } from '../db/schema';
+import { uuidv7 } from '../db/ids';
+import { issueChanges, issues, rules, users } from '../db/schema';
 import type { IngestionStage } from '../ingest/process';
 import { rulesStage } from '../rules/stage';
 import { applyTrackingPlan, buildTrackingPlan } from './stage';
@@ -105,6 +106,61 @@ describe('cross-engine dedupe (data-model.md §5.3)', () => {
     expect(copies.every((c) => c.issue.duplicateOfIssueId === primary!.id)).toBe(true);
     expect((await visible(p)).map((r) => r.key)).toContain('gitleaks:generic-api-key');
     expect(await visible(p)).toHaveLength(3);
+  });
+
+  it('an analysis that adds a paired qualor reliability issue leaves the existing PMD issue primary', async () => {
+    const p = await h.project('dedupe/quality-pair');
+    const JAVA = 'src/main/java/com/acme/Calc.java';
+    const pmdRule = { id: 'ComparisonWithNaN', quality: 'reliability', kind: 'issue' } as const;
+    const qualorRule = {
+      id: 'java/nan-comparison',
+      quality: 'reliability',
+      kind: 'issue',
+      defaultSeverity: 'medium',
+    } as const;
+    const pmdFinding = finding({ engineId: 'pmd', ruleId: pmdRule.id, path: JAVA, line: 12 });
+    const make = (date: string, withQualor: boolean) =>
+      reportWith({
+        projectKey: p.key,
+        analysisDate: date,
+        engines: [
+          engine('pmd', [pmdRule]),
+          ...(withQualor ? [engine('qualor', [qualorRule])] : []),
+        ],
+        files: [file(JAVA, { language: 'java' })],
+        findings: [
+          pmdFinding,
+          ...(withQualor
+            ? [finding({ engineId: 'qualor', ruleId: qualorRule.id, path: JAVA, line: 12 })]
+            : []),
+        ],
+      });
+    await p.ingestOk(make('2026-09-22T10:00:00Z', false));
+    const pmdBefore = await byRule(p, 'pmd:ComparisonWithNaN');
+    const [admin] = await h.ctx.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.username, 'ingest-admin'));
+    await h.ctx.db.insert(issueChanges).values({
+      id: uuidv7(),
+      issueId: pmdBefore!.id,
+      userId: admin!.id,
+      field: 'comment',
+      comment: 'known, tracked in the ticket',
+    });
+
+    await p.ingestOk(make('2026-09-22T11:00:00Z', true));
+
+    const pmd = await byRule(p, 'pmd:ComparisonWithNaN');
+    const own = await byRule(p, 'qualor:java/nan-comparison');
+    expect(pmd).toMatchObject({ id: pmdBefore!.id, status: 'open', duplicateOfIssueId: null });
+    expect(own).toMatchObject({ status: 'open', duplicateOfIssueId: pmd!.id });
+    const comments = await h.ctx.db
+      .select({ comment: issueChanges.comment })
+      .from(issueChanges)
+      .where(and(eq(issueChanges.issueId, pmd!.id), eq(issueChanges.field, 'comment')));
+    expect(comments).toEqual([{ comment: 'known, tracked in the ticket' }]);
+    expect((await visible(p)).map((r) => r.key)).toEqual(['pmd:ComparisonWithNaN']);
   });
 
   it('promotes the duplicate when its primary is closed', async () => {

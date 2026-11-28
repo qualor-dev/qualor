@@ -1,5 +1,5 @@
 import { and, asc, eq, ne, sql, type SQL } from 'drizzle-orm';
-import type { Report, Severity } from '@qualor/shared';
+import type { Report, Quality, Severity } from '@qualor/shared';
 import { jsonChunks } from '../db/bulk';
 import type { Executor } from '../db/client';
 import { uuidv7 } from '../db/ids';
@@ -71,6 +71,7 @@ export async function loadReferenceIssues(
       ruleId: issues.ruleId,
       ruleKey: rules.key,
       engineId: rules.engineId,
+      quality: rules.quality,
       cwe: rules.cwe,
       path: issues.path,
       lineHash: issues.lineHash,
@@ -94,6 +95,7 @@ export async function loadReferenceIssues(
     .orderBy(asc(issues.startLine), asc(issues.startColumn), asc(issues.id));
   return rows.map((r) => ({
     ...r,
+    quality: r.quality as Quality,
     status: r.status as IssueStatus,
     severity: r.severity as Severity,
     // Only closed issues have a pre-close status, and closed ones are never inherited.

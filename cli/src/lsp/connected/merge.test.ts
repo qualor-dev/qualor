@@ -395,6 +395,23 @@ describe('mergeFile', () => {
     expect(out[0]!.origin).toBe('server');
   });
 
+  it("merge keeps the server's PMD issue primary over a local paired quality finding", () => {
+    const q = local(2, { quality: 'reliability' }, 'qualor', 'java/nan-comparison');
+    const pmd = issue(2, {
+      engine: 'pmd',
+      ruleKey: 'pmd:ComparisonWithNaN',
+      quality: 'reliability',
+      fingerprint: 'pmd',
+    });
+    const out = mergeFile(base({ result: result([q], ['qualor'], 'java'), issues: [pmd] }));
+    expect(out.map((o) => o.ruleKey)).toEqual(['pmd:ComparisonWithNaN']);
+    expect(out[0]!.origin).toBe('server');
+    // A qualor security finding keeps its rank over the same PMD issue.
+    const sec = local(2, { quality: 'security' }, 'qualor', 'java/nan-comparison');
+    const secOut = mergeFile(base({ result: result([sec], ['qualor'], 'java'), issues: [pmd] }));
+    expect(secOut.map((o) => o.ruleKey)).toEqual(['qualor:java/nan-comparison']);
+  });
+
   it('on a limited server matches by rule and start line and shows server-only issues as stale', () => {
     const noHash = { lineHash: null, contextHash: null, fingerprint: null };
     const out = mergeFile(

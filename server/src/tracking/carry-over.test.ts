@@ -4,6 +4,7 @@ import type { LiveIssue } from './plan';
 
 const live = (o: Partial<LiveIssue> & { id: string; engineId: string }): LiveIssue => ({
   ruleKey: `${o.engineId}:r`,
+  quality: 'security',
   cwe: [89],
   path: 'A.java',
   startLine: 7,

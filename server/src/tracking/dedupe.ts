@@ -1,4 +1,4 @@
-import { compareCodeUnits, duplicatePrimaries } from '@qualor/shared';
+import { compareCodeUnits, duplicatePrimaries, type Quality } from '@qualor/shared';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { jsonChunks, uuidList } from '../db/bulk';
 import type { Executor } from '../db/client';
@@ -39,6 +39,7 @@ export async function liveAfterWrites(
       id: issues.id,
       engineId: rules.engineId,
       ruleKey: rules.key,
+      quality: rules.quality,
       cwe: rules.cwe,
       path: issues.path,
       startLine: issues.startLine,
@@ -50,7 +51,11 @@ export async function liveAfterWrites(
     .where(and(sql`${issues.id} IN ${uuidList([...blocked])}`, ne(issues.status, 'closed')));
   return [
     ...live.filter((issue) => !blocked.has(issue.id)),
-    ...current.map((r) => ({ ...r, status: r.status as IssueStatus })),
+    ...current.map((r) => ({
+      ...r,
+      quality: r.quality as Quality,
+      status: r.status as IssueStatus,
+    })),
   ];
 }
 

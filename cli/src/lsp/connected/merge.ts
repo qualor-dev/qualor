@@ -3,6 +3,7 @@ import {
   governingLanguage,
   matchFindings,
   type DedupeItem,
+  type Quality,
   type Trackable,
 } from '@qualor/shared';
 import type { AnalyzeFileResult, LocalEngine, LocalFinding } from '../analyze-file';
@@ -181,6 +182,8 @@ interface Candidate {
   status: ServerIssue['status'];
   /** The start line the server's dedupe groups by: null for an issue without one. */
   dedupeLine: number | null;
+  /** The rule's quality, which ranks a qualor quality issue below the incumbent engine's in dedupe. */
+  quality: Quality | undefined;
 }
 
 export function mergeFile(i: MergeInput): ShownFinding[] {
@@ -194,7 +197,13 @@ export function mergeFile(i: MergeInput): ShownFinding[] {
     const match = pairs.get(n);
     if (match === undefined) {
       const shown = localAllowed(f, i);
-      if (shown) cands.push({ item: shown, status: 'open', dedupeLine: shown.location.startLine });
+      if (shown)
+        cands.push({
+          item: shown,
+          status: 'open',
+          dedupeLine: shown.location.startLine,
+          quality: f.quality,
+        });
       return;
     }
     const item: ShownFinding = {
@@ -204,7 +213,12 @@ export function mergeFile(i: MergeInput): ShownFinding[] {
       issueId: match.id,
       cwe: [...new Set([...f.cwe, ...match.cwe])],
     };
-    cands.push({ item, status: match.status, dedupeLine: item.location.startLine });
+    cands.push({
+      item,
+      status: match.status,
+      dedupeLine: item.location.startLine,
+      quality: f.quality,
+    });
   });
 
   const ran = enginesRun(i.result);
@@ -219,6 +233,7 @@ export function mergeFile(i: MergeInput): ShownFinding[] {
       item,
       status: issue.status,
       dedupeLine: issue.startLine === null ? null : item.location.startLine,
+      quality: issue.quality,
     });
   }
 
@@ -228,6 +243,7 @@ export function mergeFile(i: MergeInput): ShownFinding[] {
     id: c.item.issueId ?? `local:${n}`,
     engineId: c.item.engine,
     ruleKey: c.item.ruleKey,
+    ...(c.quality === undefined ? {} : { quality: c.quality }),
     cwe: c.item.cwe,
     path: i.relPath,
     startLine: c.dedupeLine,

@@ -1,4 +1,11 @@
-import { RULE_SCOPES, SEVERITIES, type RuleScope, type Severity } from '@qualor/shared';
+import {
+  QUALITIES,
+  RULE_SCOPES,
+  SEVERITIES,
+  type Quality,
+  type RuleScope,
+  type Severity,
+} from '@qualor/shared';
 import { z } from 'zod';
 import {
   abortError,
@@ -57,6 +64,8 @@ export interface ServerIssue {
   ruleKey: string;
   engine: string;
   cwe: readonly number[];
+  /** The issue's quality (its rule's at ingestion); absent from a server that does not send it. */
+  quality?: Quality;
   severity: Severity;
   status: 'open' | 'false_positive' | 'wont_fix';
   message: string;
@@ -182,6 +191,7 @@ const issueSchema = z.looseObject({
     engine: z.string(),
     cwe: z.array(z.number()).optional(),
   }),
+  quality: z.enum(QUALITIES).optional(),
   severity: z.enum(SEVERITIES),
   status: z.string(),
   message: z.string(),
@@ -520,6 +530,7 @@ export function httpConnectedApi(o: {
           ruleKey: i.rule.key,
           engine: i.rule.engine,
           cwe: i.rule.cwe ?? [],
+          ...(i.quality === undefined ? {} : { quality: i.quality }),
           severity: i.severity,
           status,
           message: i.message,

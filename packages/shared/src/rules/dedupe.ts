@@ -5,6 +5,7 @@ import {
   sameEnginePrimaries,
   sameEngineRank,
 } from './equivalences';
+import type { Quality } from '../report/taxonomy';
 
 /** Code-unit order, the same as `sortedBy` in the server's writes.ts (not locale-dependent). */
 export function compareCodeUnits(a: string, b: string): number {
@@ -17,6 +18,8 @@ export interface DedupeItem {
   id: string;
   engineId: string;
   ruleKey: string;
+  /** The rule's quality; absent ranks the engine as for a security rule. */
+  quality?: Quality;
   cwe: readonly number[];
   path: string | null;
   startLine: number | null;
@@ -105,7 +108,7 @@ export function duplicatePrimaries(items: readonly DedupeItem[]): Map<string, st
     if (group.length < 2) continue;
     group.sort(
       (a, b) =>
-        enginePriority(b.engineId) - enginePriority(a.engineId) ||
+        enginePriority(b.engineId, b.quality) - enginePriority(a.engineId, a.quality) ||
         compareCodeUnits(a.engineId, b.engineId) ||
         sameEngineRank(b.ruleKey) - sameEngineRank(a.ruleKey) ||
         compareCodeUnits(a.id, b.id),

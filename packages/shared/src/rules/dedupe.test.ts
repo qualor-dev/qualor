@@ -83,4 +83,46 @@ describe('duplicatePrimaries', () => {
     ]);
     expect([...m.values()]).toEqual([null, null, null, null]);
   });
+
+  describe('quality pairs (plan 0.18-7)', () => {
+    const pmd = (over: Partial<DedupeItem> = {}) =>
+      item({ id: 'pmd', engineId: 'pmd', ruleKey: 'pmd:ComparisonWithNaN', ...over });
+    const nan = (quality: DedupeItem['quality'], over: Partial<DedupeItem> = {}) =>
+      item({
+        id: 'a-qualor',
+        engineId: 'qualor',
+        ruleKey: 'qualor:java/nan-comparison',
+        quality,
+        ...over,
+      });
+
+    it('keeps a PMD issue primary over its paired qualor reliability issue', () => {
+      // 'a-qualor' sorts before 'pmd' by id, so only the rank can make PMD the primary.
+      const m = duplicatePrimaries([nan('reliability'), pmd()]);
+      expect(m.get('a-qualor')).toBe('pmd');
+      expect(m.get('pmd')).toBeNull();
+      const k = duplicatePrimaries([nan('maintainability'), pmd()]);
+      expect(k.get('a-qualor')).toBe('pmd');
+    });
+
+    it('keeps a qualor security issue primary over its paired PMD issue', () => {
+      const m = duplicatePrimaries([nan('security'), pmd()]);
+      expect(m.get('pmd')).toBe('a-qualor');
+      expect(m.get('a-qualor')).toBeNull();
+    });
+
+    it('an item without quality ranks as today', () => {
+      const m = duplicatePrimaries([nan(undefined), pmd()]);
+      expect(m.get('pmd')).toBe('a-qualor');
+      expect(m.get('a-qualor')).toBeNull();
+    });
+
+    it('keeps the .NET analyzer primary over the paired C# quality rule', () => {
+      const m = duplicatePrimaries([
+        nan('reliability', { ruleKey: 'qualor:csharp/nan-comparison' }),
+        item({ id: 'ca', engineId: 'roslyn', ruleKey: 'roslyn:CA2242' }),
+      ]);
+      expect(m.get('a-qualor')).toBe('ca');
+    });
+  });
 });
