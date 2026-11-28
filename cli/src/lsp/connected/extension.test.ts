@@ -64,7 +64,7 @@ const branchOf = (id: string, projectId: string): FakeBranch => ({
   mrSourceBranch: null,
   lastAnalysisId: 'analysis-1',
   lastAnalyzedAt: '2026-11-20T10:00:00.000Z',
-  lastScannerVersion: '0.18.0',
+  lastScannerVersion: '0.18.6',
 });
 
 const serverIssue = (): FakeIssue => ({
@@ -148,7 +148,7 @@ async function start(fake: FakeQualor, o: { git?: GitProbe; projectKey?: string 
     deps: {
       extension: connectedExtension({
         git: o.git ?? stubGit(),
-        ownVersion: '0.18.0',
+        ownVersion: '0.18.6',
         tokenWaitMs: 200,
         serverWaitMs: 2_000,
       }),

@@ -145,7 +145,7 @@ export async function startFakeQualor(
   state: Partial<FakeQualorState> = {},
 ): Promise<FakeQualor> {
   const full: FakeQualorState = {
-    version: '0.18.0',
+    version: '0.18.6',
     legacy: false,
     projects: [],
     branches: [],

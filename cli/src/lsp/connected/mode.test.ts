@@ -86,7 +86,7 @@ function branch(id: string, name: string, o: Partial<FakeBranch> = {}): FakeBran
     mrSourceBranch: null,
     lastAnalysisId: `analysis-${name}`,
     lastAnalyzedAt: ANALYSED_AT,
-    lastScannerVersion: '0.18.0',
+    lastScannerVersion: '0.18.6',
     ...o,
   };
 }
@@ -302,7 +302,7 @@ async function setup(o: { state?: Partial<FakeQualorState>; options?: ConnectedO
   const git = stubGit();
   const mode = new ConnectedMode(port.port, {
     git,
-    ownVersion: '0.18.0',
+    ownVersion: '0.18.6',
     tokenWaitMs: 200,
     serverWaitMs: 2_000,
     ...o.options,
@@ -373,7 +373,7 @@ describe('ConnectedMode', () => {
         folderUri: FOLDER,
         state: 'connected',
         serverUrl: fake.url,
-        serverVersion: '0.18.0',
+        serverVersion: '0.18.6',
         project: { id: PROJECT, key: KEY, name: 'Acme X' },
         branch: { id: FEAT, name: 'feat', source: 'branch' },
         lastAnalysisAt: ANALYSED_AT,
@@ -1331,7 +1331,7 @@ describe('ConnectedMode', () => {
       slow.server.on('connection', (socket: net.Socket) => sockets.push(socket));
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
       const port = fakePort();
-      const mode = new ConnectedMode(port.port, { git: stubGit(), ownVersion: '0.18.0' });
+      const mode = new ConnectedMode(port.port, { git: stubGit(), ownVersion: '0.18.6' });
       mode.setToken({ serverUrl: slow.url, accessToken: TOKEN, kind: 'pat' });
       mode.foldersChanged([folder({ serverUrl: slow.url })]);
       await vi.waitFor(() => expect(slow.requests).toHaveLength(1));
@@ -1364,7 +1364,7 @@ describe('ConnectedMode', () => {
       );
       const mode = new ConnectedMode(port.port, {
         git: stubGit(),
-        ownVersion: '0.18.0',
+        ownVersion: '0.18.6',
         tokenWaitMs: 60_000,
       });
       mode.setToken({ serverUrl: refusing.url, accessToken: TOKEN, kind: 'pat' });

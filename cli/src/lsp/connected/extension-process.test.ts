@@ -50,7 +50,7 @@ async function startServer(state: Partial<FakeQualorState> = {}): Promise<FakeQu
         mrSourceBranch: null,
         lastAnalysisId: 'analysis-1',
         lastAnalyzedAt: '2026-11-20T10:00:00.000Z',
-        lastScannerVersion: '0.18.0',
+        lastScannerVersion: '0.18.6',
       },
     ],
     issues: [

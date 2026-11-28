@@ -45,7 +45,7 @@ function branch(id: string, name: string, o: Partial<FakeBranch> = {}): FakeBran
     mrSourceBranch: null,
     lastAnalysisId: null,
     lastAnalyzedAt: null,
-    lastScannerVersion: '0.18.0',
+    lastScannerVersion: '0.18.6',
     ...o,
   };
 }
@@ -70,7 +70,7 @@ const project = {
 
 describe('httpConnectedApi', () => {
   it('sends the bearer only to its server and follows no redirect', async () => {
-    const evil = await serve((_q, r) => json(r, 200, { version: '0.18.0' }));
+    const evil = await serve((_q, r) => json(r, 200, { version: '0.18.6' }));
     const { fake, api } = await setup();
     fake.state.redirect = { route: 'version', to: evil.url };
     await expect(api.version()).rejects.toMatchObject({ status: 302 });
@@ -129,7 +129,7 @@ describe('httpConnectedApi', () => {
   it('reads an issue without hashes from a 0.16-0.17 server as null hashes and no CWE', async () => {
     const { api } = await setup({
       legacy: true,
-      version: '0.17.0',
+      version: '0.17.3',
       issues: [issue(1, 'src/a.ts')],
       projects: [project],
       branches: [branch(BRANCH, 'main')],
@@ -148,7 +148,7 @@ describe('httpConnectedApi', () => {
     expect(await api.issues(BRANCH, ['src/a.ts'])).toMatchObject([
       { fingerprint: 'fp-1', lineHash: 'lh-1', contextHash: 'ch-1', cwe: [95], engine: 'eslint' },
     ]);
-    expect((await api.branches(PROJECT))[0]!.lastScannerVersion).toBe('0.18.0');
+    expect((await api.branches(PROJECT))[0]!.lastScannerVersion).toBe('0.18.6');
   });
 
   describe('on 401', () => {
@@ -158,7 +158,7 @@ describe('httpConnectedApi', () => {
       const p = api.version();
       fake.token = NEW;
       tokens.set({ serverUrl: fake.url, accessToken: NEW, kind: 'oauth' });
-      await expect(p).resolves.toBe('0.18.0');
+      await expect(p).resolves.toBe('0.18.6');
       expect(onExpired).toHaveBeenCalledTimes(1);
       expect(onExpired).toHaveBeenCalledWith(fake.url, old);
       expect(fake.requests).toHaveLength(2);
@@ -423,7 +423,7 @@ describe('httpConnectedApi', () => {
     fake.fail('version', 503, 'UNAVAILABLE', { count: 2 });
     await expect(api.version()).rejects.toMatchObject({ status: 503 });
     await expect(api.version()).rejects.toMatchObject({ status: 503 });
-    await expect(api.version()).resolves.toBe('0.18.0');
+    await expect(api.version()).resolves.toBe('0.18.6');
   });
 });
 
