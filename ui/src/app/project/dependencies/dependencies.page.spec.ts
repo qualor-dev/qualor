@@ -34,6 +34,7 @@ const MAIN: Branch = {
   mrUrl: null,
   lastAnalysisId: 'a1',
   lastAnalyzedAt: '2026-09-15T09:00:00.000Z',
+  lastScannerVersion: null,
   gateStatus: 'failed',
   measures: {},
 };

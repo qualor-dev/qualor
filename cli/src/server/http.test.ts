@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
 import { Readable } from 'node:stream';
@@ -45,6 +46,13 @@ describe('targetUrl', () => {
     expect(targetUrl('https://q.test/qualor/', 'api/v0/x').href).toBe(
       'https://q.test/qualor/api/v0/x',
     );
+  });
+
+  it('repeats a query parameter given as a list, in order', () => {
+    expect(
+      targetUrl('https://q.test', 'api/v0/issues', { branchId: 'b', path: ['a.ts', 'b c.ts'] })
+        .search,
+    ).toBe('?branchId=b&path=a.ts&path=b+c.ts');
   });
 
   it.each([
@@ -497,4 +505,112 @@ describe('fix 8a', () => {
       expect(body.padded).toMatch(/^<[^=]*>$/);
     },
   );
+});
+
+describe('signal (plan 0.18-4 Task 11)', () => {
+  const caught = async (p: Promise<unknown>): Promise<unknown> => p.catch((e: unknown) => e);
+
+  /** A server that never answers, and the server side of each connection it accepted. */
+  async function silent() {
+    const sockets: net.Socket[] = [];
+    const s = await serve(() => {
+      // never answers
+    });
+    s.server.on('connection', (socket: net.Socket) => sockets.push(socket));
+    const closed = () =>
+      Promise.all(
+        sockets.map(
+          (socket) =>
+            new Promise<void>((resolve) => {
+              if (socket.destroyed) resolve();
+              else socket.once('close', () => resolve());
+            }),
+        ),
+      );
+    return { ...s, sockets, closed };
+  }
+
+  it.each([false, true])(
+    'rejects with an AbortError at once when the signal aborts, and closes the connection (keepAlive %s)',
+    async (keepAlive) => {
+      const s = await silent();
+      const controller = new AbortController();
+      const pending = caught(
+        request(ep(s.url, { timeoutMs: 60_000, keepAlive }), {
+          method: 'GET',
+          path: 'api/x',
+          signal: controller.signal,
+        }),
+      );
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1));
+      const started = Date.now();
+      controller.abort();
+      const err = await pending;
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).name).toBe('AbortError');
+      expect(err).not.toBeInstanceOf(UnreachableError);
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(s.sockets).toHaveLength(1);
+      await s.closed();
+    },
+  );
+
+  it('sends nothing when the signal has aborted already', async () => {
+    const s = await serve((_req, res) => json(res, 200, {}));
+    const controller = new AbortController();
+    controller.abort();
+    const err = await caught(
+      request(ep(s.url), { method: 'GET', path: 'api/x', signal: controller.signal }),
+    );
+    expect((err as Error).name).toBe('AbortError');
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it('answers normally while the signal stays quiet, and refuses one with a streamed body', async () => {
+    const s = await serve((_req, res) => json(res, 200, { ok: true }));
+    const controller = new AbortController();
+    const res = await request(ep(s.url), {
+      method: 'GET',
+      path: 'api/x',
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+    const err = await caught(
+      request(ep(s.url), {
+        method: 'POST',
+        path: 'api/x',
+        signal: controller.signal,
+        body: { stream: () => Readable.from([]), contentLength: 0 },
+      }),
+    );
+    expect(err).toBeInstanceOf(CliError);
+    expect(s.requests).toHaveLength(1);
+  });
+
+  it('leaves no abort listener on a long-lived signal, whatever way each request settled (M10)', async () => {
+    const ok = await serve((_req, res) => json(res, 200, { ok: true }));
+    const failing = await serve((_req, res) => problem(res, 503, 'UNAVAILABLE'));
+    const silent = await serve(() => {
+      // never answers
+    });
+    const refused = await serve((_req, res) => json(res, 200, {}));
+    const closedUrl = refused.url;
+    refused.server.closeAllConnections();
+    await new Promise<void>((resolve) => refused.server.close(() => resolve()));
+    const controller = new AbortController();
+    const { signal } = controller;
+    for (const keepAlive of [false, true]) {
+      const send = (url: string, timeoutMs = 5_000) =>
+        caught(
+          request(ep(url, { keepAlive, timeoutMs }), { method: 'GET', path: 'api/x', signal }),
+        );
+      expect(await send(ok.url)).toMatchObject({ status: 200 });
+      expect(await send(failing.url)).toMatchObject({ status: 503 });
+      expect(await send(silent.url, 200)).toBeInstanceOf(UnreachableError);
+      expect(await send(closedUrl)).toBeInstanceOf(UnreachableError);
+      await Promise.all([send(ok.url), send(ok.url), send(failing.url)]);
+    }
+    // Node drops its own listener when the request's stream closes, just after the answer.
+    await vi.waitFor(() => expect(getEventListeners(signal, 'abort')).toHaveLength(0));
+  });
 });

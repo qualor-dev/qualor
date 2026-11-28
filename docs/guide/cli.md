@@ -154,6 +154,8 @@ extension is not released yet.
 | `--rules-dir DIR` | Absolute directory of Qualor's security rules pack. Without it, Qualor's security rules do not run locally. |
 | `--log-file FILE` | Append the log here. It never holds a token or a secret. |
 
+With a server URL and a token from the editor, it also shows that server's issues next to the local findings. It calls only that server.
+
 It exits 0 after the editor's `shutdown` and `exit`, 1 when the editor goes away without them, and
 2 on a usage error.
 

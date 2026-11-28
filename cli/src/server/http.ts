@@ -103,7 +103,8 @@ export interface RequestOptions {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   /** Relative to the base URL, without a leading slash (`api/v0/analyses`). */
   path: string;
-  query?: Readonly<Record<string, string | undefined>>;
+  /** A list repeats the parameter, in order (`path=a&path=b`). */
+  query?: Readonly<Record<string, string | readonly string[] | undefined>>;
   headers?: Readonly<Record<string, string>>;
   /** Streamed request body; with `contentLength` it is sent with `Expect: 100-continue`. */
   body?: { stream: () => Readable; contentLength: number };
@@ -114,6 +115,18 @@ export interface RequestOptions {
   continueTimeoutMs?: number;
   /** A small JSON body (at most 1 MiB), sent with `Content-Length`; never together with `body`. */
   json?: unknown;
+  /**
+   * Aborting rejects the request at once with an `AbortError` and destroys its connection (a
+   * pooled one included). Only for requests without a streamed `body`.
+   */
+  signal?: AbortSignal;
+}
+
+/** What `request` (and connected mode's waits) reject with when their signal aborts. */
+export function abortError(signal: AbortSignal): Error {
+  const err = new Error('the request was aborted', { cause: signal.reason });
+  err.name = 'AbortError';
+  return err;
 }
 
 const DEFAULT_MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -197,7 +210,11 @@ export function targetUrl(base: string, p: string, query: RequestOptions['query'
   const url = new URL(root.href);
   url.pathname = `${prefix}${segments.join('/')}`;
   if (url.origin !== root.origin || !url.pathname.startsWith(prefix)) throw refuse();
-  for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
+  for (const [k, v] of Object.entries(query)) {
+    if (v === undefined) continue;
+    if (typeof v === 'string') url.searchParams.set(k, v);
+    else for (const item of v) url.searchParams.append(k, item);
+  }
   return url;
 }
 
@@ -296,6 +313,9 @@ function uploadRequest(
  *   `timeoutMs` without progress in either direction. The continue wait is at most half of
  *   `timeoutMs`, so the idle connection cannot time out meanwhile. It honours `HTTP(S)_PROXY`
  *   and `NO_PROXY` from `ep.env` (default `process.env`) through a `CONNECT` tunnel (ruling V9).
+ *
+ * `o.signal` (requests without a streamed body): an abort rejects with an `AbortError` at once,
+ * before any I/O when it has aborted already, and destroys the connection.
  */
 export function request(ep: ServerEndpoint, o: RequestOptions): Promise<HttpResponse> {
   const mask = masker(ep.token);
@@ -336,6 +356,7 @@ export function request(ep: ServerEndpoint, o: RequestOptions): Promise<HttpResp
   if (o.body !== undefined) {
     if (o.method !== 'POST' && o.method !== 'PUT')
       return refuse('a request body needs POST or PUT');
+    if (o.signal !== undefined) return refuse('a request with a streamed body takes no signal');
     return rawRequestWithBody(uploadRequest(ep, o, o.body, url, headers)).then(
       (res) => ({
         status: res.status,
@@ -347,6 +368,8 @@ export function request(ep: ServerEndpoint, o: RequestOptions): Promise<HttpResp
       },
     );
   }
+  const { signal } = o;
+  if (signal?.aborted === true) return Promise.reject(abortError(signal));
   const lib = isHttps ? https : http;
   const idle = `no response within ${ep.timeoutMs / 1000} s`;
   const started = performance.now();
@@ -358,10 +381,15 @@ export function request(ep: ServerEndpoint, o: RequestOptions): Promise<HttpResp
     let settled = false;
     let answered = false;
     let req: http.ClientRequest;
-    const done = (err: CliError | null, res?: HttpResponse) => {
+    // Destroying the request destroys its socket, so an aborted connection never returns to a pool.
+    const onAbort = () => {
+      if (signal !== undefined) done(abortError(signal));
+    };
+    const done = (err: Error | null, res?: HttpResponse) => {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
+      signal?.removeEventListener('abort', onAbort);
       if (err !== null) {
         reject(err);
         req.destroy();
@@ -373,6 +401,7 @@ export function request(ep: ServerEndpoint, o: RequestOptions): Promise<HttpResp
         headers,
         timeout: ep.timeoutMs,
         agent: agentFor(isHttps, ep),
+        ...(signal !== undefined && { signal }),
         ...(isHttps && {
           // Explicit, so NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment cannot switch it off.
           rejectUnauthorized: true,
@@ -388,6 +417,7 @@ export function request(ep: ServerEndpoint, o: RequestOptions): Promise<HttpResp
     const onIdle = () => done(fail(idle));
     req.setTimeout(ep.timeoutMs, onIdle);
     const deadline = setTimeout(onIdle, ep.timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
     req.on('response', (res: IncomingMessage) => {
       answered = true;
       // No `res.setTimeout`: the deadline above already bounds the whole exchange, and under Bun

@@ -4341,6 +4341,7 @@ export interface paths {
                                 mrUrl: string | null;
                                 lastAnalysisId: string | null;
                                 lastAnalyzedAt: string | null;
+                                lastScannerVersion: string | null;
                                 gateStatus: ("passed" | "failed" | "error" | "none") | null;
                                 measures: {
                                     [key: string]: number | null;
@@ -8246,7 +8247,11 @@ export interface paths {
                                     key: string;
                                     name: string;
                                     engine: string;
+                                    cwe: number[];
                                 };
+                                fingerprint: string;
+                                lineHash: string;
+                                contextHash: string;
                                 /** @enum {string} */
                                 severity: "blocker" | "high" | "medium" | "low" | "info";
                                 severityOverridden: boolean;
@@ -8445,6 +8450,9 @@ export interface paths {
                                 tags: string[];
                                 cwe: number[];
                             };
+                            fingerprint: string;
+                            lineHash: string;
+                            contextHash: string;
                             /** @enum {string} */
                             severity: "blocker" | "high" | "medium" | "low" | "info";
                             severityOverridden: boolean;
@@ -8539,7 +8547,6 @@ export interface paths {
                             } | null;
                             fixable: boolean;
                             fixEcosystem: string | null;
-                            fingerprint: string;
                             snippet: unknown;
                             secondaryLocations: {
                                 path: string;
@@ -8682,6 +8689,9 @@ export interface paths {
                                 tags: string[];
                                 cwe: number[];
                             };
+                            fingerprint: string;
+                            lineHash: string;
+                            contextHash: string;
                             /** @enum {string} */
                             severity: "blocker" | "high" | "medium" | "low" | "info";
                             severityOverridden: boolean;
@@ -8776,7 +8786,6 @@ export interface paths {
                             } | null;
                             fixable: boolean;
                             fixEcosystem: string | null;
-                            fingerprint: string;
                             snippet: unknown;
                             secondaryLocations: {
                                 path: string;
@@ -8957,6 +8966,9 @@ export interface paths {
                                 tags: string[];
                                 cwe: number[];
                             };
+                            fingerprint: string;
+                            lineHash: string;
+                            contextHash: string;
                             /** @enum {string} */
                             severity: "blocker" | "high" | "medium" | "low" | "info";
                             severityOverridden: boolean;
@@ -9051,7 +9063,6 @@ export interface paths {
                             } | null;
                             fixable: boolean;
                             fixEcosystem: string | null;
-                            fingerprint: string;
                             snippet: unknown;
                             secondaryLocations: {
                                 path: string;

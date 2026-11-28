@@ -146,6 +146,9 @@ importers:
       '@types/picomatch':
         specifier: ^4.0.3
         version: 4.0.3
+      marked:
+        specifier: 18.0.14
+        version: 18.0.14
 
   enterprise:
     dependencies:

@@ -1,0 +1,24 @@
+import { describe, expectTypeOf, it } from 'vitest';
+import type * as Cli from '../../../cli/src/lsp/connected/protocol';
+import type * as Ext from '../src/protocol';
+
+/**
+ * The extension and `qualor lsp` each hold their own copy of the C8 wire types. A field added on
+ * one side only fails `pnpm typecheck` here. `Failure` and `FailureResult` differ in name only.
+ */
+describe('the wire types of the extension and of qualor lsp', () => {
+  it('are the same', () => {
+    expectTypeOf<Ext.QualorBinding>().toEqualTypeOf<Cli.QualorBinding>();
+    expectTypeOf<Ext.SetTokenParams>().toEqualTypeOf<Cli.SetTokenParams>();
+    expectTypeOf<Ext.TokenExpiredParams>().toEqualTypeOf<Cli.TokenExpiredParams>();
+    expectTypeOf<Ext.SelectProjectParams>().toEqualTypeOf<Cli.SelectProjectParams>();
+    expectTypeOf<Ext.SelectProjectResult>().toEqualTypeOf<Cli.SelectProjectResult>();
+    expectTypeOf<Ext.RuleDescriptionParams>().toEqualTypeOf<Cli.RuleDescriptionParams>();
+    expectTypeOf<Ext.RuleDescriptionResult>().toEqualTypeOf<Cli.RuleDescriptionResult>();
+    expectTypeOf<Ext.TransitionParams>().toEqualTypeOf<Cli.TransitionParams>();
+    expectTypeOf<Ext.TransitionResult>().toEqualTypeOf<Cli.TransitionResult>();
+    expectTypeOf<Ext.FailureResult>().toEqualTypeOf<Cli.Failure>();
+    expectTypeOf<Ext.AiParams>().toEqualTypeOf<Cli.AiParams>();
+    expectTypeOf<Ext.AiResult>().toEqualTypeOf<Cli.AiResult>();
+  });
+});

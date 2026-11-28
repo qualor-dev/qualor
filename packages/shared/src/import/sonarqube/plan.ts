@@ -4,7 +4,7 @@ import { mapGateCondition, type ConditionMapping, type SonarCondition } from './
 import {
   engineOf,
   SONAR_MAPPING,
-  type ProfileLanguage,
+  type SonarProfileLanguage,
   type RuleTarget,
   type SonarLanguage,
   type SonarMapping,
@@ -82,7 +82,7 @@ export interface PlannedProfile {
   sonarKey: string;
   name: string;
   sonarLanguage: string;
-  language: ProfileLanguage | null;
+  language: SonarProfileLanguage | null;
   isDefault: boolean;
   skip: ProfileSkip | null;
   rows: PlannedRow[];

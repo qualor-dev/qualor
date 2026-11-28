@@ -27,6 +27,7 @@ const MAIN: Branch = {
   mrUrl: null,
   lastAnalysisId: 'a1',
   lastAnalyzedAt: '2026-09-15T09:00:00.000Z',
+  lastScannerVersion: null,
   gateStatus: 'failed',
   measures: {},
 };
@@ -42,6 +43,7 @@ const MR: Branch = {
   mrUrl: 'https://gitlab.example.com/acme/p1/-/merge_requests/42',
   lastAnalysisId: null,
   lastAnalyzedAt: null,
+  lastScannerVersion: null,
   gateStatus: null,
 };
 

@@ -1,9 +1,10 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, bearer, createUser, login, type Session } from '../../test/app';
 import { createIngestHarness, type IngestHarness } from '../../test/ingest';
 import { mainBranchId, seedIssue, seedRule } from '../../test/issues';
 import { seedAiIssue } from '../../test/review';
-import { reviewFindings } from '../db/schema';
+import { issues, reviewFindings } from '../db/schema';
 
 interface Item {
   id: string;
@@ -11,6 +12,7 @@ interface Item {
   severity: string;
   path: string | null;
   startLine: number | null;
+  fingerprint: string;
   rule: { key: string; engine: string };
 }
 interface ListBody {
@@ -451,6 +453,35 @@ describe('issues API: list, filters, facets, keyset pages (api.md §3, server st
     expect((await get('/issues/019a0000-0000-7000-8000-000000000000')).statusCode).toBe(404);
     expect((await get('/issues/not-a-uuid')).statusCode).toBe(422);
     expect((await get(`/issues/${ids.blocker}`, {})).statusCode).toBe(401);
+  });
+
+  it('lists each issue with its fingerprint, line and context hashes and its rule CWE; the detail shows the same', async () => {
+    const rule = await seedRule(h.ctx.db, { key: 'qualor:typescript/sqli', cwe: [89, 564] });
+    const id = await seedIssue(h.ctx.db, {
+      projectId,
+      branchId,
+      ruleId: rule,
+      path: 'src/tracked/query.ts',
+      startLine: 11,
+    });
+    const [row] = await h.ctx.db.select().from(issues).where(eq(issues.id, id));
+    const { items } = await list('&path=src/tracked/');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      id,
+      fingerprint: row!.fingerprint,
+      lineHash: row!.lineHash,
+      contextHash: row!.contextHash,
+      rule: { key: 'qualor:typescript/sqli', cwe: [89, 564] },
+    });
+    expect(items[0]!.fingerprint).toMatch(/^[0-9a-f]{32}$/);
+    const detail = (await get(`/issues/${id}`)).json();
+    expect(detail).toMatchObject({
+      fingerprint: row!.fingerprint,
+      lineHash: row!.lineHash,
+      contextHash: row!.contextHash,
+      rule: { cwe: [89, 564] },
+    });
   });
 
   it('issue detail carries aiReview for an AI issue and null for others', async () => {

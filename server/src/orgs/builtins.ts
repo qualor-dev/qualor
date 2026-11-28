@@ -1,31 +1,13 @@
 import { and, eq } from 'drizzle-orm';
-import { QUALOR_WAY_GATE } from '@qualor/shared';
+import { PROFILE_LANGUAGES, QUALOR_WAY_GATE, type ProfileLanguage } from '@qualor/shared';
+
+export { PROFILE_LANGUAGES, type ProfileLanguage };
 import type { Executor } from '../db/client';
 import { first } from '../db/rows';
 import { gateConditions, qualityGates, qualityProfiles } from '../db/schema';
 
 /** The name of every built-in profile and of the built-in gate (data-model.md §4.4, gates.md §7). */
 export const BUILTIN_NAME = 'Qualor way';
-
-/** data-model.md §4.4: one profile per language, plus `*` for engines not tied to a language. */
-export const PROFILE_LANGUAGES = [
-  'typescript',
-  'javascript',
-  'java',
-  'csharp',
-  'python',
-  'html',
-  'css',
-  'kotlin',
-  'swift',
-  'php',
-  'ruby',
-  'go',
-  'c',
-  'cpp',
-  '*',
-] as const;
-export type ProfileLanguage = (typeof PROFILE_LANGUAGES)[number];
 
 export interface EnsureBuiltinsResult {
   createdProfiles: number;

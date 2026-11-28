@@ -73,6 +73,7 @@ const MERGE_REQUEST = {
   mrUrl: 'https://gitlab.example/acme/payments/-/merge_requests/42',
   lastAnalysisId: null,
   lastAnalyzedAt: null,
+  lastScannerVersion: null,
   gateStatus: null,
   measures: {},
 };

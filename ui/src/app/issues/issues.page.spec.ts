@@ -31,7 +31,10 @@ function issue(id: string, overrides: Partial<Issue> = {}): Issue {
     id,
     projectId: 'p1',
     branchId: 'b-main',
-    rule: { key: 'eslint:eqeqeq', name: 'Require ===', engine: 'eslint' },
+    rule: { key: 'eslint:eqeqeq', name: 'Require ===', engine: 'eslint', cwe: [] },
+    fingerprint: 'f'.repeat(32),
+    lineHash: 'a'.repeat(32),
+    contextHash: 'b'.repeat(32),
     severity: 'high',
     severityOverridden: false,
     quality: 'reliability',
@@ -174,7 +177,7 @@ describe('IssuesPage', () => {
   it('marks a finding of the AI review AI, beside Possible when its confidence is medium, and no other', async () => {
     const ai = (id: string, overrides: Partial<Issue> = {}) =>
       issue(id, {
-        rule: { key: 'ai:logic', name: 'AI review: logic error', engine: 'ai' },
+        rule: { key: 'ai:logic', name: 'AI review: logic error', engine: 'ai', cwe: [] },
         inNewCode: true,
         ...overrides,
       });
@@ -184,7 +187,7 @@ describe('IssuesPage', () => {
           ai('i1'),
           ai('i2', { confidence: 'medium' }),
           // A rule of another engine that merely looks like one of the review's keeps no mark.
-          issue('i3', { rule: { key: 'ai:logic', name: 'Look-alike', engine: 'eslint' } }),
+          issue('i3', { rule: { key: 'ai:logic', name: 'Look-alike', engine: 'eslint', cwe: [] } }),
           issue('i4', { confidence: 'medium' }),
         ],
         nextCursor: null,
