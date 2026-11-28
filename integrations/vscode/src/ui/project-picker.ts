@@ -39,8 +39,9 @@ export class ProjectPicker {
       if (candidates === null || candidates.length === 0) return 'none';
       await this.deps.memory.update(STATE_KEYS.dismissed(this.key(folderUri)), undefined);
       const picked = await this.deps.pick(candidates, this.deps.folderName(folderUri));
+      // Only a dismissal is an answer; a stray id is no answer of the user and is not kept.
       if (picked === undefined || !candidates.some((c) => c.id === picked)) {
-        await this.dismiss(folderUri, candidates);
+        if (picked === undefined) await this.dismiss(folderUri, candidates);
         return 'dismissed';
       }
       await this.choose(folderUri, picked);

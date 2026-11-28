@@ -236,6 +236,9 @@ describe('ProjectPicker', () => {
       const stray = setup(() => Promise.resolve('nope'));
       await stray.picker.answer(request);
       expect(stray.memory.data.size).toBe(0);
+      // The command treats a stray id the same way: dismissed for now, nothing remembered.
+      expect(await stray.picker.pickAgain(FOLDER)).toBe('dismissed');
+      expect(stray.memory.data.size).toBe(0);
     });
   });
 });

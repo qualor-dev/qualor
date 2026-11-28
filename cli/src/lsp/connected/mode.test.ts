@@ -1023,6 +1023,44 @@ describe('ConnectedMode', () => {
       expect(fake.requests.filter((r) => r.method === 'POST')).toEqual([]);
     });
 
+    it('refuses a triage of the issue of branch A under the binding of branch B', async () => {
+      let clock = 1_000_000;
+      const { fake, git, mode, pull, f } = await bound({
+        options: { now: () => clock },
+        state: profiled(),
+      });
+      const [stale] = await pull(localResult([localFinding(1)]));
+      const data = stale!.data as QualorDiagnosticData;
+      expect(data.issueId).toBe(ISSUE);
+      const marks = () =>
+        mode
+          .codeActions(data)
+          .map((a) => a.command?.command)
+          .filter((c) => c !== 'qualor.explain');
+      expect(marks()).toEqual(['qualor.markFalsePositive', 'qualor.markWontFix']);
+      fake.fail('issues', 503, 'UNAVAILABLE');
+      git.state.branch = 'main';
+      clock += BRANCH_CHECK_MS;
+      await pull();
+      await mode.idle();
+      // The client still holds the diagnostic of A (or an open quick-fix menu).
+      expect(marks()).toEqual([]);
+      expect(
+        await mode.transition({
+          folderUri: f.uri,
+          issueId: ISSUE,
+          status: 'false_positive',
+          comment: 'stale',
+        }),
+      ).toEqual({
+        ok: false,
+        status: 0,
+        code: 'NOT_ON_BRANCH',
+        title: 'This issue is not on the branch this folder is bound to',
+      });
+      expect(fake.requests.filter((r) => r.method === 'POST')).toEqual([]);
+    });
+
     it('does the same for a switch between the own analysis of a branch and mainFallback', async () => {
       let clock = 1_000_000;
       const { fake, port, git, mode, pull } = await bound({
@@ -1052,7 +1090,7 @@ describe('ConnectedMode', () => {
     it('keeps the profile views across a branch switch within the project', async () => {
       let clock = 1_000_000;
       const { fake, git, mode, pull } = await bound({
-        options: { now: () => clock },
+        options: { now: () => clock, serverWaitMs: 100 },
         state: profiled(),
       });
       const codes = async () => (await pull(localResult([localFinding(1)]))).map((d) => d.code);
@@ -1388,7 +1426,8 @@ describe('ConnectedMode', () => {
   });
 
   it('answers InvalidParamsError to malformed params, before any request', async () => {
-    const { fake, mode } = await bound();
+    const { fake, mode, pull } = await bound();
+    await pull();
     const sent = fake.requests.length;
     const valid = { folderUri: FOLDER, issueId: ISSUE, status: 'wont_fix', comment: 'c' };
     const transitions: unknown[] = [

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { noProjectMessage } from '../../../../cli/src/lsp/connected/binding';
 import type { QualorBinding } from '../protocol';
 import { statusView } from './status';
 
@@ -83,7 +84,7 @@ describe('statusView', () => {
         null,
         binding({
           state: 'error',
-          message: 'No project on https://q.example.com is bound to this folder',
+          message: noProjectMessage('https://q.example.com'),
         }),
       ).command,
     ).toBe('qualor.selectProject');
