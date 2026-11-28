@@ -77,6 +77,16 @@ describe('statusView', () => {
     expect(view(null, binding({ state: 'limited', message: 'Upgrade to 0.18.' })).tooltip).toBe(
       'Upgrade to 0.18.',
     );
+    // A folder with no project is one click from the picker.
+    expect(
+      view(
+        null,
+        binding({
+          state: 'error',
+          message: 'No project on https://q.example.com is bound to this folder',
+        }),
+      ).command,
+    ).toBe('qualor.selectProject');
     expect(view(null, binding({ state: 'error' }))).toEqual({
       text: '$(error) Qualor',
       tooltip: 'Qualor could not reach the server.',

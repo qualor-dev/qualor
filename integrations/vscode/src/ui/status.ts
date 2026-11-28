@@ -19,6 +19,9 @@ function analysedAt(iso: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toLocaleString();
 }
 
+/** The binding message of a folder whose project picker was dismissed or had no answer. */
+const NO_PROJECT = /^No project on .+ is bound to this folder$/;
+
 function connected(b: QualorBinding, host: string): StatusView {
   const label = [b.project?.key, b.branch?.name]
     .filter((part) => part !== undefined)
@@ -121,7 +124,8 @@ export function statusView(i: {
       return {
         text: '$(error) Qualor',
         tooltip: b.message ?? UNREACHABLE,
-        command: 'qualor.showOutput',
+        // A folder with no project is one click from the picker (the LSP's 'is bound to this folder').
+        command: NO_PROJECT.test(b.message ?? '') ? 'qualor.selectProject' : 'qualor.showOutput',
       };
   }
 }
