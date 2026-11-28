@@ -279,6 +279,22 @@ describe('sanitizeMarkdown', () => {
     }
   });
 
+  it('keeps a list nested under a numbered item nested', () => {
+    const md = '1. Step\n   - detail\n   - more\n2. Next';
+    expect(sanitizeMarkdown(md)).toBe('1. Step\n   - detail\n   - more\n1. Next');
+    const [list] = Lexer.lex(sanitizeMarkdown(md));
+    expect((list as Tokens.List).items.map((i) => i.tokens.map((t) => t.type))).toEqual([
+      ['text', 'list'],
+      ['text'],
+    ]);
+    const deep = '- a\n  1. b\n     - c\n       1. d\n     - e';
+    expect(sanitizeMarkdown(deep)).toBe(deep);
+    // two spaces under a numbered item are not enough to nest in markdown, so they do not here; a
+    // tab goes on to column four, which is
+    expect(sanitizeMarkdown('1. a\n  - b')).toBe('1. a\n- b');
+    expect(sanitizeMarkdown('1. a\n\t- b')).toBe('1. a\n   - b');
+  });
+
   it('drops bidi, zero-width, tag and soft-hyphen characters and turns controls into spaces', () => {
     expect(sanitizeMarkdown('a\u202eb\u200bc\u061cd\u00ade\u180ef\u{E0041}g\ufeffh')).toBe(
       'a bc defgh',
@@ -411,6 +427,9 @@ describe('sanitizeMarkdown', () => {
     'a@b.test',
     '\n```\n',
     '\n~~~\n',
+    '\n   ',
+    '\n  - ',
+    '\n   1. ',
     '\\`',
   ];
   function fuzzSample(seed: number, count: number): string[] {

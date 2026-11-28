@@ -14,8 +14,10 @@ import { MAX_MARKDOWN_CHARS } from './limits';
  *
  * - fenced code blocks, written as a backtick fence longer than any backtick run in the content, with
  *   an info string reduced to a language word; the content is copied as it is and is inert;
- * - ATX headings, list items (up to three levels deep) and block quotes (up to three levels), written
- *   with their marker and the text after it;
+ * - ATX headings, written with their marker and the text after it;
+ * - list items, nested under an item when indented to where its text starts (as in CommonMark), at
+ *   most three levels below the first, written `- ` or `1. ` where their parent's text starts;
+ * - block quotes (up to three levels), written with their marker and the text after it;
  * - code spans on one line (a backtick run closed by the next run of the same length; a backslash
  *   escapes an opening backtick, never a closing one), written with the shared helper;
  * - links `[text](https://...)` whose target is an absolute http(s) URL, written `[text](<url>)`.
@@ -33,7 +35,7 @@ const CONTROL = new RegExp(`(?![\\t\\n])[${CONTROL_CHARS}]`, 'gu');
 const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
-const LIST_ITEM = /^([ \t]*)(?:[-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
+const LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(.*)$/;
 const QUOTE = /^[ \t]*((?:>[ \t]?)+)(.*)$/;
 const LANGUAGE = /^[A-Za-z0-9_+.#-]{1,32}$/;
 const LINK_TARGET = /^https?:\/\/[^\s<>()\\]+$/i;
@@ -175,9 +177,38 @@ function inline(text: string): string {
   return out;
 }
 
-/** Spaces of indentation (a tab counts as two) divided into levels of two. */
-function indentLevel(indent: string): number {
-  return Math.floor(indent.replaceAll('\t', '  ').length / 2);
+/** The column after `space` written from column `from`; a tab goes on to a multiple of four. */
+function columnAfter(space: string, from: number): number {
+  let column = from;
+  for (const c of space) column = c === '\t' ? column + 4 - (column % 4) : column + 1;
+  return column;
+}
+
+/** An open list item: the input column its text starts at, and the marker it is written with. */
+interface OpenItem {
+  text: number;
+  marker: '- ' | '1. ';
+}
+
+/**
+ * A list item line. Its parents are the open items whose text it is indented to (CommonMark), at
+ * most {@link MAX_LIST_DEPTH} of them; `items` is cut to them and gets this item. It is written
+ * indented by its parents' marker widths, which is where its parent's text starts in the output.
+ */
+function listItem(item: RegExpExecArray, items: OpenItem[]): string {
+  const [, space = '', bullet = '', gap = '', text = ''] = item;
+  const indent = columnAfter(space, 0);
+  const afterBullet = indent + bullet.length;
+  const afterGap = columnAfter(gap, afterBullet);
+  // text after five columns of space is indented code in the item: its column is the one after the
+  // marker's space, as it is for an item without text
+  const textColumn = text === '' || afterGap - afterBullet > 4 ? afterBullet + 1 : afterGap;
+  let depth = 0;
+  while (depth < items.length && indent >= (items[depth]?.text ?? Infinity)) depth++;
+  depth = Math.min(depth, MAX_LIST_DEPTH);
+  items.splice(depth, Infinity, { text: textColumn, marker: /\d/.test(bullet) ? '1. ' : '- ' });
+  const under = items.slice(0, depth).map((o) => ' '.repeat(o.marker.length));
+  return `${under.join('')}${items[depth]?.marker ?? '- '}${inline(text.trim())}`;
 }
 
 /**
@@ -203,7 +234,7 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
     .replace(CONTROL, ' ');
   const lines = cutAtGrapheme(cleaned, maxChars).split('\n');
   const out: string[] = [];
-  let listDepth = -1;
+  const items: OpenItem[] = [];
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n] ?? '';
     const open = OPEN_FENCE.exec(line);
@@ -229,7 +260,7 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
       const ticks = '`'.repeat(Math.max(3, longest + 1));
       const word = (open?.[2] ?? '').trim().split(/\s/)[0] ?? '';
       out.push([`${ticks}${LANGUAGE.test(word) ? word : ''}`, ...content, ticks].join('\n'));
-      listDepth = -1;
+      items.length = 0;
       continue;
     }
     if (line.trim() === '') {
@@ -239,26 +270,23 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
     const heading = HEADING.exec(line);
     if (heading !== null) {
       out.push(`${heading[1] ?? '#'} ${inline((heading[2] ?? '').trim())}`);
-      listDepth = -1;
+      items.length = 0;
       continue;
     }
     const item = LIST_ITEM.exec(line);
     if (item !== null) {
-      const depth = Math.min(indentLevel(item[1] ?? ''), listDepth + 1, MAX_LIST_DEPTH);
-      const ordered = /^[ \t]*\d/.test(line);
-      out.push(`${'  '.repeat(depth)}${ordered ? '1. ' : '- '}${inline((item[2] ?? '').trim())}`);
-      listDepth = depth;
+      out.push(listItem(item, items));
       continue;
     }
     const quote = QUOTE.exec(line);
     if (quote !== null) {
       const depth = Math.min((quote[1] ?? '').split('>').length - 1, MAX_QUOTE_DEPTH);
       out.push(`${'> '.repeat(depth)}${inline((quote[2] ?? '').trim())}`);
-      listDepth = -1;
+      items.length = 0;
       continue;
     }
     out.push(inline(line.trim()));
-    listDepth = -1;
+    items.length = 0;
   }
   return out.join('\n');
 }
