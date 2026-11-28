@@ -216,7 +216,7 @@ interface Bound {
 const analysisKey = (r: ResolvedBinding): string =>
   r.branch === null
     ? `${r.project.id}:none`
-    : `${r.project.id}:${r.branch.id}:${r.branch.lastAnalysisId ?? ''}`;
+    : `${r.project.id}:${r.branch.id}:${r.source}:${r.branch.lastAnalysisId ?? ''}`;
 
 export type BindReason = 'start' | 'inputs' | 'token' | 'refresh' | 'retry' | 'branch' | 'lost';
 /** Triggers that wait for the backoff of a failed bind. */
@@ -621,7 +621,14 @@ export class FolderSession {
     const branch = r.branch;
     // A new cache for the same project shows the data of the one it replaces until its own loads
     // land (M-4), so the first pull after a new analysis or a renewal keeps verdicts and profile.
+    // Profiles are per project; issues belong to a branch and to the way it was reached (its own
+    // analysis or the main-branch fallback), so a switch of either starts the issues from nothing.
     const same = prev !== null && prev.resolved.project.id === r.project.id;
+    const sameIssues =
+      same &&
+      branch !== null &&
+      prev.resolved.branch?.id === branch.id &&
+      prev.resolved.source === r.source;
     const issues =
       reuse !== null && prev !== null
         ? prev.issues
@@ -631,7 +638,7 @@ export class FolderSession {
               o.api,
               branch.id,
               analysisKey(r),
-              same ? prev.issues?.snapshot() : undefined,
+              sameIssues ? prev.issues?.snapshot() : undefined,
             );
     // Profiles that could not be read again keep the rows already loaded.
     const keepProfiles = reuse !== null && prev !== null && (reuse.fresh || profiles === null);
