@@ -78,6 +78,10 @@ const PROJECT_ROUTES: readonly (keyof ConnectedApi)[] = [
   'branchesByName',
   'projectProfiles',
   'issues',
+  'rule',
+  'transition',
+  'aiExplain',
+  'aiRequest',
 ];
 
 /** The test token for `fake.token`, assembled at run time like the other tests' tokens. */
@@ -331,6 +335,11 @@ export async function startFakeQualor(
           (r) => r.issueId === issueId && r.status === 'succeeded',
         );
         if (cached !== undefined) return json(res, 200, aiDto(cached));
+        // As the real route: the request already in flight for this issue and feature.
+        const inFlight = Object.values(full.aiRequests).find(
+          (r) => r.issueId === issueId && (r.status === 'queued' || r.status === 'running'),
+        );
+        if (inFlight !== undefined) return json(res, 202, aiDto(inFlight));
         aiCount += 1;
         const created: FakeAiRequest = {
           id: `ai-request-${aiCount}`,
