@@ -1235,7 +1235,7 @@ Without ast-grep, the `qualor` engine is skipped, with this reason:
 > findings are included
 
 Its security findings are still reported, and no `qualor` issue is closed until ast-grep runs. When
-the engine is required (`enabled: true`, or `QUALOR_REQUIRE_ANALYZERS`), the scan fails instead
+the engine is required (`enabled: true`), the scan fails instead
 ([How analyzers run](#how-analyzers-run)).
 
 ## SAST patterns (OpenGrep, Semgrep)
