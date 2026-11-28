@@ -28,6 +28,7 @@ const DIR = configured
 const RUN = path.join(DIR, 'run.mjs');
 const WORKER = path.join(DIR, 'worker.mjs');
 const have =
+  existsSync(WORKER) &&
   existsSync(path.join(DIR, 'node_modules/eslint-plugin-sonarjs/package.json')) &&
   existsSync(path.join(DIR, 'categories.json'));
 const required = process.env['QUALOR_REQUIRE_ANALYZERS'] === '1';
@@ -190,6 +191,12 @@ const DELETES = 'export const nums: number[] = [1, 2, 3];\ndelete nums[0];\n';
 describe.skipIf(!have && !required)('sonarjs worker', { timeout: 120_000 }, () => {
   it('is installed where QUALOR_REQUIRE_ANALYZERS=1 requires it', () => {
     if (required) expect(have, `the sonarjs pass is not installed in ${DIR}`).toBe(true);
+  });
+
+  it.runIf(have && DIR !== SOURCE)("runs this checkout's worker.mjs, not a stale install", () => {
+    expect(readFileSync(WORKER, 'utf8')).toBe(
+      readFileSync(path.join(SOURCE, 'worker.mjs'), 'utf8'),
+    );
   });
 
   it('answers ready with the sonarjs version', async () => {
@@ -375,5 +382,21 @@ describe.skipIf(!have && !required)('sonarjs worker', { timeout: 120_000 }, () =
     await worker.ask(buffer(b, 'a.js', BRANCHES, false)); // b is built again, evicting c
     expect(count('created untyped eslint')).toBe(4);
     expect(stderr()).toContain(`evicted root ${c}`);
+    expect(stderr()).not.toContain('cleared type information'); // no typed instance was held
+  });
+
+  it('clears the type information of an evicted typed root, and only then', async () => {
+    const worker = start();
+    await worker.line();
+    const project = () => repo({ 'tsconfig.json': TSCONFIG, 'a.ts': CLEAN });
+    const [a, b, c] = [project(), project(), project()];
+    const cleared = () => worker.stderr.join('').split('cleared type information').length - 1;
+    expect((await worker.ask(buffer(a, 'a.ts', CLEAN, true))).typed).toBe(true);
+    await worker.ask(buffer(b, 'a.ts', CLEAN, true));
+    expect(cleared()).toBe(0);
+    await worker.ask(buffer(c, 'a.ts', CLEAN, true)); // evicts a, which held a typed instance
+    expect(cleared()).toBe(1);
+    // The surviving typed roots still lint with type information.
+    expect(await worker.ask(buffer(b, 'a.ts', DELETES, true))).toMatchObject({ typed: true });
   });
 });

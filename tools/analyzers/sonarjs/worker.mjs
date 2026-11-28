@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { ESLint } from 'eslint';
+import { clearCaches } from '@typescript-eslint/parser';
 import {
   eslintOptions,
   lintGuarded,
@@ -45,9 +46,15 @@ function entryOf(root) {
   }
   roots.set(root, entry);
   while (roots.size > MAX_ROOTS) {
-    const [oldest] = roots.keys();
+    const [oldest, evicted] = roots.entries().next().value;
     roots.delete(oldest);
     debug(`evicted root ${oldest}`);
+    // typescript-estree keeps every type-aware program in a module-level cache, so dropping the
+    // ESLint instance frees nothing: clear it. The root that stays warm rebuilds its program once.
+    if (evicted.typed) {
+      clearCaches();
+      debug('cleared type information');
+    }
   }
   return entry;
 }

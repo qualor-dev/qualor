@@ -21,7 +21,7 @@ RUN sh /tmp/install.sh
 ENV PATH=/opt/qualor/bin:$PATH
 # Qualor's sonarjs pass into /opt/qualor/sonarjs, as deploy/scanner/Dockerfile and CI install it
 # (plan 8A/8B; tools/analyzers/install-sonarjs.sh, tools/ci.test.ts).
-COPY --chmod=0644 sonarjs/package.json sonarjs/package-lock.json sonarjs/run.mjs sonarjs/categories.mjs /tmp/sonarjs/
+COPY --chmod=0644 sonarjs/package.json sonarjs/package-lock.json sonarjs/run.mjs sonarjs/worker.mjs sonarjs/categories.mjs /tmp/sonarjs/
 RUN sh /tmp/install-sonarjs.sh && rm -rf /tmp/sonarjs /tmp/install-sonarjs.sh /tmp/install.sh /tmp/filter-trivy-checks.sh
 # Qualor's HTML and CSS linters into /opt/qualor/weblint, as deploy/scanner/Dockerfile and CI
 # install them (plan 8D; tools/analyzers/install-weblint.sh, tools/ci.test.ts).

@@ -113,7 +113,7 @@ COPY --from=gitleaks /gitleaks /opt/qualor/bin/gitleaks
 # the RSPEC metadata of the SonarJS source archive at the plugin's commit (install.sh's SONARJS_*
 # pins), checked against its SHA-256 before it is unpacked; only the rule metadata is unpacked, and
 # the archive is deleted. The same script installs it in CI (tools/ci.test.ts checks that).
-COPY --chmod=0644 tools/analyzers/sonarjs/package.json tools/analyzers/sonarjs/package-lock.json tools/analyzers/sonarjs/run.mjs tools/analyzers/sonarjs/categories.mjs /tmp/sonarjs/
+COPY --chmod=0644 tools/analyzers/sonarjs/package.json tools/analyzers/sonarjs/package-lock.json tools/analyzers/sonarjs/run.mjs tools/analyzers/sonarjs/worker.mjs tools/analyzers/sonarjs/categories.mjs /tmp/sonarjs/
 RUN sh /tmp/install-sonarjs.sh && rm -rf /tmp/sonarjs /tmp/install-sonarjs.sh
 # Qualor's HTML and CSS linters (config.md §6, plan 8D): install-weblint.sh installs stylelint with
 # the configs Qualor bundles and HTMLHint from their lockfile, without install scripts, next to the
