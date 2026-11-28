@@ -33,6 +33,7 @@ import {
   type LocalEngine,
 } from './analyze-file';
 import { SHOW_RULE_COMMAND } from './code-actions';
+import { SonarjsWorker } from './sonarjs-worker';
 import type { QualorDiagnosticData } from './diagnostics';
 import { LOCAL_ONLY, type DiagnosticsInput, type LspExtension, type LspHost } from './host';
 import { runLsp, serverCapabilities, type LspDeps } from './run';
@@ -1156,6 +1157,89 @@ describe('qualor lsp', () => {
       );
       expect(await lsp.shutdownAndExit()).toBe(0);
     }
+  });
+
+  describe('sonarjs', () => {
+    const SOURCE = 'export const a = 1;\n';
+
+    /** Opens a TypeScript file in the first folder and returns what the run skipped. */
+    async function skippedWith(flags: Partial<LspFlags>, folders: Folder[]) {
+      const rec = recording();
+      const fakes = fakeEngines();
+      const lsp = await start({
+        flags: { enginesDir: filledDir(), rulesDir: filledDir(), ...flags },
+        deps: { analyze: withFakeEngines(fakes), extension: rec.extension },
+      });
+      await lsp.initialize({ folders: folders.map((f) => f.uri) });
+      const uri = (folders[0] as Folder).file('src/app.ts');
+      await lsp.open(uri, 'typescript', SOURCE);
+      await lsp.pullUntil(uri, () => true);
+      const skipped = rec.inputs.at(-1)?.local?.skipped ?? [];
+      return { lsp, skipped };
+    }
+
+    it('skips sonarjs without --node, and starts no process', async () => {
+      const a = folderWith({ 'src/app.ts': SOURCE });
+      const spawned = vi.spyOn(SonarjsWorker.prototype, 'lint');
+      const { lsp, skipped } = await skippedWith({}, [a]);
+      expect(skipped).toContainEqual({
+        engine: 'sonarjs',
+        reason: 'sonarjs runs in trusted workspaces only',
+      });
+      expect(spawned).not.toHaveBeenCalled();
+      expect(await lsp.shutdownAndExit()).toBe(0);
+    });
+
+    it('skips sonarjs when --node does not exist', async () => {
+      const a = folderWith({ 'src/app.ts': SOURCE });
+      const missing = path.join(tmp('qualor-lsp-node-'), 'no-such-node');
+      const { lsp, skipped } = await skippedWith({ node: missing }, [a]);
+      expect(skipped).toContainEqual({
+        engine: 'sonarjs',
+        reason: `--node ${missing} does not exist`,
+      });
+      expect(await lsp.shutdownAndExit()).toBe(0);
+    });
+
+    it('withholds sonarjs when --node lies inside a workspace folder', async () => {
+      const a = folderWith({ 'src/app.ts': SOURCE });
+      const b = folderWith({ 'tools/node': 'not a real node\n' });
+      const spawned = vi.spyOn(SonarjsWorker.prototype, 'lint');
+      const { lsp, skipped } = await skippedWith({ node: path.join(b.dir, 'tools', 'node') }, [
+        a,
+        b,
+      ]);
+      expect(skipped).toContainEqual({
+        engine: 'sonarjs',
+        reason: `--node lies inside the workspace folder ${b.uri}; the editor's Node is never taken from a repository`,
+      });
+      expect(spawned).not.toHaveBeenCalled();
+      expect(await lsp.shutdownAndExit()).toBe(0);
+    });
+
+    it('runs sonarjs with one worker per session, handed to analyzeFile, and disposes it on exit', async () => {
+      const a = folderWith({ 'src/app.ts': SOURCE });
+      const dispose = vi.spyOn(SonarjsWorker.prototype, 'dispose');
+      const { analyze, calls } = fakeAnalyze();
+      const lsp = await start({
+        flags: { enginesDir: filledDir(), rulesDir: filledDir(), node: process.execPath },
+        deps: { analyze },
+      });
+      await lsp.initialize({ folders: [a.uri] });
+      const uri = a.file('src/app.ts');
+      await lsp.open(uri, 'typescript', SOURCE);
+      await lsp.pullUntil(uri, () => true);
+      await lsp.change(uri, 2, 'export const a = 2;\n');
+      await lsp.pullUntil(uri, () => true);
+      expect(calls.length).toBeGreaterThan(1);
+      for (const call of calls) expect(call.enabled).toContain('sonarjs');
+      const workers = new Set(calls.map((c) => c.deps?.sonarjs));
+      expect(workers.size).toBe(1);
+      expect([...workers][0]).toBeInstanceOf(SonarjsWorker);
+      expect(dispose).not.toHaveBeenCalled();
+      expect(await lsp.shutdownAndExit()).toBe(0);
+      expect(dispose).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('destroys its input stream itself when the session ends, even when cleaning up fails', async () => {

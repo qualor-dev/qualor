@@ -55,6 +55,8 @@ export interface FixFlags {
 export interface LspFlags {
   enginesDir: string | null;
   rulesDir: string | null;
+  /** The editor's Node, which runs the sonarjs worker; passed in a trusted workspace only. */
+  node?: string;
   logFile?: string;
 }
 
@@ -121,7 +123,7 @@ export const USAGE = `Usage:
   qualor dotnet begin [--config PATH]
   qualor dotnet end [qualor scan options]
   qualor dotnet abort [--config PATH]
-  qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--log-file FILE]
+  qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--node FILE] [--log-file FILE]
   qualor validate [--config PATH]
   qualor version
 `;
@@ -521,6 +523,7 @@ function parseLsp(args: string[]): Command {
         stdio: { type: 'boolean' },
         'engines-dir': { type: 'string' },
         'rules-dir': { type: 'string' },
+        node: { type: 'string' },
         'log-file': { type: 'string' },
       },
     }),
@@ -530,6 +533,8 @@ function parseLsp(args: string[]): Command {
     enginesDir: absolute('engines-dir', v['engines-dir']) ?? null,
     rulesDir: absolute('rules-dir', v['rules-dir']) ?? null,
   };
+  const node = absolute('node', v.node);
+  if (node !== undefined) flags.node = node;
   const logFile = absolute('log-file', v['log-file']);
   if (logFile !== undefined) flags.logFile = logFile;
   return { name: 'lsp', flags };

@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: QualorSettings = {
   serverUrl: null,
   projectKey: null,
   caFile: null,
-  localAnalysis: { qualor: true, quality: true, gitleaks: true, ruff: true },
+  localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: true, ruff: true },
   securityRulesWhileTyping: SECURITY_RULES_WHILE_TYPING_DEFAULT,
 };
 
@@ -46,6 +46,7 @@ export function parseSettings(raw: unknown): QualorSettings {
     localAnalysis: {
       qualor: flag(local['qualor'], true),
       quality: flag(local['quality'], true),
+      sonarjs: flag(local['sonarjs'], true),
       gitleaks: flag(local['gitleaks'], true),
       ruff: flag(local['ruff'], true),
     },

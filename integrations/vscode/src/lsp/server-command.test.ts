@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { launchChanged } from './client-logic';
 import { lspEnv, serverCommand, type ServerCommandInput } from './server-command';
 
 function linux(over: Partial<ServerCommandInput> = {}): ServerCommandInput {
@@ -31,13 +32,15 @@ function windows(over: Partial<ServerCommandInput> = {}): ServerCommandInput {
   });
 }
 
-const tail = (engines: string, rules: string, log: string) => [
+/** The LSP arguments; `node` (the editor's Node) is passed in a trusted workspace only. */
+const tail = (engines: string, rules: string, log: string, node: string | null = '/node') => [
   'lsp',
   '--stdio',
   '--engines-dir',
   engines,
   '--rules-dir',
   rules,
+  ...(node === null ? [] : ['--node', node]),
   '--log-file',
   log,
 ];
@@ -51,6 +54,26 @@ describe('serverCommand', () => {
       env: expect.any(Object),
       args: tail('/ext/engines', '/ext/rules', '/logs/lsp.log'),
     }));
+
+  it("passes --node, the editor's Node, only in a trusted workspace", () => {
+    const trusted = serverCommand(linux({ nodePath: '/editor/node' }));
+    const untrusted = serverCommand(linux({ nodePath: '/editor/node', trusted: false }));
+    if (!trusted.ok || !untrusted.ok) throw new Error('no command');
+    expect(trusted.args).toEqual(
+      tail('/ext/engines', '/ext/rules', '/logs/lsp.log', '/editor/node'),
+    );
+    expect(untrusted.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log', null));
+    expect(untrusted.args).not.toContain('--node');
+  });
+
+  it('restarts the LSP when trust is granted: the launch command gains --node', () => {
+    const untrusted = serverCommand(linux({ trusted: false }));
+    const log = (): void => undefined;
+    expect(launchChanged(untrusted, () => serverCommand(linux({ trusted: true })), log)).toBe(true);
+    expect(launchChanged(untrusted, () => serverCommand(linux({ trusted: false })), log)).toBe(
+      false,
+    );
+  });
 
   it('uses qualor.exe on Windows', () => {
     const r = serverCommand(windows());
@@ -69,7 +92,7 @@ describe('serverCommand', () => {
   it('keeps the bundled engines in an untrusted workspace', () => {
     const r = serverCommand(linux({ enginesPath: '/work/repo/evil', trusted: false }));
     expect(r).toMatchObject({ ok: true });
-    if (r.ok) expect(r.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log'));
+    if (r.ok) expect(r.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log', null));
   });
 
   it('refuses an engines or CLI path inside a workspace folder, ignoring case on Windows', () => {
@@ -219,7 +242,7 @@ describe('serverCommand', () => {
         platform({ cliPath: '/opt/qualor', enginesPath: '/opt/engines', trusted: false }),
       );
       if (untrusted.ok) {
-        expect(untrusted.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log'));
+        expect(untrusted.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log', null));
       }
       expect(untrusted).toMatchObject({ ok: true, cli: 'cliPath' });
     });

@@ -26,6 +26,7 @@ export function readRawSettings(scope: vscode.Uri | undefined): RawSettings {
     localAnalysis: {
       qualor: configuration.get<boolean>('localAnalysis.qualor', true),
       quality: configuration.get<boolean>('localAnalysis.quality', true),
+      sonarjs: configuration.get<boolean>('localAnalysis.sonarjs', true),
       gitleaks: configuration.get<boolean>('localAnalysis.gitleaks', true),
       ruff: configuration.get<boolean>('localAnalysis.ruff', true),
     },

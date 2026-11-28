@@ -46,10 +46,11 @@ import {
 } from './analyze-file';
 import { directoryProblem } from './engines';
 import { createLspWorkDir, encodeBuffer } from './mirror';
+import type { SonarjsWorker, WorkerOutcome, WorkerRequest } from './sonarjs-worker';
 
 const tmp = useTempDirs();
 
-const ALL: readonly Exclude<LocalEngine, 'quality'>[] = ['qualor', 'gitleaks', 'ruff'];
+const ALL: readonly Exclude<LocalEngine, 'quality' | 'sonarjs'>[] = ['qualor', 'gitleaks', 'ruff'];
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
 const SECRET = 'qk7-abcdefgh1234';
 /** The qualor.yml every repository below holds, and the configuration it loads to. */
@@ -199,6 +200,152 @@ describe('applicableEngines', () => {
     expect(applicableEngines('typescript', all)).toEqual(['qualor', 'gitleaks']);
     expect(applicableEngines('other', all)).toEqual(['gitleaks']);
     expect(applicableEngines('python', new Set<LocalEngine>(['ruff']))).toEqual(['ruff']);
+  });
+});
+
+describe('analyzeFile with the sonarjs worker', () => {
+  const TS = 'export function f(): number {\n  const unused = 1;\n  return 2;\n}\n';
+  const only = ['sonarjs'] as const;
+
+  /** An engines directory that holds sonarjs/worker.mjs, as the VSIX does. */
+  function enginesWithWorker(): string {
+    const dir = tmp('qualor-lsp-engines-');
+    writeTree(dir, { 'sonarjs/worker.mjs': '// the worker\n' });
+    return dir;
+  }
+
+  /** A worker that answers each request with `answer`, recording the requests. */
+  function fakeWorker(answer: (req: WorkerRequest) => WorkerOutcome) {
+    const requests: WorkerRequest[] = [];
+    const lint = vi.fn((req: WorkerRequest) => {
+      requests.push(req);
+      return Promise.resolve(answer(req));
+    });
+    return { worker: { lint } as unknown as SonarjsWorker, requests, lint };
+  }
+
+  const found = (req: WorkerRequest): WorkerOutcome => ({
+    id: req.id,
+    ok: true,
+    typed: false,
+    rules: [{ id: 'S1481', shortDescription: { text: 'Unused local variables' } }],
+    results: [
+      {
+        ruleId: 'S1481',
+        level: 'warning',
+        message: { text: 'Remove the unused local variable "unused".' },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: 'src/a.ts' },
+              region: { startLine: 2, startColumn: 9, endLine: 2, endColumn: 15 },
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  it('applies to JavaScript and TypeScript only', () => {
+    const on = new Set<LocalEngine>(['sonarjs']);
+    expect(applicableEngines('typescript', on)).toEqual(['sonarjs']);
+    expect(applicableEngines('javascript', on)).toEqual(['sonarjs']);
+    expect(applicableEngines('python', on)).toEqual([]);
+  });
+
+  it('skips sonarjs without a worker (an untrusted workspace), spawning nothing', async () => {
+    const repo = repoWith({ 'src/a.ts': TS });
+    const result = await analyzeFile(
+      input(repo, 'src/a.ts', { enabled: only, enginesDir: enginesWithWorker() }),
+    );
+    expect(result.skipped).toEqual([
+      { engine: 'sonarjs', reason: 'sonarjs runs in trusted workspaces only' },
+    ]);
+    expect(result.findings).toEqual([]);
+  });
+
+  it('skips sonarjs when sonarjs/worker.mjs is not in the engines directory', async () => {
+    const repo = repoWith({ 'src/a.ts': TS });
+    const { worker, lint } = fakeWorker(found);
+    const result = await analyzeFile(input(repo, 'src/a.ts', { enabled: only }), {
+      sonarjs: worker,
+    });
+    expect(result.skipped).toEqual([
+      { engine: 'sonarjs', reason: 'sonarjs/worker.mjs is not in the engines directory' },
+    ]);
+    expect(lint).not.toHaveBeenCalled();
+  });
+
+  it('lints the real file with the buffer text and reports its findings as the scan would', async () => {
+    const repo = repoWith({ 'src/a.ts': TS });
+    const buffer = `${TS}// edited
+`;
+    const { worker, requests } = fakeWorker(found);
+    const result = await analyzeFile(
+      input(repo, 'src/a.ts', { enabled: only, enginesDir: enginesWithWorker(), text: buffer }),
+      { sonarjs: worker },
+    );
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      root: repo,
+      filePath: path.join(repo, 'src', 'a.ts'),
+      text: buffer,
+      typeChecking: true,
+    });
+    expect(result.skipped).toEqual([]);
+    expect(
+      result.findings.map((f) => [f.ruleKey, f.source, f.finding.location?.startLine]),
+    ).toEqual([['sonarjs:S1481', 'sonarjs', 2]]);
+    expect(result.timingsMs.sonarjs).toBeTypeOf('number');
+  });
+
+  it('follows qualor.yml: typeChecking false is sent untyped, analyzers.sonarjs.enabled false skips', async () => {
+    const repo = repoWith({ 'src/a.ts': TS });
+    const { worker, requests } = fakeWorker(found);
+    const untyped = parseConfig({ version: 1, analyzers: { sonarjs: { typeChecking: false } } });
+    await analyzeFile(
+      input(repo, 'src/a.ts', { enabled: only, enginesDir: enginesWithWorker(), config: untyped }),
+      { sonarjs: worker },
+    );
+    expect(requests[0]?.typeChecking).toBe(false);
+    const off = parseConfig({ version: 1, analyzers: { sonarjs: { enabled: false } } });
+    const result = await analyzeFile(
+      input(repo, 'src/a.ts', { enabled: only, enginesDir: enginesWithWorker(), config: off }),
+      { sonarjs: worker },
+    );
+    expect(result.skipped.map((s) => s.engine)).toEqual(['sonarjs']);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('gives the reason of a worker that keeps stopping', async () => {
+    const repo = repoWith({ 'src/a.ts': TS });
+    const { worker } = fakeWorker(() => ({ stopped: 'the sonarjs worker keeps stopping' }));
+    const result = await analyzeFile(
+      input(repo, 'src/a.ts', { enabled: only, enginesDir: enginesWithWorker() }),
+      { sonarjs: worker },
+    );
+    expect(result.findings).toEqual([]);
+    expect(result.skipped).toEqual([
+      { engine: 'sonarjs', reason: 'the sonarjs worker keeps stopping' },
+    ]);
+  });
+
+  it('rejects when the run is aborted, and sends the worker no request after that', async () => {
+    const repo = repoWith({ 'src/a.ts': TS });
+    const { worker, lint } = fakeWorker(found);
+    const controller = new AbortController();
+    controller.abort(new Error('superseded'));
+    await expect(
+      analyzeFile(
+        input(repo, 'src/a.ts', {
+          enabled: only,
+          enginesDir: enginesWithWorker(),
+          signal: controller.signal,
+        }),
+        { sonarjs: worker },
+      ),
+    ).rejects.toThrow('superseded');
+    expect(lint).not.toHaveBeenCalled();
   });
 });
 

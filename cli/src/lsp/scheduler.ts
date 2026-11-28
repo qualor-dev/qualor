@@ -27,7 +27,7 @@ export const MAX_CONCURRENT_DOCUMENTS = 2;
 /**
  * open, save: every enabled engine; change: without qualor (the security rules) when
  * !securityRulesWhileTyping. The quality rules run on every trigger: they are ast-grep's, cheap
- * enough to run while typing.
+ * enough to run while typing. So does sonarjs, whose warm worker lints in about a fifth of a second.
  */
 export function enginesFor(trigger: Trigger, s: QualorSettings): ReadonlySet<LocalEngine> {
   const engines = new Set(enabledEngines(s));

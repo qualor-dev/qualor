@@ -361,6 +361,20 @@ describe('mergeFile', () => {
     expect(out.map((f) => f.ruleKey)).toEqual(['qualor:java.long-method']);
   });
 
+  it('a deactivated sonarjs rule in the bound profile hides its local finding', () => {
+    const sonar = (line: number, ruleId: string): LocalFinding => ({
+      ...local(line, {}, 'sonarjs', ruleId),
+      source: 'sonarjs',
+      quality: 'maintainability',
+    });
+    const rows: ProfileRow[] = [
+      { ruleKey: 'sonarjs:S1481', active: false, severityOverride: null, scope: 'all' },
+    ];
+    const r = result([sonar(2, 'S1481'), sonar(4, 'S3776')], ['sonarjs'], 'typescript');
+    const out = mergeFile(base({ result: r, profiles: prof('activate', rows) }));
+    expect(out.map((f) => f.ruleKey)).toEqual(['sonarjs:S3776']);
+  });
+
   it('shows the server qualor issue of a quality rule unless the quality engine ran, and of a security rule unless the security rules ran', () => {
     const quality = issue(2, { quality: 'maintainability' });
     const security = issue(4, { quality: 'security', ruleKey: 'qualor:r2' });

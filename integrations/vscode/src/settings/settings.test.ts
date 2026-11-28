@@ -22,7 +22,7 @@ function raw(
     serverUrl: { user: undefined, workspace: undefined, folder: undefined, ...serverUrl },
     projectKey: '',
     caFile: '',
-    localAnalysis: { qualor: true, quality: true, gitleaks: true, ruff: true },
+    localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: true, ruff: true },
     securityRulesWhileTyping: DEFAULT,
     ...extra,
   };
@@ -153,12 +153,24 @@ describe('toLspSettings', () => {
     expect(toLspSettings(raw({}), untrusted).localAnalysis).toEqual({
       qualor: true,
       quality: true,
+      sonarjs: true,
       gitleaks: true,
       ruff: true,
     });
     expect(
       toLspSettings(
-        raw({}, { localAnalysis: { qualor: true, quality: false, gitleaks: true, ruff: true } }),
+        raw(
+          {},
+          {
+            localAnalysis: {
+              qualor: true,
+              quality: false,
+              sonarjs: true,
+              gitleaks: true,
+              ruff: true,
+            },
+          },
+        ),
         untrusted,
       ).localAnalysis.quality,
     ).toBe(false);
@@ -177,7 +189,7 @@ describe('toLspSettings', () => {
       serverUrl: A,
       projectKey: null,
       caFile: null,
-      localAnalysis: { qualor: true, quality: true, gitleaks: true, ruff: true },
+      localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: true, ruff: true },
       securityRulesWhileTyping: DEFAULT,
     }));
 

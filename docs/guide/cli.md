@@ -141,7 +141,7 @@ It prints the CLI version, its platform and the bundled grammars.
 ## `qualor lsp`
 
 ```text
-qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--log-file FILE]
+qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--node FILE] [--log-file FILE]
 ```
 
 The language server the Qualor extension for VS Code starts. You do not run it by hand; the
@@ -152,6 +152,7 @@ extension is not released yet.
 | `--stdio` | Speak LSP over stdin and stdout, the only transport. |
 | `--engines-dir DIR` | Absolute directory with OpenGrep, Gitleaks and Ruff. Engines come only from here, never from `PATH` or the repository. Without it, no local analysis runs. |
 | `--rules-dir DIR` | Absolute directory of Qualor's security rules pack. Without it, Qualor's security rules do not run locally. |
+| `--node FILE` | Absolute path of the Node that runs the sonarjs check of JavaScript and TypeScript files. The extension passes it in a trusted workspace only; it is never taken from the repository. Without it, sonarjs does not run in the editor. |
 | `--log-file FILE` | Append the log here. It never holds a token or a secret. |
 
 With a server URL and a token from the editor, it also shows that server's issues next to the local findings. It calls only that server.

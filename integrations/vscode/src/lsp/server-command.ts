@@ -154,6 +154,9 @@ export function serverCommand(input: ServerCommandInput): ServerCommand {
     enginesDir,
     '--rules-dir',
     rulesDir,
+    // The editor's Node runs the sonarjs worker; a repository's workspace settings cannot change it,
+    // and an untrusted workspace gets none (the engine is then skipped).
+    ...(input.trusted ? ['--node', input.nodePath] : []),
     '--log-file',
     input.logFile,
   ];
