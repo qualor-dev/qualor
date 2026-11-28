@@ -18,6 +18,7 @@ import {
   GITLEAKS_NOT_INSTALLED,
   gitleaksRepoFiles,
 } from '../analyzers/gitleaks';
+import { GO_RUNNER_NOT_INSTALLED, goToolNotInstalled } from '../analyzers/golang';
 import { fileLines, normalizeCaptures } from '../analyzers/normalize';
 import { AST_GREP_NOT_INSTALLED } from '../analyzers/qualor-quality';
 import {
@@ -49,19 +50,60 @@ import { silentLogger, type Logger } from '../log';
 import { maskSecrets, prepareSecrets } from '../review/redact';
 import { scrubFindingRuleIds } from '../scan/report';
 import { directoryProblem, resolveEngine } from './engines';
+import {
+  javaGoAnalyzers,
+  javaGoProblem,
+  runOnDisk,
+  toolchains,
+  type JavaGoEngine,
+} from './java-go';
 import { copyIntoMirror, createRunDir, encodeBuffer, readDiskCopy, writeMirror } from './mirror';
 import { createWarmSonarjsAnalyzer, type SonarjsWorker } from './sonarjs-worker';
+import type { ToolchainFolder } from './toolchains';
+
+export { GO_UNSAVED } from './java-go';
 
 /**
  * The local engines, in the order the results list them. `quality` is Qualor's code quality rules
  * (ast-grep), `qualor` its security rules (OpenGrep); both report as engine `qualor`. `sonarjs` is the
- * sonarjs pass for JavaScript and TypeScript, run by a warm worker in trusted workspaces.
+ * sonarjs pass for JavaScript and TypeScript, run by a warm worker in trusted workspaces. `pmd`
+ * (Java), `staticcheck` and `govet` (Go) run in trusted workspaces on the developer's own Java and
+ * Go toolchain.
  */
-export const LOCAL_ENGINES = ['qualor', 'quality', 'sonarjs', 'gitleaks', 'ruff'] as const;
+export const LOCAL_ENGINES = [
+  'qualor',
+  'quality',
+  'sonarjs',
+  'gitleaks',
+  'ruff',
+  'pmd',
+  'staticcheck',
+  'govet',
+] as const;
 export type LocalEngine = (typeof LOCAL_ENGINES)[number];
 
+/** Engines that only run on open and save, never while typing. */
+export const ON_SAVE_ENGINES: ReadonlySet<LocalEngine> = new Set<LocalEngine>([
+  'pmd',
+  'staticcheck',
+  'govet',
+]);
+/** On-disk engines: they read the saved package, never the buffer's copy. */
+export const DISK_ENGINES: ReadonlySet<LocalEngine> = new Set<LocalEngine>([
+  'staticcheck',
+  'govet',
+]);
+
+/** The reason an engine that runs the developer's own tools does not run without `--node`. */
+export const untrusted = (engine: LocalEngine): string =>
+  `${engine} runs in trusted workspaces only`;
+
 export interface EngineSet {
-  /** Absolute directory holding opengrep[.exe], ast-grep[.exe], gitleaks[.exe], ruff[.exe]. Engines are resolved only here. */
+  /**
+   * Absolute directory holding opengrep[.exe], ast-grep[.exe], gitleaks[.exe], ruff[.exe],
+   * sonarjs/worker.mjs, pmd/ (conf/ and lib/), staticcheck[.exe] and golang/run.mjs (contracts
+   * §C10). Engines are resolved only here.
+   */
   enginesDir: string;
   /** Absolute directory of the extracted qualor-rules pack (holds manifest.json). */
   rulesDir: string;
@@ -107,6 +149,12 @@ export interface AnalyzeFileDeps {
    * it is the only engine that runs the editor's own Node.
    */
   sonarjs?: SonarjsWorker;
+  /**
+   * Present only in a trusted workspace (`--node`): the editor's Node, which runs the Go runner,
+   * and every workspace folder, inside which no Java, Go toolchain or Go cache is ever taken.
+   * Without it, PMD, staticcheck and go vet are skipped.
+   */
+  trusted?: { node: string; folders: readonly ToolchainFolder[] };
   /** The CLI's environment; `process.env` by default. */
   env?: Readonly<Record<string, string | undefined>>;
   log?: Logger;
@@ -115,17 +163,30 @@ export interface AnalyzeFileDeps {
   onSecrets?: (texts: readonly string[]) => void;
 }
 
+/** What the editor's adapters need besides the engines: the folder, the work directory, trust. */
+export interface EditorAnalyzerContext {
+  /** The workspace folder (`AnalyzeFileInput.root`): repository rulesets are read here. */
+  root: string;
+  /** The LSP's own work directory (`AnalyzeFileInput.workDir`). */
+  workDir: string;
+  env: Readonly<Record<string, string | undefined>>;
+  trusted?: AnalyzeFileDeps['trusted'];
+}
+
 /** The scan analyses files up to this size (config.md §3.1); the editor analyses no larger buffer. */
 export const LSP_MAX_BUFFER_BYTES = MAX_ANALYZED_BYTES;
 /** Caps every engine's qualor.yml timeout while editing. */
 export const LSP_ENGINE_TIMEOUT_SECONDS = 60;
-/** The binary each engine runs, looked up in the engines directory only. */
+/** The binary (or the file or folder) each engine runs, looked up in the engines directory only. */
 export const ENGINE_BINARIES: Readonly<Record<LocalEngine, string>> = {
   qualor: 'opengrep',
   quality: 'ast-grep',
   sonarjs: 'sonarjs/worker.mjs',
   gitleaks: 'gitleaks',
   ruff: 'ruff',
+  pmd: 'pmd/lib',
+  staticcheck: 'staticcheck',
+  govet: 'golang/run.mjs',
 };
 
 /**
@@ -137,7 +198,7 @@ export const HELD_LOG_BYTES = 256 * 1024;
 
 const BINARIES: ReadonlySet<string> = new Set(Object.values(ENGINE_BINARIES));
 /** The reason sonarjs does not run without the editor's Node (`--node`, passed in a trusted workspace only). */
-export const SONARJS_UNTRUSTED = 'sonarjs runs in trusted workspaces only';
+export const SONARJS_UNTRUSTED = untrusted('sonarjs');
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
 
 const notInEnginesDir = (engine: LocalEngine): string =>
@@ -155,6 +216,9 @@ const LSP_REASONS: ReadonlyMap<string, string> = new Map([
   [RUFF_NOT_INSTALLED, notInEnginesDir('ruff')],
   [RUFF_NOT_INSTALLED_REPO_BINARY, notInEnginesDir('ruff')],
   [QUALOR_RULES_NOT_INSTALLED, 'the rules directory has no Qualor rules pack'],
+  [GO_RUNNER_NOT_INSTALLED, notInEnginesDir('govet')],
+  [goToolNotInstalled('staticcheck', false), notInEnginesDir('staticcheck')],
+  [goToolNotInstalled('staticcheck', true), notInEnginesDir('staticcheck')],
 ]);
 
 const isLocalEngine = (id: string): id is LocalEngine =>
@@ -164,6 +228,8 @@ function applies(engine: LocalEngine, language: Language): boolean {
   if (engine === 'qualor' || engine === 'quality') return QUALOR_LANGUAGES.includes(language);
   if (engine === 'ruff') return language === 'python';
   if (engine === 'sonarjs') return language === 'javascript' || language === 'typescript';
+  if (engine === 'pmd') return language === 'java';
+  if (engine === 'staticcheck' || engine === 'govet') return language === 'go';
   return true; // gitleaks: secrets live in any file
 }
 
@@ -175,9 +241,14 @@ export function applicableEngines(
   return LOCAL_ENGINES.filter((e) => enabled.has(e) && applies(e, language));
 }
 
-/** The scan's adapters, set for one file: the pack's rules of its language, Gitleaks on the file. */
+/**
+ * The scan's adapters, set for one file: the pack's rules of its language, Gitleaks on the file,
+ * PMD started on the developer's Java with the folder's rulesets, and the Go engines with the
+ * developer's build and staticcheck caches on the editor's Node.
+ */
 export function localAnalyzers(
   engines: EngineSet,
+  editor: EditorAnalyzerContext,
 ): Record<Exclude<LocalEngine, 'sonarjs'>, Analyzer> {
   return {
     qualor: createQualorAnalyzer({
@@ -192,6 +263,7 @@ export function localAnalyzers(
     }),
     gitleaks: createGitleaksAnalyzer({ target: 'file' }),
     ruff: ruffAnalyzer,
+    ...javaGoAnalyzers(engines.enginesDir, editor),
   };
 }
 
@@ -306,6 +378,20 @@ function preflight(
   return problem === null ? null : `analyzers.${configId}: ${problem}`;
 }
 
+const isJavaGo = (id: LocalEngine): id is JavaGoEngine => id === 'pmd' || DISK_ENGINES.has(id);
+
+/**
+ * Why PMD or a Go engine cannot run in this editor, once `preflight` passed, or null: no trust
+ * (`--node`), then `javaGoProblem`.
+ */
+function editorProblem(
+  id: LocalEngine,
+  o: { trusted: boolean } & Parameters<typeof javaGoProblem>[1],
+): string | null {
+  if (!isJavaGo(id)) return null;
+  return o.trusted ? javaGoProblem(id, o) : untrusted(id);
+}
+
 /**
  * The logger the runner, the adapters and the normaliser get. Their lines are held and written
  * at debug: each outcome comes back in `skipped`, which the caller logs once per folder and engine
@@ -401,93 +487,155 @@ class HeldLines {
   }
 }
 
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** The engines of one pass and what every pass of the analysis shares. */
 interface Run {
   input: AnalyzeFileInput;
   file: InScope;
-  bytes: Uint8Array;
   analyzers: readonly Analyzer[];
-  env: Readonly<Record<string, string | undefined>>;
+  env: Env;
+  /** The analysis's held log (`heldLog`), which the engines of every pass write to. */
+  logger: Logger;
+  /** Where a run directory that cannot be removed is reported. */
   log: Logger;
-  deps: AnalyzeFileDeps;
+  probes: ProbeCache | undefined;
 }
 
-/**
- * The engines on a private copy of the buffer (and, for Gitleaks, the repository files it reads),
- * normalised as the scan normalises them, with secret rule ids scrubbed. The copy is removed once
- * the runner has settled, so no engine process still holds it.
- */
-async function runOnCopy(r: Run): Promise<{
+/** What one pass found, normalised as the scan normalises it. */
+interface Pass {
   engines: ReportEngine[];
   /** The local engine of each entry of `engines` (a capture's variant, else its engine id). */
   ids: string[];
   findings: ReportFinding[];
-}> {
-  const { root, relPath, config, engines, workDir, signal } = r.input;
-  const held = heldLog(r.log);
+  /** The secret texts its engines found, and whether a secret engine's output could not be read. */
+  secrets: { texts: readonly string[]; unknown: boolean };
+}
+
+/** Where the engines of a pass run: the root and the file they see, and how they find binaries. */
+export interface PassSite {
+  root: string;
+  file: ScopeFile;
+  env: Env;
+  /** The pass's own directory below the LSP work directory; the runner's work directories go here. */
+  runDir: string;
+  resolveBinary: (name: string) => string | null;
+  readLines: (repoPath: string) => readonly string[] | null;
+}
+
+async function runPass(r: Run, site: PassSite): Promise<Pass> {
+  const { config, signal } = r.input;
+  const captures = await runAnalyzers(r.analyzers, {
+    root: site.root,
+    config,
+    files: [site.file],
+    log: r.logger,
+    env: site.env,
+    tempRoot: site.runDir,
+    signalHandlers: false,
+    signal,
+    resolveBinary: site.resolveBinary,
+    confineRoots: [r.input.root],
+    maxTimeoutSeconds: LSP_ENGINE_TIMEOUT_SECONDS,
+    ...(r.probes !== undefined && { probes: r.probes }),
+  });
+  signal.throwIfAborted();
+  const secrets: Pass['secrets'] = { texts: [], unknown: false };
+  const normalized = normalizeCaptures(captures, {
+    repoRoot: site.root,
+    readLines: site.readLines,
+    knownPaths: new Set([site.file.path]),
+    log: r.logger,
+    onSecrets: (texts, unknown) => {
+      secrets.texts = texts;
+      secrets.unknown = unknown;
+    },
+  });
+  return {
+    engines: normalized.engines,
+    ids: captures.map((c) => c.variant ?? c.engineId),
+    findings: normalized.findings,
+    secrets,
+  };
+}
+
+/**
+ * The engines on a private copy of the buffer (and, for Gitleaks, the repository files it reads).
+ * The copy is removed once the runner has settled, so no engine process still holds it.
+ */
+async function runOnCopy(r: Run, bytes: Uint8Array): Promise<Pass> {
+  const { root, relPath, config, engines, workDir } = r.input;
   // Engines may report real paths; the copy's root is one too (an 8.3 or linked temp directory).
   const runDir = real(createRunDir(workDir));
   try {
-    const { mirrorRoot, absPath } = writeMirror(runDir, relPath, r.bytes);
+    const { mirrorRoot, absPath } = writeMirror(runDir, relPath, bytes);
     if (r.analyzers.some((a) => a.id === 'gitleaks')) {
       copyIntoMirror(root, mirrorRoot, gitleaksRepoFiles(root, config, r.env));
     }
-    const file: ScopeFile = { ...r.file, absPath, size: r.bytes.length };
-    const captures = await runAnalyzers(r.analyzers, {
+    const file: ScopeFile = { ...r.file, absPath, size: bytes.length };
+    const rootLines = fileLines(root);
+    return await runPass(r, {
       root: mirrorRoot,
-      config,
-      files: [file],
-      log: held.logger,
+      file,
       env: r.env,
-      tempRoot: runDir,
-      signalHandlers: false,
-      signal,
+      runDir,
       resolveBinary: (name) =>
         BINARIES.has(name) ? resolveEngine(engines.enginesDir, name, { root }) : null,
-      confineRoots: [root],
-      maxTimeoutSeconds: LSP_ENGINE_TIMEOUT_SECONDS,
-      ...(r.deps.probes !== undefined && { probes: r.deps.probes }),
-    });
-    signal.throwIfAborted();
-    const rootLines = fileLines(root);
-    const found: { texts: readonly string[]; unknown: boolean } = { texts: [], unknown: false };
-    const normalized = normalizeCaptures(captures, {
-      repoRoot: mirrorRoot,
       readLines: (p) => (p === file.path ? readSourceLines(absPath) : rootLines(p)),
-      knownPaths: new Set([file.path]),
-      log: held.logger,
-      onSecrets: (texts, unknown) => {
-        found.texts = texts;
-        found.unknown = unknown;
-      },
     });
-    if (found.texts.length > 0) r.deps.onSecrets?.(found.texts);
-    if (!found.unknown) held.write(found.texts);
-    return {
-      ...scrubFindingRuleIds(normalized, found.texts),
-      ids: captures.map((c) => c.variant ?? c.engineId),
-    };
+  } finally {
+    releaseWorkDir(runDir, r.log);
+  }
+}
+
+/**
+ * The passes, run at the same time and all settled (so no engine of the analysis still runs when
+ * this returns or rejects), with the first rejection rethrown. Their engine log lines are held in
+ * one log and written once every secret any of them found is known, masked with all of them;
+ * secret rule ids are scrubbed with all of them too.
+ */
+async function runPasses(
+  passes: readonly ((logger: Logger) => Promise<Pass>)[],
+  log: Logger,
+  onSecrets: AnalyzeFileDeps['onSecrets'],
+): Promise<Omit<Pass, 'secrets'>> {
+  const held = heldLog(log);
+  try {
+    const settled = await Promise.allSettled(passes.map((pass) => pass(held.logger)));
+    const failed = settled.find((s) => s.status === 'rejected');
+    if (failed !== undefined) throw failed.reason;
+    const done = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []));
+    const texts = [...new Set(done.flatMap((p) => p.secrets.texts))];
+    if (texts.length > 0) onSecrets?.(texts);
+    if (!done.some((p) => p.secrets.unknown)) held.write(texts);
+    const scrubbed = scrubFindingRuleIds(
+      { engines: done.flatMap((p) => p.engines), findings: done.flatMap((p) => p.findings) },
+      texts,
+    );
+    return { ...scrubbed, ids: done.flatMap((p) => p.ids) };
   } finally {
     held.drop();
-    releaseWorkDir(runDir, r.log);
   }
 }
 
 /**
  * Contracts §C4: one buffer through the scan's own scope rules, adapters, normaliser and
  * fingerprints, so its findings are those `qualor scan` would report for the saved file. Engines
- * come only from `engines.enginesDir`, run on a private copy below `workDir` (nothing is written
- * into the folder), install no signal handler and are killed when `signal` aborts; the promise
- * then rejects with `signal.reason`.
+ * come only from `engines.enginesDir` (Java and Go are the developer's), run on a private copy
+ * below `workDir` (nothing is written into the folder), install no signal handler and are killed
+ * when `signal` aborts; the promise then rejects with `signal.reason`. staticcheck and go vet read
+ * the saved package in the folder instead, and only while the buffer equals the saved file.
  */
 export async function analyzeFile(
   input: AnalyzeFileInput,
   deps: AnalyzeFileDeps = {},
 ): Promise<AnalyzeFileResult> {
-  const { root, relPath, text, config, engines, signal } = input;
+  const { root, relPath, text, config, engines, workDir, signal } = input;
   const log = deps.log ?? silentLogger;
   const env = deps.env ?? process.env;
   signal.throwIfAborted();
-  const bytes = encodeBuffer(text, readDiskCopy(root, relPath));
+  const disk = readDiskCopy(root, relPath);
+  const bytes = encodeBuffer(text, disk);
   const scope = scopeOne({ root, relPath, config, content: bytes, log });
   if (!scope.inScope) {
     return { inScope: false, file: null, findings: [], skipped: [], timingsMs: {} };
@@ -498,7 +646,7 @@ export async function analyzeFile(
     const skipped = applicable.map((engine) => ({ engine, reason: TOO_LARGE }));
     return inScopeResult(scope.file, [], skipped, {});
   }
-  const local = localAnalyzers(engines);
+  const local = localAnalyzers(engines, { root, workDir, env, trusted: deps.trusted });
   const directories: DirectoryProblems = {
     engines: directoryProblem(engines.enginesDir, root, 'engines'),
     rules:
@@ -506,28 +654,45 @@ export async function analyzeFile(
         ? directoryProblem(engines.rulesDir, root, 'rules')
         : null,
   };
+  const tools = toolchains(env, deps.trusted?.folders ?? []);
+  const editor = {
+    trusted: deps.trusted !== undefined,
+    enginesDir: engines.enginesDir,
+    tools,
+    unsaved: disk === null || Buffer.compare(disk, bytes) !== 0,
+  };
   const skipped: Skip[] = [];
-  const runnable: Analyzer[] = [];
+  const onCopy: Analyzer[] = [];
+  const onDisk: Analyzer[] = [];
   for (const id of applicable) {
     const replaced = deps.analyzers?.[id];
     const analyzer = replaced ?? (id === 'sonarjs' ? warmSonarjs(input, deps) : local[id]);
     const reason =
       preflight(id, analyzer, input, env, directories) ??
-      (id === 'sonarjs' && replaced === undefined ? sonarjsProblem(analyzer, engines) : null);
-    if (reason === null && analyzer !== undefined) runnable.push(analyzer);
-    else skipped.push({ engine: id, reason: reason ?? SONARJS_UNTRUSTED });
+      (id === 'sonarjs' && replaced === undefined ? sonarjsProblem(analyzer, engines) : null) ??
+      editorProblem(id, editor);
+    if (reason === null && analyzer !== undefined) {
+      (DISK_ENGINES.has(id) ? onDisk : onCopy).push(analyzer);
+    } else {
+      skipped.push({ engine: id, reason: reason ?? SONARJS_UNTRUSTED });
+    }
   }
-  if (runnable.length === 0) return inScopeResult(scope.file, [], skipped, {});
+  if (onCopy.length === 0 && onDisk.length === 0) {
+    return inScopeResult(scope.file, [], skipped, {});
+  }
 
-  const ran = await runOnCopy({
-    input,
-    file: scope.file,
-    bytes,
-    analyzers: runnable,
-    env,
-    log,
-    deps,
-  });
+  const run = { input, file: scope.file, env, log, probes: deps.probes };
+  const passes: ((logger: Logger) => Promise<Pass>)[] = [];
+  if (onCopy.length > 0) {
+    passes.push((logger) => runOnCopy({ ...run, analyzers: onCopy, logger }, bytes));
+  }
+  if (onDisk.length > 0) {
+    const on = { file: scope.file, size: bytes.length, env, tools, node: deps.trusted?.node, log };
+    passes.push((logger) =>
+      runOnDisk(input, on, (site) => runPass({ ...run, analyzers: onDisk, logger }, site)),
+    );
+  }
+  const ran = await runPasses(passes, log, deps.onSecrets);
   const timingsMs: AnalyzeFileResult['timingsMs'] = {};
   const qualityRules = new Set<string>();
   ran.engines.forEach((e, i) => {

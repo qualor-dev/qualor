@@ -670,7 +670,10 @@ export function describeWithQualorRules(): typeof describe {
  */
 export function localEnginesDir(): string | null {
   const dirs = new Set<string>();
-  for (const name of Object.values(ENGINE_BINARIES)) {
+  // The three the suite runs: the other engines' files (sonarjs/worker.mjs, pmd/lib,
+  // golang/run.mjs) are not on PATH, and their suites build an engines directory of their own.
+  for (const engine of ['qualor', 'gitleaks', 'ruff'] as const) {
+    const name = ENGINE_BINARIES[engine];
     const bin = resolveBinary(name, { root: process.cwd(), env: process.env });
     if (bin === null) return null;
     dirs.add(path.dirname(bin));

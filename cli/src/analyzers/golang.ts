@@ -21,6 +21,15 @@ export type GoTool = 'staticcheck' | 'govet' | 'gosec';
 /** Where the qualor/scanner image installs Qualor's Go runner (config.md §4 QUALOR_GO_DIR). */
 export const DEFAULT_GO_DIR = '/opt/qualor/go';
 
+/** The skip reason of a QUALOR_GO_DIR without run.mjs. */
+export const GO_RUNNER_NOT_INSTALLED = "Qualor's Go runner is not installed (qualor/scanner image)";
+
+/** The skip reason of a Go tool (go, staticcheck, gosec) that is not installed. */
+export function goToolNotInstalled(name: string, repositoryCopy: boolean): string {
+  const base = `${name} is not installed (${name} on PATH or in the qualor/scanner image)`;
+  return repositoryCopy ? `${base}; the repository's own ${name} is never run` : base;
+}
+
 /**
  * The runner script, or why it cannot run. A missing install is a skip (an image-bundled resource
  * absent on a plain host, ruling G6); a relative or in-repository QUALOR_GO_DIR is unavailable (a
@@ -34,8 +43,7 @@ export function goRunnerScript(
     return { unavailable: 'QUALOR_GO_DIR must be an absolute path outside the repository' };
   }
   const script = path.join(dir, 'run.mjs');
-  if (!existsSync(script))
-    return { skip: "Qualor's Go runner is not installed (qualor/scanner image)" };
+  if (!existsSync(script)) return { skip: GO_RUNNER_NOT_INSTALLED };
   return { script };
 }
 
@@ -97,10 +105,7 @@ function logSummary(log: Logger, tool: GoTool, stdout: string): void {
 }
 
 function notInstalled(ctx: AnalyzerContext, name: string): string {
-  const base = `${name} is not installed (${name} on PATH or in the qualor/scanner image)`;
-  return ctx.repoBinary(name) === null
-    ? base
-    : `${base}; the repository's own ${name} is never run`;
+  return goToolNotInstalled(name, ctx.repoBinary(name) !== null);
 }
 
 /**

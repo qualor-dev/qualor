@@ -314,7 +314,10 @@ export function fakeQualityEngine(): Analyzer {
  * (qualor: main files of its languages; ruff: Python files; gitleaks: every file), so a scan of
  * the whole repository and `analyzeFile` on one file see the same engine output.
  */
-export function fakeEngines(): Record<Exclude<LocalEngine, 'quality' | 'sonarjs'>, Analyzer> {
+export function fakeEngines(): Record<
+  Extract<LocalEngine, 'qualor' | 'gitleaks' | 'ruff'>,
+  Analyzer
+> {
   return {
     qualor: {
       id: 'qualor',

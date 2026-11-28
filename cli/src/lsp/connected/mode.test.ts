@@ -629,6 +629,9 @@ describe('ConnectedMode', () => {
           sonarjs: false,
           gitleaks: true,
           ruff: true,
+          pmd: false,
+          staticcheck: false,
+          govet: false,
         },
       };
     });

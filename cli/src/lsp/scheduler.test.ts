@@ -32,8 +32,25 @@ import { DEFAULT_SETTINGS, type QualorSettings } from './settings';
 
 const URI = 'file:///repo/src/app.js';
 const PATH = 'src/app.js';
-const ALL: ReadonlySet<LocalEngine> = new Set(['qualor', 'quality', 'sonarjs', 'gitleaks', 'ruff']);
-const TYPING: ReadonlySet<LocalEngine> = new Set(['quality', 'sonarjs', 'gitleaks', 'ruff']);
+const ALL: ReadonlySet<LocalEngine> = new Set([
+  'qualor',
+  'quality',
+  'sonarjs',
+  'gitleaks',
+  'ruff',
+  'pmd',
+  'staticcheck',
+  'govet',
+]);
+const TYPING: ReadonlySet<LocalEngine> = new Set([
+  'quality',
+  'sonarjs',
+  'gitleaks',
+  'ruff',
+  'pmd',
+  'staticcheck',
+  'govet',
+]);
 const None = CancellationToken.None;
 /** Ten different lines. */
 const TEXT = 'a();\nb();\neval(x);\nc();\nd();\ne();\nf();\ng();\nh();\ni();\n';
@@ -175,11 +192,29 @@ function watchProcess(): { errors: unknown[]; stop(): void } {
 
 const ONLY_QUALOR: QualorSettings = {
   ...DEFAULT_SETTINGS,
-  localAnalysis: { qualor: true, quality: false, sonarjs: false, gitleaks: false, ruff: false },
+  localAnalysis: {
+    qualor: true,
+    quality: false,
+    sonarjs: false,
+    gitleaks: false,
+    ruff: false,
+    pmd: false,
+    staticcheck: false,
+    govet: false,
+  },
 };
 const ALL_OFF: QualorSettings = {
   ...DEFAULT_SETTINGS,
-  localAnalysis: { qualor: false, quality: false, sonarjs: false, gitleaks: false, ruff: false },
+  localAnalysis: {
+    qualor: false,
+    quality: false,
+    sonarjs: false,
+    gitleaks: false,
+    ruff: false,
+    pmd: false,
+    staticcheck: false,
+    govet: false,
+  },
 };
 const refreshFails = (): void => {
   throw new Error('refresh failed');
@@ -205,7 +240,16 @@ describe('enginesFor', () => {
     );
     const noRuff: QualorSettings = {
       ...DEFAULT_SETTINGS,
-      localAnalysis: { qualor: true, quality: false, sonarjs: false, gitleaks: true, ruff: false },
+      localAnalysis: {
+        qualor: true,
+        quality: false,
+        sonarjs: false,
+        gitleaks: true,
+        ruff: false,
+        pmd: false,
+        staticcheck: false,
+        govet: false,
+      },
     };
     expect(enginesFor('save', noRuff)).toEqual(new Set(['qualor', 'gitleaks']));
     expect(enginesFor('change', noRuff)).toEqual(new Set(['gitleaks']));
@@ -377,6 +421,9 @@ describe('AnalysisScheduler', () => {
           sonarjs: false,
           gitleaks: false,
           ruff: true,
+          pmd: false,
+          staticcheck: false,
+          govet: false,
         },
       },
     });
@@ -519,6 +566,9 @@ describe('AnalysisScheduler', () => {
           sonarjs: false,
           gitleaks: false,
           ruff: false,
+          pmd: false,
+          staticcheck: false,
+          govet: false,
         },
       },
     });
@@ -548,6 +598,9 @@ describe('AnalysisScheduler', () => {
           sonarjs: false,
           gitleaks: false,
           ruff: false,
+          pmd: false,
+          staticcheck: false,
+          govet: false,
         },
       },
     });
@@ -1056,7 +1109,16 @@ describe('AnalysisScheduler', () => {
     const off = harness({
       settings: {
         ...DEFAULT_SETTINGS,
-        localAnalysis: { qualor: false, quality: true, sonarjs: true, gitleaks: true, ruff: true },
+        localAnalysis: {
+          qualor: false,
+          quality: true,
+          sonarjs: true,
+          gitleaks: true,
+          ruff: true,
+          pmd: true,
+          staticcheck: true,
+          govet: true,
+        },
       },
     });
     off.scheduler.opened(doc(1));

@@ -1,21 +1,53 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { parseConfig, type Report, type ReportFinding } from '@qualor/shared';
+import { pathToFileURL } from 'node:url';
+import {
+  goVersionSupported,
+  parseConfig,
+  staticcheckVersionSupported,
+  type Report,
+  type ReportFinding,
+} from '@qualor/shared';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { createLogger } from '../log';
+import { resolveBinary } from '../analyzers/binary';
 import { gitleaksAnalyzer } from '../analyzers/gitleaks';
+import {
+  govetAnalyzer,
+  parseGoVersion,
+  parseStaticcheckVersion,
+  staticcheckAnalyzer,
+} from '../analyzers/golang';
+import { pmdAnalyzer } from '../analyzers/pmd';
 import { createQualorAnalyzer } from '../analyzers/qualor';
 import { ruffAnalyzer } from '../analyzers/ruff';
 import { sonarjsAnalyzer } from '../analyzers/sonarjs';
-import { describeWithLocalEngines, localEnginesDir, localRulesDir } from '../../test/analyzers';
+import {
+  describeWithLocalEngines,
+  localEnginesDir,
+  localRulesDir,
+  REQUIRE_ANALYZERS,
+} from '../../test/analyzers';
 import { FIXTURES_DIR } from '../../test/fixtures';
 import { commitAll, gitSync, initRepo, SCAN_TEST_ENV } from '../../test/git';
 import { testAstGrep, writeQualityPack } from '../../test/quality-pack';
-import { dryRunReport, localRows, reportRows } from '../../test/lsp-parity';
-import { useTempDirs } from '../../test/tmp';
+import { dryRunReport, localRows, reportRows, type ParityRow } from '../../test/lsp-parity';
+import { useTempDirs, writeTree } from '../../test/tmp';
 import { analyzeFile, type AnalyzeFileResult, type LocalEngine } from './analyze-file';
+import { PMD_EDITOR_JARS } from './pmd-launcher';
 import { SonarjsWorker } from './sonarjs-worker';
+import { JAVA_MIN_FEATURE, parseJavaFeature } from './toolchains';
 
 const tmp = useTempDirs();
 
@@ -485,6 +517,213 @@ describe.skipIf(sonarjsPass() === null)(
       } finally {
         await worker.dispose();
       }
+    });
+  },
+);
+
+/** The PMD distribution the editor's jars are copied from: QUALOR_TEST_PMD_HOME, else install.sh's. */
+const PMD_HOME = process.env['QUALOR_TEST_PMD_HOME'] || '/opt/qualor/lib/pmd-bin-7.27.0';
+
+/**
+ * What the editor's PMD and Go engines need and this host lacks: a Java 17 or newer, a supported
+ * go and staticcheck on PATH, the scan's own `pmd` on PATH, and PMD's distribution (for the jars).
+ */
+function editorJavaGoMissing(): string[] {
+  const missing: string[] = [];
+  const probe = (name: string, args: string[]): string | null => {
+    const bin = resolveBinary(name, { root: process.cwd(), env: process.env });
+    if (bin === null) return null;
+    // GOTOOLCHAIN=local: probing never downloads the toolchain a go.mod nearby asks for.
+    const env = { ...process.env, GOTOOLCHAIN: 'local', GOFLAGS: '' };
+    const r = spawnSync(bin, args, { encoding: 'utf8', timeout: 30_000, env, cwd: os.tmpdir() });
+    return r.status === 0 ? `${r.stdout ?? ''}${r.stderr ?? ''}` : null;
+  };
+  const java = probe('java', ['-version']);
+  const feature = java === null ? null : parseJavaFeature(java);
+  if (feature === null || feature < JAVA_MIN_FEATURE) missing.push('java 17 or newer on PATH');
+  const go = probe('go', ['version']);
+  const goVersion = go === null ? null : parseGoVersion(go);
+  if (goVersion === null || !goVersionSupported(goVersion)) missing.push('a supported go on PATH');
+  const sc = probe('staticcheck', ['-version']);
+  const scVersion = sc === null ? null : parseStaticcheckVersion(sc);
+  if (scVersion === null || !staticcheckVersionSupported(scVersion)) {
+    missing.push('a supported staticcheck on PATH');
+  }
+  if (resolveBinary('pmd', { root: process.cwd(), env: process.env }) === null) {
+    missing.push('pmd on PATH (the scan side)');
+  }
+  const distribution = [
+    path.join(PMD_HOME, 'conf', 'simplelogger.properties'),
+    ...PMD_EDITOR_JARS.map((jar) => path.join(PMD_HOME, 'lib', jar)),
+  ];
+  if (!distribution.every((f) => existsSync(f))) missing.push(`PMD's distribution at ${PMD_HOME}`);
+  return missing;
+}
+
+const EDITOR_JAVA_GO_MISSING = editorJavaGoMissing();
+
+/**
+ * Runs where every tool of `editorJavaGoMissing` is there; under QUALOR_REQUIRE_ANALYZERS=1 it
+ * runs, and fails, when one is missing.
+ */
+function describeWithEditorJavaGo(): typeof describe {
+  return describe.runIf(
+    REQUIRE_ANALYZERS || EDITOR_JAVA_GO_MISSING.length === 0,
+  ) as typeof describe;
+}
+
+/**
+ * An engines directory laid out as the VSIX holds it (contracts §C10): PMD's conf and only the
+ * PMD_EDITOR_JARS of its lib (so the subset is what runs), staticcheck from PATH, Qualor's Go runner
+ * from the source tree.
+ */
+function editorEnginesDir(): string {
+  expect(
+    EDITOR_JAVA_GO_MISSING,
+    'PMD, staticcheck and go vet need these (setup-java 17, tools/analyzers/install.sh, install-go.sh)',
+  ).toEqual([]);
+  const dir = tmp('qualor-lsp-engines-');
+  for (const sub of ['pmd/conf', 'pmd/lib', 'golang']) {
+    mkdirSync(path.join(dir, ...sub.split('/')), { recursive: true });
+  }
+  const conf = path.join('conf', 'simplelogger.properties');
+  copyFileSync(path.join(PMD_HOME, conf), path.join(dir, 'pmd', conf));
+  for (const jar of PMD_EDITOR_JARS) {
+    copyFileSync(path.join(PMD_HOME, 'lib', jar), path.join(dir, 'pmd', 'lib', jar));
+  }
+  const staticcheck = resolveBinary('staticcheck', { root: process.cwd(), env: process.env });
+  if (staticcheck === null) throw new Error('staticcheck is not on PATH');
+  copyFileSync(staticcheck, path.join(dir, path.basename(staticcheck)));
+  copyFileSync(path.resolve('tools/analyzers/golang/run.mjs'), path.join(dir, 'golang', 'run.mjs'));
+  return dir;
+}
+
+/**
+ * The environment of both sides: the CLI's (the tools on PATH), Qualor's Go runner from the
+ * engines directory for the scan too, and the developer's Go caches in a temporary directory.
+ */
+function javaGoEnv(enginesDir: string): Record<string, string | undefined> {
+  const caches = tmp('qualor-lsp-caches-');
+  return {
+    ...SCAN_TEST_ENV,
+    QUALOR_GO_DIR: path.join(enginesDir, 'golang'),
+    GOCACHE: path.join(caches, 'go-build'),
+    STATICCHECK_CACHE: path.join(caches, 'staticcheck'),
+    GOMODCACHE: path.join(caches, 'gomodcache'),
+  };
+}
+
+/** `analyzeFile` on the saved `relPath` of `repo` with `enabled`, in a trusted workspace. */
+function analyzeTrusted(
+  repo: string,
+  relPath: string,
+  enginesDir: string,
+  env: Record<string, string | undefined>,
+  enabled: readonly LocalEngine[],
+): Promise<AnalyzeFileResult> {
+  return analyzeFile(
+    {
+      root: repo,
+      relPath,
+      text: readFileSync(path.join(repo, ...relPath.split('/')), 'utf8'),
+      config: parseConfig(parse(readFileSync(path.join(repo, 'qualor.yml'), 'utf8'))),
+      engines: { enginesDir, rulesDir: enginesDir, enabled: new Set(enabled) },
+      workDir: tmp('qualor-lsp-work-'),
+      signal: new AbortController().signal,
+    },
+    {
+      env,
+      trusted: { node: process.execPath, folders: [{ root: repo, uri: pathToFileURL(repo).href }] },
+    },
+  );
+}
+
+/** What parity means for these engines: the rule key, the place and the fingerprint. */
+const placed = (rows: readonly ParityRow[]) =>
+  rows.map((r) => ({
+    ruleKey: r.ruleKey,
+    startLine: r.startLine,
+    startColumn: r.startColumn,
+    fingerprint: r.fingerprint,
+  }));
+const keysAt = (rows: readonly ParityRow[]) => rows.map((r) => `${r.ruleKey}@${r.startLine}`);
+
+describeWithEditorJavaGo()(
+  'analyzeFile and qualor scan --dry-run: PMD, staticcheck and go vet (real Java and Go)',
+  { timeout: 600_000 },
+  () => {
+    it('matches the scan on fixtures/java-basic with its own ruleset', async () => {
+      const enginesDir = editorEnginesDir();
+      const env = javaGoEnv(enginesDir);
+      const file = 'src/main/java/com/acme/Calculator.java';
+      const repo = gitCopy('java-basic');
+      const report = await dryRunReport(repo, [pmdAnalyzer], env);
+      expect(report.engines.find((x) => x.id === 'pmd')?.status).toBe('ok');
+      const expected = reportRows(report, file).filter((r) => r.ruleKey.startsWith('pmd:'));
+      expect(keysAt(expected)).toEqual([
+        'pmd:UnusedPrivateField@4',
+        'pmd:EmptyCatchBlock@9',
+        'pmd:UseEqualsToCompareStrings@15',
+        'pmd:UnusedLocalVariable@19',
+      ]);
+      const result = await analyzeTrusted(repo, file, enginesDir, env, ['pmd']);
+      expect(result.skipped).toEqual([]);
+      expect(result.findings.every((f) => f.source === 'pmd')).toBe(true);
+      expect(placed(localRows(result))).toEqual(placed(expected));
+    });
+
+    it('matches the scan on fixtures/go-basic', async () => {
+      const enginesDir = editorEnginesDir();
+      const env = javaGoEnv(enginesDir);
+      const file = 'store/store.go';
+      const repo = gitCopy('go-basic');
+      const report = await dryRunReport(repo, [staticcheckAnalyzer, govetAnalyzer], env);
+      for (const id of ['staticcheck', 'govet']) {
+        expect(report.engines.find((x) => x.id === id)?.status, id).toBe('ok');
+      }
+      const expected = reportRows(report, file).filter(
+        (r) => r.ruleKey.startsWith('staticcheck:') || r.ruleKey.startsWith('govet:'),
+      );
+      expect(keysAt(expected).sort()).toEqual(
+        [
+          'staticcheck:SA5009@45',
+          'staticcheck:SA4000@50',
+          'govet:copylocks@39',
+          'govet:copylocks@40',
+          'govet:printf@45',
+          'govet:bools@50',
+        ].sort(),
+      );
+      const result = await analyzeTrusted(repo, file, enginesDir, env, ['staticcheck', 'govet']);
+      expect(result.skipped).toEqual([]);
+      expect(placed(localRows(result))).toEqual(placed(expected));
+    });
+
+    it('reports nothing and downloads nothing for a package whose dependency is missing', async () => {
+      const enginesDir = editorEnginesDir();
+      const env = javaGoEnv(enginesDir);
+      const moduleCache = env['GOMODCACHE'] as string;
+      mkdirSync(moduleCache, { recursive: true });
+      const repo = tmp('qualor-lsp-repo-');
+      writeTree(repo, {
+        'qualor.yml': 'version: 1\n',
+        'go.mod': 'module example.com/missing\n\ngo 1.24\n\nrequire example.invalid/dep v1.0.0\n',
+        'main.go':
+          'package main\n\nimport "example.invalid/dep"\n\nfunc main() {\n\tdep.Run()\n}\n',
+      });
+      initRepo(repo);
+      commitAll(repo, 'fixture');
+      const result = await analyzeTrusted(repo, 'main.go', enginesDir, env, [
+        'staticcheck',
+        'govet',
+      ]);
+      expect(result.skipped).toEqual([]);
+      expect(Object.keys(result.timingsMs).sort()).toEqual(['govet', 'staticcheck']);
+      expect(result.findings).toEqual([]);
+      const files = readdirSync(moduleCache, { recursive: true, withFileTypes: true })
+        .filter((d) => !d.isDirectory())
+        .map((d) => path.join(d.parentPath, d.name));
+      expect(files).toEqual([]);
     });
   },
 );
