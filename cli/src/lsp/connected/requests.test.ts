@@ -4,12 +4,12 @@ import { json, useTestServers } from '../../../test/http';
 import { startFakeQualor, type FakeIssue } from '../../../test/fake-qualor';
 import { CliError, EXIT } from '../../errors';
 import { UnreachableError } from '../../server/http';
-import { httpConnectedApi, type ConnectedApi } from './api';
+import { httpConnectedApi, type ConnectedApi, type FixAnswer } from './api';
 import { AI_DEADLINE_MS, AI_POLL_DEFAULT_MS, MAX_CACHED_PATHS } from './limits';
 import {
   abortableSleep,
+  aiAnswer,
   answerMarkdown,
-  explain,
   failure,
   InvalidParamsError,
   parseAiParams,
@@ -62,6 +62,13 @@ async function setup(state: Parameters<typeof startFakeQualor>[1] = {}, signedIn
   });
   return { fake, tokens, api };
 }
+
+const explain = (
+  api: ConnectedApi,
+  issueId: string,
+  signal: AbortSignal,
+  o?: Parameters<typeof aiAnswer>[4],
+) => aiAnswer(api, issueId, 'explain', signal, o);
 
 const sleeper = () => {
   const waits: number[] = [];
@@ -365,7 +372,7 @@ describe('explain', () => {
       },
     });
     expect(md.ok).toBe(true);
-    const tokens = Lexer.lex(md.ok ? md.markdown : '').filter((t) => t.type !== 'space');
+    const tokens = Lexer.lex('markdown' in md ? md.markdown : '').filter((t) => t.type !== 'space');
     expect(tokens.map((t) => t.type)).toEqual(['paragraph', 'paragraph', 'paragraph', 'paragraph']);
     const first = tokens[0];
     const inline = first !== undefined && 'tokens' in first ? (first.tokens ?? []) : [];
@@ -384,7 +391,7 @@ describe('explain', () => {
       result: { ...done.result, explanation: '<script>x()</script>ok' },
     };
     const r = await explain(api, 'issue-1', live(), sleeper());
-    expect(r.ok && r.markdown).not.toContain('<script>');
+    expect('markdown' in r && r.markdown).not.toContain('<script>');
   });
 
   it('gives up after 120 s with TIMEOUT', async () => {
@@ -484,6 +491,115 @@ describe('explain', () => {
   });
 });
 
+describe('aiAnswer for a fix', () => {
+  const live = () => new AbortController().signal;
+  const fixed: FixAnswer = {
+    kind: 'fix',
+    status: 'fixed',
+    startLine: 3,
+    endLine: 4,
+    original: ['const a = eval(x);', 'use(a);'],
+    replacement: ['const a = JSON.parse(x);', 'use(a);'],
+    explanation: 'Parse the text instead of running it',
+  };
+  const unreadable = {
+    ok: false,
+    status: 0,
+    code: null,
+    title: 'The server sent an answer the editor cannot read',
+  };
+  const ask = async (result: unknown) => {
+    const { fake, api } = await setup();
+    fake.state.fixResult = result as never;
+    return aiAnswer(api, 'issue-1', 'fix', live(), sleeper());
+  };
+
+  it('answers a fixed result', async () => {
+    const { fake, api } = await setup({ fixResult: fixed });
+    const s = sleeper();
+    expect(await aiAnswer(api, 'issue-1', 'fix', live(), s)).toEqual({
+      ok: true,
+      explanation: 'Parse the text instead of running it',
+      fix: {
+        startLine: 3,
+        endLine: 4,
+        original: ['const a = eval(x);', 'use(a);'],
+        replacement: ['const a = JSON.parse(x);', 'use(a);'],
+      },
+    });
+    const post = fake.requests.find((q) => q.method === 'POST')!;
+    expect(post.url).toBe('/api/v0/issues/issue-1/ai/fix');
+    expect(JSON.parse(post.body.toString('utf8'))).toEqual({ refresh: false });
+  });
+
+  it('answers a not-applicable result with fix null', async () => {
+    const r = await ask({ kind: 'fix', status: 'not_applicable', explanation: 'Needs a design' });
+    expect(r).toEqual({ ok: true, explanation: 'Needs a design', fix: null });
+  });
+
+  it('keeps an explain and a fix of one issue apart', async () => {
+    const { fake, api } = await setup({ fixResult: fixed });
+    await explain(api, 'issue-1', live(), sleeper());
+    expect(await aiAnswer(api, 'issue-1', 'fix', live(), sleeper())).toMatchObject({
+      ok: true,
+      fix: { startLine: 3 },
+    });
+    expect(Object.values(fake.state.aiRequests).map((r) => r.feature)).toEqual(['explain', 'fix']);
+  });
+
+  it.each([
+    ['16 original lines', { ...fixed, startLine: 1, endLine: 16, original: Array(16).fill('a') }],
+    ['31 replacement lines', { ...fixed, replacement: Array(31).fill('a') }],
+    ['a 401-character line', { ...fixed, replacement: ['a'.repeat(401), 'b'] }],
+    ['a 401-character original line', { ...fixed, original: ['a'.repeat(401), 'b'] }],
+    ['an endLine that does not match the original', { ...fixed, endLine: 9 }],
+    ['an endLine before the startLine', { ...fixed, startLine: 5, endLine: 4, original: [] }],
+    ['a startLine of 0', { ...fixed, startLine: 0, endLine: 1 }],
+    ['an explanation of 4 001 characters', { ...fixed, explanation: 'e'.repeat(4_001) }],
+    ['an explain result', { kind: 'explain', summary: 's', explanation: 'e', howToFix: 'h' }],
+  ])('refuses a fix answer with %s as unreadable', async (_name, result) => {
+    expect(await ask(result)).toEqual(unreadable);
+  });
+
+  it('takes the bounds themselves: 15 original lines, 30 replacement lines, 400 characters', async () => {
+    const r = await ask({
+      ...fixed,
+      startLine: 2,
+      endLine: 16,
+      original: Array(15).fill('o'.repeat(400)),
+      replacement: Array(30).fill('r'),
+      explanation: 'e'.repeat(4_000),
+    });
+    expect(r).toMatchObject({ ok: true, fix: { startLine: 2, endLine: 16 } });
+  });
+
+  it('refuses a fix result for an explain request as unreadable', async () => {
+    const { fake, api } = await setup();
+    fake.state.aiRequests['c1'] = {
+      id: 'c1',
+      issueId: 'issue-1',
+      status: 'succeeded',
+      error: null,
+      result: fixed,
+    };
+    expect(await explain(api, 'issue-1', live(), sleeper())).toEqual(unreadable);
+  });
+
+  it.each([
+    [409, 'AI_DISABLED'],
+    [429, 'AI_QUOTA_EXCEEDED'],
+  ])('maps %i %s from the fix request to the server title', async (status, code) => {
+    const { fake, api } = await setup();
+    fake.fail('aiFix', status, code);
+    expect(await aiAnswer(api, 'issue-1', 'fix', live(), sleeper())).toEqual({
+      ok: false,
+      status,
+      code,
+      title: code,
+    });
+  });
+});
+
 describe('abortableSleep', () => {
   it('resolves after the wait and leaves no timer', async () => {
     vi.useFakeTimers();
@@ -539,6 +655,12 @@ describe('params', () => {
     expect(
       parseRuleDescriptionParams({ folderUri: 'f', ruleKey: 'r'.repeat(553) }).ruleKey,
     ).toHaveLength(553);
+  });
+
+  it('parses a fix request and refuses an unknown feature', () => {
+    const p = { folderUri: 'f', issueId: ISSUE_ID };
+    expect(parseAiParams({ ...p, feature: 'fix' })).toEqual({ ...p, feature: 'fix' });
+    invalid(() => parseAiParams({ ...p, feature: 'triage' }));
   });
 
   it('holds ids, comments and rule keys to the server routes: a uuid, at most 2 000 storable characters, 1 to 553', () => {

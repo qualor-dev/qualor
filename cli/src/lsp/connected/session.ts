@@ -25,7 +25,7 @@ import {
   type ResolvedBinding,
 } from './binding';
 import { BackoffGate, IssueCache, ProfileCache } from './caches';
-import { serverActions, shownToDiagnostic } from './diagnostic';
+import { serverActions, shownToDiagnostic, type CodeActionAt } from './diagnostic';
 import type { GitProbe } from './git';
 import { BRANCH_CHECK_MS, PROFILE_MAX_AGE_MS } from './limits';
 import { mergeFile } from './merge';
@@ -42,9 +42,12 @@ import type {
   TransitionParams,
   TransitionResult,
 } from './protocol';
-import { explain, failure, transition, type RuleDescriptions } from './requests';
+import { aiAnswer, failure, transition, type RuleDescriptions } from './requests';
 import { normalizeServerUrl, type TokenStore } from './tokens';
 import { probeServer } from './version';
+
+/** The AI actions: offered for any issue of the bound server, triage only for one this binding showed. */
+const AI_COMMANDS: ReadonlySet<string> = new Set(['qualor.explain', 'qualor.suggestFix']);
 
 /** What ConnectedMode needs from plan 3's LspHost; Task 12 builds it from host.connection, host.log and host.refreshDiagnostics. */
 export interface ConnectedPort {
@@ -207,6 +210,7 @@ function scoped(
     rule: (key, orgId) => watch(api.rule(key, orgId, signal)),
     transition: (issueId, to, comment) => watch(api.transition(issueId, to, comment, signal)),
     aiExplain: (issueId) => watch(api.aiExplain(issueId, signal)),
+    aiFix: (issueId) => watch(api.aiFix(issueId, signal)),
     aiRequest: (id) => watch(api.aiRequest(id, signal)),
   };
 }
@@ -407,14 +411,21 @@ export class FolderSession {
     return out;
   }
 
-  codeActions(data: QualorDiagnosticData): CodeAction[] {
+  codeActions(data: QualorDiagnosticData, at: CodeActionAt): CodeAction[] {
     const b = this.bound;
     if (b === null) return [];
-    const actions = serverActions(data, this.current.aiAvailable);
-    // Triage only for an issue this binding showed; explain stays as it was.
+    const ai = {
+      explain: this.current.aiAvailable,
+      // Like explain, only while the binding is live (an error binding offers no AI).
+      fix:
+        b.resolved.aiFix &&
+        (this.current.state === 'connected' || this.current.state === 'limited'),
+    };
+    const actions = serverActions(data, ai, at);
+    // Triage only for an issue this binding showed; the AI actions stay as they were.
     return data.issueId !== undefined && b.published.has(data.issueId)
       ? actions
-      : actions.filter((a) => a.command?.command === 'qualor.explain');
+      : actions.filter((a) => AI_COMMANDS.has(a.command?.command ?? ''));
   }
 
   async transition(p: TransitionParams): Promise<TransitionResult> {
@@ -435,7 +446,10 @@ export class FolderSession {
     if (b === null) return Promise.resolve(notConnected());
     const both = AbortSignal.any([signal, this.controller.signal]);
     return this.track(
-      explain(scoped(b.api, both), p.issueId, both, { origin: b.origin, now: this.deps.now }),
+      aiAnswer(scoped(b.api, both), p.issueId, p.feature, both, {
+        origin: b.origin,
+        now: this.deps.now,
+      }),
     );
   }
 

@@ -41,7 +41,7 @@ function stubApi(o: Partial<Record<keyof ConnectedApi, unknown>> = {}) {
     projects: vi.fn().mockResolvedValue([ref('p1'), ref('p2')]),
     branchesByName: vi.fn().mockResolvedValue([]),
     branches: vi.fn().mockResolvedValue([]),
-    organizationAi: vi.fn().mockResolvedValue({ enabled: true, explain: true }),
+    organizationAi: vi.fn().mockResolvedValue({ enabled: true, explain: true, fix: false }),
     ...o,
   };
   return api as typeof api & ConnectedApi;
@@ -237,19 +237,30 @@ describe('branch', () => {
 });
 
 describe('AI', () => {
-  const ai = async (org: { enabled: boolean; explain: boolean }, perms: string[]) => {
+  const ai = async (
+    org: { enabled: boolean; explain: boolean; fix?: boolean },
+    perms: string[],
+  ) => {
     const api = stubApi({
       project: vi.fn().mockResolvedValue(info('p1', perms)),
       organizationAi: vi.fn().mockResolvedValue(org),
     });
-    return (await bound(run(api, { configKey: 'acme' }))).aiAvailable;
+    return bound(run(api, { configKey: 'acme' }));
   };
 
   it('is available only when the organisation, the explain feature and ai.use all allow it', async () => {
-    expect(await ai({ enabled: true, explain: true }, ['ai.use'])).toBe(true);
-    expect(await ai({ enabled: false, explain: true }, ['ai.use'])).toBe(false);
-    expect(await ai({ enabled: true, explain: false }, ['ai.use'])).toBe(false);
-    expect(await ai({ enabled: true, explain: true }, ['project.read'])).toBe(false);
+    expect((await ai({ enabled: true, explain: true }, ['ai.use'])).aiAvailable).toBe(true);
+    expect((await ai({ enabled: false, explain: true }, ['ai.use'])).aiAvailable).toBe(false);
+    expect((await ai({ enabled: true, explain: false }, ['ai.use'])).aiAvailable).toBe(false);
+    expect((await ai({ enabled: true, explain: true }, ['project.read'])).aiAvailable).toBe(false);
+  });
+
+  it('offers fix only when the organisation, its fix feature and ai.use all allow it, whatever explain says', async () => {
+    const on = { enabled: true, explain: false, fix: true };
+    expect((await ai(on, ['ai.use'])).aiFix).toBe(true);
+    expect((await ai({ ...on, fix: false }, ['ai.use'])).aiFix).toBe(false);
+    expect((await ai({ ...on, enabled: false }, ['ai.use'])).aiFix).toBe(false);
+    expect((await ai(on, ['project.read'])).aiFix).toBe(false);
   });
 
   it('is false, with one debug line, when the lookup fails; the binding still succeeds', async () => {
@@ -259,6 +270,7 @@ describe('AI', () => {
     const debug = vi.fn();
     const b = await bound(run(api, { configKey: 'acme', debug }));
     expect(b.aiAvailable).toBe(false);
+    expect(b.aiFix).toBe(false);
     expect(debug).toHaveBeenCalledExactlyOnceWith('GET /api/v0/organizations/org1/ai failed (503)');
   });
 });

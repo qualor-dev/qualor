@@ -6,6 +6,7 @@ import { localDiagnostics, type QualorDiagnosticData } from '../diagnostics';
 import type { LspFolder } from '../folders';
 import type { DiagnosticsInput } from '../host';
 import { httpConnectedApi, type ConnectedApi } from './api';
+import type { CodeActionAt } from './diagnostic';
 import { gitProbe, type GitProbe } from './git';
 import { SERVER_WAIT_MS, TOKEN_WAIT_MS } from './limits';
 import type {
@@ -207,9 +208,9 @@ export class ConnectedMode {
       : s.diagnostics(input, signal);
   }
 
-  /** serverActions(data, binding.aiAvailable) for a bound folder. */
-  codeActions(data: QualorDiagnosticData): CodeAction[] {
-    return this.sessions.get(data.folderUri)?.codeActions(data) ?? [];
+  /** serverActions for a bound folder; `at` is the diagnostic's document and line. */
+  codeActions(data: QualorDiagnosticData, at: CodeActionAt): CodeAction[] {
+    return this.sessions.get(data.folderUri)?.codeActions(data, at) ?? [];
   }
 
   async ruleDescription(p: RuleDescriptionParams): Promise<RuleDescriptionResult> {

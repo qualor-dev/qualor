@@ -322,7 +322,7 @@ describe('httpConnectedApi', () => {
       projectProfiles: {
         [PROJECT]: [{ language: 'ts', profile: { id: 'p1', unknownRules: 'ignore' } }],
       },
-      ai: { [ORG]: { enabled: true, explain: true } },
+      ai: { [ORG]: { enabled: true, explain: true, fix: true } },
     });
     expect(await api.projects(500)).toEqual([ref]);
     expect(await api.projectsByRepository('https://github.com/acme/demo')).toEqual([ref]);
@@ -331,8 +331,12 @@ describe('httpConnectedApi', () => {
     expect(await api.projectProfiles(PROJECT)).toEqual([
       { language: 'ts', profile: { id: 'p1', unknownRules: 'ignore' } },
     ]);
-    expect(await api.organizationAi(ORG)).toEqual({ enabled: true, explain: true });
-    expect(await api.organizationAi('other')).toEqual({ enabled: false, explain: false });
+    expect(await api.organizationAi(ORG)).toEqual({ enabled: true, explain: true, fix: true });
+    expect(await api.organizationAi('other')).toEqual({
+      enabled: false,
+      explain: false,
+      fix: false,
+    });
   });
 
   it('marks an issue false positive through the transition route', async () => {
@@ -516,6 +520,7 @@ describe('signal (plan 0.18-4 Task 11)', () => {
       api.rule('eslint:no-eval', ORG, s),
       api.transition('i', 'wont_fix', 'c', s),
       api.aiExplain('i', s),
+      api.aiFix('i', s),
       api.aiRequest('r', s),
     ];
     for (const err of await Promise.all(calls.map((p) => p.catch((e: unknown) => e)))) {

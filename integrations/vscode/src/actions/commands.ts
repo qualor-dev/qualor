@@ -6,7 +6,8 @@ import {
   RULE_DESCRIPTION,
   TRANSITION,
   type AiParams,
-  type AiResult,
+  type AiExplainResult,
+  type FailureResult,
   type QualorDiagnosticData,
   type RuleDescriptionParams,
   type RuleDescriptionResult,
@@ -104,7 +105,7 @@ export function registerActions(deps: ActionDeps): vscode.Disposable {
         (signal) => {
           if (signal.aborted) source.cancel();
           else signal.addEventListener('abort', () => source.cancel(), { once: true });
-          return client.request<AiResult>(AI, params, source.token);
+          return client.request<AiExplainResult | FailureResult>(AI, params, source.token);
         },
       );
       if (result === 'cancelled') return;
