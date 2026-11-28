@@ -791,11 +791,11 @@ function collectedWithQuality(
       version: collected.version,
       salvage,
       ...warnings,
-      transform: (output: unknown, stdout: string) => ({
+      transform: (output: unknown, stdout: string, stderr?: string) => ({
         version: '2.1.0',
         runs: [
           ...arrayProperty(collected.sarif, 'runs'),
-          ...arrayProperty(convert?.(output, stdout), 'runs'),
+          ...arrayProperty(convert?.(output, stdout, stderr), 'runs'),
         ],
       }),
     },
@@ -846,7 +846,7 @@ export function createQualorAnalyzer(
     if (mode === 'quality') {
       if (plan === null) return { skip: NO_QUALITY_RULES };
       const run = await quality(plan);
-      // No target is UTF-8 (logged): the rules ran on no file.
+      // ast-grep reads no target (logged): the rules ran on no file.
       if ('empty' in run) return { collected: { sarif: run.empty, version: null } };
       return 'unavailable' in run ? run : { run };
     }
@@ -860,7 +860,7 @@ export function createQualorAnalyzer(
     if (plan === null) return security;
     if (!('collected' in security) && !('run' in security)) return security;
     const part = await quality(plan);
-    // No target is UTF-8 (logged): the security rules' run, as without a quality rule.
+    // ast-grep reads no target (logged): the security rules' run, as without a quality rule.
     if ('empty' in part) return security;
     if ('collected' in security) return collectedWithQuality(security.collected, part);
     return {

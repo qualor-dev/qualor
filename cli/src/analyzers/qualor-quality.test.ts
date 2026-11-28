@@ -27,6 +27,7 @@ import {
   MAIN_KEPT_NOTE,
   PART_KEPT_NOTE,
 } from './qualor-quality';
+import { TransformFailure } from './reason';
 import { runAnalyzers } from './runner';
 import type {
   Analyzer,
@@ -127,6 +128,28 @@ const NAN_SOURCE = [
 
 type Run = SarifLog['runs'][number];
 const firstRun = (log: SarifLog): Run => log.runs[0]!;
+
+/**
+ * What ast-grep 0.51.3 prints on stderr after a scan with `--inspect summary` (recorded on
+ * Windows; its `crates/cli/src/utils/inspect.rs` writes the same lines).
+ */
+const summary = (scanned: number, skipped: number) =>
+  [
+    'sg: summary|project: isProject=true,projectDir=\\\\?\\C:\\work',
+    `sg: summary|file: scannedFileCount=${scanned},skippedFileCount=${skipped}`,
+    'sg: summary|rule: effectiveRuleCount=1,skippedRuleCount=0',
+    '',
+  ].join('\n');
+
+/** The reason of the `TransformFailure` `fn` throws, or null when it throws anything else or nothing. */
+function failure(fn: () => unknown): string | null {
+  try {
+    fn();
+  } catch (err) {
+    return err instanceof TransformFailure ? err.reason : null;
+  }
+  return null;
+}
 
 const scopeFile = (
   root: string,
@@ -396,6 +419,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
     expect('run' in none && none.part).toBeUndefined();
     expect(python.asked).not.toContain('ast-grep');
 
+    writeTree(root, { 'src/A.java': 'class A {}\n' });
     const java = context(root, [
       scopeFile(root, 'app.py', 'python'),
       scopeFile(root, 'src/A.java', 'java'),
@@ -425,6 +449,9 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       '--json=stream',
       ...['hidden', 'dot', 'exclude', 'global', 'parent', 'vcs'].flatMap((k) => ['--no-ignore', k]),
       '--warning',
+      // The counts of the files it read and skipped, on stderr: the transform checks them.
+      '--inspect',
+      'summary',
       '--',
       'src/A.java',
     ]);
@@ -442,6 +469,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
 
   it('warns once when ast-grep is not the version the pack is tested with', async () => {
     const root = tmp();
+    writeTree(root, { 'src/A.java': 'class A {}\n' });
     const pack = writeQualityPack(tmp(), { quality: QUALITY });
     const { ctx, warnings, execs } = context(root, [scopeFile(root, 'src/A.java', 'java')], {
       version: '0.52.0',
@@ -459,7 +487,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       lines: 'try',
       text: 'try',
     })}\n`;
-    const log = partCommand(prep).transform!(lines, '') as SarifLog;
+    const log = partCommand(prep).transform!(lines, '', summary(1, 0)) as SarifLog;
     expect(firstRun(log).tool.driver.version).toBe('0.52.0 + qualor-rules 2026.12.0');
   });
 
@@ -499,6 +527,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
 
     // The ast-grep command is the only run, without OpenGrep.
     const present = context(root, files, { binaries: { 'ast-grep': AST_GREP } });
+    writeTree(root, { 'src/A.java': 'class A {}\n' });
     const prep = await analyzer.prepare(present.ctx);
     if (!('run' in prep)) throw new Error(JSON.stringify(prep));
     expect(prep.part).toBeUndefined();
@@ -539,6 +568,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
 
   it('scans . and drops results outside the targets when the files do not fit', async () => {
     const root = tmp();
+    writeTree(root, { 'src/A.java': 'class A {}\n', 'src/B.java': 'class B {}\n' });
     const pack = writeQualityPack(tmp(), { quality: QUALITY });
     const files = [
       scopeFile(root, 'src/A.java', 'java'),
@@ -711,6 +741,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       scopeFile(root, 'd.go', 'go'),
       scopeFile(root, 'Store.CS', 'csharp'),
     ];
+    writeTree(root, Object.fromEntries(files.map((f) => [f.path, 'x\n'])));
     const { ctx } = context(root, files);
     const prep = await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(ctx);
     if (!('run' in prep)) throw new Error(JSON.stringify(prep));
@@ -767,14 +798,126 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
 
     // Nothing left to read: no part beside OpenGrep, and an empty run when the rules run alone.
     const latin = ['src/L1.java'].map((r) => scopeFile(root, r, 'java'));
-    const all = await createQualorAnalyzer({ defaultDir: pack }).prepare(context(root, latin).ctx);
+    const one = context(root, latin);
+    const all = await createQualorAnalyzer({ defaultDir: pack }).prepare(one.ctx);
     expect('run' in all && all.part).toBeUndefined();
+    expect(one.warnings).toEqual([
+      "qualor: Qualor's code quality rules read UTF-8 only and skipped 1 file that is not UTF-8 (src/L1.java)",
+    ]);
     const alone = await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(
       context(root, latin).ctx,
     );
     if (!('collected' in alone)) throw new Error(JSON.stringify(alone));
     expect(alone.collected.version).toBeNull();
     expect((alone.collected.sarif as SarifLog).runs.map((r) => r.results)).toEqual([[]]);
+  });
+
+  it('leaves out the targets ast-grep skips for their size and those it cannot read, saying so once', async () => {
+    const root = tmp();
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    // ast-grep 0.51.3 skips a file of more than 3,000,000 bytes that also has more than 200,000
+    // lines, as Rust's `str::lines` counts them: one per `\n`, and a last one without it.
+    const lines = (n: number) => `${'x'.repeat(15)}\n`.repeat(n);
+    writeTree(root, {
+      'src/A.java': 'class A {}\n',
+      'src/Big.java': lines(200_001),
+      'src/Tail.java': `${lines(200_000)}}`,
+      // 3,200,000 bytes, 200,000 lines; 3,000,001 bytes on one line: both read.
+      'src/Long.java': lines(200_000),
+      'src/Wide.java': 'x'.repeat(3_000_001),
+      // 200,001 lines, 400,002 bytes: read.
+      'src/Many.java': '}\n'.repeat(200_001),
+      'src/Latin.java': LATIN1_JAVA,
+      'src/Big2.java': lines(200_001),
+    });
+    const rels = [
+      'src/A.java',
+      'src/Big.java',
+      'src/Tail.java',
+      'src/Long.java',
+      'src/Wide.java',
+      'src/Many.java',
+      'src/Latin.java',
+      // Gone since discovery: the CLI cannot read it either.
+      'src/Gone.java',
+      'src/Big2.java',
+    ];
+    const { ctx, warnings } = context(
+      root,
+      rels.map((r) => scopeFile(root, r, 'java')),
+    );
+    const prep = await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(ctx);
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(targets(prep.run.args)).toEqual([
+      'src/A.java',
+      'src/Long.java',
+      'src/Wide.java',
+      'src/Many.java',
+    ]);
+    expect(warnings).toEqual([
+      "qualor: Qualor's code quality rules read UTF-8 only and skipped 1 file that is not UTF-8 (src/Latin.java)",
+      "qualor: Qualor's code quality rules skipped 4 files that ast-grep does not read (src/Big.java, src/Tail.java, src/Gone.java, …)",
+    ]);
+
+    const one = context(root, [scopeFile(root, 'src/A.java', 'java'), scopeFile(root, 'src/Big.java', 'java')]);
+    await createQualorAnalyzer({ defaultDir: pack }).prepare(one.ctx);
+    expect(one.warnings).toEqual([
+      "qualor: Qualor's code quality rules skipped 1 file that ast-grep does not read (src/Big.java)",
+    ]);
+  });
+
+  it('fails the part when ast-grep skips more of the named files than the empty ones', async () => {
+    const root = tmp();
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    writeTree(root, { 'src/A.java': 'class A {}\n', 'src/B.java': 'class B {}\n', 'src/E.java': '' });
+    const files = ['src/A.java', 'src/B.java', 'src/E.java'].map((r) => scopeFile(root, r, 'java'));
+    const prep = await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(
+      context(root, files).ctx,
+    );
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    // An empty file is named too: ast-grep skips it, as the pre-filter knows.
+    expect(targets(prep.run.args)).toEqual(['src/A.java', 'src/B.java', 'src/E.java']);
+    const convert = (stderr?: string) => () => prep.run.transform!('', '', stderr);
+    const skipped = (n: number) => `ast-grep skipped ${n} of the files it was given`;
+    expect(convert(summary(3, 1))).not.toThrow();
+    expect(failure(convert(summary(3, 2)))).toBe(skipped(1));
+    expect(failure(convert(summary(3, 3)))).toBe(skipped(2));
+    // A named file it never found (it prints an ERROR line and counts nothing).
+    expect(failure(convert(`ERROR: src/B.java: not found\n${summary(2, 1)}`))).toBe(skipped(1));
+    // The last summary counts: a path in an earlier line cannot forge one.
+    expect(failure(convert(`${summary(3, 1)}${summary(3, 2)}`))).toBe(skipped(1));
+    // No summary: not knowing what it read is a conversion failure, never ok.
+    for (const stderr of ['', undefined]) {
+      expect(convert(stderr)).toThrow();
+      expect(failure(convert(stderr))).toBeNull();
+    }
+    // Below `.`, the counts take in files outside the targets: only the pre-filter applies.
+    const all = await createQualorAnalyzer({
+      defaultDir: pack,
+      part: 'quality',
+      maxTargetArgBytes: 1,
+    }).prepare(context(root, files).ctx);
+    if (!('run' in all)) throw new Error(JSON.stringify(all));
+    expect(all.run.args).toContain('summary');
+    expect(() => all.run.transform!('', '', summary(9, 5))).not.toThrow();
+    expect(() => all.run.transform!('', '', '')).not.toThrow();
+  });
+
+  it('a skip the pre-filter did not explain fails the part, keeping the security findings', async () => {
+    const { root, files, pack } = cSharpSetup();
+    const [c] = await runFaked(createQualorAnalyzer({ defaultDir: pack }), root, files, {
+      opengrep: opengrepSarif('python.sql-injection', 'app.py'),
+      astGrep: '',
+      astGrepStderr: summary(1, 1),
+    });
+    expect(c).toMatchObject({
+      status: 'failed',
+      reason: `ast-grep: ast-grep skipped 1 of the files it was given; ${MAIN_KEPT_NOTE}`,
+      salvaged: true,
+    });
+    expect(findingKeys(normalizeIn(root, c!).findings)).toEqual([
+      'qualor:python/sql-injection app.py:1 [high]',
+    ]);
   });
 });
 
@@ -874,9 +1017,12 @@ function opengrepSarif(rule: string, file: string) {
 
 const FAKE_TOOL = [
   "import { copyFileSync, readFileSync } from 'node:fs';",
-  'const [mode, from, to] = process.argv.slice(2);',
+  'const [mode, from, to, err] = process.argv.slice(2);',
   "if (mode === 'copy') copyFileSync(from, to);",
-  'else process.stdout.write(readFileSync(from));',
+  'else {',
+  '  process.stdout.write(readFileSync(from));',
+  '  process.stderr.write(readFileSync(err));',
+  '}',
   '',
 ].join('\n');
 
@@ -886,14 +1032,15 @@ type FakedCapture = SarifCapture & {
 
 /**
  * Runs `analyzer` through the runner with each prepared command replaced by a node script that
- * hands the runner a recorded output: OpenGrep's SARIF file, ast-grep's stdout. The prepared
- * arguments are kept on the capture (`args`).
+ * hands the runner a recorded output: OpenGrep's SARIF file, ast-grep's stdout and stderr (by
+ * default the summary of a run that read every named file). The prepared arguments are kept on
+ * the capture (`args`).
  */
 async function runFaked(
   analyzer: Analyzer,
   root: string,
   files: ScopeFile[],
-  outputs: { opengrep?: unknown; astGrep?: string },
+  outputs: { opengrep?: unknown; astGrep?: string; astGrepStderr?: string },
   taint?: TaintRun,
   binaries: Record<string, string> = { opengrep: OPENGREP, 'ast-grep': AST_GREP },
 ): Promise<FakedCapture[]> {
@@ -907,9 +1054,11 @@ async function runFaked(
     const astGrep = run.command === AST_GREP;
     const from = path.join(dir, astGrep ? 'ast-grep.out' : 'opengrep.sarif');
     writeFileSync(from, astGrep ? (outputs.astGrep ?? '') : JSON.stringify(outputs.opengrep ?? {}));
+    const err = path.join(dir, 'ast-grep.err');
+    writeFileSync(err, outputs.astGrepStderr ?? summary(targets(run.args).length, 0));
     args[astGrep ? 'astGrep' : 'opengrep'] = run.args;
     const mode = run.stdoutToFile === true ? 'print' : 'copy';
-    return { ...run, command: process.execPath, args: [tool, mode, from, run.sarifPath] };
+    return { ...run, command: process.execPath, args: [tool, mode, from, run.sarifPath, err] };
   };
   const faked: Analyzer = {
     ...analyzer,

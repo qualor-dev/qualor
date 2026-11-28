@@ -16,7 +16,7 @@ import { grammarExtensions } from '../discovery/languages';
 import type { GrammarId } from '../parse/grammars';
 import { deadProxyEnv } from './offline';
 import type { QualorPack, QualorQuality } from './qualor';
-import { shown } from './reason';
+import { shown, TransformFailure } from './reason';
 import { excludeGlobs, isObject } from './semgrep';
 import type { AnalyzerContext, AnalyzerPart } from './types';
 
@@ -351,39 +351,97 @@ function excludedGlobs(ctx: AnalyzerContext): string[] {
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 /**
- * Whether ast-grep 0.51.3 reads the file: it skips one that is not UTF-8 without a word (a BOM is
- * UTF-8). A file that cannot be read here is left to it.
+ * ast-grep 0.51.3 skips a file larger than this many bytes that also has more lines than
+ * `AST_GREP_MAX_LINES` (`crates/cli/src/utils/mod.rs`, `file_too_large`).
  */
-function readsAsUtf8(absPath: string): boolean {
+const AST_GREP_MAX_BYTES = 3_000_000;
+const AST_GREP_MAX_LINES = 200_000;
+
+/** The lines of `bytes` as Rust's `str::lines` counts them: one per `\n`, and a last one without it. */
+function lineCount(bytes: Buffer): number {
+  let n = 0;
+  for (let at = bytes.indexOf(0x0a); at !== -1; at = bytes.indexOf(0x0a, at + 1)) n += 1;
+  return bytes.length > 0 && bytes[bytes.length - 1] !== 0x0a ? n + 1 : n;
+}
+
+/**
+ * How ast-grep 0.51.3 treats a named file. It reads it, or skips it as empty (which loses
+ * nothing), or skips it without a word: not UTF-8 (a BOM is UTF-8), or too large. `unread`: the
+ * CLI cannot read it either.
+ */
+function astGrepRead(absPath: string): 'read' | 'empty' | 'not-utf8' | 'too-large' | 'unread' {
   let bytes: Buffer;
   try {
     bytes = readFileSync(absPath);
   } catch {
-    return true;
+    return 'unread';
   }
+  if (bytes.length === 0) return 'empty';
   try {
     utf8.decode(bytes);
-    return true;
   } catch {
-    return false;
+    return 'not-utf8';
   }
+  const large = bytes.length > AST_GREP_MAX_BYTES && lineCount(bytes) > AST_GREP_MAX_LINES;
+  return large ? 'too-large' : 'read';
 }
 
-/** The targets ast-grep reads; one warn line names the others (never a report warning). */
-function readableTargets(ctx: AnalyzerContext, targets: readonly string[]): string[] {
+/** `n` files, the first three of `rels` named. */
+function counted(rels: readonly string[], one: string, many: string): string {
+  const n = rels.length;
+  const names = rels.slice(0, 3).map(shown).join(', ');
+  return `${n} ${n === 1 ? one : many} (${names}${n > 3 ? ', …' : ''})`;
+}
+
+/**
+ * The targets ast-grep reads, and how many of them are empty (it skips those, losing nothing).
+ * One warn line names those that are not UTF-8, one those it does not read for their size or that
+ * cannot be read (never a report warning).
+ */
+function readableTargets(
+  ctx: AnalyzerContext,
+  targets: readonly string[],
+): { targets: string[]; empty: number } {
   const readable: string[] = [];
-  const skipped: string[] = [];
+  const notUtf8: string[] = [];
+  const unread: string[] = [];
+  let empty = 0;
   for (const rel of targets) {
-    (readsAsUtf8(path.join(ctx.root, ...rel.split('/'))) ? readable : skipped).push(rel);
+    const read = astGrepRead(path.join(ctx.root, ...rel.split('/')));
+    if (read === 'not-utf8') notUtf8.push(rel);
+    else if (read === 'too-large' || read === 'unread') unread.push(rel);
+    else readable.push(rel);
+    if (read === 'empty') empty += 1;
   }
-  if (skipped.length > 0) {
-    const n = skipped.length;
-    const names = skipped.slice(0, 3).map(shown).join(', ');
+  if (notUtf8.length > 0) {
     ctx.log.warn(
-      `qualor: Qualor's code quality rules read UTF-8 only and skipped ${n} files that are not UTF-8 (${names}${n > 3 ? ', …' : ''})`,
+      `qualor: Qualor's code quality rules read UTF-8 only and skipped ${counted(notUtf8, 'file that is not UTF-8', 'files that are not UTF-8')}`,
     );
   }
-  return readable;
+  if (unread.length > 0) {
+    ctx.log.warn(
+      `qualor: Qualor's code quality rules skipped ${counted(unread, 'file that ast-grep does not read', 'files that ast-grep does not read')}`,
+    );
+  }
+  return { targets: readable, empty };
+}
+
+/** The line `--inspect summary` ends its file counts with (`crates/cli/src/utils/inspect.rs`). */
+const SUMMARY = /^sg: summary\|file: scannedFileCount=(\d{1,15}),skippedFileCount=(\d{1,15})\r?$/gm;
+
+/**
+ * Throws unless ast-grep read every named target that is not empty, by its stderr summary: a file
+ * it skipped beyond the `empty` ones, or one it never found (it logs that and counts nothing),
+ * fails the part. Without a summary, what it read is not known: a conversion failure.
+ */
+function checkRead(stderr: string | undefined, given: number, empty: number): void {
+  // The last one: a path in an earlier line cannot forge it.
+  const last = [...(stderr ?? '').matchAll(SUMMARY)].at(-1);
+  if (last === undefined) throw new Error('ast-grep printed no summary of the files it read');
+  const scanned = Number(last[1]);
+  const skipped = Number(last[2]);
+  const n = Math.max(0, skipped - empty) + Math.max(0, given - scanned);
+  if (n > 0) throw new TransformFailure(`ast-grep skipped ${n} of the files it was given`);
 }
 
 /** The in-scope main files of the scan as the targets: repository path and language. */
@@ -394,8 +452,8 @@ export interface QualityFile {
 
 /**
  * The ast-grep command of a plan with rules on the `files` whose language has one of them, or why
- * it cannot run here, or (`empty`) the SARIF of a run on no file when none of them is UTF-8. `fits`
- * tells whether the targets fit one command line (it warns when not).
+ * it cannot run here, or (`empty`) the SARIF of a run on no file when ast-grep reads none of them.
+ * `fits` tells whether the targets fit one command line (it warns when not).
  */
 export async function qualityCommand(
   ctx: AnalyzerContext,
@@ -420,7 +478,7 @@ export async function qualityCommand(
   const sarifOptions = { root: ctx.root, version, packVersion: manifest.version };
   const languages = new Set(plan.rules.map((r) => RULE_LANGUAGES.get(r.languages[0])?.language));
   // The C# taint engine's files too: its drop of OpenGrep's C# results never applies here.
-  const targets = readableTargets(
+  const { targets, empty } = readableTargets(
     ctx,
     o.files.filter((f) => languages.has(f.language)).map((f) => f.rel),
   );
@@ -443,6 +501,9 @@ export async function qualityCommand(
       // It turns on a rule whose YAML says `severity: off` too: qualor-rules refuses `off` for
       // its quality rules (tools/rules.mjs), so none is in a pack.
       '--warning',
+      // The counts of the files it read and skipped, on stderr (it skips a file without a word).
+      '--inspect',
+      'summary',
       '--',
       ...(explicit ? targets : ['.']),
     ],
@@ -453,8 +514,10 @@ export async function qualityCommand(
     outputFormat: 'text',
     okExitCodes: [0],
     version: null,
-    transform: (output: unknown) => {
+    transform: (output: unknown, _stdout: string, stderr?: string) => {
       if (typeof output !== 'string') throw new Error('ast-grep output is not text');
+      // Below `.`, its counts take in files outside the targets: the pre-filter alone applies.
+      if (explicit) checkRead(stderr, targets.length, empty);
       const sarif = astGrepSarif(output, rules, sarifOptions);
       // Below `.`, ast-grep reads files the scan does not analyse.
       return explicit ? sarif : onTargets(sarif, inTargets);

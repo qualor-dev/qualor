@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { parseConfig, reportSchema } from '@qualor/shared';
@@ -83,6 +84,9 @@ const NAN_TEST = [
 ].join('\n');
 
 const CSHARP = ['class Store', '{', '  bool F(double x) => x == double.NaN;', '}', ''].join('\n');
+
+/** An 18-byte line: JAVA's 8 lines and 200,000 - 8 of these make more than 3,000,000 bytes. */
+const FILLER = '// generated line\n';
 
 /** JAVA with one Latin-1 byte (0xE9) in a comment: not UTF-8. */
 const LATIN1_JAVA = Buffer.concat([
@@ -227,8 +231,98 @@ describe.skipIf(AST_GREP === null)("Qualor's code quality rules with real ast-gr
           'qualor:java/empty-catch src/V.JAVA:6 [medium]',
         ]);
         expect(warnings).toContain(
-          "qualor: Qualor's code quality rules read UTF-8 only and skipped 1 files that are not UTF-8 (src/Latin.java)",
+          "qualor: Qualor's code quality rules read UTF-8 only and skipped 1 file that is not UTF-8 (src/Latin.java)",
         );
+      }
+    },
+  );
+
+  it(
+    "leaves out a file over ast-grep's size limit, saying so, and keeps the other findings",
+    { timeout: 120_000 },
+    async () => {
+      const pack = writeQualityPack(tmp(), {
+        quality: { [QUALITY_RULE]: { text: EMPTY_CATCH, language: 'java' } },
+      });
+      const root = tmp();
+      // A generated file: more than 3,000,000 bytes and more than 200,000 lines, with a match.
+      // Edge.java has 200,000 lines: ast-grep reads it.
+      writeTree(root, {
+        'src/Small.java': JAVA,
+        'src/Big.java': `${JAVA}${FILLER.repeat(200_001 - 8)}`,
+        'src/Edge.java': `${JAVA}${FILLER.repeat(200_000 - 8)}`,
+      });
+      // The limit the pre-filter applies is ast-grep's own: it skips Big.java, never Edge.java.
+      const sgconfig = path.join(tmp(), 'sgconfig.yml');
+      writeFileSync(sgconfig, `ruleDirs:\n  - ${JSON.stringify(path.join(pack, 'quality'))}\n`);
+      const inspect = spawnSync(
+        AST_GREP!,
+        ['scan', '--config', sgconfig, '--inspect', 'entity', '--', 'src/Big.java', 'src/Edge.java'],
+        { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+      );
+      expect(inspect.stderr).toContain('src/Big.java: skipped=fileTooLarge');
+      expect(inspect.stderr).toContain('src/Edge.java: language=Java');
+      const files = ['src/Small.java', 'src/Big.java', 'src/Edge.java'].map((r) =>
+        scopeFile(root, r),
+      );
+      for (const maxTargetArgBytes of [undefined, 1]) {
+        const warnings: string[] = [];
+        const log = { ...silentLogger, warn: (m: string) => warnings.push(m) };
+        const analyzer = createQualorAnalyzer({
+          defaultDir: pack,
+          part: 'quality',
+          ...(maxTargetArgBytes !== undefined && { maxTargetArgBytes }),
+        });
+        const { c, keys } = await capture(analyzer, root, files, log);
+        expect(c.status, `${String(maxTargetArgBytes)}: ${c.reason ?? ''}`).toBe('ok');
+        expect(keys, String(maxTargetArgBytes)).toEqual([
+          'qualor:java/empty-catch src/Edge.java:6 [medium]',
+          'qualor:java/empty-catch src/Small.java:6 [medium]',
+        ]);
+        expect(warnings).toContain(
+          "qualor: Qualor's code quality rules skipped 1 file that ast-grep does not read (src/Big.java)",
+        );
+      }
+    },
+  );
+
+  it(
+    'fails the part when ast-grep skips a named file the pre-filter could not know of',
+    { timeout: 120_000 },
+    async () => {
+      const pack = writeQualityPack(tmp(), {
+        quality: { [QUALITY_RULE]: { text: EMPTY_CATCH, language: 'java' } },
+      });
+      // After the pre-filter read it, the file changes: Latin-1 (ast-grep skips it and counts
+      // the skip), or gone (ast-grep logs an error and counts nothing). Both exit 0.
+      const changes: Record<string, (file: string) => void> = {
+        'not UTF-8': (file) => writeFileSync(file, LATIN1_JAVA),
+        gone: (file) => rmSync(file),
+      };
+      for (const [what, change] of Object.entries(changes)) {
+        const root = tmp();
+        writeTree(root, { 'src/Main.java': JAVA, 'src/Ok.java': JAVA, 'src/Empty.java': '' });
+        const files = ['src/Main.java', 'src/Ok.java', 'src/Empty.java'].map((r) =>
+          scopeFile(root, r),
+        );
+        const analyzer = createQualorAnalyzer({ defaultDir: pack, part: 'quality' });
+        const { c } = await capture(
+          changedAfterPrepare(analyzer, () => change(path.join(root, 'src', 'Main.java'))),
+          root,
+          files,
+        );
+        expect(c, what).toMatchObject({
+          status: 'failed',
+          reason: 'ast-grep skipped 1 of the files it was given',
+        });
+        // Unchanged, the empty file is the only skip, and that loses nothing.
+        writeTree(root, { 'src/Main.java': JAVA });
+        const { c: plain, keys } = await capture(analyzer, root, files);
+        expect(plain.status, what).toBe('ok');
+        expect(keys, what).toEqual([
+          'qualor:java/empty-catch src/Main.java:6 [medium]',
+          'qualor:java/empty-catch src/Ok.java:6 [medium]',
+        ]);
       }
     },
   );
@@ -299,7 +393,43 @@ describe.skipIf(AST_GREP === null)("Qualor's code quality rules with real ast-gr
       expect(keys).toEqual(['qualor:java/test-exec src/Main.java:3 [high]']);
     },
   );
+
+  it.runIf(OPENGREP !== null)(
+    'a file ast-grep skips without a word makes the engine fail and keeps the security findings',
+    { timeout: 300_000 },
+    async () => {
+      const pack = writeQualityPack(tmp(), {
+        security: { [SECURITY_RULE]: EXEC_RULE },
+        quality: { [QUALITY_RULE]: { text: EMPTY_CATCH, language: 'java' } },
+      });
+      const root = tmp();
+      writeTree(root, { 'src/Main.java': JAVA });
+      const main = path.join(root, 'src', 'Main.java');
+      const analyzer = changedAfterPrepare(createQualorAnalyzer({ defaultDir: pack }), () =>
+        writeFileSync(main, LATIN1_JAVA),
+      );
+      const { c, keys } = await capture(analyzer, root, [scopeFile(root, 'src/Main.java')]);
+      expect(c).toMatchObject({
+        status: 'failed',
+        reason: `ast-grep: ast-grep skipped 1 of the files it was given; ${MAIN_KEPT_NOTE}`,
+        salvaged: true,
+      });
+      expect(keys).toEqual(['qualor:java/test-exec src/Main.java:4 [high]']);
+    },
+  );
 });
+
+/** `analyzer` with `change` made once its preparation is done, before anything runs. */
+function changedAfterPrepare(analyzer: Analyzer, change: () => void): Analyzer {
+  return {
+    ...analyzer,
+    prepare: async (ctx) => {
+      const prep = await analyzer.prepare(ctx);
+      change();
+      return prep;
+    },
+  };
+}
 
 /** `qualor scan --dry-run` of a repository holding JAVA, with `analyzer` only; the tools from PATH. */
 async function scanRepo(analyzer: Analyzer) {
