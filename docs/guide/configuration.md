@@ -182,7 +182,7 @@ The server's variables, such as `QUALOR_PUBLIC_URL`, `QUALOR_SCM_INTERNAL_HOSTS`
 | `QUALOR_WEBLINT_DIR` | directory of the HTML and CSS linters (absolute, outside the checkout; default `/opt/qualor/weblint`, in `qualor/scanner`) |
 | `QUALOR_DETEKT_JAR` | another location for detekt's jar (absolute, outside the checkout; default `/opt/qualor/lib/detekt/detekt-cli.jar`, set in `qualor/scanner`) |
 | `QUALOR_PHPSTAN_PHAR` | another PHPStan phar, PHPStan 2.2 (absolute, outside the checkout; default `/opt/qualor/lib/phpstan/phpstan.phar`, set in `qualor/scanner`) |
-| `QUALOR_RULES_DIR` | directory of Qualor's security rules (absolute, outside the checkout; default `/opt/qualor/rules/qualor`, where `qualor/scanner` installs them) |
+| `QUALOR_RULES_DIR` | directory of Qualor's security and code quality rules (absolute, outside the checkout; default `/opt/qualor/rules/qualor`, where `qualor/scanner` installs them) |
 | `QUALOR_RUBOCOP_DIR` | directory of the RuboCop pass (absolute, outside the checkout; default `/opt/qualor/rubocop`, in `qualor/scanner`) |
 | `QUALOR_GO_DIR` | directory of Qualor's Go runner for staticcheck, go vet and gosec (absolute, outside the checkout; default `/opt/qualor/go`, in `qualor/scanner`) |
 | `QUALOR_DOTNET_ANALYZERS` | directory of the bundled Roslyn analyzer DLLs (set in `qualor/scanner-dotnet`) |
