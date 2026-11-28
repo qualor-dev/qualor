@@ -287,6 +287,16 @@ describe('sanitizeMarkdown', () => {
     expect((quote as Tokens.Blockquote).text).toBe('a\nb');
   });
 
+  it('keeps a shallower quote line in the deeper paragraph it continues, as markdown does', () => {
+    expect(sanitizeMarkdown('> > a\n> b')).toBe('> > a\n> > b');
+    expect(sanitizeMarkdown('>a\n>>b\n>c\nd')).toBe('> a\n> > b\n> > c\n> > d');
+    // an empty quote line ends the paragraph, so the next line keeps its own depth
+    expect(sanitizeMarkdown('> > a\n>\n> b')).toBe('> > a\n> \n> b');
+    const [outer] = Lexer.lex(sanitizeMarkdown('> > a\n> b'));
+    const [inner] = (outer as Tokens.Blockquote).tokens;
+    expect((inner as Tokens.Blockquote).text).toBe('a\nb');
+  });
+
   it('pairs code spans as markdown does: a backslash inside code escapes nothing', () => {
     const spans = (md: string): string[] => {
       const found: string[] = [];
@@ -410,6 +420,13 @@ describe('sanitizeMarkdown', () => {
     ['fence with one long backtick run', '```\nx' + '`'.repeat(MAX_MARKDOWN_CHARS - 6) + 'x'],
     ['code span with one long backtick run', '`x' + '`'.repeat(MAX_MARKDOWN_CHARS - 4) + 'x`'],
     ['lazy dots under a deep quote', LAZY_DOTS],
+    ['shallower quote line', unitShape('>>a\n>b\n')],
+    ['shallower quote punctuation', unitShape('>>a\n>.\n')],
+    ['shallower quote line and lazy line', unitShape('>>a\n>b\nc\n')],
+    ['lazy line and shallower quote line', unitShape('>>a\nb\n>c\n')],
+    ['deeper and shallower quote lines', unitShape('>a\n>>b\n')],
+    ['deeper quote line and lazy line', unitShape('>a\n>>b\nc\n')],
+    ['shallower line under a deep quote', unitShape('>>>a\n>b\n')],
   ];
   /**
    * marked's reflink pre-pass tries a label of up to 999 escapes at every `[` of the output, even an
