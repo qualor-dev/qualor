@@ -13,7 +13,12 @@ import {
   type Disposable,
 } from 'vscode-languageserver';
 import type { Logger } from '../log';
-import type { AnalyzeFileResult, LocalEngine, LocalFinding } from './analyze-file';
+import {
+  ON_SAVE_ENGINES,
+  type AnalyzeFileResult,
+  type LocalEngine,
+  type LocalFinding,
+} from './analyze-file';
 import { normalRelPath } from './diagnostics';
 import { enabledEngines, type QualorSettings } from './settings';
 
@@ -25,15 +30,46 @@ export const LSP_DEBOUNCE_MS = 500;
 export const MAX_CONCURRENT_DOCUMENTS = 2;
 
 /**
- * open, save: every enabled engine; change: without qualor (the security rules) when
- * !securityRulesWhileTyping. The quality rules run on every trigger: they are ast-grep's, cheap
- * enough to run while typing. So does sonarjs, whose warm worker lints in about a fifth of a second.
+ * Engines that read the buffer but do not run while typing (qualor without
+ * securityRulesWhileTyping, PMD): a change runs one of them too while the document has no result
+ * of it to carry over. staticcheck and go vet read the saved package, so a change never runs them.
+ */
+const BUFFER_ENGINES: ReadonlySet<LocalEngine> = new Set<LocalEngine>(['qualor', 'pmd']);
+
+/**
+ * open, save: every enabled engine; change: without the open-and-save engines (PMD, staticcheck,
+ * go vet), and without qualor (the security rules) when !securityRulesWhileTyping. The quality
+ * rules run on every trigger: they are ast-grep's, cheap enough to run while typing. So does
+ * sonarjs, whose warm worker lints in about a fifth of a second.
  */
 export function enginesFor(trigger: Trigger, s: QualorSettings): ReadonlySet<LocalEngine> {
   const engines = new Set(enabledEngines(s));
-  if (trigger === 'change' && !s.securityRulesWhileTyping) engines.delete('qualor');
+  if (trigger !== 'change') return engines;
+  for (const engine of ON_SAVE_ENGINES) engines.delete(engine);
+  if (!s.securityRulesWhileTyping) engines.delete('qualor');
   return engines;
 }
+
+/**
+ * A job's engines: `enginesFor` its trigger and, on a change, each enabled buffer engine the
+ * document has no result of to carry over (its open run was aborted, or it was invalidated).
+ */
+function jobEngines(
+  trigger: Trigger,
+  s: QualorSettings,
+  carried: ReadonlyMap<LocalEngine, unknown>,
+): ReadonlySet<LocalEngine> {
+  const engines = enginesFor(trigger, s);
+  if (trigger !== 'change') return engines;
+  return new Set(
+    [...enabledEngines(s)].filter(
+      (e) => engines.has(e) || (BUFFER_ENGINES.has(e) && !carried.has(e)),
+    ),
+  );
+}
+
+/** The local engine that found `f`: its `source`, else its engineId. */
+const sourceOf = (f: LocalFinding): string => f.source ?? f.finding.engineId;
 
 /**
  * The findings with their fingerprints computed over the list, as the server computes them over
@@ -155,9 +191,10 @@ function moved(f: LocalFinding, delta: number): LocalFinding {
 }
 
 /**
- * The previous findings of `engine` whose lineHash and contextHash still hold at a line of
- * `text`: at their own line, else moved to the nearest such line (the line above on a tie, F6),
- * re-fingerprinted. A moved finding keeps only its secondary locations in other files.
+ * The previous findings of `engine` (their `source`: `quality` and `qualor` both report as engine
+ * `qualor`) whose lineHash and contextHash still hold at a line of `text`: at their own line, else
+ * moved to the nearest such line (the line above on a tie, F6), re-fingerprinted. A moved finding
+ * keeps only its secondary locations in other files.
  */
 export function carryOver(
   previous: readonly LocalFinding[],
@@ -169,7 +206,7 @@ export function carryOver(
   const keys = new Map<LocalFinding, string>();
   for (const f of previous) {
     const { location, lineHash: line, contextHash: context } = f.finding;
-    if (f.finding.engineId !== engine || location === null) continue;
+    if (sourceOf(f) !== engine || location === null) continue;
     const span = Math.min(
       Math.max((location.endLine ?? location.startLine) - location.startLine, 0),
       MAX_SPAN,
@@ -238,13 +275,6 @@ interface Waiter {
   listener: Disposable | null;
 }
 
-/** The qualor findings of the document's last successful run that included qualor. */
-interface QualorFindings {
-  inScope: boolean;
-  file: AnalyzeFileResult['file'];
-  findings: LocalFinding[];
-}
-
 interface DocState {
   readonly uri: string;
   /** The newest version seen. */
@@ -255,7 +285,14 @@ interface DocState {
   running: Running | null;
   /** The result of `latest`, once settled; cleared by every newer analysis of the document. */
   settled: { version: number; result: Result } | null;
-  qualor: QualorFindings | null;
+  /**
+   * Each engine's findings from the document's last successful run that requested it, carried
+   * over while the engine does not run. An engine a run skipped without a finding of its own
+   * keeps its previous ones, or none ([]): it has a result all the same.
+   */
+  readonly carried: Map<LocalEngine, LocalFinding[]>;
+  /** `inScope` and `file` of the last run that stored any of `carried`. */
+  carriedScope: Pick<AnalyzeFileResult, 'inScope' | 'file'> | null;
   /** A failure is logged; the next one is not until a run succeeds. */
   failing: boolean;
   /** A settingsOf that threw is logged once per document. */
@@ -285,9 +322,10 @@ function messageOf(error: unknown): string {
  * document's run (analyzeFile kills its engines), whose result is then never stored or served. At
  * most `maxConcurrent` runs at once (an aborted one until it settles); the others queue, first
  * come first served, and a document that changes while queued keeps its place with the newer
- * text. A change run without qualor carries the qualor findings of the last run with qualor over
- * while their lines are in the text, moved with them; until a run with qualor has completed for
- * the document (since it opened or was invalidated), a change runs qualor too.
+ * text. A run carries over the findings of each enabled engine it does not run (or skips without
+ * a finding of its own), from the last run that did, while their lines are in the text, moved
+ * with them. Until a run with qualor, or with PMD, has completed for the document (since it
+ * opened or was invalidated), a change runs that engine too; it never runs staticcheck or go vet.
  */
 export class AnalysisScheduler {
   private readonly o: SchedulerOptions;
@@ -319,7 +357,8 @@ export class AnalysisScheduler {
       queued: null,
       running: null,
       settled: null,
-      qualor: null,
+      carried: new Map(),
+      carriedScope: null,
       failing: false,
       settingsFailed: false,
       waiters: new Set(),
@@ -370,11 +409,11 @@ export class AnalysisScheduler {
 
   /**
    * Drops results, for every document when `uri` is omitted. That is the stored result, the
-   * qualor findings carried over while typing, and the pending analysis: its timer is cleared
-   * and its run aborted. A document waiting in the queue keeps its place. The document is then
-   * analysed again with every enabled engine: at once when it is queued or a request waits for
-   * its latest version, else on its next request, change or save. A change runs qualor too until
-   * a run with qualor has completed for the document.
+   * findings carried over while typing, and the pending analysis: its timer is cleared and its
+   * run aborted. A document waiting in the queue keeps its place. The document is then analysed
+   * again with every enabled engine: at once when it is queued or a request waits for its latest
+   * version, else on its next request, change or save. A change runs qualor and PMD too until a
+   * run with each has completed for the document.
    */
   invalidate(uri?: string): void {
     if (this.ended) return;
@@ -382,7 +421,8 @@ export class AnalysisScheduler {
     for (const state of states) {
       if (state === undefined) continue;
       state.settled = null;
-      state.qualor = null;
+      state.carried.clear();
+      state.carriedScope = null;
       if (state.queued !== null) {
         state.queued.trigger = 'open';
         continue;
@@ -495,13 +535,10 @@ export class AnalysisScheduler {
       this.settle(state, job.doc.version, null);
       return;
     }
-    // A change runs qualor too while there is no qualor result to carry over from (the open run
-    // was aborted, or the document was invalidated).
-    const trigger = job.trigger === 'change' && state.qualor === null ? 'open' : job.trigger;
-    const engines = enginesFor(trigger, settings);
-    const carries = enabledEngines(settings).has('qualor') && !engines.has('qualor');
+    const enabled = enabledEngines(settings);
+    const engines = jobEngines(job.trigger, settings, state.carried);
     if (engines.size === 0) {
-      this.settle(state, job.doc.version, carries ? this.carriedAlone(state, job.doc.text) : null);
+      this.settle(state, job.doc.version, this.carriedAlone(state, enabled, job.doc.text));
       return;
     }
     const running: Running = { controller: new AbortController(), doc: job.doc };
@@ -514,7 +551,7 @@ export class AnalysisScheduler {
     }
     const tracked: Promise<void> = run
       .then(
-        (result) => this.finished(state, running, engines, carries, result),
+        (result) => this.finished(state, running, engines, enabled, result),
         (error: unknown) => this.failed(state, running, error),
       )
       // Never rejects: an unhandled rejection would end the LSP process.
@@ -554,36 +591,69 @@ export class AnalysisScheduler {
     state: DocState,
     running: Running,
     engines: ReadonlySet<LocalEngine>,
-    carries: boolean,
+    enabled: ReadonlySet<LocalEngine>,
     result: Result,
   ): void {
     if (!this.current(state, running)) return;
     state.running = null;
     state.failing = false;
-    if (engines.has('qualor')) {
-      state.qualor =
-        result === null
-          ? null
-          : {
-              inScope: result.inScope,
-              file: result.file,
-              findings: result.findings.filter(
-                (f) => (f.source ?? f.finding.engineId) === 'qualor',
-              ),
-            };
+    if (result === null) {
+      // No result to carry over from: a change runs this run's buffer engines again.
+      for (const engine of engines) state.carried.delete(engine);
+      this.settle(state, running.doc.version, null);
+      return;
     }
-    const carried =
-      carries && result?.inScope === true && state.qualor !== null
-        ? carryOver(state.qualor.findings, running.doc.text, 'qualor')
-        : [];
-    // A fingerprint's occurrence counts equal findings of one rule, so the run's own findings
-    // (other engines) leave the carried ones' fingerprints as carryOver computed them: they are
-    // reportFingerprints over the served findings.
+    const ran = this.store(state, engines, result);
+    const carried = result.inScope
+      ? this.carriedOver(
+          state,
+          [...enabled].filter((e) => !ran.has(e)),
+          running.doc.text,
+        )
+      : [];
+    // A fingerprint's occurrence counts equal findings of one rule, and the run's own findings
+    // are of other engines, so they leave the carried ones' fingerprints as carryOver computed
+    // them: they are reportFingerprints over the served findings.
     const served =
-      result === null || carried.length === 0
-        ? result
-        : { ...result, findings: [...result.findings, ...carried] };
+      carried.length === 0 ? result : { ...result, findings: [...result.findings, ...carried] };
     this.settle(state, running.doc.version, served);
+  }
+
+  /**
+   * Stores the run's findings of each engine it requested, and returns the engines that ran: all
+   * of them but those it skipped without a finding of their own (a run that did not finish may
+   * still report what it salvaged). Those keep their previous findings, or none.
+   */
+  private store(
+    state: DocState,
+    engines: ReadonlySet<LocalEngine>,
+    result: AnalyzeFileResult,
+  ): ReadonlySet<LocalEngine> {
+    const skipped = new Set(result.skipped.map((s) => s.engine));
+    const ran = new Set<LocalEngine>();
+    for (const engine of engines) {
+      const own = result.findings.filter((f) => sourceOf(f) === engine);
+      if (skipped.has(engine) && own.length === 0) {
+        if (!state.carried.has(engine)) state.carried.set(engine, []);
+        continue;
+      }
+      state.carried.set(engine, own);
+      ran.add(engine);
+    }
+    state.carriedScope = { inScope: result.inScope, file: result.file };
+    return ran;
+  }
+
+  /** The carried findings of `engines`, engine by engine, still holding in `text`, moved there. */
+  private carriedOver(
+    state: DocState,
+    engines: readonly LocalEngine[],
+    text: string,
+  ): LocalFinding[] {
+    return engines.flatMap((engine) => {
+      const previous = state.carried.get(engine) ?? [];
+      return previous.length === 0 ? [] : carryOver(previous, text, engine);
+    });
   }
 
   private failed(state: DocState, running: Running, error: unknown): void {
@@ -596,14 +666,18 @@ export class AnalysisScheduler {
     this.settle(state, running.doc.version, null);
   }
 
-  /** A change with no engine to run: the qualor findings still holding, or null without any. */
-  private carriedAlone(state: DocState, text: string): Result {
-    const base = state.qualor;
-    if (base === null) return null;
+  /**
+   * A job with no engine to run: the findings of every enabled engine carried over, still
+   * holding, or null when none of them has a result.
+   */
+  private carriedAlone(state: DocState, enabled: ReadonlySet<LocalEngine>, text: string): Result {
+    const scope = state.carriedScope;
+    const engines = [...enabled].filter((e) => state.carried.has(e));
+    if (scope === null || engines.length === 0) return null;
     return {
-      inScope: base.inScope,
-      file: base.file,
-      findings: base.inScope ? carryOver(base.findings, text, 'qualor') : [],
+      inScope: scope.inScope,
+      file: scope.file,
+      findings: scope.inScope ? this.carriedOver(state, engines, text) : [],
       skipped: [],
       timingsMs: {},
     };
