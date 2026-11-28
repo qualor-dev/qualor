@@ -3,137 +3,179 @@ import {
   INVISIBLE_CHARS,
   LONE_SURROGATE_SOURCE,
   cutAtGrapheme,
+  safeCodeSpan,
 } from '@qualor/shared';
-import { Lexer, type Token } from 'marked';
 import { MAX_MARKDOWN_CHARS } from './limits';
 
 /*
- * Server text (rule descriptions, AI answers) is kept almost as it came: nothing is re-serialised.
- * The text is cleaned, a few linear caps keep marked's lexer near-linear, and the result is then
- * lexed with marked (default options, as the webview does) and walked. When it holds raw HTML, an
- * image or a link that is not an absolute http(s) or mailto URL, the whole text is shown with every
- * ASCII punctuation character escaped instead, which cannot form any construct.
+ * Server text (rule descriptions, AI answers) is never handed to a markdown parser here. A small
+ * line parser of our own recognises a few constructs and writes each one in a canonical form that
+ * the webview's parser (marked) reads the same way whatever the input was:
+ *
+ * - fenced code blocks, written as a backtick fence longer than any backtick run in the content, with
+ *   an info string reduced to a language word; the content is copied as it is and is inert;
+ * - ATX headings, list items (up to three levels deep) and block quotes (up to three levels), written
+ *   with their marker and the text after it;
+ * - code spans on one line, written with the shared code-span helper;
+ * - links `[text](https://...)` whose target is an absolute http(s) URL, written `[text](<url>)`.
+ *
+ * Everything else is text in which every ASCII punctuation character is backslash-escaped. So no
+ * emphasis, table, raw HTML, image, autolink, bare-URL autolink, reference definition or character
+ * reference can form outside code, and no text is lexed by marked in this process.
  */
 
 const LONE_SURROGATE = new RegExp(LONE_SURROGATE_SOURCE, 'g');
 const INVISIBLE = new RegExp(`[${INVISIBLE_CHARS}]`, 'gu');
 /** Control and bidi characters, but not the line break and the tab the text may keep. */
 const CONTROL = new RegExp(`(?![\\t\\n])[${CONTROL_CHARS}]`, 'gu');
-const PUNCTUATION = /[!-/:-@[-`{-~]/g;
-const CHARACTER_REFERENCE = /&(?:#[xX]?[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);/g;
+
 const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const CONTAINER_MARKER = /^( {0,3})(>|[-+*]|\d{1,9}[.)])([ \t]+|(?<=>))/;
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
+const LIST_ITEM = /^([ \t]*)(?:[-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
+const QUOTE = /^[ \t]*((?:>[ \t]?)+)(.*)$/;
+const LANGUAGE = /^[A-Za-z0-9_+.#-]{1,32}$/;
+const LINK_TARGET = /^https?:\/\/[^\s<>()\\]+$/i;
+/** A character reference in a target is not written as a link: the target would show it decoded. */
+const CHARACTER_REFERENCE = /&(?:#[xX]?[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);/;
 
-/** More emphasis delimiters than this, outside fences, and they are all escaped. */
-const MAX_EMPHASIS_DELIMITERS = 1000;
-/** More `[` than this, outside fences, and every bracket is escaped. */
-const MAX_OPEN_BRACKETS = 500;
-/** Block quotes and list markers nested deeper than this at a line start: the rest are escaped. */
-const MAX_NESTING = 8;
 /** The raw input read at all, in UTF-16 units (dropped characters then cost nothing). */
 const RAW_FACTOR = 4;
+/** The longest link target written (UTF-16 units). */
+const MAX_TARGET_CHARS = 2048;
+const MAX_LIST_DEPTH = 3;
+const MAX_QUOTE_DEPTH = 3;
 
-/** True when the character at `index` is preceded by an odd number of backslashes. */
-function isEscaped(text: string, index: number): boolean {
-  let n = 0;
-  while (index - n > 0 && text[index - n - 1] === '\\') n++;
-  return n % 2 === 1;
+function isPunctuation(c: string): boolean {
+  return /[!-/:-@[-`{-~]/.test(c);
 }
 
-/** How many matches of `chars` in `line` are not backslash-escaped (an escaped one forms nothing). */
-function unescapedCount(line: string, chars: RegExp): number {
-  let n = 0;
-  for (const m of line.matchAll(chars)) if (!isEscaped(line, m.index)) n++;
-  return n;
-}
-
-/** Every line, with whether it lies in a fenced code block (fence lines included). */
-function splitFences(text: string): { line: string; fenced: boolean }[] {
-  const out: { line: string; fenced: boolean }[] = [];
-  let fence: string | null = null;
-  for (const line of text.split('\n')) {
-    if (fence === null) {
-      const open = OPEN_FENCE.exec(line);
-      if (open?.[1] !== undefined && !(open[1].startsWith('`') && (open[2] ?? '').includes('`'))) {
-        fence = open[1];
-        out.push({ line, fenced: true });
-      } else {
-        out.push({ line, fenced: false });
-      }
+/**
+ * Every ASCII punctuation character gets a backslash, except one that already follows a backslash
+ * which itself escapes it (a `\` + punctuation pair is copied), so escaping twice changes nothing.
+ */
+function escapeText(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (c === '\\' && isPunctuation(text.charAt(i + 1))) {
+      out += c + text.charAt(i + 1);
+      i++;
     } else {
-      const close = CLOSE_FENCE.exec(line);
-      if (close?.[1] !== undefined && close[1][0] === fence[0] && close[1].length >= fence.length) {
-        fence = null;
-      }
-      out.push({ line, fenced: true });
+      out += isPunctuation(c) ? `\\${c}` : c;
     }
   }
   return out;
 }
 
-/** Quotes and list markers beyond MAX_NESTING at the start of a line: the first one beyond is escaped. */
-function capNesting(line: string): string {
-  let at = 0;
-  for (let depth = 1; ; depth++) {
-    const m = CONTAINER_MARKER.exec(line.slice(at));
-    if (m === null) return line;
-    if (depth > MAX_NESTING) {
-      const marker = m[2] ?? '';
-      const escaped = /^\d/.test(marker)
-        ? `${marker.slice(0, -1)}\\${marker.slice(-1)}`
-        : `\\${marker}`;
-      return `${line.slice(0, at)}${m[1] ?? ''}${escaped}${line.slice(at + (m[1] ?? '').length + marker.length)}`;
-    }
-    at += m[0].length;
-  }
-}
-
-/** The text with its references and over-deep nesting escaped; null when a delimiter cap is passed. */
-function capped(text: string): string | null {
-  const lines = splitFences(
-    text.replace(CHARACTER_REFERENCE, (m, offset: number, whole: string) =>
-      isEscaped(whole, offset) ? m : `\\${m}`,
-    ),
-  );
-  let emphasis = 0;
-  let brackets = 0;
-  for (const { line, fenced } of lines) {
-    if (fenced) continue;
-    emphasis += unescapedCount(line, /[*_~]/g);
-    brackets += unescapedCount(line, /\[/g);
-  }
-  // Escaping that many delimiters would hand the lexer one escape token each (about 7 microseconds
-  // apiece), so such a text goes straight to the full escape, which is not lexed here.
-  if (emphasis > MAX_EMPHASIS_DELIMITERS || brackets > MAX_OPEN_BRACKETS) return null;
-  return lines.map(({ line, fenced }) => (fenced ? line : capNesting(line))).join('\n');
-}
-
-function safeTarget(href: string): boolean {
+/** A target that is an absolute http(s) URL, or null; `\&` (how a target is written) reads as `&`. */
+function linkTarget(raw: string): string | null {
+  const url = raw.replaceAll('\\&', '&');
+  if (!LINK_TARGET.test(url) || CHARACTER_REFERENCE.test(url)) return null;
   try {
-    const { protocol } = new URL(href);
-    return protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:';
+    const { protocol } = new URL(url);
+    return protocol === 'https:' || protocol === 'http:' ? url : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-/** False when a token is raw HTML, an image, or a link that is not an absolute http(s) or mailto URL. */
-function verified(tokens: readonly Token[] | undefined): boolean {
-  for (const t of tokens ?? []) {
-    if (t.type === 'html' || t.type === 'image') return false;
-    if (t.type === 'link' && !safeTarget((t as Token & { href: string }).href)) return false;
-    const any = t as Token & {
-      tokens?: Token[];
-      items?: Token[];
-      header?: { tokens: Token[] }[];
-      rows?: { tokens: Token[] }[][];
-    };
-    if (!verified(any.tokens) || !verified(any.items)) return false;
-    if ((any.header ?? []).some((c) => !verified(c.tokens))) return false;
-    if ((any.rows ?? []).some((r) => r.some((c) => !verified(c.tokens)))) return false;
+/** Index of the first `]` at or after `from` that no backslash escapes, or -1 (`[` before it: -2). */
+function closingBracket(text: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (c === '\\') i++;
+    else if (c === '[') return -2;
+    else if (c === ']') return i;
   }
-  return true;
+  return -1;
+}
+
+/** The backtick runs of `text` as [start, length], and for each the next run of the same length. */
+function backtickRuns(text: string): { start: number; length: number; next: number }[] {
+  const runs: { start: number; length: number; next: number }[] = [];
+  for (const m of text.matchAll(/`+/g)) {
+    // a backtick after an odd number of backslashes is an escape, not part of a run
+    let slashes = 0;
+    while (m.index - slashes > 0 && text.charAt(m.index - slashes - 1) === '\\') slashes++;
+    const skip = slashes % 2;
+    if (m[0].length > skip)
+      runs.push({ start: m.index + skip, length: m[0].length - skip, next: -1 });
+  }
+  const latest = new Map<number, number>();
+  for (let k = runs.length - 1; k >= 0; k--) {
+    const run = runs[k];
+    if (run === undefined) continue;
+    run.next = latest.get(run.length) ?? -1;
+    latest.set(run.length, k);
+  }
+  return runs;
+}
+
+/** A link `[text](target)` or `[text](<target>)` at `i`: its end and canonical form, or null. */
+function linkAt(text: string, i: number): { end: number; out: string } | null {
+  const close = closingBracket(text, i + 1);
+  if (close < 0 || text.charAt(close + 1) !== '(') return null;
+  const angle = text.charAt(close + 2) === '<';
+  const start = close + (angle ? 3 : 2);
+  // the target is looked for in a bounded window, so unterminated links cost a bounded scan each
+  const window = text.slice(start, start + MAX_TARGET_CHARS + 2);
+  const length = window.indexOf(angle ? '>)' : ')');
+  if (length < 0) return null;
+  const stop = start + length;
+  const url = linkTarget(text.slice(start, stop));
+  if (url === null) return null;
+  return {
+    end: stop + (angle ? 2 : 1),
+    out: `[${escapeText(text.slice(i + 1, close))}](<${url.replaceAll('&', '\\&')}>)`,
+  };
+}
+
+/** One line of text: code spans and http(s) links are kept in canonical form, the rest is escaped. */
+function inline(text: string): string {
+  const runs = backtickRuns(text);
+  let out = '';
+  let i = 0;
+  let k = 0;
+  while (i < text.length) {
+    const c = text.charAt(i);
+    if (c === '`') {
+      while (k < runs.length && (runs[k]?.start ?? 0) < i) k++;
+      const open = runs[k];
+      const close = open === undefined || open.next < 0 ? undefined : runs[open.next];
+      if (open !== undefined && close !== undefined) {
+        let content = text.slice(open.start + open.length, close.start);
+        if (/^ .* $/.test(content) && content.trim() !== '') content = content.slice(1, -1);
+        out += safeCodeSpan(content, MAX_MARKDOWN_CHARS);
+        i = close.start + close.length;
+        continue;
+      }
+      out += '\\`'.repeat(open?.length ?? 1);
+      i += open?.length ?? 1;
+      continue;
+    }
+    if (c === '[') {
+      const link = linkAt(text, i);
+      if (link !== null) {
+        out += link.out;
+        i = link.end;
+        continue;
+      }
+    }
+    // a run of plain text up to the next character this loop treats specially
+    let j = i + (c === '\\' && isPunctuation(text.charAt(i + 1)) ? 2 : 1);
+    while (j < text.length && text.charAt(j) !== '`' && text.charAt(j) !== '[') {
+      j += text.charAt(j) === '\\' && isPunctuation(text.charAt(j + 1)) ? 2 : 1;
+    }
+    out += escapeText(text.slice(i, j));
+    i = j;
+  }
+  return out;
+}
+
+/** Spaces of indentation (a tab counts as two) divided into levels of two. */
+function indentLevel(indent: string): number {
+  return Math.floor(indent.replaceAll('\t', '  ').length / 2);
 }
 
 /**
@@ -142,15 +184,13 @@ function verified(tokens: readonly Token[] | undefined): boolean {
  * The raw input is read up to four times `maxChars` UTF-16 units; CR and CRLF become LF; the shared
  * character lists are applied (lone surrogates become U+FFFD, invisible characters go, controls other
  * than the line break and the tab become spaces); the text is cut to `maxChars` code points (never
- * inside a surrogate pair, `\u2026` when cut). A character reference gets a backslash before its `&`, so no
- * reference can decode to a character the lists removed. Quotes and list markers nested deeper than
- * eight at a line start are escaped, and a text with more than 1000 emphasis delimiters or 500 `[`
- * outside fenced code (shapes that make the lexer slow) is shown fully escaped without being lexed.
+ * inside a surrogate pair, `\u2026` when cut). Then it is written line by line as described at the top
+ * of this file.
  *
- * The result is the text with a few added backslashes, so it is at most twice as long as `maxChars`.
- * It is lexed with marked, as the webview does, and returned only when it holds no raw HTML, no image
- * and no link other than an absolute http(s) or mailto one; otherwise every ASCII punctuation
- * character of the text is escaped (also when the lexer cannot take the text).
+ * The output is at most about twice as long as `maxChars`: a backslash is added per punctuation
+ * character, a closing fence at most once, and list, quote and heading markers are never longer than
+ * what they replace. Sanitising the output again returns it unchanged (the tests check 4000 random
+ * strings), except when the output is longer than `maxChars`: then the second pass cuts it again.
  */
 export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHARS): string {
   const cleaned = md
@@ -159,12 +199,64 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
     .replace(LONE_SURROGATE, '\ufffd')
     .replace(INVISIBLE, '')
     .replace(CONTROL, ' ');
-  const text = cutAtGrapheme(cleaned, maxChars);
-  try {
-    const result = capped(text);
-    if (result !== null && verified(Lexer.lex(result))) return result;
-  } catch {
-    // the lexer ran out of stack: fall through
+  const lines = cutAtGrapheme(cleaned, maxChars).split('\n');
+  const out: string[] = [];
+  let listDepth = -1;
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n] ?? '';
+    const open = OPEN_FENCE.exec(line);
+    const fence = open?.[1];
+    if (fence !== undefined && !(fence.startsWith('`') && (open?.[2] ?? '').includes('`'))) {
+      const content: string[] = [];
+      for (n++; n < lines.length; n++) {
+        const l = lines[n] ?? '';
+        const close = CLOSE_FENCE.exec(l)?.[1];
+        if (
+          close !== undefined &&
+          close.startsWith(fence.charAt(0)) &&
+          close.length >= fence.length
+        ) {
+          break;
+        }
+        content.push(l);
+      }
+      const longest = Math.max(
+        0,
+        ...content.flatMap((l) => (l.match(/`+/g) ?? []).map((r) => r.length)),
+      );
+      const ticks = '`'.repeat(Math.max(3, longest + 1));
+      const word = (open?.[2] ?? '').trim().split(/\s/)[0] ?? '';
+      out.push([`${ticks}${LANGUAGE.test(word) ? word : ''}`, ...content, ticks].join('\n'));
+      listDepth = -1;
+      continue;
+    }
+    if (line.trim() === '') {
+      out.push('');
+      continue;
+    }
+    const heading = HEADING.exec(line);
+    if (heading !== null) {
+      out.push(`${heading[1] ?? '#'} ${inline((heading[2] ?? '').trim())}`);
+      listDepth = -1;
+      continue;
+    }
+    const item = LIST_ITEM.exec(line);
+    if (item !== null) {
+      const depth = Math.min(indentLevel(item[1] ?? ''), listDepth + 1, MAX_LIST_DEPTH);
+      const ordered = /^[ \t]*\d/.test(line);
+      out.push(`${'  '.repeat(depth)}${ordered ? '1. ' : '- '}${inline((item[2] ?? '').trim())}`);
+      listDepth = depth;
+      continue;
+    }
+    const quote = QUOTE.exec(line);
+    if (quote !== null) {
+      const depth = Math.min((quote[1] ?? '').split('>').length - 1, MAX_QUOTE_DEPTH);
+      out.push(`${'> '.repeat(depth)}${inline((quote[2] ?? '').trim())}`);
+      listDepth = -1;
+      continue;
+    }
+    out.push(inline(line.trim()));
+    listDepth = -1;
   }
-  return text.replace(PUNCTUATION, (c) => `\\${c}`);
+  return out.join('\n');
 }

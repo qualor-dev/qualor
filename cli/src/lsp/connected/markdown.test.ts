@@ -9,34 +9,34 @@ const IMG = '<img src=x onerror=alert(1)>';
 interface Audit {
   html: string[];
   images: string[];
+  tables: number;
   links: string[];
-  defs: number;
+  references: string[];
 }
+
+const REFERENCE = /&(?:#[xX]?[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);/;
 
 /** Lexes the OUTPUT with marked, as the webview does, and walks every token. */
 function audit(markdown: string): Audit {
-  const found: Audit = { html: [], images: [], links: [], defs: 0 };
+  const found: Audit = { html: [], images: [], tables: 0, links: [], references: [] };
   const walk = (tokens: readonly Token[] | undefined): void => {
     for (const t of tokens ?? []) {
       if (t.type === 'html') found.html.push(t.raw);
       if (t.type === 'image') found.images.push((t as Tokens.Image).href);
-      if (t.type === 'link') found.links.push((t as Tokens.Link).href);
-      if (t.type === 'def') found.defs += 1;
-      const any = t as Token & {
-        tokens?: Token[];
-        items?: Token[];
-        header?: { tokens: Token[] }[];
-        rows?: { tokens: Token[] }[][];
-      };
+      if (t.type === 'table') found.tables += 1;
+      if (t.type === 'link') {
+        const link = t as Tokens.Link;
+        found.links.push(link.href);
+        if (REFERENCE.test(link.href)) found.references.push(link.href);
+      }
+      const leaf = (t as Token & { tokens?: Token[] }).tokens === undefined;
+      if (t.type === 'text' && leaf && REFERENCE.test(t.raw)) found.references.push(t.raw);
+      const any = t as Token & { tokens?: Token[]; items?: Token[] };
       walk(any.tokens);
       walk(any.items);
-      for (const c of any.header ?? []) walk(c.tokens);
-      for (const r of any.rows ?? []) for (const c of r) walk(c.tokens);
     }
   };
-  const lexed = Lexer.lex(markdown);
-  walk(lexed);
-  found.defs += Object.keys(lexed.links).length;
+  walk(Lexer.lex(markdown));
   return found;
 }
 
@@ -116,6 +116,34 @@ const MORE_BYPASSES = [
   `1. a\n   \`\`\`\n   x\n   \`\`\`\n${IMG}`,
 ];
 
+/** The third review's probes: fence heads that dodged the caps, autolinks, tables. */
+const ROUND2_BYPASSES = [
+  '```\nx\n```~\n\n' + '_a '.repeat(500),
+  '~~~\nx\n~~~`\n\n' + '*a '.repeat(500),
+  '- ```\n  x\n  ```\n\n' + '~a '.repeat(500),
+  `<div>\n\`\`\`\n</div>\n\n${'_a '.repeat(500)}`,
+  '<https://evil.test/&#x202E;moc.elgoog>',
+  'see https://evil.test/&#x202E;moc.elgoog for details',
+  'www.evil.test/&#x202E;moc.elgoog x',
+  '<https://evil.test/&rlm;x>',
+  '<https://evil.test/a&ZeroWidthSpace;b>',
+  'https://x.test/a&shy;b',
+  '&#8238;',
+  '[a](https://evil.test/&#x202E;x)',
+  '[a](<https://evil.test/&#x202E;x>)',
+  'a@b.test and <a@b.test>',
+  `${'| a '.repeat(200)}|\n${'| - '.repeat(200)}|\n${'|\n'.repeat(200)}`,
+  '> - a\nb\n'.repeat(50),
+  '!'.repeat(500),
+  '```\n```\n'.repeat(20) + IMG,
+  `\`\`\`\`\n\`\`\`\n${IMG}\n\`\`\`\n\`\`\`\``,
+  `\`\`\`js\n${IMG}`,
+  `- a\n  - b\n    - c\n      - d\n        - ${IMG}`,
+  `> > > > > ${IMG}`,
+  `# ${IMG}\n## [t](command:x)`,
+  `1) ${IMG}\n2) [t](https://ok.test/a b)`,
+];
+
 const FORBIDDEN =
   // eslint-disable-next-line no-control-regex -- the check is about control and bidi characters
   /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
@@ -124,7 +152,9 @@ function expectClean(out: string): void {
   const a = audit(out);
   expect(a.html, `html in ${JSON.stringify(out)}`).toEqual([]);
   expect(a.images, `image in ${JSON.stringify(out)}`).toEqual([]);
-  for (const href of a.links) expect(href).toMatch(/^(?:https?:\/\/|mailto:)/);
+  expect(a.tables, `table in ${JSON.stringify(out)}`).toBe(0);
+  expect(a.references, `reference in ${JSON.stringify(out)}`).toEqual([]);
+  for (const href of a.links) expect(href).toMatch(/^https?:\/\//);
   expect(out).not.toMatch(FORBIDDEN);
 }
 
@@ -144,39 +174,31 @@ function prng(seed: number): () => number {
 }
 
 describe('sanitizeMarkdown', () => {
-  it.each([...BYPASSES, ...MORE_BYPASSES].map((b) => [JSON.stringify(b), b] as const))(
-    'leaves no HTML, image or unsafe link in %s',
-    (_name, input) => {
-      safe(input);
-    },
-  );
-
-  it('shows a text with raw HTML, an image or an unsafe link fully escaped, and that verifies clean', () => {
-    for (const input of [
-      '<b>x</b> [a](https://x.test)',
-      '![i](https://x.test/i.png) *y*',
-      '[t](command:x) # h',
-      `\`\`\`\nok\n\`\`\`\n${IMG}`,
-    ]) {
-      const out = sanitizeMarkdown(input);
-      const a = audit(out);
-      expect(a).toEqual({ html: [], images: [], links: [], defs: 0 });
-      expect(out.replaceAll('\\', '')).toBe(input);
-    }
+  it.each(
+    [...BYPASSES, ...MORE_BYPASSES, ...ROUND2_BYPASSES].map(
+      (b) => [JSON.stringify(b).slice(0, 90), b] as const,
+    ),
+  )('leaves no HTML, image, table, reference or unsafe link in %s', (_name, input) => {
+    safe(input);
   });
 
-  it('cuts before it checks, so a cut inside a code span cannot expose its content', () => {
+  it('writes the n1 table input as text', () => {
+    const out = safe('| a |\n| - |\n| `x\\|<img src=x onerror=a()>` |');
+    expect(out).not.toContain('\n| -');
+  });
+
+  it('cuts before it writes, so a cut inside a code span cannot expose its content', () => {
     const out = safe(`\`${IMG}\` tail`, 30);
     expect(out).toContain('\u2026');
     safe('x'.repeat(65_506) + `\`${IMG}\` ` + 'x'.repeat(50));
     safe('<'.repeat(16_376) + `xx\`${IMG}\` ` + 'x'.repeat(200));
   });
 
-  it('keeps an ordinary rule description exactly as it is', () => {
+  it('keeps the structure of an ordinary rule description and its code untouched', () => {
     const md = [
       '# Title',
       '',
-      'Some *emphasis*, **strong** and `List<String>` with [a link](https://example.test/x?y=1).',
+      'Some text, `List<String>`, `int *p = &x;` and a [link](https://example.test/x?y=1&z=2).',
       '',
       '- one',
       '- two',
@@ -188,45 +210,60 @@ describe('sanitizeMarkdown', () => {
       '> quoted',
       '',
       '```html',
-      '<script>alert("<b>")</script>',
+      '<script>alert("<b>&amp;")</script>',
       '```',
-      '',
-      '| a | b |',
-      '| --- | --- |',
-      '| 1 | 2 |',
-      '',
-      'snake_case and a_b_c.',
     ].join('\n');
-    expect(sanitizeMarkdown(md)).toBe(md);
+    const out = safe(md);
+    expect(out).toContain('# Title\n');
+    expect(out).toContain('` List<String> `');
+    expect(out).toContain('` int *p = &x; `');
+    expect(out).toContain('[link](<https://example.test/x?y=1\\&z=2>)');
+    expect(out).toContain('- one\n- two\n  - nested');
+    expect(out).toContain('1. first\n1. second');
+    expect(out).toContain('> quoted');
+    expect(out).toContain('```html\n<script>alert("<b>&amp;")</script>\n```');
+    const types = Lexer.lex(out)
+      .map((t) => t.type)
+      .filter((t) => t !== 'space');
+    expect(types).toEqual(['heading', 'paragraph', 'list', 'list', 'blockquote', 'code']);
+    expect(audit(out).links).toEqual(['https://example.test/x?y=1&z=2']);
   });
 
-  it('escapes the & of a character reference, once', () => {
-    expect(sanitizeMarkdown('&lt;img&gt; &#60; &#x41; a & b &c')).toBe(
-      '\\&lt;img\\&gt; \\&#60; \\&#x41; a & b &c',
+  it('writes a fence longer than any backtick run in its content and a safe language word', () => {
+    expect(sanitizeMarkdown('~~~js x\na ``` b\n~~~')).toBe('````js\na ``` b\n````');
+    expect(sanitizeMarkdown('```<script>\nx\n```')).toBe('```\nx\n```');
+    expect(sanitizeMarkdown('```\nx')).toBe('```\nx\n```');
+    safe('```\n````\n```\n\n<b>');
+  });
+
+  it('shows emphasis, tables, html, images and references as escaped text', () => {
+    expect(sanitizeMarkdown('*a* **b** ~~c~~')).toBe('\\*a\\* \\*\\*b\\*\\* \\~\\~c\\~\\~');
+    expect(sanitizeMarkdown('| a |\n| - |')).toBe('\\| a \\|\n\\| \\- \\|');
+    // an image: its "!" is escaped, so what is left is a plain link
+    expect(sanitizeMarkdown('<b>x</b> ![i](https://x.test/i.png)')).toBe(
+      '\\<b\\>x\\<\\/b\\> \\![i](<https://x.test/i.png>)',
     );
-    expect(sanitizeMarkdown('\\&lt; \\\\&lt;')).toBe('\\&lt; \\\\\\&lt;');
+    expect(audit(sanitizeMarkdown('![i](https://x.test/i.png)')).images).toEqual([]);
+    expect(sanitizeMarkdown('&lt; &#x41; a & b')).toBe('\\&lt\\; \\&\\#x41\\; a \\& b');
+    expect(sanitizeMarkdown('[Note]: see below')).toBe('\\[Note\\]\\: see below');
   });
 
-  it('keeps the text of a code block and an indented code block as it is', () => {
-    expect(sanitizeMarkdown('Text:\n\n    List<String> x;')).toBe('Text:\n\n    List<String> x;');
-    expect(sanitizeMarkdown('[Note]: see below')).toBe('[Note]: see below');
-  });
-
-  it('keeps https, http and mailto links and rejects the others', () => {
-    const ok = '[a](https://x.test/p) [b](HTTP://x.test) [c](mailto:a@b.test)';
-    expect(sanitizeMarkdown(ok)).toBe(ok);
-    expect(audit(sanitizeMarkdown('[t](command:x)')).links).toEqual([]);
-    expect(audit(sanitizeMarkdown('[a][r]\n\n[r]: https://x.test/ok')).links).toEqual([
-      'https://x.test/ok',
-    ]);
-    expect(audit(sanitizeMarkdown('[a][r]\n\n[r]: command:x')).links).toEqual([]);
+  it('keeps https and http links and drops the others to text', () => {
+    expect(sanitizeMarkdown('[a](https://x.test/p) [b](HTTP://x.test)')).toBe(
+      '[a](<https://x.test/p>) [b](<HTTP://x.test>)',
+    );
+    expect(audit(sanitizeMarkdown('[t](command:x) [u](mailto:a@b.test)')).links).toEqual([]);
+    expect(audit(sanitizeMarkdown('[a][r]\n\n[r]: https://x.test/ok')).links).toEqual([]);
+    expect(audit(sanitizeMarkdown('[a](https://x.test/' + 'a'.repeat(3000) + ')')).links).toEqual(
+      [],
+    );
   });
 
   it('drops bidi, zero-width, tag and soft-hyphen characters and turns controls into spaces', () => {
     expect(sanitizeMarkdown('a\u202eb\u200bc\u061cd\u00ade\u180ef\u{E0041}g\ufeffh')).toBe(
       'a bc defgh',
     );
-    expect(sanitizeMarkdown('a\u0000b\u001bc\u0085d\r\n\te\rf')).toBe('a b c d\n\te\nf');
+    expect(sanitizeMarkdown('a\u0000b\u001bc\u0085d\r\n\te\rf')).toBe('a b c d\ne\nf');
   });
 
   it('decides the cut after the characters are dropped, by code points, never inside a pair', () => {
@@ -242,116 +279,147 @@ describe('sanitizeMarkdown', () => {
 
   it('reads only a bounded part of an input made of dropped characters', () => {
     const start = performance.now();
-    const out = sanitizeMarkdown('\u200b'.repeat(8 * 1024 * 1024) + 'tail');
-    expect(out).toBe('');
-    expect(performance.now() - start).toBeLessThan(500);
+    expect(sanitizeMarkdown('\u200b'.repeat(8 * 1024 * 1024) + 'tail')).toBe('');
+    expect(performance.now() - start).toBeLessThan(200);
   });
 
-  it('survives nesting deep enough to overflow the parser', () => {
-    safe('> '.repeat(20_000) + IMG);
+  it('keeps nesting bounded', () => {
+    const out = safe('> '.repeat(20_000) + IMG);
+    expect(out.split('\n')[0]?.startsWith('> > > ')).toBe(true);
     safe('1. '.repeat(20_000) + IMG);
     safe(Array.from({ length: 3000 }, (_v, i) => `${' '.repeat(i % 40)}- x`).join('\n') + IMG);
   });
 
+  const unitShape = (unit: string): string =>
+    unit.repeat(Math.ceil(MAX_MARKDOWN_CHARS / unit.length)).slice(0, MAX_MARKDOWN_CHARS);
   const SHAPES: [string, string][] = [
-    ['_a ', '_a '],
-    ['*a ', '*a '],
-    ['**a ', '**a '],
-    ['__a ', '__a '],
-    ['~a ', '~a '],
-    ['[a](', '[a]('],
-    ['> ', '> '],
-    ['[', '['],
-    ['![', '!['],
-    ['backticks', '`'],
-    ['`a', '`a'],
-    ['<', '<'],
-    ['table rows', '| a | b |\n'],
-    ['table separators', '| - | - |\n'],
-    ['nested lists', '- '],
-    ['numbered', '1. '],
-    ['indented list lines', '  - x\n'],
-    ['headings', '#'],
-    ['heading lines', '# h\n'],
-    ['em and strong', '***a** '],
-    ['links in brackets', '[[a]('],
-    ['entities', '&#x41;'],
+    ['_a ', unitShape('_a ')],
+    ['*a ', unitShape('*a ')],
+    ['**a ', unitShape('**a ')],
+    ['__a ', unitShape('__a ')],
+    ['~a ', unitShape('~a ')],
+    ['[a](', unitShape('[a](')],
+    ['> ', unitShape('> ')],
+    ['[', unitShape('[')],
+    ['![', unitShape('![')],
+    ['!', unitShape('!')],
+    ['a!', unitShape('a!')],
+    ['backticks', unitShape('`')],
+    ['`a', unitShape('`a')],
+    ['<', unitShape('<')],
+    ['table rows', unitShape('| a | b |\n')],
+    ['table separators', unitShape('| - | - |\n')],
+    ['wide table', `${'| a '.repeat(4096)}|\n${'| - '.repeat(4096)}|\n${'|\n'.repeat(14_000)}`],
+    ['nested lists', unitShape('- ')],
+    ['numbered', unitShape('1. ')],
+    ['indented list lines', unitShape('  - x\n')],
+    ['headings', unitShape('#')],
+    ['heading lines', unitShape('# h\n')],
+    ['em and strong', unitShape('***a** ')],
+    ['quote and lazy list', unitShape('> - a\nb\n')],
+    ['entities', unitShape('&#x41;')],
+    ['fence head then _a', '```\nx\n```~\n\n' + unitShape('_a ')],
+    ['tilde head then *a', '~~~\nx\n~~~`\n\n' + unitShape('*a ')],
+    ['list fence head then ~a', '- ```\n  x\n  ```\n\n' + unitShape('~a ')],
+    ['html head then [a](', '<div>\n```\n</div>\n\n' + unitShape('[a](')],
+    ['unclosed fences', unitShape('```\n')],
+    ['links', unitShape('[a](https://x.test/b) ')],
+    ['unterminated links', unitShape('[a](https://x.test/b')],
+    ['code spans', unitShape('`a` ``b`` ```')],
   ];
   it.each(SHAPES)(
-    'sanitises %s at the limit in under 500 ms, at most twice as long',
-    (_n, unit) => {
-      const input = unit
-        .repeat(Math.ceil(MAX_MARKDOWN_CHARS / unit.length))
-        .slice(0, MAX_MARKDOWN_CHARS);
+    'sanitises %s at the limit in under 200 ms and marked lexes the output in under 100 ms',
+    (name, input) => {
       const start = performance.now();
       const out = sanitizeMarkdown(input);
-      expect(performance.now() - start).toBeLessThan(500);
-      expect(out.length).toBeLessThanOrEqual(2 * MAX_MARKDOWN_CHARS);
-      expectClean(out);
+      expect(performance.now() - start).toBeLessThan(200);
+      expect(out.length).toBeLessThanOrEqual(2 * MAX_MARKDOWN_CHARS + 8);
+      const lexStart = performance.now();
+      const found = audit(out);
+      const lexMs = performance.now() - lexStart;
+      expect(found.html).toEqual([]);
+      expect(found.images).toEqual([]);
+      expect(found.tables).toBe(0);
+      expect(found.references).toEqual([]);
+      expect(lexMs, `lex of ${name}`).toBeLessThan(['[', '![', '[a]('].includes(name) ? 500 : 100);
     },
   );
 
-  it('shows a text over a delimiter cap fully escaped, and escapes it only once', () => {
-    const once = sanitizeMarkdown('_a '.repeat(2000));
-    expect(once.startsWith('\\_a \\_a')).toBe(true);
-    expect(sanitizeMarkdown(once)).toBe(once);
-    const brackets = sanitizeMarkdown('[a](https://x.test) '.repeat(600));
-    expect(audit(brackets).links).toEqual([]);
-    expect(sanitizeMarkdown(brackets)).toBe(brackets);
-  });
-
-  it('is idempotent on random markdown-like strings', () => {
-    const parts = [
-      '*',
-      '_',
-      '~',
-      '`',
-      '```',
-      '~~~',
-      '[',
-      ']',
-      '(',
-      ')',
-      '!',
-      '<',
-      '>',
-      '&',
-      '&#x41;',
-      '&lt;',
-      '\\',
-      '\n',
-      '\n\n',
-      '- ',
-      '1. ',
-      '> ',
-      '# ',
-      '|',
-      ' | ',
-      'a',
-      'b ',
-      'https://x.test',
-      'command:x',
-      '<img src=x>',
-      '    ',
-      '\t',
-      '---',
-      '=',
-      '\r',
-      '\u200b',
-      '[t](',
-      '![i](',
-    ];
-    const rand = prng(7);
-    let differs = 0;
-    for (let n = 0; n < 3000; n++) {
+  const parts = [
+    '*',
+    '_',
+    '~',
+    '`',
+    '```',
+    '~~~',
+    '[',
+    ']',
+    '(',
+    ')',
+    '!',
+    '<',
+    '>',
+    '&',
+    '&#x41;',
+    '&lt;',
+    '\\',
+    '\n',
+    '\n\n',
+    '- ',
+    '1. ',
+    '> ',
+    '# ',
+    '|',
+    ' | ',
+    'a',
+    'b ',
+    'https://x.test',
+    'command:x',
+    '<img src=x>',
+    '    ',
+    '\t',
+    '---',
+    '=',
+    '\r',
+    '\u200b',
+    '[t](',
+    '![i](',
+    '[t](https://x.test)',
+    '`a`',
+    '<https://x.test/&#x202E;>',
+    'www.x.test',
+    'a@b.test',
+    '\n```\n',
+    '\n~~~\n',
+  ];
+  function fuzzSample(seed: number, count: number): string[] {
+    const rand = prng(seed);
+    const samples: string[] = [];
+    for (let n = 0; n < count; n++) {
       let s = '';
       for (let k = 0, len = 1 + Math.floor(rand() * 40); k < len; k++) {
         s += parts[Math.floor(rand() * parts.length)] ?? '';
       }
+      samples.push(s);
+    }
+    return samples;
+  }
+
+  it('is safe on random markdown-like strings', () => {
+    for (const s of fuzzSample(11, 4000)) safe(s);
+  });
+
+  it('is idempotent on random markdown-like strings', () => {
+    let differs = 0;
+    let example = '';
+    for (const s of fuzzSample(7, 4000)) {
       const once = safe(s);
       const twice = safe(once);
-      if (twice !== once) differs++;
+      if (twice !== once) {
+        differs++;
+        example = JSON.stringify([s, once, twice]);
+      }
     }
-    expect(differs).toBe(0);
+    expect(differs, example).toBe(0);
   });
 });
