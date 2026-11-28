@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeMarkdown } from '../../../../cli/src/lsp/connected/markdown';
 import {
+  MAX_ESCAPES,
   contentSecurityPolicy,
   escapeHtml,
   escapeText,
@@ -183,5 +185,70 @@ describe('pageHtml', () => {
     expect(html).toContain(
       'href="https://e.com/?a=&quot;1&quot;&amp;b" rel="noreferrer">&lt;i&gt;go&lt;/i&gt;</a>',
     );
+  });
+});
+
+describe('renderMarkdown on text that is costly to lex', () => {
+  const BS = String.fromCharCode(92);
+  const best = (f: () => void): number =>
+    Math.min(
+      ...[1, 2, 3].map(() => {
+        const t = performance.now();
+        f();
+        return performance.now() - t;
+      }),
+    );
+
+  it.each(['[', '![', '[a](', `${BS}[`])(
+    'renders 64 KiB of %s, as the LSP sends it, in under 50 ms',
+    (unit) => {
+      const sent = sanitizeMarkdown(unit.repeat(Math.ceil(65_536 / unit.length)).slice(0, 65_536));
+      let html = '';
+      expect(best(() => (html = renderMarkdown(sent)))).toBeLessThan(50);
+      expect(html.length).toBeGreaterThan(0);
+    },
+  );
+
+  it('shows the text of an over-escaped input as it reads, with no markup or link', () => {
+    const sent = sanitizeMarkdown(
+      `<script>x</script> [a](https://e.com) ${'['.repeat(9_000)} **b**`,
+    );
+    const html = renderMarkdown(sent);
+    expect(html.startsWith('<pre><code>')).toBe(true);
+    expect(html).not.toMatch(/<(script|a|strong|em|img)[ >]/);
+    expect(html).toContain('&lt;script&gt;x&lt;/script&gt;');
+    expect(html).toContain('[a](&lt;https://e.com&gt;)');
+    expect(html).not.toContain(`${BS}[`);
+  });
+
+  it('keeps markdown for a long normal document under the limit', () => {
+    const section = [
+      '## Why it matters',
+      '',
+      'Reading `eval(input)` runs *any* code. See [the guide](https://docs.example.com/eval).',
+      '',
+      '- first (a) item.',
+      '- second item, with **bold** text!',
+      '',
+      '```js',
+      'const x = [1, 2, 3].map((n) => n * 2);',
+      '```',
+      '',
+    ].join('\n');
+    const sent = sanitizeMarkdown(section.repeat(60));
+    expect(sent.split(BS).length - 1).toBeLessThan(MAX_ESCAPES);
+    const html = renderMarkdown(sent);
+    expect(html).toContain('<h2>Why it matters</h2>');
+    expect(html).toContain(
+      '<a href="https://docs.example.com/eval" rel="noreferrer">the guide</a>',
+    );
+    expect(html).toContain('<ul>');
+    expect(html).toContain('<pre><code>');
+  });
+
+  it('switches at the limit and not before', () => {
+    const at = (n: number) => `${BS}[`.repeat(n);
+    expect(renderMarkdown(at(MAX_ESCAPES))).toContain('<p>');
+    expect(renderMarkdown(at(MAX_ESCAPES + 1)).startsWith('<pre><code>')).toBe(true);
   });
 });
