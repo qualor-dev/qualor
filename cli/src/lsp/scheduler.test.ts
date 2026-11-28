@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../log';
 import {
   GO_UNSAVED,
+  TOO_LARGE,
   toLocalFindings,
   type AnalyzeFileResult,
   type LocalEngine,
@@ -1285,6 +1286,42 @@ describe('AnalysisScheduler', () => {
     failing.scheduler.changed(doc(3));
     vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
     expect(failing.at(2).engines).toEqual(TYPING);
+  });
+
+  it('shows no finding for a buffer over 1 MiB, carried ones included', async () => {
+    const tooLarge = (engines: ReadonlySet<LocalEngine>): AnalyzeFileResult => ({
+      ...result([]),
+      skipped: [...engines].map((engine) => ({ engine, reason: TOO_LARGE })),
+    });
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    h.at(0).resolve(
+      result(
+        local(
+          located(TEXT, 'pmd', 'UnusedLocalVariable', 3),
+          located(TEXT, 'govet', 'printf', 8),
+          located(TEXT, 'quality', 'q1', 1),
+        ),
+      ),
+    );
+    await flush();
+
+    // Typing makes the buffer too large: what the open run found is not carried into it.
+    h.scheduler.changed(doc(2));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(1).engines).toEqual(TYPING);
+    h.at(1).resolve(tooLarge(h.at(1).engines));
+    expect((await h.scheduler.resultFor(URI, 2, None))?.findings).toEqual([]);
+
+    // Saved that large, every engine answers so: their findings are gone, for the changes after it too.
+    h.scheduler.saved(doc(3));
+    expect(h.at(2).engines).toEqual(ALL);
+    h.at(2).resolve(tooLarge(h.at(2).engines));
+    expect((await h.scheduler.resultFor(URI, 3, None))?.findings).toEqual([]);
+    h.scheduler.changed(doc(4));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    h.at(3).resolve(result([]));
+    expect((await h.scheduler.resultFor(URI, 4, None))?.findings).toEqual([]);
   });
 
   it("keeps an engine's findings across a run that skipped it", async () => {

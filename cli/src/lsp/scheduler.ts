@@ -15,6 +15,7 @@ import {
 import type { Logger } from '../log';
 import {
   ON_SAVE_ENGINES,
+  TOO_LARGE,
   type AnalyzeFileResult,
   type LocalEngine,
   type LocalFinding,
@@ -67,6 +68,10 @@ function jobEngines(
     ),
   );
 }
+
+/** analyzeFile analysed nothing: the buffer is over 1 MiB (every engine it ran is skipped so). */
+const tooLarge = (result: AnalyzeFileResult): boolean =>
+  result.skipped.some((s) => s.reason === TOO_LARGE);
 
 /** The local engine that found `f`: its `source`, else its engineId. */
 const sourceOf = (f: LocalFinding): string => f.source ?? f.finding.engineId;
@@ -604,13 +609,16 @@ export class AnalysisScheduler {
       return;
     }
     const ran = this.store(state, engines, result);
-    const carried = result.inScope
-      ? this.carriedOver(
-          state,
-          [...enabled].filter((e) => !ran.has(e)),
-          running.doc.text,
-        )
-      : [];
+    // Design §7.4: a file the scan would not analyse is not analysed, so a buffer too large to
+    // analyse shows no finding, not even a carried one.
+    const carried =
+      result.inScope && !tooLarge(result)
+        ? this.carriedOver(
+            state,
+            [...enabled].filter((e) => !ran.has(e)),
+            running.doc.text,
+          )
+        : [];
     // A fingerprint's occurrence counts equal findings of one rule, and the run's own findings
     // are of other engines, so they leave the carried ones' fingerprints as carryOver computed
     // them: they are reportFingerprints over the served findings.
@@ -622,14 +630,17 @@ export class AnalysisScheduler {
   /**
    * Stores the run's findings of each engine it requested, and returns the engines that ran: all
    * of them but those it skipped without a finding of their own (a run that did not finish may
-   * still report what it salvaged). Those keep their previous findings, or none.
+   * still report what it salvaged). Those keep their previous findings, or none. An engine skipped
+   * because the buffer is too large counts as a run with no findings.
    */
   private store(
     state: DocState,
     engines: ReadonlySet<LocalEngine>,
     result: AnalyzeFileResult,
   ): ReadonlySet<LocalEngine> {
-    const skipped = new Set(result.skipped.map((s) => s.engine));
+    const skipped = new Set(
+      result.skipped.filter((s) => s.reason !== TOO_LARGE).map((s) => s.engine),
+    );
     const ran = new Set<LocalEngine>();
     for (const engine of engines) {
       const own = result.findings.filter((f) => sourceOf(f) === engine);

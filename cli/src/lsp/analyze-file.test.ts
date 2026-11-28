@@ -476,6 +476,65 @@ describe('analyzeFile with PMD, staticcheck and go vet', () => {
     expect(SONARJS_UNTRUSTED).toBe(untrusted('sonarjs'));
   });
 
+  it('checks trust before it reads a repository ruleset', async () => {
+    const bad = RULESET.replace(
+      'category/java/bestpractices.xml/UnusedPrivateField',
+      'https://example.com/r.xml',
+    );
+    const repo = repoWith({ [JAVA]: JAVA_TEXT, 'config/bad.xml': bad });
+    const config = parseConfig({
+      version: 1,
+      analyzers: { pmd: { rulesets: ['config/bad.xml'] } },
+    });
+    const enginesDir = editorEngines();
+    const analyse = (deps: AnalyzeFileDeps) =>
+      analyzeFile(input(repo, JAVA, { enabled: ['pmd'], enginesDir, config }), deps);
+    const without = await analyse({ env: toolchains().env });
+    expect(without.skipped).toEqual([{ engine: 'pmd', reason: untrusted('pmd') }]);
+    // Trusted, the ruleset is read: the scan's configuration error.
+    const trusted = await analyse({ env: toolchains().env, trusted: trustedFor(repo) });
+    expect(trusted.skipped).toEqual([
+      {
+        engine: 'pmd',
+        reason:
+          'analyzers.pmd: ruleset config/bad.xml: rule ref "https://example.com/r.xml" is a URL (PMD would download it)',
+      },
+    ]);
+  });
+
+  it("confines the engines' environment against every workspace folder, on both passes", async () => {
+    const repo = repoWith({ ...GO_REPO, [JAVA]: JAVA_TEXT });
+    const second = tmp('qualor-lsp-second-folder-');
+    mkdirSync(path.join(second, 'bin'));
+    const own = toolchains();
+    const env = { PATH: [own.env.PATH, path.join(second, 'bin')].join(path.delimiter) };
+    const trusted = {
+      node: process.execPath,
+      folders: [...trustedFor(repo).folders, { root: second, uri: pathToFileURL(second).href }],
+    };
+    const pmd = recording('pmd', 'java');
+    const govet = recording('govet', 'go');
+    const enginesDir = editorEngines();
+    const onCopy = await analyzeFile(input(repo, JAVA, { enabled: ['pmd'], enginesDir }), {
+      analyzers: { pmd: pmd.analyzer },
+      env,
+      trusted,
+    });
+    const onDisk = await analyzeFile(input(repo, GO, { enabled: ['govet'], enginesDir }), {
+      analyzers: { govet: govet.analyzer },
+      env,
+      trusted,
+    });
+    expect([...onCopy.skipped, ...onDisk.skipped]).toEqual([]);
+    for (const [id, seen] of [
+      ['pmd', pmd.seen],
+      ['govet', govet.seen],
+    ] as const) {
+      expect(seen, id).toHaveLength(1);
+      expect(seen[0]?.ctx.env['PATH'], id).toBe(own.env.PATH);
+    }
+  });
+
   it("maps the Go runner's and the toolchains' reasons", async () => {
     const repo = repoWith({ ...GO_REPO, [JAVA]: JAVA_TEXT });
     const trusted = trustedFor(repo);

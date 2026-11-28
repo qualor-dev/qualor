@@ -214,7 +214,8 @@ export const HELD_LOG_BYTES = 256 * 1024;
 const BINARIES: ReadonlySet<string> = new Set(Object.values(ENGINE_BINARIES));
 /** The reason sonarjs does not run without the editor's Node (`--node`, passed in a trusted workspace only). */
 export const SONARJS_UNTRUSTED = untrusted('sonarjs');
-const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
+/** The skip reason of every engine for a buffer over `LSP_MAX_BUFFER_BYTES`. */
+export const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
 
 const notInEnginesDir = (engine: LocalEngine): string =>
   `${ENGINE_BINARIES[engine]} is not in the engines directory`;
@@ -459,15 +460,16 @@ function preflight(
 const isJavaGo = (id: LocalEngine): id is JavaGoEngine => id === 'pmd' || DISK_ENGINES.has(id);
 
 /**
- * Why PMD or a Go engine cannot run in this editor, once `preflight` passed, or null: no trust
- * (`--node`), then `javaGoProblem`.
+ * Why PMD or a Go engine does not run in a workspace the editor does not trust (no `--node`), or
+ * null. Checked first, before anything reads the folder for it (a repository ruleset).
  */
-function editorProblem(
-  id: LocalEngine,
-  o: { trusted: boolean } & Parameters<typeof javaGoProblem>[1],
-): string | null {
-  if (!isJavaGo(id)) return null;
-  return o.trusted ? javaGoProblem(id, o) : untrusted(id);
+function trustProblem(id: LocalEngine, trusted: boolean): string | null {
+  return isJavaGo(id) && !trusted ? untrusted(id) : null;
+}
+
+/** Why PMD or a Go engine cannot run in this trusted editor, once `preflight` passed, or null. */
+function editorProblem(id: LocalEngine, o: Parameters<typeof javaGoProblem>[1]): string | null {
+  return isJavaGo(id) ? javaGoProblem(id, o) : null;
 }
 
 /**
@@ -578,6 +580,11 @@ interface Run {
   /** Where a run directory that cannot be removed is reported. */
   log: Logger;
   probes: ProbeCache | undefined;
+  /**
+   * Every workspace folder (and the document's): PATH, LD_* and the like are kept off all of them
+   * for each pass's engines, which may start java, go, node and git.
+   */
+  confineRoots: readonly string[];
 }
 
 /** What one pass found, normalised as the scan normalises it. */
@@ -621,7 +628,7 @@ async function runPass(r: Run, site: PassSite): Promise<Normalise> {
     signalHandlers: false,
     signal,
     resolveBinary: site.resolveBinary,
-    confineRoots: [r.input.root],
+    confineRoots: r.confineRoots,
     maxTimeoutSeconds: LSP_ENGINE_TIMEOUT_SECONDS,
     ...(r.probes !== undefined && { probes: r.probes }),
   });
@@ -794,6 +801,7 @@ export async function analyzeFile(
     const replaced = deps.analyzers?.[id];
     const analyzer = replaced ?? (id === 'sonarjs' ? warmSonarjs(input, deps) : local[id]);
     const reason =
+      trustProblem(id, editor.trusted) ??
       preflight(id, analyzer, input, env, directories) ??
       (id === 'sonarjs' && replaced === undefined ? sonarjsProblem(analyzer, engines) : null) ??
       editorProblem(id, editor);
@@ -808,7 +816,8 @@ export async function analyzeFile(
     return inScopeResult(scope.file, [], skipped, {});
   }
 
-  const run = { input, file: scope.file, env, log, probes: deps.probes };
+  const confineRoots = [...new Set([root, ...(deps.trusted?.folders ?? []).map((f) => f.root)])];
+  const run = { input, file: scope.file, env, log, probes: deps.probes, confineRoots };
   const on = { file: scope.file, size: bytes.length, env, tools, node: deps.trusted?.node, log };
   const ran = await runPasses(
     {
