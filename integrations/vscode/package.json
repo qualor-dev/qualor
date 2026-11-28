@@ -111,6 +111,11 @@
         "command": "qualor.explain",
         "title": "Explain Issue",
         "category": "Qualor"
+      },
+      {
+        "command": "qualor.suggestFix",
+        "title": "Suggest a Fix with AI",
+        "category": "Qualor"
       }
     ],
     "menus": {
@@ -129,6 +134,10 @@
         },
         {
           "command": "qualor.explain",
+          "when": "false"
+        },
+        {
+          "command": "qualor.suggestFix",
           "when": "false"
         }
       ]

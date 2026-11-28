@@ -172,4 +172,157 @@ describe('rule descriptions, transitions and explanations', () => {
     assert.deepEqual(cancelling.errors, []);
     assert.equal((await api()).lastPanelHtml('explain'), before);
   });
+
+  describe('AI fixes', () => {
+    // What the stub answers (test/stub-lsp/server.ts): a fix of line 2 of app.py.
+    const LINE_2 = '    return "Hello, " + name';
+    const REPLACEMENT = ['    greeting = f"Hello, {name}"', '    return greeting'];
+    const EXPLANATION = 'Build the greeting with an f-string.';
+    const CHANGED = 'The file changed while the fix was shown; ask for the fix again.';
+
+    let appText = '';
+    let previewsOpened: vscode.Uri[] = [];
+    let watching: vscode.Disposable | undefined;
+
+    const appUri = (): vscode.Uri => vscode.Uri.joinPath(workspaceFolder().uri, 'app.py');
+    const at = (uri = appUri()): { uri: string; line: number } => ({
+      uri: uri.toString(),
+      line: 1,
+    });
+    const appDocument = (): Thenable<vscode.TextDocument> =>
+      vscode.workspace.openTextDocument(appUri());
+
+    /** The open tabs that show a fix preview. */
+    function previewTabs(): vscode.Tab[] {
+      return vscode.window.tabGroups.all
+        .flatMap((group) => group.tabs)
+        .filter(
+          (tab) =>
+            tab.input instanceof vscode.TabInputTextDiff &&
+            tab.input.modified.scheme === 'qualor-fix',
+        );
+    }
+
+    beforeEach(async () => {
+      appText = (await appDocument()).getText();
+      previewsOpened = [];
+      watching = vscode.workspace.onDidOpenTextDocument((doc) => {
+        if (doc.uri.scheme === 'qualor-fix') previewsOpened.push(doc.uri);
+      });
+    });
+
+    afterEach(async () => {
+      watching?.dispose();
+      // app.py goes back to what is on disk, for the tests that follow.
+      const doc = await appDocument();
+      if (doc.getText() !== appText) {
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(doc.uri, doc.validateRange(new vscode.Range(0, 0, doc.lineCount, 0)), appText);
+        assert.ok(await vscode.workspace.applyEdit(edit));
+      }
+      if (doc.isDirty) assert.ok(await doc.save());
+    });
+
+    it('applies an AI fix after the review', async () => {
+      const eol = appText.includes('\r\n') ? '\r\n' : '\n';
+      let shown: unknown = null;
+      prompts.onChoose = async () => {
+        const input = previewTabs()[0]?.input;
+        assert.ok(input instanceof vscode.TabInputTextDiff, 'no diff tab while the fix is shown');
+        shown = {
+          label: previewTabs()[0]?.label,
+          original: input.original.toString(),
+          preview: (await vscode.workspace.openTextDocument(input.modified)).getText(),
+        };
+      };
+      prompts.chooseAnswers.push('Apply fix');
+      await vscode.commands.executeCommand(COMMANDS.suggestFix, data(), at());
+
+      assert.deepEqual(prompts.progressTitles, [
+        'Asking the AI assistant for a fix for ruff:S101…',
+      ]);
+      assert.deepEqual(last(records(), 'request', AI).params, {
+        folderUri: workspaceFolder().uri.toString(),
+        issueId: 'i1',
+        feature: 'fix',
+      });
+      assert.deepEqual(prompts.callsOf('choose'), [
+        [`AI fix for ruff:S101: ${EXPLANATION}`, ['Apply fix', 'Discard']],
+      ]);
+      assert.deepEqual(shown, {
+        label: 'app.py: AI fix for ruff:S101',
+        original: appUri().toString(),
+        preview: appText.replace(LINE_2, REPLACEMENT.join(eol)),
+      });
+      const doc = await appDocument();
+      assert.equal(doc.getText(), appText.replace(LINE_2, REPLACEMENT.join(eol)));
+      assert.deepEqual(
+        [1, 2].map((line) => doc.lineAt(line).text),
+        REPLACEMENT,
+      );
+      assert.deepEqual(prompts.errors, []);
+      assert.deepEqual(previewTabs(), [], 'the diff tab is left open');
+    });
+
+    it('refuses to apply after the lines changed', async () => {
+      const edited = '    return "Hi, " + name';
+      prompts.onChoose = async () => {
+        const edit = new vscode.WorkspaceEdit();
+        edit.replace(appUri(), new vscode.Range(1, 0, 1, LINE_2.length), edited);
+        assert.ok(await vscode.workspace.applyEdit(edit));
+      };
+      prompts.chooseAnswers.push('Apply fix');
+      await vscode.commands.executeCommand(COMMANDS.suggestFix, data(), at());
+
+      assert.equal(prompts.callsOf('choose').length, 1);
+      assert.equal((await appDocument()).getText(), appText.replace(LINE_2, edited));
+      assert.deepEqual(prompts.errors, [CHANGED]);
+      assert.deepEqual(previewTabs(), [], 'the diff tab is left open');
+    });
+
+    it('leaves the file as it is when the fix is discarded', async () => {
+      prompts.chooseAnswers.push('Discard');
+      await vscode.commands.executeCommand(COMMANDS.suggestFix, data(), at());
+
+      assert.equal(prompts.callsOf('choose').length, 1);
+      assert.equal(previewsOpened.length, 1);
+      const doc = await appDocument();
+      assert.equal(doc.getText(), appText);
+      assert.equal(doc.isDirty, false);
+      assert.deepEqual(prompts.errors, []);
+      assert.deepEqual(previewTabs(), [], 'the diff tab is left open');
+    });
+
+    it('shows no-change explanations', async () => {
+      await vscode.commands.executeCommand(COMMANDS.suggestFix, data({ issueId: 'i-nofix' }), at());
+
+      assert.deepEqual(prompts.infos, [
+        'The AI assistant suggests no change for ruff:S101: The concatenation is already clear.',
+      ]);
+      assert.deepEqual(prompts.callsOf('choose'), []);
+      assert.deepEqual(previewsOpened, [], 'a diff was shown');
+      assert.equal((await appDocument()).getText(), appText);
+    });
+
+    it('says so when the lines the fix replaces are not in the file', async () => {
+      const other = vscode.Uri.joinPath(workspaceFolder().uri, 'qualor.yml');
+      await vscode.commands.executeCommand(COMMANDS.suggestFix, data(), at(other));
+
+      assert.deepEqual(prompts.errors, [
+        'The lines this fix replaces are no longer in the file, so it cannot be applied.',
+      ]);
+      assert.deepEqual(prompts.callsOf('choose'), []);
+      assert.deepEqual(previewsOpened, [], 'a diff was shown');
+    });
+
+    it('ignores a call without the document and line', async () => {
+      for (const second of [undefined, { uri: appUri().toString() }, { uri: 1, line: 1 }]) {
+        await vscode.commands.executeCommand(COMMANDS.suggestFix, data(), second);
+      }
+      await vscode.commands.executeCommand(COMMANDS.suggestFix, { ruleKey: 'x' }, at());
+      assert.ok(!records().some((r) => r.method === AI));
+      assert.deepEqual(prompts.progressTitles, []);
+      assert.deepEqual([...prompts.infos, ...prompts.errors], []);
+    });
+  });
 });

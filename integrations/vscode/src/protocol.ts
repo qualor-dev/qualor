@@ -42,6 +42,12 @@ export interface QualorDiagnosticData {
   folderUri: string;
 }
 
+/** C7: the second argument of `qualor.suggestFix`, the document and the diagnostic's start line (0-based). */
+export interface CodeActionAt {
+  uri: string;
+  line: number;
+}
+
 /** C8, client to server. `accessToken: null` clears. */
 export interface SetTokenParams {
   serverUrl: string;

@@ -229,6 +229,32 @@ connection.onRequest<TransitionResult, TransitionParams>(TRANSITION, (params): T
 
 const AI_MS = 2_000;
 
+/** The issue the AI assistant suggests no change for. */
+const NO_FIX_ISSUE = 'i-nofix';
+
+/**
+ * An explanation, or a fix of line 2 of the fixture's app.py (`    return "Hello, " + name`);
+ * for NO_FIX_ISSUE, no fix.
+ */
+function aiAnswer(params: AiParams): AiResult {
+  if (params.feature === 'explain') {
+    return { ok: true, markdown: 'The test asserts a value that `python -O` never checks.' };
+  }
+  if (params.issueId === NO_FIX_ISSUE) {
+    return { ok: true, explanation: 'The concatenation is already clear.', fix: null };
+  }
+  return {
+    ok: true,
+    explanation: 'Build the greeting with an f-string.',
+    fix: {
+      startLine: 2,
+      endLine: 2,
+      original: ['    return "Hello, " + name'],
+      replacement: ['    greeting = f"Hello, {name}"', '    return greeting'],
+    },
+  };
+}
+
 connection.onRequest(
   AI,
   (params: AiParams, token): Promise<AiResult | ResponseError<void>> =>
@@ -243,7 +269,7 @@ connection.onRequest(
       }
       const timer = setTimeout(() => {
         subscription.dispose();
-        resolve({ ok: true, markdown: 'The test asserts a value that `python -O` never checks.' });
+        resolve(aiAnswer(params));
       }, AI_MS);
       const subscription = token.onCancellationRequested(() => {
         clearTimeout(timer);
