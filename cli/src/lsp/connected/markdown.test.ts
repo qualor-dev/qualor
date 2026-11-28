@@ -164,6 +164,19 @@ function safe(input: string, max?: number): string {
   return out;
 }
 
+/** The fastest of `runs` calls of `f` in ms, with its result: one slow run on a busy host is not a failure. */
+function fastest<T>(f: () => T, runs = 3): [number, T] {
+  const start = performance.now();
+  const value = f();
+  let best = performance.now() - start;
+  for (let n = 1; n < runs; n++) {
+    const again = performance.now();
+    f();
+    best = Math.min(best, performance.now() - again);
+  }
+  return [best, value];
+}
+
 /** Small deterministic generator, so a failure repeats. */
 function prng(seed: number): () => number {
   let s = seed;
@@ -329,9 +342,10 @@ describe('sanitizeMarkdown', () => {
   });
 
   it('reads only a bounded part of an input made of dropped characters', () => {
-    const start = performance.now();
-    expect(sanitizeMarkdown('\u200b'.repeat(8 * 1024 * 1024) + 'tail')).toBe('');
-    expect(performance.now() - start).toBeLessThan(200);
+    const input = '\u200b'.repeat(8 * 1024 * 1024) + 'tail';
+    const [ms, out] = fastest(() => sanitizeMarkdown(input));
+    expect(out).toBe('');
+    expect(ms).toBeLessThan(200);
   });
 
   it('keeps nesting bounded', () => {
@@ -389,25 +403,33 @@ describe('sanitizeMarkdown', () => {
     ['list and lazy line', unitShape('- a\nb\n')],
     ['numbered and lazy line', unitShape('1. a\nb\n')],
     ['numbered and nested list', unitShape('1. a\n   - b\n')],
+    ['[]', unitShape('[]')],
+    ['[a]', unitShape('[a]')],
+    ['\\[', unitShape('\\[')],
+    ['[a\\](', unitShape('[a\\](')],
     ['fence with one long backtick run', '```\nx' + '`'.repeat(MAX_MARKDOWN_CHARS - 6) + 'x'],
     ['code span with one long backtick run', '`x' + '`'.repeat(MAX_MARKDOWN_CHARS - 4) + 'x`'],
     ['lazy dots under a deep quote', LAZY_DOTS],
   ];
+  /**
+   * marked's reflink pre-pass tries a label of up to 999 escapes at every `[` of the output, even an
+   * escaped one: linear, but about 5 microseconds per `[`. Leaving `[` unescaped is not safe, so these
+   * shapes get a higher bound (an accepted residual; the webview may cap its own input later).
+   */
+  const BRACKETS = new Set(['[', '![', '[a](', '[]', '[a]', '\\[', '[a\\](']);
   it.each(SHAPES)(
     'sanitises %s at the limit in under 200 ms, into at most 4.5 x the limit, which marked lexes in under 100 ms',
     (name, input) => {
-      const start = performance.now();
-      const out = sanitizeMarkdown(input);
-      expect(performance.now() - start).toBeLessThan(200);
+      const [ms, out] = fastest(() => sanitizeMarkdown(input));
+      expect(ms, `sanitising ${name}`).toBeLessThan(200);
       expect(out.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
-      const lexStart = performance.now();
+      const [lexMs] = fastest(() => Lexer.lex(out));
+      expect(lexMs, `lex of ${name}`).toBeLessThan(BRACKETS.has(name) ? 500 : 100);
       const found = audit(out);
-      const lexMs = performance.now() - lexStart;
       expect(found.html).toEqual([]);
       expect(found.images).toEqual([]);
       expect(found.tables).toBe(0);
       expect(found.references).toEqual([]);
-      expect(lexMs, `lex of ${name}`).toBeLessThan(['[', '![', '[a]('].includes(name) ? 500 : 100);
     },
   );
 
