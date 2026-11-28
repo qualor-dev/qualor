@@ -316,7 +316,8 @@ The ast-grep binary is the upstream release build for glibc, a Rust program.
 - Of the crates it compiles in (`AST-GREP-DEPENDENCIES.txt` lists each with its licence files,
   generated from the tag's `Cargo.lock`), one is under MPL-2.0 and has its source in
   `qualor/scanner-sources`: `option-ext` 0.2.0.
-- The rest is MIT, Apache-2.0, BSD, ISC, Zlib, Unlicense, CC0-1.0, BSL-1.0 or the Unicode licence.
+- The rest is under MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, Unlicense, Zlib, MIT-0, ISC,
+  Unicode-3.0 or BSD-3-Clause, alone or combined.
 
 ## The .NET SDK, Roslynator and SonarAnalyzer.CSharp (software only in `qualor/scanner-dotnet`)
 

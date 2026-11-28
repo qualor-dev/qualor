@@ -343,6 +343,19 @@ describe('analyzer toolchain (plan 1D)', () => {
     expect(generator).toContain("versionVar: 'AST_GREP_VERSION'");
     expect(generator).toContain("output: 'AST-GREP-DEPENDENCIES.txt'");
     expect(readFileSync('deploy/scanner/NOTICE.md', 'utf8')).toContain('AST-GREP-DEPENDENCIES.txt');
+    // NOTICE.md names exactly the licences of the other crates, as their headers state them.
+    const ids = new Set(
+      headers
+        .map(([, , , licence]) => licence ?? '')
+        .filter((l) => !l.includes('MPL'))
+        .flatMap((l) => l.split(/\s+(?:OR|AND)\s+|\//))
+        .map((id) => id.replace(/[()]/g, '').trim()),
+    );
+    const notice = readFileSync('deploy/scanner/NOTICE.md', 'utf8').replace(/\s+/g, ' ');
+    const listed = /The ast-grep binary is the upstream release build.*?- The rest is under (.+?), alone or combined\./.exec(
+      notice,
+    )?.[1];
+    expect(listed?.split(/, | or /).sort()).toEqual([...ids].sort());
   });
 
   it('pins SwiftLint per architecture and installs only its static binary, checked before unzip (plan 8F)', () => {
