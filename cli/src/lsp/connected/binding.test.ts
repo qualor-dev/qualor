@@ -167,6 +167,16 @@ describe('branch', () => {
     expect(b.source).toBe('branch');
   });
 
+  it('on a limited server pages the branches once for the local branch and main (M-3)', async () => {
+    const main = branch({ name: 'main', isMain: true });
+    const api = stubApi({
+      branches: vi.fn().mockResolvedValue([branch({ name: 'other' }), main]),
+    });
+    const b = await bound(run(api, { tier: 'limited', configKey: 'acme' }));
+    expect(b).toMatchObject({ source: 'mainFallback', branch: main });
+    expect(api.branches).toHaveBeenCalledTimes(1);
+  });
+
   it('binds the branch of the local name', async () => {
     const own = branch({ name: 'feat' });
     const mr = branch({ kind: 'merge_request', name: '!1', mrSourceBranch: 'feat' });

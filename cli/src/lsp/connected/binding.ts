@@ -138,12 +138,16 @@ async function resolve(i: ResolveInput): Promise<BindingOutcome> {
     binding: { project, branch, source, localBranch, aiAvailable, message },
   });
 
+  // A limited server has no name filter: its one list of every branch serves both lookups.
+  let all: BranchInfo[] | undefined;
+  const named = async (name: string): Promise<BranchInfo[]> => {
+    if (i.tier === 'full') return i.api.branchesByName(project.id, name);
+    all ??= await i.api.branches(project.id);
+    return all;
+  };
+
   if (localBranch !== null) {
-    const rows = (
-      i.tier === 'full'
-        ? await i.api.branchesByName(project.id, localBranch)
-        : await i.api.branches(project.id)
-    ).filter(analysed);
+    const rows = (await named(localBranch)).filter(analysed);
     const own = rows.find((b) => b.kind === 'branch' && b.name === localBranch);
     if (own !== undefined) return done(own, 'branch', null);
     const mr = newest(
@@ -152,11 +156,7 @@ async function resolve(i: ResolveInput): Promise<BindingOutcome> {
     if (mr !== undefined) return done(mr, 'mergeRequest', null);
   }
 
-  const mainRows = (
-    i.tier === 'full'
-      ? await i.api.branchesByName(project.id, main)
-      : await i.api.branches(project.id)
-  ).filter(analysed);
+  const mainRows = (await named(main)).filter(analysed);
   const mainBranch = mainRows.find((b) => b.kind === 'branch' && b.name === main);
   if (mainBranch === undefined) {
     return done(null, 'mainFallback', `No analysis of ${project.key} on ${i.origin} yet`);
