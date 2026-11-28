@@ -18,7 +18,12 @@ import type {
   TransitionParams,
   TransitionResult,
 } from './protocol';
-import { RuleDescriptions } from './requests';
+import {
+  parseAiParams,
+  parseRuleDescriptionParams,
+  parseTransitionParams,
+  RuleDescriptions,
+} from './requests';
 import {
   FolderSession,
   inputsOf,
@@ -45,31 +50,15 @@ export interface ConnectedOptions {
   ownVersion?: string;
 }
 
-/** Malformed request params; Task 12 answers ErrorCodes.InvalidParams. The message never holds a value. */
-export class InvalidParamsError extends Error {
-  override name = 'InvalidParamsError';
-}
+/** Thrown by `ruleDescription`, `transition` and `ai` for malformed params (requests.ts schemas). */
+export { InvalidParamsError } from './requests';
 
-const folderUri = z.string().min(1).max(8_192);
+/** `qualor/setToken`; the request params are validated by requests.ts. */
 const setTokenSchema = z.object({
   serverUrl: z.string().max(2_048),
   accessToken: z.string().max(16_384).nullable(),
   kind: z.enum(['oauth', 'pat']),
 });
-const ruleDescriptionSchema = z.object({ folderUri, ruleKey: z.string().min(1).max(1_024) });
-const transitionSchema = z.object({
-  folderUri,
-  issueId: z.uuid(),
-  status: z.enum(['false_positive', 'wont_fix']),
-  comment: z.string().max(2_000),
-});
-const aiSchema = z.object({ folderUri, issueId: z.uuid(), feature: z.literal('explain') });
-
-function parse<T>(schema: z.ZodType<T>, raw: unknown, method: string): T {
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) throw new InvalidParamsError(`invalid params for ${method}`);
-  return parsed.data;
-}
 
 /**
  * Connected mode of `qualor lsp` (plan 0.18-4): one FolderSession per workspace folder, the
@@ -224,7 +213,7 @@ export class ConnectedMode {
   }
 
   async ruleDescription(p: RuleDescriptionParams): Promise<RuleDescriptionResult> {
-    const params = parse(ruleDescriptionSchema, p, 'qualor/ruleDescription');
+    const params = parseRuleDescriptionParams(p);
     const s = this.sessions.get(params.folderUri);
     return s === undefined
       ? this.descriptions.describe(null, null, params.ruleKey)
@@ -233,14 +222,14 @@ export class ConnectedMode {
 
   /** Invalid params throw InvalidParamsError; a success hides the issue at once and refreshes. */
   async transition(p: TransitionParams): Promise<TransitionResult> {
-    const params = parse(transitionSchema, p, 'qualor/transition');
+    const params = parseTransitionParams(p);
     const s = this.sessions.get(params.folderUri);
     return s === undefined ? notConnected() : s.transition(params);
   }
 
   /** Rejects with an AbortError when `signal` aborts or the mode is disposed. */
   async ai(p: AiParams, signal: AbortSignal): Promise<AiResult> {
-    const params = parse(aiSchema, p, 'qualor/ai');
+    const params = parseAiParams(p);
     const s = this.sessions.get(params.folderUri);
     return s === undefined ? notConnected() : s.ai(params, signal);
   }

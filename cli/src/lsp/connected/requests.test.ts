@@ -1,5 +1,4 @@
 import { Lexer } from 'marked';
-import { ErrorCodes, ResponseError } from 'vscode-languageserver';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { json, useTestServers } from '../../../test/http';
 import { startFakeQualor, type FakeIssue } from '../../../test/fake-qualor';
@@ -12,6 +11,7 @@ import {
   answerMarkdown,
   explain,
   failure,
+  InvalidParamsError,
   parseAiParams,
   parseRuleDescriptionParams,
   parseTransitionParams,
@@ -491,35 +491,55 @@ describe('abortableSleep', () => {
 });
 
 describe('params', () => {
+  const ISSUE_ID = '00000000-0000-7000-8000-0000000000a1';
+  const VALID = { folderUri: 'file:///w', issueId: ISSUE_ID, status: 'wont_fix', comment: 'c' };
   const invalid = (fn: () => unknown): string => {
     try {
       fn();
     } catch (e) {
-      expect(e).toBeInstanceOf(ResponseError);
-      expect((e as ResponseError).code).toBe(ErrorCodes.InvalidParams);
-      return (e as ResponseError).message;
+      expect(e).toBeInstanceOf(InvalidParamsError);
+      return (e as InvalidParamsError).message;
     }
     throw new Error('did not throw');
   };
 
-  it('accepts exact shapes', () => {
+  it('accepts the shapes the extension sends, and extra keys of a newer one', () => {
     expect(parseRuleDescriptionParams({ folderUri: 'file:///w', ruleKey: 'a:b' })).toEqual({
       folderUri: 'file:///w',
       ruleKey: 'a:b',
     });
-    expect(parseAiParams({ folderUri: 'f', issueId: 'i', feature: 'explain' }).feature).toBe(
-      'explain',
+    expect(
+      parseAiParams({ folderUri: 'f', issueId: ISSUE_ID, feature: 'explain', extra: 1 }),
+    ).toEqual({ folderUri: 'f', issueId: ISSUE_ID, feature: 'explain' });
+    expect(parseTransitionParams({ ...VALID, later: true })).toEqual(VALID);
+    expect(parseTransitionParams({ ...VALID, comment: 'c'.repeat(2_000) }).comment).toHaveLength(
+      2_000,
     );
-    expect(parseTransitionParams({ ...TRANSITION, comment: 'c' }).status).toBe('false_positive');
+    expect(
+      parseRuleDescriptionParams({ folderUri: 'f', ruleKey: 'r'.repeat(553) }).ruleKey,
+    ).toHaveLength(553);
+  });
+
+  it('holds ids, comments and rule keys to the server routes: a uuid, at most 2 000 storable characters, 1 to 553', () => {
+    const bad: Array<() => unknown> = [
+      () => parseTransitionParams({ ...VALID, issueId: 'issue-1' }),
+      () => parseTransitionParams({ ...VALID, comment: 'c'.repeat(2_001) }),
+      () => parseTransitionParams({ ...VALID, comment: 'a\u0000b' }),
+      () => parseTransitionParams({ ...VALID, comment: 'a\ud800b' }),
+      () => parseTransitionParams({ ...VALID, status: 'resolved' }),
+      () => parseAiParams({ folderUri: 'f', issueId: 'x', feature: 'explain' }),
+      () => parseRuleDescriptionParams({ folderUri: 'f', ruleKey: '' }),
+      () => parseRuleDescriptionParams({ folderUri: 'f', ruleKey: 'r'.repeat(554) }),
+      () => parseRuleDescriptionParams({ folderUri: 'f', ruleKey: 'a\u0000b' }),
+    ];
+    for (const fn of bad) invalid(fn);
   });
 
   it('rejects bad params with a short message that echoes nothing', () => {
     const secret = ['qlr_pat_', 's'.repeat(32)].join('');
     const m1 = invalid(() => parseAiParams({ folderUri: 'f', issueId: secret, feature: 'fix' }));
     const m2 = invalid(() => parseRuleDescriptionParams(null));
-    const m3 = invalid(() =>
-      parseTransitionParams({ ...TRANSITION, status: secret, comment: 'c' }),
-    );
+    const m3 = invalid(() => parseTransitionParams({ ...VALID, status: secret }));
     for (const m of [m1, m2, m3]) {
       expect(m).not.toContain(secret);
       expect(m.length).toBeLessThan(80);

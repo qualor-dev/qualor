@@ -1,5 +1,4 @@
-import { ruleHelpUri } from '@qualor/shared';
-import { ErrorCodes, ResponseError } from 'vscode-languageserver';
+import { LONE_SURROGATE_SOURCE, ruleHelpUri } from '@qualor/shared';
 import { z } from 'zod';
 import { UnreachableError } from '../../server/http';
 import { ApiError, type AiRequestView, type ConnectedApi, type RuleInfo } from './api';
@@ -19,25 +18,40 @@ const NOT_CONNECTED_TITLE = 'Not connected to a Qualor server';
 const UNREADABLE_TITLE = 'The server sent an answer the editor cannot read';
 const TIMEOUT_TITLE = `The AI assistant did not answer within ${AI_DEADLINE_MS / 1000} s`;
 
-const ruleDescriptionSchema = z.strictObject({ folderUri: z.string(), ruleKey: z.string() });
-const transitionSchema = z.strictObject({
+/** Malformed request params (Task 12 answers ErrorCodes.InvalidParams); the message holds no value. */
+export class InvalidParamsError extends Error {
+  override name = 'InvalidParamsError';
+}
+
+const LONE_SURROGATE = new RegExp(LONE_SURROGATE_SOURCE);
+/** Text the server stores (its `noNul`, server/src/http/schemas.ts): no U+0000, no lone surrogate. */
+const storable = (s: string): boolean => !s.includes('\u0000') && !LONE_SURROGATE.test(s);
+
+/*
+ * As the server's routes take them (server/src/routes): issue ids are uuids (`idParams`), a rule
+ * key 1 to 553 characters (`ruleKeyParam`), a transition comment at most 2 000 characters
+ * (`commentField`). Extra keys are dropped, not refused, for a newer extension.
+ */
+const ruleDescriptionSchema = z.object({
   folderUri: z.string(),
-  issueId: z.string(),
-  status: z.enum(['false_positive', 'wont_fix']),
-  comment: z.string(),
+  ruleKey: z.string().min(1).max(553).refine(storable),
 });
-const aiSchema = z.strictObject({
+const transitionSchema = z.object({
   folderUri: z.string(),
-  issueId: z.string(),
+  issueId: z.uuid(),
+  status: z.enum(['false_positive', 'wont_fix']),
+  comment: z.string().max(2_000).refine(storable),
+});
+const aiSchema = z.object({
+  folderUri: z.string(),
+  issueId: z.uuid(),
   feature: z.literal('explain'),
 });
 
 /** Validates request params; the message is fixed text, so it never echoes a value. */
 function parseParams<T>(schema: z.ZodType<T>, raw: unknown, method: string): T {
   const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    throw new ResponseError(ErrorCodes.InvalidParams, `invalid params for ${method}`);
-  }
+  if (!parsed.success) throw new InvalidParamsError(`invalid params for ${method}`);
   return parsed.data;
 }
 export const parseRuleDescriptionParams = (raw: unknown): RuleDescriptionParams =>
