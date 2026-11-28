@@ -1,3 +1,4 @@
+import { Lexer } from 'marked';
 import { ErrorCodes, ResponseError } from 'vscode-languageserver';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { json, useTestServers } from '../../../test/http';
@@ -8,6 +9,7 @@ import { httpConnectedApi, type ConnectedApi } from './api';
 import { AI_DEADLINE_MS, AI_POLL_DEFAULT_MS, MAX_CACHED_PATHS } from './limits';
 import {
   abortableSleep,
+  answerMarkdown,
   explain,
   failure,
   parseAiParams,
@@ -279,6 +281,79 @@ describe('explain', () => {
     // The 202 sends no Retry-After; the fake's polls (queued, running) send 2 s, the last none.
     expect(s.waits).toEqual([AI_POLL_DEFAULT_MS, 2_000, 2_000]);
     expect(fake.requests.filter((q) => q.url.includes('/ai-requests/'))).toHaveLength(3);
+  });
+
+  it('waits what the poll says, clamped to 1 s .. 10 s, else the default', async () => {
+    const { api } = await setup();
+    const answers = [1_000, 5_000, 10_000, null];
+    const stub: ConnectedApi = {
+      ...api,
+      aiExplain: () =>
+        Promise.resolve({
+          request: { id: 'r', status: 'queued', error: null, result: null },
+          retryAfterMs: null,
+        }),
+      aiRequest: () => {
+        const next = answers.shift();
+        const succeeded = answers.length === 0;
+        return Promise.resolve({
+          request: {
+            id: 'r',
+            status: succeeded ? 'succeeded' : 'running',
+            error: null,
+            result: succeeded
+              ? { kind: 'explain', summary: 's', explanation: 'e', howToFix: 'h' }
+              : null,
+          },
+          retryAfterMs: next ?? null,
+        });
+      },
+    };
+    const s = sleeper();
+    await explain(stub, 'issue-1', live(), s);
+    expect(s.waits).toEqual([AI_POLL_DEFAULT_MS, 1_000, 5_000, 10_000]);
+  });
+
+  it.each([
+    [
+      ['0', '60'],
+      [1_000, 10_000],
+    ],
+    [
+      ['5', '3'],
+      [5_000, 3_000],
+    ],
+  ])('waits what the poll header says, clamped (%j)', async (headers, expected) => {
+    const { api } = await setup({ aiRetryAfter: headers });
+    const s = sleeper();
+    expect(await explain(api, 'issue-1', live(), s)).toMatchObject({ ok: true });
+    // After the 202 (no header) the default; then each poll's clamped header.
+    expect(s.waits).toEqual([AI_POLL_DEFAULT_MS, ...expected]);
+  });
+
+  it('keeps a summary with markup and newlines one strong token', () => {
+    const md = answerMarkdown({
+      id: 'r',
+      status: 'succeeded',
+      error: null,
+      result: {
+        kind: 'explain',
+        summary: 'Use **bold** and _x_ `code` [l](http://x)\n\n# Head\n- item',
+        explanation: 'Why',
+        howToFix: 'Do',
+      },
+    });
+    expect(md.ok).toBe(true);
+    const tokens = Lexer.lex(md.ok ? md.markdown : '').filter((t) => t.type !== 'space');
+    expect(tokens.map((t) => t.type)).toEqual(['paragraph', 'paragraph', 'paragraph', 'paragraph']);
+    const first = tokens[0];
+    const inline = first !== undefined && 'tokens' in first ? (first.tokens ?? []) : [];
+    expect(inline.map((t) => t.type)).toEqual(['strong']);
+    expect(inline[0]).toMatchObject({ type: 'strong' });
+    const strong = inline[0] as { tokens: { type: string }[] };
+    // The sanitiser keeps code spans and (checked) links; nothing structural can appear.
+    const allowed = new Set(['text', 'escape', 'codespan', 'link']);
+    expect(strong.tokens.every((t) => allowed.has(t.type))).toBe(true);
   });
 
   it('sanitises the answer', async () => {

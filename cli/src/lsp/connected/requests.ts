@@ -179,12 +179,12 @@ export async function transition(
   }
 }
 
-function answerMarkdown(view: AiRequestView): AiResult {
+export function answerMarkdown(view: AiRequestView): AiResult {
   const r = view.result;
   if (r === null) return { ok: false, status: 0, code: null, title: UNREADABLE_TITLE };
   return {
     ok: true,
-    markdown: `**${sanitizeMarkdown(r.summary)}**\n\n${sanitizeMarkdown(r.explanation)}\n\n**How to fix**\n\n${sanitizeMarkdown(r.howToFix)}`,
+    markdown: `**${sanitizeMarkdown(r.summary.replace(/\s+/g, ' ').trim())}**\n\n${sanitizeMarkdown(r.explanation)}\n\n**How to fix**\n\n${sanitizeMarkdown(r.howToFix)}`,
   };
 }
 

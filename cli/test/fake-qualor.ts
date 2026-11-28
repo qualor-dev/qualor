@@ -41,6 +41,8 @@ export interface FakeQualorState {
   pageSize: number;
   /** Answers 302 with `Location: to` for the route. */
   redirect: { route: keyof ConnectedApi; to: string } | null;
+  /** The Retry-After values (seconds) of the next polls that find a request waiting; then `2`. */
+  aiRetryAfter: string[];
   /** False: every project-scoped route answers 404, as for a project the caller cannot see. */
   visible: boolean;
 }
@@ -157,6 +159,7 @@ export async function startFakeQualor(
     pageSize: 500,
     redirect: null,
     visible: true,
+    aiRetryAfter: [],
     ...state,
   };
   const failures = new Map<string, Failure[]>();
@@ -367,7 +370,12 @@ export async function startFakeQualor(
             howToFix: 'A fix',
           };
         }
-        return json(res, 200, shown, waiting ? { 'retry-after': '2' } : {});
+        return json(
+          res,
+          200,
+          shown,
+          waiting ? { 'retry-after': full.aiRetryAfter.shift() ?? '2' } : {},
+        );
       }
     }
   }
