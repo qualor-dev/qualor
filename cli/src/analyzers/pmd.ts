@@ -103,14 +103,40 @@ function rulesetArgs(root: string, entries: readonly string[]): string[] | { ski
   return rulesets;
 }
 
-async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
+/** How PMD starts: the command, the arguments that come before PMD's own, and its environment. */
+export interface PmdLaunch {
+  command: string;
+  args: readonly string[];
+  env: Readonly<Record<string, string>>;
+}
+
+export interface PmdAnalyzerOptions {
+  /** How PMD starts. Default: `pmd` from ctx.resolveBinary with PMD_JAVA_OPTS (the scanner, unchanged). The returned args come before PMD's own `check …` arguments. */
+  launch?: (
+    ctx: AnalyzerContext,
+  ) => Promise<PmdLaunch | { skip: string } | { unavailable: string }>;
+  /** The folder repository rulesets are resolved and checked in. Default ctx.root. */
+  rulesetRoot?: string;
+}
+
+/** The scanner's launch: the `pmd` launcher script with the CI's options and the dead proxy. */
+async function scannerLaunch(ctx: AnalyzerContext): Promise<PmdLaunch | { unavailable: string }> {
+  const pmd = ctx.resolveBinary('pmd');
+  if (pmd === null) {
+    return { unavailable: 'PMD is not installed (pmd on PATH or in the scanner image)' };
+  }
+  return { command: pmd, args: [], env: { PMD_JAVA_OPTS: javaOpts(ctx.env) } };
+}
+
+async function prepare(ctx: AnalyzerContext, options: PmdAnalyzerOptions): Promise<Preparation> {
+  const rulesetRoot = options.rulesetRoot ?? ctx.root;
   const settings = ctx.config.analyzers.pmd;
   if (settings.rulesets.length === 0) return { skip: 'no PMD rulesets configured' };
   // `qualor scan` stops with exit 2 on these before any analyzer runs (checkConfig); this is
   // the same check for any other caller of the runner.
-  const problem = checkPmdConfig(ctx.root, ctx.config);
+  const problem = checkPmdConfig(rulesetRoot, ctx.config);
   if (problem !== null) return { skip: problem };
-  const rulesets = rulesetArgs(ctx.root, settings.rulesets);
+  const rulesets = rulesetArgs(rulesetRoot, settings.rulesets);
   if (!Array.isArray(rulesets)) return rulesets;
   const java = ctx.files.filter((f) => f.language === 'java');
   if (java.length === 0) return { skip: 'no Java files in scope' };
@@ -127,10 +153,8 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
       skip: 'no Java file in scope has a path PMD can read from a file list (comma or line break)',
     };
   }
-  const pmd = ctx.resolveBinary('pmd');
-  if (pmd === null) {
-    return { unavailable: 'PMD is not installed (pmd on PATH or in the scanner image)' };
-  }
+  const launch = await (options.launch ?? scannerLaunch)(ctx);
+  if (!('command' in launch)) return launch;
   // Only in-scope files, so excludes and .gitignore apply and generated code is not analysed. A
   // file list (in the private work directory) keeps the command line short on any repo size.
   const fileList = path.join(ctx.workDir, 'files.txt');
@@ -138,8 +162,9 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   const out = path.join(ctx.workDir, 'pmd.sarif');
   return {
     run: {
-      command: pmd,
+      command: launch.command,
       args: [
+        ...launch.args,
         'check',
         '--file-list',
         fileList,
@@ -157,7 +182,7 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
         '--no-fail-on-error',
       ],
       cwd: ctx.root,
-      env: { PMD_JAVA_OPTS: javaOpts(ctx.env) },
+      env: launch.env,
       sarifPath: out,
       okExitCodes: [0],
       // The version comes from the SARIF log (tool.driver.version), no extra `pmd --version` run.
@@ -166,10 +191,14 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   };
 }
 
-export const pmdAnalyzer: Analyzer = {
-  id: 'pmd',
-  languages: ['java'],
-  ruleLanguages: ['java'],
-  prepare,
-  checkConfig: checkPmdConfig,
-};
+export function createPmdAnalyzer(options: PmdAnalyzerOptions = {}): Analyzer {
+  return {
+    id: 'pmd',
+    languages: ['java'],
+    ruleLanguages: ['java'],
+    prepare: (ctx) => prepare(ctx, options),
+    checkConfig: checkPmdConfig,
+  };
+}
+
+export const pmdAnalyzer: Analyzer = createPmdAnalyzer();

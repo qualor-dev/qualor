@@ -336,6 +336,20 @@ describe('goModuleCache and goEnv (config.md §6, plan 9C)', () => {
     });
   });
 
+  it('falls back to USERPROFILE on Windows', () => {
+    const root = tmp();
+    const work = tmp();
+    const env = { USERPROFILE: 'C:\\Users\\dev' };
+    expect(goModuleCache(env, root, work, 'win32')).toEqual({
+      dir: 'C:\\Users\\dev\\go\\pkg\\mod',
+      warning: null,
+    });
+    expect(goModuleCache(env, root, work, 'linux')).toEqual({
+      dir: path.join(work, 'gomodcache'),
+      warning: null,
+    });
+  });
+
   it('locks the go command down and keeps only an allowlist of inherited variables', () => {
     const work = path.resolve('/w');
     const env = goEnv({

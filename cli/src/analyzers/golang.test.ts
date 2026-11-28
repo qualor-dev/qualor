@@ -14,6 +14,7 @@ import { useTempDirs, writeTree } from '../../test/tmp';
 import type { ScopeFile } from '../discovery/discover';
 import { createLogger, silentLogger } from '../log';
 import {
+  createGoAnalyzer,
   GO_RUNNER_MAX_WARNINGS,
   goFailureDetail,
   goWarnings,
@@ -169,6 +170,19 @@ describe('the Go analyzers prepare a runner spec (config.md §6, plan 9C)', () =
     for (const name of ['PATH', 'TMPDIR', 'LANG', 'GOFLAGS', 'GOTOOLCHAIN', 'GOMODCACHE', 'HOME']) {
       expect(keep(name), name).toBe(true);
     }
+  });
+
+  it('extraEnv is merged over goEnv and kept', async () => {
+    const extraEnv = { GOCACHE: '/c/go-build', ELECTRON_RUN_AS_NODE: '1' };
+    const { ctx } = context(MODULE);
+    const plain = await run(ctx, govetAnalyzer);
+    const cmd = await run(ctx, createGoAnalyzer('govet', { extraEnv }));
+    expect(cmd.env?.['GOCACHE']).toBe('/c/go-build');
+    expect(cmd.env?.['ELECTRON_RUN_AS_NODE']).toBe('1');
+    expect(cmd.dropEnv!('ELECTRON_RUN_AS_NODE')).toBe(false);
+    expect(cmd.dropEnv!('SOME_OTHER')).toBe(true);
+    expect(plain.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
+    expect(cmd.env).toMatchObject({ ...plain.env, ...extraEnv });
   });
 
   it('runs go vet with the go command and reports the Go version; gosec gets the configured exclusions', async () => {
