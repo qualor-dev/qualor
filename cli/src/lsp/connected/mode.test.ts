@@ -552,6 +552,57 @@ describe('ConnectedMode', () => {
     expect(fake.requests.slice(at404 + 1).filter((r) => r.url.includes(FEAT))).toEqual([]);
   });
 
+  it('rebinds at once after a first 404 of GET /issues, and only after the backoff while the same analysis answers 404 (M-2)', async () => {
+    let clock = 1_000_000;
+    const { fake, port, mode, origin, pull, versions, issueReads } = await bound({
+      options: { now: () => clock },
+    });
+    // A proxy that does not route /issues: the project, its key and its branches still answer.
+    fake.fail('issues', 404, 'NOT_FOUND', { count: 3 });
+    expect(await pull()).toEqual([]);
+    await mode.idle();
+    // Once at once: a branch id may have gone stale between the lookup and the read.
+    expect(versions()).toBe(2);
+    expect(port.lastBinding(FOLDER)?.state).toBe('connected');
+    for (let n = 0; n < 5; n++) {
+      await pull();
+      await mode.idle();
+    }
+    expect(versions()).toBe(2);
+    expect(issueReads()).toHaveLength(2);
+    expect(port.lastBinding(FOLDER)).toMatchObject({
+      state: 'error',
+      message: `Project ${KEY} is not visible to you on ${origin}`,
+    });
+
+    clock += BACKOFF_MS[0]! - 1;
+    await pull();
+    await mode.idle();
+    expect(versions()).toBe(2);
+    clock += 1;
+    await pull();
+    await mode.idle();
+    expect(versions()).toBe(3);
+    // Still 404: the next wait is longer.
+    await pull();
+    await mode.idle();
+    expect(issueReads()).toHaveLength(3);
+    clock += BACKOFF_MS[0]!;
+    await pull();
+    await mode.idle();
+    expect(versions()).toBe(3);
+    clock += BACKOFF_MS[1]! - BACKOFF_MS[0]!;
+    await pull();
+    await mode.idle();
+    expect(versions()).toBe(4);
+
+    // The reads answer again: the issues show, and a refresh is no longer held back.
+    expect((await pull()).map((d) => d.code)).toEqual(['eslint:no-eval']);
+    mode.refresh();
+    await mode.idle();
+    expect(versions()).toBe(5);
+  });
+
   it('rebinds a folder when foldersChanged brings a new serverUrl, projectKey, caFile or qualor.yml key, and not for a localAnalysis switch', async () => {
     const { fake, port, mode, versions } = await setup({
       state: { projects: [PROJECT_X, PROJECT_Y] },

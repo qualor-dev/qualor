@@ -254,6 +254,11 @@ export class FolderSession {
   private refused: string | null = null;
   /** New caches at the next bind, same analysis or not (a new CA file; a token after a failure). */
   private renew = false;
+  /**
+   * The analysis whose GET /issues answered 404 last, until a read of it answers (M-2): its first
+   * 404 rebinds at once, one more counts as a failed bind, so the rebind waits for the backoff.
+   */
+  private lostKey: string | null = null;
   private client: { ca: string | undefined; api: ConnectedApi } | null = null;
   private branchCheckedAt = 0;
   private branchCheck = false;
@@ -287,6 +292,7 @@ export class FolderSession {
     this.gate = new BackoffGate(this.deps.now);
     this.retry = false;
     this.refused = null;
+    this.lostKey = null;
     this.client = null;
     if (this.drop()) this.deps.port.refreshDiagnostics();
     void this.bind('inputs');
@@ -304,6 +310,7 @@ export class FolderSession {
     this.gate = new BackoffGate(this.deps.now);
     this.retry = false;
     this.refused = null;
+    this.lostKey = null;
     const b = this.bound;
     if (b !== null && (b.issues?.failed() === true || b.profiles?.failed() === true)) {
       this.renew = true;
@@ -518,7 +525,9 @@ export class FolderSession {
       const reuse = this.reusable(r, tier);
       const profiles = reuse?.fresh === true ? null : await this.profileList(bindApi, r);
       if (stale()) return;
-      answered();
+      // The analysis that answered 404 is found again: not a recovery yet, the backoff goes on.
+      if (analysisKey(r) === this.lostKey) this.retry = false;
+      else answered();
       this.refused = null;
       this.adopt({ api, origin, tier, version: probe.version, resolved: r }, reuse, profiles);
     } catch (err) {
@@ -614,7 +623,7 @@ export class FolderSession {
         ? prev.issues
         : branch === null
           ? null
-          : this.issueCache(o.api, branch.id);
+          : this.issueCache(o.api, branch.id, analysisKey(r));
     // Profiles that could not be read again keep the rows already loaded.
     const keepProfiles = reuse !== null && prev !== null && (reuse.fresh || profiles === null);
     const profileCache = keepProfiles
@@ -766,9 +775,13 @@ export class FolderSession {
     return untilAborted(answer, signal);
   }
 
-  private issueCache(api: ConnectedApi, branchId: string): IssueCache {
+  private issueCache(api: ConnectedApi, branchId: string, key: string): IssueCache {
     const cache: IssueCache = new IssueCache({
-      load: (paths, signal) => api.issues(branchId, paths, signal),
+      load: async (paths, signal) => {
+        const items = await api.issues(branchId, paths, signal);
+        this.issuesRead(key);
+        return items;
+      },
       onLoaded: () => {
         this.deps.port.refreshDiagnostics();
       },
@@ -803,14 +816,31 @@ export class FolderSession {
   /**
    * GET /issues answered 404: the project is gone for this user (Review Focus 4). The server data
    * goes, a bind still on its way is dropped, and the rebind asks for the project again, so no
-   * request names the old branch until a bind succeeds.
+   * request names the old branch until a bind succeeds. The rebind runs at once the first time;
+   * when it finds the same analysis and that answers 404 again, it counts as a failed bind and
+   * the next one waits for the backoff, up the ladder, until a read of it answers.
    */
   private lost(cache: IssueCache): void {
     const b = this.bound;
     if (this.disposed || b === null || b.issues !== cache) return;
+    const again = this.lostKey === b.key;
+    this.lostKey = b.key;
     this.restart();
     this.finish(this.state('error', notVisible(b.resolved.project.key, b.origin), b.version));
+    if (again) {
+      // Found by a bind and then 404 again (a proxy that does not route /issues): a failed bind.
+      this.gate.fail(this.gate.begin());
+      this.retry = true;
+      return;
+    }
     void this.bind('lost');
+  }
+
+  /** A read of the analysis' issues answered: if it was lost, it has recovered (M-2). */
+  private issuesRead(key: string): void {
+    if (this.lostKey !== key) return;
+    this.lostKey = null;
+    this.gate.succeed(this.gate.begin());
   }
 
   /** At most every BRANCH_CHECK_MS, in the background: a new local branch rebinds the folder. */
