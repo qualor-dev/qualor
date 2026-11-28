@@ -178,6 +178,11 @@ export interface SalvagedSarif {
   version: string | null;
   /** Appended to the reason when kept; default `SALVAGE_NOTE`. */
   note?: string;
+  /**
+   * Put before the run's reason when kept (`ast-grep: exited with code 2; …`), as an analyzer
+   * part's name: the run is another tool than the one whose findings are kept.
+   */
+  runName?: string;
 }
 
 /**

@@ -679,9 +679,12 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       taintOk(root),
       { opengrep: OPENGREP },
     );
+    // The reason the guide and the troubleshooting page quote: the kept findings are Qualor's
+    // C# security findings.
     expect(missing).toMatchObject({
       status: 'skipped',
-      reason: `${AST_GREP_NOT_INSTALLED}; the Roslyn taint engine's findings are included`,
+      reason:
+        "ast-grep is not installed, so Qualor's code quality rules did not run; Qualor's security rules' findings are included",
       unavailable: true,
       salvaged: true,
     });
@@ -709,16 +712,30 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       { astGrep: `${NAN_LINE}\n${NAN_LINE.slice(0, 80)}` },
       taintOk(root),
     );
+    // As in the composed run: the reason names ast-grep, not the taint engine or OpenGrep.
     expect(c).toMatchObject({
       status: 'failed',
       reason:
-        "output could not be converted to SARIF; the Roslyn taint engine's findings are included",
+        "ast-grep: output could not be converted to SARIF; Qualor's security rules' findings are included",
       salvaged: true,
       version: 'qualor-taint unknown + qualor-rules 2026.12.0',
     });
     expect(findingKeys(normalizeIn(root, c!).findings)).toEqual([
       'qualor:csharp/sql-injection src/A.cs:4 [high]',
     ]);
+    // A file it skipped without a word: its own fixed reason, named the same way.
+    const [skipped] = await runFaked(
+      createQualorAnalyzer({ defaultDir: pack }),
+      root,
+      files,
+      { astGrep: NAN_LINE, astGrepStderr: summary(1, 1) },
+      taintOk(root),
+    );
+    expect(skipped).toMatchObject({
+      status: 'failed',
+      reason: `ast-grep: ast-grep skipped 1 of the files it was given; ${MAIN_KEPT_NOTE}`,
+      salvaged: true,
+    });
   });
 
   it("names every applicable language's extensions, in any case, from discovery's map", async () => {

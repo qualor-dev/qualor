@@ -775,13 +775,19 @@ function securityPreparation(
 /**
  * The taint engine's findings (its collected run, when it analysed every file) with the quality
  * rules: ast-grep is then the run, the engine's runs first and kept whatever ast-grep does, its
- * version the engine's as before.
+ * version the engine's as before. The reasons are the composed run's: a failure names ast-grep,
+ * and the kept findings are Qualor's security rules' (`MAIN_KEPT_NOTE`).
  */
 function collectedWithQuality(
   collected: Extract<Preparation, { collected: unknown }>['collected'],
   quality: AstGrepCommand | { unavailable: string },
 ): Preparation {
-  const salvage = { sarif: collected.sarif, version: collected.version };
+  const salvage = {
+    sarif: collected.sarif,
+    version: collected.version,
+    note: MAIN_KEPT_NOTE,
+    runName: 'ast-grep',
+  };
   const warnings = collected.warnings !== undefined ? { warnings: collected.warnings } : {};
   if ('unavailable' in quality) return { unavailable: quality.unavailable, salvage, ...warnings };
   const convert = quality.transform;

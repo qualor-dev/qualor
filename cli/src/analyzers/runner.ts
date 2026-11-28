@@ -743,10 +743,12 @@ function finishedCapture(
     state.log.warn(`${state.label ?? state.analyzer.id}: ${status} (${reason})`);
   const keep = status !== 'ok' && reason !== CANCELLED_REASON && run.salvage !== undefined;
   const roots = state.analyzer.sourceRoots?.(ctx);
+  const runName = run.salvage?.runName;
+  const named = (r: string) => (runName === undefined ? r : `${runName}: ${r}`);
   return {
     ...state.base,
     status,
-    reason: keep && reason !== null ? withNote(reason, run.salvage?.note) : reason,
+    reason: keep && reason !== null ? withNote(named(reason), run.salvage?.note) : reason,
     durationMs: performance.now() - state.started,
     version: run.version ?? null,
     ...(roots !== undefined && { sourceRoots: roots }),
