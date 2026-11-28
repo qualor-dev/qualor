@@ -22,7 +22,7 @@ import {
   type ReportEngine,
   type ReportFinding,
 } from '@qualor/shared';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { real } from '../analyzers/binary';
 import { createGoAnalyzer } from '../analyzers/golang';
 import { QUALOR_RULES_NOT_INSTALLED } from '../analyzers/qualor';
@@ -58,7 +58,7 @@ import {
 } from './analyze-file';
 import { directoryProblem } from './engines';
 import { createLspWorkDir, encodeBuffer } from './mirror';
-import { PMD_EDITOR_JARS, resetJavaProbeCacheForTests } from './pmd-launcher';
+import { PMD_EDITOR_JARS } from './pmd-launcher';
 import type { SonarjsWorker, WorkerOutcome, WorkerRequest } from './sonarjs-worker';
 import { findGo, findJava } from './toolchains';
 
@@ -246,8 +246,6 @@ describe('analyzeFile with PMD, staticcheck and go vet', () => {
     '</ruleset>',
     '',
   ].join('\n');
-
-  afterEach(() => resetJavaProbeCacheForTests());
 
   /** An engines directory laid out as the VSIX holds it (contracts §C10), parts left out on request. */
   function editorEngines(o: { pmd?: boolean; staticcheck?: boolean; runner?: boolean } = {}) {

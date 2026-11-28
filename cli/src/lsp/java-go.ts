@@ -14,42 +14,6 @@ import { createRunDir } from './mirror';
 import { editorPmdLaunch, pmdEngineProblem } from './pmd-launcher';
 import { findGo, findJava, goCaches, type Found, type ToolchainFolder } from './toolchains';
 
-/** The local engines that run the developer's own Java (PMD) or Go toolchain (staticcheck, go vet). */
-export type JavaGoEngine = 'pmd' | 'staticcheck' | 'govet';
-
-/** The reason the on-disk engines do not run on a buffer that differs from the saved file. */
-export const GO_UNSAVED =
-  'the file has unsaved changes; staticcheck and go vet check it once it is saved';
-
-/**
- * The scan's PMD and Go adapters for the editor: PMD started on the developer's Java with the
- * folder's rulesets, the Go engines with the developer's build and staticcheck caches on the
- * editor's Node.
- */
-export function javaGoAnalyzers(
-  enginesDir: string,
-  editor: EditorAnalyzerContext,
-): Record<JavaGoEngine, Analyzer> {
-  const folders = editor.trusted?.folders ?? [];
-  const pmdDir = path.join(enginesDir, 'pmd');
-  const go = {
-    extraEnv: {
-      // The editor's Node is Electron's binary.
-      ELECTRON_RUN_AS_NODE: '1',
-      ...goCaches(editor.env, folders, editor.workDir),
-    },
-  };
-  return {
-    pmd: createPmdAnalyzer({
-      // Java is looked up when PMD prepares, so a file of another language never searches PATH.
-      launch: (ctx) => editorPmdLaunch({ pmdDir, java: findJava(editor.env, folders) })(ctx),
-      rulesetRoot: editor.root,
-    }),
-    staticcheck: createGoAnalyzer('staticcheck', go),
-    govet: createGoAnalyzer('govet', go),
-  };
-}
-
 /** The developer's Java and Go toolchain for one analysis, each looked up once, when first asked. */
 export interface Toolchains {
   java(): Found;
@@ -65,6 +29,49 @@ export function toolchains(
   return {
     java: () => (java ??= findJava(env, folders)),
     go: () => (go ??= findGo(env, folders)),
+  };
+}
+
+/** The local engines that run the developer's own Java (PMD) or Go toolchain (staticcheck, go vet). */
+export type JavaGoEngine = 'pmd' | 'staticcheck' | 'govet';
+
+/** The reason the on-disk engines do not run on a buffer that differs from the saved file. */
+export const GO_UNSAVED =
+  'the file has unsaved changes; staticcheck and go vet check it once it is saved';
+
+/**
+ * The scan's PMD and Go adapters for the editor: PMD started on the developer's Java with the
+ * folder's rulesets, the Go engines with the developer's build and staticcheck caches on the
+ * editor's Node. Java and Go come from `editor.tools`, the analysis's own lookups (the ones its
+ * preflight approved); the caches are found once, when a Go engine first prepares.
+ */
+export function javaGoAnalyzers(
+  enginesDir: string,
+  editor: EditorAnalyzerContext,
+): Record<JavaGoEngine, Analyzer> {
+  const folders = editor.trusted?.folders ?? [];
+  const tools = editor.tools ?? toolchains(editor.env, folders);
+  const pmdDir = path.join(enginesDir, 'pmd');
+  let extraEnv: Readonly<Record<string, string>> | undefined;
+  const goOptions = () => ({
+    extraEnv: (extraEnv ??= {
+      // The editor's Node is Electron's binary.
+      ELECTRON_RUN_AS_NODE: '1',
+      ...goCaches(editor.env, folders, editor.workDir),
+    }),
+  });
+  const goAnalyzer = (tool: 'staticcheck' | 'govet'): Analyzer => ({
+    ...createGoAnalyzer(tool),
+    prepare: (ctx) => createGoAnalyzer(tool, goOptions()).prepare(ctx),
+  });
+  return {
+    pmd: createPmdAnalyzer({
+      // Java is looked up when PMD prepares, so a file of another language never searches PATH.
+      launch: (ctx) => editorPmdLaunch({ pmdDir, java: tools.java() })(ctx),
+      rulesetRoot: editor.root,
+    }),
+    staticcheck: goAnalyzer('staticcheck'),
+    govet: goAnalyzer('govet'),
   };
 }
 

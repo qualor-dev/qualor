@@ -48,48 +48,33 @@ export function pmdEngineProblem(enginesDir: string): string | null {
   return null;
 }
 
-/** Java feature release per java path and mtime; a replaced binary is probed again. */
-const probed = new Map<string, number | null>();
-
-/** Test-only: forget the probed Java versions. */
-export function resetJavaProbeCacheForTests(): void {
-  probed.clear();
-}
-
 /**
  * PMD started as `java -cp <conf>;<lib>/* PmdCli` with the dead proxy: nothing reads the `pmd`
- * shell or batch launcher, nothing starts through a shell, and PMD cannot reach a network.
+ * shell or batch launcher, nothing starts through a shell, and PMD cannot reach a network. Java's
+ * version is probed through the runner's probe cache (`reuse`): a java that answered is probed once
+ * per binary, and a probe that was cancelled, timed out or failed is never kept. The classpath
+ * follows `platform`'s path rules (the host's by default).
  */
 export function editorPmdLaunch(o: {
   pmdDir: string;
   java: Found;
+  platform?: NodeJS.Platform;
 }): NonNullable<PmdAnalyzerOptions['launch']> {
   return async (ctx) => {
     if ('reason' in o.java) return { skip: o.java.reason };
     const java = o.java.path;
-    let mtime = 0;
-    try {
-      mtime = statSync(java).mtimeMs;
-    } catch {
-      /* the probe below finds no version */
-    }
-    const key = `${java}\u0000${mtime}`;
-    let feature = probed.get(key);
-    if (feature === undefined) {
-      const r = await ctx.exec(java, ['-version'], {
-        timeoutMs: 30_000,
-        cwd: ctx.workDir,
-        env: {},
-      });
-      feature = parseJavaFeature(r.stderr) ?? parseJavaFeature(r.stdout);
-      probed.set(key, feature);
-    }
+    const r = await ctx.exec(java, ['-version'], {
+      timeoutMs: 30_000,
+      cwd: ctx.workDir,
+      env: {},
+      reuse: true,
+    });
+    const feature = parseJavaFeature(r.stderr) ?? parseJavaFeature(r.stdout);
     if (feature === null) return { unavailable: `${java} printed no Java version` };
     if (feature < JAVA_MIN_FEATURE) {
       return { skip: `PMD needs Java 17 or newer; ${java} is Java ${feature}` };
     }
-    const win = /^[A-Za-z]:\\/.test(o.pmdDir);
-    const p = win ? path.win32 : path;
+    const p = (o.platform ?? process.platform) === 'win32' ? path.win32 : path.posix;
     const classpath = [p.join(o.pmdDir, 'conf'), p.join(o.pmdDir, 'lib', '*')].join(p.delimiter);
     return {
       command: java,

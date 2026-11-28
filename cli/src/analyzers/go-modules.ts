@@ -237,9 +237,10 @@ export function goModuleCache(
   const own = path.join(workDir, 'gomodcache');
   const p = platform === 'win32' ? path.win32 : path;
   const gopath = env['GOPATH']?.split(p.delimiter).find((e) => e !== '');
-  // On Windows the user's folder is USERPROFILE (HOME is a Unix variable); the CLI's own
-  // environment, as for the editor's language server.
-  const home = env['HOME'] || (platform === 'win32' ? env['USERPROFILE'] : undefined);
+  // Go's default GOPATH on Windows is %USERPROFILE%\go, whatever HOME (set by Git Bash or MSYS)
+  // says; HOME only when USERPROFILE is not set. The CLI's own environment, as for the editor's
+  // language server.
+  const home = platform === 'win32' ? env['USERPROFILE'] || env['HOME'] : env['HOME'];
   let fallback = '';
   if (gopath !== undefined) fallback = p.join(gopath, 'pkg', 'mod');
   else if (home) fallback = p.join(home, 'go', 'pkg', 'mod');

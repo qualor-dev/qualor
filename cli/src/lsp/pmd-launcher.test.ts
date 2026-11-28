@@ -3,14 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEAD_PROXY_PROPERTIES } from '../analyzers/jvm';
-import { fakeContext } from '../../test/analyzers';
-import {
-  PMD_EDITOR_JARS,
-  PMD_MAIN_CLASS,
-  editorPmdLaunch,
-  pmdEngineProblem,
-  resetJavaProbeCacheForTests,
-} from './pmd-launcher';
+import type { ProcessResult } from '../analyzers/process';
+import { fakeContext, probeCachingExec } from '../../test/analyzers';
+import { PMD_EDITOR_JARS, PMD_MAIN_CLASS, editorPmdLaunch, pmdEngineProblem } from './pmd-launcher';
 
 const made: string[] = [];
 function tmp(): string {
@@ -19,7 +14,6 @@ function tmp(): string {
   return dir;
 }
 afterEach(() => {
-  resetJavaProbeCacheForTests();
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -94,14 +88,22 @@ describe('editorPmdLaunch', () => {
     });
   });
 
-  it('builds a Windows classpath from a Windows directory', async () => {
-    const launch = await editorPmdLaunch({
-      pmdDir: 'C:\\e\\pmd',
-      java: { path: javaFile() },
-    })(ctxPrinting('openjdk version "21" 2023-09-19'));
-    expect(launch).toMatchObject({
-      args: expect.arrayContaining(['C:\\e\\pmd\\conf;C:\\e\\pmd\\lib\\*']),
-    });
+  it("builds the classpath with the platform's path rules, a drive or a UNC directory on Windows", async () => {
+    const cases: [NodeJS.Platform, string, string][] = [
+      ['win32', 'C:\\e\\pmd', 'C:\\e\\pmd\\conf;C:\\e\\pmd\\lib\\*'],
+      [
+        'win32',
+        '\\\\server\\share\\engines\\pmd',
+        '\\\\server\\share\\engines\\pmd\\conf;\\\\server\\share\\engines\\pmd\\lib\\*',
+      ],
+      ['linux', '/e/pmd', '/e/pmd/conf:/e/pmd/lib/*'],
+    ];
+    for (const [platform, pmdDir, classpath] of cases) {
+      const launch = await editorPmdLaunch({ pmdDir, java: { path: javaFile() }, platform })(
+        ctxPrinting('openjdk version "21" 2023-09-19'),
+      );
+      expect(launch, pmdDir).toMatchObject({ args: expect.arrayContaining([classpath]) });
+    }
   });
 
   it('skips PMD below Java 17 and reports a missing version or Java', async () => {
@@ -121,13 +123,50 @@ describe('editorPmdLaunch', () => {
     });
   });
 
-  it('probes each java path and mtime once', async () => {
+  it("probes through the runner's probe cache: a java that answered is probed once", async () => {
     const java = javaFile();
-    const calls: string[] = [];
-    const ctx = ctxPrinting('openjdk version "17.0.20"', calls);
+    const calls: { line: string; reuse: boolean | undefined }[] = [];
+    const ctx = fakeContext(tmp(), {
+      exec: probeCachingExec((command, args, options) => {
+        calls.push({ line: [command, ...args].join(' '), reuse: options.reuse });
+        return answered('openjdk version "17.0.20"');
+      }),
+    });
     const launch = editorPmdLaunch({ pmdDir: tmp(), java: { path: java } });
-    await launch(ctx);
-    await launch(ctx);
-    expect(calls).toEqual([`${java} -version`]);
+    expect(await launch(ctx)).toMatchObject({ command: java });
+    expect(await launch(ctx)).toMatchObject({ command: java });
+    expect(calls).toEqual([{ line: `${java} -version`, reuse: true }]);
+  });
+
+  it('probes the same java again after a cancelled, timed-out or failed probe', async () => {
+    const java = javaFile();
+    const quiet = { exitCode: null, durationMs: 1, stdout: '', stderr: '' };
+    const answers: ProcessResult[] = [
+      { ...quiet, timedOut: false, cancelled: true },
+      { ...quiet, timedOut: true },
+      { ...quiet, timedOut: false, spawnError: 'spawn EACCES', spawnErrorCode: 'EACCES' },
+      { ...answered('No Java runtime present, requesting install.'), exitCode: 1 },
+      answered('openjdk version "21" 2023-09-19'),
+    ];
+    let calls = 0;
+    const ctx = fakeContext(tmp(), {
+      exec: probeCachingExec(() => {
+        calls++;
+        return answers.shift() ?? answered('');
+      }),
+    });
+    const launch = editorPmdLaunch({ pmdDir: tmp(), java: { path: java } });
+    for (let i = 0; i < 4; i++) {
+      expect(await launch(ctx), `probe ${i + 1}`).toEqual({
+        unavailable: `${java} printed no Java version`,
+      });
+    }
+    expect(await launch(ctx)).toMatchObject({ command: java });
+    expect(calls).toBe(5);
   });
 });
+
+/** A probe that exited 0 and printed `stderr`, as `java -version` prints its version. */
+function answered(stderr: string): ProcessResult {
+  return { exitCode: 0, timedOut: false, durationMs: 1, stdout: '', stderr };
+}

@@ -56,6 +56,7 @@ import {
   runOnDisk,
   toolchains,
   type JavaGoEngine,
+  type Toolchains,
 } from './java-go';
 import { copyIntoMirror, createRunDir, encodeBuffer, readDiskCopy, writeMirror } from './mirror';
 import { createWarmSonarjsAnalyzer, type SonarjsWorker } from './sonarjs-worker';
@@ -171,6 +172,8 @@ export interface EditorAnalyzerContext {
   workDir: string;
   env: Readonly<Record<string, string | undefined>>;
   trusted?: AnalyzeFileDeps['trusted'];
+  /** The analysis's Java and Go lookups; by default the adapters' own, made when first asked. */
+  tools?: Toolchains;
 }
 
 /** The scan analyses files up to this size (config.md §3.1); the editor analyses no larger buffer. */
@@ -685,7 +688,9 @@ export async function analyzeFile(
     const skipped = applicable.map((engine) => ({ engine, reason: TOO_LARGE }));
     return inScopeResult(scope.file, [], skipped, {});
   }
-  const local = localAnalyzers(engines, { root, workDir, env, trusted: deps.trusted });
+  // One lookup of each toolchain per analysis: what the preflight approves is what runs.
+  const tools = toolchains(env, deps.trusted?.folders ?? []);
+  const local = localAnalyzers(engines, { root, workDir, env, trusted: deps.trusted, tools });
   const directories: DirectoryProblems = {
     engines: directoryProblem(engines.enginesDir, root, 'engines'),
     rules:
@@ -693,7 +698,6 @@ export async function analyzeFile(
         ? directoryProblem(engines.rulesDir, root, 'rules')
         : null,
   };
-  const tools = toolchains(env, deps.trusted?.folders ?? []);
   const editor = {
     trusted: deps.trusted !== undefined,
     enginesDir: engines.enginesDir,

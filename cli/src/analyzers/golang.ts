@@ -119,6 +119,10 @@ const PROBE_ENV: Readonly<Record<string, string>> = Object.freeze({
   GOFLAGS: '',
 });
 
+/**
+ * A version probe, reusable for the life of the caller's probe cache (`qualor lsp`'s session; a
+ * scan has none, so it probes once per engine as before): only a run that exited 0 is kept.
+ */
 async function probe(
   ctx: AnalyzerContext,
   binary: string,
@@ -129,6 +133,7 @@ async function probe(
     timeoutMs: 30_000,
     cwd: ctx.workDir,
     env: PROBE_ENV,
+    reuse: true,
   });
   return r.exitCode === 0 ? parse(r.stdout) : null;
 }

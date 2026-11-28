@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -24,6 +24,37 @@ function touchBin(home: string, name: 'java' | 'go'): string {
 function pathOf(...dirs: string[]): string {
   return dirs.join(path.delimiter);
 }
+
+/**
+ * `home/bin/<target's name>` resolving to `target`: a file link, else (Windows without the right
+ * to make one) `home/bin` a junction to `target`'s directory.
+ */
+function linkBin(home: string, target: string): void {
+  const bin = path.join(home, 'bin');
+  try {
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(target, path.join(bin, path.basename(target)), 'file');
+  } catch {
+    rmSync(bin, { recursive: true, force: true });
+    symlinkSync(path.dirname(target), bin, 'junction');
+  }
+}
+
+/** Whether this host lets `linkBin` make either link. */
+const canLink = ((): boolean => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'qualor-toolchains-link-'));
+  try {
+    const target = path.join(dir, 'target', 'bin', 'tool');
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, '');
+    linkBin(path.join(dir, 'home'), target);
+    return realpathSync(path.join(dir, 'home', 'bin', 'tool')) === realpathSync(target);
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
 
 describe('findJava and findGo', () => {
   it('refuses a JAVA_HOME or GOROOT inside a workspace folder and skips PATH entries inside one', () => {
@@ -58,6 +89,28 @@ describe('findJava and findGo', () => {
       reason: 'staticcheck and go vet need the Go toolchain: set GOROOT or put go on PATH',
     });
   });
+
+  it.skipIf(!canLink)(
+    'refuses a JAVA_HOME or GOROOT outside the folders whose bin/<tool> resolves into one',
+    () => {
+      const repo = tmp();
+      const folders = [{ root: repo, uri: 'file:///repo' }];
+      const planted = path.join(repo, 'sdk');
+      const other = tmp();
+      touchBin(other, 'java');
+      touchBin(other, 'go');
+      for (const [tool, homeVar, find, kind] of [
+        ['java', 'JAVA_HOME', findJava, 'Java'],
+        ['go', 'GOROOT', findGo, 'Go toolchain'],
+      ] as const) {
+        const home = tmp();
+        linkBin(home, touchBin(planted, tool));
+        expect(find({ [homeVar]: home, PATH: path.join(other, 'bin') }, folders), tool).toEqual({
+          reason: `${homeVar} lies inside the workspace folder file:///repo; the editor never runs a ${kind} from a repository`,
+        });
+      }
+    },
+  );
 
   it('uses JAVA_HOME outside the folders before PATH', () => {
     const repo = tmp();

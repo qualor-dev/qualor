@@ -50,16 +50,18 @@ function find(
 ): Found {
   const names = platform === 'win32' ? [`${tool}.exe`] : [tool];
   const home = env[homeVar];
+  const refused = (folder: ToolchainFolder): Found => ({
+    reason: `${homeVar} lies inside the workspace folder ${folder.uri}; the editor never runs a ${kind} from a repository`,
+  });
   if (home !== undefined && path.isAbsolute(home)) {
     const folder = insideFolder(folders, home);
-    if (folder !== null) {
-      return {
-        reason: `${homeVar} lies inside the workspace folder ${folder.uri}; the editor never runs a ${kind} from a repository`,
-      };
-    }
+    if (folder !== null) return refused(folder);
     for (const name of names) {
       const candidate = path.join(home, 'bin', name);
-      if (isFile(candidate)) return { path: candidate };
+      if (!isFile(candidate)) continue;
+      // A home outside the folders whose bin/<tool> (or bin) links into one.
+      const linked = insideFolder(folders, candidate);
+      return linked === null ? { path: candidate } : refused(linked);
     }
   }
   for (const dir of pathEntries(env, platform)) {

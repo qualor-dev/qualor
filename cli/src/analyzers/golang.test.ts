@@ -349,8 +349,8 @@ describe('the Go analyzers prepare a runner spec (config.md §6, plan 9C)', () =
     expect(capture?.unavailable ?? false).toBe(false);
   });
 
-  it('probes the versions with GOTOOLCHAIN=local, GOENV=off and an empty GOFLAGS (ruling G9-15)', async () => {
-    const seen: [string, Readonly<Record<string, string>> | undefined][] = [];
+  it('probes the versions with GOTOOLCHAIN=local, GOENV=off and an empty GOFLAGS (ruling G9-15), reusable across runs', async () => {
+    const seen: [string, Readonly<Record<string, string>> | undefined, boolean | undefined][] = [];
     for (const analyzer of [staticcheckAnalyzer, govetAnalyzer, gosecAnalyzer]) {
       const { ctx } = context(MODULE);
       const exec = ctx.exec;
@@ -358,7 +358,7 @@ describe('the Go analyzers prepare a runner spec (config.md §6, plan 9C)', () =
         {
           ...ctx,
           exec: (command, args, options) => {
-            seen.push([path.basename(command), options.env]);
+            seen.push([path.basename(command), options.env, options.reuse]);
             return exec(command, args, options);
           },
         },
@@ -366,8 +366,10 @@ describe('the Go analyzers prepare a runner spec (config.md §6, plan 9C)', () =
       );
     }
     expect(seen.map(([name]) => name)).toEqual(['go', 'staticcheck', 'go', 'go', 'gosec']);
-    for (const [name, env] of seen) {
+    for (const [name, env, reuse] of seen) {
       expect(env, name).toEqual({ GOTOOLCHAIN: 'local', GOENV: 'off', GOFLAGS: '' });
+      // Only a run that exited 0 is reused, and only by a caller with a probe cache (qualor lsp).
+      expect(reuse, name).toBe(true);
     }
   });
 
