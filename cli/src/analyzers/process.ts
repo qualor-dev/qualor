@@ -315,7 +315,13 @@ class StdoutFile {
   /** Flushes and closes; `fn` runs once, also after an error. */
   end(fn: () => void): void {
     if (this.failed) fn();
-    else this.stream.end(fn);
+    else {
+      // The callback gets the error of a write still in flight before 'error' is emitted.
+      this.stream.end((err?: Error | null) => {
+        if (err) this.failed = true;
+        fn();
+      });
+    }
   }
 }
 
