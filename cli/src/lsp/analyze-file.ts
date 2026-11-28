@@ -157,7 +157,11 @@ export function applicableEngines(
 /** The scan's adapters, set for one file: the pack's rules of its language, Gitleaks on the file. */
 export function localAnalyzers(engines: EngineSet): Record<LocalEngine, Analyzer> {
   return {
-    qualor: createQualorAnalyzer({ packDir: engines.rulesDir, ruleSubset: 'file-languages' }),
+    qualor: createQualorAnalyzer({
+      packDir: engines.rulesDir,
+      ruleSubset: 'file-languages',
+      part: 'security',
+    }),
     gitleaks: createGitleaksAnalyzer({ target: 'file' }),
     ruff: ruffAnalyzer,
   };

@@ -1,0 +1,796 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import {
+  ENGINE_MAPPINGS,
+  engineMapping,
+  parseConfig,
+  QUALOR_QUALITY_PROPERTY,
+  qualorManifestSchema,
+  qualorRuleHelpUri,
+  type QualorAstGrepRule,
+  type SarifLog,
+} from '@qualor/shared';
+import { describe, expect, it } from 'vitest';
+import { fakeContext, findingKeys } from '../../test/analyzers';
+import { SECURITY_RULE, writeQualityPack, type QualityRuleSpec } from '../../test/quality-pack';
+import { engineSarif } from '../../test/taint';
+import { useTempDirs, writeTree } from '../../test/tmp';
+import type { ScopeFile } from '../discovery/discover';
+import { silentLogger, type Logger } from '../log';
+import { fileLines, normalizeCaptures } from './normalize';
+import { createQualorAnalyzer, loadQualorPack, QUALOR_LANGUAGES, withQualorRules } from './qualor';
+import {
+  applicableQualityRules,
+  AST_GREP_NOT_INSTALLED,
+  astGrepSarif,
+  MAIN_KEPT_NOTE,
+  PART_KEPT_NOTE,
+} from './qualor-quality';
+import { runAnalyzers } from './runner';
+import type {
+  Analyzer,
+  AnalyzerCommand,
+  AnalyzerContext,
+  Preparation,
+  SarifCapture,
+  TaintRun,
+} from './types';
+
+const tmp = useTempDirs();
+const OPENGREP = '/opt/qualor/bin/opengrep';
+const AST_GREP = '/opt/qualor/bin/ast-grep';
+const SARIF_OPTIONS = { root: '/repo', version: '0.51.3', packVersion: '2026.12.0' };
+
+const JAVA_RULE = 'quality/java/errors/empty-catch.yml';
+const CSHARP_RULE = 'quality/csharp/conditions/nan-comparison.yml';
+const QUALITY: Record<string, QualityRuleSpec> = {
+  [JAVA_RULE]: { text: 'id: java.empty-catch\n', language: 'java', quality: 'maintainability' },
+  [CSHARP_RULE]: { text: 'id: csharp.nan-comparison\n', language: 'csharp' },
+};
+
+/** The pack's verified quality rules. */
+function qualityRules(dir: string): readonly QualorAstGrepRule[] {
+  const pack = loadQualorPack(dir);
+  if ('problem' in pack) throw new Error(pack.problem);
+  if (pack.quality === null || 'problem' in pack.quality) throw new Error('no quality rules');
+  return pack.quality.rules;
+}
+
+/** A line of `ast-grep scan --json=stream` in the shape 0.51.3 writes (LOG-ast-grep-spike-output.md). */
+function match(o: {
+  ruleId: string;
+  file: string;
+  start: [number, number];
+  end: [number, number];
+  lines: string;
+  text: string;
+  message?: string;
+}): string {
+  const range = {
+    byteOffset: { start: 0, end: 0 },
+    start: { line: o.start[0], column: o.start[1] },
+    end: { line: o.end[0], column: o.end[1] },
+  };
+  return JSON.stringify({
+    text: o.text,
+    range,
+    file: o.file,
+    lines: o.lines,
+    charCount: { leading: o.start[1], trailing: 0 },
+    language: 'CSharp',
+    metaVariables: { single: {}, multi: {}, transformed: {} },
+    ruleId: o.ruleId,
+    severity: 'warning',
+    note: null,
+    message: o.message ?? 'A test rule.',
+    labels: [{ text: o.text, range, style: 'primary' }],
+  });
+}
+
+/**
+ * Recorded from ast-grep 0.51.3 on Windows with a test rule of ours (`$A == double.NaN`): its
+ * `column` counts code points, so the emoji counts once.
+ */
+const NAN_LINE =
+  '{"text":"x == double.NaN","range":{"byteOffset":{"start":57,"end":72},"start":{"line":4,"column":20},"end":{"line":4,"column":35}},"file":"src/A.cs","lines":"    var s = \\"\u03a9\ud83d\ude42\\" + (x == double.NaN);","charCount":{"leading":20,"trailing":2},"language":"CSharp","metaVariables":{"single":{"A":{"text":"x","range":{"byteOffset":{"start":57,"end":58},"start":{"line":4,"column":20},"end":{"line":4,"column":21}}}},"multi":{},"transformed":{}},"ruleId":"csharp.nan-comparison","severity":"warning","note":null,"message":"A test rule.","labels":[{"text":"x == double.NaN","range":{"byteOffset":{"start":57,"end":72},"start":{"line":4,"column":20},"end":{"line":4,"column":35}},"style":"primary"}]}';
+const NAN_SOURCE = [
+  'class A',
+  '{',
+  '  void F(double x)',
+  '  {',
+  '    var s = "\u03a9\ud83d\ude42" + (x == double.NaN);',
+  '  }',
+  '}',
+  '',
+].join('\n');
+
+type Run = SarifLog['runs'][number];
+const firstRun = (log: SarifLog): Run => log.runs[0]!;
+
+const scopeFile = (
+  root: string,
+  rel: string,
+  language: ScopeFile['language'],
+  kind: ScopeFile['kind'] = 'main',
+): ScopeFile => ({
+  path: rel,
+  absPath: path.join(root, ...rel.split('/')),
+  language,
+  grammar: null,
+  kind,
+  size: 1,
+});
+
+interface Recorded {
+  ctx: AnalyzerContext;
+  warnings: string[];
+  asked: string[];
+  execs: string[][];
+}
+
+function context(
+  root: string,
+  files: ScopeFile[],
+  o: { binaries?: Record<string, string>; version?: string } = {},
+): Recorded {
+  const warnings: string[] = [];
+  const asked: string[] = [];
+  const execs: string[][] = [];
+  const binaries = o.binaries ?? { opengrep: OPENGREP, 'ast-grep': AST_GREP };
+  const base = fakeContext(root, {
+    binaries,
+    exec: (command, args) => {
+      execs.push([command, ...args]);
+      return {
+        exitCode: 0,
+        timedOut: false,
+        durationMs: 1,
+        stdout: `ast-grep ${o.version ?? '0.51.3'}\n`,
+        stderr: '',
+      };
+    },
+  });
+  const log: Logger = { ...silentLogger, warn: (m: string) => warnings.push(m) };
+  const ctx: AnalyzerContext = {
+    ...base,
+    files,
+    workDir: tmp(),
+    log,
+    env: {},
+    resolveBinary: (name) => {
+      asked.push(name);
+      return base.resolveBinary(name);
+    },
+  };
+  return { ctx, warnings, asked, execs };
+}
+
+/** The preparation's part command (fails the test when there is none). */
+function partCommand(
+  prep: Preparation,
+): Omit<AnalyzerCommand, 'salvage' | 'database' | 'warnings'> {
+  if (!('run' in prep) || prep.part === undefined || 'unavailable' in prep.part.run) {
+    throw new Error(`no ast-grep part: ${JSON.stringify(prep)}`);
+  }
+  return prep.part.run;
+}
+
+/** The files after `--`. */
+const targets = (args: readonly string[]) => args.slice(args.indexOf('--') + 1);
+
+/** A preparation as data: each function as its name, so two preparations compare by shape. */
+const shape = (prep: Preparation): unknown =>
+  JSON.parse(JSON.stringify(prep, (_k, v: unknown) => (typeof v === 'function' ? 'fn' : v)));
+
+describe('astGrepSarif (0.18-7)', () => {
+  const rules = () => qualityRules(writeQualityPack(tmp(), { quality: QUALITY }));
+
+  it('astGrepSarif maps a JSON line to a SARIF result under the Qualor id', () => {
+    const log = astGrepSarif(`${NAN_LINE}\n`, rules(), SARIF_OPTIONS);
+    const run = firstRun(log);
+    expect(log.version).toBe('2.1.0');
+    expect(run.tool.driver).toMatchObject({
+      name: 'ast-grep',
+      version: '0.51.3 + qualor-rules 2026.12.0',
+    });
+    expect(run.results).toEqual([
+      {
+        ruleId: 'csharp/nan-comparison',
+        message: { text: 'A test rule.' },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: 'src/A.cs' },
+              region: { startLine: 5, startColumn: 22, endLine: 5, endColumn: 37 },
+            },
+          },
+        ],
+      },
+    ]);
+    // Without a probed version the driver names the engine, as OpenGrep's does.
+    expect(
+      firstRun(astGrepSarif(NAN_LINE, rules(), { ...SARIF_OPTIONS, version: null })).tool.driver
+        .version,
+    ).toBe('ast-grep + qualor-rules 2026.12.0');
+  });
+
+  it('maps ast-grep columns to SARIF UTF-16 columns', () => {
+    const root = tmp();
+    writeTree(root, { 'src/A.cs': NAN_SOURCE });
+    const sarif = astGrepSarif(NAN_LINE, rules(), { ...SARIF_OPTIONS, root });
+    const out = normalizeCaptures(
+      [
+        {
+          engineId: 'qualor',
+          kind: 'builtin',
+          status: 'ok',
+          reason: null,
+          durationMs: 1,
+          version: null,
+          required: false,
+          sarif,
+          mapping: engineMapping('qualor')!,
+          ruleLanguages: QUALOR_LANGUAGES,
+        },
+      ],
+      {
+        repoRoot: root,
+        readLines: fileLines(root),
+        knownPaths: new Set(['src/A.cs']),
+        log: silentLogger,
+      },
+    );
+    const at = out.findings[0]!.location!;
+    expect(at).toMatchObject({ path: 'src/A.cs', startLine: 5, startColumn: 22, endColumn: 36 });
+    // The region is the match itself, in the UTF-16 units every other engine's columns use.
+    const line = NAN_SOURCE.split('\n')[4]!;
+    expect(line.slice(at.startColumn! - 1, at.endColumn)).toBe('x == double.NaN');
+    // A match over two lines: the end column counts along the last of its lines.
+    const two = match({
+      ruleId: 'java.empty-catch',
+      file: 'src/A.java',
+      start: [3, 2],
+      end: [4, 3],
+      lines: '  \u03a9 catch (E e) {\n\ud83d\ude42 }',
+      text: 'catch (E e) {\n\ud83d\ude42 }',
+    });
+    const region = firstRun(astGrepSarif(two, rules(), SARIF_OPTIONS)).results![0]!.locations![0]!
+      .physicalLocation!.region;
+    expect(region).toEqual({ startLine: 4, startColumn: 3, endLine: 5, endColumn: 5 });
+  });
+
+  it('drops results of rules the manifest does not list', () => {
+    const on = (ruleId: string) =>
+      match({
+        ruleId,
+        file: 'src/A.cs',
+        start: [4, 20],
+        end: [4, 35],
+        lines: '    var s = "" + (x == double.NaN);',
+        text: 'x == double.NaN',
+      });
+    const stdout = [
+      NAN_LINE,
+      on('csharp.unlisted'),
+      // ast-grep's own diagnostics of `ast-grep-ignore` comments.
+      on('unused-suppression'),
+      on('no-suppress-all'),
+      // A rule id of the repository's own (never loaded; dropped all the same).
+      on('repo-rule'),
+      '',
+    ].join('\n');
+    const run = firstRun(astGrepSarif(stdout, rules(), SARIF_OPTIONS));
+    expect(run.results?.map((r) => r.ruleId)).toEqual(['csharp/nan-comparison']);
+    expect(run.tool.driver.rules?.map((r) => r.id)).toEqual(['csharp/nan-comparison']);
+  });
+
+  it('a truncated JSON line fails the part', async () => {
+    for (const bad of [NAN_LINE.slice(0, 80), '[]', 'null', '1', '"text"', '{"ruleId":"x"}']) {
+      expect(() => astGrepSarif(`${NAN_LINE}\n${bad}\n`, rules(), SARIF_OPTIONS), bad).toThrow();
+    }
+    // Through the runner: the engine is not ok, the reason is fixed, the security findings stay.
+    const { root, files, pack } = cSharpSetup();
+    const [c] = await runFaked(createQualorAnalyzer({ defaultDir: pack }), root, files, {
+      opengrep: opengrepSarif('python.sql-injection', 'app.py'),
+      astGrep: `${NAN_LINE}\n${NAN_LINE.slice(0, 80)}`,
+    });
+    expect(c).toMatchObject({
+      status: 'failed',
+      reason: `ast-grep: output could not be converted to SARIF; ${MAIN_KEPT_NOTE}`,
+      salvaged: true,
+    });
+    expect(findingKeys(normalizeIn(root, c!).findings)).toEqual([
+      'qualor:python/sql-injection app.py:1 [high]',
+    ]);
+  });
+
+  it('rule descriptors carry kind, severity and quality from the manifest', () => {
+    const java = match({
+      ruleId: 'java.empty-catch',
+      file: 'src/A.java',
+      start: [1, 0],
+      end: [1, 4],
+      lines: 'try',
+      text: 'try',
+    });
+    const run = firstRun(astGrepSarif(`${java}\n${NAN_LINE}\n${NAN_LINE}`, rules(), SARIF_OPTIONS));
+    expect(run.tool.driver.rules).toEqual([
+      {
+        id: 'csharp/nan-comparison',
+        name: 'csharp/nan-comparison',
+        shortDescription: { text: 'A synthetic quality rule' },
+        helpUri: qualorRuleHelpUri('csharp/nan-comparison'),
+        properties: {
+          qualorKind: 'issue',
+          qualorSeverity: 'medium',
+          qualorQuality: 'reliability',
+        },
+      },
+      {
+        id: 'java/empty-catch',
+        name: 'java/empty-catch',
+        shortDescription: { text: 'A synthetic quality rule' },
+        helpUri: qualorRuleHelpUri('java/empty-catch'),
+        properties: {
+          qualorKind: 'issue',
+          qualorSeverity: 'medium',
+          qualorQuality: 'maintainability',
+        },
+      },
+    ]);
+    expect(ENGINE_MAPPINGS.qualor.rule!(run.tool.driver.rules![1]!)).toEqual({
+      quality: 'maintainability',
+      kind: 'issue',
+      defaultSeverity: 'medium',
+    });
+  });
+});
+
+describe('applicableQualityRules (0.18-7)', () => {
+  it("takes the rules whose ast-grep language is one of the scan's languages", () => {
+    const rule = (language: string) =>
+      ({ id: `java/r-${language}`, languages: [language] }) as unknown as QualorAstGrepRule;
+    const all = ['csharp', 'java', 'python', 'go', 'javascript', 'typescript', 'tsx', 'kotlin'];
+    const ids = (languages: ScopeFile['language'][]) =>
+      applicableQualityRules(all.map(rule), new Set(languages)).map((r) => r.languages[0]);
+    expect(ids(['typescript'])).toEqual(['typescript', 'tsx']);
+    expect(ids(['javascript', 'java'])).toEqual(['java', 'javascript']);
+    expect(ids(['kotlin', 'php'])).toEqual([]);
+    expect(ids(['csharp', 'python', 'go'])).toEqual(['csharp', 'python', 'go']);
+    // A name that is not a language of the map, whatever it is.
+    expect(applicableQualityRules([rule('constructor')], new Set(['java']))).toEqual([]);
+  });
+});
+
+describe("the qualor analyzer's code quality part (0.18-7)", () => {
+  it("part 'all' adds an ast-grep part only when a quality rule applies", async () => {
+    const root = tmp();
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const analyzer = createQualorAnalyzer({ defaultDir: pack });
+    const python = context(root, [scopeFile(root, 'app.py', 'python')]);
+    const none = await analyzer.prepare(python.ctx);
+    expect('run' in none && none.part).toBeUndefined();
+    expect(python.asked).not.toContain('ast-grep');
+
+    const java = context(root, [
+      scopeFile(root, 'app.py', 'python'),
+      scopeFile(root, 'src/A.java', 'java'),
+      scopeFile(root, 'src/test/ATest.java', 'java', 'test'),
+    ]);
+    const prep = await analyzer.prepare(java.ctx);
+    if (!('run' in prep) || prep.part === undefined) throw new Error(JSON.stringify(prep));
+    expect(prep.part).toMatchObject({
+      name: 'ast-grep',
+      mainKeptNote: MAIN_KEPT_NOTE,
+      partKeptNote: PART_KEPT_NOTE,
+    });
+    const part = partCommand(prep);
+    const sgconfig = path.join(java.ctx.workDir, 'sgconfig.yml');
+    expect(part).toMatchObject({
+      command: AST_GREP,
+      cwd: root,
+      sarifPath: path.join(java.ctx.workDir, 'ast-grep.jsonl'),
+      stdoutToFile: true,
+      outputFormat: 'text',
+      okExitCodes: [0],
+    });
+    expect(part.args).toEqual([
+      'scan',
+      '--config',
+      sgconfig,
+      '--json=stream',
+      ...['hidden', 'dot', 'exclude', 'global', 'parent', 'vcs'].flatMap((k) => ['--no-ignore', k]),
+      '--warning',
+      '--',
+      'src/A.java',
+    ]);
+    // Only the directories of the rules that apply, from the pack itself.
+    expect(readFileSync(sgconfig, 'utf8')).toBe(
+      `ruleDirs:\n  - ${JSON.stringify(path.join(pack, 'quality', 'java'))}\n`,
+    );
+    // OpenGrep's run is today's: every in-scope main file.
+    expect(targets(prep.run.args)).toEqual(['app.py', 'src/A.java']);
+    expect(java.execs).toEqual([[AST_GREP, '--version']]);
+    expect(java.warnings).toEqual([]);
+  });
+
+  it('warns once when ast-grep is not the version the pack is tested with', async () => {
+    const root = tmp();
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const { ctx, warnings, execs } = context(root, [scopeFile(root, 'src/A.java', 'java')], {
+      version: '0.52.0',
+    });
+    const prep = await createQualorAnalyzer({ defaultDir: pack }).prepare(ctx);
+    expect(execs).toEqual([[AST_GREP, '--version']]);
+    expect(warnings).toEqual([
+      'qualor: the rules pack 2026.12.0 is tested with ast-grep 0.51.3, not 0.52.0',
+    ]);
+    const lines = `${match({
+      ruleId: 'java.empty-catch',
+      file: 'src/A.java',
+      start: [0, 0],
+      end: [0, 3],
+      lines: 'try',
+      text: 'try',
+    })}\n`;
+    const log = partCommand(prep).transform!(lines, '') as SarifLog;
+    expect(firstRun(log).tool.driver.version).toBe('0.52.0 + qualor-rules 2026.12.0');
+  });
+
+  it('an older pack runs exactly as before', async () => {
+    const root = tmp();
+    const pack = writeQualityPack(tmp());
+    const files = [scopeFile(root, 'app.py', 'python'), scopeFile(root, 'src/A.java', 'java')];
+    const older = context(root, files, { binaries: { opengrep: OPENGREP } });
+    const all = await createQualorAnalyzer({ defaultDir: pack }).prepare(older.ctx);
+    const plain = context(root, files, { binaries: { opengrep: OPENGREP } });
+    const security = await createQualorAnalyzer({ defaultDir: pack, part: 'security' }).prepare(
+      plain.ctx,
+    );
+    if (!('run' in all) || !('run' in security)) throw new Error(JSON.stringify(all));
+    // The same command (its paths in each run's own work directory), conversion and no part.
+    const inWorkDir = (p: Preparation, dir: string) =>
+      JSON.stringify(shape(p)).replaceAll(JSON.stringify(dir).slice(1, -1), '<work>');
+    expect(inWorkDir(all, older.ctx.workDir)).toBe(inWorkDir(security, plain.ctx.workDir));
+    expect(all.part).toBeUndefined();
+    const sarif = () => opengrepSarif('python.sql-injection', 'app.py');
+    expect(all.run.transform!(sarif(), '')).toEqual(security.run.transform!(sarif(), ''));
+    // Nothing looked for ast-grep, nothing ran, nothing was said.
+    expect(older.asked).toEqual(['opengrep']);
+    expect(older.execs).toEqual([]);
+    expect(older.warnings).toEqual([]);
+  });
+
+  it("part 'quality' is unavailable with AST_GREP_NOT_INSTALLED when ast-grep is missing", async () => {
+    const root = tmp();
+    const files = [scopeFile(root, 'src/A.java', 'java')];
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const analyzer = createQualorAnalyzer({ defaultDir: pack, part: 'quality' });
+    expect(analyzer).toMatchObject({ id: 'qualor', variant: 'quality' });
+    expect(createQualorAnalyzer({ defaultDir: pack }).variant).toBeUndefined();
+    const missing = context(root, files, { binaries: { opengrep: OPENGREP } });
+    expect(await analyzer.prepare(missing.ctx)).toEqual({ unavailable: AST_GREP_NOT_INSTALLED });
+
+    // The ast-grep command is the only run, without OpenGrep.
+    const present = context(root, files, { binaries: { 'ast-grep': AST_GREP } });
+    const prep = await analyzer.prepare(present.ctx);
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(prep.part).toBeUndefined();
+    expect(prep.run.command).toBe(AST_GREP);
+    expect(targets(prep.run.args)).toEqual(['src/A.java']);
+
+    const python = context(root, [scopeFile(root, 'app.py', 'python')]);
+    expect(await analyzer.prepare(python.ctx)).toEqual({
+      skip: 'no code quality rules for these languages',
+    });
+    expect(
+      await createQualorAnalyzer({ defaultDir: writeQualityPack(tmp()), part: 'quality' }).prepare(
+        context(root, files).ctx,
+      ),
+    ).toEqual({ skip: 'no code quality rules for these languages' });
+  });
+
+  it("a pack whose quality rules fail their check: the problem, as the part or as 'quality'", async () => {
+    const root = tmp();
+    const files = [scopeFile(root, 'src/A.java', 'java')];
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    writeFileSync(path.join(pack, ...JAVA_RULE.split('/')), 'id: changed\n');
+    const problem = `the rules pack's code quality rule ${JAVA_RULE} does not match its manifest checksum`;
+    const all = await createQualorAnalyzer({ defaultDir: pack }).prepare(context(root, files).ctx);
+    if (!('run' in all)) throw new Error(JSON.stringify(all));
+    expect(all.part?.run).toEqual({ unavailable: problem });
+    expect(
+      await createQualorAnalyzer({ defaultDir: pack, part: 'quality' }).prepare(
+        context(root, files).ctx,
+      ),
+    ).toEqual({ unavailable: problem });
+    // A language no listed quality rule covers is not concerned.
+    const go = await createQualorAnalyzer({ defaultDir: pack }).prepare(
+      context(root, [scopeFile(root, 'main.go', 'go')]).ctx,
+    );
+    expect('run' in go && go.part).toBeUndefined();
+  });
+
+  it('scans . and drops results outside the targets when the files do not fit', async () => {
+    const root = tmp();
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const files = [
+      scopeFile(root, 'src/A.java', 'java'),
+      scopeFile(root, 'src/B.java', 'java'),
+      scopeFile(root, 'src/test/ATest.java', 'java', 'test'),
+    ];
+    const { ctx, warnings } = context(root, files);
+    const prep = await createQualorAnalyzer({
+      defaultDir: pack,
+      part: 'quality',
+      maxTargetArgBytes: 1,
+    }).prepare(ctx);
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(prep.run.args.slice(-2)).toEqual(['--', '.']);
+    expect(prep.run.args).toContain('vcs');
+    expect(warnings).toEqual([
+      "qualor: 2 files do not fit one command line; ast-grep selects the files itself and findings outside the scan's scope are dropped",
+    ]);
+    const on = (file: string) =>
+      match({
+        ruleId: 'java.empty-catch',
+        file,
+        start: [0, 0],
+        end: [0, 3],
+        lines: 'try',
+        text: 'try',
+      });
+    const stdout = [
+      on('src/A.java'),
+      on(process.platform === 'win32' ? 'src\\B.java' : './src/B.java'),
+      on('src/test/ATest.java'),
+      on('vendor/X.java'),
+      on('target/Gen.java'),
+    ].join('\n');
+    const log = prep.run.transform!(stdout, '') as SarifLog;
+    expect(
+      firstRun(log).results?.map((r) => r.locations?.[0]?.physicalLocation?.artifactLocation?.uri),
+    ).toEqual(['src/A.java', 'src/B.java']);
+  });
+
+  it('keeps quality findings on files the taint engine analysed', async () => {
+    const { root, files, pack } = cSharpSetup();
+    // OpenGrep's own C# result on the engine's file is dropped; ast-grep's stays.
+    const [c] = await runFaked(
+      createQualorAnalyzer({ defaultDir: pack }),
+      root,
+      files,
+      {
+        opengrep: opengrepSarif('csharp.sql-injection', 'src/A.cs'),
+        astGrep: NAN_LINE,
+      },
+      taintOk(root),
+    );
+    expect(c).toMatchObject({ status: 'ok', reason: null });
+    expect(findingKeys(normalizeIn(root, c!).findings)).toEqual([
+      'qualor:csharp/nan-comparison src/A.cs:5 [medium]',
+      'qualor:csharp/sql-injection src/A.cs:4 [high]',
+    ]);
+    expect(c!.args?.opengrep && targets(c!.args.opengrep)).toEqual(['app.py']);
+    expect(c!.args?.astGrep && targets(c!.args.astGrep)).toEqual(['src/A.cs']);
+  });
+
+  it('runs the quality rules when the taint engine analysed every file, keeping its findings', async () => {
+    const { root, pack } = cSharpSetup();
+    const files = [scopeFile(root, 'src/A.cs', 'csharp')];
+    const [c] = await runFaked(
+      createQualorAnalyzer({ defaultDir: pack }),
+      root,
+      files,
+      { astGrep: NAN_LINE },
+      taintOk(root),
+    );
+    expect(c).toMatchObject({ status: 'ok', reason: null });
+    // The engine's version, as when its findings were the whole run.
+    expect(c!.version).toBe('qualor-taint unknown + qualor-rules 2026.12.0');
+    expect(findingKeys(normalizeIn(root, c!).findings)).toEqual([
+      'qualor:csharp/nan-comparison src/A.cs:5 [medium]',
+      'qualor:csharp/sql-injection src/A.cs:4 [high]',
+    ]);
+    // Without ast-grep: skipped with its reason, the engine's findings kept.
+    const [missing] = await runFaked(
+      createQualorAnalyzer({ defaultDir: pack }),
+      root,
+      files,
+      {},
+      taintOk(root),
+      { opengrep: OPENGREP },
+    );
+    expect(missing).toMatchObject({
+      status: 'skipped',
+      reason: `${AST_GREP_NOT_INSTALLED}; the Roslyn taint engine's findings are included`,
+      unavailable: true,
+      salvaged: true,
+    });
+    expect(findingKeys(normalizeIn(root, missing!).findings)).toEqual([
+      'qualor:csharp/sql-injection src/A.cs:4 [high]',
+    ]);
+    // Without quality rules for C#: the engine's run alone, as before.
+    const older = writeQualityPack(tmp(), {
+      security: { 'rules/csharp/sql/sql-injection.yml': 'rules: []\n' },
+    });
+    const engineOnly = await createQualorAnalyzer({ defaultDir: older }).prepare({
+      ...context(root, files).ctx,
+      dotnet: { kind: 'collected', merged: MERGED, taint: taintOk(root) },
+    });
+    expect('collected' in engineOnly).toBe(true);
+  });
+});
+
+describe("qualorRule's quality (0.18-7)", () => {
+  it("an OpenGrep rule descriptor carries the manifest entry's quality", () => {
+    const manifest = qualorManifestSchema.parse({
+      version: '2026.12.0',
+      opengrep: '1.30.0',
+      rules: ['with', 'without'].map((name) => ({
+        id: `python/${name}`,
+        path: `rules/python/x/${name}.yml`,
+        sha256: '0'.repeat(64),
+        languages: ['python'],
+        kind: 'issue',
+        severity: 'high',
+        cwe: [],
+        title: name,
+        ...(name === 'with' && { quality: 'security', engine: 'opengrep' }),
+      })),
+    });
+    const log = {
+      runs: [
+        {
+          tool: {
+            driver: {
+              semanticVersion: '1.30.0',
+              rules: [{ id: 'python.with' }, { id: 'python.without', properties: { tags: [] } }],
+            },
+          },
+        },
+      ],
+    };
+    withQualorRules(log, manifest);
+    const [withQuality, without] = log.runs[0]!.tool.driver.rules as {
+      properties: Record<string, unknown>;
+    }[];
+    expect(withQuality!.properties[QUALOR_QUALITY_PROPERTY]).toBe('security');
+    expect(without!.properties).toEqual({ tags: [], qualorKind: 'issue', qualorSeverity: 'high' });
+  });
+});
+
+// --- Running the analyzer's commands through the runner, with recorded outputs -------------------
+
+const MERGED = {
+  sarif: { version: '2.1.0', runs: [] },
+  version: '5.9.0',
+  results: 0,
+  duplicates: 0,
+};
+
+/** A checkout with a Python and a C# file; a pack with their security rules and a C# quality rule. */
+function cSharpSetup() {
+  const root = tmp();
+  writeTree(root, { 'src/A.cs': NAN_SOURCE, 'app.py': 'print(1)\n' });
+  const files = [scopeFile(root, 'app.py', 'python'), scopeFile(root, 'src/A.cs', 'csharp')];
+  const pack = writeQualityPack(tmp(), {
+    security: {
+      [SECURITY_RULE]: 'rules: []\n',
+      'rules/csharp/sql/sql-injection.yml': 'rules: []\n',
+    },
+    quality: { [CSHARP_RULE]: QUALITY[CSHARP_RULE]! },
+  });
+  return { root, files, pack };
+}
+
+/** The taint engine's complete run on src/A.cs. */
+const taintOk = (root: string): TaintRun => ({
+  kind: 'ok',
+  sources: ['src/A.cs'],
+  sarif: engineSarif(root, [
+    { rule: 'csharp.sql-injection', uri: 'src/A.cs', line: 4 },
+  ]) as SarifLog,
+});
+
+/** OpenGrep's SARIF with one result of `rule` on line 1 of `file`. */
+function opengrepSarif(rule: string, file: string) {
+  return {
+    version: '2.1.0',
+    runs: [
+      {
+        tool: {
+          driver: { name: 'Opengrep OSS', semanticVersion: '1.30.0', rules: [{ id: rule }] },
+        },
+        results: [
+          {
+            ruleId: rule,
+            message: { text: 'OpenGrep says so' },
+            locations: [
+              { physicalLocation: { artifactLocation: { uri: file }, region: { startLine: 1 } } },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+const FAKE_TOOL = [
+  "import { copyFileSync, readFileSync } from 'node:fs';",
+  'const [mode, from, to] = process.argv.slice(2);',
+  "if (mode === 'copy') copyFileSync(from, to);",
+  'else process.stdout.write(readFileSync(from));',
+  '',
+].join('\n');
+
+type FakedCapture = SarifCapture & {
+  args?: { opengrep?: readonly string[]; astGrep?: readonly string[] };
+};
+
+/**
+ * Runs `analyzer` through the runner with each prepared command replaced by a node script that
+ * hands the runner a recorded output: OpenGrep's SARIF file, ast-grep's stdout. The prepared
+ * arguments are kept on the capture (`args`).
+ */
+async function runFaked(
+  analyzer: Analyzer,
+  root: string,
+  files: ScopeFile[],
+  outputs: { opengrep?: unknown; astGrep?: string },
+  taint?: TaintRun,
+  binaries: Record<string, string> = { opengrep: OPENGREP, 'ast-grep': AST_GREP },
+): Promise<FakedCapture[]> {
+  const dir = tmp();
+  const tool = path.join(dir, 'tool.mjs');
+  writeFileSync(tool, FAKE_TOOL);
+  const args: NonNullable<FakedCapture['args']> = {};
+  const fake = <T extends Omit<AnalyzerCommand, 'salvage' | 'database' | 'warnings'>>(
+    run: T,
+  ): T => {
+    const astGrep = run.command === AST_GREP;
+    const from = path.join(dir, astGrep ? 'ast-grep.out' : 'opengrep.sarif');
+    writeFileSync(from, astGrep ? (outputs.astGrep ?? '') : JSON.stringify(outputs.opengrep ?? {}));
+    args[astGrep ? 'astGrep' : 'opengrep'] = run.args;
+    const mode = run.stdoutToFile === true ? 'print' : 'copy';
+    return { ...run, command: process.execPath, args: [tool, mode, from, run.sarifPath] };
+  };
+  const faked: Analyzer = {
+    ...analyzer,
+    prepare: async (ctx) => {
+      const prep = await analyzer.prepare(ctx);
+      if (!('run' in prep)) return prep;
+      const part = prep.part;
+      return {
+        run: fake(prep.run),
+        ...(part !== undefined && {
+          part: { ...part, run: 'unavailable' in part.run ? part.run : fake(part.run) },
+        }),
+      };
+    },
+  };
+  // No cache directory: the runner never warms OpenGrep's (a fake) cache.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !/^(LOCALAPPDATA|HOME|XDG_CACHE_HOME)$/i.test(k)),
+  );
+  const captures = await runAnalyzers([faked], {
+    root,
+    config: parseConfig({ version: 1 }),
+    files,
+    log: silentLogger,
+    env,
+    signalHandlers: false,
+    resolveBinary: (name) => binaries[name] ?? null,
+    ...(taint !== undefined && { dotnet: { kind: 'collected', merged: MERGED, taint } }),
+  });
+  return captures.map((c) => ({ ...c, args }));
+}
+
+function normalizeIn(root: string, c: SarifCapture) {
+  return normalizeCaptures([c], {
+    repoRoot: root,
+    readLines: fileLines(root),
+    knownPaths: new Set(['app.py', 'src/A.cs']),
+    log: silentLogger,
+  });
+}
