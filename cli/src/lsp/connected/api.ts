@@ -111,8 +111,11 @@ export interface ConnectedApi {
   branchesByName(projectId: string, name: string, signal?: AbortSignal): Promise<BranchInfo[]>;
   branches(projectId: string, signal?: AbortSignal): Promise<BranchInfo[]>;
   projectProfiles(projectId: string, signal?: AbortSignal): Promise<ProjectProfile[]>;
-  /** The rows of the default scope that a chain sets or that change the rule's own scope. */
-  profileRows(profileId: string, signal?: AbortSignal): Promise<ProfileRow[]>;
+  /**
+   * The rows of the default scope that a chain sets or that change the rule's own scope, of the
+   * rules whose key or name holds `q` (the route's filter: case-insensitive, since 0.16).
+   */
+  profileRows(profileId: string, q: string, signal?: AbortSignal): Promise<ProfileRow[]>;
   organizationAi(
     orgId: string,
     signal?: AbortSignal,
@@ -465,10 +468,10 @@ export function httpConnectedApi(o: {
           p.profile === null ? null : { id: p.profile.id, unknownRules: p.profile.unknownRules },
       }));
     },
-    async profileRows(profileId, signal) {
+    async profileRows(profileId, q, signal) {
       const rows = await allPages(
         `${API}/quality-profiles/${pathSegment(profileId)}/rules`,
-        { scope: 'default' },
+        { scope: 'default', q },
         profileRowSchema,
         'profile rules',
         signal,

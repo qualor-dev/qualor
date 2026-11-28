@@ -214,18 +214,57 @@ describe('httpConnectedApi', () => {
     });
   });
 
-  it('keeps the profile rows a chain sets or whose scope changes the rule', async () => {
+  it("reads the profile rows of one engine with the route's q, and keeps those a chain sets or whose scope changes the rule", async () => {
     const rows = [
-      { ruleKey: 'a', active: true, severityOverride: null, scope: 'all', source: 'default' },
-      { ruleKey: 'b', active: false, severityOverride: 'low', scope: 'all', source: 'profile' },
-      { ruleKey: 'c', active: true, severityOverride: null, scope: 'main', source: 'inherited' },
-      { ruleKey: 'd', active: true, severityOverride: null, scope: 'main', source: 'default' },
+      {
+        ruleKey: 'qualor:a',
+        active: true,
+        severityOverride: null,
+        scope: 'all',
+        source: 'default',
+      },
+      {
+        ruleKey: 'qualor:b',
+        active: false,
+        severityOverride: 'low',
+        scope: 'all',
+        source: 'profile',
+      },
+      {
+        ruleKey: 'qualor:c',
+        active: true,
+        severityOverride: null,
+        scope: 'main',
+        source: 'inherited',
+      },
+      {
+        ruleKey: 'eslint:x',
+        active: false,
+        severityOverride: null,
+        scope: 'all',
+        source: 'profile',
+      },
+      {
+        ruleKey: 'qualor:d',
+        active: true,
+        severityOverride: null,
+        scope: 'main',
+        source: 'default',
+      },
     ] as const;
     const { fake, api } = await setup({ profileRows: { p1: [...rows] }, pageSize: 3 });
-    const got = await api.profileRows('p1');
-    expect(got.map((r) => r.ruleKey)).toEqual(['b', 'c', 'd']);
-    expect(got[0]).toEqual({ ruleKey: 'b', active: false, severityOverride: 'low', scope: 'all' });
-    expect(fake.requests[0]!.url).toContain('scope=default');
+    const got = await api.profileRows('p1', 'qualor:');
+    expect(got.map((r) => r.ruleKey)).toEqual(['qualor:b', 'qualor:c', 'qualor:d']);
+    expect(got[0]).toEqual({
+      ruleKey: 'qualor:b',
+      active: false,
+      severityOverride: 'low',
+      scope: 'all',
+    });
+    const query = (n: number) => new URL(fake.requests[n]!.url, 'http://x').searchParams;
+    expect(query(0).get('scope')).toBe('default');
+    expect(query(0).get('q')).toBe('qualor:');
+    expect(query(1).get('q')).toBe('qualor:');
     expect(fake.requests).toHaveLength(2);
   });
 
@@ -357,7 +396,7 @@ describe('httpConnectedApi', () => {
       ['issues', (api) => api.issues(BRANCH, ['src/a.ts'])],
       ['branches', (api) => api.branches(PROJECT)],
       ['branchesByName', (api) => api.branchesByName(PROJECT, 'x')],
-      ['profileRows', (api) => api.profileRows('p1')],
+      ['profileRows', (api) => api.profileRows('p1', 'qualor:')],
     ];
     async function endless(cursorAtPage: (n: number) => string | null) {
       let n = 0;
@@ -471,7 +510,7 @@ describe('signal (plan 0.18-4 Task 11)', () => {
       api.branchesByName(PROJECT, 'main', s),
       api.branches(PROJECT, s),
       api.projectProfiles(PROJECT, s),
-      api.profileRows('p', s),
+      api.profileRows('p', 'qualor:', s),
       api.organizationAi(ORG, s),
       api.issues(BRANCH, ['src/a.ts'], s),
       api.rule('eslint:no-eval', ORG, s),

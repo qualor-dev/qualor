@@ -786,6 +786,90 @@ describe('ConnectedMode', () => {
     expect(reads('/quality-profiles/prof-ts/rules')).toBe(2);
   });
 
+  /** A Gitleaks finding on line 3 of TEXT (governed by the `*` profile). */
+  const secretFinding = (): LocalFinding => {
+    const f = localFinding(3);
+    return {
+      ...f,
+      ruleKey: 'gitleaks:generic-api-key',
+      finding: { ...f.finding, engineId: 'gitleaks', ruleId: 'generic-api-key' },
+    };
+  };
+  const off = (ruleKey: string) =>
+    ({ ruleKey, active: false, severityOverride: null, scope: 'all', source: 'profile' }) as const;
+  const PROFILES = {
+    [PROJECT]: [
+      { language: '*', profile: { id: 'prof-all', unknownRules: 'activate' as const } },
+      { language: 'typescript', profile: { id: 'prof-ts', unknownRules: 'activate' as const } },
+    ],
+  };
+
+  it('reads only the rows of the engines the editor runs, so a * profile with 20 000 Trivy rows costs one request', async () => {
+    const trivy = Array.from({ length: 20_000 }, (_v, n) => ({
+      ...off(`trivy:CVE-2026-${n}`),
+      source: 'default' as const,
+    }));
+    const { fake, pull } = await bound({
+      state: {
+        projectProfiles: PROFILES,
+        profileRows: {
+          'prof-all': [...trivy, off('gitleaks:generic-api-key')],
+          'prof-ts': [off('qualor:r1'), off('eslint:no-eval')],
+        },
+      },
+    });
+    const shown = await pull(localResult([localFinding(1), secretFinding()]));
+    // Both local rules are off: the TypeScript profile's and the * profile's.
+    expect(shown.map((d) => d.code)).toEqual(['eslint:no-eval']);
+    const filters = (profile: string) =>
+      fake.requests
+        .filter((r) => r.url.includes(`/quality-profiles/${profile}/rules`))
+        .map((r) => new URL(r.url, 'http://x').searchParams.get('q'));
+    expect(filters('prof-all')).toEqual(['gitleaks:']);
+    expect(filters('prof-ts')).toEqual(['qualor:']);
+  });
+
+  it("keeps the TypeScript profile's filtering when the * profile cannot be read, and warns once", async () => {
+    let clock = 1_000_000;
+    const { fake, port, pull } = await bound({
+      options: { now: () => clock },
+      state: {
+        // One row per page: 21 Gitleaks rows are more pages than the editor reads.
+        pageSize: 1,
+        projectProfiles: PROFILES,
+        profileRows: {
+          'prof-all': Array.from({ length: 21 }, (_v, n) => off(`gitleaks:rule-${n}`)),
+          'prof-ts': [off('qualor:r1')],
+        },
+      },
+    });
+    const local = () => localResult([localFinding(1), secretFinding()]);
+    expect((await pull(local())).map((d) => d.code)).toEqual([
+      'eslint:no-eval',
+      'gitleaks:generic-api-key',
+    ]);
+    const warnings = () =>
+      port
+        .logText()
+        .split('\n')
+        .filter((l) => l.startsWith('warn '));
+    expect(warnings()).toEqual([
+      'warn GET /api/v0/quality-profiles/:id/rules failed (too many pages): the * profile does not filter the local findings it governs',
+    ]);
+    const reads = () => fake.requests.filter((r) => r.url.includes('/prof-all/rules')).length;
+    const asked = reads();
+    await pull(local());
+    expect(reads()).toBe(asked);
+    clock += BACKOFF_MS[0]!;
+    expect((await pull(local())).map((d) => d.code)).toEqual([
+      'eslint:no-eval',
+      'gitleaks:generic-api-key',
+    ]);
+    expect(reads()).toBe(2 * asked);
+    expect(warnings()).toHaveLength(1);
+    expect(port.logText()).not.toContain(TOKEN);
+  });
+
   it('starts no timer: nothing is requested while the client sends nothing', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],

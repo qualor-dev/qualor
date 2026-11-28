@@ -22,6 +22,7 @@ import { serverActions, shownToDiagnostic } from './diagnostic';
 import type { GitProbe } from './git';
 import { BRANCH_CHECK_MS, PROFILE_MAX_AGE_MS } from './limits';
 import { mergeFile } from './merge';
+import { localProfileRows } from './profile';
 import type {
   AiParams,
   AiResult,
@@ -186,7 +187,7 @@ function scoped(
     branchesByName: (projectId, name) => watch(api.branchesByName(projectId, name, signal)),
     branches: (projectId) => watch(api.branches(projectId, signal)),
     projectProfiles: (projectId) => watch(api.projectProfiles(projectId, signal)),
-    profileRows: (profileId) => watch(api.profileRows(profileId, signal)),
+    profileRows: (profileId, q) => watch(api.profileRows(profileId, q, signal)),
     organizationAi: (orgId) => watch(api.organizationAi(orgId, signal)),
     issues: (branchId, paths) => watch(api.issues(branchId, paths, signal)),
     rule: (key, orgId) => watch(api.rule(key, orgId, signal)),
@@ -785,11 +786,14 @@ export class FolderSession {
   private profileCache(api: ConnectedApi, profiles: ProjectProfile[]): ProfileCache {
     return new ProfileCache({
       profiles,
-      rows: (profileId, signal) => api.profileRows(profileId, signal),
+      rows: (profileId, language, signal) => localProfileRows(api, profileId, language, signal),
       onLoaded: () => {
         this.deps.port.refreshDiagnostics();
       },
       now: this.deps.now,
+      warn: (line) => {
+        this.deps.port.log.warn(line);
+      },
       debug: (line) => {
         this.deps.port.log.debug(line);
       },

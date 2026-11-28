@@ -121,7 +121,9 @@ class Notifier {
 }
 
 function describeFailure(err: unknown): string {
-  return err instanceof ApiError && err.status > 0 ? String(err.status) : 'failed';
+  if (!(err instanceof ApiError)) return 'failed';
+  if (err.code === 'TOO_MANY_PAGES') return 'too many pages';
+  return err.status > 0 ? String(err.status) : 'failed';
 }
 
 interface Batch {
@@ -301,30 +303,40 @@ interface ProfileLoad {
   abandoned: boolean;
 }
 
-/** The profile rows of one binding, loaded once per profile (the file language's and `*`). */
+type Profile = NonNullable<ProjectProfile['profile']>;
+
+/**
+ * The profile rows of one binding, loaded once per profile (the file language's and `*`). Each
+ * profile has its own backoff: one that cannot be read turns off the filtering of only the findings
+ * it governs.
+ */
 export class ProfileCache {
   private readonly loads = new Map<string, ProfileLoad>();
+  private readonly gates = new Map<string, BackoffGate>();
   private inFlight = 0;
   private disposed = false;
   private readonly waiters = new Waiters();
-  private readonly gate: BackoffGate;
   private readonly notifier: Notifier;
   private readonly abort = new AbortController();
 
   constructor(
     private readonly o: {
       profiles: readonly ProjectProfile[];
-      rows: (profileId: string, signal: AbortSignal) => Promise<ProfileRow[]>;
+      rows: (profileId: string, language: string, signal: AbortSignal) => Promise<ProfileRow[]>;
       onLoaded: () => void;
       now?: () => number;
+      /** One line per profile and failure state: method, path, status; never a token or header. */
+      warn?: (line: string) => void;
       debug?: (line: string) => void;
     },
   ) {
-    this.gate = new BackoffGate(o.now ?? Date.now);
     this.notifier = new Notifier(o.debug);
   }
 
-  /** A lookup holding the file language's profile and '*', waiting at most waitMs; null when not loaded in time. */
+  /**
+   * The views of the file language's profile and `*`, waiting at most waitMs for those on their
+   * way. A profile that is not loaded (failing, or not in time) filters nothing; null when none is.
+   */
   async lookup(fileLanguage: string | null, waitMs: number): Promise<ProfileLookup | null> {
     if (this.disposed) return null;
     const wanted = this.o.profiles.filter(
@@ -333,7 +345,7 @@ export class ProfileCache {
     const pending: ProfileLoad[] = [];
     for (const p of wanted) {
       if (p.profile === null) continue;
-      const load = this.loads.get(p.profile.id) ?? this.start(p.profile);
+      const load = this.loads.get(p.profile.id) ?? this.start(p.language, p.profile);
       if (load !== undefined && load.view === null) pending.push(load);
     }
     if (pending.length > 0) {
@@ -341,23 +353,21 @@ export class ProfileCache {
         Promise.all(pending.map((l) => l.done)).then(() => undefined),
         waitMs,
       );
-      if (!done) {
-        for (const l of pending) l.abandoned = true;
-        return null;
-      }
+      if (!done) for (const l of pending) l.abandoned = true;
     }
     const views = new Map<string, ProfileView>();
     for (const p of wanted) {
       const view = p.profile === null ? undefined : this.loads.get(p.profile.id)?.view;
-      if (view === null || view === undefined) return null;
-      views.set(p.language, view);
+      if (view !== null && view !== undefined) views.set(p.language, view);
     }
+    if (views.size === 0) return null;
     return (language: ProfileLanguage) => views.get(language) ?? null;
   }
 
-  /** A load failed since the last success. */
+  /** A load failed since the last success of its profile. */
   failed(): boolean {
-    return this.gate.failing();
+    for (const gate of this.gates.values()) if (gate.failing()) return true;
+    return false;
   }
 
   /** Settles every pending wait and aborts the loads still on their way. */
@@ -367,27 +377,31 @@ export class ProfileCache {
     this.waiters.dispose();
   }
 
-  private start(profile: {
-    id: string;
-    unknownRules: 'activate' | 'ignore';
-  }): ProfileLoad | undefined {
-    if (!this.gate.open()) return undefined;
+  private gate(profileId: string): BackoffGate {
+    let gate = this.gates.get(profileId);
+    if (gate === undefined) {
+      gate = new BackoffGate(this.o.now ?? Date.now);
+      this.gates.set(profileId, gate);
+    }
+    return gate;
+  }
+
+  private start(language: string, profile: Profile): ProfileLoad | undefined {
+    if (!this.gate(profile.id).open()) return undefined;
     const load: ProfileLoad = { done: Promise.resolve(), view: null, abandoned: false };
     this.loads.set(profile.id, load);
     this.inFlight += 1;
-    load.done = this.run(profile, load);
+    load.done = this.run(language, profile, load);
     return load;
   }
 
-  private async run(
-    profile: { id: string; unknownRules: 'activate' | 'ignore' },
-    load: ProfileLoad,
-  ): Promise<void> {
-    const started = this.gate.begin();
+  private async run(language: string, profile: Profile, load: ProfileLoad): Promise<void> {
+    const gate = this.gate(profile.id);
+    const started = gate.begin();
     try {
-      const rows = await this.o.rows(profile.id, this.abort.signal);
+      const rows = await this.o.rows(profile.id, language, this.abort.signal);
       if (this.disposed) return;
-      this.gate.succeed(started);
+      gate.succeed(started);
       load.view = {
         unknownRules: profile.unknownRules,
         rows: new Map(rows.map((r) => [r.ruleKey, r])),
@@ -396,21 +410,24 @@ export class ProfileCache {
       if (this.disposed) return;
       // Forgotten, so the next lookup after the backoff (or a token) asks again.
       this.loads.delete(profile.id);
-      if (!isNotConnected(err) && this.gate.fail(started) && this.gate.firstFailure()) {
-        this.o.debug?.(`GET /quality-profiles/rules ${describeFailure(err)}`);
+      if (!isNotConnected(err) && gate.fail(started) && gate.firstFailure()) {
+        this.o.warn?.(
+          `GET /api/v0/quality-profiles/:id/rules failed (${describeFailure(err)}): the ${language} profile does not filter the local findings it governs`,
+        );
       }
     } finally {
       this.inFlight -= 1;
     }
-    // One report for a batch: the last abandoned load to land says so.
-    if (load.view !== null && !this.disposed && this.inFlight === 0 && this.anyAbandoned()) {
+    // One report for a batch, once nothing is on its way: a caller stopped waiting for a load that
+    // landed since (a failed load has nothing new to show).
+    if (!this.disposed && this.inFlight === 0 && this.landedLate()) {
       for (const l of this.loads.values()) l.abandoned = false;
       this.notifier.call('onLoaded', this.o.onLoaded);
     }
   }
 
-  private anyAbandoned(): boolean {
-    for (const l of this.loads.values()) if (l.abandoned) return true;
+  private landedLate(): boolean {
+    for (const l of this.loads.values()) if (l.abandoned && l.view !== null) return true;
     return false;
   }
 }

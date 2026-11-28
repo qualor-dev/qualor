@@ -444,9 +444,107 @@ describe('ProfileCache', () => {
       onLoaded: vi.fn(),
       now: () => Date.now(),
     });
-    expect(await cache.lookup('typescript', 1_000)).toBeNull();
-    expect(await cache.lookup('typescript', 1_000)).toBeNull();
+    expect((await cache.lookup('typescript', 1_000))?.('typescript')).toBeNull();
+    expect((await cache.lookup('typescript', 1_000))?.('typescript')).toBeNull();
     expect(rows.mock.calls.filter((c) => c[0] === 'ts')).toHaveLength(1);
+    cache.dispose();
+  });
+
+  it('keeps the filtering of each profile that loaded when another fails, and warns once per profile', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const failing = new Set(['any']);
+    const rows = vi.fn((id: string) =>
+      failing.has(id)
+        ? Promise.reject<ProfileRow[]>(unavailable())
+        : Promise.resolve<ProfileRow[]>([row(`rule-of-${id}`)]),
+    );
+    const warn = vi.fn<(line: string) => void>();
+    const cache = new ProfileCache({
+      profiles: [
+        { language: 'typescript', profile: { id: 'ts', unknownRules: 'ignore' } },
+        { language: '*', profile: { id: 'any', unknownRules: 'activate' } },
+      ],
+      rows,
+      onLoaded: vi.fn(),
+      now: () => Date.now(),
+      warn,
+    });
+    // "*" cannot be read: the TypeScript profile still filters, "*" does not.
+    const first = await cache.lookup('typescript', 1_000);
+    expect(first?.('typescript')?.rows.has('rule-of-ts')).toBe(true);
+    expect(first?.('*')).toBeNull();
+    expect(cache.failed()).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toBe(
+      'GET /api/v0/quality-profiles/:id/rules failed (503): the * profile does not filter the local findings it governs',
+    );
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[0] ?? 0));
+    expect((await cache.lookup('typescript', 1_000))?.('typescript')?.rows.has('rule-of-ts')).toBe(
+      true,
+    );
+    expect(rows.mock.calls.filter((c) => c[0] === 'any')).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    // Once it loads, "*" filters too.
+    failing.clear();
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[1] ?? 0));
+    const later = await cache.lookup('typescript', 1_000);
+    expect(later?.('*')?.rows.has('rule-of-any')).toBe(true);
+    expect(cache.failed()).toBe(false);
+    cache.dispose();
+  });
+
+  it("does not hold back another language's profile while one is in its backoff", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = vi.fn((id: string) =>
+      id === 'py'
+        ? Promise.reject<ProfileRow[]>(unavailable())
+        : Promise.resolve<ProfileRow[]>([row(`rule-of-${id}`)]),
+    );
+    const cache = new ProfileCache({
+      profiles: [
+        { language: 'python', profile: { id: 'py', unknownRules: 'activate' } },
+        { language: 'typescript', profile: { id: 'ts', unknownRules: 'ignore' } },
+      ],
+      rows,
+      onLoaded: vi.fn(),
+      now: () => Date.now(),
+    });
+    expect((await cache.lookup('python', 1_000))?.('python') ?? null).toBeNull();
+    const ts = await cache.lookup('typescript', 1_000);
+    expect(ts?.('typescript')?.rows.has('rule-of-ts')).toBe(true);
+    expect(rows.mock.calls.map((c) => c[0])).toEqual(['py', 'ts']);
+    cache.dispose();
+  });
+
+  it('reports a profile that landed late once the lookup is over, though another failed after it', async () => {
+    const settle = new Map<string, () => void>();
+    const rows = vi.fn(
+      (id: string) =>
+        new Promise<ProfileRow[]>((resolve, reject) => {
+          settle.set(id, () => {
+            if (id === 'any') reject(unavailable());
+            else resolve([row('rule-of-ts')]);
+          });
+        }),
+    );
+    const onLoaded = vi.fn();
+    const cache = new ProfileCache({
+      profiles: [
+        { language: 'typescript', profile: { id: 'ts', unknownRules: 'ignore' } },
+        { language: '*', profile: { id: 'any', unknownRules: 'activate' } },
+      ],
+      rows,
+      onLoaded,
+    });
+    expect(await cache.lookup('typescript', 20)).toBeNull();
+    settle.get('ts')?.();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(onLoaded).not.toHaveBeenCalled();
+    settle.get('any')?.();
+    await vi.waitFor(() => expect(onLoaded).toHaveBeenCalledTimes(1));
+    expect((await cache.lookup('typescript', 0))?.('typescript')?.rows.has('rule-of-ts')).toBe(
+      true,
+    );
     cache.dispose();
   });
 
@@ -506,7 +604,7 @@ describe('dispose aborts loads in flight (plan 0.18-4 Task 11)', () => {
     const seen: AbortSignal[] = [];
     const cache = new ProfileCache({
       profiles: [{ language: '*', profile: { id: 'any', unknownRules: 'activate' } }],
-      rows: (_id, signal) => never<ProfileRow[]>(seen, signal),
+      rows: (_id, _language, signal) => never<ProfileRow[]>(seen, signal),
       onLoaded: vi.fn(),
     });
     expect(await cache.lookup(null, 10)).toBeNull();

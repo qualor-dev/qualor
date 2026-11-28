@@ -276,12 +276,17 @@ export async function startFakeQualor(
           (full.projectProfiles[parts[1] ?? ''] ?? []).map((p) => ({ ...p, source: 'project' })),
         );
       case 'profileRows': {
-        const rows = full.profileRows[parts[1] ?? ''] ?? [];
+        // `q` as the real route reads it (rules.ts `ruleSearch`): a case-insensitive substring of
+        // the rule key or name; the fake's rule name is its key.
+        const search = q.get('q')?.toLowerCase();
+        const rows = (full.profileRows[parts[1] ?? ''] ?? []).filter(
+          (r) => search === undefined || r.ruleKey.toLowerCase().includes(search),
+        );
         return json(
           res,
           200,
           page(rows, url, (r) => ({
-            rule: { key: r.ruleKey, scope: r.scope },
+            rule: { key: r.ruleKey, name: r.ruleKey, scope: r.scope },
             active: r.active,
             severityOverride: r.severityOverride,
             scope: r.scope,
