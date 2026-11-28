@@ -17,7 +17,7 @@ import { MAX_MARKDOWN_CHARS } from './limits';
  * - ATX headings, written with their marker and the text after it;
  * - list items, nested under an item when indented to where its text starts (as in CommonMark), at
  *   most three levels below the first, written `- ` or `1. ` where their parent's text starts;
- * - block quotes (up to three levels), written with their marker and the text after it;
+ * - block quotes (up to three levels), written with `> ` per level, on their lazy lines too;
  * - code spans on one line (a backtick run closed by the next run of the same length; a backslash
  *   escapes an opening backtick, never a closing one), written with the shared helper;
  * - links `[text](https://...)` whose target is an absolute http(s) URL, written `[text](<url>)`.
@@ -220,10 +220,17 @@ function listItem(item: RegExpExecArray, items: OpenItem[]): string {
  * inside a surrogate pair, `\u2026` when cut). Then it is written line by line as described at the top
  * of this file.
  *
- * The output is at most about twice as long as `maxChars`: a backslash is added per punctuation
- * character, a closing fence at most once, and list, quote and heading markers are never longer than
- * what they replace. Sanitising the output again returns it unchanged (the tests check 4000 random
- * strings), except when the output is longer than `maxChars`: then the second pass cuts it again.
+ * The output is at most 4.5 times `maxChars` UTF-16 units long:
+ * - a line and its line break, with a heading, list or quote marker, at most double (a backslash per
+ *   punctuation character; an astral character is two units; a nested item's three spaces per level
+ *   stand for at least one tab);
+ * - a fenced block or a code span with one long backtick run in it gets two fences longer than that
+ *   run, so it comes near three times its length;
+ * - a quote's lazy lines get its marker, up to six units on a line that can hold one character: `.`
+ *   under a three-level quote is written `> > > \.`, nine units for two (the line and its break).
+ *
+ * Sanitising the output again returns it unchanged (the tests check 4000 random strings), except
+ * when the output is longer than `maxChars`: then the second pass cuts it again.
  */
 export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHARS): string {
   const cleaned = md
@@ -235,6 +242,12 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
   const lines = cutAtGrapheme(cleaned, maxChars).split('\n');
   const out: string[] = [];
   const items: OpenItem[] = [];
+  /**
+   * The marker of the quote whose paragraph a plain line continues (a lazy line), or ''. The line is
+   * written with that marker: marked reads a quote with lazy lines in quadratic time, and the marker
+   * keeps the line in the same paragraph.
+   */
+  let quote = '';
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n] ?? '';
     const open = OPEN_FENCE.exec(line);
@@ -261,31 +274,40 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
       const word = (open?.[2] ?? '').trim().split(/\s/)[0] ?? '';
       out.push([`${ticks}${LANGUAGE.test(word) ? word : ''}`, ...content, ticks].join('\n'));
       items.length = 0;
+      quote = '';
       continue;
     }
     if (line.trim() === '') {
       out.push('');
+      quote = '';
       continue;
     }
     const heading = HEADING.exec(line);
     if (heading !== null) {
       out.push(`${heading[1] ?? '#'} ${inline((heading[2] ?? '').trim())}`);
       items.length = 0;
+      quote = '';
       continue;
     }
     const item = LIST_ITEM.exec(line);
     if (item !== null) {
       out.push(listItem(item, items));
+      quote = '';
       continue;
     }
-    const quote = QUOTE.exec(line);
-    if (quote !== null) {
-      const depth = Math.min((quote[1] ?? '').split('>').length - 1, MAX_QUOTE_DEPTH);
-      out.push(`${'> '.repeat(depth)}${inline((quote[2] ?? '').trim())}`);
+    const quoted = QUOTE.exec(line);
+    if (quoted !== null) {
+      const marker = '> '.repeat(
+        Math.min((quoted[1] ?? '').split('>').length - 1, MAX_QUOTE_DEPTH),
+      );
+      const text = inline((quoted[2] ?? '').trim());
+      out.push(`${marker}${text}`);
       items.length = 0;
+      // an empty quote line holds no paragraph, so the next plain line is not in the quote
+      quote = text === '' ? '' : marker;
       continue;
     }
-    out.push(inline(line.trim()));
+    out.push(`${quote}${inline(line.trim())}`);
     items.length = 0;
   }
   return out.join('\n');

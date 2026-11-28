@@ -259,6 +259,21 @@ describe('sanitizeMarkdown', () => {
     );
   });
 
+  it('writes the quote marker on the lazy lines of a quote, so marked reads it in linear time', () => {
+    expect(sanitizeMarkdown('> a\nb')).toBe('> a\n> b');
+    expect(sanitizeMarkdown('>>> a\nb\nc')).toBe('> > > a\n> > > b\n> > > c');
+    // a blank, heading, list or fence line ends the quote, and an empty quote line has no paragraph
+    expect(sanitizeMarkdown('> a\n\nb')).toBe('> a\n\nb');
+    expect(sanitizeMarkdown('> a\n# h\nb')).toBe('> a\n# h\nb');
+    expect(sanitizeMarkdown('> a\n- b\nc')).toBe('> a\n- b\nc');
+    expect(sanitizeMarkdown('> a\n```\nx\n```\nb')).toBe('> a\n```\nx\n```\nb');
+    expect(sanitizeMarkdown('>\nb')).toBe('> \nb');
+    // the lazy line was in the quote's paragraph before, and it still is
+    const [quote] = Lexer.lex(sanitizeMarkdown('> a\nb\n\nc'));
+    expect(quote?.type).toBe('blockquote');
+    expect((quote as Tokens.Blockquote).text).toBe('a\nb');
+  });
+
   it('pairs code spans as markdown does: a backslash inside code escapes nothing', () => {
     const spans = (md: string): string[] => {
       const found: string[] = [];
@@ -328,6 +343,8 @@ describe('sanitizeMarkdown', () => {
 
   const unitShape = (unit: string): string =>
     unit.repeat(Math.ceil(MAX_MARKDOWN_CHARS / unit.length)).slice(0, MAX_MARKDOWN_CHARS);
+  /** A depth-3 quote line, then lazy lines of one character: the longest output per input character. */
+  const LAZY_DOTS = '>>>.' + '\n.'.repeat((MAX_MARKDOWN_CHARS - 4) / 2);
   const SHAPES: [string, string][] = [
     ['_a ', unitShape('_a ')],
     ['*a ', unitShape('*a ')],
@@ -362,14 +379,27 @@ describe('sanitizeMarkdown', () => {
     ['links', unitShape('[a](https://x.test/b) ')],
     ['unterminated links', unitShape('[a](https://x.test/b')],
     ['code spans', unitShape('`a` ``b`` ```')],
+    ['quote and lazy line', unitShape('>a\nb\n')],
+    ['quote, space and lazy line', unitShape('> a\nb\n')],
+    ['quote and lazy punctuation', unitShape('>a\n.\n')],
+    ['quote and two lazy lines', unitShape('>a\nb\nc\n')],
+    ['deep quote and lazy line', unitShape('>>>a\nb\n')],
+    ['deep spaced quote and lazy line', unitShape('> > > a\nb\n')],
+    ['empty quote line and text', unitShape('>\nb\n')],
+    ['list and lazy line', unitShape('- a\nb\n')],
+    ['numbered and lazy line', unitShape('1. a\nb\n')],
+    ['numbered and nested list', unitShape('1. a\n   - b\n')],
+    ['fence with one long backtick run', '```\nx' + '`'.repeat(MAX_MARKDOWN_CHARS - 6) + 'x'],
+    ['code span with one long backtick run', '`x' + '`'.repeat(MAX_MARKDOWN_CHARS - 4) + 'x`'],
+    ['lazy dots under a deep quote', LAZY_DOTS],
   ];
   it.each(SHAPES)(
-    'sanitises %s at the limit in under 200 ms and marked lexes the output in under 100 ms',
+    'sanitises %s at the limit in under 200 ms, into at most 4.5 x the limit, which marked lexes in under 100 ms',
     (name, input) => {
       const start = performance.now();
       const out = sanitizeMarkdown(input);
       expect(performance.now() - start).toBeLessThan(200);
-      expect(out.length).toBeLessThanOrEqual(2 * MAX_MARKDOWN_CHARS + 8);
+      expect(out.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
       const lexStart = performance.now();
       const found = audit(out);
       const lexMs = performance.now() - lexStart;
@@ -380,6 +410,19 @@ describe('sanitizeMarkdown', () => {
       expect(lexMs, `lex of ${name}`).toBeLessThan(['[', '![', '[a]('].includes(name) ? 500 : 100);
     },
   );
+
+  it('writes at most 4.5 x maxChars, which only a long backtick run or lazy quote lines come near', () => {
+    const fence = sanitizeMarkdown('```\nx' + '`'.repeat(MAX_MARKDOWN_CHARS - 6) + 'x');
+    const span = sanitizeMarkdown('`x' + '`'.repeat(MAX_MARKDOWN_CHARS - 4) + 'x`');
+    const lazy = sanitizeMarkdown(LAZY_DOTS);
+    expect(fence.length).toBeGreaterThan(2.99 * MAX_MARKDOWN_CHARS);
+    expect(span.length).toBeGreaterThan(2.99 * MAX_MARKDOWN_CHARS);
+    expect(lazy.length).toBeGreaterThan(4.49 * MAX_MARKDOWN_CHARS);
+    for (const out of [fence, span, lazy]) {
+      expect(out.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
+    }
+    expect(sanitizeMarkdown('>>>.\n.\n.\n.', 8)).toBe('> > > \\.\n> > > \\.\n> > > \u2026');
+  });
 
   const parts = [
     '*',
@@ -431,6 +474,7 @@ describe('sanitizeMarkdown', () => {
     '\n  - ',
     '\n   1. ',
     '\\`',
+    '>',
   ];
   function fuzzSample(seed: number, count: number): string[] {
     const rand = prng(seed);
