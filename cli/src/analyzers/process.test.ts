@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { useTempDirs } from '../../test/tmp';
 import { silentLogger } from '../log';
 import { sanitizeAnalyzerEnv } from './env';
-import { descendantsOf, killActiveProcesses, runProcess } from './process';
+import { descendantsOf, killActiveProcesses, MAX_STDOUT_FILE_BYTES, runProcess } from './process';
 
 const tmp = useTempDirs();
 const node = (code: string, timeoutMs = 10_000) => ({
@@ -278,6 +278,44 @@ describe('runProcess', () => {
       while (alive() && Date.now() < gone) await sleep(50);
       expect(alive()).toBe(false);
       expect(existsSync(marker)).toBe(false);
+    },
+  );
+});
+
+describe('runProcess stdoutFile', () => {
+  it('writes the whole of stdout to the file and keeps only the tail in the result', async () => {
+    const file = path.join(tmp(), 'out.txt');
+    const r = await runProcess(
+      {
+        ...node("process.stdout.write('a'.repeat(200 * 1024) + 'END')"),
+        stdoutFile: file,
+      },
+      silentLogger,
+    );
+    expect(r.exitCode).toBe(0);
+    expect(r.truncated).toBe(true);
+    expect(r.stdout.length).toBe(64 * 1024);
+    const written = readFileSync(file, 'utf8');
+    expect(written.length).toBe(200 * 1024 + 3);
+    expect(written.endsWith('aEND')).toBe(true);
+  });
+
+  it('leaves an empty file when the process prints nothing', async () => {
+    const file = path.join(tmp(), 'out.txt');
+    await runProcess({ ...node('0'), stdoutFile: file }, silentLogger);
+    expect(statSync(file).size).toBe(0);
+  });
+
+  it(
+    'stops one byte past the bound so a reader can tell an output over it',
+    { timeout: 30_000 },
+    async () => {
+      const file = path.join(tmp(), 'out.txt');
+      const chunk = 1024 * 1024;
+      const code = `const b = Buffer.alloc(${chunk}, 97); let n = ${MAX_STDOUT_FILE_BYTES / chunk + 2}; (function go() { while (n > 0) { n--; if (!process.stdout.write(b)) return process.stdout.once('drain', go); } })();`;
+      const r = await runProcess({ ...node(code, 25_000), stdoutFile: file }, silentLogger);
+      expect(r.exitCode).toBe(0);
+      expect(statSync(file).size).toBe(MAX_STDOUT_FILE_BYTES + 1);
     },
   );
 });

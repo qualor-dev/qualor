@@ -6,11 +6,17 @@ import type { ScopeFile } from '../discovery/discover';
 import type { Logger } from '../log';
 import { findRepoBinary, resolveBinary } from './binary';
 import { confineAnalyzerEnv, mergeAnalyzerEnv, sanitizeAnalyzerEnv } from './env';
-import { killActiveProcesses, runProcess, type ProcessResult } from './process';
+import {
+  killActiveProcesses,
+  MAX_STDOUT_FILE_BYTES,
+  runProcess,
+  type ProcessResult,
+} from './process';
 import type {
   Analyzer,
   AnalyzerCommand,
   AnalyzerContext,
+  AnalyzerPart,
   DotnetRun,
   ExecOptions,
   Preparation,
@@ -19,7 +25,7 @@ import type {
 } from './types';
 
 /** Same bound as external SARIF (ruling C10): larger JSON risks V8's string limit. */
-const MAX_SARIF_BYTES = 256 * 1024 * 1024;
+const MAX_SARIF_BYTES = MAX_STDOUT_FILE_BYTES;
 
 /** config.md §6: at most min(4, cpus) analyzers at once. */
 function defaultConcurrency(): number {
@@ -309,12 +315,12 @@ function salvaged(s: SalvagedSarif): {
 
 /** The reason of a run that did not finish, saying its salvaged findings are still reported. */
 export const SALVAGE_NOTE = "the Roslyn taint engine's findings are included";
-const withNote = (reason: string): string => `${reason}; ${SALVAGE_NOTE}`;
+const withNote = (reason: string, note: string = SALVAGE_NOTE): string => `${reason}; ${note}`;
 
 /** The fields every capture of one analyzer shares. */
 type CaptureBase = Pick<
   SarifCapture,
-  'engineId' | 'kind' | 'version' | 'required' | 'mapping' | 'ruleLanguages'
+  'engineId' | 'kind' | 'version' | 'required' | 'mapping' | 'ruleLanguages' | 'variant'
 >;
 
 /** One analyzer's capture once it has started: what its steps share. */
@@ -347,6 +353,7 @@ async function capture(
     required,
     ...(mapping !== undefined && { mapping }),
     ...(analyzer.ruleLanguages !== undefined && { ruleLanguages: analyzer.ruleLanguages }),
+    ...(analyzer.variant !== undefined && { variant: analyzer.variant }),
   };
   if (settings.enabled === false) {
     return skippedCapture(base, o.log, DISABLED_REASON, false);
@@ -377,13 +384,16 @@ async function capture(
     if ('status' in prep) return prep;
     if ('skip' in prep || 'unavailable' in prep) return notRunCapture(state, prep);
     if ('collected' in prep) return collectedCapture(state, prep.collected);
-    return await runCapture(state, ctx, prep.run, {
+    const runOptions: RunOptions = {
       parentEnv,
       timeoutSeconds,
       serialise,
       ...(o.signal !== undefined && { signal: o.signal }),
       ...(o.confineRoots !== undefined && { confineRoots: o.confineRoots }),
-    });
+    };
+    if (prep.part !== undefined)
+      return await runComposed(state, ctx, prep.run, prep.part, runOptions);
+    return await runCapture(state, ctx, prep.run, runOptions);
   } finally {
     releaseWorkDir(workDir, o.log);
   }
@@ -543,13 +553,17 @@ function notRunCapture(
   };
   if (!state.base.required) {
     const s = skippedCapture(state.base, state.log, reason, false, unavailable);
-    return { ...s, ...kept, ...(kept.salvaged === true && { reason: withNote(reason) }) };
+    const note = 'salvage' in prep ? prep.salvage?.note : undefined;
+    return { ...s, ...kept, ...(kept.salvaged === true && { reason: withNote(reason, note) }) };
   }
   state.log.error(`${state.analyzer.id}: ${reason}`);
   return {
     ...state.base,
     status: 'failed',
-    reason: kept.salvaged === true ? withNote(reason) : reason,
+    reason:
+      kept.salvaged === true
+        ? withNote(reason, 'salvage' in prep ? prep.salvage?.note : undefined)
+        : reason,
     durationMs: performance.now() - state.started,
     ...(unavailable && { unavailable }),
     ...kept,
@@ -572,18 +586,88 @@ function collectedCapture(
   };
 }
 
+/** What `runCapture` needs besides the command. */
+interface RunOptions {
+  parentEnv: Readonly<Record<string, string | undefined>>;
+  timeoutSeconds: number;
+  serialise: Serialiser;
+  signal?: AbortSignal;
+  confineRoots?: readonly string[];
+}
+
+/** The runs of a SARIF log, none when it has no `runs` array. */
+function runsOf(sarif: unknown): unknown[] {
+  const runs = (sarif as { runs?: unknown } | null | undefined)?.runs;
+  return Array.isArray(runs) ? (runs as unknown[]) : [];
+}
+
+/** `first`'s log with the runs of `second` after its own. */
+function joinRuns(first: unknown, second: unknown): unknown {
+  const base = typeof first === 'object' && first !== null ? first : { version: '2.1.0' };
+  return { ...base, runs: [...runsOf(first), ...runsOf(second)] };
+}
+
+/**
+ * An analyzer with a part (plan 0.18-7 R2): the part runs first, then the main command, and the
+ * two captures are combined. The result is `ok` only when both ran completely: the server closes
+ * every unmatched issue of an engine whose status is `ok`.
+ */
+async function runComposed(
+  state: CaptureState,
+  ctx: AnalyzerContext,
+  run: AnalyzerCommand,
+  part: AnalyzerPart,
+  o: RunOptions,
+): Promise<SarifCapture> {
+  const partCapture = 'unavailable' in part.run ? null : await runCapture(state, ctx, part.run, o);
+  if (partCapture?.reason === CANCELLED_REASON || isAborted(o.signal))
+    return cancelledCapture(state);
+  const main = await runCapture(state, ctx, run, o);
+  if (main.reason === CANCELLED_REASON) return main;
+  if (main.status !== 'ok') {
+    // The main run did not finish: the part's findings are kept only when the part did.
+    if (partCapture?.status !== 'ok') return main;
+    return {
+      ...main,
+      reason: `${main.reason ?? ''}; ${part.partKeptNote}`,
+      sarif: joinRuns(main.salvaged === true ? main.sarif : undefined, partCapture.sarif),
+      salvaged: true,
+    };
+  }
+  if (partCapture?.status === 'ok') {
+    return { ...main, sarif: joinRuns(main.sarif, partCapture.sarif) };
+  }
+  if (partCapture === null)
+    return mainKept(state, main, part, (part.run as { unavailable: string }).unavailable);
+  const reason = `${part.name}: ${partCapture.reason ?? partCapture.status}; ${part.mainKeptNote}`;
+  return { ...main, status: partCapture.status, reason, salvaged: true };
+}
+
+/** The main run's findings with a part that cannot run here: skipped, or failed when required. */
+function mainKept(
+  state: CaptureState,
+  main: SarifCapture,
+  part: AnalyzerPart,
+  unavailable: string,
+): SarifCapture {
+  const reason = `${unavailable}; ${part.mainKeptNote}`;
+  if (state.base.required) state.log.error(`${state.analyzer.id}: ${unavailable}`);
+  else state.log.info(`${state.analyzer.id}: skipped (${reason})`);
+  return {
+    ...main,
+    status: state.base.required ? 'failed' : 'skipped',
+    reason,
+    unavailable: true,
+    salvaged: true,
+  };
+}
+
 /** Runs a preparation's command and reads its SARIF. */
 async function runCapture(
   state: CaptureState,
   ctx: AnalyzerContext,
   run: AnalyzerCommand,
-  o: {
-    parentEnv: Readonly<Record<string, string | undefined>>;
-    timeoutSeconds: number;
-    serialise: Serialiser;
-    signal?: AbortSignal;
-    confineRoots?: readonly string[];
-  },
+  o: RunOptions,
 ): Promise<SarifCapture> {
   const id = state.analyzer.id;
   // Fix-round finding 3: analyzers run repo-controlled code (ESLint plugins, PMD rulesets,
@@ -607,6 +691,7 @@ async function runCapture(
         cwd: run.cwd,
         env: childEnv,
         timeoutMs: o.timeoutSeconds * 1000,
+        ...(run.stdoutToFile === true && { stdoutFile: run.sarifPath }),
         ...(o.signal !== undefined && { signal: o.signal }),
       },
       state.log,
@@ -646,7 +731,7 @@ function finishedCapture(
   return {
     ...state.base,
     status,
-    reason: keep && reason !== null ? withNote(reason) : reason,
+    reason: keep && reason !== null ? withNote(reason, run.salvage?.note) : reason,
     durationMs: performance.now() - state.started,
     version: run.version ?? null,
     ...(roots !== undefined && { sourceRoots: roots }),

@@ -117,6 +117,11 @@ export interface AnalyzerCommand {
   /** Where the tool writes SARIF 2.1.0 (config.md §6). */
   sarifPath: string;
   /**
+   * The tool prints its output on stdout: the runner writes stdout to `sarifPath` (bounded like a
+   * SARIF file) and reads it from there.
+   */
+  stdoutToFile?: boolean;
+  /**
    * Runs naming the same group never overlap within one scan: each waits for the other's process
    * to end. OpenGrep (`OPENGREP_GROUP`) unpacks itself into `$HOME/.cache/opengrep` on its first
    * run, and launchers unpacking at the same time crash each other (SIGBUS); across `qualor scan`
@@ -169,10 +174,26 @@ export interface AnalyzerCommand {
 export interface SalvagedSarif {
   sarif: unknown;
   version: string | null;
+  /** Appended to the reason when kept; default `SALVAGE_NOTE`. */
+  note?: string;
+}
+
+/**
+ * A second command of one analyzer, run before its main command; its SARIF joins the same capture
+ * (plan 0.18-7 R1). The capture is `ok` only when both halves ran completely.
+ */
+export interface AnalyzerPart {
+  /** The prefix of a part's reason (`ast-grep`). */
+  name: string;
+  run: AnalyzerCommand | { unavailable: string };
+  /** Appended when the main run's findings are kept but the part did not finish. */
+  mainKeptNote: string;
+  /** Appended when the part's findings are kept but the main run did not finish. */
+  partKeptNote: string;
 }
 
 export type Preparation =
-  | { run: AnalyzerCommand }
+  | { run: AnalyzerCommand; part?: AnalyzerPart }
   /**
    * The scan did what the configuration asked and there is nothing to run (no ESLint
    * configuration, no PMD rulesets, no compiled classes, no Semgrep rules...): skipped under
@@ -218,6 +239,8 @@ export interface Analyzer {
   sourceRoots?(ctx: AnalyzerContext): readonly string[];
   /** Copied into every rule's `languages` (report-format §5), e.g. `['java']` for PMD. */
   ruleLanguages?: readonly Language[];
+  /** Tells two analyzers of one engine apart in a capture (the LSP's `quality` engine); never in a report. */
+  variant?: string;
 }
 
 export type EngineStatus = 'ok' | 'failed' | 'skipped' | 'timeout';
@@ -243,6 +266,8 @@ export interface SarifCapture {
   /** The command's `warnings`, for the report, when the tool ran. */
   warnings?: readonly NormalizeWarning[];
   ruleLanguages?: readonly Language[];
+  /** The analyzer's `variant`. */
+  variant?: string;
   /**
    * The tool could not run here (a `Preparation` of `unavailable`): ruling G6 counts the engine
    * as incomplete, like a failure or a timeout. Never set for a disabled analyzer.
