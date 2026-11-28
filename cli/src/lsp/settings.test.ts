@@ -13,7 +13,16 @@ describe('parseSettings', () => {
         serverUrl: 'https://q.example',
         projectKey: 'acme/api',
         caFile: '',
-        localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: false, ruff: true },
+        localAnalysis: {
+          qualor: true,
+          quality: true,
+          sonarjs: true,
+          gitleaks: false,
+          ruff: true,
+          pmd: true,
+          staticcheck: false,
+          govet: true,
+        },
         securityRulesWhileTyping: true,
         extra: 1,
       }),
@@ -21,7 +30,16 @@ describe('parseSettings', () => {
       serverUrl: 'https://q.example',
       projectKey: 'acme/api',
       caFile: null,
-      localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: false, ruff: true },
+      localAnalysis: {
+        qualor: true,
+        quality: true,
+        sonarjs: true,
+        gitleaks: false,
+        ruff: true,
+        pmd: true,
+        staticcheck: false,
+        govet: true,
+      },
       securityRulesWhileTyping: true,
     });
   });
@@ -47,6 +65,9 @@ describe('parseSettings', () => {
       sonarjs: true,
       gitleaks: true,
       ruff: false,
+      pmd: true,
+      staticcheck: true,
+      govet: true,
     });
     expect(s.securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
   });
@@ -65,6 +86,22 @@ describe('parseSettings', () => {
     expect(parseSettings({ localAnalysis: { sonarjs: 1 } }).localAnalysis.sonarjs).toBe(true);
   });
 
+  it('turns PMD, staticcheck and go vet on by default and reads each switch', () => {
+    for (const engine of ['pmd', 'staticcheck', 'govet'] as const) {
+      expect(DEFAULT_SETTINGS.localAnalysis[engine], engine).toBe(true);
+      expect(parseSettings({}).localAnalysis[engine], engine).toBe(true);
+      const off = parseSettings({ localAnalysis: { [engine]: false } }).localAnalysis;
+      expect(off[engine], engine).toBe(false);
+      expect(
+        Object.entries(off)
+          .filter(([, on]) => !on)
+          .map(([e]) => e),
+        engine,
+      ).toEqual([engine]);
+      expect(parseSettings({ localAnalysis: { [engine]: 'no' } }).localAnalysis[engine]).toBe(true);
+    }
+  });
+
   it('defaults securityRulesWhileTyping to SECURITY_RULES_WHILE_TYPING_DEFAULT', () => {
     expect(DEFAULT_SETTINGS.securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
     expect(parseSettings({}).securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
@@ -73,6 +110,14 @@ describe('parseSettings', () => {
 
   it('enabledEngines lists the engines whose localAnalysis switch is on', () => {
     const s = parseSettings({ localAnalysis: { qualor: false, gitleaks: true, ruff: true } });
-    expect([...enabledEngines(s)].sort()).toEqual(['gitleaks', 'quality', 'ruff', 'sonarjs']);
+    expect([...enabledEngines(s)].sort()).toEqual([
+      'gitleaks',
+      'govet',
+      'pmd',
+      'quality',
+      'ruff',
+      'sonarjs',
+      'staticcheck',
+    ]);
   });
 });

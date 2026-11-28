@@ -35,8 +35,8 @@ const ALL_LOCAL: ReadonlySet<LocalEngine> = new Set(LOCAL_ENGINES);
  * The editor's engines whose findings a profile of `language` governs, as the merge decides it
  * (`governingLanguage` of the engine and the file's language): Gitleaks for `*`, Qualor's rules
  * for a language they cover (the `quality` engine's findings are `qualor:` rows too, so it names
- * `qualor`), sonarjs for JavaScript and TypeScript, Ruff for Python. The profile filters only local findings, so only these engines' rows
- * are read.
+ * `qualor`), sonarjs for JavaScript and TypeScript, Ruff for Python, PMD for Java, staticcheck and
+ * go vet for Go. The profile filters only local findings, so only these engines' rows are read.
  */
 export function profileEngines(language: string): LocalEngine[] {
   const engines = new Set<LocalEngine>();

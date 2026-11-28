@@ -26,7 +26,9 @@ import { fakeEngines } from '../../test/lsp-parity';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import {
   analyzeFile,
+  GO_UNSAVED,
   toLocalFindings,
+  untrusted,
   type AnalyzeFileDeps,
   type AnalyzeFileInput,
   type AnalyzeFileResult,
@@ -167,6 +169,7 @@ function fakeResult(input: AnalyzeFileInput): AnalyzeFileResult {
     findings: toLocalFindings([], findings),
     skipped: [],
     timingsMs: {},
+    warnings: [],
   };
 }
 
@@ -1239,6 +1242,151 @@ describe('qualor lsp', () => {
       expect(dispose).not.toHaveBeenCalled();
       expect(await lsp.shutdownAndExit()).toBe(0);
       expect(dispose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('PMD and the Go engines', () => {
+    const JAVA = 'class A {}\n';
+    const GO = 'package a\n';
+    const LANGUAGES = new Map([
+      ['.java', 'java'],
+      ['.go', 'go'],
+    ] as const);
+
+    /** fakeResult, for a file of the language its extension names (Python for any other). */
+    function byLanguage(input: AnalyzeFileInput): Promise<AnalyzeFileResult> {
+      const language = LANGUAGES.get(path.extname(input.relPath) as '.java') ?? 'python';
+      return Promise.resolve({ ...fakeResult(input), file: { language, kind: 'main' } });
+    }
+
+    /** A session with these flags and folders; `open` opens a file of the first folder and returns what its analysis skipped. */
+    async function session(
+      flags: Partial<LspFlags>,
+      folders: Folder[],
+      respond: (input: AnalyzeFileInput) => Promise<AnalyzeFileResult> = byLanguage,
+    ) {
+      const rec = recording();
+      const { analyze, calls } = fakeAnalyze(respond);
+      const lsp = await start({
+        flags: { enginesDir: filledDir(), rulesDir: filledDir(), ...flags },
+        deps: { analyze, extension: rec.extension },
+      });
+      await lsp.initialize({ folders: folders.map((f) => f.uri) });
+      const open = async (rel: string, languageId: string, text: string) => {
+        const uri = (folders[0] as Folder).file(rel);
+        await lsp.open(uri, languageId, text);
+        await lsp.pullUntil(uri, () => true);
+        return rec.inputs.filter((i) => i.document.uri === uri).at(-1)?.local?.skipped ?? [];
+      };
+      return { lsp, calls, open };
+    }
+
+    it('withholds PMD and the Go engines without --node', async () => {
+      const { lsp, calls, open } = await session({}, [folderWith()]);
+      expect(await open('src/A.java', 'java', JAVA)).toContainEqual({
+        engine: 'pmd',
+        reason: untrusted('pmd'),
+      });
+      const go = await open('src/a.go', 'go', GO);
+      expect(go).toContainEqual({ engine: 'staticcheck', reason: untrusted('staticcheck') });
+      expect(go).toContainEqual({ engine: 'govet', reason: untrusted('govet') });
+      expect(calls).toHaveLength(2);
+      for (const call of calls) {
+        expect(call.enabled).toEqual(['gitleaks', 'quality', 'qualor', 'ruff']);
+        expect(call.deps?.trusted).toBeUndefined();
+      }
+      expect(await lsp.shutdownAndExit()).toBe(0);
+    });
+
+    it('a --node inside a folder withholds the Go engines, not PMD', async () => {
+      const a = folderWith();
+      const b = folderWith({ 'tools/node': 'not a real node\n' });
+      const node = path.join(b.dir, 'tools', 'node');
+      const { lsp, calls, open } = await session({ node }, [a, b]);
+      const reason = `--node lies inside the workspace folder ${b.uri}; the editor's Node is never taken from a repository`;
+      const go = await open('src/a.go', 'go', GO);
+      expect(go).toContainEqual({ engine: 'staticcheck', reason });
+      expect(go).toContainEqual({ engine: 'govet', reason });
+      const java = await open('src/A.java', 'java', JAVA);
+      expect(java.map((s) => s.engine)).not.toContain('pmd');
+      expect(calls.map((c) => c.enabled)).toEqual([
+        ['gitleaks', 'pmd', 'quality', 'qualor', 'ruff'],
+        ['gitleaks', 'pmd', 'quality', 'qualor', 'ruff'],
+      ]);
+      expect(calls.at(-1)?.deps?.trusted?.node).toBe(node);
+      expect(await lsp.shutdownAndExit()).toBe(0);
+    });
+
+    it('passes every workspace folder to the toolchain checks', async () => {
+      const a = folderWith();
+      const b = folderWith();
+      const { lsp, calls, open } = await session({ node: process.execPath }, [a, b]);
+      await open('src/a.go', 'go', GO);
+      expect(calls.at(-1)?.enabled).toEqual([
+        'gitleaks',
+        'govet',
+        'pmd',
+        'quality',
+        'qualor',
+        'ruff',
+        'sonarjs',
+        'staticcheck',
+      ]);
+      expect(calls.at(-1)?.deps?.trusted).toEqual({
+        node: process.execPath,
+        folders: [
+          { root: a.dir, uri: a.uri },
+          { root: b.dir, uri: b.uri },
+        ],
+      });
+      expect(await lsp.shutdownAndExit()).toBe(0);
+    });
+
+    it('GO_UNSAVED is not logged as a warning', async () => {
+      const skipped: AnalyzeFileResult['skipped'] = [
+        { engine: 'gitleaks', reason: 'gitleaks crashed' },
+        { engine: 'staticcheck', reason: GO_UNSAVED },
+        { engine: 'govet', reason: GO_UNSAVED },
+      ];
+      const { lsp, open } = await session({ node: process.execPath }, [folderWith()], (input) =>
+        byLanguage(input).then((r) => ({ ...r, skipped })),
+      );
+      expect(await open('src/a.go', 'go', GO)).toEqual(skipped);
+      const warned = () => warnings(lsp.logMessages).map((m) => m.message);
+      await vi.waitFor(() =>
+        expect(warned().some((m) => m.includes('gitleaks crashed'))).toBe(true),
+      );
+      expect(warned().filter((m) => m.includes(GO_UNSAVED))).toEqual([]);
+      expect(await lsp.shutdownAndExit()).toBe(0);
+    });
+
+    it("logs each of the Go engines' warnings once per folder, at warn", async () => {
+      const notLoaded =
+        'package example.com/a: not loaded: no required module provides package dep';
+      const goWarnings: AnalyzeFileResult['warnings'] = [
+        { engine: 'staticcheck', text: notLoaded },
+        { engine: 'govet', text: notLoaded },
+      ];
+      const folder = folderWith();
+      const { lsp, calls, open } = await session({ node: process.execPath }, [folder], (input) =>
+        byLanguage(input).then((r) => ({ ...r, warnings: goWarnings })),
+      );
+      // Two analyses, of two files of the folder, give the same warnings.
+      await open('src/a.go', 'go', GO);
+      await open('src/b.go', 'go', GO);
+      expect(calls).toHaveLength(2);
+      const warned = () => warnings(lsp.logMessages).map((m) => m.message);
+      const expected = [
+        `staticcheck in ${folder.uri}: ${notLoaded}`,
+        `govet in ${folder.uri}: ${notLoaded}`,
+      ];
+      await vi.waitFor(() => expect(warned()).toEqual(expect.arrayContaining(expected)));
+      expect(await lsp.shutdownAndExit()).toBe(0);
+      expect(
+        warned()
+          .filter((m) => m.includes(notLoaded))
+          .sort(),
+      ).toEqual([...expected].sort());
     });
   });
 

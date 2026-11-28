@@ -27,6 +27,26 @@ export interface NormalizeCapturesOptions {
    * the result, which feeds the report.
    */
   onSecrets?: (texts: readonly string[], unknown: boolean) => void;
+  /**
+   * The secrets the engines of another normalisation of the same files found (its
+   * `onFoundSecrets`), folded in as if their captures came before these: the editor normalises
+   * the buffer's copy and the saved package apart, and gets what one normalisation of both gives.
+   */
+  foreignSecrets?: FoundSecrets;
+  /** Receives this normalisation's secrets, for another normalisation's `foreignSecrets`. */
+  onFoundSecrets?: (found: FoundSecrets) => void;
+}
+
+/**
+ * The secret material the engines of one normalisation found, in memory only: like
+ * `SecretExport`, never written anywhere.
+ */
+export interface FoundSecrets {
+  regions: readonly SourceRegion[];
+  texts: readonly string[];
+  fragments: readonly string[];
+  /** A secret engine's output could not be read, so its secrets are unknown. */
+  unknown: boolean;
 }
 
 export interface NormalizedEngines {
@@ -212,22 +232,29 @@ function withoutFreeText(
  * literal copied into another file, into a message, or found on a file outside the scan scope
  * (e.g. a `.env` no engine's findings otherwise reference) never survives in another engine's
  * output either. When a secret engine's own output cannot be normalised, its secrets are unknown,
- * so every other engine's free text is dropped (fail closed, `withoutFreeText`).
+ * so every other engine's free text is dropped (fail closed, `withoutFreeText`). `foreignSecrets`
+ * count as other engines' in both steps.
  */
 export function normalizeCaptures(
   captures: readonly SarifCapture[],
   o: NormalizeCapturesOptions,
 ): NormalizedEngines {
+  const foreign = o.foreignSecrets;
   const first = captures.map((capture) => ({ capture, outcome: normalizeOne(capture, o, [], []) }));
   const final = first.map(({ capture, outcome }, i) => {
     if (outcome.result === null) return outcome;
-    const foreignRegions = first.flatMap((other, j) =>
-      j === i ? [] : (other.outcome.result?.secretRegions ?? []),
-    );
-    const foreignTexts = first.flatMap((other, j) => (j === i ? [] : other.outcome.secretTexts));
-    const foreignFragments = first.flatMap((other, j) =>
-      j === i ? [] : other.outcome.fragmentTexts,
-    );
+    const foreignRegions = [
+      ...(foreign?.regions ?? []),
+      ...first.flatMap((other, j) => (j === i ? [] : (other.outcome.result?.secretRegions ?? []))),
+    ];
+    const foreignTexts = [
+      ...(foreign?.texts ?? []),
+      ...first.flatMap((other, j) => (j === i ? [] : other.outcome.secretTexts)),
+    ];
+    const foreignFragments = [
+      ...(foreign?.fragments ?? []),
+      ...first.flatMap((other, j) => (j === i ? [] : other.outcome.fragmentTexts)),
+    ];
     if (foreignRegions.length === 0 && foreignTexts.length === 0) return outcome;
     return normalizeOne(capture, o, foreignRegions, foreignTexts, foreignFragments);
   });
@@ -246,12 +273,18 @@ export function normalizeCaptures(
     [...new Set(first.flatMap((x) => [...x.outcome.secretTexts, ...x.outcome.fragmentTexts]))],
     blind.length > 0,
   );
+  o.onFoundSecrets?.({
+    regions: first.flatMap((x) => x.outcome.result?.secretRegions ?? []),
+    texts: first.flatMap((x) => x.outcome.secretTexts),
+    fragments: first.flatMap((x) => x.outcome.fragmentTexts),
+    unknown: blind.length > 0,
+  });
+  // The blind engine of another normalisation said so in its own warning.
+  const freeText = blind.length === 0 && foreign?.unknown !== true;
   return {
     engines: final.map((x) => x.engine),
     findings: final.flatMap((x) =>
-      blind.length === 0
-        ? (x.result?.findings ?? [])
-        : withoutFreeText(x.engine, x.result?.findings ?? []),
+      freeText ? (x.result?.findings ?? []) : withoutFreeText(x.engine, x.result?.findings ?? []),
     ),
     warnings: [
       ...captures.flatMap((c) => c.warnings ?? []),

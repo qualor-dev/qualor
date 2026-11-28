@@ -10,7 +10,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
+  GO_VERSION,
   parseConfig,
   QUALOR_KIND_PROPERTY,
   QUALOR_SEVERITY_PROPERTY,
@@ -21,13 +23,18 @@ import {
   type ReportFinding,
 } from '@qualor/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { real } from '../analyzers/binary';
+import { createGoAnalyzer } from '../analyzers/golang';
 import { QUALOR_RULES_NOT_INSTALLED } from '../analyzers/qualor';
-import type { Analyzer, Preparation } from '../analyzers/types';
+import type { Analyzer, AnalyzerContext, Preparation } from '../analyzers/types';
+import type { ScopeFile } from '../discovery/discover';
 import { createLogger, type Logger } from '../log';
+import { fakeContext } from '../../test/analyzers';
 import { commitAll, initRepo } from '../../test/git';
 import {
   dryRunReport,
   fakeEngines,
+  fakeGovetEngine,
   fakeQualityEngine,
   localRows,
   reportRows,
@@ -37,20 +44,27 @@ import { useTempDirs, writeTree } from '../../test/tmp';
 import {
   analyzeFile,
   applicableEngines,
+  GO_UNSAVED,
   HELD_LOG_BYTES,
   HELD_LOG_LINES,
+  LOCAL_ENGINES,
+  localAnalyzers,
+  SONARJS_UNTRUSTED,
   toLocalFindings,
+  untrusted,
   type AnalyzeFileDeps,
   type AnalyzeFileInput,
   type LocalEngine,
 } from './analyze-file';
 import { directoryProblem } from './engines';
 import { createLspWorkDir, encodeBuffer } from './mirror';
+import { PMD_EDITOR_JARS } from './pmd-launcher';
 import type { SonarjsWorker, WorkerOutcome, WorkerRequest } from './sonarjs-worker';
+import { findGo, findJava } from './toolchains';
 
 const tmp = useTempDirs();
 
-const ALL: readonly Exclude<LocalEngine, 'quality' | 'sonarjs'>[] = ['qualor', 'gitleaks', 'ruff'];
+const ALL: readonly ('qualor' | 'gitleaks' | 'ruff')[] = ['qualor', 'gitleaks', 'ruff'];
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
 const SECRET = 'qk7-abcdefgh1234';
 /** The qualor.yml every repository below holds, and the configuration it loads to. */
@@ -200,6 +214,660 @@ describe('applicableEngines', () => {
     expect(applicableEngines('typescript', all)).toEqual(['qualor', 'gitleaks']);
     expect(applicableEngines('other', all)).toEqual(['gitleaks']);
     expect(applicableEngines('python', new Set<LocalEngine>(['ruff']))).toEqual(['ruff']);
+  });
+
+  it('runs PMD on Java and staticcheck and go vet on Go', () => {
+    const every = new Set(LOCAL_ENGINES);
+    expect(applicableEngines('java', every)).toEqual(['qualor', 'quality', 'gitleaks', 'pmd']);
+    expect(applicableEngines('go', every)).toEqual([
+      'qualor',
+      'quality',
+      'gitleaks',
+      'staticcheck',
+      'govet',
+    ]);
+    expect(applicableEngines('python', every)).not.toContain('pmd');
+  });
+});
+
+describe('analyzeFile with PMD, staticcheck and go vet', () => {
+  const EXE = process.platform === 'win32' ? '.exe' : '';
+  const JAVA = 'src/main/java/com/acme/A.java';
+  const JAVA_TEXT = 'package com.acme;\n\nclass A {\n  int f() { return 1; }\n}\n';
+  const GO = 'm.go';
+  const GO_TEXT = 'package m\n\nfunc F() int {\n\treturn 1\n}\n';
+  const GO_REPO = { 'go.mod': 'module example.com/m\n\ngo 1.24\n', [GO]: GO_TEXT };
+  /** Our own small PMD ruleset, as a repository would hold it. */
+  const RULESET = [
+    '<?xml version="1.0"?>',
+    '<ruleset name="test" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">',
+    '  <description>A repository ruleset.</description>',
+    '  <rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>',
+    '</ruleset>',
+    '',
+  ].join('\n');
+
+  /** An engines directory laid out as the VSIX holds it (contracts §C10), parts left out on request. */
+  function editorEngines(o: { pmd?: boolean; staticcheck?: boolean; runner?: boolean } = {}) {
+    const dir = tmp('qualor-lsp-engines-');
+    writeTree(dir, { 'README.txt': 'placeholder\n' });
+    if (o.pmd !== false) {
+      writeTree(dir, {
+        'pmd/conf/simplelogger.properties': '',
+        ...Object.fromEntries(PMD_EDITOR_JARS.map((jar) => [`pmd/lib/${jar}`, ''])),
+      });
+    }
+    if (o.staticcheck !== false) {
+      writeTree(dir, { [`staticcheck${EXE}`]: '' });
+      chmodSync(path.join(dir, `staticcheck${EXE}`), 0o755);
+    }
+    if (o.runner !== false) writeTree(dir, { 'golang/run.mjs': '// the runner\n' });
+    return dir;
+  }
+
+  /** A PATH directory outside every folder holding a `java` and a `go`, never run here. */
+  function toolchains(o: { java?: boolean; go?: boolean } = {}) {
+    const bin = tmp('qualor-lsp-toolchains-');
+    const java = path.join(bin, `java${EXE}`);
+    const go = path.join(bin, `go${EXE}`);
+    for (const [file, wanted] of [
+      [java, o.java],
+      [go, o.go],
+    ] as const) {
+      if (wanted === false) continue;
+      writeFileSync(file, '');
+      chmodSync(file, 0o755);
+    }
+    return { env: { PATH: bin }, java, go };
+  }
+
+  const trustedFor = (repo: string): NonNullable<AnalyzeFileDeps['trusted']> => ({
+    node: process.execPath,
+    folders: [{ root: repo, uri: pathToFileURL(repo).href }],
+  });
+
+  /**
+   * An adapter of engine `id` that records the context it was handed and the text of its file
+   * (a copy is gone once the run is over), and finds `rule` on line 1.
+   */
+  function recording(id: LocalEngine, language: 'java' | 'go', rule = 'R1') {
+    const seen: { ctx: AnalyzerContext; text: string }[] = [];
+    const prepare = vi.fn((ctx: AnalyzerContext) => {
+      const [file] = ctx.files as [ScopeFile];
+      seen.push({ ctx, text: readFileSync(file.absPath, 'utf8') });
+      return collected(sarifOf([{ id: rule }], file.path, [{ ruleId: rule, line: 1 }]));
+    });
+    return { analyzer: analyzer(id, prepare, [language]), seen, prepare };
+  }
+
+  it("runs PMD on the buffer's copy", async () => {
+    const repo = repoWith({ [JAVA]: JAVA_TEXT });
+    const workDir = tmp('qualor-lsp-work-');
+    const text = `${JAVA_TEXT}// edited\n`;
+    const pmd = recording('pmd', 'java');
+    const result = await analyzeFile(
+      input(repo, JAVA, { enabled: ['pmd'], enginesDir: editorEngines(), text, workDir }),
+      { analyzers: { pmd: pmd.analyzer }, env: toolchains().env, trusted: trustedFor(repo) },
+    );
+    expect(result.skipped).toEqual([]);
+    expect(pmd.seen).toHaveLength(1);
+    const [{ ctx, text: analysed }] = pmd.seen as [{ ctx: AnalyzerContext; text: string }];
+    expect(ctx.root).not.toBe(repo);
+    expect(ctx.root.startsWith(`${real(workDir)}${path.sep}`)).toBe(true);
+    expect(ctx.files.map((f) => f.absPath)).toEqual([path.join(ctx.root, ...JAVA.split('/'))]);
+    expect(analysed).toBe(text);
+    expect(result.findings.map((f) => [f.ruleKey, f.source])).toEqual([['pmd:R1', 'pmd']]);
+    expect(readdirSync(workDir)).toEqual([]);
+  });
+
+  it("localAnalyzers builds PMD with the folder's rulesets", async () => {
+    const folder = tmp('qualor-lsp-folder-');
+    writeTree(folder, { 'config/pmd.xml': RULESET });
+    const enginesDir = editorEngines();
+    const { env, java } = toolchains();
+    const local = localAnalyzers(
+      { enginesDir, rulesDir: filledDir(), enabled: new Set(LOCAL_ENGINES) },
+      { root: folder, workDir: tmp('qualor-lsp-work-'), env, trusted: trustedFor(folder) },
+    );
+    // The buffer's copy holds the Java file only: the ruleset is read from the folder.
+    const copy = tmp('qualor-lsp-copy-');
+    writeTree(copy, { 'src/A.java': JAVA_TEXT });
+    const file: ScopeFile = {
+      path: 'src/A.java',
+      absPath: path.join(copy, 'src', 'A.java'),
+      language: 'java',
+      grammar: null,
+      kind: 'main',
+      size: JAVA_TEXT.length,
+    };
+    const asked: string[] = [];
+    const ctx: AnalyzerContext = {
+      ...fakeContext(copy, {
+        config: { analyzers: { pmd: { rulesets: ['config/pmd.xml'] } } },
+        workDir: tmp('qualor-lsp-run-'),
+        exec: (command, args) => {
+          asked.push([command, ...args].join(' '));
+          return {
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 1,
+            stdout: '',
+            stderr: 'openjdk version "17.0.20" 2026-07-21\n',
+          };
+        },
+      }),
+      files: [file],
+    };
+    const prep = await local.pmd.prepare(ctx);
+    if (!('run' in prep)) throw new Error(`PMD did not prepare a run: ${JSON.stringify(prep)}`);
+    expect(asked).toEqual([`${java} -version`]);
+    expect(prep.run.command).toBe(java);
+    const { args } = prep.run;
+    expect(args[args.indexOf('--rulesets') + 1]).toBe(path.join(folder, 'config', 'pmd.xml'));
+    const pmdDir = path.join(enginesDir, 'pmd');
+    expect(args[args.indexOf('-cp') + 1]).toBe(
+      [path.join(pmdDir, 'conf'), path.join(pmdDir, 'lib', '*')].join(path.delimiter),
+    );
+  });
+
+  it('runs the Go engines on the saved package on disk', async () => {
+    const repo = repoWith(GO_REPO);
+    const enginesDir = editorEngines();
+    const { env, go } = toolchains();
+    const trusted = trustedFor(repo);
+    const staticcheck = recording('staticcheck', 'go', 'SA1');
+    const govet = recording('govet', 'go', 'printf');
+    const result = await analyzeFile(
+      input(repo, GO, { enabled: ['gitleaks', 'staticcheck', 'govet'], enginesDir }),
+      {
+        analyzers: {
+          gitleaks: fakeEngines().gitleaks,
+          staticcheck: staticcheck.analyzer,
+          govet: govet.analyzer,
+        },
+        // The CLI's own QUALOR_GO_DIR never reaches the editor's Go engines.
+        env: { ...env, QUALOR_GO_DIR: filledDir() },
+        trusted,
+      },
+    );
+    expect(result.skipped).toEqual([]);
+    for (const seen of [staticcheck.seen, govet.seen]) {
+      expect(seen).toHaveLength(1);
+      const [{ ctx, text }] = seen as [{ ctx: AnalyzerContext; text: string }];
+      expect(text).toBe(GO_TEXT);
+      expect(ctx.root).toBe(repo);
+      expect(ctx.files.map((f) => [f.path, f.absPath, f.size])).toEqual([
+        [GO, path.join(repo, GO), Buffer.byteLength(GO_TEXT)],
+      ]);
+      expect(ctx.env['QUALOR_GO_DIR']).toBe(path.join(enginesDir, 'golang'));
+      expect(ctx.resolveBinary('staticcheck')).toBe(path.join(enginesDir, `staticcheck${EXE}`));
+      expect(ctx.resolveBinary('node')).toBe(trusted.node);
+      expect(ctx.resolveBinary('go')).toBe(go);
+      expect(ctx.resolveBinary('java')).toBeNull();
+      expect(ctx.resolveBinary('gosec')).toBeNull();
+    }
+    expect(
+      result.findings.map((f) => [f.ruleKey, f.source, f.finding.location?.startLine]),
+    ).toEqual([
+      ['staticcheck:SA1', 'staticcheck', 1],
+      ['govet:printf', 'govet', 1],
+    ]);
+    expect(Object.keys(result.timingsMs).sort()).toEqual(['gitleaks', 'govet', 'staticcheck']);
+  });
+
+  it('skips the Go engines while the buffer differs from the saved file', async () => {
+    const repo = repoWith(GO_REPO);
+    const staticcheck = recording('staticcheck', 'go');
+    const govet = recording('govet', 'go');
+    const text = GO_TEXT.replace('return 1', 'return 2');
+    const result = await analyzeFile(
+      input(repo, GO, { enabled: ['staticcheck', 'govet'], enginesDir: editorEngines(), text }),
+      {
+        analyzers: { staticcheck: staticcheck.analyzer, govet: govet.analyzer },
+        env: toolchains().env,
+        trusted: trustedFor(repo),
+      },
+    );
+    expect(result.skipped).toEqual([
+      { engine: 'staticcheck', reason: GO_UNSAVED },
+      { engine: 'govet', reason: GO_UNSAVED },
+    ]);
+    expect(result.findings).toEqual([]);
+    expect(staticcheck.prepare).not.toHaveBeenCalled();
+    expect(govet.prepare).not.toHaveBeenCalled();
+  });
+
+  it('skips the three engines without trust', async () => {
+    const repo = repoWith({ ...GO_REPO, [JAVA]: JAVA_TEXT, 'web/a.ts': 'export const a = 1;\n' });
+    const enginesDir = editorEngines();
+    const deps = (analyzers: AnalyzeFileDeps['analyzers']): AnalyzeFileDeps => ({
+      analyzers,
+      env: toolchains().env,
+    });
+    const pmd = recording('pmd', 'java');
+    const java = await analyzeFile(
+      input(repo, JAVA, { enabled: ['pmd'], enginesDir }),
+      deps({ pmd: pmd.analyzer }),
+    );
+    expect(java.skipped).toEqual([
+      { engine: 'pmd', reason: 'pmd runs in trusted workspaces only' },
+    ]);
+    expect(untrusted('pmd')).toBe('pmd runs in trusted workspaces only');
+    const staticcheck = recording('staticcheck', 'go');
+    const govet = recording('govet', 'go');
+    const go = await analyzeFile(
+      input(repo, GO, { enabled: ['staticcheck', 'govet'], enginesDir }),
+      deps({ staticcheck: staticcheck.analyzer, govet: govet.analyzer }),
+    );
+    expect(go.skipped).toEqual([
+      { engine: 'staticcheck', reason: untrusted('staticcheck') },
+      { engine: 'govet', reason: untrusted('govet') },
+    ]);
+    for (const spy of [pmd.prepare, staticcheck.prepare, govet.prepare]) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+    const ts = await analyzeFile(
+      input(repo, 'web/a.ts', { enabled: ['sonarjs'], enginesDir }),
+      deps({}),
+    );
+    expect(ts.skipped).toEqual([
+      { engine: 'sonarjs', reason: 'sonarjs runs in trusted workspaces only' },
+    ]);
+    expect(SONARJS_UNTRUSTED).toBe(untrusted('sonarjs'));
+  });
+
+  it('checks trust before it reads a repository ruleset', async () => {
+    const bad = RULESET.replace(
+      'category/java/bestpractices.xml/UnusedPrivateField',
+      'https://example.com/r.xml',
+    );
+    const repo = repoWith({ [JAVA]: JAVA_TEXT, 'config/bad.xml': bad });
+    const config = parseConfig({
+      version: 1,
+      analyzers: { pmd: { rulesets: ['config/bad.xml'] } },
+    });
+    const enginesDir = editorEngines();
+    const analyse = (deps: AnalyzeFileDeps) =>
+      analyzeFile(input(repo, JAVA, { enabled: ['pmd'], enginesDir, config }), deps);
+    const without = await analyse({ env: toolchains().env });
+    expect(without.skipped).toEqual([{ engine: 'pmd', reason: untrusted('pmd') }]);
+    // Trusted, the ruleset is read: the scan's configuration error.
+    const trusted = await analyse({ env: toolchains().env, trusted: trustedFor(repo) });
+    expect(trusted.skipped).toEqual([
+      {
+        engine: 'pmd',
+        reason:
+          'analyzers.pmd: ruleset config/bad.xml: rule ref "https://example.com/r.xml" is a URL (PMD would download it)',
+      },
+    ]);
+  });
+
+  it("confines the engines' environment against every workspace folder, on both passes", async () => {
+    const repo = repoWith({ ...GO_REPO, [JAVA]: JAVA_TEXT });
+    const second = tmp('qualor-lsp-second-folder-');
+    mkdirSync(path.join(second, 'bin'));
+    const own = toolchains();
+    const env = { PATH: [own.env.PATH, path.join(second, 'bin')].join(path.delimiter) };
+    const trusted = {
+      node: process.execPath,
+      folders: [...trustedFor(repo).folders, { root: second, uri: pathToFileURL(second).href }],
+    };
+    const pmd = recording('pmd', 'java');
+    const govet = recording('govet', 'go');
+    const enginesDir = editorEngines();
+    const onCopy = await analyzeFile(input(repo, JAVA, { enabled: ['pmd'], enginesDir }), {
+      analyzers: { pmd: pmd.analyzer },
+      env,
+      trusted,
+    });
+    const onDisk = await analyzeFile(input(repo, GO, { enabled: ['govet'], enginesDir }), {
+      analyzers: { govet: govet.analyzer },
+      env,
+      trusted,
+    });
+    expect([...onCopy.skipped, ...onDisk.skipped]).toEqual([]);
+    for (const [id, seen] of [
+      ['pmd', pmd.seen],
+      ['govet', govet.seen],
+    ] as const) {
+      expect(seen, id).toHaveLength(1);
+      expect(seen[0]?.ctx.env['PATH'], id).toBe(own.env.PATH);
+    }
+  });
+
+  it("maps the Go runner's and the toolchains' reasons", async () => {
+    const repo = repoWith({ ...GO_REPO, [JAVA]: JAVA_TEXT });
+    const trusted = trustedFor(repo);
+    const goEngines: LocalEngine[] = ['staticcheck', 'govet'];
+    const both = (reason: string) => goEngines.map((engine) => ({ engine, reason }));
+
+    // The real adapters; the CLI's QUALOR_GO_DIR holds a runner, the engines directory does not.
+    const elsewhere = tmp('qualor-lsp-go-dir-');
+    writeTree(elsewhere, { 'run.mjs': '// not this one\n' });
+    const noRunner = await analyzeFile(
+      input(repo, GO, { enabled: goEngines, enginesDir: editorEngines({ runner: false }) }),
+      { env: { ...toolchains().env, QUALOR_GO_DIR: elsewhere }, trusted },
+    );
+    expect(noRunner.skipped).toEqual(both('golang/run.mjs is not in the engines directory'));
+
+    // The real staticcheck adapter, its `go version` answered: it then looks for staticcheck.
+    const scanner = createGoAnalyzer('staticcheck');
+    const goVersion = (ctx: AnalyzerContext): AnalyzerContext => ({
+      ...ctx,
+      exec: () =>
+        Promise.resolve({
+          exitCode: 0,
+          timedOut: false,
+          durationMs: 1,
+          stdout: `go version go${GO_VERSION} linux/amd64\n`,
+          stderr: '',
+        }),
+    });
+    const noStaticcheck = await analyzeFile(
+      input(repo, GO, {
+        enabled: ['staticcheck'],
+        enginesDir: editorEngines({ staticcheck: false }),
+      }),
+      {
+        analyzers: {
+          staticcheck: { ...scanner, prepare: (ctx) => scanner.prepare(goVersion(ctx)) },
+        },
+        env: toolchains().env,
+        trusted,
+      },
+    );
+    expect(noStaticcheck.skipped).toEqual([
+      { engine: 'staticcheck', reason: 'staticcheck is not in the engines directory' },
+    ]);
+
+    const noGo = toolchains({ go: false }).env;
+    const goMissing = findGo(noGo, trusted.folders);
+    if (!('reason' in goMissing)) throw new Error('a go was found');
+    const withoutGo = await analyzeFile(
+      input(repo, GO, { enabled: goEngines, enginesDir: editorEngines() }),
+      { env: noGo, trusted },
+    );
+    expect(withoutGo.skipped).toEqual(both(goMissing.reason));
+
+    const noPmd = await analyzeFile(
+      input(repo, JAVA, { enabled: ['pmd'], enginesDir: editorEngines({ pmd: false }) }),
+      { env: toolchains({ java: false }).env, trusted },
+    );
+    expect(noPmd.skipped).toEqual([
+      { engine: 'pmd', reason: 'pmd/lib is not in the engines directory' },
+    ]);
+    const noJava = toolchains({ java: false }).env;
+    const javaMissing = findJava(noJava, trusted.folders);
+    if (!('reason' in javaMissing)) throw new Error('a java was found');
+    const withoutJava = await analyzeFile(
+      input(repo, JAVA, { enabled: ['pmd'], enginesDir: editorEngines() }),
+      { env: noJava, trusted },
+    );
+    expect(withoutJava.skipped).toEqual([{ engine: 'pmd', reason: javaMissing.reason }]);
+  });
+
+  it("masks a secret Gitleaks found in a Go engine's message, as qualor scan does", async () => {
+    // The secret is a printf argument on line 6: go vet's message quotes it. Line 7's does not.
+    const go = [
+      'package m',
+      '',
+      'import "fmt"',
+      '',
+      'func F() {',
+      `\tfmt.Printf("%d\\n", "${SECRET}")`,
+      '\tfmt.Printf("%s\\n", 1)',
+      '}',
+      '',
+    ].join('\n');
+    const repo = repoWith({ 'go.mod': GO_REPO['go.mod'], [GO]: go });
+    const analyzers = { gitleaks: fakeEngines().gitleaks, govet: fakeGovetEngine() };
+    // One normaliser over both engines: what the editor's two passes must add up to.
+    const report = await dryRunReport(repo, Object.values(analyzers), {});
+    const scan = reportRows(report, GO);
+    expect(scan.map((r) => `${r.ruleKey}@${r.startLine}`)).toEqual([
+      'govet:printf@6',
+      'gitleaks:fake-secret@6',
+      'govet:printf@7',
+    ]);
+    const onSecrets = vi.fn();
+    const result = await analyzeFile(
+      input(repo, GO, { enabled: ['gitleaks', 'govet'], enginesDir: editorEngines() }),
+      { analyzers, env: toolchains().env, trusted: trustedFor(repo), onSecrets },
+    );
+    expect(result.skipped).toEqual([]);
+    expect(localRows(result)).toEqual(scan);
+    const printf = result.findings.filter((f) => f.ruleKey === 'govet:printf');
+    expect(printf.map((f) => f.finding.message)).toEqual([
+      `fmt.Printf call has a wrong argument: fmt.Printf("%d\\n", "${REDACTED}")`,
+      'fmt.Printf call has a wrong argument: fmt.Printf("%s\\n", 1)',
+    ]);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+    expect(onSecrets).toHaveBeenCalledOnce();
+    expect(onSecrets).toHaveBeenCalledWith(expect.arrayContaining([SECRET]));
+  });
+
+  describe("the Go engines' warnings", () => {
+    /** An empty SARIF log, as the Go runner writes for a package with no finding. */
+    const EMPTY_SARIF = JSON.stringify({
+      version: '2.1.0',
+      runs: [{ tool: { driver: { name: 'go', version: '1.0.0', rules: [] } }, results: [] }],
+    });
+
+    /**
+     * A Go engine that logs `planned` at warn while it prepares (as the module plan does) and
+     * whose run, which exits 0 with no finding, has `configWarnings` (the runner's).
+     */
+    function warning(id: LocalEngine, planned: readonly string[], configured: readonly string[]) {
+      return analyzer(
+        id,
+        (ctx) => {
+          for (const line of planned) ctx.log.warn(line);
+          const prep = nodeRun(
+            ctx,
+            "require('fs').writeFileSync(process.argv[1], process.argv[2])",
+            [path.join(ctx.workDir, 'out.sarif'), EMPTY_SARIF],
+          );
+          if (!('run' in prep)) throw new Error('no run');
+          return Promise.resolve({
+            run: { ...prep.run, okExitCodes: [0], configWarnings: () => configured },
+          });
+        },
+        ['go'],
+      );
+    }
+
+    /** gitleaks (which finds SECRET) that also logs a warn line of its own. */
+    function gitleaksWarning(): Analyzer {
+      const gitleaks = fakeEngines().gitleaks;
+      return {
+        ...gitleaks,
+        prepare: (ctx) => {
+          ctx.log.warn('gitleaks: not a Go warning');
+          return gitleaks.prepare(ctx);
+        },
+      };
+    }
+
+    const goWithSecret = () =>
+      repoWith({ 'go.mod': GO_REPO['go.mod'], [GO]: `package m\n\nconst key = "${SECRET}"\n` });
+
+    it('keeps the runner and module-plan lines at the default log level, masked with the secrets the run found', async () => {
+      const repo = goWithSecret();
+      const lines: string[] = [];
+      const result = await analyzeFile(
+        input(repo, GO, { enabled: ['gitleaks', 'govet'], enginesDir: editorEngines() }),
+        {
+          analyzers: {
+            gitleaks: gitleaksWarning(),
+            govet: warning(
+              'govet',
+              ['go: module sub is not analysed: it needs Go 1.99'],
+              [`package example.com/m: could not import ${SECRET}`],
+            ),
+          },
+          env: toolchains().env,
+          trusted: trustedFor(repo),
+          log: createLogger('info', (t) => lines.push(t)),
+        },
+      );
+      expect(result.skipped).toEqual([]);
+      expect(result.findings.map((f) => f.ruleKey)).toEqual(['gitleaks:fake-secret']);
+      expect(result.warnings).toEqual([
+        { engine: 'govet', text: 'go: module sub is not analysed: it needs Go 1.99' },
+        { engine: 'govet', text: `package example.com/m: could not import ${REDACTED}` },
+      ]);
+      expect(JSON.stringify(result)).not.toContain(SECRET);
+      expect(lines).toEqual([]);
+    });
+
+    it('keeps at most 21 per engine, and none when the secret scan cannot be read', async () => {
+      const repo = repoWith(GO_REPO);
+      const many = Array.from({ length: 30 }, (_, i) => `package example.com/m/p${i}: not loaded`);
+      const result = await analyzeFile(
+        input(repo, GO, { enabled: ['staticcheck', 'govet'], enginesDir: editorEngines() }),
+        {
+          analyzers: {
+            staticcheck: warning('staticcheck', [], many),
+            govet: warning('govet', ['go: 2 Go file(s) outside every module are not analysed'], []),
+          },
+          env: toolchains().env,
+          trusted: trustedFor(repo),
+        },
+      );
+      expect(result.warnings.filter((w) => w.engine === 'staticcheck')).toEqual(
+        many.slice(0, 21).map((text) => ({ engine: 'staticcheck', text })),
+      );
+      expect(result.warnings.filter((w) => w.engine === 'govet')).toEqual([
+        { engine: 'govet', text: 'go: 2 Go file(s) outside every module are not analysed' },
+      ]);
+
+      const secretRepo = goWithSecret();
+      const unread = await analyzeFile(
+        input(secretRepo, GO, { enabled: ['gitleaks', 'govet'], enginesDir: editorEngines() }),
+        {
+          analyzers: {
+            gitleaks: {
+              ...fakeEngines().gitleaks,
+              prepare: () => collected({ version: '2.1.0', runs: 'none' }),
+            },
+            govet: warning('govet', [], [`package example.com/m: could not import ${SECRET}`]),
+          },
+          env: toolchains().env,
+          trusted: trustedFor(secretRepo),
+        },
+      );
+      expect(unread.skipped.map((s) => s.engine)).toEqual(['gitleaks']);
+      expect(unread.warnings).toEqual([]);
+    });
+
+    it('is empty for every other engine and path', async () => {
+      const repo = repoWith({ ...GO_REPO, 'app/a.py': 'import os\n' });
+      const py = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks'] }), {
+        analyzers: { gitleaks: gitleaksWarning() },
+      });
+      expect(py.warnings).toEqual([]);
+      const unsaved = await analyzeFile(
+        input(repo, GO, { enabled: ['govet'], enginesDir: editorEngines(), text: `${GO_TEXT}\n` }),
+        {
+          analyzers: { govet: warning('govet', ['go: never'], ['never']) },
+          env: toolchains().env,
+          trusted: trustedFor(repo),
+        },
+      );
+      expect(unsaved.skipped).toEqual([{ engine: 'govet', reason: GO_UNSAVED }]);
+      expect(unsaved.warnings).toEqual([]);
+    });
+  });
+
+  it("drops a Go engine's free text when the secret scan's output cannot be read, as qualor scan does", async () => {
+    const repo = repoWith({
+      'go.mod': GO_REPO['go.mod'],
+      [GO]: `package m\n\nimport "fmt"\n\nfunc F() {\n\tfmt.Printf("%d\\n", "${SECRET}")\n}\n`,
+    });
+    const gitleaks: Analyzer = {
+      ...fakeEngines().gitleaks,
+      prepare: () => collected({ version: '2.1.0', runs: 'none' }),
+    };
+    const result = await analyzeFile(
+      input(repo, GO, { enabled: ['gitleaks', 'govet'], enginesDir: editorEngines() }),
+      {
+        analyzers: { gitleaks, govet: fakeGovetEngine() },
+        env: toolchains().env,
+        trusted: trustedFor(repo),
+      },
+    );
+    expect(result.skipped).toEqual([
+      { engine: 'gitleaks', reason: 'SARIF output does not match SARIF 2.1.0' },
+    ]);
+    expect(result.findings.map((f) => [f.ruleKey, f.finding.message])).toEqual([
+      ['govet:printf', 'printf'],
+    ]);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it('rejects on abort only once both passes have settled, leaving no process and no run directory', async () => {
+    const repo = repoWith(GO_REPO);
+    const workDir = tmp('qualor-lsp-work-');
+    const outside = tmp('qualor-lsp-outside-');
+    const pidFile = (id: LocalEngine) => path.join(outside, `${id}.pid`);
+    const hanging = (id: LocalEngine, languages: Analyzer['languages']) =>
+      analyzer(
+        id,
+        (ctx) =>
+          Promise.resolve(
+            nodeRun(
+              ctx,
+              "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);",
+              [pidFile(id)],
+            ),
+          ),
+        languages,
+      );
+    const env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'),
+      ),
+      ...toolchains().env,
+    };
+    const controller = new AbortController();
+    const run = analyzeFile(
+      input(repo, GO, {
+        enabled: ['gitleaks', 'govet'],
+        enginesDir: editorEngines(),
+        workDir,
+        signal: controller.signal,
+      }),
+      {
+        // gitleaks runs on the copy, go vet on the disk: one process in each pass.
+        analyzers: { gitleaks: hanging('gitleaks', []), govet: hanging('govet', ['go']) },
+        env,
+        trusted: trustedFor(repo),
+      },
+    );
+    const started = (id: LocalEngine) =>
+      existsSync(pidFile(id)) && readFileSync(pidFile(id), 'utf8') !== '';
+    await vi.waitFor(
+      () => {
+        if (!started('gitleaks') || !started('govet')) throw new Error('not yet');
+      },
+      { timeout: 15_000, interval: 50 },
+    );
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(readdirSync(workDir)).toEqual([]);
+    for (const id of ['gitleaks', 'govet'] as const) {
+      expect(alive(Number(readFileSync(pidFile(id), 'utf8'))), id).toBe(false);
+    }
+  });
+
+  it('lists results in LOCAL_ENGINES order', async () => {
+    const repo = repoWith({ [JAVA]: JAVA_TEXT });
+    // An empty engines directory: every engine that applies to the file is skipped.
+    const result = await analyzeFile(
+      input(repo, JAVA, { enabled: LOCAL_ENGINES, enginesDir: tmp('qualor-lsp-empty-') }),
+      { env: toolchains().env, trusted: trustedFor(repo) },
+    );
+    expect(result.skipped.map((s) => s.engine)).toEqual(['qualor', 'quality', 'gitleaks', 'pmd']);
   });
 });
 
@@ -504,6 +1172,7 @@ describe('analyzeFile', () => {
         findings: [],
         skipped: [],
         timingsMs: {},
+        warnings: [],
       });
     }
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
@@ -603,6 +1272,7 @@ describe('analyzeFile', () => {
       findings: [],
       skipped: ALL.map((engine) => ({ engine, reason: TOO_LARGE })),
       timingsMs: {},
+      warnings: [],
     });
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     expect(readdirSync(workDir)).toEqual([]);

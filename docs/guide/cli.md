@@ -150,12 +150,14 @@ extension is not released yet.
 | Flag | Meaning |
 | --- | --- |
 | `--stdio` | Speak LSP over stdin and stdout, the only transport. |
-| `--engines-dir DIR` | Absolute directory with the engines OpenGrep, Gitleaks, Ruff and ast-grep, and the sonarjs check (`sonarjs/worker.mjs`). Engines come only from here, never from `PATH` or the repository. Without it, no local analysis runs. |
+| `--engines-dir DIR` | Absolute directory with the engines OpenGrep, Gitleaks, Ruff and ast-grep, the sonarjs check (`sonarjs/worker.mjs`), PMD (`pmd/`), staticcheck and Qualor's Go runner (`golang/run.mjs`). Engines come only from here, never from `PATH` or the repository. Without it, no local analysis runs. |
 | `--rules-dir DIR` | Absolute directory of Qualor's security rules pack. Without it, Qualor's security rules do not run locally. |
-| `--node FILE` | Absolute path of the Node that runs the sonarjs check of JavaScript and TypeScript files. The extension passes it in a trusted workspace only; it is never taken from the repository. Without it, sonarjs does not run in the editor. |
+| `--node FILE` | Absolute path of the Node that runs the sonarjs check of JavaScript and TypeScript files. The extension passes it in a trusted workspace only; it is never taken from the repository. Without it, sonarjs does not run in the editor. PMD, staticcheck and go vet also run only when it is given. |
 | `--log-file FILE` | Append the log here. It never holds a token or a secret. |
 
 With a server URL and a token from the editor, it also shows that server's issues next to the local findings. It calls only that server.
+
+PMD, staticcheck and go vet run when a file is opened or saved, not while you type. PMD uses your Java 17 or newer (`JAVA_HOME`, else `java` on `PATH`); staticcheck and go vet use your Go toolchain (`GOROOT`, else `go` on `PATH`), its module cache and build cache, and never download a module or a toolchain. A `java` or `go` inside the workspace is never run. While a Go file has unsaved changes, staticcheck and go vet wait for the save. They do not read settings made with `go env -w` (GOFLAGS, GOPROXY, GOMODCACHE): they use `GOMODCACHE`, `GOPATH` or the default module cache, offline.
 
 It exits 0 after the editor's `shutdown` and `exit`, 1 when the editor goes away without them, and
 2 on a usage error.

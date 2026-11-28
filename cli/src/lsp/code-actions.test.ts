@@ -111,6 +111,7 @@ describe('LOCAL_ONLY', () => {
       ],
       skipped: [],
       timingsMs: {},
+      warnings: [],
     };
     const out = await LOCAL_ONLY.diagnostics(input(result), token);
     expect(out).toHaveLength(1);
