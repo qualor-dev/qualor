@@ -107,7 +107,8 @@ function diskBinaries(
 
 /**
  * The on-disk engines' pass (`pass` runs them where it is told): the saved package in the folder,
- * which they only read, from a run directory of their own, removed once `pass` has settled. `size`
+ * which they only read, from a run directory of their own, removed once `pass` has settled. The
+ * site's `readLines` reads the folder, so what `pass` returns may use the site after that. `size`
  * is the saved file's, which the buffer equals. Qualor's Go runner is the engines directory's,
  * whatever QUALOR_GO_DIR the CLI's environment names.
  */

@@ -19,7 +19,7 @@ import {
   gitleaksRepoFiles,
 } from '../analyzers/gitleaks';
 import { GO_RUNNER_NOT_INSTALLED, goToolNotInstalled } from '../analyzers/golang';
-import { fileLines, normalizeCaptures } from '../analyzers/normalize';
+import { fileLines, normalizeCaptures, type FoundSecrets } from '../analyzers/normalize';
 import { AST_GREP_NOT_INSTALLED } from '../analyzers/qualor-quality';
 import {
   createQualorAnalyzer,
@@ -38,7 +38,7 @@ import {
   runAnalyzers,
   type ProbeCache,
 } from '../analyzers/runner';
-import type { Analyzer } from '../analyzers/types';
+import type { Analyzer, SarifCapture } from '../analyzers/types';
 import {
   MAX_ANALYZED_BYTES,
   scopeOne,
@@ -510,7 +510,14 @@ interface Pass {
   findings: ReportFinding[];
   /** The secret texts its engines found, and whether a secret engine's output could not be read. */
   secrets: { texts: readonly string[]; unknown: boolean };
+  /** The same secrets, as the other pass's normalisation folds them in (`foreignSecrets`). */
+  found: FoundSecrets;
 }
+
+/** A pass whose engines have run, normalised once the other pass's secrets are known. */
+type Normalise = (foreign: FoundSecrets | undefined) => Pass;
+
+const NO_SECRETS: FoundSecrets = { regions: [], texts: [], fragments: [], unknown: false };
 
 /** Where the engines of a pass run: the root and the file they see, and how they find binaries. */
 export interface PassSite {
@@ -523,7 +530,8 @@ export interface PassSite {
   readLines: (repoPath: string) => readonly string[] | null;
 }
 
-async function runPass(r: Run, site: PassSite): Promise<Pass> {
+/** The engines of a pass at its site; then `normalise` gives what they found. */
+async function runPass(r: Run, site: PassSite): Promise<Normalise> {
   const { config, signal } = r.input;
   const captures = await runAnalyzers(r.analyzers, {
     root: site.root,
@@ -540,7 +548,21 @@ async function runPass(r: Run, site: PassSite): Promise<Pass> {
     ...(r.probes !== undefined && { probes: r.probes }),
   });
   signal.throwIfAborted();
+  return (foreign) => normalise(r, site, captures, foreign);
+}
+
+/**
+ * The captures of a pass normalised as the scan normalises them, with `foreign` (the other pass's
+ * secrets) folded in as one normaliser over both passes would.
+ */
+function normalise(
+  r: Run,
+  site: PassSite,
+  captures: readonly SarifCapture[],
+  foreign: FoundSecrets | undefined,
+): Pass {
   const secrets: Pass['secrets'] = { texts: [], unknown: false };
+  let found = NO_SECRETS;
   const normalized = normalizeCaptures(captures, {
     repoRoot: site.root,
     readLines: site.readLines,
@@ -550,18 +572,24 @@ async function runPass(r: Run, site: PassSite): Promise<Pass> {
       secrets.texts = texts;
       secrets.unknown = unknown;
     },
+    onFoundSecrets: (f) => {
+      found = f;
+    },
+    ...(foreign !== undefined && { foreignSecrets: foreign }),
   });
   return {
     engines: normalized.engines,
     ids: captures.map((c) => c.variant ?? c.engineId),
     findings: normalized.findings,
     secrets,
+    found,
   };
 }
 
 /**
- * The engines on a private copy of the buffer (and, for Gitleaks, the repository files it reads).
- * The copy is removed once the runner has settled, so no engine process still holds it.
+ * The engines on a private copy of the buffer (and, for Gitleaks, the repository files it reads),
+ * normalised while the copy exists. The copy is removed once the runner has settled, so no engine
+ * process still holds it.
  */
 async function runOnCopy(r: Run, bytes: Uint8Array): Promise<Pass> {
   const { root, relPath, config, engines, workDir } = r.input;
@@ -574,7 +602,7 @@ async function runOnCopy(r: Run, bytes: Uint8Array): Promise<Pass> {
     }
     const file: ScopeFile = { ...r.file, absPath, size: bytes.length };
     const rootLines = fileLines(root);
-    return await runPass(r, {
+    const normalised = await runPass(r, {
       root: mirrorRoot,
       file,
       env: r.env,
@@ -583,28 +611,39 @@ async function runOnCopy(r: Run, bytes: Uint8Array): Promise<Pass> {
         BINARIES.has(name) ? resolveEngine(engines.enginesDir, name, { root }) : null,
       readLines: (p) => (p === file.path ? readSourceLines(absPath) : rootLines(p)),
     });
+    return normalised(undefined);
   } finally {
     releaseWorkDir(runDir, r.log);
   }
 }
 
 /**
- * The passes, run at the same time and all settled (so no engine of the analysis still runs when
- * this returns or rejects), with the first rejection rethrown. Their engine log lines are held in
- * one log and written once every secret any of them found is known, masked with all of them;
- * secret rule ids are scrubbed with all of them too.
+ * The copy pass and the disk pass, run at the same time and both settled (so no engine of the
+ * analysis still runs when this returns or rejects), with the first rejection rethrown. The disk
+ * pass is normalised last, with the copy's secrets folded in: its findings are those one normaliser
+ * over both passes gives (`qualor scan`'s). The copy needs none of the disk pass's secrets, since
+ * no engine there finds any (only Gitleaks and Qualor's security rules do, on the copy). Their
+ * engine log lines are held in one log and written once every secret any of them found is known,
+ * masked with all of them; secret rule ids are scrubbed with all of them too.
  */
 async function runPasses(
-  passes: readonly ((logger: Logger) => Promise<Pass>)[],
+  passes: {
+    copy: ((logger: Logger) => Promise<Pass>) | null;
+    disk: ((logger: Logger) => Promise<Normalise>) | null;
+  },
   log: Logger,
   onSecrets: AnalyzeFileDeps['onSecrets'],
-): Promise<Omit<Pass, 'secrets'>> {
+): Promise<Pick<Pass, 'engines' | 'ids' | 'findings'>> {
   const held = heldLog(log);
   try {
-    const settled = await Promise.allSettled(passes.map((pass) => pass(held.logger)));
-    const failed = settled.find((s) => s.status === 'rejected');
-    if (failed !== undefined) throw failed.reason;
-    const done = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []));
+    const [copy, disk] = await Promise.allSettled([
+      passes.copy?.(held.logger) ?? null,
+      passes.disk?.(held.logger) ?? null,
+    ]);
+    if (copy.status === 'rejected') throw copy.reason;
+    if (disk.status === 'rejected') throw disk.reason;
+    const copied = copy.value;
+    const done = [copied, disk.value?.(copied?.found) ?? null].filter((p) => p !== null);
     const texts = [...new Set(done.flatMap((p) => p.secrets.texts))];
     if (texts.length > 0) onSecrets?.(texts);
     if (!done.some((p) => p.secrets.unknown)) held.write(texts);
@@ -682,17 +721,22 @@ export async function analyzeFile(
   }
 
   const run = { input, file: scope.file, env, log, probes: deps.probes };
-  const passes: ((logger: Logger) => Promise<Pass>)[] = [];
-  if (onCopy.length > 0) {
-    passes.push((logger) => runOnCopy({ ...run, analyzers: onCopy, logger }, bytes));
-  }
-  if (onDisk.length > 0) {
-    const on = { file: scope.file, size: bytes.length, env, tools, node: deps.trusted?.node, log };
-    passes.push((logger) =>
-      runOnDisk(input, on, (site) => runPass({ ...run, analyzers: onDisk, logger }, site)),
-    );
-  }
-  const ran = await runPasses(passes, log, deps.onSecrets);
+  const on = { file: scope.file, size: bytes.length, env, tools, node: deps.trusted?.node, log };
+  const ran = await runPasses(
+    {
+      copy:
+        onCopy.length === 0
+          ? null
+          : (logger) => runOnCopy({ ...run, analyzers: onCopy, logger }, bytes),
+      disk:
+        onDisk.length === 0
+          ? null
+          : (logger) =>
+              runOnDisk(input, on, (site) => runPass({ ...run, analyzers: onDisk, logger }, site)),
+    },
+    log,
+    deps.onSecrets,
+  );
   const timingsMs: AnalyzeFileResult['timingsMs'] = {};
   const qualityRules = new Set<string>();
   ran.engines.forEach((e, i) => {

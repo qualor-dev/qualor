@@ -34,6 +34,7 @@ import { commitAll, initRepo } from '../../test/git';
 import {
   dryRunReport,
   fakeEngines,
+  fakeGovetEngine,
   fakeQualityEngine,
   localRows,
   reportRows,
@@ -546,6 +547,72 @@ describe('analyzeFile with PMD, staticcheck and go vet', () => {
       { env: noJava, trusted },
     );
     expect(withoutJava.skipped).toEqual([{ engine: 'pmd', reason: javaMissing.reason }]);
+  });
+
+  it("masks a secret Gitleaks found in a Go engine's message, as qualor scan does", async () => {
+    // The secret is a printf argument on line 6: go vet's message quotes it. Line 7's does not.
+    const go = [
+      'package m',
+      '',
+      'import "fmt"',
+      '',
+      'func F() {',
+      `\tfmt.Printf("%d\\n", "${SECRET}")`,
+      '\tfmt.Printf("%s\\n", 1)',
+      '}',
+      '',
+    ].join('\n');
+    const repo = repoWith({ 'go.mod': GO_REPO['go.mod'], [GO]: go });
+    const analyzers = { gitleaks: fakeEngines().gitleaks, govet: fakeGovetEngine() };
+    // One normaliser over both engines: what the editor's two passes must add up to.
+    const report = await dryRunReport(repo, Object.values(analyzers), {});
+    const scan = reportRows(report, GO);
+    expect(scan.map((r) => `${r.ruleKey}@${r.startLine}`)).toEqual([
+      'govet:printf@6',
+      'gitleaks:fake-secret@6',
+      'govet:printf@7',
+    ]);
+    const onSecrets = vi.fn();
+    const result = await analyzeFile(
+      input(repo, GO, { enabled: ['gitleaks', 'govet'], enginesDir: editorEngines() }),
+      { analyzers, env: toolchains().env, trusted: trustedFor(repo), onSecrets },
+    );
+    expect(result.skipped).toEqual([]);
+    expect(localRows(result)).toEqual(scan);
+    const printf = result.findings.filter((f) => f.ruleKey === 'govet:printf');
+    expect(printf.map((f) => f.finding.message)).toEqual([
+      `fmt.Printf call has a wrong argument: fmt.Printf("%d\\n", "${REDACTED}")`,
+      'fmt.Printf call has a wrong argument: fmt.Printf("%s\\n", 1)',
+    ]);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+    expect(onSecrets).toHaveBeenCalledOnce();
+    expect(onSecrets).toHaveBeenCalledWith(expect.arrayContaining([SECRET]));
+  });
+
+  it("drops a Go engine's free text when the secret scan's output cannot be read, as qualor scan does", async () => {
+    const repo = repoWith({
+      'go.mod': GO_REPO['go.mod'],
+      [GO]: `package m\n\nimport "fmt"\n\nfunc F() {\n\tfmt.Printf("%d\\n", "${SECRET}")\n}\n`,
+    });
+    const gitleaks: Analyzer = {
+      ...fakeEngines().gitleaks,
+      prepare: () => collected({ version: '2.1.0', runs: 'none' }),
+    };
+    const result = await analyzeFile(
+      input(repo, GO, { enabled: ['gitleaks', 'govet'], enginesDir: editorEngines() }),
+      {
+        analyzers: { gitleaks, govet: fakeGovetEngine() },
+        env: toolchains().env,
+        trusted: trustedFor(repo),
+      },
+    );
+    expect(result.skipped).toEqual([
+      { engine: 'gitleaks', reason: 'SARIF output does not match SARIF 2.1.0' },
+    ]);
+    expect(result.findings.map((f) => [f.ruleKey, f.finding.message])).toEqual([
+      ['govet:printf', 'printf'],
+    ]);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
   });
 
   it('rejects on abort only once both passes have settled, leaving no process and no run directory', async () => {

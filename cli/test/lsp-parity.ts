@@ -210,6 +210,16 @@ const RUFF_RULES: readonly FakeRule[] = [
   },
 ];
 
+/** go vet's printf check: its message quotes the call, as go vet quotes the argument it objects to. */
+const GOVET_RULES: readonly FakeRule[] = [
+  {
+    id: 'printf',
+    description: 'printf',
+    pattern: /\bfmt\.Printf\(/g,
+    message: (_m, line) => `fmt.Printf call has a wrong argument: ${line.trim()}`,
+  },
+];
+
 /** The results of `rules` on one file, as lines the normaliser reads them (UTF-8, else Latin-1). */
 function fileResults(rules: readonly FakeRule[], root: string, f: ScopeFile): unknown[] {
   const uri = path
@@ -304,6 +314,20 @@ export function fakeQualityEngine(): Analyzer {
       );
       if (main.length === 0) return Promise.resolve({ skip: 'no main files in scope' });
       return collected('qualor-quality-fake', QUALITY_RULES, ctx, main);
+    },
+  };
+}
+
+/** A stand-in for go vet: GOVET_RULES on the Go files, as the scan and the editor's disk pass see them. */
+export function fakeGovetEngine(): Analyzer {
+  return {
+    id: 'govet',
+    languages: ['go'],
+    ruleLanguages: ['go'],
+    prepare: (ctx) => {
+      const go = ctx.files.filter((f) => f.language === 'go');
+      if (go.length === 0) return Promise.resolve({ skip: 'no Go file in scope' });
+      return collected('govet', GOVET_RULES, ctx, go);
     },
   };
 }
