@@ -793,6 +793,88 @@ describe('ConnectedMode', () => {
     expect(port.lastBinding(FOLDER)).toMatchObject({ state: 'connected', message: null });
   });
 
+  it('holds the triggers that arrive during a slow failing bind for the backoff: one request per window, each failure counted once', async () => {
+    let clock = 1_000_000;
+    const { fake, port, mode, f, pull, versions } = await bound({
+      options: { now: () => clock },
+    });
+    fake.fail('version', 503, 'UNAVAILABLE', { count: 2 });
+    fake.delay('version', 200);
+    const asked = versions();
+    // While the failing bind waits for its answer, the user types and the window gets focus.
+    mode.refresh();
+    await vi.waitFor(() => expect(versions()).toBe(asked + 1));
+    await pull();
+    mode.refresh();
+    mode.foldersChanged([f]);
+    await pull();
+    await mode.idle();
+    expect(versions()).toBe(asked + 1);
+    expect(port.lastBinding(FOLDER)?.state).toBe('error');
+
+    clock += BACKOFF_MS[0]! - 1;
+    mode.refresh();
+    await pull();
+    await mode.idle();
+    expect(versions()).toBe(asked + 1);
+    clock += 1;
+    // The retry fails slowly too; the triggers during it wait again.
+    await pull();
+    await vi.waitFor(() => expect(versions()).toBe(asked + 2));
+    await pull();
+    mode.refresh();
+    await mode.idle();
+    expect(versions()).toBe(asked + 2);
+
+    // Counted once, the second failure waits BACKOFF_MS[1], not BACKOFF_MS[2].
+    clock += BACKOFF_MS[1]! - 1;
+    mode.refresh();
+    await mode.idle();
+    expect(versions()).toBe(asked + 2);
+    clock += 1;
+    mode.refresh();
+    await mode.idle();
+    expect(versions()).toBe(asked + 3);
+    expect(port.lastBinding(FOLDER)?.state).toBe('connected');
+  });
+
+  it('does not ask qualor/selectProject again at once for a refresh that came while the picker was open', async () => {
+    const REMOTE = 'https://git.example.com/acme/x.git';
+    const { fake, port, git, mode, origin } = await setup({
+      state: {
+        projects: [PROJECT_X, PROJECT_Y],
+        repositories: { [REMOTE]: [refOf(PROJECT_X), refOf(PROJECT_Y)] },
+      },
+    });
+    git.state.remote = REMOTE;
+    let answer: (r: SelectProjectResult) => void = () => undefined;
+    // The first picker stays open until the test answers; any later one is dismissed at once.
+    port.answer(() =>
+      port.selects.length > 1
+        ? Promise.resolve({ projectId: null })
+        : new Promise<SelectProjectResult>((resolve) => {
+            answer = resolve;
+          }),
+    );
+    mode.setToken({ serverUrl: fake.url, accessToken: TOKEN, kind: 'pat' });
+    mode.foldersChanged([folder({ serverUrl: fake.url, key: null })]);
+    await vi.waitFor(() => expect(port.selects).toHaveLength(1));
+    mode.refresh();
+    mode.refresh();
+    answer({ projectId: null });
+    await mode.idle();
+    expect(port.selects).toHaveLength(1);
+    expect(port.lastBinding(FOLDER)?.message).toBe(
+      `No project on ${origin} is bound to this folder`,
+    );
+    // The next trigger asks again (§C8, F10).
+    port.answer(() => Promise.resolve({ projectId: PROJECT }));
+    mode.refresh();
+    await mode.idle();
+    expect(port.selects).toHaveLength(2);
+    expect(port.lastBinding(FOLDER)?.state).toBe('connected');
+  });
+
   it('retries a first bind that could not reach the server on a pull after the backoff', async () => {
     let clock = 1_000_000;
     const { fake, port, mode, origin, versions } = await setup({ options: { now: () => clock } });

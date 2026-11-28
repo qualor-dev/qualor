@@ -60,7 +60,7 @@ export interface FakeQualor {
     code: string,
     o?: { count?: number; headers?: Record<string, string>; title?: string; detail?: string },
   ): void;
-  /** Every request to `route` waits this long before it is answered. */
+  /** Every request to `route` waits this long for its answer, a `fail` failure included. */
   delay(route: keyof ConnectedApi, ms: number): void;
 }
 
@@ -397,22 +397,24 @@ export async function startFakeQualor(
       res.end();
       return;
     }
+    // The failure is chosen on arrival; the delay holds a failure back as it holds an answer.
     const queue = failures.get(route);
     const next = queue?.[0];
     if (next !== undefined) {
       next.count -= 1;
       if (next.count <= 0) queue?.shift();
-      return problemDoc(res, next.status, next.code, {
+    }
+    const respond = () => {
+      if (next === undefined) return answer(res, recorded, route, parts, url);
+      problemDoc(res, next.status, next.code, {
         title: next.title,
         detail: next.detail,
         headers: next.headers,
       });
-    }
+    };
     const wait = delays.get(route);
-    if (wait === undefined) return answer(res, recorded, route, parts, url);
-    setTimeout(() => {
-      answer(res, recorded, route, parts, url);
-    }, wait);
+    if (wait === undefined) return respond();
+    setTimeout(respond, wait);
   });
 
   const fake: FakeQualor = {

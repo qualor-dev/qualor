@@ -221,10 +221,13 @@ const GATED: ReadonlySet<BindReason> = new Set<BindReason>(['refresh', 'retry', 
  * One workspace folder's connection to its server: which server, token, project, branch and AI;
  * its issue and profile caches; the merge into diagnostics; its server actions and requests.
  *
- * One bind runs at a time; a trigger during a bind runs one more after it. Nothing here starts a
- * timer (contracts §C8: the extension sends qualor/refresh): after a failure that may pass, the
- * next trigger once `BACKOFF_MS[n]` has passed binds again. Every request carries the session's
- * signal, which a change of inputs and `dispose` abort.
+ * One bind runs at a time. A trigger during a bind is held until it ends: a new folder, new inputs,
+ * a token change or a lost project bind once more at once; a refresh or a branch change only when
+ * the backoff allows it and the bind did not just ask the user for the project; a retry is dropped
+ * (the bind it waited for has just run). Nothing here starts a timer (contracts §C8: the extension
+ * sends qualor/refresh): after a failure that may pass, the next trigger once `BACKOFF_MS[n]` has
+ * passed binds again. Every request carries the session's signal, which new inputs and `dispose`
+ * abort.
  */
 export class FolderSession {
   private inputs: FolderInputs;
@@ -236,7 +239,10 @@ export class FolderSession {
   private generation = 0;
   private controller = new AbortController();
   private running: Promise<void> | null = null;
-  private again = false;
+  /** The triggers that came while a bind ran. */
+  private readonly pending = new Set<BindReason>();
+  /** The bind running asked qualor/selectProject. */
+  private asked = false;
   private gate: BackoffGate;
   /** The last bind failed on its way to the server: the next trigger after the backoff retries. */
   private retry = false;
@@ -300,7 +306,7 @@ export class FolderSession {
   bind(reason: BindReason): Promise<void> {
     if (this.disposed || (GATED.has(reason) && !this.gate.open())) return Promise.resolve();
     if (this.running !== null) {
-      this.again = true;
+      this.pending.add(reason);
       return this.running;
     }
     const run = this.loop().finally(() => {
@@ -403,7 +409,8 @@ export class FolderSession {
 
   private async loop(): Promise<void> {
     do {
-      this.again = false;
+      this.pending.clear();
+      this.asked = false;
       try {
         await this.bindOnce();
       } catch (err) {
@@ -411,7 +418,15 @@ export class FolderSession {
         const why = err instanceof Error ? `${err.name}: ${err.message}` : 'unknown error';
         this.deps.port.log.error(`binding ${this.uri} failed (${why})`);
       }
-    } while (this.again && !this.disposed);
+    } while (!this.disposed && this.rerun());
+  }
+
+  /** Whether the triggers held during the bind that just ended bind once more now. */
+  private rerun(): boolean {
+    const held = [...this.pending];
+    if (held.some((r) => !GATED.has(r))) return true;
+    const waits = held.some((r) => r === 'refresh' || r === 'branch');
+    return waits && this.gate.open() && !this.asked;
   }
 
   /** Ends the requests of the current inputs: a bind still on its way finds itself stale. */
@@ -708,6 +723,7 @@ export class FolderSession {
       const parsed = selectAnswerSchema.safeParse(r);
       return parsed.success ? parsed.data.projectId : null;
     };
+    this.asked = true;
     let answer: Promise<string | null>;
     try {
       answer = this.deps.port.selectProject(params).then(read, () => {
