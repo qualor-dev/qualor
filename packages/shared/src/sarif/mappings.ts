@@ -121,14 +121,14 @@ const semgrep: EngineMapping = {
 };
 
 /**
- * Qualor's own security rules (plan 6B-1, report-format.md §7.1): always security; kind and
- * severity from the pack manifest, which the CLI's transform copied into the rule's properties.
+ * Qualor's own rules (plan 6B-1, report-format.md §7.1): security unless the manifest says
+ * otherwise (0.18-7 quality rules); kind, severity and quality from the pack manifest, which the CLI's transform copied into the rule's properties.
  * OpenGrep's level is never used: every result takes its rule's severity.
  */
 const qualor: EngineMapping = {
   rule: (r) => {
     const meta = qualorRuleMeta(r.properties);
-    return { quality: 'security', kind: meta.kind, defaultSeverity: meta.severity };
+    return { quality: meta.quality, kind: meta.kind, defaultSeverity: meta.severity };
   },
   severity: (_result, r) => qualorRuleMeta(r?.properties).severity,
   redactRegion: redactsSecret,

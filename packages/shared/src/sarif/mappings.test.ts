@@ -652,6 +652,12 @@ describe('qualor (report-format.md §7.1, plan 6B-1)', () => {
     expect(m.severity!({ ruleId: 'java/sql-injection', level: 'error' } as never, r)).toBe('high');
   });
 
+  it('takes the quality the manifest names (0.18-7), security without it', () => {
+    const r = rule('csharp/nan-comparison', { qualorQuality: 'maintainability' });
+    expect(m.rule!(r)).toMatchObject({ quality: 'maintainability' });
+    expect(m.rule!(rule('csharp/x'))).toMatchObject({ quality: 'security' });
+  });
+
   it('falls back to issue/medium without valid metadata, and never throws', () => {
     for (const r of [
       rule('java/x'),
