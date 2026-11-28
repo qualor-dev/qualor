@@ -259,6 +259,26 @@ describe('sanitizeMarkdown', () => {
     );
   });
 
+  it('pairs code spans as markdown does: a backslash inside code escapes nothing', () => {
+    const spans = (md: string): string[] => {
+      const found: string[] = [];
+      const walk = (tokens: readonly Token[] | undefined): void => {
+        for (const t of tokens ?? []) {
+          if (t.type === 'codespan') found.push((t as Tokens.Codespan).text);
+          walk((t as Token & { tokens?: Token[] }).tokens);
+        }
+      };
+      walk(Lexer.lex(md));
+      return found;
+    };
+    const path = 'Use `\\` to escape, and `C:\\dir\\` is a path.';
+    expect(spans(path)).toEqual(['\\', 'C:\\dir\\']);
+    expect(sanitizeMarkdown(path)).toBe('Use ` \\ ` to escape\\, and ` C:\\dir\\ ` is a path\\.');
+    for (const md of [path, '`foo\\`bar`', '\\``a`', '`a\\\\`', '``a\\``b``', '`a\\` `b\\`']) {
+      expect(spans(safe(md)), md).toEqual(spans(md));
+    }
+  });
+
   it('drops bidi, zero-width, tag and soft-hyphen characters and turns controls into spaces', () => {
     expect(sanitizeMarkdown('a\u202eb\u200bc\u061cd\u00ade\u180ef\u{E0041}g\ufeffh')).toBe(
       'a bc defgh',
@@ -391,6 +411,7 @@ describe('sanitizeMarkdown', () => {
     'a@b.test',
     '\n```\n',
     '\n~~~\n',
+    '\\`',
   ];
   function fuzzSample(seed: number, count: number): string[] {
     const rand = prng(seed);

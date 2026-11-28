@@ -16,7 +16,8 @@ import { MAX_MARKDOWN_CHARS } from './limits';
  *   an info string reduced to a language word; the content is copied as it is and is inert;
  * - ATX headings, list items (up to three levels deep) and block quotes (up to three levels), written
  *   with their marker and the text after it;
- * - code spans on one line, written with the shared code-span helper;
+ * - code spans on one line (a backtick run closed by the next run of the same length; a backslash
+ *   escapes an opening backtick, never a closing one), written with the shared helper;
  * - links `[text](https://...)` whose target is an absolute http(s) URL, written `[text](<url>)`.
  *
  * Everything else is text in which every ASCII punctuation character is backslash-escaped. So no
@@ -91,23 +92,16 @@ function closingBracket(text: string, from: number): number {
   return -1;
 }
 
-/** The backtick runs of `text` as [start, length], and for each the next run of the same length. */
-function backtickRuns(text: string): { start: number; length: number; next: number }[] {
-  const runs: { start: number; length: number; next: number }[] = [];
+/**
+ * Where the backtick runs of `text` start, by run length, in order. A backslash escapes nothing
+ * inside code (CommonMark), so a run that closes a code span may follow one.
+ */
+function backtickRuns(text: string): Map<number, number[]> {
+  const runs = new Map<number, number[]>();
   for (const m of text.matchAll(/`+/g)) {
-    // a backtick after an odd number of backslashes is an escape, not part of a run
-    let slashes = 0;
-    while (m.index - slashes > 0 && text.charAt(m.index - slashes - 1) === '\\') slashes++;
-    const skip = slashes % 2;
-    if (m[0].length > skip)
-      runs.push({ start: m.index + skip, length: m[0].length - skip, next: -1 });
-  }
-  const latest = new Map<number, number>();
-  for (let k = runs.length - 1; k >= 0; k--) {
-    const run = runs[k];
-    if (run === undefined) continue;
-    run.next = latest.get(run.length) ?? -1;
-    latest.set(run.length, k);
+    const starts = runs.get(m[0].length);
+    if (starts === undefined) runs.set(m[0].length, [m.index]);
+    else starts.push(m.index);
   }
   return runs;
 }
@@ -134,24 +128,32 @@ function linkAt(text: string, i: number): { end: number; out: string } | null {
 /** One line of text: code spans and http(s) links are kept in canonical form, the rest is escaped. */
 function inline(text: string): string {
   const runs = backtickRuns(text);
+  /** Per run length, how many of its runs start before the scan (the scan only moves forward). */
+  const passed = new Map<number, number>();
   let out = '';
   let i = 0;
-  let k = 0;
   while (i < text.length) {
     const c = text.charAt(i);
     if (c === '`') {
-      while (k < runs.length && (runs[k]?.start ?? 0) < i) k++;
-      const open = runs[k];
-      const close = open === undefined || open.next < 0 ? undefined : runs[open.next];
-      if (open !== undefined && close !== undefined) {
-        let content = text.slice(open.start + open.length, close.start);
-        if (/^ .* $/.test(content) && content.trim() !== '') content = content.slice(1, -1);
-        out += safeCodeSpan(content, MAX_MARKDOWN_CHARS);
-        i = close.start + close.length;
+      // an opening run: an escaped backtick never gets here, the plain text below takes it with its
+      // backslash; the span closes at the next run of the same length
+      let end = i;
+      while (text.charAt(end) === '`') end++;
+      const length = end - i;
+      const starts = runs.get(length) ?? [];
+      let k = passed.get(length) ?? 0;
+      while (k < starts.length && (starts[k] ?? 0) < end) k++;
+      passed.set(length, k);
+      const close = starts[k];
+      if (close === undefined) {
+        out += '\\`'.repeat(length);
+        i = end;
         continue;
       }
-      out += '\\`'.repeat(open?.length ?? 1);
-      i += open?.length ?? 1;
+      let content = text.slice(end, close);
+      if (/^ .* $/.test(content) && content.trim() !== '') content = content.slice(1, -1);
+      out += safeCodeSpan(content, MAX_MARKDOWN_CHARS);
+      i = close + length;
       continue;
     }
     if (c === '[') {
