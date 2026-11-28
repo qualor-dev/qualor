@@ -49,7 +49,7 @@ const notVisible = (key: string, origin: string): BindingOutcome => ({
 });
 
 /** The error code or short reason of a failed request, without the CLI's own "cannot reach" prefix. */
-function whyUnreachable(err: Error): string {
+export function whyUnreachable(err: Error): string {
   const text = err.message.replace(/^cannot reach \S+ \([^)]*\):\s*/i, '').trim();
   return (text === '' ? 'no answer' : text).slice(0, 120);
 }

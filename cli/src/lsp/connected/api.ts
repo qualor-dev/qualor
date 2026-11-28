@@ -281,14 +281,14 @@ const toBranch = (b: z.infer<typeof branchSchema>): BranchInfo => ({
 });
 const projectPath = (id: string) => `${API}/projects/${pathSegment(id)}`;
 
-function abortError(signal: AbortSignal): Error {
+export function abortError(signal: AbortSignal): Error {
   const err = new Error('the request was aborted', { cause: signal.reason });
   err.name = 'AbortError';
   return err;
 }
 
 /** `p`, or an AbortError as soon as `signal` aborts (`p` is left to settle on its own). */
-function untilAborted<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+export function untilAborted<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   if (signal === undefined) return p;
   if (signal.aborted) return Promise.reject(abortError(signal));
   return new Promise<T>((resolve, reject) => {

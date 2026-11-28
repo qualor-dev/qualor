@@ -8,7 +8,7 @@ import type { ProfileLookup, ProfileView } from './profile';
  * no timer: the retry rides the next trigger (a pull, `qualor/refresh`, a token, a folder change),
  * because a pending timer would keep the CLI alive after the editor is gone.
  */
-class BackoffGate {
+export class BackoffGate {
   private failures = 0;
   private failedAt = 0;
   private logged = false;
