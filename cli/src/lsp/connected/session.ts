@@ -44,7 +44,8 @@ export interface ConnectedPort {
     method: 'qualor/binding' | 'qualor/tokenExpired',
     params: QualorBinding | TokenExpiredParams,
   ): void;
-  selectProject(p: SelectProjectParams): Promise<SelectProjectResult>;
+  /** `signal` aborts with the bind that asked: the client's pick is closed (Task 12). */
+  selectProject(p: SelectProjectParams, signal: AbortSignal): Promise<SelectProjectResult>;
   showMessage(type: 1 | 2 | 3 | 4, text: string): void;
   /** LspHost.refreshDiagnostics (coalesced). */
   refreshDiagnostics(): void;
@@ -753,7 +754,7 @@ export class FolderSession {
     this.asked = true;
     let answer: Promise<string | null>;
     try {
-      answer = this.deps.port.selectProject(params).then(read, () => {
+      answer = this.deps.port.selectProject(params, signal).then(read, () => {
         this.deps.port.log.debug('qualor/selectProject failed');
         return null;
       });
