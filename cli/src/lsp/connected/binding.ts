@@ -87,12 +87,16 @@ async function findProject(i: ResolveInput): Promise<{ id: string } | BindingOut
   if (chosen === undefined) {
     return {
       ok: false,
-      message: `No project on ${i.origin} is bound to this folder`,
+      message: noProjectMessage(i.origin),
       notVisible: false,
     };
   }
   return { id: chosen.id };
 }
+
+/** The binding message of a folder with no project; the editor's status item reads it as such. */
+export const noProjectMessage = (origin: string): string =>
+  `No project on ${origin} is bound to this folder`;
 
 const analysed = (b: BranchInfo) => b.lastAnalysisId !== null;
 const newest = (rows: BranchInfo[]): BranchInfo | undefined =>

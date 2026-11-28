@@ -134,8 +134,33 @@ function blocks(tokens: readonly Token[]): string {
   return tokens.map(blockToken).join('');
 }
 
+/**
+ * The most backslashes a text may hold and still be lexed. marked reads each escape as a token, and
+ * a text that is all escapes costs it about 5 us each, a little more than linearly. The LSP writes
+ * every punctuation mark of its prose as an escape, so this bounds the lexing work in one pass.
+ * Measured on the 72 rule pages of the pack after sanitising: at most 1417 (the README page), so
+ * real text keeps its markdown with a margin of 5.6; 8000 escapes of the worst kind lex in 36 ms.
+ */
+export const MAX_ESCAPES = 8000;
+
+/** True when the text holds more backslashes than the limit; stops counting at the limit. */
+function overEscaped(text: string, limit: number): boolean {
+  let n = 0;
+  for (let i = text.indexOf('\\'); i !== -1; i = text.indexOf('\\', i + 1)) {
+    if (++n > limit) return true;
+  }
+  return false;
+}
+
+/** A text too costly to lex, shown as it reads in one block: no markdown, no markup, no link. */
+function plainText(text: string): string {
+  const unescaped = text.replace(/\\([!-/:-@[-`{-~])/g, '$1');
+  return `<pre><code>${escapeHtml(unescaped)}</code></pre>`;
+}
+
 /** Headings, paragraphs, lists, quotes, code, emphasis, tables and https/http links; nothing else. */
 export function renderMarkdown(markdown: string): string {
+  if (overEscaped(markdown, MAX_ESCAPES)) return plainText(markdown);
   return blocks(Lexer.lex(markdown));
 }
 

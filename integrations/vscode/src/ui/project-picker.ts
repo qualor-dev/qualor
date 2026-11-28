@@ -37,8 +37,13 @@ export class ProjectPicker {
     return this.serial(async () => {
       const candidates = this.lastCandidates(folderUri);
       if (candidates === null || candidates.length === 0) return 'none';
+      await this.deps.memory.update(STATE_KEYS.dismissed(this.key(folderUri)), undefined);
       const picked = await this.deps.pick(candidates, this.deps.folderName(folderUri));
-      if (picked === undefined || !candidates.some((c) => c.id === picked)) return 'dismissed';
+      // Only a dismissal is an answer; a stray id is no answer of the user and is not kept.
+      if (picked === undefined || !candidates.some((c) => c.id === picked)) {
+        if (picked === undefined) await this.dismiss(folderUri, candidates);
+        return 'dismissed';
+      }
       await this.choose(folderUri, picked);
       return 'chosen';
     });
@@ -63,10 +68,25 @@ export class ProjectPicker {
 
   async choose(folderUri: string, projectId: string): Promise<void> {
     await this.deps.memory.update(STATE_KEYS.project(this.key(folderUri)), projectId);
+    await this.deps.memory.update(STATE_KEYS.dismissed(this.key(folderUri)), undefined);
+  }
+
+  /** A dismissal is an answer too: remembered with the candidate set it was given for. */
+  private async dismiss(folderUri: string, candidates: Candidates): Promise<void> {
+    const ids = candidates.map((c) => c.id).sort();
+    await this.deps.memory.update(STATE_KEYS.dismissed(this.key(folderUri)), ids);
+  }
+
+  private dismissedFor(key: string, candidates: Candidates): boolean {
+    const stored = this.deps.memory.get<unknown>(STATE_KEYS.dismissed(key));
+    if (!Array.isArray(stored)) return false;
+    const ids = candidates.map((c) => c.id).sort();
+    return stored.length === ids.length && ids.every((id, i) => stored[i] === id);
   }
 
   async forget(folderUri: string): Promise<void> {
     await this.deps.memory.update(STATE_KEYS.project(this.key(folderUri)), undefined);
+    await this.deps.memory.update(STATE_KEYS.dismissed(this.key(folderUri)), undefined);
   }
 
   private async answerNow(p: SelectProjectParams): Promise<SelectProjectResult> {
@@ -76,9 +96,11 @@ export class ProjectPicker {
     if (typeof remembered === 'string' && p.candidates.some((c) => c.id === remembered)) {
       return { projectId: remembered };
     }
-    if (p.candidates.length === 0) return { projectId: null };
+    if (p.candidates.length === 0 || this.dismissedFor(key, p.candidates))
+      return { projectId: null };
     const picked = await this.deps.pick(p.candidates, this.deps.folderName(p.folderUri));
     if (picked === undefined || !p.candidates.some((c) => c.id === picked)) {
+      if (picked === undefined) await this.dismiss(p.folderUri, p.candidates);
       return { projectId: null };
     }
     await this.choose(p.folderUri, picked);

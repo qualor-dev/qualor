@@ -71,7 +71,8 @@ describe('ProjectPicker', () => {
     expect(await picker.answer({ folderUri: FOLDER, candidates: CANDIDATES })).toEqual({
       projectId: null,
     });
-    expect(memory.data.size).toBe(0);
+    // No project is remembered; the dismissal is (see the describe below).
+    expect(memory.data.has(key)).toBe(false);
     expect(picker.lastCandidates(FOLDER)).toEqual(CANDIDATES);
   });
 
@@ -154,5 +155,90 @@ describe('ProjectPicker', () => {
     expect(memory.data.get(key)).toBe('p2');
     await picker.forget(FOLDER);
     expect(memory.data.has(key)).toBe(false);
+  });
+
+  describe('a dismissal is a remembered answer', () => {
+    const request = { folderUri: FOLDER, candidates: CANDIDATES };
+    const dismissedKey = STATE_KEYS.dismissed(folderKey(FOLDER, 'linux'));
+
+    it('answers null without the picker for the same candidates, in any order', async () => {
+      const { picker, asked } = setup(() => Promise.resolve(undefined));
+      expect(await picker.answer(request)).toEqual({ projectId: null });
+      expect(await picker.answer(request)).toEqual({ projectId: null });
+      expect(await picker.answer({ ...request, candidates: [...CANDIDATES].reverse() })).toEqual({
+        projectId: null,
+      });
+      expect(asked).toEqual(['My App']);
+    });
+
+    it('asks again when the candidates change', async () => {
+      const { picker, asked } = setup(() => Promise.resolve(undefined));
+      await picker.answer(request);
+      const more = [...CANDIDATES, { id: 'p3', key: 'app-c', name: 'App C' }];
+      await picker.answer({ ...request, candidates: more });
+      expect(asked).toEqual(['My App', 'My App']);
+      // and the new set is remembered in turn
+      await picker.answer({ ...request, candidates: more });
+      expect(asked).toHaveLength(2);
+    });
+
+    it('is asked again by the command, which picks even with a remembered dismissal', async () => {
+      let calls = 0;
+      const { picker, asked, memory } = setup(() =>
+        Promise.resolve(++calls === 1 ? undefined : 'p2'),
+      );
+      await picker.answer(request);
+      expect(await picker.pickAgain(FOLDER)).toBe('chosen');
+      expect(asked).toHaveLength(2);
+      expect(memory.data.has(dismissedKey)).toBe(false);
+      expect(await picker.answer(request)).toEqual({ projectId: 'p2' });
+    });
+
+    it('stays remembered when the command picker is dismissed too', async () => {
+      const { picker, asked } = setup(() => Promise.resolve(undefined));
+      await picker.answer(request);
+      expect(await picker.pickAgain(FOLDER)).toBe('dismissed');
+      await picker.answer(request);
+      expect(asked).toHaveLength(2);
+    });
+
+    it('survives a new picker over the same memory (a window reload)', async () => {
+      const first = setup(() => Promise.resolve(undefined));
+      await first.picker.answer(request);
+      const asked: string[] = [];
+      const reloaded = new ProjectPicker({
+        memory: first.memory,
+        platform: 'linux',
+        folderName: () => 'My App',
+        pick: () => {
+          asked.push('asked');
+          return Promise.resolve(undefined);
+        },
+      });
+      expect(await reloaded.answer(request)).toEqual({ projectId: null });
+      expect(asked).toEqual([]);
+    });
+
+    it('still answers a chosen id without UI, and a choice clears the dismissal', async () => {
+      const { picker, memory, asked } = setup(() => Promise.resolve(undefined));
+      await picker.answer(request);
+      await picker.choose(FOLDER, 'p1');
+      expect(memory.data.has(dismissedKey)).toBe(false);
+      expect(await picker.answer(request)).toEqual({ projectId: 'p1' });
+      expect(asked).toHaveLength(1);
+    });
+
+    it('does not remember a failed pick or a stray answer', async () => {
+      const failing = setup(() => Promise.reject(new Error('boom')));
+      await failing.picker.answer(request);
+      await failing.picker.answer(request);
+      expect(failing.asked).toHaveLength(2);
+      const stray = setup(() => Promise.resolve('nope'));
+      await stray.picker.answer(request);
+      expect(stray.memory.data.size).toBe(0);
+      // The command treats a stray id the same way: dismissed for now, nothing remembered.
+      expect(await stray.picker.pickAgain(FOLDER)).toBe('dismissed');
+      expect(stray.memory.data.size).toBe(0);
+    });
   });
 });

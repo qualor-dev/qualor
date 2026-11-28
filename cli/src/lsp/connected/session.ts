@@ -17,7 +17,13 @@ import {
   type ProjectRef,
   type ServerIssue,
 } from './api';
-import { caFileMessage, resolveBinding, whyUnreachable, type ResolvedBinding } from './binding';
+import {
+  caFileMessage,
+  noProjectMessage,
+  resolveBinding,
+  whyUnreachable,
+  type ResolvedBinding,
+} from './binding';
 import { BackoffGate, IssueCache, ProfileCache } from './caches';
 import { serverActions, shownToDiagnostic } from './diagnostic';
 import type { GitProbe } from './git';
@@ -138,7 +144,6 @@ const unreachable = (origin: string, why: string) =>
   `Cannot reach ${origin} (${why}); local analysis still runs`;
 const notVisible = (key: string, origin: string) =>
   `Project ${key} is not visible to you on ${origin}`;
-const noProject = (origin: string) => `No project on ${origin} is bound to this folder`;
 /** Not in the copy table: a 0.18 server answered 403 to the project list (a scope, a token type). */
 const noProjectList = (origin: string) =>
   `${origin} does not allow this token to read its projects`;
@@ -164,6 +169,14 @@ const selectAnswerSchema = z.object({ projectId: z.string().nullable() });
 /** What a request answers for a folder without server data. */
 export const notConnected = (): Failure =>
   failure(new ApiError(401, 'NOT_SIGNED_IN', 'not signed in to this server', null), '');
+
+/** A triage of an issue this binding never showed (for example one of the previous branch). */
+const notOnBranch = (): Failure => ({
+  ok: false,
+  status: 0,
+  code: 'NOT_ON_BRANCH',
+  title: 'This issue is not on the branch this folder is bound to',
+});
 
 /**
  * `api` with `signal` on every call (a caller's own signal is not taken: requests.ts and binding.ts
@@ -211,12 +224,21 @@ interface Bound {
   profiles: ProfileCache | null;
   /** When the profile list was read: past PROFILE_MAX_AGE_MS the next bind renews the cache. */
   profilesAt: number;
+  /**
+   * The ids of the issues this binding has published as diagnostics. A triage action is offered and
+   * accepted only for these, so a diagnostic of another branch that the editor still holds cannot
+   * change that branch's issue. Carried over with the issue snapshot, empty otherwise.
+   */
+  published: Set<string>;
 }
+
+/** The most ids kept per binding. */
+const MAX_PUBLISHED = 50_000;
 
 const analysisKey = (r: ResolvedBinding): string =>
   r.branch === null
     ? `${r.project.id}:none`
-    : `${r.project.id}:${r.branch.id}:${r.branch.lastAnalysisId ?? ''}`;
+    : `${r.project.id}:${r.branch.id}:${r.source}:${r.branch.lastAnalysisId ?? ''}`;
 
 export type BindReason = 'start' | 'inputs' | 'token' | 'refresh' | 'retry' | 'branch' | 'lost';
 /** Triggers that wait for the backoff of a failed bind. */
@@ -377,16 +399,28 @@ export class FolderSession {
       root: input.folder.root,
       relPath,
     };
-    return shown.map((s) => shownToDiagnostic(s, ctx));
+    const out = shown.map((s) => shownToDiagnostic(s, ctx));
+    for (const d of out) {
+      const id = (d.data as { issueId?: unknown } | undefined)?.issueId;
+      if (typeof id === 'string' && b.published.size < MAX_PUBLISHED) b.published.add(id);
+    }
+    return out;
   }
 
   codeActions(data: QualorDiagnosticData): CodeAction[] {
-    return this.bound === null ? [] : serverActions(data, this.current.aiAvailable);
+    const b = this.bound;
+    if (b === null) return [];
+    const actions = serverActions(data, this.current.aiAvailable);
+    // Triage only for an issue this binding showed; explain stays as it was.
+    return data.issueId !== undefined && b.published.has(data.issueId)
+      ? actions
+      : actions.filter((a) => a.command?.command === 'qualor.explain');
   }
 
   async transition(p: TransitionParams): Promise<TransitionResult> {
     const b = this.disposed ? null : this.bound;
     if (b === null) return notConnected();
+    if (!b.published.has(p.issueId)) return notOnBranch();
     const result = await this.track(transition(scoped(b.api, this.controller.signal), p, b.origin));
     if (result.ok) {
       this.bound?.issues?.setStatus(p.issueId, p.status);
@@ -572,7 +606,7 @@ export class FolderSession {
         keyOf(this.inputs.configKey) ??
         this.bound?.resolved.project.key ??
         null;
-      let message = key === null ? noProject(origin) : notVisible(key, origin);
+      let message = key === null ? noProjectMessage(origin) : notVisible(key, origin);
       if (err.status === 403 && key === null) message = noProjectList(origin);
       return this.finish(this.state('error', message, version));
     }
@@ -612,7 +646,7 @@ export class FolderSession {
 
   /** A bind that reached its project and branch: caches kept or new, the binding sent. */
   private adopt(
-    o: Omit<Bound, 'key' | 'issues' | 'profiles' | 'profilesAt'>,
+    o: Omit<Bound, 'key' | 'issues' | 'profiles' | 'profilesAt' | 'published'>,
     reuse: { fresh: boolean } | null,
     profiles: ProjectProfile[] | null,
   ): void {
@@ -621,7 +655,14 @@ export class FolderSession {
     const branch = r.branch;
     // A new cache for the same project shows the data of the one it replaces until its own loads
     // land (M-4), so the first pull after a new analysis or a renewal keeps verdicts and profile.
+    // Profiles are per project; issues belong to a branch and to the way it was reached (its own
+    // analysis or the main-branch fallback), so a switch of either starts the issues from nothing.
     const same = prev !== null && prev.resolved.project.id === r.project.id;
+    const sameIssues =
+      same &&
+      branch !== null &&
+      prev.resolved.branch?.id === branch.id &&
+      prev.resolved.source === r.source;
     const issues =
       reuse !== null && prev !== null
         ? prev.issues
@@ -631,7 +672,7 @@ export class FolderSession {
               o.api,
               branch.id,
               analysisKey(r),
-              same ? prev.issues?.snapshot() : undefined,
+              sameIssues ? prev.issues?.snapshot() : undefined,
             );
     // Profiles that could not be read again keep the rows already loaded.
     const keepProfiles = reuse !== null && prev !== null && (reuse.fresh || profiles === null);
@@ -644,7 +685,15 @@ export class FolderSession {
     if (prev !== null && prev.issues !== issues) prev.issues?.dispose();
     if (prev !== null && prev.profiles !== profileCache) prev.profiles?.dispose();
     this.renew = false;
-    this.bound = { ...o, key: analysisKey(r), issues, profiles: profileCache, profilesAt };
+    const published = new Set(sameIssues || reuse !== null ? prev?.published : undefined);
+    this.bound = {
+      ...o,
+      key: analysisKey(r),
+      issues,
+      profiles: profileCache,
+      profilesAt,
+      published,
+    };
     this.branchCheckedAt = this.deps.now();
     this.publish({
       folderUri: this.uri,

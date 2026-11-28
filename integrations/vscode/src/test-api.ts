@@ -63,8 +63,10 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
       }
       await deps.globalState.update(STATE_KEYS.confirmedServers, undefined);
       const projectPrefix = STATE_KEYS.project('');
+      const dismissedPrefix = STATE_KEYS.dismissed('');
       for (const key of deps.workspaceState.keys()) {
-        if (key.startsWith(projectPrefix)) await deps.workspaceState.update(key, undefined);
+        if (key.startsWith(projectPrefix) || key.startsWith(dismissedPrefix))
+          await deps.workspaceState.update(key, undefined);
       }
       deps.resetUi();
       deps.client.resetRestartBudget();

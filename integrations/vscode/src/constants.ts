@@ -28,4 +28,6 @@ export const SECRET_KEYS = {
 export const STATE_KEYS = {
   confirmedServers: 'qualor.confirmedServers',
   project: (folderKey: string): string => `qualor.project.${folderKey}`,
+  /** The candidate ids (sorted) of a project picker the user dismissed for the folder. */
+  dismissed: (folderKey: string): string => `qualor.projectDismissed.${folderKey}`,
 };

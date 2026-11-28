@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { noProjectMessage } from '../../../../cli/src/lsp/connected/binding';
 import type { QualorBinding } from '../protocol';
 import { statusView } from './status';
 
@@ -77,6 +78,16 @@ describe('statusView', () => {
     expect(view(null, binding({ state: 'limited', message: 'Upgrade to 0.18.' })).tooltip).toBe(
       'Upgrade to 0.18.',
     );
+    // A folder with no project is one click from the picker.
+    expect(
+      view(
+        null,
+        binding({
+          state: 'error',
+          message: noProjectMessage('https://q.example.com'),
+        }),
+      ).command,
+    ).toBe('qualor.selectProject');
     expect(view(null, binding({ state: 'error' }))).toEqual({
       text: '$(error) Qualor',
       tooltip: 'Qualor could not reach the server.',
