@@ -1221,6 +1221,8 @@ Each rule has its own page, in the same place as the security rules' pages (see
   editor. Qualor cannot turn that off. To dismiss a finding, mark it as a false positive in Qualor.
 - Files that are not UTF-8 are skipped by the code quality rules, with one warning line in the scan
   log. The security rules still check them.
+- Files larger than 3,000,000 bytes that also have more than 200,000 lines, such as generated code,
+  are skipped by the code quality rules, with one warning line in the scan log.
 
 ### Outside the image: code quality rules
 
