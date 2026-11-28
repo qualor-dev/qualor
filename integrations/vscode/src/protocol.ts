@@ -22,7 +22,7 @@ export interface QualorSettings {
   serverUrl: string | null;
   projectKey: string | null;
   caFile: string | null;
-  localAnalysis: { qualor: boolean; gitleaks: boolean; ruff: boolean };
+  localAnalysis: { qualor: boolean; quality: boolean; gitleaks: boolean; ruff: boolean };
   securityRulesWhileTyping: boolean;
 }
 

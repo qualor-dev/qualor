@@ -4,18 +4,29 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   QUALOR_KIND_PROPERTY,
+  QUALOR_QUALITY_PROPERTY,
   QUALOR_SEVERITY_PROPERTY,
   qualorManifestSchema,
   qualorRuleHelpUri,
   qualorRuleId,
   type Language,
   type NormalizeWarning,
+  type QualorAstGrepRule,
   type QualorManifest,
   type SarifLog,
 } from '@qualor/shared';
 import { MAX_ANALYZED_BYTES, type ScopeFile } from '../discovery/discover';
 import { isInside } from './binary';
 import { deadProxyEnv } from './offline';
+import {
+  MAIN_KEPT_NOTE,
+  NO_QUALITY_RULES,
+  PART_KEPT_NOTE,
+  pathKey,
+  qualityCommand,
+  qualityPlan,
+  type AstGrepCommand,
+} from './qualor-quality';
 import { shown } from './reason';
 import {
   isObject,
@@ -62,9 +73,22 @@ export const MAX_TARGET_ARG_BYTES = process.platform === 'win32' ? 24_000 : 1_00
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_PACK_ENTRIES = 100_000;
 
+type PackTop = 'rules' | 'quality';
+
 export interface QualorPack {
   dir: string;
   manifest: QualorManifest;
+  /**
+   * The pack's ast-grep code quality rules, verified apart from the security rules (0.18-7): null
+   * when the manifest lists none (any quality/ directory is then ignored), else the rules or why
+   * they cannot run. A problem here never refuses the pack.
+   */
+  quality: QualorQuality | { problem: string } | null;
+}
+
+export interface QualorQuality {
+  astGrep: string;
+  rules: readonly QualorAstGrepRule[];
 }
 
 interface PackWalk {
@@ -100,19 +124,20 @@ function walkPackDir(dir: string, rel: string, walk: PackWalk): string | null {
 }
 
 /**
- * Every entry below `<dir>/rules` that is not a directory, as `rules/…` paths, whatever its name:
+ * Every entry below `<dir>/<top>` that is not a directory, as `<top>/…` paths, whatever its name:
  * OpenGrep reads any config it is given (a `.jsonnet` file too), so the manifest must list each one.
  * Any symbolic link is a problem.
  */
-function packFiles(dir: string): { files: string[] } | { problem: string } {
-  let top: Stats;
+function packFiles(dir: string, top: PackTop): { files: string[] } | { problem: string } {
+  const none = { problem: `the rules pack has no ${top}/ directory` };
+  let stat: Stats;
   try {
-    top = lstatSync(path.join(dir, 'rules'));
+    stat = lstatSync(path.join(dir, top));
   } catch {
-    return { problem: 'the rules pack has no rules/ directory' };
+    return none;
   }
-  if (!top.isDirectory()) return { problem: 'the rules pack has no rules/ directory' };
-  const walk: PackWalk = { stack: ['rules'], files: [], entries: 0 };
+  if (!stat.isDirectory()) return none;
+  const walk: PackWalk = { stack: [top], files: [], entries: 0 };
   while (walk.stack.length > 0) {
     const problem = walkPackDir(dir, walk.stack.pop() as string, walk);
     if (problem !== null) return { problem };
@@ -121,8 +146,61 @@ function packFiles(dir: string): { files: string[] } | { problem: string } {
 }
 
 /**
+ * Why `<dir>/<top>` is not exactly the files `listed` (path to SHA-256), each a regular file whose
+ * checksum matches, or null. `noun` names a file in the reasons.
+ */
+function verifyPackTree(
+  dir: string,
+  top: PackTop,
+  listed: ReadonlyMap<string, string>,
+  noun: string,
+): string | null {
+  const found = packFiles(dir, top);
+  if ('problem' in found) return found.problem;
+  for (const file of found.files) {
+    if (!listed.has(file)) {
+      return `the rules pack holds ${shown(file)}, which its manifest does not list`;
+    }
+  }
+  for (const [file, sha256] of listed) {
+    const full = path.join(dir, ...file.split('/'));
+    let s: Stats;
+    try {
+      s = lstatSync(full);
+    } catch {
+      return `the rules pack is missing ${file}`;
+    }
+    if (!s.isFile() || s.size > MAX_RULE_FILE_BYTES) {
+      return `${noun} ${file} is not a regular rule file`;
+    }
+    if (createHash('sha256').update(readFileSync(full)).digest('hex') !== sha256) {
+      return `${noun} ${file} does not match its manifest checksum`;
+    }
+  }
+  return null;
+}
+
+/** The quality part of a pack (see QualorPack.quality). */
+function loadQuality(dir: string, manifest: QualorManifest): QualorPack['quality'] {
+  const rules = manifest.astGrepRules;
+  if (rules === undefined) return null;
+  if (!Array.isArray(rules) || manifest.astGrep === undefined) {
+    return { problem: "the rules pack's code quality rules are not valid" };
+  }
+  const problem = verifyPackTree(
+    dir,
+    'quality',
+    new Map(rules.map((r) => [r.path, r.sha256])),
+    "the rules pack's code quality rule",
+  );
+  if (problem !== null) return { problem };
+  return { astGrep: manifest.astGrep, rules };
+}
+
+/**
  * config.md §6: the pack at `dir` when `rules/` holds exactly the files `manifest.json` lists, each
- * a regular file whose SHA-256 matches; else why not, as a fixed reason for the report.
+ * a regular file whose SHA-256 matches; else why not, as a fixed reason for the report. The quality
+ * rules are verified apart (`quality`): their problems never refuse the pack.
  */
 export function loadQualorPack(dir: string): QualorPack | { problem: string } {
   const manifestFile = path.join(dir, 'manifest.json');
@@ -142,30 +220,14 @@ export function loadQualorPack(dir: string): QualorPack | { problem: string } {
   } catch {
     return { problem: 'the rules pack manifest.json is not valid' };
   }
-  const found = packFiles(dir);
-  if ('problem' in found) return found;
-  const listed = new Map(manifest.rules.map((r) => [r.path, r.sha256]));
-  for (const file of found.files) {
-    if (!listed.has(file)) {
-      return { problem: `the rules pack holds ${shown(file)}, which its manifest does not list` };
-    }
-  }
-  for (const [file, sha256] of listed) {
-    const full = path.join(dir, ...file.split('/'));
-    let s: Stats;
-    try {
-      s = lstatSync(full);
-    } catch {
-      return { problem: `the rules pack is missing ${file}` };
-    }
-    if (!s.isFile() || s.size > MAX_RULE_FILE_BYTES) {
-      return { problem: `the rules pack file ${file} is not a regular rule file` };
-    }
-    if (createHash('sha256').update(readFileSync(full)).digest('hex') !== sha256) {
-      return { problem: `the rules pack file ${file} does not match its manifest checksum` };
-    }
-  }
-  return { dir, manifest };
+  const problem = verifyPackTree(
+    dir,
+    'rules',
+    new Map(manifest.rules.map((r) => [r.path, r.sha256])),
+    'the rules pack file',
+  );
+  if (problem !== null) return { problem };
+  return { dir, manifest, quality: loadQuality(dir, manifest) };
 }
 
 /** The engine version a SARIF driver names: its semantic version, else its version, else OpenGrep. */
@@ -189,10 +251,15 @@ function qualorRule(rule: unknown, byId: Map<string, QualorManifest['rules'][num
   const entry = byId.get(id);
   if (entry === undefined) return;
   rule['shortDescription'] = { text: entry.title };
+  // The quality is the manifest's only: none written for an entry without it (security).
+  const own = Object.entries(isObject(rule['properties']) ? rule['properties'] : {}).filter(
+    ([k]) => k !== QUALOR_QUALITY_PROPERTY,
+  );
   rule['properties'] = {
-    ...(isObject(rule['properties']) ? rule['properties'] : {}),
+    ...Object.fromEntries(own),
     [QUALOR_KIND_PROPERTY]: entry.kind,
     [QUALOR_SEVERITY_PROPERTY]: entry.severity,
+    ...(entry.quality !== undefined && { [QUALOR_QUALITY_PROPERTY]: entry.quality }),
   };
 }
 
@@ -461,11 +528,6 @@ function withEngineDriver(
   }
 }
 
-/** A repository path as compared with the engine's files: case-insensitive on Windows. */
-function pathKey(rel: string): string {
-  return process.platform === 'win32' ? rel.toLowerCase() : rel;
-}
-
 /** The repository path of an OpenGrep result's first location, or null. */
 function resultPath(result: Record<string, unknown>, root: string): string | null {
   const locations = result['locations'];
@@ -530,14 +592,19 @@ function engineOnly(engine: TaintEngineLog, taint: TaintRun | null): Preparation
 }
 
 /**
- * Whether the named files fit one OpenGrep command line of `budget` bytes, warning when they do
+ * Whether the named files fit one command line of `tool` of `budget` bytes, warning when they do
  * not. Each argument costs its bytes, the terminating NUL and a pointer in argv (8 bytes).
  */
-function fitsCommandLine(files: readonly string[], budget: number, ctx: AnalyzerContext): boolean {
+function fitsCommandLine(
+  files: readonly string[],
+  budget: number,
+  ctx: AnalyzerContext,
+  tool: 'OpenGrep' | 'ast-grep' = 'OpenGrep',
+): boolean {
   const fits = files.reduce((n, f) => n + Buffer.byteLength(f) + 1 + 8, 0) <= budget;
   if (!fits) {
     ctx.log.warn(
-      `qualor: ${files.length} files do not fit one command line; OpenGrep selects the files itself and findings outside the scan's scope are dropped`,
+      `qualor: ${files.length} files do not fit one command line; ${tool} selects the files itself and findings outside the scan's scope are dropped`,
     );
   }
   return fits;
@@ -614,6 +681,133 @@ export function qualorRuleConfigs(pack: QualorPack, languages: ReadonlySet<Langu
     .map((rel) => path.join(pack.dir, ...rel.split('/')));
 }
 
+/** The scan's files of the pack's languages, and the main ones among them (the targets). */
+interface QualorScope {
+  ofLanguages: readonly ScopeFile[];
+  inScope: readonly ScopeFile[];
+}
+
+/** A scope file's repository path, `/`-separated. */
+const relativePath = (root: string, f: ScopeFile) =>
+  path.relative(root, f.absPath).split(path.sep).join('/');
+
+/**
+ * The security rules' preparation, as before 0.18-7: the pack's OpenGrep rules on the in-scope main
+ * files, with the taint engine's findings in place of the OpenGrep C# rules under `qualor dotnet
+ * end` (R-4).
+ */
+function securityPreparation(
+  ctx: AnalyzerContext,
+  pack: QualorPack,
+  { ofLanguages, inScope }: QualorScope,
+  o: { budget: number; ruleSubset: 'all' | 'file-languages' | undefined },
+): Preparation {
+  const relOf = (f: ScopeFile) => relativePath(ctx.root, f);
+  const tests = new Set(ofLanguages.filter((f) => f.kind === 'test').map((f) => pathKey(relOf(f))));
+  // R-4: the taint engine's complete run replaces the OpenGrep C# rules for the .cs files.
+  const taint = ctx.dotnet?.kind === 'collected' ? ctx.dotnet.taint : null;
+  const engine =
+    taint?.kind === 'ok' ? taintEngineLog(taint.sarif, pack.manifest, ctx.root, tests) : null;
+  // Only the files the engine analysed (those of a compilation the build recorded) leave
+  // OpenGrep: a .cs file of no built project keeps the OpenGrep C# rules (fix round 1, I2).
+  const analysed = new Set(taint?.kind === 'ok' ? taint.sources.map(pathKey) : []);
+  const byEngine = (rel: string) => analysed.has(pathKey(rel));
+  const files = inScope
+    .map((f) => ({ f, rel: relOf(f) }))
+    .filter(({ f, rel }) => engine === null || f.language !== 'csharp' || !byEngine(rel))
+    .map(({ rel }) => rel);
+  if (engine !== null && files.length === 0) return engineOnly(engine, taint);
+  const configs =
+    o.ruleSubset === 'file-languages'
+      ? qualorRuleConfigs(pack, new Set(inScope.map((f) => f.language)))
+      : [path.join(pack.dir, 'rules')];
+  if (configs.length === 0) return { skip: 'the rules pack has no rules for this language' };
+  // Plan 6B-1: only the OpenGrep the pack is tested with, never Semgrep.
+  const opengrep = ctx.resolveBinary('opengrep');
+  // The engine's findings stand without OpenGrep (Task 24), whatever happens to its run.
+  const salvage = engine === null ? undefined : { sarif: engine.sarif, version: engine.version };
+  const fallbackWarnings = taintWarnings(taint, pack.manifest, opengrep === null);
+  if (opengrep === null) {
+    return {
+      unavailable: OPENGREP_NOT_INSTALLED,
+      ...(salvage && { salvage }),
+      ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
+    };
+  }
+  // Named files are scanned whatever .gitignore, .semgrepignore or OpenGrep's own ignores say.
+  const explicit = fitsCommandLine(files, o.budget, ctx);
+  const out = path.join(ctx.workDir, 'qualor.sarif');
+  return {
+    run: {
+      command: opengrep,
+      args: [
+        'scan',
+        ...configs.flatMap((c) => ['--config', c]),
+        // Taint followed through the file's own functions, as the pack is tested (plan 6B-6).
+        ...(pack.manifest.taintIntrafile === true ? ['--taint-intrafile'] : []),
+        '--sarif',
+        '--output',
+        out,
+        ...offlineFlags('opengrep'),
+        ...opengrepTargets(explicit, files, ctx),
+      ],
+      cwd: ctx.root,
+      env: deadProxyEnv(),
+      dropEnv: isOpengrepVariable,
+      sarifPath: out,
+      exclusive: OPENGREP_GROUP,
+      // Like the semgrep engine: exit 0 with or without findings; anything else is a failure.
+      okExitCodes: [0],
+      version: null,
+      transform: (output: unknown) => {
+        warnOtherOpengrep(output, pack.manifest, ctx);
+        withQualorRules(output, pack.manifest);
+        dropResultsOn(output, tests, ctx.root);
+        if (engine !== null) withTaintEngineRuns(output, engine.sarif, ctx.root, byEngine);
+        return output;
+      },
+      ...(salvage !== undefined && { salvage }),
+      ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
+    },
+  };
+}
+
+/**
+ * The taint engine's findings (its collected run, when it analysed every file) with the quality
+ * rules: ast-grep is then the run, the engine's runs first and kept whatever ast-grep does, its
+ * version the engine's as before. The reasons are the composed run's: a failure names ast-grep,
+ * and the kept findings are Qualor's security rules' (`MAIN_KEPT_NOTE`).
+ */
+function collectedWithQuality(
+  collected: Extract<Preparation, { collected: unknown }>['collected'],
+  quality: AstGrepCommand | { unavailable: string },
+): Preparation {
+  const salvage = {
+    sarif: collected.sarif,
+    version: collected.version,
+    note: MAIN_KEPT_NOTE,
+    runName: 'ast-grep',
+  };
+  const warnings = collected.warnings !== undefined ? { warnings: collected.warnings } : {};
+  if ('unavailable' in quality) return { unavailable: quality.unavailable, salvage, ...warnings };
+  const convert = quality.transform;
+  return {
+    run: {
+      ...quality,
+      version: collected.version,
+      salvage,
+      ...warnings,
+      transform: (output: unknown, stdout: string, stderr?: string) => ({
+        version: '2.1.0',
+        runs: [
+          ...arrayProperty(collected.sarif, 'runs'),
+          ...arrayProperty(convert?.(output, stdout, stderr), 'runs'),
+        ],
+      }),
+    },
+  };
+}
+
 export function createQualorAnalyzer(
   o: {
     defaultDir?: string;
@@ -622,11 +816,18 @@ export function createQualorAnalyzer(
     packDir?: string;
     /** 'file-languages': one --config per manifest rule whose `languages` meet the files' languages. Default 'all'. */
     ruleSubset?: 'all' | 'file-languages';
+    /**
+     * 0.18-7: 'security' runs the OpenGrep rules (and the taint engine's findings) as before;
+     * 'quality' the ast-grep code quality rules alone (variant 'quality'); 'all' (default) both,
+     * the quality rules as the run's part when one applies.
+     */
+    part?: 'all' | 'security' | 'quality';
   } = {},
 ): Analyzer {
   const defaultDir = o.defaultDir ?? DEFAULT_QUALOR_RULES_DIR;
   const budget = o.maxTargetArgBytes ?? MAX_TARGET_ARG_BYTES;
-  const prepare = (ctx: AnalyzerContext): Preparation => {
+  const mode = o.part ?? 'all';
+  const prepare = async (ctx: AnalyzerContext): Promise<Preparation> => {
     const pack = locateQualorPack(
       ctx.root,
       o.packDir === undefined ? ctx.env : {},
@@ -640,74 +841,41 @@ export function createQualorAnalyzer(
     // The rules analyse application code: test files (`tests.include`) are not targets.
     const inScope = ofLanguages.filter((f) => f.kind === 'main');
     if (inScope.length === 0) return { skip: 'no main files in scope' };
-    const relOf = (f: ScopeFile) => path.relative(ctx.root, f.absPath).split(path.sep).join('/');
-    const tests = new Set(
-      ofLanguages.filter((f) => f.kind === 'test').map((f) => pathKey(relOf(f))),
-    );
-    // R-4: the taint engine's complete run replaces the OpenGrep C# rules for the .cs files.
-    const taint = ctx.dotnet?.kind === 'collected' ? ctx.dotnet.taint : null;
-    const engine =
-      taint?.kind === 'ok' ? taintEngineLog(taint.sarif, pack.manifest, ctx.root, tests) : null;
-    // Only the files the engine analysed (those of a compilation the build recorded) leave
-    // OpenGrep: a .cs file of no built project keeps the OpenGrep C# rules (fix round 1, I2).
-    const analysed = new Set(taint?.kind === 'ok' ? taint.sources.map(pathKey) : []);
-    const byEngine = (rel: string) => analysed.has(pathKey(rel));
-    const files = inScope
-      .map((f) => ({ f, rel: relOf(f) }))
-      .filter(({ f, rel }) => engine === null || f.language !== 'csharp' || !byEngine(rel))
-      .map(({ rel }) => rel);
-    if (engine !== null && files.length === 0) return engineOnly(engine, taint);
-    const configs =
-      o.ruleSubset === 'file-languages'
-        ? qualorRuleConfigs(pack, new Set(inScope.map((f) => f.language)))
-        : [path.join(pack.dir, 'rules')];
-    if (configs.length === 0) return { skip: 'the rules pack has no rules for this language' };
-    // Plan 6B-1: only the OpenGrep the pack is tested with, never Semgrep.
-    const opengrep = ctx.resolveBinary('opengrep');
-    // The engine's findings stand without OpenGrep (Task 24), whatever happens to its run.
-    const salvage = engine === null ? undefined : { sarif: engine.sarif, version: engine.version };
-    const fallbackWarnings = taintWarnings(taint, pack.manifest, opengrep === null);
-    if (opengrep === null) {
-      return {
-        unavailable: OPENGREP_NOT_INSTALLED,
-        ...(salvage && { salvage }),
-        ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
-      };
+    const plan =
+      mode === 'security' ? null : qualityPlan(pack, new Set(inScope.map((f) => f.language)));
+    const quality = (p: NonNullable<typeof plan>) =>
+      qualityCommand(ctx, p, {
+        pack,
+        files: inScope.map((f) => ({ rel: relativePath(ctx.root, f), language: f.language })),
+        fits: (targets) => fitsCommandLine(targets, budget, ctx, 'ast-grep'),
+      });
+    if (mode === 'quality') {
+      if (plan === null) return { skip: NO_QUALITY_RULES };
+      const run = await quality(plan);
+      // ast-grep reads no target (logged): the rules ran on no file.
+      if ('empty' in run) return { collected: { sarif: run.empty, version: null } };
+      return 'unavailable' in run ? run : { run };
     }
-    // Named files are scanned whatever .gitignore, .semgrepignore or OpenGrep's own ignores say.
-    const explicit = fitsCommandLine(files, budget, ctx);
-    const out = path.join(ctx.workDir, 'qualor.sarif');
+    const security = securityPreparation(
+      ctx,
+      pack,
+      { ofLanguages, inScope },
+      { budget, ruleSubset: o.ruleSubset },
+    );
+    // No quality rule applies (a pack older than 0.18-7 has none): exactly as before.
+    if (plan === null) return security;
+    if (!('collected' in security) && !('run' in security)) return security;
+    const part = await quality(plan);
+    // ast-grep reads no target (logged): the security rules' run, as without a quality rule.
+    if ('empty' in part) return security;
+    if ('collected' in security) return collectedWithQuality(security.collected, part);
     return {
-      run: {
-        command: opengrep,
-        args: [
-          'scan',
-          ...configs.flatMap((c) => ['--config', c]),
-          // Taint followed through the file's own functions, as the pack is tested (plan 6B-6).
-          ...(pack.manifest.taintIntrafile === true ? ['--taint-intrafile'] : []),
-          '--sarif',
-          '--output',
-          out,
-          ...offlineFlags('opengrep'),
-          ...opengrepTargets(explicit, files, ctx),
-        ],
-        cwd: ctx.root,
-        env: deadProxyEnv(),
-        dropEnv: isOpengrepVariable,
-        sarifPath: out,
-        exclusive: OPENGREP_GROUP,
-        // Like the semgrep engine: exit 0 with or without findings; anything else is a failure.
-        okExitCodes: [0],
-        version: null,
-        transform: (output: unknown) => {
-          warnOtherOpengrep(output, pack.manifest, ctx);
-          withQualorRules(output, pack.manifest);
-          dropResultsOn(output, tests, ctx.root);
-          if (engine !== null) withTaintEngineRuns(output, engine.sarif, ctx.root, byEngine);
-          return output;
-        },
-        ...(salvage !== undefined && { salvage }),
-        ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
+      run: security.run,
+      part: {
+        name: 'ast-grep',
+        run: part,
+        mainKeptNote: MAIN_KEPT_NOTE,
+        partKeptNote: PART_KEPT_NOTE,
       },
     };
   };
@@ -716,10 +884,13 @@ export function createQualorAnalyzer(
     languages: QUALOR_LANGUAGES,
     // The rules apply to these languages only (report-format §5), so language profiles govern them.
     ruleLanguages: QUALOR_LANGUAGES,
+    ...(mode === 'quality' && { variant: 'quality' }),
     prepare: async (ctx) => {
-      const prep = prepare(ctx);
+      const prep = await prepare(ctx);
       // Plan 6B-6: never unpacking OpenGrep at the same time as another qualor scan.
-      if ('run' in prep) await warmOpengrep(ctx, prep.run.command);
+      if ('run' in prep && prep.run.exclusive === OPENGREP_GROUP) {
+        await warmOpengrep(ctx, prep.run.command);
+      }
       return prep;
     },
   };

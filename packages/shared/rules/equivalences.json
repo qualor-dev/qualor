@@ -494,6 +494,14 @@
       "reason": "A certificate validation callback that accepts anything; both on the callback. S4830 carries no CWE in the Roslyn log (qualor/scanner-dotnet 2026.10.5 probe, 2026-10-16)."
     },
     {
+      "rules": ["qualor:java/nan-comparison", "pmd:ComparisonWithNaN"],
+      "reason": "A comparison with Double.NaN or Float.NaN, which is never true (or always true for !=); both on the comparison. Qualor's rule is a reliability rule: the PMD issue stays primary (quality design 7.7)."
+    },
+    {
+      "rules": ["qualor:csharp/nan-comparison", "roslyn:CA2242"],
+      "reason": "A comparison with double.NaN or float.NaN, which is never true (or always true for !=); both on the comparison. Qualor's rule is a reliability rule: the .NET analyzer's issue stays primary (quality design 7.7)."
+    },
+    {
       "rules": ["eslint:sonarjs/function-name", "sonarjs:S100"],
       "reason": "The project's own eslint-plugin-sonarjs reports S100 as sonarjs/function-name"
     },

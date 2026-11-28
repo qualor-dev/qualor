@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   QUALOR_KIND_PROPERTY,
+  QUALOR_QUALITY_PROPERTY,
   QUALOR_SEVERITY_PROPERTY,
   qualorManifestSchema,
   qualorRuleId,
@@ -175,11 +176,122 @@ describe('qualorManifestSchema dotnetEngine (6B-C# R, spec §4.1)', () => {
   });
 });
 
+const qualityEntry = (lang: string, over: Record<string, unknown> = {}) => ({
+  id: `${lang}/nan-comparison`,
+  path: `quality/${lang}/conditions/nan-comparison.yml`,
+  sha256: 'b'.repeat(64),
+  languages: [lang],
+  kind: 'issue',
+  severity: 'medium',
+  cwe: [],
+  title: 'A comparison with NaN is always false',
+  quality: 'reliability',
+  engine: 'ast-grep',
+  ...over,
+});
+const withQuality = (over: Record<string, unknown> = {}) =>
+  manifest({
+    astGrep: '0.51.3',
+    astGrepRules: [qualityEntry('csharp'), qualityEntry('java')],
+    ...over,
+  });
+
+describe('qualorManifestSchema astGrepRules (0.18-7)', () => {
+  it('reads a pack manifest with astGrepRules', () => {
+    const m = qualorManifestSchema.parse(
+      withQuality({ rules: [entry({ quality: 'security', engine: 'opengrep' })] }),
+    );
+    expect(m.astGrep).toBe('0.51.3');
+    expect(m.astGrepRules).toEqual([qualityEntry('csharp'), qualityEntry('java')]);
+    expect(m.rules[0]?.quality).toBe('security');
+  });
+
+  it('reads an older manifest without astGrepRules', () => {
+    const m = qualorManifestSchema.parse(manifest());
+    expect(m.astGrep).toBeUndefined();
+    expect(m.astGrepRules).toBeUndefined();
+    expect(m.rules[0]?.quality).toBeUndefined();
+  });
+
+  it('refuses an astGrepRules path that names another rule', () => {
+    for (const path of [
+      'quality/csharp/conditions/other.yml',
+      'quality/java/conditions/nan-comparison.yml',
+    ]) {
+      const bad = withQuality({ astGrepRules: [qualityEntry('csharp', { path })] });
+      expect(qualorManifestSchema.safeParse(bad).success, path).toBe(false);
+    }
+  });
+
+  it('refuses an id listed in both rules[] and astGrepRules[]', () => {
+    const bad = withQuality({
+      rules: [entry({ id: 'csharp/nan-comparison', path: 'rules/csharp/x/nan-comparison.yml' })],
+    });
+    expect(qualorManifestSchema.safeParse(bad).success).toBe(false);
+    const twice = withQuality({ astGrepRules: [qualityEntry('csharp'), qualityEntry('csharp')] });
+    expect(qualorManifestSchema.safeParse(twice).success).toBe(false);
+  });
+
+  it('a malformed astGrepRules or astGrep reads as { invalid: <field> } and the security rules still parse', () => {
+    const cases: Record<string, unknown>[] = [
+      { astGrepRules: [qualityEntry('csharp', { languages: ['csharp', 'java'] })] },
+      { astGrepRules: [qualityEntry('csharp', { languages: 'csharp' })] },
+      { astGrepRules: [qualityEntry('csharp', { quality: undefined })] },
+      { astGrepRules: [qualityEntry('csharp', { quality: 'bug' })] },
+      { astGrepRules: [qualityEntry('csharp', { engine: 'opengrep' })] },
+      { astGrepRules: 'x' },
+      { astGrepRules: null },
+    ];
+    for (const over of cases) {
+      const parsed = qualorManifestSchema.safeParse(withQuality(over));
+      expect(parsed.success, JSON.stringify(over)).toBe(true);
+      expect(parsed.data?.rules, JSON.stringify(over)).toHaveLength(1);
+      expect(parsed.data?.astGrepRules, JSON.stringify(over)).toEqual({
+        invalid: expect.any(String),
+      });
+    }
+    // The reason names the field that is wrong.
+    const named = (over: Record<string, unknown>) =>
+      qualorManifestSchema.parse(withQuality(over)).astGrepRules;
+    expect(named({ astGrepRules: [qualityEntry('csharp', { quality: 'bug' })] })).toEqual({
+      invalid: '0.quality',
+    });
+    // A list without a valid astGrep is not run.
+    for (const astGrep of [undefined, '', 'latest', 7]) {
+      const parsed = qualorManifestSchema.parse(withQuality({ astGrep }));
+      expect(parsed.astGrep, String(astGrep)).toBeUndefined();
+      expect(parsed.astGrepRules, String(astGrep)).toEqual({ invalid: 'astGrep' });
+      expect(parsed.rules).toHaveLength(1);
+    }
+  });
+
+  it('a rules[] path under quality/ is still refused', () => {
+    const bad = manifest({
+      rules: [entry({ path: 'quality/java/sql/sql-injection.yml' })],
+    });
+    expect(qualorManifestSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it('a rules[] entry with an unknown quality reads as no quality', () => {
+    const m = qualorManifestSchema.parse(manifest({ rules: [entry({ quality: 'bug' })] }));
+    expect(m.rules[0]?.quality).toBeUndefined();
+  });
+});
+
 describe('qualorRuleMeta (report-format.md §7.1, plan 6B-1)', () => {
   it('reads the kind and severity the CLI copied from the manifest', () => {
     expect(
       qualorRuleMeta({ [QUALOR_KIND_PROPERTY]: 'hotspot', [QUALOR_SEVERITY_PROPERTY]: 'low' }),
-    ).toEqual({ kind: 'hotspot', severity: 'low' });
+    ).toEqual({ kind: 'hotspot', severity: 'low', quality: 'security' });
+  });
+
+  it('reads the quality, and falls back to security for a missing or invalid one', () => {
+    expect(qualorRuleMeta({ [QUALOR_QUALITY_PROPERTY]: 'reliability' }).quality).toBe(
+      'reliability',
+    );
+    for (const q of [undefined, 'bug', 'licensing', 3, null]) {
+      expect(qualorRuleMeta({ [QUALOR_QUALITY_PROPERTY]: q }).quality, String(q)).toBe('security');
+    }
   });
 
   it('falls back to issue/medium for missing or invalid values, and never throws', () => {
@@ -190,7 +302,11 @@ describe('qualorRuleMeta (report-format.md §7.1, plan 6B-1)', () => {
       { qualorKind: 1 },
       { kind: 'hotspot' },
     ]) {
-      expect(qualorRuleMeta(p), JSON.stringify(p)).toEqual({ kind: 'issue', severity: 'medium' });
+      expect(qualorRuleMeta(p), JSON.stringify(p)).toEqual({
+        kind: 'issue',
+        severity: 'medium',
+        quality: 'security',
+      });
     }
   });
 });

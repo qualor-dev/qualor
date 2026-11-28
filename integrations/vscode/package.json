@@ -160,6 +160,12 @@
           "scope": "resource",
           "markdownDescription": "Check Qualor's security rules in the editor."
         },
+        "qualor.localAnalysis.quality": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check Qualor's code quality rules in the editor."
+        },
         "qualor.localAnalysis.gitleaks": {
           "type": "boolean",
           "default": true,
@@ -182,7 +188,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "A folder with your own `opengrep`, `gitleaks` and `ruff`, used instead of the bundled ones."
+          "markdownDescription": "A folder with your own `opengrep`, `gitleaks`, `ruff` and `ast-grep`, used instead of the bundled ones."
         },
         "qualor.cliPath": {
           "type": "string",

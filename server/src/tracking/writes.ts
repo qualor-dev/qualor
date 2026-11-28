@@ -1,5 +1,5 @@
 import { and, asc, eq, ne, or, sql } from 'drizzle-orm';
-import type { Severity } from '@qualor/shared';
+import type { Quality, Severity } from '@qualor/shared';
 import { jsonChunks } from '../db/bulk';
 import type { Executor } from '../db/client';
 import { uuidv7 } from '../db/ids';
@@ -40,6 +40,7 @@ export async function loadCandidates(tx: Executor, branchId: string): Promise<Ca
       ruleId: issues.ruleId,
       ruleKey: rules.key,
       engineId: rules.engineId,
+      quality: rules.quality,
       cwe: rules.cwe,
       path: issues.path,
       lineHash: issues.lineHash,
@@ -76,6 +77,7 @@ export async function loadCandidates(tx: Executor, branchId: string): Promise<Ca
     .orderBy(asc(issues.startLine), asc(issues.startColumn), asc(issues.id));
   return rows.map((r) => ({
     ...r,
+    quality: r.quality as Quality,
     status: r.status as IssueStatus,
     severity: r.severity as Severity,
     preCloseStatus: (r.preCloseStatus as IssueStatus | null) ?? null,

@@ -30,8 +30,8 @@ describe('cross-engine equivalences (data-model.md §5.3)', () => {
   });
 
   it('ranks gitleaks > semgrep > spotbugs > pmd > eslint > any external engine', () => {
-    const order = ['my-tool', 'eslint', 'pmd', 'spotbugs', 'semgrep', 'gitleaks'].map(
-      enginePriority,
+    const order = ['my-tool', 'eslint', 'pmd', 'spotbugs', 'semgrep', 'gitleaks'].map((e) =>
+      enginePriority(e),
     );
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(new Set(order).size).toBe(order.length);
@@ -413,6 +413,8 @@ describe("Qualor's own rules paired with the other engines' (plan 6B)", () => {
     if (engine === 'roslyn')
       return /^CA\d{4}$/.test(id) || (sonarAnalyzerKeys as string[]).includes(id);
     if (engine === 'spotbugs') return FINDSECBUGS_PATTERNS.has(id) || CORE_SPOTBUGS.has(key);
+    // PMD: SARIF ids are the bare rule names; the pairs of quality rules (plan 0.18-7).
+    if (engine === 'pmd') return key === 'pmd:ComparisonWithNaN';
     if (engine === 'eslint') return OWN_ESLINT_SONARJS.has(key) || key === 'eslint:no-eval';
     return false;
   };
@@ -460,6 +462,9 @@ describe("Qualor's own rules paired with the other engines' (plan 6B)", () => {
     ['qualor:csharp/xxe', [611, 776], 'roslyn:S2755', []],
     ['qualor:csharp/unsafe-deserialization', [502], 'roslyn:CA2327', []],
     ['qualor:csharp/tls-verification-disabled', [295], 'roslyn:S4830', []],
+    // Quality pairs (plan 0.18-7): neither side carries a CWE; the incumbent stays primary.
+    ['qualor:java/nan-comparison', [], 'pmd:ComparisonWithNaN', []],
+    ['qualor:csharp/nan-comparison', [], 'roslyn:CA2242', []],
     // Java: a core SpotBugs rule without CWE-79, FindSecBugs' SpEL rule with CWE-94.
     ['qualor:java/xss', [79], 'spotbugs:XSS_REQUEST_PARAMETER_TO_SERVLET_WRITER', []],
     ['qualor:java/expression-injection', [917], 'spotbugs:SPEL_INJECTION', [94]],

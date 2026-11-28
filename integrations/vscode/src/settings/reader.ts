@@ -25,6 +25,7 @@ export function readRawSettings(scope: vscode.Uri | undefined): RawSettings {
     caFile: globalValue<string>(configuration, 'caFile') ?? '',
     localAnalysis: {
       qualor: configuration.get<boolean>('localAnalysis.qualor', true),
+      quality: configuration.get<boolean>('localAnalysis.quality', true),
       gitleaks: configuration.get<boolean>('localAnalysis.gitleaks', true),
       ruff: configuration.get<boolean>('localAnalysis.ruff', true),
     },

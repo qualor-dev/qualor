@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { createWriteStream, type WriteStream } from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../log';
 
@@ -16,6 +17,13 @@ export interface ProcessSpec {
   outputLimitBytes?: number;
   /** Aborted: the process tree is killed with `killTreeAsync`; nothing is spawned if already aborted. */
   signal?: AbortSignal;
+  /**
+   * The file stdout is written to, whole up to `MAX_STDOUT_FILE_BYTES` plus one byte (so a reader
+   * can tell an output over the bound from one that fits). The tail kept for logs is unchanged.
+   */
+  stdoutFile?: string;
+  /** The bound of `stdoutFile` (default `MAX_STDOUT_FILE_BYTES`); for tests of the bound. */
+  stdoutFileLimitBytes?: number;
 }
 
 export interface ProcessResult {
@@ -29,12 +37,20 @@ export interface ProcessResult {
   stderr: string;
   /** Whether either stream was longer than its limit, so its text is only the end (T15e). */
   truncated?: boolean;
+  /**
+   * `stdoutFile` is short: a write to it failed, or stdout had not ended when the result was taken
+   * (a grandchild held the pipe, or the process was killed). The file must not be trusted.
+   */
+  stdoutFileIncomplete?: boolean;
   spawnError?: string;
   /** The underlying `NodeJS.ErrnoException.code`, e.g. `'ENOENT'` (fix-round-2 finding 5). */
   spawnErrorCode?: string;
 }
 
 const TAIL_BYTES = 64 * 1024;
+
+/** The most a SARIF file or a `stdoutFile` may hold (ruling C10): larger JSON risks V8's string limit. */
+export const MAX_STDOUT_FILE_BYTES = 256 * 1024 * 1024;
 
 /** The last `limit` bytes of a stream, kept as it comes, decoded from a whole character. */
 class Tail {
@@ -254,6 +270,61 @@ export function killActiveProcesses(): void {
   killTrees([...activePids]);
 }
 
+/**
+ * A stdout file: writes stop once one byte more than the bound is in, which is all a reader needs
+ * to tell a too large output from one that fits. After a write error nothing more is written and
+ * nothing waits for it (a failed stream never drains); `failed` tells the caller the file is short.
+ */
+class StdoutFile {
+  private readonly stream: WriteStream;
+  private written = 0;
+  private onDrain: (() => void) | null = null;
+  failed = false;
+  constructor(
+    file: string,
+    private readonly limit: number,
+  ) {
+    this.stream = createWriteStream(file);
+    this.stream.on('error', () => {
+      this.failed = true;
+      this.drained();
+    });
+    this.stream.on('drain', () => this.drained());
+  }
+
+  /** Whether the caller may keep sending (false: wait for `whenDrained`). */
+  write(chunk: Buffer): boolean {
+    if (this.failed) return true;
+    const room = this.limit + 1 - this.written;
+    if (room <= 0) return true;
+    const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
+    this.written += part.length;
+    return this.stream.write(part);
+  }
+
+  whenDrained(fn: () => void): void {
+    this.onDrain = fn;
+  }
+
+  private drained(): void {
+    const fn = this.onDrain;
+    this.onDrain = null;
+    fn?.();
+  }
+
+  /** Flushes and closes; `fn` runs once, also after an error. */
+  end(fn: () => void): void {
+    if (this.failed) fn();
+    else {
+      // The callback gets the error of a write still in flight before 'error' is emitted.
+      this.stream.end((err?: Error | null) => {
+        if (err) this.failed = true;
+        fn();
+      });
+    }
+  }
+}
+
 export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResult> {
   return new Promise((resolve) => {
     const started = performance.now();
@@ -274,6 +345,10 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
     let cancelled = false;
     let settled = false;
     let exitCode: number | null = null;
+    const file =
+      spec.stdoutFile === undefined
+        ? null
+        : new StdoutFile(spec.stdoutFile, spec.stdoutFileLimitBytes ?? MAX_STDOUT_FILE_BYTES);
     const child = spawn(spec.command, [...spec.args], {
       cwd: spec.cwd,
       env: spec.env,
@@ -293,7 +368,9 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       log.debug(`${spec.command} exited ${exitCode ?? 'null'} after ${Math.round(durationMs)} ms`);
       const err = stderr.text();
       if (err !== '') log.debug(err);
-      resolve({
+      // Read before the file is closed: a stream that ended is complete, one cut short is not.
+      const ended = child.stdout.readableEnded;
+      const result: ProcessResult = {
         exitCode,
         timedOut,
         ...(cancelled && { cancelled }),
@@ -302,7 +379,14 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
         stderr: err,
         truncated: stdout.cut || stderr.cut,
         ...extra,
-      });
+      };
+      // The file is complete before the caller reads it.
+      if (file === null) resolve(result);
+      else {
+        file.end(() =>
+          resolve(file.failed || !ended ? { ...result, stdoutFileIncomplete: true } : result),
+        );
+      }
     };
     const timer = setTimeout(() => {
       timedOut = true;
@@ -313,7 +397,13 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       void killTreeAsync(child.pid);
     };
     spec.signal?.addEventListener('abort', onAbort, { once: true });
-    child.stdout.on('data', (chunk: Buffer) => stdout.add(chunk));
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout.add(chunk);
+      if (file !== null && !file.write(chunk)) {
+        child.stdout.pause();
+        file.whenDrained(() => child.stdout.resume());
+      }
+    });
     child.stderr.on('data', (chunk: Buffer) => stderr.add(chunk));
     child.on('error', (err: NodeJS.ErrnoException) =>
       finish({

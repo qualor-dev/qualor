@@ -23,6 +23,7 @@ export interface CandidateIssue {
   ruleId: string;
   ruleKey: string;
   engineId: string;
+  quality: Quality;
   cwe: readonly number[];
   path: string | null;
   lineHash: string;
@@ -154,6 +155,8 @@ export interface LiveIssue {
   id: string;
   engineId: string;
   ruleKey: string;
+  /** The rule's quality: a qualor reliability or maintainability issue ranks below the incumbent engines in dedupe. */
+  quality: Quality;
   cwe: readonly number[];
   path: string | null;
   startLine: number | null;
@@ -327,6 +330,7 @@ export function planTracking(input: PlanInput): TrackingPlan {
       id,
       engineId: f.rule.engineId,
       ruleKey: f.rule.key,
+      quality: f.rule.quality,
       cwe: f.rule.cwe,
       path: f.finding.location?.path ?? null,
       startLine: f.finding.location?.startLine ?? null,
@@ -411,6 +415,7 @@ export function planTracking(input: PlanInput): TrackingPlan {
       id: c.id,
       engineId: c.engineId,
       ruleKey: c.ruleKey,
+      quality: c.quality,
       cwe: c.cwe,
       path: c.path,
       startLine: c.startLine,

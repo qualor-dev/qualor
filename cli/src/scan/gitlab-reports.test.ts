@@ -478,6 +478,49 @@ describe('GitLab SAST report (scm.md §9)', () => {
     expect(JSON.stringify(sast)).not.toMatch(/raw_source_code_extract|"links"|"solution"/);
   });
 
+  it('gl-sast-report leaves out a qualor finding whose rule quality is reliability and keeps a qualor security finding', () => {
+    const report = secure();
+    const finding = (ruleId: string, line: number): Report['findings'][number] => ({
+      engineId: 'qualor',
+      ruleId,
+      message: 'compared with NaN',
+      severity: 'medium',
+      location: { path: 'src/a.ts', startLine: line },
+      lineHash: String(line).repeat(32),
+      contextHash: String(line + 1).repeat(32),
+    });
+    const withQualor: Report = {
+      ...report,
+      engines: [
+        ...report.engines,
+        {
+          id: 'qualor',
+          kind: 'builtin',
+          version: '2026.11.0',
+          status: 'ok',
+          durationMs: 1,
+          rules: [
+            { id: 'java/nan-comparison', name: 'NaN comparison', quality: 'reliability', cwe: [] },
+            { id: 'java/sql-injection', name: 'SQL injection', quality: 'security', cwe: [89] },
+          ],
+        },
+      ],
+      findings: [
+        ...report.findings,
+        finding('java/nan-comparison', 7),
+        finding('java/sql-injection', 8),
+      ],
+    };
+    const sast = sastReport(withQualor, times);
+    const validate = sastValidator();
+    expect(validate(sast), JSON.stringify(validate.errors)).toBe(true);
+    const keys = sast.vulnerabilities.flatMap((v) =>
+      v.identifiers.filter((i) => i.type === 'qualor_rule').map((i) => i.value),
+    );
+    expect(keys).toContain('qualor:java/sql-injection');
+    expect(keys).not.toContain('qualor:java/nan-comparison');
+  });
+
   it("names a medium-confidence finding of Qualor's C# taint engine Possible, still valid (R-9)", () => {
     const base = secure();
     const report: Report = {

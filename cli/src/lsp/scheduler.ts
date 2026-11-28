@@ -24,7 +24,11 @@ export const LSP_DEBOUNCE_MS = 500;
 /** Documents analysed at the same time; the others wait for a slot, first come first served. */
 export const MAX_CONCURRENT_DOCUMENTS = 2;
 
-/** open, save: every enabled engine; change: without qualor when !securityRulesWhileTyping. */
+/**
+ * open, save: every enabled engine; change: without qualor (the security rules) when
+ * !securityRulesWhileTyping. The quality rules run on every trigger: they are ast-grep's, cheap
+ * enough to run while typing.
+ */
 export function enginesFor(trigger: Trigger, s: QualorSettings): ReadonlySet<LocalEngine> {
   const engines = new Set(enabledEngines(s));
   if (trigger === 'change' && !s.securityRulesWhileTyping) engines.delete('qualor');
@@ -563,7 +567,9 @@ export class AnalysisScheduler {
           : {
               inScope: result.inScope,
               file: result.file,
-              findings: result.findings.filter((f) => f.finding.engineId === 'qualor'),
+              findings: result.findings.filter(
+                (f) => (f.source ?? f.finding.engineId) === 'qualor',
+              ),
             };
     }
     const carried =

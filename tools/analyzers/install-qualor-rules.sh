@@ -22,7 +22,7 @@ PREFIX="${QUALOR_TOOLS:-/opt/qualor}"
 DEST="$PREFIX/rules/qualor"
 REQUIRED="${QUALOR_RULES_REQUIRED:-0}"
 
-eval "$(grep -E '^(QUALOR_RULES_(VERSION|SHA256|URL)|OPENGREP_VERSION)=' "$INSTALL_SH")"
+eval "$(grep -E '^(QUALOR_RULES_(VERSION|SHA256|URL)|OPENGREP_VERSION|AST_GREP_VERSION)=' "$INSTALL_SH")"
 NAME="qualor-rules-$QUALOR_RULES_VERSION.tar.gz"
 
 TMP="$(mktemp -d)"
@@ -62,6 +62,12 @@ grep -qxF "  \"version\": \"$QUALOR_RULES_VERSION\"," "$TMP/pack/manifest.json" 
 # The pack names the OpenGrep its rules are tested with: install.sh must install that one.
 grep -qxF "  \"opengrep\": \"$OPENGREP_VERSION\"," "$TMP/pack/manifest.json" \
   || { echo "install-qualor-rules.sh: $NAME is made for another OpenGrep than $OPENGREP_VERSION (install.sh's OPENGREP_VERSION)" >&2; exit 1; }
+# A pack that lists code quality rules (astGrepRules, plan 0.18-7) names the ast-grep they are
+# tested with: install.sh must install that one. An older pack, with none, is not checked.
+if grep -q '^  "astGrepRules": \[' "$TMP/pack/manifest.json"; then
+  grep -qxF "  \"astGrep\": \"$AST_GREP_VERSION\"," "$TMP/pack/manifest.json" \
+    || { echo "install-qualor-rules.sh: $NAME is made for another ast-grep than $AST_GREP_VERSION (install.sh's AST_GREP_VERSION)" >&2; exit 1; }
+fi
 
 rm -rf "$DEST"
 mkdir -p "$DEST" "$PREFIX/licenses/qualor-rules"

@@ -13,7 +13,7 @@ describe('parseSettings', () => {
         serverUrl: 'https://q.example',
         projectKey: 'acme/api',
         caFile: '',
-        localAnalysis: { qualor: true, gitleaks: false, ruff: true },
+        localAnalysis: { qualor: true, quality: true, gitleaks: false, ruff: true },
         securityRulesWhileTyping: true,
         extra: 1,
       }),
@@ -21,7 +21,7 @@ describe('parseSettings', () => {
       serverUrl: 'https://q.example',
       projectKey: 'acme/api',
       caFile: null,
-      localAnalysis: { qualor: true, gitleaks: false, ruff: true },
+      localAnalysis: { qualor: true, quality: true, gitleaks: false, ruff: true },
       securityRulesWhileTyping: true,
     });
   });
@@ -41,8 +41,15 @@ describe('parseSettings', () => {
     });
     expect(s.serverUrl).toBeNull();
     expect(s.projectKey).toBeNull();
-    expect(s.localAnalysis).toEqual({ qualor: true, gitleaks: true, ruff: false });
+    expect(s.localAnalysis).toEqual({ qualor: true, quality: true, gitleaks: true, ruff: false });
     expect(s.securityRulesWhileTyping).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
+  });
+
+  it('turns the quality rules on by default and reads their switch', () => {
+    expect(DEFAULT_SETTINGS.localAnalysis.quality).toBe(true);
+    expect(parseSettings({}).localAnalysis.quality).toBe(true);
+    expect(parseSettings({ localAnalysis: { quality: false } }).localAnalysis.quality).toBe(false);
+    expect(parseSettings({ localAnalysis: { quality: 'no' } }).localAnalysis.quality).toBe(true);
   });
 
   it('defaults securityRulesWhileTyping to SECURITY_RULES_WHILE_TYPING_DEFAULT', () => {
@@ -53,6 +60,6 @@ describe('parseSettings', () => {
 
   it('enabledEngines lists the engines whose localAnalysis switch is on', () => {
     const s = parseSettings({ localAnalysis: { qualor: false, gitleaks: true, ruff: true } });
-    expect([...enabledEngines(s)].sort()).toEqual(['gitleaks', 'ruff']);
+    expect([...enabledEngines(s)].sort()).toEqual(['gitleaks', 'quality', 'ruff']);
   });
 });

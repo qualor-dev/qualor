@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import data from '../../rules/equivalences.json' with { type: 'json' };
+import type { Quality } from '../report/taxonomy';
 
 const RULE_KEY = /^[a-z0-9][a-z0-9-]{0,39}:.+$/;
 
@@ -71,7 +72,15 @@ export const ENGINE_PRIORITY: readonly string[] = [
   'clang-tidy',
 ];
 
-export function enginePriority(engineId: string): number {
+/**
+ * Rank of an engine's issue as the primary of a duplicate pair (higher wins). A `qualor` issue of
+ * quality `reliability` or `maintainability` ranks 1, above external engines only: another
+ * engine's issue for the same problem stays primary, so what a team did with it (assignee,
+ * comments, links) is kept (quality design 7.7). Qualor's security issues keep their rank.
+ */
+export function enginePriority(engineId: string, quality?: Quality): number {
+  if (engineId === 'qualor' && (quality === 'reliability' || quality === 'maintainability'))
+    return 1;
   const index = ENGINE_PRIORITY.indexOf(engineId);
   return index === -1 ? 0 : ENGINE_PRIORITY.length - index;
 }

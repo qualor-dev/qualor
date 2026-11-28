@@ -343,6 +343,37 @@ describe('mergeFile', () => {
     expect(mergeFile(base({ result: main, profiles: prof('activate', rows) }))).toHaveLength(1);
   });
 
+  it('hides a local quality finding whose qualor: rule the profile switched off', () => {
+    const quality = (line: number, ruleId: string): LocalFinding => ({
+      ...local(line, {}, 'qualor', ruleId),
+      source: 'quality',
+      quality: 'maintainability',
+    });
+    const rows: ProfileRow[] = [
+      { ruleKey: 'qualor:java.empty-catch', active: false, severityOverride: null, scope: 'all' },
+    ];
+    const r = result(
+      [quality(2, 'java.empty-catch'), quality(4, 'java.long-method')],
+      ['quality'],
+      'java',
+    );
+    const out = mergeFile(base({ result: r, profiles: prof('activate', rows) }));
+    expect(out.map((f) => f.ruleKey)).toEqual(['qualor:java.long-method']);
+  });
+
+  it('shows the server qualor issue of a quality rule unless the quality engine ran, and of a security rule unless the security rules ran', () => {
+    const quality = issue(2, { quality: 'maintainability' });
+    const security = issue(4, { quality: 'security', ruleKey: 'qualor:r2' });
+    const keys = (engines: LocalEngine[]) =>
+      mergeFile(base({ result: result([], engines), issues: [quality, security] })).map(
+        (f) => f.ruleKey,
+      );
+    expect(keys([])).toEqual(['qualor:r1', 'qualor:r2']);
+    expect(keys(['quality'])).toEqual(['qualor:r2']);
+    expect(keys(['qualor'])).toEqual(['qualor:r1']);
+    expect(keys(['qualor', 'quality'])).toEqual([]);
+  });
+
   it('drops a finding by the scope of a kept default row (main-only rule on a test file)', () => {
     const rows: ProfileRow[] = [
       { ruleKey: 'qualor:r1', active: true, severityOverride: null, scope: 'main' },
@@ -393,6 +424,23 @@ describe('mergeFile', () => {
     const out = mergeFile(base({ result: result([r], ['ruff'], 'python'), issues: [i] }));
     expect(out.map((o) => o.ruleKey)).toEqual(['qualor:sqli']);
     expect(out[0]!.origin).toBe('server');
+  });
+
+  it("merge keeps the server's PMD issue primary over a local paired quality finding", () => {
+    const q = local(2, { quality: 'reliability' }, 'qualor', 'java/nan-comparison');
+    const pmd = issue(2, {
+      engine: 'pmd',
+      ruleKey: 'pmd:ComparisonWithNaN',
+      quality: 'reliability',
+      fingerprint: 'pmd',
+    });
+    const out = mergeFile(base({ result: result([q], ['qualor'], 'java'), issues: [pmd] }));
+    expect(out.map((o) => o.ruleKey)).toEqual(['pmd:ComparisonWithNaN']);
+    expect(out[0]!.origin).toBe('server');
+    // A qualor security finding keeps its rank over the same PMD issue.
+    const sec = local(2, { quality: 'security' }, 'qualor', 'java/nan-comparison');
+    const secOut = mergeFile(base({ result: result([sec], ['qualor'], 'java'), issues: [pmd] }));
+    expect(secOut.map((o) => o.ruleKey)).toEqual(['qualor:java/nan-comparison']);
   });
 
   it('on a limited server matches by rule and start line and shows server-only issues as stale', () => {

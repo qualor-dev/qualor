@@ -37,6 +37,7 @@ import { parseLogLevel, type Logger, type LogLevel } from '../log';
 import {
   analyzeFile,
   applicableEngines,
+  LOCAL_ENGINES,
   type AnalyzeFileResult,
   type LocalEngine,
 } from './analyze-file';
@@ -262,9 +263,6 @@ function clientInfo(options: unknown): LspClientInfo | null {
   return { clientName, clientVersion, uriScheme };
 }
 
-/** The local engines in the order analyzeFile lists their skip reasons. */
-const ENGINE_ORDER: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
-
 /** `result` with a skip reason for each withheld engine that would have analysed its file. */
 function withWithheld(
   result: AnalyzeFileResult,
@@ -275,7 +273,7 @@ function withWithheld(
     engine,
     reason: withheld.get(engine) ?? '',
   }));
-  const order = (s: { engine: LocalEngine }) => ENGINE_ORDER.indexOf(s.engine);
+  const order = (s: { engine: LocalEngine }) => LOCAL_ENGINES.indexOf(s.engine);
   return { ...result, skipped: [...result.skipped, ...added].sort((a, b) => order(a) - order(b)) };
 }
 
@@ -618,11 +616,11 @@ class Session {
       return out;
     }
     const rulesIn = owner(this.dirs.rulesDir);
-    if (rulesIn !== undefined && engines.has('qualor')) {
-      out.set(
-        'qualor',
-        `--rules-dir lies inside the workspace folder ${rulesIn.uri}; rules are never taken from a repository`,
-      );
+    if (rulesIn !== undefined) {
+      const reason = `--rules-dir lies inside the workspace folder ${rulesIn.uri}; rules are never taken from a repository`;
+      for (const engine of ['qualor', 'quality'] as const) {
+        if (engines.has(engine)) out.set(engine, reason);
+      }
     }
     return out;
   }

@@ -621,7 +621,10 @@ describe('ConnectedMode', () => {
 
     // Plan 3 replaces the settings object of the same LspFolder (F3).
     await change(() => {
-      f.settings = { ...f.settings, localAnalysis: { qualor: false, gitleaks: true, ruff: true } };
+      f.settings = {
+        ...f.settings,
+        localAnalysis: { qualor: false, quality: false, gitleaks: true, ruff: true },
+      };
     });
     expect(versions()).toBe(1);
     await change(() => {

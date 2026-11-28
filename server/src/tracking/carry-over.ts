@@ -60,7 +60,7 @@ export function planCarryOver(
       .sort(
         (a, b) =>
           CARRIED.indexOf(a.status as CarriedStatus) - CARRIED.indexOf(b.status as CarriedStatus) ||
-          enginePriority(b.engineId) - enginePriority(a.engineId) ||
+          enginePriority(b.engineId, b.quality) - enginePriority(a.engineId, a.quality) ||
           compare(a.ruleKey, b.ruleKey) ||
           compare(a.id, b.id),
       )[0];

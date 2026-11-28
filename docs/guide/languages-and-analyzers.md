@@ -1,7 +1,9 @@
 # Languages and analyzers
 
-The `qualor/scanner` image runs pinned open-source analyzers and
-[Qualor's own security rules](#security-rules-qualor), and Qualor tracks their findings as issues.
+The `qualor/scanner` image runs pinned open-source analyzers,
+[Qualor's own security rules](#security-rules-qualor) and
+[Qualor's own code quality rules](#code-quality-rules-qualor), and Qualor tracks their findings as
+issues.
 Most analyzers need no setup. A few need the project prepared first: installed dependencies for
 ESLint and PHPStan, compiled classes for SpotBugs, downloaded modules for Go, and your own build for
 C#.
@@ -23,6 +25,7 @@ C#.
 | [C](#c-and-c-cppcheck-clang-tidy) | **cppcheck** 2.22.0 (GPL-3.0-or-later); **clang-tidy** (yours, LLVM 14+, with a compile database) | `.c` or `.h` files exist |
 | [C++](#c-and-c-cppcheck-clang-tidy) | the same | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.h` … files exist |
 | [Security rules](#security-rules-qualor) | **Qualor's own rules** on OpenGrep, for JavaScript, TypeScript, Python, Java, Go and C# (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
+| [Code quality rules](#code-quality-rules-qualor) | **Qualor's own rules** on ast-grep 0.51.3, for C# and Java (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
 | [Security patterns (SAST)](#sast-patterns-opengrep-semgrep) | **OpenGrep** (or Semgrep), with rule files you keep in the repository; none are bundled | you name rule files in `qualor.yml` |
 | [Secrets](#secrets-gitleaks) | **Gitleaks** | always (`enabled: true` by default) |
 | [Vulnerable dependencies](#dependencies-trivy) | **Trivy** | lockfiles or manifests exist |
@@ -1177,11 +1180,65 @@ the rules, the licence text is at `/opt/qualor/licenses/qualor-rules/LICENSE`.
 Rules releases are published at <https://github.com/qualor-dev/qualor-rules/releases>, each with its
 SHA-256. Unpack one, set `QUALOR_RULES_DIR` to it, and put the OpenGrep version that its
 `manifest.json` names (`opengrep`) on the `PATH`. With another version, the scan logs a warning.
+A release that lists [code quality rules](#code-quality-rules-qualor) also needs ast-grep 0.51.3 on
+the `PATH` ([Outside the image: code quality rules](#outside-the-image-code-quality-rules)).
 
 Without the rules, the engine is skipped with the message "Qualor's security rules are not
 installed" (see [Troubleshooting](./troubleshooting.md)), and nothing else changes. A rules release
 that holds C# rules needs Qualor 0.9.0 or later: Qualor 0.8.0 and older refuse the whole pack. The
 images pin their own pack, so they are not affected.
+
+## Code quality rules (Qualor)
+
+Qualor has its own code quality rules, for C# and Java first. They find code that is likely to fail
+or hard to maintain, and they run in every edition. The same `qualor` engine that runs the
+[security rules](#security-rules-qualor) runs them, on ast-grep 0.51.3 instead of OpenGrep. The
+`qualor/scanner` image, and `qualor/scanner-dotnet`, which builds on it, include ast-grep and the
+rules. More languages follow in the same rules release.
+
+| | Security rules | Code quality rules |
+|---|---|---|
+| Quality of the issue | security | reliability or maintainability |
+| Runs on | OpenGrep 1.30.0 | ast-grep 0.51.3 |
+
+Each rule has its own page, in the same place as the security rules' pages (see
+[Rule pages and versions](#rule-pages-and-versions)). The link next to the issue in Qualor opens it.
+
+- Quality findings count as Reliability or Maintainability issues, by the rule's quality.
+- Turn a rule off in the language's quality profile, as for any rule
+  ([Quality profiles](./quality-gates.md#quality-profiles-which-rules-count)).
+- Where another analyzer reports the same problem on the same line, that analyzer's issue is the one
+  shown and Qualor's is its duplicate. For security findings it is the other way round.
+- GitLab's SAST report holds security findings only, so quality findings do not appear there. The
+  Code Quality report has them ([GitLab](./gitlab.md)).
+- In VS Code, the rules run while you type.
+- Configure the engine with `analyzers.qualor`, as for the
+  [security rules](#security-rules-qualor).
+
+### Limits
+
+- An `ast-grep-ignore` comment in your code hides a code quality finding, in the scan and in the
+  editor. Qualor cannot turn that off. To dismiss a finding, mark it as a false positive in Qualor.
+- Files that are not UTF-8 are skipped by the code quality rules, with one warning line in the scan
+  log. The security rules still check them.
+- Files larger than 3,000,000 bytes that also have more than 200,000 lines, such as generated code,
+  are skipped by the code quality rules, with one warning line in the scan log.
+
+### Outside the image: code quality rules
+
+A rules release that lists code quality rules needs ast-grep 0.51.3 on the `PATH`, besides the
+setup in [Outside the image](#outside-the-image) above (`QUALOR_RULES_DIR` and OpenGrep). A release
+without code quality rules needs no ast-grep. Without OpenGrep, the code quality rules do not run
+either.
+
+Without ast-grep, the `qualor` engine is skipped, with this reason:
+
+> ast-grep is not installed, so Qualor's code quality rules did not run; Qualor's security rules'
+> findings are included
+
+Its security findings are still reported, and no `qualor` issue is closed until ast-grep runs. When
+the engine is required (`enabled: true`), the scan fails instead
+([How analyzers run](#how-analyzers-run)).
 
 ## SAST patterns (OpenGrep, Semgrep)
 

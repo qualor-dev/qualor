@@ -19,6 +19,7 @@ import type { Logger } from '../log';
 import { silentLogger } from '../log';
 import { findRepoBinary } from './binary';
 import { createDetektAnalyzer } from './detekt';
+import { TransformFailure } from './reason';
 import { builtinAnalyzers } from './registry';
 import {
   createProbeCache,
@@ -33,7 +34,7 @@ import {
   SALVAGE_NOTE,
   spawnFailureReason,
 } from './runner';
-import type { Analyzer, AnalyzerId, SarifCapture } from './types';
+import type { Analyzer, AnalyzerCommand, AnalyzerId, SarifCapture } from './types';
 
 const tmp = useTempDirs();
 
@@ -282,6 +283,40 @@ describe('runAnalyzers', () => {
       reason: 'output could not be converted to SARIF',
     });
     expect(JSON.stringify(captures)).not.toContain(FAKE_SECRET);
+  });
+
+  it("hands transform the run's stderr tail, and fails with a TransformFailure's own reason (plan 0.18-7)", async () => {
+    const { root, files, toolPath } = setup();
+    const seen: (string | undefined)[] = [];
+    const withTransform = (id: AnalyzerId, transform: AnalyzerCommand['transform']): Analyzer => {
+      const base = fake(id, toolPath, 'okwarn');
+      return {
+        ...base,
+        prepare: async (ctx) => {
+          const prep = await base.prepare(ctx);
+          if (!('run' in prep)) throw new Error('unexpected');
+          return { run: { ...prep.run, transform } };
+        },
+      };
+    };
+    const captures = await runAnalyzers(
+      [
+        withTransform('eslint', (o, _stdout, stderr) => {
+          seen.push(stderr);
+          return o;
+        }),
+        withTransform('pmd', () => {
+          throw new TransformFailure('the tool skipped 2 of the files it was given');
+        }),
+      ],
+      { root, files, config: config(), log: silentLogger },
+    );
+    expect(seen).toEqual(['warning: setting ignored\n']);
+    expect(captures[0]).toMatchObject({ status: 'ok', sarif: SARIF });
+    expect(captures[1]).toMatchObject({
+      status: 'failed',
+      reason: 'the tool skipped 2 of the files it was given',
+    });
   });
 
   it("passes a text output's UTF-8 to transform when outputFormat is text (plan 9D)", async () => {
@@ -1557,5 +1592,412 @@ describe('analyzer duration lines', () => {
     });
     expect(infos).toEqual([]);
     expect(warns).toEqual(['eslint: failed (exited with code 2)']);
+  });
+});
+
+const PART_TOOL = `
+import { writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+const [mode, out, name] = process.argv.slice(2);
+const log = JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name } }, results: [] }] });
+if (mode === 'ok') writeFileSync(out, log);
+else if (mode === 'stdout' || mode === 'stdout-missing') process.stdout.write('line-1\\nline-2\\n');
+else if (mode === 'stdout-big') process.stdout.write('x'.repeat(200 * 1024) + 'END\\n');
+else if (mode === 'stdout-huge') {
+  const b = Buffer.alloc(1024 * 1024, 97);
+  let n = 257;
+  (function go() { while (n > 0) { n--; if (!process.stdout.write(b)) return process.stdout.once('drain', go); } })();
+}
+else if (mode === 'crash') process.exit(2);
+else if (mode === 'grandchild') {
+  spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit', detached: true }).unref();
+  process.stdout.write('x');
+}
+else if (mode === 'hang') { writeFileSync(path.join(process.cwd(), name + '.up'), ''); setInterval(() => {}, 1000); }
+`;
+
+describe('stdoutToFile and analyzer parts', () => {
+  const NOTE_MAIN = 'the quality findings are included';
+  const NOTE_PART = 'the part findings are included';
+  const names = (c: SarifCapture | undefined): string[] =>
+    ((c?.sarif as { runs: { tool: { driver: { name: string } } }[] }).runs ?? []).map(
+      (r) => r.tool.driver.name,
+    );
+
+  function partSetup() {
+    const { root, files } = setup();
+    writeTree(root, { 'tool2.mjs': PART_TOOL });
+    return { root, files, tool: path.join(root, 'tool2.mjs') };
+  }
+
+  /** A command running `tool2.mjs` in `mode`; stdout commands write to `sarifPath`. */
+  function cmd(
+    tool: string,
+    ctx: { root: string; workDir: string },
+    mode: string,
+    name: string,
+    file: string,
+  ): AnalyzerCommand {
+    const sarifPath = path.join(ctx.workDir, file);
+    const toStdout = mode.startsWith('stdout') || mode === 'grandchild';
+    return {
+      command: process.execPath,
+      args: [tool, mode, sarifPath, name],
+      cwd: ctx.root,
+      sarifPath,
+      okExitCodes: [0],
+      ...(toStdout && {
+        stdoutToFile: true,
+        outputFormat: 'text' as const,
+        transform: (text: unknown) => ({
+          version: '2.1.0',
+          runs: [{ tool: { driver: { name: `${name}:${String(text).length}` } }, results: [] }],
+        }),
+      }),
+    };
+  }
+
+  function composed(
+    tool: string,
+    mainMode: string,
+    partMode: string | { unavailable: string },
+    extra: { salvage?: boolean; variant?: string } = {},
+  ): Analyzer {
+    return {
+      id: 'qualor',
+      languages: [],
+      ...(extra.variant !== undefined && { variant: extra.variant }),
+      prepare: (ctx) =>
+        Promise.resolve({
+          run: {
+            ...cmd(tool, ctx, mainMode, 'Main', 'main.sarif'),
+            ...(extra.salvage === true && {
+              salvage: {
+                sarif: { version: '2.1.0', runs: [{ tool: { driver: { name: 'Salvage' } } }] },
+                version: 'engine 1',
+              },
+            }),
+          },
+          part: {
+            name: 'ast-grep',
+            run:
+              typeof partMode === 'string'
+                ? cmd(tool, ctx, partMode, 'Part', 'part.out')
+                : partMode,
+            mainKeptNote: NOTE_MAIN,
+            partKeptNote: NOTE_PART,
+          },
+        }),
+    };
+  }
+
+  const opts = (root: string, files: ScopeFile[], enabled?: true) => ({
+    root,
+    files,
+    config: config({ qualor: { enabled: enabled ?? 'auto', timeoutSeconds: 2 } }),
+    log: silentLogger,
+    signalHandlers: false,
+  });
+
+  it('writes stdout to sarifPath when stdoutToFile is set', async () => {
+    const { root, files, tool } = partSetup();
+    const a: Analyzer = {
+      id: 'eslint',
+      languages: [],
+      prepare: (ctx) => Promise.resolve({ run: cmd(tool, ctx, 'stdout-big', 'One', 'o.out') }),
+    };
+    const [c] = await runAnalyzers([a], opts(root, files));
+    // 200 KiB + "END\n" read whole, more than the 64 KiB tail.
+    expect(c).toMatchObject({ status: 'ok' });
+    expect(names(c)).toEqual([`One:${200 * 1024 + 4}`]);
+  });
+
+  it(
+    'fails a stdoutToFile run whose output passes the SARIF bound',
+    { timeout: 60_000 },
+    async () => {
+      const { root, files, tool } = partSetup();
+      const a: Analyzer = {
+        id: 'eslint',
+        languages: [],
+        prepare: (ctx) => Promise.resolve({ run: cmd(tool, ctx, 'stdout-huge', 'One', 'o.out') }),
+      };
+      const [c] = await runAnalyzers([a], opts(root, files));
+      expect(c).toMatchObject({ status: 'failed', reason: 'SARIF output is larger than 256 MiB' });
+    },
+  );
+
+  it('joins the main log and the part log when both are ok', async () => {
+    const { root, files, tool } = partSetup();
+    const [c] = await runAnalyzers([composed(tool, 'ok', 'stdout')], opts(root, files));
+    expect(c).toMatchObject({ status: 'ok', reason: null });
+    expect(c?.salvaged).toBeUndefined();
+    expect(names(c)).toEqual(['Main', 'Part:14']);
+  });
+
+  it.each([
+    ['crash', 'failed', 'ast-grep: exited with code 2'],
+    ['hang', 'timeout', 'ast-grep: timed out after 2 s'],
+  ])('keeps the main log when the part %s', { timeout: 20_000 }, async (mode, status, reason) => {
+    const { root, files, tool } = partSetup();
+    const [c] = await runAnalyzers([composed(tool, 'ok', mode)], opts(root, files));
+    expect(c).toMatchObject({ status, reason: `${reason}; ${NOTE_MAIN}`, salvaged: true });
+    expect(names(c)).toEqual(['Main']);
+  });
+
+  it('keeps the main log when the part is unavailable: skipped, or failed when required', async () => {
+    const { root, files, tool } = partSetup();
+    const part = { unavailable: 'ast-grep is not installed' };
+    const [skipped] = await runAnalyzers([composed(tool, 'ok', part)], opts(root, files));
+    expect(skipped).toMatchObject({
+      status: 'skipped',
+      unavailable: true,
+      reason: `ast-grep is not installed; ${NOTE_MAIN}`,
+      salvaged: true,
+    });
+    expect(names(skipped)).toEqual(['Main']);
+  });
+
+  it('a required engine whose part is unavailable fails', async () => {
+    const { root, files, tool } = partSetup();
+    const part = { unavailable: 'ast-grep is not installed' };
+    const [failed] = await runAnalyzers([composed(tool, 'ok', part)], opts(root, files, true));
+    expect(failed).toMatchObject({
+      status: 'failed',
+      unavailable: true,
+      reason: `ast-grep is not installed; ${NOTE_MAIN}`,
+      salvaged: true,
+    });
+    expect(requiredFailures([failed as SarifCapture])).toEqual(['qualor']);
+  });
+
+  it('keeps the part log when the main run fails, after the main salvage', async () => {
+    const { root, files, tool } = partSetup();
+    const [plain] = await runAnalyzers([composed(tool, 'crash', 'stdout')], opts(root, files));
+    expect(plain).toMatchObject({
+      status: 'failed',
+      reason: `exited with code 2; ${NOTE_PART}`,
+      salvaged: true,
+    });
+    expect(names(plain)).toEqual(['Part:14']);
+    const [kept] = await runAnalyzers(
+      [composed(tool, 'crash', 'stdout', { salvage: true })],
+      opts(root, files),
+    );
+    expect(kept).toMatchObject({
+      status: 'failed',
+      reason: `exited with code 2; ${SALVAGE_NOTE}; ${NOTE_PART}`,
+      salvaged: true,
+      version: 'engine 1',
+    });
+    expect(names(kept)).toEqual(['Salvage', 'Part:14']);
+  });
+
+  it('keeps the main timeout status with the part log', { timeout: 20_000 }, async () => {
+    const { root, files, tool } = partSetup();
+    const [c] = await runAnalyzers([composed(tool, 'hang', 'stdout')], opts(root, files));
+    expect(c).toMatchObject({
+      status: 'timeout',
+      reason: `timed out after 2 s; ${NOTE_PART}`,
+      salvaged: true,
+    });
+    expect(names(c)).toEqual(['Part:14']);
+  });
+
+  it('is as without a part when both halves fail', async () => {
+    const { root, files, tool } = partSetup();
+    const [c] = await runAnalyzers([composed(tool, 'crash', 'crash')], opts(root, files));
+    expect(c).toMatchObject({ status: 'failed', reason: 'exited with code 2' });
+    expect(c?.salvaged).toBeUndefined();
+    expect(c?.sarif).toBeUndefined();
+    const [s] = await runAnalyzers(
+      [composed(tool, 'crash', 'crash', { salvage: true })],
+      opts(root, files),
+    );
+    expect(s).toMatchObject({ reason: `exited with code 2; ${SALVAGE_NOTE}`, salvaged: true });
+    expect(names(s)).toEqual(['Salvage']);
+  });
+
+  it('runs both halves and joins the main log before the part log', async () => {
+    const { root, files, tool } = partSetup();
+    const [c] = await runAnalyzers([composed(tool, 'ok', 'ok')], opts(root, files));
+    expect(names(c)).toEqual(['Main', 'Part']);
+  });
+
+  /** Waits until the tool's `hang` mode has started (it writes `<name>.up` in the root). */
+  async function started(root: string, name: string): Promise<void> {
+    const marker = path.join(root, `${name}.up`);
+    for (let i = 0; i < 200 && !existsSync(marker); i++) await sleep(50);
+    expect(existsSync(marker)).toBe(true);
+  }
+
+  it.each(['main', 'part'])(
+    'an aborted composed capture is cancelled while the %s runs',
+    { timeout: 20_000 },
+    async (half) => {
+      const { root, files, tool } = partSetup();
+      const analyzer = composed(
+        tool,
+        half === 'main' ? 'hang' : 'ok',
+        half === 'part' ? 'hang' : 'ok',
+      );
+      const controller = new AbortController();
+      const promise = runAnalyzers([analyzer], {
+        ...opts(root, files),
+        config: config({ qualor: { timeoutSeconds: 30 } }),
+        signal: controller.signal,
+      });
+      await started(root, half === 'main' ? 'Main' : 'Part');
+      controller.abort();
+      const [c] = await promise;
+      expect(c).toMatchObject({ status: 'failed', reason: 'cancelled' });
+      expect(c?.sarif).toBeUndefined();
+      expect(c?.salvaged).toBeUndefined();
+    },
+  );
+
+  it('an abort between the halves is cancelled and the main run never starts', async () => {
+    const { root, files, tool } = partSetup();
+    const controller = new AbortController();
+    const base = composed(tool, 'hang', 'stdout');
+    const analyzer: Analyzer = {
+      ...base,
+      prepare: async (ctx) => {
+        const prep = await base.prepare(ctx);
+        if (!('part' in prep) || prep.part === undefined || 'unavailable' in prep.part.run)
+          throw new Error('no part');
+        // The part's conversion runs after its process, before the main command would start.
+        const transform = () => {
+          controller.abort();
+          return { runs: [] };
+        };
+        return { ...prep, part: { ...prep.part, run: { ...prep.part.run, transform } } };
+      },
+    };
+    const [c] = await runAnalyzers([analyzer], { ...opts(root, files), signal: controller.signal });
+    expect(c).toMatchObject({ status: 'failed', reason: 'cancelled' });
+    expect(c?.sarif).toBeUndefined();
+    expect(existsSync(path.join(root, 'Main.up'))).toBe(false);
+  });
+
+  it('is as without a part when the main run fails and the part is unavailable', async () => {
+    const { root, files, tool } = partSetup();
+    const part = { unavailable: 'ast-grep is not installed' };
+    const [c] = await runAnalyzers([composed(tool, 'crash', part)], opts(root, files));
+    expect(c).toMatchObject({ status: 'failed', reason: 'exited with code 2' });
+    expect(c?.salvaged).toBeUndefined();
+    expect(c?.unavailable).toBeUndefined();
+  });
+
+  it.each([
+    ['a stdout file that cannot be written', 'stdout-missing'],
+    ['stdout still open after the grace period', 'grandchild'],
+  ])(
+    'a part with %s fails with a fixed reason, never ok or a timeout',
+    { timeout: 20_000 },
+    async (_what, mode) => {
+      const { root, files, tool } = partSetup();
+      const base = composed(tool, 'ok', mode);
+      const analyzer: Analyzer = {
+        ...base,
+        prepare: async (ctx) => {
+          const prep = await base.prepare(ctx);
+          if (!('part' in prep) || prep.part === undefined || 'unavailable' in prep.part.run)
+            throw new Error('no part');
+          const sarifPath =
+            mode === 'stdout-missing'
+              ? path.join(ctx.workDir, 'missing', 'part.out')
+              : prep.part.run.sarifPath;
+          return { ...prep, part: { ...prep.part, run: { ...prep.part.run, sarifPath } } };
+        },
+      };
+      const [c] = await runAnalyzers([analyzer], opts(root, files));
+      expect(c).toMatchObject({
+        status: 'failed',
+        reason: `ast-grep: could not save its output; ${NOTE_MAIN}`,
+        salvaged: true,
+      });
+      expect(names(c)).toEqual(['Main']);
+    },
+  );
+
+  it('fails a main stdout file that cannot be written', async () => {
+    const { root, files, tool } = partSetup();
+    const a: Analyzer = {
+      id: 'eslint',
+      languages: [],
+      prepare: (ctx) =>
+        Promise.resolve({
+          run: cmd(tool, ctx, 'stdout-big', 'One', path.join('missing', 'o.out')),
+        }),
+    };
+    const [c] = await runAnalyzers([a], opts(root, files));
+    expect(c).toMatchObject({ status: 'failed', reason: 'could not save its output' });
+  });
+
+  it("copies the analyzer's variant to the capture", async () => {
+    const { root, files, tool } = partSetup();
+    const [a, b] = await runAnalyzers(
+      [composed(tool, 'ok', 'ok', { variant: 'quality' }), fake('eslint', tool, 'ok')],
+      opts(root, files),
+    );
+    expect(a?.variant).toBe('quality');
+    expect(b).not.toHaveProperty('variant');
+  });
+
+  it('appends a named salvage note instead of SALVAGE_NOTE', async () => {
+    const { root, files, tool } = partSetup();
+    const salvage = { sarif: { runs: [] }, version: null, note: 'custom note' };
+    const a: Analyzer = {
+      id: 'eslint',
+      languages: [],
+      prepare: (ctx) =>
+        Promise.resolve({ run: { ...cmd(tool, ctx, 'crash', 'One', 'o.out'), salvage } }),
+    };
+    const u: Analyzer = {
+      id: 'pmd',
+      languages: [],
+      prepare: () => Promise.resolve({ unavailable: 'not installed', salvage }),
+    };
+    const [c, d] = await runAnalyzers([a, u], opts(root, files));
+    expect(c?.reason).toBe('exited with code 2; custom note');
+    expect(d?.reason).toBe('not installed; custom note');
+  });
+
+  it("names the run before its reason when the salvage gives the run's name (plan 0.18-7)", async () => {
+    const { root, files, tool } = partSetup();
+    const salvage = {
+      sarif: { runs: [] },
+      version: null,
+      note: 'custom note',
+      runName: 'ast-grep',
+    };
+    const run = (id: AnalyzerId, mode: string): Analyzer => ({
+      id,
+      languages: [],
+      prepare: (ctx) =>
+        Promise.resolve({ run: { ...cmd(tool, ctx, mode, 'One', 'o.out'), salvage } }),
+    });
+    const u: Analyzer = {
+      id: 'pmd',
+      languages: [],
+      prepare: () => Promise.resolve({ unavailable: 'not installed', salvage }),
+    };
+    // `qualor` has the 2 s timeout.
+    const [c, t, d] = await runAnalyzers(
+      [run('eslint', 'crash'), run('qualor', 'hang'), u],
+      opts(root, files),
+    );
+    expect(c).toMatchObject({
+      reason: 'ast-grep: exited with code 2; custom note',
+      salvaged: true,
+    });
+    expect(t).toMatchObject({
+      status: 'timeout',
+      reason: 'ast-grep: timed out after 2 s; custom note',
+    });
+    // A run that cannot start has no reason of its own to name: as an unavailable part's.
+    expect(d?.reason).toBe('not installed; custom note');
   });
 });

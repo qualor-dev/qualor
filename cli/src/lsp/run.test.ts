@@ -317,8 +317,8 @@ describe('qualor lsp', () => {
     expect(await lsp.pullUntil(b.file('src/b.py'), (d) => d.length === 1)).toHaveLength(1);
     const enabledIn = (root: string) =>
       new Set(calls.filter((c) => c.input.root === root).map((c) => c.enabled.join(',')));
-    expect(enabledIn(a.dir)).toEqual(new Set(['gitleaks,qualor,ruff']));
-    expect(enabledIn(b.dir)).toEqual(new Set(['qualor,ruff']));
+    expect(enabledIn(a.dir)).toEqual(new Set(['gitleaks,quality,qualor,ruff']));
+    expect(enabledIn(b.dir)).toEqual(new Set(['quality,qualor,ruff']));
     expect(calls.map((c) => c.input.relPath).sort()).toEqual(['src/a.py', 'src/b.py']);
     expect(configurationPulls(lsp).map((r) => r.params)).toEqual([
       {
@@ -355,7 +355,7 @@ describe('qualor lsp', () => {
     expect(configurationPulls(lsp)).toHaveLength(2);
     expect(rec.foldersChanged.length).toBeGreaterThan(changes);
     expect(await lsp.pullUntil(uri, (d) => d.length === 0)).toEqual([]);
-    expect(calls.at(-1)?.enabled).toEqual(['gitleaks', 'qualor']);
+    expect(calls.at(-1)?.enabled).toEqual(['gitleaks', 'quality', 'qualor']);
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
@@ -369,6 +369,7 @@ describe('qualor lsp', () => {
     expect(await lsp.pull(uri)).toMatchObject({ kind: 'full', items: [] });
     expect(rec.inputs.at(-1)?.local?.skipped).toEqual([
       { engine: 'qualor', reason: NOT_GIVEN },
+      { engine: 'quality', reason: NOT_GIVEN },
       { engine: 'gitleaks', reason: NOT_GIVEN },
       { engine: 'ruff', reason: NOT_GIVEN },
     ]);
@@ -403,6 +404,7 @@ describe('qualor lsp', () => {
     expect(await lsp.pull(uri)).toMatchObject({ kind: 'full', items: [] });
     expect(rec.inputs.at(-1)?.local?.skipped).toEqual([
       { engine: 'qualor', reason: NOT_GIVEN },
+      { engine: 'quality', reason: NOT_GIVEN },
       { engine: 'gitleaks', reason: NOT_GIVEN },
       { engine: 'ruff', reason: NOT_GIVEN },
     ]);
@@ -807,7 +809,7 @@ describe('qualor lsp', () => {
     expect(calls).toEqual([]);
     configuration.open();
     expect(await pending).toMatchObject({ kind: 'full', items: [{ code: 'ruff:T201' }] });
-    expect(calls.map((c) => c.enabled)).toEqual([['qualor', 'ruff']]);
+    expect(calls.map((c) => c.enabled)).toEqual([['quality', 'qualor', 'ruff']]);
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
@@ -966,9 +968,9 @@ describe('qualor lsp', () => {
     await lsp.save(uri);
     await vi.waitFor(() => expect(calls).toHaveLength(3));
     expect(calls.map((c) => c.enabled)).toEqual([
-      ['gitleaks', 'qualor', 'ruff'],
-      ['gitleaks', 'ruff'],
-      ['gitleaks', 'qualor', 'ruff'],
+      ['gitleaks', 'quality', 'qualor', 'ruff'],
+      ['gitleaks', 'quality', 'ruff'],
+      ['gitleaks', 'quality', 'qualor', 'ruff'],
     ]);
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
@@ -1078,7 +1080,7 @@ describe('qualor lsp', () => {
     await lsp.open(uri, 'python', 'eval(x)\nprint(x)\n');
     expect(await lsp.pullUntil(uri, (d) => d.length === 2, 3_000)).toHaveLength(2);
     expect(performance.now() - opened).toBeLessThan(3_000);
-    expect(calls.map((c) => c.enabled)).toEqual([['gitleaks', 'qualor', 'ruff']]);
+    expect(calls.map((c) => c.enabled)).toEqual([['gitleaks', 'quality', 'qualor', 'ruff']]);
     // A second pull left unanswered too says nothing more.
     await lsp.notify('workspace/didChangeConfiguration', { settings: null });
     await vi.waitFor(() => expect(configurationPulls(lsp)).toHaveLength(2));
@@ -1104,7 +1106,7 @@ describe('qualor lsp', () => {
     expect(await lsp.pullUntil(uri, (d) => d.length === 1, 3_000)).toHaveLength(1);
     configuration.open();
     expect(await lsp.pullUntil(uri, (d) => d.length === 0)).toEqual([]);
-    expect(calls.at(-1)?.enabled).toEqual(['gitleaks', 'qualor']);
+    expect(calls.at(-1)?.enabled).toEqual(['gitleaks', 'quality', 'qualor']);
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
@@ -1114,12 +1116,12 @@ describe('qualor lsp', () => {
     const cases = [
       {
         flags: { enginesDir: path.join(b.dir, 'tools', 'bin'), rulesDir: filledDir() },
-        withheld: ['qualor', 'gitleaks', 'ruff'],
+        withheld: ['qualor', 'quality', 'gitleaks', 'ruff'],
         dir: '--engines-dir',
       },
       {
         flags: { enginesDir: filledDir(), rulesDir: path.join(b.dir, 'tools', 'rules') },
-        withheld: ['qualor'],
+        withheld: ['qualor', 'quality'],
         dir: '--rules-dir',
       },
     ];

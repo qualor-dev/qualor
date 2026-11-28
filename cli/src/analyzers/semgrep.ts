@@ -489,14 +489,14 @@ function findBinary(ctx: AnalyzerContext): { command: string; flavour: Flavour }
 export const MAX_USER_EXCLUDE_BYTES = 8192;
 
 /**
- * `--exclude` arguments for a scan that selects the files itself (below `.`): the built-in excludes
- * and the project's `sources.exclude` patterns that start with `**` + `/`. OpenGrep matches every
- * pattern at any depth (a leading `/` does not anchor it), while Qualor's scope matches from the
- * root, so any other pattern (`gen/**`) would also drop `a/gen/**`, which Qualor scans. The findings
- * on the files left out are dropped afterwards anyway. The project part is capped at 8 kB so the
- * command line stays short; what was left out is logged at debug.
+ * The globs a tool that selects the files itself (below `.`) is told to leave out: the built-in
+ * excludes and the project's `sources.exclude` patterns that start with `**` + `/`. OpenGrep matches
+ * every pattern at any depth (a leading `/` does not anchor it), while Qualor's scope matches from
+ * the root, so any other pattern (`gen/**`) would also drop `a/gen/**`, which Qualor scans. The
+ * findings on the files left out are dropped afterwards anyway. The project part is capped at 8 kB
+ * so the command line stays short; what was left out is logged at debug, naming `tool`.
  */
-export function excludeFlags(config: QualorConfig, log?: Logger): string[] {
+export function excludeGlobs(config: QualorConfig, log?: Logger, tool = 'OpenGrep'): string[] {
   const user: string[] = [];
   let bytes = 0;
   let left = 0;
@@ -511,10 +511,15 @@ export function excludeFlags(config: QualorConfig, log?: Logger): string[] {
   }
   if (left > 0) {
     log?.debug(
-      `${left} sources.exclude pattern(s) not passed to OpenGrep (only patterns starting with **/ that fit 8 kB are); their findings are dropped after the scan`,
+      `${left} sources.exclude pattern(s) not passed to ${tool} (only patterns starting with **/ that fit 8 kB are); their findings are dropped after the scan`,
     );
   }
-  return [...BUILTIN_EXCLUDES, ...user].flatMap((g) => ['--exclude', g]);
+  return [...BUILTIN_EXCLUDES, ...user];
+}
+
+/** `--exclude` arguments of `excludeGlobs`, for OpenGrep and Semgrep. */
+export function excludeFlags(config: QualorConfig, log?: Logger): string[] {
+  return excludeGlobs(config, log).flatMap((g) => ['--exclude', g]);
 }
 
 export function createSemgrepAnalyzer(defaultRulesDir = DEFAULT_SEMGREP_RULES_DIR): Analyzer {

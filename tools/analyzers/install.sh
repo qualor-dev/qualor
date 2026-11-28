@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the pinned analyzer toolchain (plan 1D, Task 2) into $QUALOR_TOOLS (default
-# /opt/qualor): PMD, SpotBugs (with the FindSecBugs plugin), detekt, OpenGrep, Gitleaks, Trivy, Ruff, SwiftLint and PHPStan, each checked
+# /opt/qualor): PMD, SpotBugs (with the FindSecBugs plugin), detekt, OpenGrep, ast-grep, Gitleaks, Trivy, Ruff, SwiftLint and PHPStan, each checked
 # against its SHA-256 before it is unpacked, and Trivy's vulnerability database (plan 2B), a snapshot pinned by the
 # digest of its OCI layer, into $QUALOR_TOOLS/share/trivy/db. Java (>= 17) must already be on
 # PATH for PMD, SpotBugs and detekt. The same versions are what the qualor/scanner image ships; bump them
@@ -63,6 +63,17 @@ DETEKT_SHA256=3afe89a11120303c73c9bdda3d8fe558dd9070a6937d27819ddc04b275381245
 # against the new jar (tools/analyzers/findsecbugs-patterns.test.ts fails until it matches).
 FINDSECBUGS_VERSION=1.14.0
 FINDSECBUGS_SHA256=6fa340344fa433ff46c2985dab1010e8bc739f9395c983594a5240095e92abc8
+# ast-grep (plan 0.18-7), the engine of the code quality rules of the Qualor rules pack: the upstream
+# release zip for glibc (its `ast-grep` binary only; the `sg` alias is not installed), checked
+# against the digest GitHub records for each asset of the release 0.51.3. AST_GREP_VERSION must
+# equal the `astGrep` of the pinned pack's manifest (install-qualor-rules.sh checks it, for a pack
+# that lists astGrepRules). A bump regenerates deploy/scanner/licenses/AST-GREP-DEPENDENCIES.txt
+# (tools/analyzers/ruff-licences.mjs, from AST_GREP_SOURCE_SHA256's source archive, the tag's
+# tarball: GitHub's own archive, as the release has no source asset) and re-checks AST-GREP-LICENSE.
+AST_GREP_VERSION=0.51.3
+AST_GREP_SHA256_X64=22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47
+AST_GREP_SHA256_ARM64=5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08
+AST_GREP_SOURCE_SHA256=2a40a15fe439f24e24a88d2dd0bd3433a47bbd5032d43f6a4aa2522e397e8def
 # Qualor's own security rules (plan 6B-1, config.md §6): the qualor-rules pack, a separate,
 # source-available repository (PolyForm Shield 1.0.0, not MIT), installed into
 # $QUALOR_TOOLS/rules/qualor by install-qualor-rules.sh, which reads these pins (tools/ci.test.ts
@@ -109,8 +120,8 @@ SONARJS_SOURCE_SHA256=17af65bcc0c8b631da9f135afb0a9ef1da82eb31049e9ce7d90dc40e04
 PREFIX="${QUALOR_TOOLS:-/opt/qualor}"
 GH=https://github.com
 case "$(uname -m)" in
-  x86_64 | amd64) OG_ARCH=x86; OG_SHA=$OPENGREP_SHA256_X64; GL_ARCH=x64; GL_SHA=$GITLEAKS_SHA256_X64; TV_ARCH=64bit; TV_SHA=$TRIVY_SHA256_X64; RF_ARCH=x86_64; RF_SHA=$RUFF_SHA256_X64; SL_ARCH=amd64; SL_SHA=$SWIFTLINT_SHA256_X64 ;;
-  aarch64 | arm64) OG_ARCH=aarch64; OG_SHA=$OPENGREP_SHA256_ARM64; GL_ARCH=arm64; GL_SHA=$GITLEAKS_SHA256_ARM64; TV_ARCH=ARM64; TV_SHA=$TRIVY_SHA256_ARM64; RF_ARCH=aarch64; RF_SHA=$RUFF_SHA256_ARM64; SL_ARCH=arm64; SL_SHA=$SWIFTLINT_SHA256_ARM64 ;;
+  x86_64 | amd64) OG_ARCH=x86; OG_SHA=$OPENGREP_SHA256_X64; GL_ARCH=x64; GL_SHA=$GITLEAKS_SHA256_X64; TV_ARCH=64bit; TV_SHA=$TRIVY_SHA256_X64; RF_ARCH=x86_64; RF_SHA=$RUFF_SHA256_X64; SL_ARCH=amd64; SL_SHA=$SWIFTLINT_SHA256_X64; AG_ARCH=x86_64; AG_SHA=$AST_GREP_SHA256_X64 ;;
+  aarch64 | arm64) OG_ARCH=aarch64; OG_SHA=$OPENGREP_SHA256_ARM64; GL_ARCH=arm64; GL_SHA=$GITLEAKS_SHA256_ARM64; TV_ARCH=ARM64; TV_SHA=$TRIVY_SHA256_ARM64; RF_ARCH=aarch64; RF_SHA=$RUFF_SHA256_ARM64; SL_ARCH=arm64; SL_SHA=$SWIFTLINT_SHA256_ARM64; AG_ARCH=aarch64; AG_SHA=$AST_GREP_SHA256_ARM64 ;;
   *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -176,6 +187,10 @@ install -m 0644 "$TMP/phpstan.phar" "$PREFIX/lib/phpstan/phpstan.phar"
 fetch "$GH/opengrep/opengrep/releases/download/v$OPENGREP_VERSION/opengrep_manylinux_$OG_ARCH" "$OG_SHA" opengrep
 install -m 0755 "$TMP/opengrep" "$PREFIX/bin/opengrep"
 
+fetch "$GH/ast-grep/ast-grep/releases/download/$AST_GREP_VERSION/app-$AG_ARCH-unknown-linux-gnu.zip" "$AG_SHA" ast-grep.zip
+unzip -q -o "$TMP/ast-grep.zip" ast-grep -d "$TMP"
+install -m 0755 "$TMP/ast-grep" "$PREFIX/bin/ast-grep"
+
 fetch "$GH/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_$GL_ARCH.tar.gz" "$GL_SHA" gitleaks.tgz
 tar -xzf "$TMP/gitleaks.tgz" -C "$TMP" gitleaks
 install -m 0755 "$TMP/gitleaks" "$PREFIX/bin/gitleaks"
@@ -233,4 +248,4 @@ chmod 0644 "$PREFIX/share/trivy-iac/version"
 # Only the current pins stay in the cache.
 [ -z "$CACHE" ] || find "$CACHE" -maxdepth 1 -type f ! -name "$TV_SHA" ! -name "${TRIVY_DB_DIGEST#sha256:}" ! -name "${TRIVY_CHECKS_DIGEST#sha256:}" -delete
 
-echo "installed PMD $PMD_VERSION, SpotBugs $SPOTBUGS_VERSION with FindSecBugs $FINDSECBUGS_VERSION, OpenGrep $OPENGREP_VERSION, Gitleaks $GITLEAKS_VERSION, Trivy $TRIVY_VERSION, Ruff $RUFF_VERSION, SwiftLint $SWIFTLINT_VERSION into $PREFIX/bin, detekt $DETEKT_VERSION into $PREFIX/lib/detekt, PHPStan $PHPSTAN_VERSION into $PREFIX/lib/phpstan, the Trivy database of $TRIVY_DB_CREATED into $PREFIX/share/trivy, and the trivy-checks $TRIVY_CHECKS_VERSION bundle into $PREFIX/share/trivy-iac"
+echo "installed PMD $PMD_VERSION, SpotBugs $SPOTBUGS_VERSION with FindSecBugs $FINDSECBUGS_VERSION, OpenGrep $OPENGREP_VERSION, ast-grep $AST_GREP_VERSION, Gitleaks $GITLEAKS_VERSION, Trivy $TRIVY_VERSION, Ruff $RUFF_VERSION, SwiftLint $SWIFTLINT_VERSION into $PREFIX/bin, detekt $DETEKT_VERSION into $PREFIX/lib/detekt, PHPStan $PHPSTAN_VERSION into $PREFIX/lib/phpstan, the Trivy database of $TRIVY_DB_CREATED into $PREFIX/share/trivy, and the trivy-checks $TRIVY_CHECKS_VERSION bundle into $PREFIX/share/trivy-iac"

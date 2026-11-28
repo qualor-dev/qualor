@@ -25,7 +25,14 @@ import { QUALOR_RULES_NOT_INSTALLED } from '../analyzers/qualor';
 import type { Analyzer, Preparation } from '../analyzers/types';
 import { createLogger, type Logger } from '../log';
 import { commitAll, initRepo } from '../../test/git';
-import { dryRunReport, fakeEngines, localRows, reportRows } from '../../test/lsp-parity';
+import {
+  dryRunReport,
+  fakeEngines,
+  fakeQualityEngine,
+  localRows,
+  reportRows,
+} from '../../test/lsp-parity';
+import { writeQualityPack } from '../../test/quality-pack';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import {
   analyzeFile,
@@ -42,7 +49,7 @@ import { createLspWorkDir, encodeBuffer } from './mirror';
 
 const tmp = useTempDirs();
 
-const ALL: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
+const ALL: readonly Exclude<LocalEngine, 'quality'>[] = ['qualor', 'gitleaks', 'ruff'];
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
 const SECRET = 'qk7-abcdefgh1234';
 /** The qualor.yml every repository below holds, and the configuration it loads to. */
@@ -110,7 +117,12 @@ function analyzer(
   prepare: Analyzer['prepare'],
   languages: Analyzer['languages'] = [],
 ): Analyzer {
-  return { id, languages, prepare };
+  return {
+    id: id === 'quality' ? 'qualor' : id,
+    ...(id === 'quality' && { variant: 'quality' }),
+    languages,
+    prepare,
+  };
 }
 
 /** A preparation that runs `node -e code ...args` in the analyzer's root. */
@@ -569,6 +581,83 @@ describe('analyzeFile', () => {
     expect(noPack.skipped).toEqual([
       { engine: 'qualor', reason: 'the rules directory has no Qualor rules pack' },
     ]);
+  });
+
+  it('quality findings carry key qualor:<id> and their quality, apart from the security rules', async () => {
+    const repo = repoWith({ 'web/b.ts': 'export const run = (s: string) => eval(s); // TODO\n' });
+    const analyzers = { ...fakeEngines(), quality: fakeQualityEngine() };
+    const both = await analyzeFile(input(repo, 'web/b.ts', { enabled: ['qualor', 'quality'] }), {
+      analyzers,
+    });
+    expect(both.skipped).toEqual([]);
+    expect(Object.keys(both.timingsMs)).toEqual(['qualor', 'quality']);
+    expect(both.findings.map((f) => [f.ruleKey, f.source, f.quality])).toEqual([
+      ['qualor:fake/eval-call', 'qualor', 'security'],
+      ['qualor:fake/todo-comment', 'quality', 'maintainability'],
+    ]);
+    expect(both.findings[1]).toMatchObject({ severity: 'low', kind: 'issue' });
+    // The quality part alone: the security rules do not run and the quality finding is the same one.
+    const alone = await analyzeFile(input(repo, 'web/b.ts', { enabled: ['quality'] }), {
+      analyzers,
+    });
+    expect(Object.keys(alone.timingsMs)).toEqual(['quality']);
+    expect(localRows(alone)).toEqual(
+      localRows(both).filter((r) => r.ruleKey.endsWith('todo-comment')),
+    );
+  });
+
+  it('runs quality like the other file-reading engines in a workspace the editor does not trust: nothing in the folder gates or redirects it', async () => {
+    // analyzeFile has no notion of trust: the folder's own files (an sgconfig.yml, rules) are just files.
+    const repo = repoWith({
+      'sgconfig.yml': 'ruleDirs:\n  - rules\n',
+      'rules/x.yml': 'id: x\n',
+      'web/b.ts': 'let a = 1; // TODO\n',
+    });
+    const result = await analyzeFile(input(repo, 'web/b.ts', { enabled: ['quality'] }), {
+      analyzers: { quality: fakeQualityEngine() },
+    });
+    expect(result.findings.map((f) => f.ruleKey)).toEqual(['qualor:fake/todo-comment']);
+  });
+
+  it('says ast-grep is missing from the engines folder for quality, whichever other engine runs', async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const rulesDir = writeQualityPack(tmp('qualor-lsp-pack-'), {
+      quality: {
+        'quality/python/x/synthetic.yml': {
+          text: 'id: python.synthetic\nlanguage: python\nrule:\n  pattern: foo()\n',
+          language: 'python',
+        },
+      },
+    });
+    const result = await analyzeFile(
+      input(repo, 'app/a.py', { rulesDir, enabled: ['quality', 'gitleaks'] }),
+      { analyzers: { gitleaks: fakeEngines().gitleaks } },
+    );
+    expect(result.skipped).toEqual([
+      { engine: 'quality', reason: 'ast-grep is not in the engines directory' },
+    ]);
+    expect(result.findings).toEqual([]);
+    expect(Object.keys(result.timingsMs)).toEqual(['quality', 'gitleaks']);
+  });
+
+  it('keeps the security findings when the quality part fails, and the other way round', async () => {
+    const repo = repoWith({ 'web/b.ts': 'export const run = (s: string) => eval(s); // TODO\n' });
+    const crash = (a: Analyzer): Analyzer => ({
+      ...a,
+      prepare: (ctx) => Promise.resolve(nodeRun(ctx, 'process.exit(2)')),
+    });
+    const fakes = { ...fakeEngines(), quality: fakeQualityEngine() };
+    const enabled: LocalEngine[] = ['qualor', 'quality'];
+    const qualityCrash = await analyzeFile(input(repo, 'web/b.ts', { enabled }), {
+      analyzers: { ...fakes, quality: crash(fakes.quality) },
+    });
+    expect(qualityCrash.skipped).toEqual([{ engine: 'quality', reason: 'exited with code 2' }]);
+    expect(qualityCrash.findings.map((f) => f.ruleKey)).toEqual(['qualor:fake/eval-call']);
+    const securityCrash = await analyzeFile(input(repo, 'web/b.ts', { enabled }), {
+      analyzers: { ...fakes, qualor: crash(fakes.qualor) },
+    });
+    expect(securityCrash.skipped).toEqual([{ engine: 'qualor', reason: 'exited with code 2' }]);
+    expect(securityCrash.findings.map((f) => f.ruleKey)).toEqual(['qualor:fake/todo-comment']);
   });
 
   it('reports a crashing engine with its fixed reason and keeps the others’ findings', async () => {

@@ -31,6 +31,7 @@ table names another place.
 | Trivy vulnerability database (a filtered snapshot: library packages only)             | see `/opt/qualor/share/trivy/db/metadata.json` | each source's own terms: see below                                                                                                                                                             | https://github.com/aquasecurity/trivy-db                                                              |
 | trivy-checks 2.3.0 (a filtered bundle: the checks of the `trivy-iac` engine)          | 2.3.0 (`/opt/qualor/share/trivy-iac/version`)  | MIT (text below)                                                                                                                                                                               | https://github.com/aquasecurity/trivy-checks                                                          |
 | eslint-plugin-sonarjs (Qualor's own `sonarjs` pass)                                   | 2.0.4                                          | LGPL-3.0 (`ESLINT-PLUGIN-SONARJS-LICENSE.txt`); its npm dependency tree, axe-core (MPL-2.0) included: see below (`SONARJS-DEPENDENCIES.txt`)                                                   | https://github.com/SonarSource/SonarJS/tree/273825f98b35b29b409fbf4f89efce075c651d96                  |
+| ast-grep (the code quality rules of the Qualor rules pack)                            | 0.51.3                                         | MIT (`AST-GREP-LICENSE`); the Rust crates it compiles in: see below (`AST-GREP-DEPENDENCIES.txt`)                                                                                              | https://github.com/ast-grep/ast-grep/tree/0.51.3                                                      |
 | Ruff (the ruff engine)                                                                | 0.16.9                                         | MIT (`RUFF-LICENSE.txt`, which also carries the licences of the projects Ruff derives from); the Rust crates it compiles in: see below (`RUFF-DEPENDENCIES.txt`)                               | https://github.com/astral-sh/ruff/tree/0.16.9                                                         |
 | stylelint and HTMLHint (Qualor's HTML and CSS linters, `/opt/qualor/weblint`)         | 17.15.0 and 1.9.2                              | MIT; their npm dependency tree (MIT, ISC, BSD, MIT-0, BlueOak-1.0.0, CC0-1.0, Python-2.0): see below (`WEBLINT-DEPENDENCIES.txt`)                                                              | https://github.com/stylelint/stylelint/tree/17.15.0, https://github.com/htmlhint/HTMLHint/tree/v1.9.2 |
 | Eclipse Temurin JRE                                                                   | 17.0.20+8                                      | GPL-2.0 with the Classpath Exception (`/opt/java/openjdk/legal/`)                                                                                                                              | `qualor/scanner-sources`                                                                              |
@@ -309,6 +310,14 @@ The Ruff binary is the upstream release build for glibc, a Rust program.
   `qualor/scanner-sources`: `colored` 3.1.1, `option-ext` 0.2.0 and `version-ranges` 0.1.1.
 - `terminfo` 0.9.0 is under the WTFPL, and `libcst` 1.9.0 includes PSF-2.0 code.
 - The rest is MIT, Apache-2.0, BSD, ISC, Zlib, Unlicense, CC0-1.0, BSL-1.0 or the Unicode licence.
+
+The ast-grep binary is the upstream release build for glibc, a Rust program.
+
+- Of the crates it compiles in (`AST-GREP-DEPENDENCIES.txt` lists each with its licence files,
+  generated from the tag's `Cargo.lock`), one is under MPL-2.0 and has its source in
+  `qualor/scanner-sources`: `option-ext` 0.2.0.
+- The rest is under MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, Unlicense, Zlib, MIT-0, ISC,
+  Unicode-3.0 or BSD-3-Clause, alone or combined.
 
 ## The .NET SDK, Roslynator and SonarAnalyzer.CSharp (software only in `qualor/scanner-dotnet`)
 
