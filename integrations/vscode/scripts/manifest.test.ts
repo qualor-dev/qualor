@@ -141,7 +141,7 @@ const SETTINGS: [string, Record<string, unknown>][] = [
       default: '',
       scope: 'machine',
       markdownDescription:
-        'A folder with your own `opengrep`, `gitleaks` and `ruff`, used instead of the bundled ones.',
+        'A folder with your own `opengrep`, `gitleaks`, `ruff` and `ast-grep`, used instead of the bundled ones.',
     },
   ],
   [

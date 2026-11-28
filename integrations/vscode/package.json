@@ -188,7 +188,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "A folder with your own `opengrep`, `gitleaks` and `ruff`, used instead of the bundled ones."
+          "markdownDescription": "A folder with your own `opengrep`, `gitleaks`, `ruff` and `ast-grep`, used instead of the bundled ones."
         },
         "qualor.cliPath": {
           "type": "string",
