@@ -18,7 +18,9 @@ import { MAX_MARKDOWN_CHARS } from './limits';
  * - list items, nested under an item when indented to where its text starts (as in CommonMark), at
  *   most three levels below the first, written `- ` or `1. ` where their parent's text starts;
  * - block quotes (up to three levels), written with `> ` per level; a line that continues a quote's
- *   paragraph lazily (a plain line, or a quote line with fewer `>`) gets that quote's marker;
+ *   paragraph lazily (a plain line, or a quote line with fewer `>`) gets that quote's marker; an
+ *   empty quote line followed by a line two or more levels shallower gets an empty line at that
+ *   line's depth in between; past 256 lines with a quote marker, the document's quotes are text;
  * - code spans on one line (a backtick run closed by the next run of the same length; a backslash
  *   escapes an opening backtick, never a closing one), written with the shared helper;
  * - links `[text](https://...)` whose target is an absolute http(s) URL, written `[text](<url>)`.
@@ -49,6 +51,11 @@ const RAW_FACTOR = 4;
 const MAX_TARGET_CHARS = 2048;
 const MAX_LIST_DEPTH = 3;
 const MAX_QUOTE_DEPTH = 3;
+/**
+ * The most lines a document writes with a quote marker. marked's blockquote tokenizer lexes the
+ * rest of a quote again for some line pairs in it; this bounds what any such pair can cost.
+ */
+const MAX_QUOTE_LINES = 256;
 
 function isPunctuation(c: string): boolean {
   return /[!-/:-@[-`{-~]/.test(c);
@@ -229,12 +236,23 @@ function listItem(item: RegExpExecArray, items: OpenItem[]): string {
  *   run, so it comes near three times its length;
  * - a lazy line in a quote gets the quote's marker, up to six units on a line that can hold one
  *   character: `.` under a three-level quote is written `> > > \.`, nine units for two (the line and
- *   its break); a shallower quote line there gets it too (`>.` becomes `> > > \.`, nine for three).
+ *   its break); a shallower quote line there gets it too (`>.` becomes `> > > \.`, nine for three);
+ * - an empty quote line followed by a line two or more levels shallower gets an empty line after
+ *   it: `>>>` and its break (four units) become `> > > `, `> ` and their breaks (ten);
+ * - at most 256 lines carry a quote marker; a document that would have more is written with its
+ *   quotes as text, each `>` escaped (at most double).
  *
  * Sanitising the output again returns it unchanged (the tests check 4000 random strings), except
  * when the output is longer than `maxChars`: then the second pass cuts it again.
+ *
+ * `maxQuoteLines` is the most lines written with a quote marker before the quotes are written as
+ * text; the tests lift it to time the quotes themselves.
  */
-export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHARS): string {
+export function sanitizeMarkdown(
+  md: string,
+  maxChars: number = MAX_MARKDOWN_CHARS,
+  maxQuoteLines: number = MAX_QUOTE_LINES,
+): string {
   const cleaned = md
     .slice(0, maxChars * RAW_FACTOR)
     .replace(/\r\n?/g, '\n')
@@ -242,6 +260,16 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
     .replace(INVISIBLE, '')
     .replace(CONTROL, ' ');
   const lines = cutAtGrapheme(cleaned, maxChars).split('\n');
+  return emit(lines, maxQuoteLines) ?? emit(lines, 0) ?? '';
+}
+
+/**
+ * Writes `lines` as described at the top of this file. Null when more than `maxQuoteLines` lines
+ * would carry a quote marker; with 0, no line is read as a quote, so every `>` is text and the
+ * answer is never null.
+ */
+function emit(lines: readonly string[], maxQuoteLines: number): string | null {
+  const quotes = maxQuoteLines > 0;
   const out: string[] = [];
   const items: OpenItem[] = [];
   /**
@@ -251,6 +279,24 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
    * keeps it in the same paragraph.
    */
   let quote = 0;
+  /** The depth of the empty quote line just written, or 0. */
+  let empty = 0;
+  /** The lines written with a quote marker (fenced lines are code, not quotes). */
+  let quoteLines = 0;
+  /**
+   * Before a line written at quote depth `depth`: after an empty quote line two or more levels
+   * deeper, an empty line at `depth` (a blank line at 0). marked strips one `>` per level and then
+   * reads the empty `> > ` as paragraph text, so without it the next line is lazy text of a quote
+   * that holds none, and marked lexes the rest of the document again for each such pair. In
+   * markdown the empty quote ends there anyway: it holds no paragraph for the line to continue.
+   */
+  const separate = (depth: number): void => {
+    if (empty - depth >= 2) {
+      out.push('> '.repeat(depth));
+      if (depth > 0) quoteLines += 1;
+    }
+    empty = 0;
+  };
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n] ?? '';
     const open = OPEN_FENCE.exec(line);
@@ -275,6 +321,7 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
       );
       const ticks = '`'.repeat(Math.max(3, longest + 1));
       const word = (open?.[2] ?? '').trim().split(/\s/)[0] ?? '';
+      separate(0);
       out.push([`${ticks}${LANGUAGE.test(word) ? word : ''}`, ...content, ticks].join('\n'));
       items.length = 0;
       quote = 0;
@@ -283,10 +330,12 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
     if (line.trim() === '') {
       out.push('');
       quote = 0;
+      empty = 0;
       continue;
     }
     const heading = HEADING.exec(line);
     if (heading !== null) {
+      separate(0);
       out.push(`${heading[1] ?? '#'} ${inline((heading[2] ?? '').trim())}`);
       items.length = 0;
       quote = 0;
@@ -294,22 +343,31 @@ export function sanitizeMarkdown(md: string, maxChars: number = MAX_MARKDOWN_CHA
     }
     const item = LIST_ITEM.exec(line);
     if (item !== null) {
+      separate(0);
       out.push(listItem(item, items));
       quote = 0;
       continue;
     }
-    const quoted = QUOTE.exec(line);
+    const quoted = quotes ? QUOTE.exec(line) : null;
     if (quoted !== null) {
       const own = Math.min((quoted[1] ?? '').split('>').length - 1, MAX_QUOTE_DEPTH);
       const text = inline((quoted[2] ?? '').trim());
       const depth = text === '' ? own : Math.max(own, quote);
+      // an empty quote line is itself the line that ends the deeper quotes
+      if (text !== '') separate(depth);
       out.push(`${'> '.repeat(depth)}${text}`);
+      quoteLines += 1;
+      if (quoteLines > maxQuoteLines) return null;
       items.length = 0;
       // an empty quote line holds no paragraph, so the next line does not continue one
       quote = text === '' ? 0 : depth;
+      empty = text === '' ? depth : 0;
       continue;
     }
+    separate(quote);
     out.push(`${'> '.repeat(quote)}${inline(line.trim())}`);
+    if (quote > 0) quoteLines += 1;
+    if (quoteLines > maxQuoteLines) return null;
     items.length = 0;
   }
   return out.join('\n');

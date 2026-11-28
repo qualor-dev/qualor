@@ -1,4 +1,4 @@
-import { Lexer, type Token, type Tokens } from 'marked';
+import { Lexer, Parser, type Token, type Tokens } from 'marked';
 import { describe, expect, it } from 'vitest';
 import { MAX_MARKDOWN_CHARS } from './limits';
 import { sanitizeMarkdown } from './markdown';
@@ -177,6 +177,47 @@ function fastest<T>(f: () => T, runs = 3): [number, T] {
   return [best, value];
 }
 
+/** marked's own HTML of `md`, to compare two outputs as the webview would show them. */
+const html = (md: string): string => Parser.parse(Lexer.lex(md));
+
+/** The depth of an output line's quote marker (`> ` per level). */
+const quoteDepth = (line: string): number => (/^(?:> )*/.exec(line)?.[0].length ?? 0) / 2;
+const emptyQuote = (line: string): boolean => /^(?:> )+$/.test(line);
+
+/**
+ * The output without the lines the emitter adds after an empty quote line: an empty line at depth
+ * e (a blank line at 0) right after an empty quote line two or more levels deeper, before a line
+ * with text at depth e. Fenced lines are left alone.
+ */
+function withoutSeparators(out: string): string {
+  const lines = out.split('\n');
+  let fence: string | null = null;
+  return lines
+    .filter((line, n) => {
+      if (fence !== null) {
+        if (line === fence) fence = null;
+        return true;
+      }
+      const open = /^`{3,}/.exec(line);
+      if (open !== null) {
+        fence = open[0];
+        return true;
+      }
+      const before = lines[n - 1];
+      const after = lines[n + 1];
+      if (before === undefined || after === undefined || !emptyQuote(before)) return true;
+      const e = quoteDepth(line);
+      return (
+        line !== '> '.repeat(e) ||
+        quoteDepth(before) - e < 2 ||
+        after === '' ||
+        emptyQuote(after) ||
+        quoteDepth(after) !== e
+      );
+    })
+    .join('\n');
+}
+
 /** Small deterministic generator, so a failure repeats. */
 function prng(seed: number): () => number {
   let s = seed;
@@ -297,6 +338,68 @@ describe('sanitizeMarkdown', () => {
     expect((inner as Tokens.Blockquote).text).toBe('a\nb');
   });
 
+  it('ends an empty quote line before a line two or more levels shallower, which renders the same', () => {
+    // [input, output, the output without the added line]
+    const cases: [string, string, string][] = [
+      ['>>>\nc', '> > > \n\nc', '> > > \nc'],
+      ['>>\n.', '> > \n\n\\.', '> > \n\\.'],
+      ['>>>\n>b', '> > > \n> \n> b', '> > > \n> b'],
+      ['> a\n>>>\n>b', '> a\n> > > \n> \n> b', '> a\n> > > \n> b'],
+      ['>a\n>>\nc', '> a\n> > \n\nc', '> a\n> > \nc'],
+      ['>>>\n# h', '> > > \n\n# h', '> > > \n# h'],
+      ['>>>\n- b', '> > > \n\n- b', '> > > \n- b'],
+      ['>>>\n```\nx\n```', '> > > \n\n```\nx\n```', '> > > \n```\nx\n```'],
+    ];
+    for (const [input, out, without] of cases) {
+      expect(sanitizeMarkdown(input), input).toBe(out);
+      expect(withoutSeparators(out)).toBe(without);
+      expect(html(out), input).toBe(html(without));
+    }
+    // One level shallower, or another empty quote line: nothing is added.
+    expect(sanitizeMarkdown('>>\n>b')).toBe('> > \n> b');
+    expect(sanitizeMarkdown('>>>\n>>b')).toBe('> > > \n> > b');
+    expect(sanitizeMarkdown('>>>\n>\n>b')).toBe('> > > \n> \n> b');
+    expect(sanitizeMarkdown('>>>\n\nc')).toBe('> > > \n\nc');
+  });
+
+  it('renders the same with and without the lines it adds after empty quote lines', () => {
+    const atoms = ['>', '>>', '>>>', '> ', 'a', 'b c', '.', '>b', '>>b', '> a', '>>> a'];
+    const blocks = ['- x', '1. y', '# h', '', '```', '`c`', '> - q', '>\t>', '[l](https://a.test)'];
+    const all = [...atoms, ...atoms, ...blocks];
+    const rand = prng(5);
+    let added = 0;
+    for (let n = 0; n < 5000; n++) {
+      const input = Array.from(
+        { length: 1 + Math.floor(rand() * 8) },
+        () => all[Math.floor(rand() * all.length)] ?? '',
+      ).join('\n');
+      const out = sanitizeMarkdown(input);
+      const without = withoutSeparators(out);
+      if (without === out) continue;
+      added += 1;
+      expect(html(out), JSON.stringify(input)).toBe(html(without));
+    }
+    expect(added).toBeGreaterThan(500);
+  });
+
+  it('writes the quotes of a document as text past 256 lines with a quote marker', () => {
+    const quotes = (n: number) => Array.from({ length: n }, (_v, i) => `> q${i}`).join('\n\n');
+    const kept = sanitizeMarkdown(quotes(256));
+    expect(kept.split('\n').filter((l) => l.startsWith('> '))).toHaveLength(256);
+    expect(Lexer.lex(kept).filter((t) => t.type === 'blockquote')).toHaveLength(256);
+    const text = sanitizeMarkdown(quotes(257));
+    expect(text.split('\n\n').slice(0, 2)).toEqual(['\\> q0', '\\> q1']);
+    expect(Lexer.lex(text).some((t) => t.type === 'blockquote')).toBe(false);
+    expect(sanitizeMarkdown(text)).toBe(text);
+    // A lazy line and an added empty quote line carry the marker, so they count.
+    expect(sanitizeMarkdown('> a' + '\nb'.repeat(255))).toMatch(/^> a\n> b\n/);
+    expect(sanitizeMarkdown('> a' + '\nb'.repeat(256))).toMatch(/^\\> a\nb\n/);
+    expect(sanitizeMarkdown('>>>\n>b\n'.repeat(85) + '> x')).toMatch(/^> > > \n> \n> b\n/);
+    expect(sanitizeMarkdown('>>>\n>b\n'.repeat(85) + '> x\n> y')).toMatch(/^\\>\\>\\>\n\\>b\n/);
+    // Fenced lines do not.
+    expect(sanitizeMarkdown('```\n' + '> x\n'.repeat(300) + '```\n> q')).toMatch(/```\n> q$/);
+  });
+
   it('pairs code spans as markdown does: a backslash inside code escapes nothing', () => {
     const spans = (md: string): string[] => {
       const found: string[] = [];
@@ -369,6 +472,11 @@ describe('sanitizeMarkdown', () => {
     unit.repeat(Math.ceil(MAX_MARKDOWN_CHARS / unit.length)).slice(0, MAX_MARKDOWN_CHARS);
   /** A depth-3 quote line, then lazy lines of one character: the longest output per input character. */
   const LAZY_DOTS = '>>>.' + '\n.'.repeat((MAX_MARKDOWN_CHARS - 4) / 2);
+  /** `n` empty depth-3 quote lines, each followed by a long line: the rest of the limit is lazy text. */
+  const quoteLinesShape = (n: number): string => {
+    const line = 'c'.repeat(Math.floor(MAX_MARKDOWN_CHARS / n) - 5);
+    return `>>>\n${line}\n`.repeat(n).slice(0, MAX_MARKDOWN_CHARS);
+  };
   const SHAPES: [string, string][] = [
     ['_a ', unitShape('_a ')],
     ['*a ', unitShape('*a ')],
@@ -427,6 +535,26 @@ describe('sanitizeMarkdown', () => {
     ['deeper and shallower quote lines', unitShape('>a\n>>b\n')],
     ['deeper quote line and lazy line', unitShape('>a\n>>b\nc\n')],
     ['shallower line under a deep quote', unitShape('>>>a\n>b\n')],
+    ['empty deep quote line and lazy line', unitShape('>>>\nc\n')],
+    ['empty quote line and lazy line', unitShape('>>\nc\n')],
+    ['empty quote line and lazy punctuation', unitShape('>>\n.\n')],
+    ['empty deep quote line and shallow quote line', unitShape('>>>\n>b\n')],
+    ['quote, empty deep quote line, shallow quote line', unitShape('> a\n>>>\n>b\n')],
+    ['quote, empty quote line, lazy line', unitShape('>a\n>>\nc\n')],
+    ['quote, empty deep quote line, lazy line', unitShape('>a\n>>>\nc\n')],
+    ['deeper quote, empty quote line, lazy line', unitShape('>>a\n>>>\nc\n')],
+    ['deep quote, empty deep quote line, lazy line', unitShape('>>>a\n>>>\nc\n')],
+    ['deeper quote, empty quote line, lazy punctuation', unitShape('>>a\n>>\n.\n')],
+    ['deeper quote, empty quote line, lazy text', unitShape('>>a\n>>\nc\n')],
+    ['deep quote, lazy line, empty quote line, lazy line', unitShape('>>>a\nb\n>>\nc\n')],
+    ['deep quote, empty quote line, lazy line', unitShape('>>>a\n>>\nc\n')],
+    ['spaced quote, empty quote line, lazy line', unitShape('> > a\n> > \nc\n')],
+    ['empty deep quote line and shallow punctuation', unitShape('>>>\n>.\n')],
+    ['empty deep quote line and heading', unitShape('>>>\n# b\n')],
+    ['empty deep quote line and list item', unitShape('>>>\n- b\n')],
+    ['empty deep quote line and fence', unitShape('>>>\n```\nx\n```\n')],
+    ['256 quote lines and long lines', quoteLinesShape(256)],
+    ['257 quote lines and long lines', quoteLinesShape(257)],
   ];
   /**
    * marked's reflink pre-pass tries a label of up to 999 escapes at every `[` of the output, even an
@@ -441,26 +569,40 @@ describe('sanitizeMarkdown', () => {
       const [ms, out] = fastest(() => sanitizeMarkdown(input));
       expect(ms, `sanitising ${name}`).toBeLessThan(200);
       expect(out.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
+      const bound = BRACKETS.has(name) ? 1000 : 100;
       const [lexMs] = fastest(() => Lexer.lex(out));
-      expect(lexMs, `lex of ${name}`).toBeLessThan(BRACKETS.has(name) ? 1000 : 100);
+      expect(lexMs, `lex of ${name}`).toBeLessThan(bound);
       const found = audit(out);
       expect(found.html).toEqual([]);
       expect(found.images).toEqual([]);
       expect(found.tables).toBe(0);
       expect(found.references).toEqual([]);
+      // The quotes themselves, without the cap on quote lines: linear for marked too.
+      const quotes = sanitizeMarkdown(input, MAX_MARKDOWN_CHARS, Infinity);
+      if (quotes !== out) {
+        expect(quotes.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
+        const [quotesMs] = fastest(() => Lexer.lex(quotes));
+        expect(quotesMs, `lex of ${name} without the cap`).toBeLessThan(bound);
+      }
     },
   );
 
   it('writes at most 4.5 x maxChars, which only a long backtick run or lazy quote lines come near', () => {
     const fence = sanitizeMarkdown('```\nx' + '`'.repeat(MAX_MARKDOWN_CHARS - 6) + 'x');
     const span = sanitizeMarkdown('`x' + '`'.repeat(MAX_MARKDOWN_CHARS - 4) + 'x`');
-    const lazy = sanitizeMarkdown(LAZY_DOTS);
     expect(fence.length).toBeGreaterThan(2.99 * MAX_MARKDOWN_CHARS);
     expect(span.length).toBeGreaterThan(2.99 * MAX_MARKDOWN_CHARS);
-    expect(lazy.length).toBeGreaterThan(4.49 * MAX_MARKDOWN_CHARS);
-    for (const out of [fence, span, lazy]) {
+    for (const out of [fence, span, sanitizeMarkdown(LAZY_DOTS)]) {
       expect(out.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
     }
+    // Lazy dots come near only while they carry the marker: up to the 256 quote lines.
+    const dots = '>>>.' + '\n.'.repeat(255);
+    const lazy = sanitizeMarkdown(dots, dots.length);
+    expect(lazy.length).toBeGreaterThan(4.48 * dots.length);
+    expect(lazy.length).toBeLessThanOrEqual(4.5 * dots.length);
+    expect(sanitizeMarkdown(LAZY_DOTS, MAX_MARKDOWN_CHARS, Infinity).length).toBeGreaterThan(
+      4.49 * MAX_MARKDOWN_CHARS,
+    );
     expect(sanitizeMarkdown('>>>.\n.\n.\n.', 8)).toBe('> > > \\.\n> > > \\.\n> > > \u2026');
   });
 
