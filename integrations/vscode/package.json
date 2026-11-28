@@ -160,6 +160,12 @@
           "scope": "resource",
           "markdownDescription": "Check Qualor's security rules in the editor."
         },
+        "qualor.localAnalysis.quality": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check Qualor's code quality rules in the editor."
+        },
         "qualor.localAnalysis.gitleaks": {
           "type": "boolean",
           "default": true,

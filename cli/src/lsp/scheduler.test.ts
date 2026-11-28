@@ -32,8 +32,8 @@ import { DEFAULT_SETTINGS, type QualorSettings } from './settings';
 
 const URI = 'file:///repo/src/app.js';
 const PATH = 'src/app.js';
-const ALL: ReadonlySet<LocalEngine> = new Set(['qualor', 'gitleaks', 'ruff']);
-const TYPING: ReadonlySet<LocalEngine> = new Set(['gitleaks', 'ruff']);
+const ALL: ReadonlySet<LocalEngine> = new Set(['qualor', 'quality', 'gitleaks', 'ruff']);
+const TYPING: ReadonlySet<LocalEngine> = new Set(['quality', 'gitleaks', 'ruff']);
 const None = CancellationToken.None;
 /** Ten different lines. */
 const TEXT = 'a();\nb();\neval(x);\nc();\nd();\ne();\nf();\ng();\nh();\ni();\n';
@@ -175,11 +175,11 @@ function watchProcess(): { errors: unknown[]; stop(): void } {
 
 const ONLY_QUALOR: QualorSettings = {
   ...DEFAULT_SETTINGS,
-  localAnalysis: { qualor: true, gitleaks: false, ruff: false },
+  localAnalysis: { qualor: true, quality: false, gitleaks: false, ruff: false },
 };
 const ALL_OFF: QualorSettings = {
   ...DEFAULT_SETTINGS,
-  localAnalysis: { qualor: false, gitleaks: false, ruff: false },
+  localAnalysis: { qualor: false, quality: false, gitleaks: false, ruff: false },
 };
 const refreshFails = (): void => {
   throw new Error('refresh failed');
@@ -205,7 +205,7 @@ describe('enginesFor', () => {
     );
     const noRuff: QualorSettings = {
       ...DEFAULT_SETTINGS,
-      localAnalysis: { qualor: true, gitleaks: true, ruff: false },
+      localAnalysis: { qualor: true, quality: false, gitleaks: true, ruff: false },
     };
     expect(enginesFor('save', noRuff)).toEqual(new Set(['qualor', 'gitleaks']));
     expect(enginesFor('change', noRuff)).toEqual(new Set(['gitleaks']));
@@ -371,7 +371,7 @@ describe('AnalysisScheduler', () => {
     const off = harness({
       settings: {
         ...DEFAULT_SETTINGS,
-        localAnalysis: { qualor: true, gitleaks: false, ruff: true },
+        localAnalysis: { qualor: true, quality: false, gitleaks: false, ruff: true },
       },
     });
     off.scheduler.opened(doc(1));
@@ -507,7 +507,7 @@ describe('AnalysisScheduler', () => {
     const h = harness({
       settings: {
         ...DEFAULT_SETTINGS,
-        localAnalysis: { qualor: true, gitleaks: false, ruff: false },
+        localAnalysis: { qualor: true, quality: false, gitleaks: false, ruff: false },
       },
     });
     h.scheduler.opened(doc(1));
@@ -530,7 +530,7 @@ describe('AnalysisScheduler', () => {
     const off = harness({
       settings: {
         ...DEFAULT_SETTINGS,
-        localAnalysis: { qualor: false, gitleaks: false, ruff: false },
+        localAnalysis: { qualor: false, quality: false, gitleaks: false, ruff: false },
       },
     });
     off.scheduler.opened(doc(1));
@@ -971,6 +971,39 @@ describe('AnalysisScheduler', () => {
     }
   });
 
+  it('a change runs quality without the security rules when securityRulesWhileTyping is off, and carries only the security findings over', async () => {
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    const security = located(TEXT, 'qualor', 'js.eval', 3);
+    const quality = {
+      ...located(TEXT, 'qualor', 'js.empty-block', 5),
+      message: 'a quality finding',
+    };
+    const findings = [
+      ...local(security),
+      ...local(quality).map((f) => ({
+        ...f,
+        source: 'quality' as const,
+        quality: 'maintainability' as const,
+      })),
+    ];
+    h.at(0).resolve(result(findings));
+    await flush();
+    h.scheduler.changed(doc(2, editLine(TEXT, 10, 'e();')));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(1).engines).toEqual(TYPING);
+    expect(h.at(1).engines.has('quality')).toBe(true);
+    expect(h.at(1).engines.has('qualor')).toBe(false);
+    // The run's own quality finding stays; the security one is carried over, the old quality one is not.
+    const own = local(located(TEXT, 'qualor', 'js.empty-block', 5)).map((f) => ({
+      ...f,
+      source: 'quality' as const,
+    }));
+    h.at(1).resolve(result(own));
+    const r = await h.scheduler.resultFor(URI, 2, None);
+    expect(r?.findings.map((f) => f.ruleKey)).toEqual(['qualor:js.empty-block', 'qualor:js.eval']);
+  });
+
   it('includes the qualor engine in a change while the document has no qualor findings yet', async () => {
     const h = harness();
     h.scheduler.opened(doc(1));
@@ -994,7 +1027,7 @@ describe('AnalysisScheduler', () => {
     const off = harness({
       settings: {
         ...DEFAULT_SETTINGS,
-        localAnalysis: { qualor: false, gitleaks: true, ruff: true },
+        localAnalysis: { qualor: false, quality: true, gitleaks: true, ruff: true },
       },
     });
     off.scheduler.opened(doc(1));

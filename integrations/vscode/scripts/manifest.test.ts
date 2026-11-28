@@ -2,7 +2,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VERSION } from '../../../cli/src/index';
-import { SECURITY_RULES_WHILE_TYPING_DEFAULT } from '../../../cli/src/lsp/settings';
+import {
+  DEFAULT_SETTINGS,
+  SECURITY_RULES_WHILE_TYPING_DEFAULT,
+} from '../../../cli/src/lsp/settings';
 
 interface Manifest {
   devDependencies: Record<string, string>;
@@ -93,6 +96,15 @@ const SETTINGS: [string, Record<string, unknown>][] = [
       default: true,
       scope: 'resource',
       markdownDescription: "Check Qualor's security rules in the editor.",
+    },
+  ],
+  [
+    'qualor.localAnalysis.quality',
+    {
+      type: 'boolean',
+      default: true,
+      scope: 'resource',
+      markdownDescription: "Check Qualor's code quality rules in the editor.",
     },
   ],
   [
@@ -194,6 +206,12 @@ describe('the extension manifest', () => {
     expect(
       pkg.contributes.configuration.properties['qualor.securityRulesWhileTyping']?.['default'],
     ).toBe(SECURITY_RULES_WHILE_TYPING_DEFAULT);
+  });
+
+  it("defaults localAnalysis.quality to the CLI's default", () => {
+    expect(
+      pkg.contributes.configuration.properties['qualor.localAnalysis.quality']?.['default'],
+    ).toBe(DEFAULT_SETTINGS.localAnalysis.quality);
   });
 
   it('keeps the settings that name a program or a certificate out of the workspace', () => {

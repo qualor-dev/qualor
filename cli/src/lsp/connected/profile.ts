@@ -5,7 +5,7 @@ import {
   type RuleScope,
   type Severity,
 } from '@qualor/shared';
-import { applicableEngines, type LocalEngine } from '../analyze-file';
+import { applicableEngines, LOCAL_ENGINES, type LocalEngine } from '../analyze-file';
 import type { ConnectedApi, ProfileRow } from './api';
 
 export interface ProfileView {
@@ -29,18 +29,20 @@ export function ruleSetting(
 /** null: no profile for the language, no filtering. */
 export type ProfileLookup = (language: ProfileLanguage) => ProfileView | null;
 
-const LOCAL_ENGINES: ReadonlySet<LocalEngine> = new Set(['qualor', 'gitleaks', 'ruff']);
+const ALL_LOCAL: ReadonlySet<LocalEngine> = new Set(LOCAL_ENGINES);
 
 /**
  * The editor's engines whose findings a profile of `language` governs, as the merge decides it
  * (`governingLanguage` of the engine and the file's language): Gitleaks for `*`, Qualor's rules
- * for a language they cover, Ruff for Python. The profile filters only local findings, so only
- * these engines' rows are read.
+ * for a language they cover (the `quality` engine's findings are `qualor:` rows too, so it names
+ * `qualor`), Ruff for Python. The profile filters only local findings, so only these engines' rows
+ * are read.
  */
 export function profileEngines(language: string): LocalEngine[] {
   const engines = new Set<LocalEngine>();
   for (const fileLanguage of LANGUAGES) {
-    for (const engine of applicableEngines(fileLanguage, LOCAL_ENGINES)) {
+    for (const local of applicableEngines(fileLanguage, ALL_LOCAL)) {
+      const engine = local === 'quality' ? 'qualor' : local;
       if (governingLanguage(engine, fileLanguage) === language) engines.add(engine);
     }
   }

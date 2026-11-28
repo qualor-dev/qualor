@@ -17,6 +17,7 @@ import {
   gitleaksRepoFiles,
 } from '../analyzers/gitleaks';
 import { fileLines, normalizeCaptures } from '../analyzers/normalize';
+import { AST_GREP_NOT_INSTALLED } from '../analyzers/qualor-quality';
 import {
   createQualorAnalyzer,
   OPENGREP_NOT_INSTALLED,
@@ -48,10 +49,15 @@ import { scrubFindingRuleIds } from '../scan/report';
 import { directoryProblem, resolveEngine } from './engines';
 import { copyIntoMirror, createRunDir, encodeBuffer, readDiskCopy, writeMirror } from './mirror';
 
-export type LocalEngine = 'qualor' | 'gitleaks' | 'ruff';
+/**
+ * The local engines, in the order the results list them. `quality` is Qualor's code quality rules
+ * (ast-grep), `qualor` its security rules (OpenGrep); both report as engine `qualor`.
+ */
+export const LOCAL_ENGINES = ['qualor', 'quality', 'gitleaks', 'ruff'] as const;
+export type LocalEngine = (typeof LOCAL_ENGINES)[number];
 
 export interface EngineSet {
-  /** Absolute directory holding opengrep[.exe], gitleaks[.exe], ruff[.exe]. Engines are resolved only here. */
+  /** Absolute directory holding opengrep[.exe], ast-grep[.exe], gitleaks[.exe], ruff[.exe]. Engines are resolved only here. */
   enginesDir: string;
   /** Absolute directory of the extracted qualor-rules pack (holds manifest.json). */
   rulesDir: string;
@@ -61,6 +67,8 @@ export interface EngineSet {
 export interface LocalFinding {
   finding: ReportFinding; // packages/shared/src/report/schema.ts, as `qualor scan` would put it in the report
   ruleKey: string; // `${engineId}:${ruleId}`
+  /** The local engine that found it (`quality` and `qualor` both report as engine `qualor`); absent: its engineId. */
+  source?: LocalEngine;
   quality: ReportQuality;
   kind: IssueKind;
   helpUri: string | null;
@@ -105,6 +113,7 @@ export const LSP_ENGINE_TIMEOUT_SECONDS = 60;
 /** The binary each engine runs, looked up in the engines directory only. */
 export const ENGINE_BINARIES: Readonly<Record<LocalEngine, string>> = {
   qualor: 'opengrep',
+  quality: 'ast-grep',
   gitleaks: 'gitleaks',
   ruff: 'ruff',
 };
@@ -116,8 +125,6 @@ export const ENGINE_BINARIES: Readonly<Record<LocalEngine, string>> = {
 export const HELD_LOG_LINES = 200;
 export const HELD_LOG_BYTES = 256 * 1024;
 
-/** The local engines, in the order the results list them. */
-const LOCAL_ENGINES: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
 const BINARIES: ReadonlySet<string> = new Set(Object.values(ENGINE_BINARIES));
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
 
@@ -131,6 +138,7 @@ const notInEnginesDir = (engine: LocalEngine): string =>
  */
 const LSP_REASONS: ReadonlyMap<string, string> = new Map([
   [OPENGREP_NOT_INSTALLED, notInEnginesDir('qualor')],
+  [AST_GREP_NOT_INSTALLED, notInEnginesDir('quality')],
   [GITLEAKS_NOT_INSTALLED, notInEnginesDir('gitleaks')],
   [RUFF_NOT_INSTALLED, notInEnginesDir('ruff')],
   [RUFF_NOT_INSTALLED_REPO_BINARY, notInEnginesDir('ruff')],
@@ -141,7 +149,7 @@ const isLocalEngine = (id: string): id is LocalEngine =>
   (LOCAL_ENGINES as readonly string[]).includes(id);
 
 function applies(engine: LocalEngine, language: Language): boolean {
-  if (engine === 'qualor') return QUALOR_LANGUAGES.includes(language);
+  if (engine === 'qualor' || engine === 'quality') return QUALOR_LANGUAGES.includes(language);
   if (engine === 'ruff') return language === 'python';
   return true; // gitleaks: secrets live in any file
 }
@@ -162,6 +170,11 @@ export function localAnalyzers(engines: EngineSet): Record<LocalEngine, Analyzer
       ruleSubset: 'file-languages',
       part: 'security',
     }),
+    quality: createQualorAnalyzer({
+      packDir: engines.rulesDir,
+      ruleSubset: 'file-languages',
+      part: 'quality',
+    }),
     gitleaks: createGitleaksAnalyzer({ target: 'file' }),
     ruff: ruffAnalyzer,
   };
@@ -176,10 +189,16 @@ export function localAnalyzers(engines: EngineSet): Record<LocalEngine, Analyzer
 export function toLocalFindings(
   engines: readonly ReportEngine[],
   findings: readonly ReportFinding[],
+  /** The rules (by id) of the engine `qualor` that belong to the quality part. */
+  qualityRules: ReadonlySet<string> = new Set(),
 ): LocalFinding[] {
-  const rules = new Map(
-    engines.map((e) => [e.id, new Map<string, RuleMeta>(e.rules.map((r) => [r.id, r]))]),
-  );
+  // Two engines may share an id (the security and the quality part of `qualor`): their rules merge.
+  const rules = new Map<string, Map<string, RuleMeta>>();
+  for (const e of engines) {
+    const own = rules.get(e.id) ?? new Map<string, RuleMeta>();
+    for (const r of e.rules) own.set(r.id, r);
+    rules.set(e.id, own);
+  }
   const fingerprints = reportFingerprints(findings);
   const out: LocalFinding[] = [];
   findings.forEach((finding, i) => {
@@ -190,6 +209,7 @@ export function toLocalFindings(
     out.push({
       finding,
       ruleKey: `${finding.engineId}:${finding.ruleId}`,
+      source: sourceOf(finding, qualityRules),
       quality: rule?.quality ?? defaults.quality,
       kind: rule?.kind ?? 'issue',
       helpUri: rule?.helpUri ?? null,
@@ -199,6 +219,11 @@ export function toLocalFindings(
     });
   });
   return out;
+}
+
+function sourceOf(finding: ReportFinding, qualityRules: ReadonlySet<string>): LocalEngine {
+  if (finding.engineId === 'qualor') return qualityRules.has(finding.ruleId) ? 'quality' : 'qualor';
+  return isLocalEngine(finding.engineId) ? finding.engineId : 'qualor';
 }
 
 type Skip = AnalyzeFileResult['skipped'][number];
@@ -239,11 +264,13 @@ function preflight(
   directories: DirectoryProblems,
 ): string | null {
   const { root, config } = input;
-  if (config.analyzers[id].enabled === false) return DISABLED_REASON;
+  // qualor.yml's `analyzers.qualor` governs both parts of Qualor's rules.
+  const configId = id === 'quality' ? 'qualor' : id;
+  if (config.analyzers[configId].enabled === false) return DISABLED_REASON;
   if (directories.engines !== null) return directories.engines;
-  if (id === 'qualor' && directories.rules !== null) return directories.rules;
+  if ((id === 'qualor' || id === 'quality') && directories.rules !== null) return directories.rules;
   const problem = analyzer.checkConfig?.(root, config, env) ?? null;
-  return problem === null ? null : `analyzers.${id}: ${problem}`;
+  return problem === null ? null : `analyzers.${configId}: ${problem}`;
 }
 
 /**
@@ -356,7 +383,12 @@ interface Run {
  * normalised as the scan normalises them, with secret rule ids scrubbed. The copy is removed once
  * the runner has settled, so no engine process still holds it.
  */
-async function runOnCopy(r: Run): Promise<{ engines: ReportEngine[]; findings: ReportFinding[] }> {
+async function runOnCopy(r: Run): Promise<{
+  engines: ReportEngine[];
+  /** The local engine of each entry of `engines` (a capture's variant, else its engine id). */
+  ids: string[];
+  findings: ReportFinding[];
+}> {
   const { root, relPath, config, engines, workDir, signal } = r.input;
   const held = heldLog(r.log);
   // Engines may report real paths; the copy's root is one too (an 8.3 or linked temp directory).
@@ -397,7 +429,10 @@ async function runOnCopy(r: Run): Promise<{ engines: ReportEngine[]; findings: R
     });
     if (found.texts.length > 0) r.deps.onSecrets?.(found.texts);
     if (!found.unknown) held.write(found.texts);
-    return scrubFindingRuleIds(normalized, found.texts);
+    return {
+      ...scrubFindingRuleIds(normalized, found.texts),
+      ids: captures.map((c) => c.variant ?? c.engineId),
+    };
   } finally {
     held.drop();
     releaseWorkDir(runDir, r.log);
@@ -433,7 +468,10 @@ export async function analyzeFile(
   const local = localAnalyzers(engines);
   const directories: DirectoryProblems = {
     engines: directoryProblem(engines.enginesDir, root, 'engines'),
-    rules: applicable.includes('qualor') ? directoryProblem(engines.rulesDir, root, 'rules') : null,
+    rules:
+      applicable.includes('qualor') || applicable.includes('quality')
+        ? directoryProblem(engines.rulesDir, root, 'rules')
+        : null,
   };
   const skipped: Skip[] = [];
   const runnable: Analyzer[] = [];
@@ -455,15 +493,23 @@ export async function analyzeFile(
     deps,
   });
   const timingsMs: AnalyzeFileResult['timingsMs'] = {};
-  for (const e of ran.engines) {
-    if (!isLocalEngine(e.id)) continue;
-    timingsMs[e.id] = e.durationMs;
-    if (e.status === 'ok') continue;
+  const qualityRules = new Set<string>();
+  ran.engines.forEach((e, i) => {
+    const id = ran.ids[i] ?? e.id;
+    if (!isLocalEngine(id)) return;
+    if (id === 'quality') e.rules.forEach((rule) => qualityRules.add(rule.id));
+    timingsMs[id] = e.durationMs;
+    if (e.status === 'ok') return;
     const reason = e.reason ?? e.status;
-    skipped.push({ engine: e.id, reason: LSP_REASONS.get(reason) ?? reason });
-  }
+    skipped.push({ engine: id, reason: LSP_REASONS.get(reason) ?? reason });
+  });
   // Ruling F12: a finding without a location has no place in the file, so it is no diagnostic.
   const unplaced = ran.findings.filter((f) => f.location === null).length;
   if (unplaced > 0) log.debug(`${unplaced} finding(s) without a location dropped`);
-  return inScopeResult(scope.file, toLocalFindings(ran.engines, ran.findings), skipped, timingsMs);
+  return inScopeResult(
+    scope.file,
+    toLocalFindings(ran.engines, ran.findings, qualityRules),
+    skipped,
+    timingsMs,
+  );
 }

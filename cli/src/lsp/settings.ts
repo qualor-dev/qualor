@@ -1,11 +1,11 @@
-import type { LocalEngine } from './analyze-file';
+import { LOCAL_ENGINES, type LocalEngine } from './analyze-file';
 
 /** The `qualor` section the editor sends (contracts §C5). */
 export interface QualorSettings {
   serverUrl: string | null;
   projectKey: string | null;
   caFile: string | null;
-  localAnalysis: { qualor: boolean; gitleaks: boolean; ruff: boolean };
+  localAnalysis: Record<LocalEngine, boolean>;
   securityRulesWhileTyping: boolean;
 }
 
@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: QualorSettings = {
   serverUrl: null,
   projectKey: null,
   caFile: null,
-  localAnalysis: { qualor: true, gitleaks: true, ruff: true },
+  localAnalysis: { qualor: true, quality: true, gitleaks: true, ruff: true },
   securityRulesWhileTyping: SECURITY_RULES_WHILE_TYPING_DEFAULT,
 };
 
@@ -45,6 +45,7 @@ export function parseSettings(raw: unknown): QualorSettings {
     caFile: text(section['caFile']),
     localAnalysis: {
       qualor: flag(local['qualor'], true),
+      quality: flag(local['quality'], true),
       gitleaks: flag(local['gitleaks'], true),
       ruff: flag(local['ruff'], true),
     },
@@ -57,7 +58,7 @@ export function parseSettings(raw: unknown): QualorSettings {
 
 export function enabledEngines(s: QualorSettings): ReadonlySet<LocalEngine> {
   const out = new Set<LocalEngine>();
-  for (const engine of ['qualor', 'gitleaks', 'ruff'] as const) {
+  for (const engine of LOCAL_ENGINES) {
     if (s.localAnalysis[engine]) out.add(engine);
   }
   return out;

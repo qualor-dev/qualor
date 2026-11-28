@@ -1,14 +1,15 @@
-import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseConfig, type Report, type ReportFinding } from '@qualor/shared';
 import { parse } from 'yaml';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { gitleaksAnalyzer } from '../analyzers/gitleaks';
 import { createQualorAnalyzer } from '../analyzers/qualor';
 import { ruffAnalyzer } from '../analyzers/ruff';
 import { describeWithLocalEngines, localEnginesDir, localRulesDir } from '../../test/analyzers';
 import { FIXTURES_DIR } from '../../test/fixtures';
 import { commitAll, gitSync, initRepo, SCAN_TEST_ENV } from '../../test/git';
+import { testAstGrep, writeQualityPack } from '../../test/quality-pack';
 import { dryRunReport, localRows, reportRows } from '../../test/lsp-parity';
 import { useTempDirs } from '../../test/tmp';
 import { analyzeFile, type AnalyzeFileResult, type LocalEngine } from './analyze-file';
@@ -281,6 +282,103 @@ describeWithLocalEngines()(
         expectRan(result, name);
         expect(localRows(result), name).toEqual(rows);
       }
+    });
+  },
+);
+
+/** Our own test rules (never the qualor-rules pack's): two ast-grep rules for Java. */
+const EMPTY_CATCH_RULE = [
+  'id: java.empty-catch',
+  'language: java',
+  'severity: error',
+  'message: This catch block is empty.',
+  'rule:',
+  '  kind: catch_clause',
+  '  has:',
+  '    field: body',
+  '    regex: ^\\{\\s*\\}$',
+  '',
+].join('\n');
+const PRINT_RULE = [
+  'id: java.print-line',
+  'language: java',
+  'severity: warning',
+  'message: Do not print to standard output.',
+  'rule:',
+  '  pattern: System.out.println($A)',
+  '',
+].join('\n');
+
+describe.skipIf(testAstGrep() === null)(
+  "analyzeFile and qualor scan --dry-run: Qualor's code quality rules (real ast-grep)",
+  { timeout: 300_000 },
+  () => {
+    it('gives the same key, severity, quality and fingerprint in analyzeFile and in qualor scan, with non-ASCII text before a match on its line', async () => {
+      const astGrep = testAstGrep() as string;
+      const pack = writeQualityPack(tmp('qualor-lsp-pack-'), {
+        quality: {
+          'quality/java/errors/empty-catch.yml': { text: EMPTY_CATCH_RULE, language: 'java' },
+          'quality/java/style/print-line.yml': {
+            text: PRINT_RULE,
+            language: 'java',
+            quality: 'maintainability',
+          },
+        },
+      });
+      const file = 'src/main/java/Main.java';
+      const java =
+        [
+          'class Main {',
+          '  void run(String s) {',
+          '    String t = "Ω🙂"; try { s.trim(); } catch (RuntimeException e) {}',
+          '    System.out.println(t);',
+          '    System.out.println(t);',
+          '  }',
+          '}',
+        ].join('\n') + '\n';
+      const repo = tmp('qualor-lsp-repo-');
+      writeFileSync(path.join(repo, 'qualor.yml'), 'version: 1\n');
+      mkdirSync(path.join(repo, 'src', 'main', 'java'), { recursive: true });
+      writeFileSync(path.join(repo, file), java);
+      initRepo(repo);
+      commitAll(repo, 'fixture');
+      // The scan finds the tool on PATH, the editor in the engines folder: the same binary.
+      const enginesDir = tmp('qualor-lsp-engines-');
+      copyFileSync(astGrep, path.join(enginesDir, path.basename(astGrep)));
+      const env: Record<string, string | undefined> = {
+        ...SCAN_TEST_ENV,
+        PATH: [enginesDir, process.env['PATH'] ?? process.env['Path'] ?? ''].join(path.delimiter),
+      };
+      // Windows spells it Path: one entry only, ours.
+      delete env['Path'];
+      const report = await dryRunReport(
+        repo,
+        [createQualorAnalyzer({ defaultDir: pack, part: 'quality' })],
+        env,
+      );
+      const expected = reportRows(report, file);
+      expect(expected.map((r) => [r.ruleKey, r.quality, r.severity, r.startLine])).toEqual([
+        ['qualor:java/empty-catch', 'reliability', 'medium', 3],
+        ['qualor:java/print-line', 'maintainability', 'medium', 4],
+        ['qualor:java/print-line', 'maintainability', 'medium', 5],
+      ]);
+      const result = await analyzeFile(
+        {
+          root: repo,
+          relPath: file,
+          text: java,
+          config: parseConfig({ version: 1 }),
+          engines: { enginesDir, rulesDir: pack, enabled: new Set<LocalEngine>(['quality']) },
+          workDir: tmp('qualor-lsp-work-'),
+          signal: new AbortController().signal,
+        },
+        { env },
+      );
+      expect(result.skipped).toEqual([]);
+      expect(result.findings.every((f) => f.source === 'quality')).toBe(true);
+      expect(localRows(result)).toEqual(expected);
+      // UTF-16 columns: the catch starts after "Ω🙂" (the emoji is two UTF-16 units).
+      expect(expected[0]?.startColumn).toBe((java.split('\n')[2]?.indexOf('catch') ?? -2) + 1);
     });
   },
 );

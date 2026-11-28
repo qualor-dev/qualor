@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib';
 import {
   engineRuleDefaults,
   QUALOR_KIND_PROPERTY,
+  QUALOR_QUALITY_PROPERTY,
   QUALOR_SEVERITY_PROPERTY,
   reportFingerprints,
   reportSchema,
@@ -272,13 +273,48 @@ function collected(
   return Promise.resolve({ collected: { sarif, version: '1.0.0' } });
 }
 
+/** Qualor's code quality rules as the CLI's ast-grep part leaves them (properties set by the transform). */
+const QUALITY_RULES: readonly FakeRule[] = [
+  {
+    id: 'fake/todo-comment',
+    description: 'A to-do comment',
+    pattern: /TODO/g,
+    message: () => 'a to-do comment',
+    properties: {
+      [QUALOR_KIND_PROPERTY]: 'issue',
+      [QUALOR_SEVERITY_PROPERTY]: 'low',
+      [QUALOR_QUALITY_PROPERTY]: 'maintainability',
+    },
+  },
+];
+
+/**
+ * A stand-in for the quality part of `qualor`: id `qualor`, variant `quality`, the matches of
+ * QUALITY_RULES in the main files of Qualor's languages.
+ */
+export function fakeQualityEngine(): Analyzer {
+  return {
+    id: 'qualor',
+    variant: 'quality',
+    languages: QUALOR_LANGUAGES,
+    ruleLanguages: QUALOR_LANGUAGES,
+    prepare: (ctx) => {
+      const main = ctx.files.filter(
+        (f) => QUALOR_LANGUAGES.includes(f.language) && f.kind === 'main',
+      );
+      if (main.length === 0) return Promise.resolve({ skip: 'no main files in scope' });
+      return collected('qualor-quality-fake', QUALITY_RULES, ctx, main);
+    },
+  };
+}
+
 /**
  * Stand-ins for the three local engines that need no binary: each returns, as `collected` SARIF,
  * the matches of its rules in `ctx.files`' contents, choosing its files as the real adapter does
  * (qualor: main files of its languages; ruff: Python files; gitleaks: every file), so a scan of
  * the whole repository and `analyzeFile` on one file see the same engine output.
  */
-export function fakeEngines(): Record<LocalEngine, Analyzer> {
+export function fakeEngines(): Record<Exclude<LocalEngine, 'quality'>, Analyzer> {
   return {
     qualor: {
       id: 'qualor',

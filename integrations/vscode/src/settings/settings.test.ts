@@ -22,7 +22,7 @@ function raw(
     serverUrl: { user: undefined, workspace: undefined, folder: undefined, ...serverUrl },
     projectKey: '',
     caFile: '',
-    localAnalysis: { qualor: true, gitleaks: true, ruff: true },
+    localAnalysis: { qualor: true, quality: true, gitleaks: true, ruff: true },
     securityRulesWhileTyping: DEFAULT,
     ...extra,
   };
@@ -148,6 +148,22 @@ describe('toLspSettings', () => {
     ).toBeNull();
   });
 
+  it('passes the engine switches, the quality rules among them, in an untrusted workspace too', () => {
+    const untrusted = { trusted: false, confirmed: new Set<string>() };
+    expect(toLspSettings(raw({}), untrusted).localAnalysis).toEqual({
+      qualor: true,
+      quality: true,
+      gitleaks: true,
+      ruff: true,
+    });
+    expect(
+      toLspSettings(
+        raw({}, { localAnalysis: { qualor: true, quality: false, gitleaks: true, ruff: true } }),
+        untrusted,
+      ).localAnalysis.quality,
+    ).toBe(false);
+  });
+
   it('gives the LSP no server until a workspace server is confirmed', () => {
     expect(toLspSettings(raw({ user: A, workspace: B }), open).serverUrl).toBeNull();
     expect(
@@ -161,7 +177,7 @@ describe('toLspSettings', () => {
       serverUrl: A,
       projectKey: null,
       caFile: null,
-      localAnalysis: { qualor: true, gitleaks: true, ruff: true },
+      localAnalysis: { qualor: true, quality: true, gitleaks: true, ruff: true },
       securityRulesWhileTyping: DEFAULT,
     }));
 

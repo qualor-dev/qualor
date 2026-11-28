@@ -41,4 +41,12 @@ describe('profileEngines', () => {
     expect(profileEngines('html')).toEqual([]);
     expect(profileEngines('cobol')).toEqual([]);
   });
+
+  it('reads the quality rules with the qualor rows: the quality engine adds no request of its own', () => {
+    // Every language Qualor's rules cover asks for `qualor:` once, as before the quality engine.
+    for (const language of ['java', 'csharp', 'go', 'javascript']) {
+      expect(profileEngines(language)).toEqual(['qualor']);
+    }
+    expect(profileEngines('python')).not.toContain('quality');
+  });
 });

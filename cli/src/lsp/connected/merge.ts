@@ -23,6 +23,19 @@ export function enginesRun(r: AnalyzeFileResult | null): ReadonlySet<LocalEngine
   return out;
 }
 
+/**
+ * Whether a local engine that ran on this text answers for the server's issue: its engine, except
+ * that the engine `qualor` is two local engines, its security rules (`qualor`) and its code
+ * quality rules (`quality`), told apart by the issue's quality.
+ */
+function localCovers(ran: ReadonlySet<LocalEngine>, issue: ServerIssue): boolean {
+  if (issue.engine === 'qualor')
+    return ran.has(
+      issue.quality === undefined || issue.quality === 'security' ? 'qualor' : 'quality',
+    );
+  return (ran as ReadonlySet<string>).has(issue.engine);
+}
+
 export interface MergeInput {
   relPath: string;
   lines: readonly string[];
@@ -225,7 +238,7 @@ export function mergeFile(i: MergeInput): ShownFinding[] {
   // Issues that share candidate lines (a long generated line, issues that moved) hash them once.
   const hashes = lineHashes(i.lines);
   for (const issue of issues) {
-    if (used.has(issue) || (ran as ReadonlySet<string>).has(issue.engine)) continue;
+    if (used.has(issue) || localCovers(ran, issue)) continue;
     const item = serverOnly(issue, i, hashes);
     // The dedupe line is the line the item is shown at (placed, or the clamped original when
     // stale), as for local items; an issue with no start line stays ungrouped, as on the server.
