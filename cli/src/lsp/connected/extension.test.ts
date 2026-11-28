@@ -114,6 +114,7 @@ function countingAnalyze() {
       findings: [],
       skipped: [],
       timingsMs: {},
+      warnings: [],
     };
     return Promise.resolve(result);
   };

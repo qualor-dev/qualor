@@ -169,6 +169,7 @@ function fakeResult(input: AnalyzeFileInput): AnalyzeFileResult {
     findings: toLocalFindings([], findings),
     skipped: [],
     timingsMs: {},
+    warnings: [],
   };
 }
 
@@ -1357,6 +1358,35 @@ describe('qualor lsp', () => {
       );
       expect(warned().filter((m) => m.includes(GO_UNSAVED))).toEqual([]);
       expect(await lsp.shutdownAndExit()).toBe(0);
+    });
+
+    it("logs each of the Go engines' warnings once per folder, at warn", async () => {
+      const notLoaded =
+        'package example.com/a: not loaded: no required module provides package dep';
+      const goWarnings: AnalyzeFileResult['warnings'] = [
+        { engine: 'staticcheck', text: notLoaded },
+        { engine: 'govet', text: notLoaded },
+      ];
+      const folder = folderWith();
+      const { lsp, calls, open } = await session({ node: process.execPath }, [folder], (input) =>
+        byLanguage(input).then((r) => ({ ...r, warnings: goWarnings })),
+      );
+      // Two analyses, of two files of the folder, give the same warnings.
+      await open('src/a.go', 'go', GO);
+      await open('src/b.go', 'go', GO);
+      expect(calls).toHaveLength(2);
+      const warned = () => warnings(lsp.logMessages).map((m) => m.message);
+      const expected = [
+        `staticcheck in ${folder.uri}: ${notLoaded}`,
+        `govet in ${folder.uri}: ${notLoaded}`,
+      ];
+      await vi.waitFor(() => expect(warned()).toEqual(expect.arrayContaining(expected)));
+      expect(await lsp.shutdownAndExit()).toBe(0);
+      expect(
+        warned()
+          .filter((m) => m.includes(notLoaded))
+          .sort(),
+      ).toEqual([...expected].sort());
     });
   });
 

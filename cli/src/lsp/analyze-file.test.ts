@@ -587,6 +587,139 @@ describe('analyzeFile with PMD, staticcheck and go vet', () => {
     expect(onSecrets).toHaveBeenCalledWith(expect.arrayContaining([SECRET]));
   });
 
+  describe("the Go engines' warnings", () => {
+    /** An empty SARIF log, as the Go runner writes for a package with no finding. */
+    const EMPTY_SARIF = JSON.stringify({
+      version: '2.1.0',
+      runs: [{ tool: { driver: { name: 'go', version: '1.0.0', rules: [] } }, results: [] }],
+    });
+
+    /**
+     * A Go engine that logs `planned` at warn while it prepares (as the module plan does) and
+     * whose run, which exits 0 with no finding, has `configWarnings` (the runner's).
+     */
+    function warning(id: LocalEngine, planned: readonly string[], configured: readonly string[]) {
+      return analyzer(
+        id,
+        (ctx) => {
+          for (const line of planned) ctx.log.warn(line);
+          const prep = nodeRun(
+            ctx,
+            "require('fs').writeFileSync(process.argv[1], process.argv[2])",
+            [path.join(ctx.workDir, 'out.sarif'), EMPTY_SARIF],
+          );
+          if (!('run' in prep)) throw new Error('no run');
+          return Promise.resolve({
+            run: { ...prep.run, okExitCodes: [0], configWarnings: () => configured },
+          });
+        },
+        ['go'],
+      );
+    }
+
+    /** gitleaks (which finds SECRET) that also logs a warn line of its own. */
+    function gitleaksWarning(): Analyzer {
+      const gitleaks = fakeEngines().gitleaks;
+      return {
+        ...gitleaks,
+        prepare: (ctx) => {
+          ctx.log.warn('gitleaks: not a Go warning');
+          return gitleaks.prepare(ctx);
+        },
+      };
+    }
+
+    const goWithSecret = () =>
+      repoWith({ 'go.mod': GO_REPO['go.mod'], [GO]: `package m\n\nconst key = "${SECRET}"\n` });
+
+    it('keeps the runner and module-plan lines at the default log level, masked with the secrets the run found', async () => {
+      const repo = goWithSecret();
+      const lines: string[] = [];
+      const result = await analyzeFile(
+        input(repo, GO, { enabled: ['gitleaks', 'govet'], enginesDir: editorEngines() }),
+        {
+          analyzers: {
+            gitleaks: gitleaksWarning(),
+            govet: warning(
+              'govet',
+              ['go: module sub is not analysed: it needs Go 1.99'],
+              [`package example.com/m: could not import ${SECRET}`],
+            ),
+          },
+          env: toolchains().env,
+          trusted: trustedFor(repo),
+          log: createLogger('info', (t) => lines.push(t)),
+        },
+      );
+      expect(result.skipped).toEqual([]);
+      expect(result.findings.map((f) => f.ruleKey)).toEqual(['gitleaks:fake-secret']);
+      expect(result.warnings).toEqual([
+        { engine: 'govet', text: 'go: module sub is not analysed: it needs Go 1.99' },
+        { engine: 'govet', text: `package example.com/m: could not import ${REDACTED}` },
+      ]);
+      expect(JSON.stringify(result)).not.toContain(SECRET);
+      expect(lines).toEqual([]);
+    });
+
+    it('keeps at most 21 per engine, and none when the secret scan cannot be read', async () => {
+      const repo = repoWith(GO_REPO);
+      const many = Array.from({ length: 30 }, (_, i) => `package example.com/m/p${i}: not loaded`);
+      const result = await analyzeFile(
+        input(repo, GO, { enabled: ['staticcheck', 'govet'], enginesDir: editorEngines() }),
+        {
+          analyzers: {
+            staticcheck: warning('staticcheck', [], many),
+            govet: warning('govet', ['go: 2 Go file(s) outside every module are not analysed'], []),
+          },
+          env: toolchains().env,
+          trusted: trustedFor(repo),
+        },
+      );
+      expect(result.warnings.filter((w) => w.engine === 'staticcheck')).toEqual(
+        many.slice(0, 21).map((text) => ({ engine: 'staticcheck', text })),
+      );
+      expect(result.warnings.filter((w) => w.engine === 'govet')).toEqual([
+        { engine: 'govet', text: 'go: 2 Go file(s) outside every module are not analysed' },
+      ]);
+
+      const secretRepo = goWithSecret();
+      const unread = await analyzeFile(
+        input(secretRepo, GO, { enabled: ['gitleaks', 'govet'], enginesDir: editorEngines() }),
+        {
+          analyzers: {
+            gitleaks: {
+              ...fakeEngines().gitleaks,
+              prepare: () => collected({ version: '2.1.0', runs: 'none' }),
+            },
+            govet: warning('govet', [], [`package example.com/m: could not import ${SECRET}`]),
+          },
+          env: toolchains().env,
+          trusted: trustedFor(secretRepo),
+        },
+      );
+      expect(unread.skipped.map((s) => s.engine)).toEqual(['gitleaks']);
+      expect(unread.warnings).toEqual([]);
+    });
+
+    it('is empty for every other engine and path', async () => {
+      const repo = repoWith({ ...GO_REPO, 'app/a.py': 'import os\n' });
+      const py = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks'] }), {
+        analyzers: { gitleaks: gitleaksWarning() },
+      });
+      expect(py.warnings).toEqual([]);
+      const unsaved = await analyzeFile(
+        input(repo, GO, { enabled: ['govet'], enginesDir: editorEngines(), text: `${GO_TEXT}\n` }),
+        {
+          analyzers: { govet: warning('govet', ['go: never'], ['never']) },
+          env: toolchains().env,
+          trusted: trustedFor(repo),
+        },
+      );
+      expect(unsaved.skipped).toEqual([{ engine: 'govet', reason: GO_UNSAVED }]);
+      expect(unsaved.warnings).toEqual([]);
+    });
+  });
+
   it("drops a Go engine's free text when the secret scan's output cannot be read, as qualor scan does", async () => {
     const repo = repoWith({
       'go.mod': GO_REPO['go.mod'],
@@ -980,6 +1113,7 @@ describe('analyzeFile', () => {
         findings: [],
         skipped: [],
         timingsMs: {},
+        warnings: [],
       });
     }
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
@@ -1079,6 +1213,7 @@ describe('analyzeFile', () => {
       findings: [],
       skipped: ALL.map((engine) => ({ engine, reason: TOO_LARGE })),
       timingsMs: {},
+      warnings: [],
     });
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
     expect(readdirSync(workDir)).toEqual([]);

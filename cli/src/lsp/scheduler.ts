@@ -680,6 +680,7 @@ export class AnalysisScheduler {
       findings: scope.inScope ? this.carriedOver(state, engines, text) : [],
       skipped: [],
       timingsMs: {},
+      warnings: [],
     };
   }
 

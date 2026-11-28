@@ -86,6 +86,7 @@ function result(findings: LocalFinding[]): AnalyzeFileResult {
     findings,
     skipped: [],
     timingsMs: {},
+    warnings: [],
   };
 }
 

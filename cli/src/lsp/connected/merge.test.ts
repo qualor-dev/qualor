@@ -68,6 +68,7 @@ const result = (
   findings,
   skipped: [],
   timingsMs: Object.fromEntries(engines.map((e) => [e, 1])),
+  warnings: [],
 });
 
 const base = (over: Partial<MergeInput>): MergeInput => ({
@@ -92,6 +93,7 @@ const noEngineResult = {
   findings: [],
   skipped: [{ engine: 'qualor', reason: 'no engine' }],
   timingsMs: {},
+  warnings: [],
 } as AnalyzeFileResult;
 
 describe('enginesRun', () => {

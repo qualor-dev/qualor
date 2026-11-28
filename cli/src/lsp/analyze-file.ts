@@ -18,7 +18,11 @@ import {
   GITLEAKS_NOT_INSTALLED,
   gitleaksRepoFiles,
 } from '../analyzers/gitleaks';
-import { GO_RUNNER_NOT_INSTALLED, goToolNotInstalled } from '../analyzers/golang';
+import {
+  GO_RUNNER_MAX_WARNINGS,
+  GO_RUNNER_NOT_INSTALLED,
+  goToolNotInstalled,
+} from '../analyzers/golang';
 import { fileLines, normalizeCaptures, type FoundSecrets } from '../analyzers/normalize';
 import { AST_GREP_NOT_INSTALLED } from '../analyzers/qualor-quality';
 import {
@@ -140,6 +144,12 @@ export interface AnalyzeFileResult {
   findings: LocalFinding[];
   skipped: Array<{ engine: LocalEngine; reason: string }>;
   timingsMs: Partial<Record<LocalEngine, number>>;
+  /**
+   * The Go engines' runner and module-plan warnings (packages not loaded, modules left out), masked
+   * with the run's secrets, at most `MAX_ENGINE_WARNINGS` per engine; `qualor lsp` logs each once
+   * per folder at warn. [] otherwise.
+   */
+  warnings: Array<{ engine: LocalEngine; text: string }>;
 }
 
 export interface AnalyzeFileDeps {
@@ -176,6 +186,8 @@ export interface EditorAnalyzerContext {
   tools?: Toolchains;
 }
 
+/** The Go runner's warnings and its one "N more" line, per engine. */
+export const MAX_ENGINE_WARNINGS = GO_RUNNER_MAX_WARNINGS + 1;
 /** The scan analyses files up to this size (config.md §3.1); the editor analyses no larger buffer. */
 export const LSP_MAX_BUFFER_BYTES = MAX_ANALYZED_BYTES;
 /** Caps every engine's qualor.yml timeout while editing. */
@@ -324,6 +336,7 @@ function inScopeResult(
   findings: LocalFinding[],
   skipped: Skip[],
   timingsMs: AnalyzeFileResult['timingsMs'],
+  warnings: Warning[] = [],
 ): AnalyzeFileResult {
   const order = (s: Skip) => LOCAL_ENGINES.indexOf(s.engine);
   return {
@@ -332,6 +345,68 @@ function inScopeResult(
     findings,
     skipped: [...skipped].sort((a, b) => order(a) - order(b)),
     timingsMs,
+    warnings,
+  };
+}
+
+type Warning = AnalyzeFileResult['warnings'][number];
+
+/**
+ * The warn-level lines of the Go engines of one analysis, held (unmasked) until the run's secrets
+ * are known: at most `MAX_ENGINE_WARNINGS` per engine, whatever the log level.
+ */
+class EngineWarnings {
+  private readonly held: Warning[] = [];
+  private readonly counts = new Map<LocalEngine, number>();
+
+  add(engine: LocalEngine, text: string): void {
+    const count = this.counts.get(engine) ?? 0;
+    if (count >= MAX_ENGINE_WARNINGS) return;
+    this.counts.set(engine, count + 1);
+    this.held.push({ engine, text });
+  }
+
+  /** What is held, masked with `secrets`. */
+  masked(secrets: readonly string[]): Warning[] {
+    const masks = prepareSecrets(secrets);
+    return this.held.map(({ engine, text }) => ({ engine, text: maskSecrets(text, masks).text }));
+  }
+}
+
+/**
+ * `analyzer` (a Go engine), its warn-level lines also kept in `warnings`: those its preparation
+ * logs (the module plan's: modules left out, files outside every module, a refused module cache)
+ * and its run's `configWarnings` (the runner's: packages not loaded). The runner still logs both.
+ */
+function keepingWarnings(
+  analyzer: Analyzer,
+  engine: LocalEngine,
+  warnings: EngineWarnings,
+): Analyzer {
+  return {
+    ...analyzer,
+    prepare: async (ctx) => {
+      const log = ctx.log;
+      const kept: Logger = {
+        level: log.level,
+        error: (m) => log.error(m),
+        warn: (m) => {
+          warnings.add(engine, m);
+          log.warn(m);
+        },
+        info: (m) => log.info(m),
+        debug: (m) => log.debug(m),
+      };
+      const prep = await analyzer.prepare({ ...ctx, log: kept });
+      if (!('run' in prep) || prep.run.configWarnings === undefined) return prep;
+      const own = prep.run.configWarnings.bind(prep.run);
+      const configWarnings = (stderr: string): readonly string[] => {
+        const lines = own(stderr);
+        for (const line of lines) warnings.add(engine, line);
+        return lines;
+      };
+      return { ...prep, run: { ...prep.run, configWarnings } };
+    },
   };
 }
 
@@ -627,7 +702,8 @@ async function runOnCopy(r: Run, bytes: Uint8Array): Promise<Pass> {
  * over both passes gives (`qualor scan`'s). The copy needs none of the disk pass's secrets, since
  * no engine there finds any (only Gitleaks and Qualor's security rules do, on the copy). Their
  * engine log lines are held in one log and written once every secret any of them found is known,
- * masked with all of them; secret rule ids are scrubbed with all of them too.
+ * masked with all of them; secret rule ids and the Go engines' `warnings` are masked with all of
+ * them too (none are kept when a secret engine's output could not be read).
  */
 async function runPasses(
   passes: {
@@ -636,7 +712,8 @@ async function runPasses(
   },
   log: Logger,
   onSecrets: AnalyzeFileDeps['onSecrets'],
-): Promise<Pick<Pass, 'engines' | 'ids' | 'findings'>> {
+  warnings: EngineWarnings,
+): Promise<Pick<Pass, 'engines' | 'ids' | 'findings'> & { warnings: Warning[] }> {
   const held = heldLog(log);
   try {
     const [copy, disk] = await Promise.allSettled([
@@ -649,12 +726,17 @@ async function runPasses(
     const done = [copied, disk.value?.(copied?.found) ?? null].filter((p) => p !== null);
     const texts = [...new Set(done.flatMap((p) => p.secrets.texts))];
     if (texts.length > 0) onSecrets?.(texts);
-    if (!done.some((p) => p.secrets.unknown)) held.write(texts);
+    const known = !done.some((p) => p.secrets.unknown);
+    if (known) held.write(texts);
     const scrubbed = scrubFindingRuleIds(
       { engines: done.flatMap((p) => p.engines), findings: done.flatMap((p) => p.findings) },
       texts,
     );
-    return { ...scrubbed, ids: done.flatMap((p) => p.ids) };
+    return {
+      ...scrubbed,
+      ids: done.flatMap((p) => p.ids),
+      warnings: known ? warnings.masked(texts) : [],
+    };
   } finally {
     held.drop();
   }
@@ -680,7 +762,7 @@ export async function analyzeFile(
   const bytes = encodeBuffer(text, disk);
   const scope = scopeOne({ root, relPath, config, content: bytes, log });
   if (!scope.inScope) {
-    return { inScope: false, file: null, findings: [], skipped: [], timingsMs: {} };
+    return { inScope: false, file: null, findings: [], skipped: [], timingsMs: {}, warnings: [] };
   }
   const applicable = applicableEngines(scope.file.language, engines.enabled);
   if (bytes.length > LSP_MAX_BUFFER_BYTES) {
@@ -707,6 +789,7 @@ export async function analyzeFile(
   const skipped: Skip[] = [];
   const onCopy: Analyzer[] = [];
   const onDisk: Analyzer[] = [];
+  const warnings = new EngineWarnings();
   for (const id of applicable) {
     const replaced = deps.analyzers?.[id];
     const analyzer = replaced ?? (id === 'sonarjs' ? warmSonarjs(input, deps) : local[id]);
@@ -715,7 +798,8 @@ export async function analyzeFile(
       (id === 'sonarjs' && replaced === undefined ? sonarjsProblem(analyzer, engines) : null) ??
       editorProblem(id, editor);
     if (reason === null && analyzer !== undefined) {
-      (DISK_ENGINES.has(id) ? onDisk : onCopy).push(analyzer);
+      if (DISK_ENGINES.has(id)) onDisk.push(keepingWarnings(analyzer, id, warnings));
+      else onCopy.push(analyzer);
     } else {
       skipped.push({ engine: id, reason: reason ?? SONARJS_UNTRUSTED });
     }
@@ -740,6 +824,7 @@ export async function analyzeFile(
     },
     log,
     deps.onSecrets,
+    warnings,
   );
   const timingsMs: AnalyzeFileResult['timingsMs'] = {};
   const qualityRules = new Set<string>();
@@ -760,5 +845,6 @@ export async function analyzeFile(
     toLocalFindings(ran.engines, ran.findings, qualityRules),
     skipped,
     timingsMs,
+    ran.warnings,
   );
 }

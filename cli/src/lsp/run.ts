@@ -626,6 +626,14 @@ class Session {
         `${engine} does not run in ${folder.uri}: ${reason}`,
       );
     }
+    // A package the Go engines could not load settles with no finding: its warning says why.
+    for (const { engine, text } of result.warnings) {
+      this.log.once(
+        `${folder.uri}|${engine}|warning|${text}`,
+        'warn',
+        `${engine} in ${folder.uri}: ${text}`,
+      );
+    }
     this.log.debug(
       `${relPath} (version ${doc.version}) in ${folder.uri}: ${result.findings.length} finding(s) from ${[...engines].join(', ') || 'no engine'} in ${Math.round(performance.now() - started)} ms`,
     );
