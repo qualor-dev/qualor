@@ -430,8 +430,9 @@ describe('sanitizeMarkdown', () => {
   ];
   /**
    * marked's reflink pre-pass tries a label of up to 999 escapes at every `[` of the output, even an
-   * escaped one: linear, but about 5 microseconds per `[`. Leaving `[` unescaped is not safe, so these
-   * shapes get a higher bound (an accepted residual; the webview may cap its own input later).
+   * escaped one: linear, but about 5 microseconds per `[` (300-400 ms for 64 KiB of `[` here). Leaving
+   * `[` unescaped is not safe, so these shapes get a higher bound, with room for a slower CI host (an
+   * accepted residual; the webview may cap its own input later).
    */
   const BRACKETS = new Set(['[', '![', '[a](', '[]', '[a]', '\\[', '[a\\](']);
   it.each(SHAPES)(
@@ -441,7 +442,7 @@ describe('sanitizeMarkdown', () => {
       expect(ms, `sanitising ${name}`).toBeLessThan(200);
       expect(out.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
       const [lexMs] = fastest(() => Lexer.lex(out));
-      expect(lexMs, `lex of ${name}`).toBeLessThan(BRACKETS.has(name) ? 500 : 100);
+      expect(lexMs, `lex of ${name}`).toBeLessThan(BRACKETS.has(name) ? 1000 : 100);
       const found = audit(out);
       expect(found.html).toEqual([]);
       expect(found.images).toEqual([]);
