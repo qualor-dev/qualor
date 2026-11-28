@@ -291,7 +291,7 @@ describe('createPmdAnalyzer options (the editor)', () => {
     ).toEqual({ unavailable: 'y' });
   });
 
-  it('rulesetRoot resolves repository rulesets', async () => {
+  it('rulesetRoot resolves repository rulesets, and PMD runs there so their refs resolve as in the scan', async () => {
     const copy = tmp();
     const rulesetRoot = tmp();
     writeTree(rulesetRoot, { 'config/pmd.xml': '<ruleset/>' });
@@ -304,10 +304,26 @@ describe('createPmdAnalyzer options (the editor)', () => {
     if (!('run' in prep)) throw new Error(JSON.stringify(prep));
     const at = prep.run.args.indexOf('--rulesets');
     expect(prep.run.args[at + 1]).toBe(path.join(rulesetRoot, 'config', 'pmd.xml'));
-    expect(prep.run.cwd).toBe(copy);
+    // PMD resolves a ruleset's relative rule refs against its working directory.
+    expect(prep.run.cwd).toBe(rulesetRoot);
     expect(await pmdAnalyzer.prepare(ctx)).toEqual({
       skip: 'ruleset config/pmd.xml does not exist',
     });
+    // Without rulesetRoot (the scan), PMD runs in the root it analyses.
+    const scan = await pmdAnalyzer.prepare(
+      withJava(rulesetRoot, {
+        config: { analyzers: { pmd: { rulesets: ['config/pmd.xml'] } } },
+        binaries: { pmd: '/opt/qualor/bin/pmd' },
+        workDir: tmp(),
+      }),
+    );
+    if (!('run' in scan)) throw new Error(JSON.stringify(scan));
+    expect(scan.run.cwd).toBe(rulesetRoot);
+    const plain = await pmdAnalyzer.prepare(
+      withJava(copy, { binaries: { pmd: '/opt/qualor/bin/pmd' }, workDir: tmp() }),
+    );
+    if (!('run' in plain)) throw new Error(JSON.stringify(plain));
+    expect(plain.run.cwd).toBe(copy);
   });
 });
 

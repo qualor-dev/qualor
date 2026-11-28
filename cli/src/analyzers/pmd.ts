@@ -181,7 +181,10 @@ async function prepare(ctx: AnalyzerContext, options: PmdAnalyzerOptions): Promi
         '--no-fail-on-violation',
         '--no-fail-on-error',
       ],
-      cwd: ctx.root,
+      // PMD resolves a repository ruleset's relative rule refs against its working directory
+      // (checkRulesetTree's model), so it runs where those rulesets are. It writes nothing there:
+      // no cache, the report in the work directory, absolute paths in the file list.
+      cwd: rulesetRoot,
       env: launch.env,
       sarifPath: out,
       okExitCodes: [0],
