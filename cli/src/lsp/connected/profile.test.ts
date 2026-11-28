@@ -13,8 +13,16 @@ describe('ruleSetting', () => {
       { ruleKey: 'a:off', active: false, severityOverride: null, scope: 'all' },
       { ruleKey: 'a:sev', active: true, severityOverride: 'low', scope: 'main' },
     ]);
-    expect(ruleSetting(v, 'a:off')).toEqual({ active: false, severityOverride: null, scope: 'all' });
-    expect(ruleSetting(v, 'a:sev')).toEqual({ active: true, severityOverride: 'low', scope: 'main' });
+    expect(ruleSetting(v, 'a:off')).toEqual({
+      active: false,
+      severityOverride: null,
+      scope: 'all',
+    });
+    expect(ruleSetting(v, 'a:sev')).toEqual({
+      active: true,
+      severityOverride: 'low',
+      scope: 'main',
+    });
   });
 
   it.each([

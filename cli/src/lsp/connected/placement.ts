@@ -2,7 +2,8 @@ import { contextHash, lineHash } from '@qualor/shared';
 import type { ServerIssue } from './api';
 import { PLACEMENT_WINDOW } from './limits';
 
-export type Placement = { kind: 'placed'; startLine: number; endLine: number } | { kind: 'unplaced' };
+export type Placement =
+  { kind: 'placed'; startLine: number; endLine: number } | { kind: 'unplaced' };
 
 const UNPLACED: Placement = { kind: 'unplaced' };
 
