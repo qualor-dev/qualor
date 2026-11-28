@@ -157,7 +157,7 @@ extension is not released yet.
 
 With a server URL and a token from the editor, it also shows that server's issues next to the local findings. It calls only that server.
 
-PMD, staticcheck and go vet run when a file is opened or saved, not while you type. PMD uses your Java 17 or newer (`JAVA_HOME`, else `java` on `PATH`); staticcheck and go vet use your Go toolchain (`GOROOT`, else `go` on `PATH`), its module cache and build cache, and never download a module or a toolchain. A `java` or `go` inside the workspace is never run.
+PMD, staticcheck and go vet run when a file is opened or saved, not while you type. PMD uses your Java 17 or newer (`JAVA_HOME`, else `java` on `PATH`); staticcheck and go vet use your Go toolchain (`GOROOT`, else `go` on `PATH`), its module cache and build cache, and never download a module or a toolchain. A `java` or `go` inside the workspace is never run. While a Go file has unsaved changes, staticcheck and go vet wait for the save. They do not read settings made with `go env -w` (GOFLAGS, GOPROXY, GOMODCACHE): they use `GOMODCACHE`, `GOPATH` or the default module cache, offline.
 
 It exits 0 after the editor's `shutdown` and `exit`, 1 when the editor goes away without them, and
 2 on a usage error.

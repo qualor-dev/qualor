@@ -3,6 +3,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -648,6 +649,35 @@ const placed = (rows: readonly ParityRow[]) =>
   }));
 const keysAt = (rows: readonly ParityRow[]) => rows.map((r) => `${r.ruleKey}@${r.startLine}`);
 
+/**
+ * The working tree as git and the file system see it: the status (untracked and ignored files
+ * too) and every file's path, size and modification time, `.git` left out.
+ */
+function workingTree(repo: string): { status: string; files: string[] } {
+  const files = readdirSync(repo, { recursive: true, withFileTypes: true })
+    .filter((d) => !d.isDirectory())
+    .map((d) => path.relative(repo, path.join(d.parentPath, d.name)))
+    .filter((rel) => rel.split(path.sep)[0] !== '.git')
+    .map((rel) => {
+      const st = lstatSync(path.join(repo, rel));
+      return `${rel} ${st.size} ${st.mtimeMs}`;
+    })
+    .sort();
+  const status = gitSync(repo, 'status', '--porcelain=v1', '--ignored', '--untracked-files=all');
+  return { status, files };
+}
+
+/** A PMD ruleset of `rules` (rule elements), as a repository holds one. */
+const pmdRuleset = (name: string, rules: readonly string[]): string =>
+  [
+    '<?xml version="1.0"?>',
+    `<ruleset name="${name}" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">`,
+    `  <description>${name}</description>`,
+    ...rules.map((r) => `  ${r}`),
+    '</ruleset>',
+    '',
+  ].join('\n');
+
 describeWithEditorJavaGo()(
   'analyzeFile and qualor scan --dry-run: PMD, staticcheck and go vet (real Java and Go)',
   { timeout: 600_000 },
@@ -672,6 +702,34 @@ describeWithEditorJavaGo()(
       expect(placed(localRows(result))).toEqual(placed(expected));
     });
 
+    it("resolves a repository ruleset's nested ruleset as the scan does, in the folder, writing nothing there", async () => {
+      const enginesDir = editorEnginesDir();
+      const env = javaGoEnv(enginesDir);
+      const file = 'src/main/java/com/acme/Holder.java';
+      const repo = tmp('qualor-lsp-repo-');
+      // PMD resolves top.xml's ref against its working directory (config/config/shared.xml, the
+      // ref beside top.xml, does not exist): only a PMD run in the folder finds shared.xml.
+      writeTree(repo, {
+        'qualor.yml': 'version: 1\nanalyzers:\n  pmd:\n    rulesets: [config/top.xml]\n',
+        'config/top.xml': pmdRuleset('top', ['<rule ref="config/shared.xml"/>']),
+        'config/shared.xml': pmdRuleset('shared', [
+          '<rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>',
+        ]),
+        [file]: 'package com.acme;\n\npublic class Holder {\n    private int unused;\n}\n',
+      });
+      initRepo(repo);
+      commitAll(repo, 'fixture');
+      const report = await dryRunReport(repo, [pmdAnalyzer], env);
+      expect(report.engines.find((x) => x.id === 'pmd')?.status).toBe('ok');
+      const expected = reportRows(report, file).filter((r) => r.ruleKey.startsWith('pmd:'));
+      expect(keysAt(expected)).toEqual(['pmd:UnusedPrivateField@4']);
+      const before = workingTree(repo);
+      const result = await analyzeTrusted(repo, file, enginesDir, env, ['pmd']);
+      expect(result.skipped).toEqual([]);
+      expect(placed(localRows(result))).toEqual(placed(expected));
+      expect(workingTree(repo)).toEqual(before);
+    });
+
     it('matches the scan on fixtures/go-basic', async () => {
       const enginesDir = editorEnginesDir();
       const env = javaGoEnv(enginesDir);
@@ -694,9 +752,11 @@ describeWithEditorJavaGo()(
           'govet:bools@50',
         ].sort(),
       );
+      const before = workingTree(repo);
       const result = await analyzeTrusted(repo, file, enginesDir, env, ['staticcheck', 'govet']);
       expect(result.skipped).toEqual([]);
       expect(placed(localRows(result))).toEqual(placed(expected));
+      expect(workingTree(repo)).toEqual(before);
     });
 
     it('reports nothing and downloads nothing for a package whose dependency is missing', async () => {
@@ -713,6 +773,7 @@ describeWithEditorJavaGo()(
       });
       initRepo(repo);
       commitAll(repo, 'fixture');
+      const before = workingTree(repo);
       const result = await analyzeTrusted(repo, 'main.go', enginesDir, env, [
         'staticcheck',
         'govet',
@@ -720,6 +781,12 @@ describeWithEditorJavaGo()(
       expect(result.skipped).toEqual([]);
       expect(Object.keys(result.timingsMs).sort()).toEqual(['govet', 'staticcheck']);
       expect(result.findings).toEqual([]);
+      // Nothing found, and the runner says why (qualor lsp logs it once per folder).
+      expect(result.warnings).toContainEqual({
+        engine: expect.stringMatching(/^(staticcheck|govet)$/),
+        text: expect.stringContaining('the root module'),
+      });
+      expect(workingTree(repo)).toEqual(before);
       const files = readdirSync(moduleCache, { recursive: true, withFileTypes: true })
         .filter((d) => !d.isDirectory())
         .map((d) => path.join(d.parentPath, d.name));
