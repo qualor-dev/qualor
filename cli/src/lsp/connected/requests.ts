@@ -1,6 +1,6 @@
 import { LONE_SURROGATE_SOURCE, ruleHelpUri } from '@qualor/shared';
 import { z } from 'zod';
-import { UnreachableError } from '../../server/http';
+import { abortError, UnreachableError } from '../../server/http';
 import { ApiError, type AiRequestView, type ConnectedApi, type RuleInfo } from './api';
 import { AI_DEADLINE_MS, AI_POLL_DEFAULT_MS, MAX_CACHED_PATHS } from './limits';
 import { sanitizeMarkdown } from './markdown';
@@ -60,22 +60,16 @@ export const parseTransitionParams = (raw: unknown): TransitionParams =>
   parseParams(transitionSchema, raw, 'qualor/transition');
 export const parseAiParams = (raw: unknown): AiParams => parseParams(aiSchema, raw, 'qualor/ai');
 
-function abortError(): Error {
-  const e = new Error('the request was cancelled');
-  e.name = 'AbortError';
-  return e;
-}
-
 /** Waits `ms`; an abort rejects with an AbortError at once and leaves no timer behind. */
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     if (signal.aborted) {
-      reject(abortError());
+      reject(abortError(signal));
       return;
     }
     const onAbort = () => {
       clearTimeout(timer);
-      reject(abortError());
+      reject(abortError(signal));
     };
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', onAbort);
@@ -221,7 +215,7 @@ export async function explain(
   const sleep = o.sleep ?? abortableSleep;
   const origin = o.origin ?? 'the server';
   const checkAbort = () => {
-    if (signal.aborted) throw abortError();
+    if (signal.aborted) throw abortError(signal);
   };
   try {
     checkAbort();

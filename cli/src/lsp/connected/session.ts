@@ -4,13 +4,12 @@ import { splitSourceLines } from '@qualor/shared';
 import type { CodeAction, Diagnostic } from 'vscode-languageserver';
 import { z } from 'zod';
 import { isInside } from '../../analyzers/binary';
-import { readCaFile, UnreachableError } from '../../server/http';
+import { abortError, readCaFile, UnreachableError } from '../../server/http';
 import { lineIndex, localDiagnostics, type QualorDiagnosticData } from '../diagnostics';
 import type { LspFolder } from '../folders';
 import type { DiagnosticsInput } from '../host';
 import type { LspLog } from '../log';
 import {
-  abortError,
   ApiError,
   untilAborted,
   type ConnectedApi,

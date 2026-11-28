@@ -122,8 +122,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
-/** What `request` rejects with when its signal aborts. */
-function abortError(signal: AbortSignal): Error {
+/** What `request` (and connected mode's waits) reject with when their signal aborts. */
+export function abortError(signal: AbortSignal): Error {
   const err = new Error('the request was aborted', { cause: signal.reason });
   err.name = 'AbortError';
   return err;

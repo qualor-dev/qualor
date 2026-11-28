@@ -1,6 +1,7 @@
 import { RULE_SCOPES, SEVERITIES, type RuleScope, type Severity } from '@qualor/shared';
 import { z } from 'zod';
 import {
+  abortError,
   clean,
   parseProblem,
   pathSegment,
@@ -280,12 +281,6 @@ const toBranch = (b: z.infer<typeof branchSchema>): BranchInfo => ({
   lastScannerVersion: b.lastScannerVersion ?? null,
 });
 const projectPath = (id: string) => `${API}/projects/${pathSegment(id)}`;
-
-export function abortError(signal: AbortSignal): Error {
-  const err = new Error('the request was aborted', { cause: signal.reason });
-  err.name = 'AbortError';
-  return err;
-}
 
 /** `p`, or an AbortError as soon as `signal` aborts (`p` is left to settle on its own). */
 export function untilAborted<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
