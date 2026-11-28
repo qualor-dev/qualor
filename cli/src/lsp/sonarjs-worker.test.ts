@@ -152,8 +152,48 @@ describe('SonarjsWorker', () => {
       stopped: 'the sonarjs worker did not answer within 60 s',
     });
     const pid = Number(marks()[0]?.split(' ')[1]);
-    await new Promise((r) => setTimeout(r, 300));
-    expect(() => process.kill(pid, 0)).toThrow();
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(alive()).toBe(false);
+  });
+
+  it('starts a new worker for the request after a deadline kill', { timeout: T }, async () => {
+    const w = client(
+      fake(`await onRequest(async (r) => {
+  const starts = (await import('node:fs')).readFileSync(MARK, 'utf8').split('\\n').filter((l) => l.startsWith('start')).length;
+  if (starts === 1) await new Promise(() => {});
+  send(ok(r.id, { results: [{ pid: process.pid }] }));
+});`),
+      { requestTimeoutMs: 400, sleep: async () => undefined },
+    );
+    const t0 = Date.now();
+    expect(await w.lint(REQ)).toEqual({ stopped: 'the sonarjs worker did not answer within 60 s' });
+    expect(Date.now() - t0).toBeLessThan(2_000);
+    const [b, c] = (await Promise.all([w.lint(REQ), w.lint(REQ)])) as [
+      Extract<WorkerOutcome, { ok: true }>,
+      Extract<WorkerOutcome, { ok: true }>,
+    ];
+    const pid = (b.results[0] as { pid: number }).pid;
+    expect(pid).not.toBe(Number(marks()[0]?.split(' ')[1]));
+    expect((c.results[0] as { pid: number }).pid).toBe(pid);
+  });
+
+  it('answers a node that cannot be spawned, and disposes', { timeout: T }, async () => {
+    const w = client(fake('await onRequest((r) => send(ok(r.id)));'), {
+      node: path.join(dir, 'no-such-node.exe'),
+      readyTimeoutMs: 500,
+      sleep: async () => undefined,
+    });
+    expect(await w.lint(REQ)).toEqual({ stopped: 'the sonarjs worker could not start' });
+    expect(await w.lint(REQ)).toEqual({ stopped: 'the sonarjs worker could not start' });
+    await w.dispose();
   });
 
   it('restarts with a backoff and gives up after three crashes', { timeout: T }, async () => {
@@ -243,7 +283,10 @@ describe('createWarmSonarjsAnalyzer', () => {
     rules: [{ id: 'sonarjs:S1' }],
   };
 
-  function setup(outcome: WorkerOutcome | (() => Promise<WorkerOutcome>), extraFiles = true) {
+  function setup(
+    outcome: WorkerOutcome | (() => Promise<WorkerOutcome>),
+    which: 'main' | 'test' | 'other' = 'main',
+  ) {
     const abs = path.join(dir, 'mirror');
     mkdirSync(abs, { recursive: true });
     const file = path.join(abs, 'a.ts');
@@ -258,9 +301,14 @@ describe('createWarmSonarjsAnalyzer', () => {
     const ctx = {
       root: abs,
       config: { analyzers: { sonarjs: { typeChecking: 'auto' } } },
-      files: extraFiles
-        ? [{ path: 'a.ts', absPath: file, language: 'typescript', kind: 'main' }]
-        : [{ path: 'a.test.ts', absPath: file, language: 'typescript', kind: 'test' }],
+      files: [
+        {
+          path: which === 'other' ? 'src/b.ts' : 'src/a.ts',
+          absPath: file,
+          language: 'typescript',
+          kind: which === 'test' ? 'test' : 'main',
+        },
+      ],
     } as unknown as AnalyzerContext;
     return { worker, ctx, requests };
   }
@@ -315,8 +363,16 @@ describe('createWarmSonarjsAnalyzer', () => {
     expect(requests[0]).toMatchObject({ typeChecking: false });
   });
 
-  it('skips without a main JavaScript or TypeScript file', async () => {
-    const { worker, ctx, requests } = setup(answer, false);
+  it('lints a test-kind file too, as the scan does', async () => {
+    const { worker, ctx, requests } = setup(answer, 'test');
+    expect(await createWarmSonarjsAnalyzer(worker, target).prepare(ctx)).toHaveProperty(
+      'collected',
+    );
+    expect(requests).toHaveLength(1);
+  });
+
+  it('skips when the target file is not the one in scope', async () => {
+    const { worker, ctx, requests } = setup(answer, 'other');
     expect(await createWarmSonarjsAnalyzer(worker, target).prepare(ctx)).toEqual({
       skip: 'no JavaScript or TypeScript file in scope',
     });

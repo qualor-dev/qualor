@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../log';
 import { confineAnalyzerEnv, sanitizeAnalyzerEnv } from '../analyzers/env';
-import { killTree, killTreeAsync } from '../analyzers/process';
+import { killTreeAsync } from '../analyzers/process';
 import { SONARJS_VERSION } from '../analyzers/sonarjs';
 import type { Analyzer, AnalyzerContext, Preparation } from '../analyzers/types';
 
@@ -12,7 +12,7 @@ export const SONARJS_STOPPING = 'the sonarjs worker keeps stopping';
 export const SONARJS_REQUEST_TIMEOUT_MS = 60_000;
 
 const READY_TIMEOUT_MS = 30_000;
-const BACKOFF_MS: readonly number[] = [1_000, 5_000, 30_000];
+const BACKOFF_MS: readonly number[] = [1_000, 5_000];
 const CRASH_WINDOW_MS = 5 * 60_000;
 const MAX_CRASHES = 3;
 /** The longest answer line the client accepts (one SARIF result list for one file). */
@@ -64,6 +64,10 @@ interface Live {
   onReady?: () => void;
   pending?: Pending;
   done: Promise<void>;
+  /** The client decided to kill it: nothing it says is accepted any more. */
+  killed: boolean;
+  /** The process could not be spawned (no pid). */
+  spawnFailed: boolean;
   exited: boolean;
 }
 
@@ -88,6 +92,8 @@ function childEnv(
 /** The warm sonarjs worker process of `qualor lsp`: started on the first request, one request at a time. */
 export class SonarjsWorker {
   private live: Live | undefined;
+  /** The most recent worker, also while it is being killed: a new one starts after it has exited. */
+  private last: Live | undefined;
   private tail: Promise<unknown> = Promise.resolve();
   private crashes: number[] = [];
   private gaveUp = false;
@@ -117,11 +123,14 @@ export class SonarjsWorker {
 
   async dispose(): Promise<void> {
     this.disposed = true;
-    const live = this.live;
+    const live = this.live ?? this.last;
     this.live = undefined;
     if (live === undefined) return;
     live.pending?.settle({ stopped: 'the sonarjs worker was shut down' });
-    if (!live.exited) await killTreeAsync(live.child.pid);
+    if (!live.exited) {
+      live.killed = true;
+      await killTreeAsync(live.child.pid);
+    }
     await live.done;
   }
 
@@ -133,6 +142,7 @@ export class SonarjsWorker {
     if (this.disposed) return { stopped: 'the sonarjs worker was shut down' };
     if (this.gaveUp) return { stopped: SONARJS_STOPPING };
     if (this.live === undefined) {
+      await this.last?.done; // a killed worker has exited before the next one starts
       await this.backoff();
       if (signal?.aborted) return abortedOutcome();
       if (this.disposed) return { stopped: 'the sonarjs worker was shut down' };
@@ -151,7 +161,7 @@ export class SonarjsWorker {
     this.crashes = this.crashes.filter((c) => t - c < CRASH_WINDOW_MS);
     const last = this.crashes.at(-1);
     if (last === undefined) return;
-    const wait = (BACKOFF_MS[this.crashes.length - 1] ?? 30_000) - (t - last);
+    const wait = (BACKOFF_MS[this.crashes.length - 1] ?? 5_000) - (t - last);
     if (wait > 0) await this.sleep(wait);
   }
 
@@ -180,16 +190,20 @@ export class SonarjsWorker {
       bytes: 0,
       ready: false,
       exited: false,
+      killed: false,
+      spawnFailed: false,
       done: new Promise<void>((r) => (markExited = r)),
     };
     this.live = live;
+    this.last = live;
     child.stderr?.on('data', (d: Buffer) =>
       o.log.debug(`sonarjs worker: ${d.toString().trimEnd()}`),
     );
     child.stdin?.on('error', () => undefined);
     child.stdout?.on('data', (d: Buffer) => this.onData(live, d));
-    child.on('error', (err) => o.log.debug(`sonarjs worker: ${String(err)}`));
-    child.on('exit', () => {
+    // 'close', not 'exit': a failed spawn emits only 'error' and 'close', and stdout is drained by then.
+    const finish = () => {
+      if (live.exited) return;
       live.exited = true;
       markExited();
       if (this.live === live) {
@@ -198,7 +212,15 @@ export class SonarjsWorker {
       }
       live.pending?.settle({ stopped: 'the sonarjs worker stopped' });
       live.onReady?.();
+    };
+    child.on('error', (err) => {
+      o.log.debug(`sonarjs worker: ${String(err)}`);
+      if (child.pid === undefined) {
+        live.spawnFailed = true;
+        finish();
+      }
     });
+    child.on('close', finish);
     const timeoutMs = o.readyTimeoutMs ?? READY_TIMEOUT_MS;
     let timer: NodeJS.Timeout | undefined;
     await new Promise<void>((resolve) => {
@@ -210,7 +232,12 @@ export class SonarjsWorker {
     if (live.ready) return null;
     if (!live.exited) this.kill(live);
     await live.done;
-    return { stopped: this.gaveUp ? SONARJS_STOPPING : 'the sonarjs worker did not start' };
+    if (this.gaveUp) return { stopped: SONARJS_STOPPING };
+    return {
+      stopped: live.spawnFailed
+        ? 'the sonarjs worker could not start'
+        : 'the sonarjs worker did not start',
+    };
   }
 
   private send(live: Live, req: WorkerRequest): Promise<WorkerOutcome> {
@@ -233,8 +260,14 @@ export class SonarjsWorker {
 
   /** Kills a worker the client no longer trusts; its exit is recorded as a crash. */
   private kill(live: Live): void {
-    if (live.exited) return;
-    killTree(live.child.pid);
+    if (live.exited || live.killed) return;
+    live.killed = true;
+    // Detached at once, so the next request starts a new worker instead of reusing this one.
+    if (this.live === live) {
+      this.live = undefined;
+      if (!this.disposed) this.recordCrash();
+    }
+    void killTreeAsync(live.child.pid);
   }
 
   private recordCrash(): void {
@@ -244,6 +277,7 @@ export class SonarjsWorker {
   }
 
   private onData(live: Live, data: Buffer): void {
+    if (live.killed) return;
     let rest = data;
     for (;;) {
       const nl = rest.indexOf(0x0a);
@@ -292,6 +326,7 @@ export class SonarjsWorker {
       this.kill(live);
       return false;
     }
+    if (live.killed) return false;
     if (live.pending !== undefined && obj['id'] === live.pending.id) {
       live.pending.settle(obj as unknown as WorkerAnswer);
     }
@@ -317,7 +352,8 @@ export function createWarmSonarjsAnalyzer(
 ): Analyzer {
   async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
     const file = ctx.files.find(
-      (f) => (f.language === 'javascript' || f.language === 'typescript') && f.kind === 'main',
+      (f) =>
+        f.path === target.relPath && (f.language === 'javascript' || f.language === 'typescript'),
     );
     if (file === undefined) return { skip: 'no JavaScript or TypeScript file in scope' };
     signal?.throwIfAborted();
