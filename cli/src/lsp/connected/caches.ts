@@ -142,10 +142,12 @@ export class IssueCache {
   private disposed = false;
   private readonly waiters = new Waiters();
   private readonly gate: BackoffGate;
+  /** Aborted on dispose: a load still on its way is cancelled with its request. */
+  private readonly abort = new AbortController();
 
   constructor(
     private readonly o: {
-      load: (paths: readonly string[]) => Promise<ServerIssue[]>;
+      load: (paths: readonly string[], signal: AbortSignal) => Promise<ServerIssue[]>;
       onLoaded: () => void;
       /** A 404: the project is gone for this user; the cache asks no more. */
       onError: (err: unknown) => void;
@@ -188,9 +190,10 @@ export class IssueCache {
     }
   }
 
-  /** Settles every pending wait and ignores answers still on their way. */
+  /** Settles every pending wait and aborts the loads still on their way. */
   dispose(): void {
     this.disposed = true;
+    this.abort.abort();
     this.queue = [];
     if (this.immediate !== undefined) clearImmediate(this.immediate);
     this.immediate = undefined;
@@ -229,7 +232,7 @@ export class IssueCache {
     const started = this.gate.begin();
     let ok = false;
     try {
-      const items = await this.o.load(batch.paths);
+      const items = await this.o.load(batch.paths, this.abort.signal);
       if (!this.disposed) {
         this.gate.succeed(started);
         for (const path of batch.paths) {
@@ -296,11 +299,12 @@ export class ProfileCache {
   private readonly waiters = new Waiters();
   private readonly gate: BackoffGate;
   private readonly notifier: Notifier;
+  private readonly abort = new AbortController();
 
   constructor(
     private readonly o: {
       profiles: readonly ProjectProfile[];
-      rows: (profileId: string) => Promise<ProfileRow[]>;
+      rows: (profileId: string, signal: AbortSignal) => Promise<ProfileRow[]>;
       onLoaded: () => void;
       now?: () => number;
       debug?: (line: string) => void;
@@ -341,8 +345,10 @@ export class ProfileCache {
     return (language: ProfileLanguage) => views.get(language) ?? null;
   }
 
+  /** Settles every pending wait and aborts the loads still on their way. */
   dispose(): void {
     this.disposed = true;
+    this.abort.abort();
     this.waiters.dispose();
   }
 
@@ -364,7 +370,7 @@ export class ProfileCache {
   ): Promise<void> {
     const started = this.gate.begin();
     try {
-      const rows = await this.o.rows(profile.id);
+      const rows = await this.o.rows(profile.id, this.abort.signal);
       if (this.disposed) return;
       this.gate.succeed(started);
       load.view = {

@@ -505,3 +505,84 @@ describe('fix 8a', () => {
     },
   );
 });
+
+describe('signal (plan 0.18-4 Task 11)', () => {
+  const caught = async (p: Promise<unknown>): Promise<unknown> => p.catch((e: unknown) => e);
+
+  /** A server that never answers, and the server side of each connection it accepted. */
+  async function silent() {
+    const sockets: net.Socket[] = [];
+    const s = await serve(() => {
+      // never answers
+    });
+    s.server.on('connection', (socket: net.Socket) => sockets.push(socket));
+    const closed = () =>
+      Promise.all(
+        sockets.map(
+          (socket) =>
+            new Promise<void>((resolve) => {
+              if (socket.destroyed) resolve();
+              else socket.once('close', () => resolve());
+            }),
+        ),
+      );
+    return { ...s, sockets, closed };
+  }
+
+  it.each([false, true])(
+    'rejects with an AbortError at once when the signal aborts, and closes the connection (keepAlive %s)',
+    async (keepAlive) => {
+      const s = await silent();
+      const controller = new AbortController();
+      const pending = caught(
+        request(ep(s.url, { timeoutMs: 60_000, keepAlive }), {
+          method: 'GET',
+          path: 'api/x',
+          signal: controller.signal,
+        }),
+      );
+      await vi.waitFor(() => expect(s.requests).toHaveLength(1));
+      const started = Date.now();
+      controller.abort();
+      const err = await pending;
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).name).toBe('AbortError');
+      expect(err).not.toBeInstanceOf(UnreachableError);
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(s.sockets).toHaveLength(1);
+      await s.closed();
+    },
+  );
+
+  it('sends nothing when the signal has aborted already', async () => {
+    const s = await serve((_req, res) => json(res, 200, {}));
+    const controller = new AbortController();
+    controller.abort();
+    const err = await caught(
+      request(ep(s.url), { method: 'GET', path: 'api/x', signal: controller.signal }),
+    );
+    expect((err as Error).name).toBe('AbortError');
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it('answers normally while the signal stays quiet, and refuses one with a streamed body', async () => {
+    const s = await serve((_req, res) => json(res, 200, { ok: true }));
+    const controller = new AbortController();
+    const res = await request(ep(s.url), {
+      method: 'GET',
+      path: 'api/x',
+      signal: controller.signal,
+    });
+    expect(res.status).toBe(200);
+    const err = await caught(
+      request(ep(s.url), {
+        method: 'POST',
+        path: 'api/x',
+        signal: controller.signal,
+        body: { stream: () => Readable.from([]), contentLength: 0 },
+      }),
+    );
+    expect(err).toBeInstanceOf(CliError);
+    expect(s.requests).toHaveLength(1);
+  });
+});

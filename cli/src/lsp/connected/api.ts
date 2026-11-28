@@ -97,23 +97,41 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Every method takes an optional `signal`: an abort rejects it with an `AbortError` at once, its
+ * request in flight and a wait for a new token included.
+ */
 export interface ConnectedApi {
-  version(): Promise<string>;
-  projectByKey(key: string): Promise<ProjectRef | null>;
-  projectsByRepository(remote: string): Promise<ProjectRef[]>;
-  project(id: string): Promise<ProjectInfo>;
-  projects(limit: number): Promise<ProjectRef[]>;
-  branchesByName(projectId: string, name: string): Promise<BranchInfo[]>;
-  branches(projectId: string): Promise<BranchInfo[]>;
-  projectProfiles(projectId: string): Promise<ProjectProfile[]>;
+  version(signal?: AbortSignal): Promise<string>;
+  projectByKey(key: string, signal?: AbortSignal): Promise<ProjectRef | null>;
+  projectsByRepository(remote: string, signal?: AbortSignal): Promise<ProjectRef[]>;
+  project(id: string, signal?: AbortSignal): Promise<ProjectInfo>;
+  projects(limit: number, signal?: AbortSignal): Promise<ProjectRef[]>;
+  branchesByName(projectId: string, name: string, signal?: AbortSignal): Promise<BranchInfo[]>;
+  branches(projectId: string, signal?: AbortSignal): Promise<BranchInfo[]>;
+  projectProfiles(projectId: string, signal?: AbortSignal): Promise<ProjectProfile[]>;
   /** The rows of the default scope that a chain sets or that change the rule's own scope. */
-  profileRows(profileId: string): Promise<ProfileRow[]>;
-  organizationAi(orgId: string): Promise<{ enabled: boolean; explain: boolean }>;
-  issues(branchId: string, paths: readonly string[]): Promise<ServerIssue[]>;
-  rule(key: string, orgId: string): Promise<RuleInfo | null>;
-  transition(issueId: string, to: 'false_positive' | 'wont_fix', comment: string): Promise<void>;
-  aiExplain(issueId: string): Promise<{ request: AiRequestView; retryAfterMs: number | null }>;
-  aiRequest(id: string): Promise<{ request: AiRequestView; retryAfterMs: number | null }>;
+  profileRows(profileId: string, signal?: AbortSignal): Promise<ProfileRow[]>;
+  organizationAi(
+    orgId: string,
+    signal?: AbortSignal,
+  ): Promise<{ enabled: boolean; explain: boolean }>;
+  issues(branchId: string, paths: readonly string[], signal?: AbortSignal): Promise<ServerIssue[]>;
+  rule(key: string, orgId: string, signal?: AbortSignal): Promise<RuleInfo | null>;
+  transition(
+    issueId: string,
+    to: 'false_positive' | 'wont_fix',
+    comment: string,
+    signal?: AbortSignal,
+  ): Promise<void>;
+  aiExplain(
+    issueId: string,
+    signal?: AbortSignal,
+  ): Promise<{ request: AiRequestView; retryAfterMs: number | null }>;
+  aiRequest(
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<{ request: AiRequestView; retryAfterMs: number | null }>;
 }
 
 const API = 'api/v0';
@@ -263,6 +281,34 @@ const toBranch = (b: z.infer<typeof branchSchema>): BranchInfo => ({
 });
 const projectPath = (id: string) => `${API}/projects/${pathSegment(id)}`;
 
+function abortError(signal: AbortSignal): Error {
+  const err = new Error('the request was aborted', { cause: signal.reason });
+  err.name = 'AbortError';
+  return err;
+}
+
+/** `p`, or an AbortError as soon as `signal` aborts (`p` is left to settle on its own). */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return p;
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(abortError(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+  });
+}
+
 /**
  * The API of one Qualor server for the editor. Every request goes to `serverUrl` with the token
  * the store holds for exactly that URL; a redirect is an error, never followed. A 401 reports the
@@ -277,7 +323,7 @@ export function httpConnectedApi(o: {
   timeoutMs?: number;
 }): ConnectedApi {
   const { serverUrl, tokens } = o;
-  const send = (token: string, req: RequestOptions) =>
+  const send = (token: string, req: RequestOptions, signal: AbortSignal | undefined) =>
     request(
       {
         url: serverUrl,
@@ -286,24 +332,29 @@ export function httpConnectedApi(o: {
         ca: o.ca,
         keepAlive: true,
       } satisfies ServerEndpoint,
-      { ...req, maxResponseBytes: MAX_RESPONSE_BYTES },
+      { ...req, maxResponseBytes: MAX_RESPONSE_BYTES, ...(signal !== undefined && { signal }) },
     );
 
   /** The final answer; an ApiError unless it is a 2xx or its status is in `tolerate`. */
   async function call(
     req: RequestOptions,
+    signal: AbortSignal | undefined,
     tolerate: readonly number[] = [],
   ): Promise<HttpResponse> {
+    if (signal?.aborted === true) throw abortError(signal);
     const first = tokens.get(serverUrl);
     if (first === null) {
       throw new ApiError(401, 'NOT_SIGNED_IN', 'not signed in to this server', null);
     }
-    let res = await send(first.token, req);
+    let res = await send(first.token, req, signal);
     if (res.status === 401) {
       o.onExpired(serverUrl, first.token);
-      const next = await tokens.next(serverUrl, first.token, o.tokenWaitMs ?? TOKEN_WAIT_MS);
+      const next = await untilAborted(
+        tokens.next(serverUrl, first.token, o.tokenWaitMs ?? TOKEN_WAIT_MS),
+        signal,
+      );
       if (next === null) throw problemError(res);
-      res = await send(next, req);
+      res = await send(next, req, signal);
     }
     if ((res.status >= 200 && res.status < 300) || tolerate.includes(res.status)) return res;
     throw problemError(res);
@@ -313,9 +364,10 @@ export function httpConnectedApi(o: {
     path: string,
     schema: z.ZodType<T>,
     what: string,
+    signal: AbortSignal | undefined,
     query?: RequestOptions['query'],
   ): Promise<T> {
-    const res = await call({ method: 'GET', path, ...(query !== undefined && { query }) });
+    const res = await call({ method: 'GET', path, ...(query !== undefined && { query }) }, signal);
     return parse(res, schema, what);
   }
 
@@ -325,11 +377,12 @@ export function httpConnectedApi(o: {
     query: Record<string, string | readonly string[]>,
     item: z.ZodType<T>,
     what: string,
+    signal: AbortSignal | undefined,
   ): Promise<T[]> {
     const out: T[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_ISSUE_PAGES; page += 1) {
-      const body = await get(path, pageOf(item), what, {
+      const body = await get(path, pageOf(item), what, signal, {
         ...query,
         limit: String(ISSUE_PAGE_LIMIT),
         ...(cursor !== undefined && { cursor }),
@@ -353,58 +406,63 @@ export function httpConnectedApi(o: {
   });
 
   return {
-    async version() {
-      return (await get(`${API}/system/version`, versionSchema, 'version')).version;
+    async version(signal) {
+      return (await get(`${API}/system/version`, versionSchema, 'version', signal)).version;
     },
-    async projectByKey(key) {
+    async projectByKey(key, signal) {
       const res = await call(
         { method: 'GET', path: `${API}/projects/by-key`, query: { key } },
+        signal,
         [404],
       );
       return res.status === 404 ? null : toRef(parse(res, projectRefSchema, 'project'));
     },
-    async projectsByRepository(remote) {
+    async projectsByRepository(remote, signal) {
       const body = await get(
         `${API}/projects/by-repository`,
         z.looseObject({ items: z.array(projectRefSchema) }),
         'project list',
+        signal,
         { remote },
       );
       return body.items.map(toRef);
     },
-    async project(id) {
-      const p = await get(projectPath(id), projectSchema, 'project');
+    async project(id, signal) {
+      const p = await get(projectPath(id), projectSchema, 'project', signal);
       return { ...toRef(p), mainBranchName: p.mainBranchName, permissions: p.permissions };
     },
-    async projects(limit) {
-      const body = await get(`${API}/projects`, pageOf(projectRefSchema), 'project list', {
+    async projects(limit, signal) {
+      const body = await get(`${API}/projects`, pageOf(projectRefSchema), 'project list', signal, {
         limit: String(limit),
       });
       return body.items.map(toRef);
     },
-    async branchesByName(projectId, name) {
+    async branchesByName(projectId, name, signal) {
       const items = await allPages(
         `${projectPath(projectId)}/branches`,
         { name },
         branchSchema,
         'branch list',
+        signal,
       );
       return items.map(toBranch);
     },
-    async branches(projectId) {
+    async branches(projectId, signal) {
       const items = await allPages(
         `${projectPath(projectId)}/branches`,
         {},
         branchSchema,
         'branch list',
+        signal,
       );
       return items.map(toBranch);
     },
-    async projectProfiles(projectId) {
+    async projectProfiles(projectId, signal) {
       const list = await get(
         `${projectPath(projectId)}/quality-profiles`,
         z.array(profileSchema),
         'profile list',
+        signal,
       );
       return list.map((p) => ({
         language: p.language,
@@ -412,12 +470,13 @@ export function httpConnectedApi(o: {
           p.profile === null ? null : { id: p.profile.id, unknownRules: p.profile.unknownRules },
       }));
     },
-    async profileRows(profileId) {
+    async profileRows(profileId, signal) {
       const rows = await allPages(
         `${API}/quality-profiles/${pathSegment(profileId)}/rules`,
         { scope: 'default' },
         profileRowSchema,
         'profile rules',
+        signal,
       );
       // The server applies a rule's own report scope from rows nobody set (rules/stage.ts), so a
       // default row that changes the scope still counts.
@@ -430,15 +489,16 @@ export function httpConnectedApi(o: {
           scope: r.scope,
         }));
     },
-    async organizationAi(orgId) {
+    async organizationAi(orgId, signal) {
       const ai = await get(
         `${API}/organizations/${pathSegment(orgId)}/ai`,
         orgAiSchema,
         'AI settings',
+        signal,
       );
       return { enabled: ai.enabled, explain: ai.enabled && ai.features.explain };
     },
-    async issues(branchId, paths) {
+    async issues(branchId, paths, signal) {
       if (paths.length > MAX_PATHS_PER_CALL) {
         throw new RangeError(`at most ${MAX_PATHS_PER_CALL} paths per call`);
       }
@@ -449,6 +509,7 @@ export function httpConnectedApi(o: {
         { branchId, status: ISSUE_STATUSES, path: paths },
         issueSchema,
         'issue list',
+        signal,
       );
       const out: ServerIssue[] = [];
       for (const i of items) {
@@ -476,37 +537,46 @@ export function httpConnectedApi(o: {
       }
       return out;
     },
-    async rule(key, orgId) {
+    async rule(key, orgId, signal) {
       const res = await call(
         {
           method: 'GET',
           path: `${API}/rules/${pathSegment(key)}`,
           query: { organizationId: orgId },
         },
+        signal,
         [404],
       );
       if (res.status === 404) return null;
       const r = parse(res, ruleSchema, 'rule');
       return { key: r.key, name: r.name, descriptionMd: r.descriptionMd, helpUri: r.helpUri };
     },
-    async transition(issueId, to, comment) {
-      await call({
-        method: 'POST',
-        path: `${API}/issues/${pathSegment(issueId)}/transition`,
-        json: { to, comment },
-      });
-    },
-    async aiExplain(issueId) {
-      return aiAnswer(
-        await call({
+    async transition(issueId, to, comment, signal) {
+      await call(
+        {
           method: 'POST',
-          path: `${API}/issues/${pathSegment(issueId)}/ai/explain`,
-          json: { refresh: false },
-        }),
+          path: `${API}/issues/${pathSegment(issueId)}/transition`,
+          json: { to, comment },
+        },
+        signal,
       );
     },
-    async aiRequest(id) {
-      return aiAnswer(await call({ method: 'GET', path: `${API}/ai-requests/${pathSegment(id)}` }));
+    async aiExplain(issueId, signal) {
+      return aiAnswer(
+        await call(
+          {
+            method: 'POST',
+            path: `${API}/issues/${pathSegment(issueId)}/ai/explain`,
+            json: { refresh: false },
+          },
+          signal,
+        ),
+      );
+    },
+    async aiRequest(id, signal) {
+      return aiAnswer(
+        await call({ method: 'GET', path: `${API}/ai-requests/${pathSegment(id)}` }, signal),
+      );
     },
   };
 }

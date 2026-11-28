@@ -456,3 +456,38 @@ describe('ProfileCache', () => {
     cache.dispose();
   });
 });
+
+describe('dispose aborts loads in flight (plan 0.18-4 Task 11)', () => {
+  const never = <T>(seen: AbortSignal[], signal: AbortSignal): Promise<T> => {
+    seen.push(signal);
+    return new Promise<T>(() => undefined);
+  };
+
+  it('IssueCache', async () => {
+    const seen: AbortSignal[] = [];
+    const cache = new IssueCache({
+      load: (_paths, signal) => never<ServerIssue[]>(seen, signal),
+      onLoaded: vi.fn(),
+      onError: vi.fn(),
+    });
+    expect(await cache.get('src/a.ts', 10)).toBeUndefined();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.aborted).toBe(false);
+    cache.dispose();
+    expect(seen[0]!.aborted).toBe(true);
+  });
+
+  it('ProfileCache', async () => {
+    const seen: AbortSignal[] = [];
+    const cache = new ProfileCache({
+      profiles: [{ language: '*', profile: { id: 'any', unknownRules: 'activate' } }],
+      rows: (_id, signal) => never<ProfileRow[]>(seen, signal),
+      onLoaded: vi.fn(),
+    });
+    expect(await cache.lookup(null, 10)).toBeNull();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.aborted).toBe(false);
+    cache.dispose();
+    expect(seen[0]!.aborted).toBe(true);
+  });
+});

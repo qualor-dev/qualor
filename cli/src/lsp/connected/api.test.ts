@@ -426,3 +426,62 @@ describe('httpConnectedApi', () => {
     await expect(api.version()).resolves.toBe('0.18.0');
   });
 });
+
+describe('signal (plan 0.18-4 Task 11)', () => {
+  it('rejects a request in flight with an AbortError when its signal aborts', async () => {
+    const { fake, api } = await setup();
+    fake.delay('version', 3_000);
+    const controller = new AbortController();
+    const pending = api.version(controller.signal).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(1));
+    const started = Date.now();
+    controller.abort();
+    expect(await pending).toMatchObject({ name: 'AbortError' });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('ends the wait for a new token after a 401 at once, and sends no retry', async () => {
+    const fake = await startFakeQualor(serve);
+    const tokens = new TokenStore();
+    tokens.set({ serverUrl: fake.url, accessToken: NEW, kind: 'pat' });
+    const onExpired = vi.fn<(serverUrl: string, token: string) => void>();
+    const api = httpConnectedApi({ serverUrl: fake.url, tokens, onExpired, tokenWaitMs: 60_000 });
+    const controller = new AbortController();
+    const pending = api.issues(BRANCH, ['src/a.ts'], controller.signal).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(onExpired).toHaveBeenCalledTimes(1));
+    const started = Date.now();
+    controller.abort();
+    expect(await pending).toMatchObject({ name: 'AbortError' });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(fake.requests).toHaveLength(1);
+    tokens.dispose();
+  });
+
+  it('passes the signal of every method on', async () => {
+    const { fake, api } = await setup();
+    const controller = new AbortController();
+    controller.abort();
+    const s = controller.signal;
+    const calls: Promise<unknown>[] = [
+      api.version(s),
+      api.projectByKey('k', s),
+      api.projectsByRepository('https://h/a/b', s),
+      api.project(PROJECT, s),
+      api.projects(10, s),
+      api.branchesByName(PROJECT, 'main', s),
+      api.branches(PROJECT, s),
+      api.projectProfiles(PROJECT, s),
+      api.profileRows('p', s),
+      api.organizationAi(ORG, s),
+      api.issues(BRANCH, ['src/a.ts'], s),
+      api.rule('eslint:no-eval', ORG, s),
+      api.transition('i', 'wont_fix', 'c', s),
+      api.aiExplain('i', s),
+      api.aiRequest('r', s),
+    ];
+    for (const err of await Promise.all(calls.map((p) => p.catch((e: unknown) => e)))) {
+      expect(err).toMatchObject({ name: 'AbortError' });
+    }
+    expect(fake.requests).toHaveLength(0);
+  });
+});
