@@ -122,7 +122,7 @@ const CRASHED_RULE = /rule '(sonarjs\/[\w-]+)'|Rule: "(sonarjs\/[\w-]+)"/;
 // tests the pattern against the callee's source text and keeps its built-in exceptions
 // (`Number()`, `String()`, ...) whatever the options say, so `Foo()`, `obj.Foo()`, `obj.GETTER()`
 // and `obj.Get()` are still reported.
-const OPTIONS = {
+export const OPTIONS = {
   'sonarjs/new-cap': [
     {
       capIsNew: true,
@@ -284,7 +284,7 @@ function ruleSetting(id, level, off) {
  * The type-aware pass over `files` (`lint(types, files)`), and its mode: `on`, or `fallback` when
  * a file only parsed without types. Results are undefined when the pass failed as a whole.
  */
-async function typeAwareLint(lint, files) {
+export async function typeAwareLint(lint, files) {
   try {
     let results = await lint(true, files);
     let mode = 'on';
@@ -317,7 +317,7 @@ async function typeAwareLint(lint, files) {
 }
 
 /** ESLint's results as SARIF results keyed by RSPEC id; adds each reporting rule's name to `used`. */
-function sarifResultsOf(results, root, keyOf, used) {
+export function sarifResultsOf(results, root, keyOf, used) {
   const sarifResults = [];
   for (const file of results) {
     const uri = path.relative(root, file.filePath).split(path.sep).join('/');
@@ -343,6 +343,85 @@ function sarifResultsOf(results, root, keyOf, used) {
   return sarifResults;
 }
 
+const typeAwareRules = new Set(
+  Object.entries(sonarjs.rules)
+    .filter(([, r]) => r.meta?.docs?.requiresTypeChecking)
+    .map(([name]) => `sonarjs/${name}`),
+);
+let sharedPlugin;
+
+/**
+ * The options of one ESLint instance for the pass: the plugin's `recommended` rules on Qualor's own
+ * config, type-aware (`typed`, with `tsconfig` under `root`) or not, minus the `disabled` rule ids
+ * (the crash guard's set) and with `excludes` (already usable) narrowing the linted set.
+ */
+export function eslintOptions(root, { typed, tsconfig, disabled = new Set(), excludes = [] }) {
+  // The plugin's flat `recommended` config: { name, plugins: { sonarjs }, rules: { 'sonarjs/<name>': 'error' | 'off' }, settings }.
+  const recommended = sonarjs.configs.recommended;
+  sharedPlugin ??= safePlugin();
+  const rules = Object.fromEntries(
+    Object.entries(recommended.rules).map(([id, level]) => [
+      id,
+      ruleSetting(id, level, disabled.has(id) || (!typed && typeAwareRules.has(id))),
+    ]),
+  );
+  return {
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: [
+      ...(excludes.length > 0 ? [{ ignores: excludes }] : []),
+      // The fixed ignores come last, so that nothing before them can re-include their paths.
+      { ignores: NEVER },
+      {
+        files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
+        plugins: { sonarjs: sharedPlugin },
+        // The plugin's own settings, written out rather than inherited: an explicit React version,
+        // so eslint-plugin-react never detects it by loading `react` from the checkout, and no
+        // `import/*` settings (S7060 above never reads them). The regression test in run.test.ts
+        // plants every package or config a parser or rule could load from the checkout and checks
+        // that none runs.
+        settings: { react: { version: '999.999.999' } },
+        languageOptions: {
+          parser: tsParser,
+          parserOptions: {
+            ecmaVersion: 'latest',
+            sourceType: 'module',
+            ecmaFeatures: { jsx: true },
+            ...(typed && { project: tsconfig, tsconfigRootDir: root }),
+          },
+        },
+        linterOptions: { reportUnusedDisableDirectives: 'off' },
+        rules,
+      },
+    ],
+    errorOnUnmatchedPattern: false,
+    warnIgnored: false,
+  };
+}
+
+/** The SARIF driver `rules` for the rule names in `used`: id, name, description, link, category and scope. */
+export function sarifRules(used, keyOf) {
+  const categories = JSON.parse(readFileSync(path.join(here, 'categories.json'), 'utf8')); // { S1192: "Critical Code Smell", ... }
+  // { S2004: "main" }: where a rule applies (categories.mjs); absent in an install that predates it.
+  const scopesFile = path.join(here, 'scopes.json');
+  const scopes = existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, 'utf8')) : {};
+  return [...used].sort().map((name) => {
+    const key = keyOf.get(name);
+    return {
+      id: key,
+      name,
+      shortDescription: { text: sonarjs.rules[name].meta?.docs?.description ?? name },
+      helpUri: helpUriOf(key),
+      ...((categories[key] || scopes[key]) && {
+        properties: {
+          ...(categories[key] && { category: categories[key] }),
+          ...(scopes[key] && { scope: scopes[key] }),
+        },
+      }),
+    };
+  });
+}
+
 async function main(args) {
   const opt = (name) => {
     const i = args.indexOf(name);
@@ -359,68 +438,17 @@ async function main(args) {
   const tsconfig = path.join(root, 'tsconfig.json');
   const wantTypes = opt('--type-checking') !== 'off' && existsSync(tsconfig);
 
-  const categories = JSON.parse(readFileSync(path.join(here, 'categories.json'), 'utf8')); // { S1192: "Critical Code Smell", ... }
-  // { S2004: "main" }: where a rule applies (categories.mjs); absent in an install that predates it.
-  const scopesFile = path.join(here, 'scopes.json');
-  const scopes = existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, 'utf8')) : {};
   const keyOf = rspecKeys();
-  const typeAware = new Set(
-    Object.entries(sonarjs.rules)
-      .filter(([, r]) => r.meta?.docs?.requiresTypeChecking)
-      .map(([name]) => `sonarjs/${name}`),
-  );
-  // The plugin's flat `recommended` config: { name, plugins: { sonarjs }, rules: { 'sonarjs/<name>': 'error' | 'off' }, settings }.
-  const recommended = sonarjs.configs.recommended;
-  const plugin = safePlugin();
   const disabled = new Set(); // rules that crashed, turned off for the rest of the run
   const excludes = usableExcludes(all('--exclude'));
-
-  function config(types) {
-    const rules = Object.fromEntries(
-      Object.entries(recommended.rules).map(([id, level]) => [
-        id,
-        ruleSetting(id, level, disabled.has(id) || (!types && typeAware.has(id))),
-      ]),
-    );
-    return [
-      ...(excludes.length > 0 ? [{ ignores: excludes }] : []),
-      // The fixed ignores come last, so that nothing before them can re-include their paths.
-      { ignores: NEVER },
-      {
-        files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
-        plugins: { sonarjs: plugin },
-        // The plugin's own settings, written out rather than inherited: an explicit React version,
-        // so eslint-plugin-react never detects it by loading `react` from the checkout, and no
-        // `import/*` settings (S7060 above never reads them). The regression test in run.test.ts
-        // plants every package or config a parser or rule could load from the checkout and checks
-        // that none runs.
-        settings: { react: { version: '999.999.999' } },
-        languageOptions: {
-          parser: tsParser,
-          parserOptions: {
-            ecmaVersion: 'latest',
-            sourceType: 'module',
-            ecmaFeatures: { jsx: true },
-            ...(types && { project: tsconfig, tsconfigRootDir: root }),
-          },
-        },
-        linterOptions: { reportUnusedDisableDirectives: 'off' },
-        rules,
-      },
-    ];
-  }
 
   async function lint(types, files) {
     if (files.length === 0) return [];
     return lintGuarded(
       () =>
-        new ESLint({
-          cwd: root,
-          overrideConfigFile: true,
-          overrideConfig: config(types),
-          errorOnUnmatchedPattern: false,
-          warnIgnored: false,
-        }).lintFiles(files),
+        new ESLint(eslintOptions(root, { typed: types, tsconfig, disabled, excludes })).lintFiles(
+          files,
+        ),
       disabled,
     );
   }
@@ -438,21 +466,7 @@ async function main(args) {
 
   const used = new Set();
   const sarifResults = sarifResultsOf(results, root, keyOf, used);
-  const rules = [...used].sort().map((name) => {
-    const key = keyOf.get(name);
-    return {
-      id: key,
-      name,
-      shortDescription: { text: sonarjs.rules[name].meta?.docs?.description ?? name },
-      helpUri: helpUriOf(key),
-      ...((categories[key] || scopes[key]) && {
-        properties: {
-          ...(categories[key] && { category: categories[key] }),
-          ...(scopes[key] && { scope: scopes[key] }),
-        },
-      }),
-    };
-  });
+  const rules = sarifRules(used, keyOf);
   const log = {
     version: '2.1.0',
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
