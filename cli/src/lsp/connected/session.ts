@@ -137,6 +137,9 @@ const unreachable = (origin: string, why: string) =>
 const notVisible = (key: string, origin: string) =>
   `Project ${key} is not visible to you on ${origin}`;
 const noProject = (origin: string) => `No project on ${origin} is bound to this folder`;
+/** Not in the copy table: a 0.18 server refused the project list (403 INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED). */
+const noProjectList = (origin: string) =>
+  `${origin} does not allow this token to read its projects`;
 
 /** The short reason of an HTTP answer that is no binding (F22). */
 function whyFailed(err: ApiError): string {
@@ -474,6 +477,7 @@ export class FolderSession {
       if (err instanceof UnreachableError) sawUnreachable = true;
     });
     let version: string | null = null;
+    let tier: 'full' | 'limited' | null = null;
     const answered = () => {
       gate.succeed(started);
       this.retry = false;
@@ -486,7 +490,7 @@ export class FolderSession {
         answered();
         return this.finish(this.state('error', tooOld(probe.version, origin), probe.version));
       }
-      const { tier } = probe;
+      tier = probe.tier;
       const outcome = await resolveBinding({
         api: bindApi,
         tier,
@@ -518,7 +522,7 @@ export class FolderSession {
       this.adopt({ api, origin, tier, version: probe.version, resolved: r }, reuse, profiles);
     } catch (err) {
       if (stale() || isAbort(err)) return;
-      this.bindFailed(err, { gate, started, origin, version, answered });
+      this.bindFailed(err, { gate, started, origin, version, tier, answered });
     }
   }
 
@@ -529,6 +533,8 @@ export class FolderSession {
       started: number;
       origin: string;
       version: string | null;
+      /** Null until the version probe answered. */
+      tier: 'full' | 'limited' | null;
       answered: () => void;
     },
   ): void {
@@ -546,15 +552,18 @@ export class FolderSession {
             : (this.deps.tokens.get(this.inputs.serverUrl)?.token ?? null);
         return this.finish(this.state('signedOut', refused(origin), version));
       }
-      if (err.status === 403) return this.finish(this.state('error', refused(origin), version));
+      // Servers before 0.18 refuse any token but a personal one (M1); on 0.18 a 403 is a scope.
+      if (err.status === 403 && o.tier === 'limited') {
+        return this.finish(this.state('error', refused(origin), version));
+      }
       const key =
         keyOf(this.inputs.projectKey) ??
         keyOf(this.inputs.configKey) ??
         this.bound?.resolved.project.key ??
         null;
-      return this.finish(
-        this.state('error', key === null ? noProject(origin) : notVisible(key, origin), version),
-      );
+      let message = key === null ? noProject(origin) : notVisible(key, origin);
+      if (err.status === 403 && key === null) message = noProjectList(origin);
+      return this.finish(this.state('error', message, version));
     }
     let why = 'an answer the editor cannot read';
     if (err instanceof ApiError) why = whyFailed(err);
@@ -627,7 +636,11 @@ export class FolderSession {
       branch: branch === null ? null : { id: branch.id, name: branch.name, source: r.source },
       lastAnalysisAt: branch?.lastAnalyzedAt ?? null,
       aiAvailable: r.aiAvailable,
-      message: o.tier === 'limited' ? limited(o.version, o.origin) : r.message,
+      // On a limited server both lines count: what is limited, and which branch is shown (M8).
+      message:
+        o.tier === 'limited'
+          ? [limited(o.version, o.origin), r.message].filter((m) => m !== null).join('. ')
+          : r.message,
     });
     if (branch?.lastScannerVersion) this.deps.scannerNotice(this.uri, branch.lastScannerVersion);
     if (reuse === null) this.deps.port.refreshDiagnostics();

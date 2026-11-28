@@ -989,6 +989,69 @@ describe('ConnectedMode', () => {
     expect(port.messages).toHaveLength(4);
   });
 
+  it('words a 403 by tier: the personal-token copy on a limited server, else "not visible" or the project-list line (M1)', async () => {
+    const REMOTE = 'https://git.example.com/acme/x.git';
+    const forbidden = async (
+      state: Partial<FakeQualorState>,
+      route: 'projectByKey' | 'projectsByRepository',
+      key: string | null,
+    ) => {
+      const { fake, port, git, mode, origin } = await setup({ state });
+      git.state.remote = REMOTE;
+      fake.fail(route, 403, 'INSUFFICIENT_SCOPE');
+      mode.setToken({ serverUrl: fake.url, accessToken: TOKEN, kind: 'oauth' });
+      mode.foldersChanged([folder({ serverUrl: fake.url, key })]);
+      await mode.idle();
+      return { binding: port.lastBinding(FOLDER), origin };
+    };
+    const full = await forbidden({}, 'projectByKey', KEY);
+    expect(full.binding).toMatchObject({
+      state: 'error',
+      message: `Project ${KEY} is not visible to you on ${full.origin}`,
+    });
+    const list = await forbidden({}, 'projectsByRepository', null);
+    expect(list.binding).toMatchObject({
+      state: 'error',
+      message: `${list.origin} does not allow this token to read its projects`,
+    });
+    const old = await forbidden({ version: '0.17.3', legacy: true }, 'projectByKey', KEY);
+    expect(old.binding).toMatchObject({
+      state: 'error',
+      message: `${old.origin} refused the token; servers before 0.18 accept only a personal access token`,
+    });
+  });
+
+  it('joins the limited copy and the main-branch fallback on a limited server (M8)', async () => {
+    const { fake, port, git, mode, origin } = await setup({
+      state: { version: '0.17.3', legacy: true },
+    });
+    git.state.branch = 'feature-x';
+    mode.setToken({ serverUrl: fake.url, accessToken: TOKEN, kind: 'pat' });
+    mode.foldersChanged([folder({ serverUrl: fake.url })]);
+    await mode.idle();
+    expect(port.lastBinding(FOLDER)).toMatchObject({
+      state: 'limited',
+      branch: { id: MAIN, source: 'mainFallback' },
+      message: `Qualor 0.17.3 on ${origin}: connected mode is limited until the server is upgraded to 0.18. No analysis of feature-x yet: showing main`,
+    });
+  });
+
+  it('refuses a server URL that is not http(s), or holds user info, without showing it (M2)', async () => {
+    const { fake, port, mode } = await setup();
+    for (const serverUrl of ['https://user:secret@q.example.com', 'ftp://q.example.com']) {
+      mode.foldersChanged([folder({ serverUrl })]);
+      await mode.idle();
+      expect(port.lastBinding(FOLDER)).toMatchObject({
+        state: 'error',
+        serverUrl: null,
+        message: 'qualor.serverUrl must be an http(s) URL without user info, query or fragment',
+      });
+    }
+    expect(JSON.stringify(port.notifications)).not.toContain('secret');
+    expect(port.logText()).not.toContain('secret');
+    expect(fake.requests).toHaveLength(0);
+  });
+
   it('refuses a CA file inside the workspace folder', async () => {
     const { fake, port, mode } = await setup();
     mode.setToken({ serverUrl: fake.url, accessToken: TOKEN, kind: 'pat' });
