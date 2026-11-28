@@ -120,6 +120,31 @@ describe('IssueCache', () => {
     cache.dispose();
   });
 
+  it('says it failed from a failure until the next success (plan 0.18-4 Task 11, M4)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { fake, cache } = await setup([issue(1, 'src/a.ts'), issue(2, 'src/b.ts')]);
+    await cache.get('src/a.ts', 5_000);
+    expect(cache.failed()).toBe(false);
+    fake.fail('issues', 503, 'UNAVAILABLE');
+    await cache.get('src/b.ts', 5_000);
+    expect(cache.failed()).toBe(true);
+    vi.setSystemTime(Date.now() + (BACKOFF_MS[0] ?? 0));
+    expect(await cache.get('src/b.ts', 5_000)).toHaveLength(1);
+    expect(cache.failed()).toBe(false);
+    cache.dispose();
+
+    const profiles = new ProfileCache({
+      profiles: [{ language: '*', profile: { id: 'any', unknownRules: 'activate' } }],
+      rows: () => Promise.reject(unavailable()),
+      onLoaded: vi.fn(),
+      now: () => Date.now(),
+    });
+    expect(profiles.failed()).toBe(false);
+    expect(await profiles.lookup(null, 1_000)).toBeNull();
+    expect(profiles.failed()).toBe(true);
+    profiles.dispose();
+  });
+
   it('counts failures up the backoff ladder and resets it on success', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const { fake, cache, issueRequests } = await setup([issue(1, 'src/a.ts')]);

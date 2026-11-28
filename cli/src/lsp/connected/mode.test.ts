@@ -609,6 +609,71 @@ describe('ConnectedMode', () => {
     expect([versions(), versions(second)]).toEqual([5, 1]);
   });
 
+  it('binds again when the user signs in once more with the token the server refused (M3)', async () => {
+    const { fake, port, mode, origin } = await setup();
+    fake.token = NEW;
+    mode.setToken({ serverUrl: fake.url, accessToken: TOKEN, kind: 'pat' });
+    mode.foldersChanged([folder({ serverUrl: fake.url })]);
+    await mode.idle();
+    expect(port.lastBinding(FOLDER)).toMatchObject({
+      state: 'signedOut',
+      message: `${origin} refused the token; servers before 0.18 accept only a personal access token`,
+    });
+    // An administrator enables the token again; the user signs out and in with the same one.
+    fake.token = TOKEN;
+    mode.setToken({ serverUrl: fake.url, accessToken: null, kind: 'pat' });
+    mode.setToken({ serverUrl: fake.url, accessToken: TOKEN, kind: 'pat' });
+    await mode.idle();
+    expect(port.lastBinding(FOLDER)?.state).toBe('connected');
+  });
+
+  it('keeps the cached issues across a token rotation, and renews a cache that failed (M4)', async () => {
+    const { fake, mode, pull, issueReads } = await bound();
+    expect(await pull()).toHaveLength(1);
+    // The hourly OAuth rotation: the server takes only the new token from now on.
+    fake.token = NEW;
+    mode.setToken({ serverUrl: fake.url, accessToken: NEW, kind: 'oauth' });
+    await mode.idle();
+    expect(await pull()).toHaveLength(1);
+    expect(issueReads()).toHaveLength(1);
+    // A failed load puts the cache in its backoff ...
+    fake.fail('issues', 503, 'UNAVAILABLE');
+    expect(await pull(null, 'src/b.ts')).toHaveLength(0);
+    expect(await pull(null, 'src/b.ts')).toHaveLength(0);
+    expect(issueReads()).toHaveLength(2);
+    // ... and a new token brings a new cache, so the first pull after it asks at once.
+    const newer = ['qlr_pat_', 'w'.repeat(32)].join('');
+    fake.token = newer;
+    mode.setToken({ serverUrl: fake.url, accessToken: newer, kind: 'oauth' });
+    await mode.idle();
+    await pull(null, 'src/b.ts');
+    expect(issueReads()).toHaveLength(3);
+  });
+
+  it('a null token sets the folder signedOut, drops its server data and refreshes at once, even while a bind runs (M5)', async () => {
+    const { fake, port, mode, origin, f, pull, versions } = await bound();
+    expect(await pull()).toHaveLength(1);
+    fake.delay('version', 300);
+    mode.refresh();
+    await vi.waitFor(() => expect(versions()).toBe(2));
+    const refreshes = port.refreshes();
+    mode.setToken({ serverUrl: fake.url, accessToken: null, kind: 'pat' });
+    expect(port.lastBinding(FOLDER)).toMatchObject({
+      state: 'signedOut',
+      serverUrl: fake.url,
+      project: null,
+      message: `Not signed in to ${origin}`,
+    });
+    expect(port.refreshes()).toBe(refreshes + 1);
+    const local = localResult([localFinding(1)]);
+    expect(await mode.diagnostics(input(f, local), quiet())).toEqual(
+      localDiagnostics(input(f, local)),
+    );
+    await mode.idle();
+    expect(port.lastBinding(FOLDER)?.state).toBe('signedOut');
+    expect(versions()).toBe(2);
+  });
+
   it('registers every access token with log.addPinnedSecrets before its first request', async () => {
     const { fake, port, mode } = await setup();
     const unpinned: string[] = [];

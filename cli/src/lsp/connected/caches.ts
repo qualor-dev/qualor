@@ -47,6 +47,11 @@ export class BackoffGate {
     this.logged = false;
   }
 
+  /** A failure since the last success. */
+  failing(): boolean {
+    return this.failures > 0;
+  }
+
   /** True once per failure state (until the next success). */
   firstFailure(): boolean {
     if (this.logged) return false;
@@ -174,6 +179,11 @@ export class IssueCache {
       return undefined;
     }
     return this.entries.get(path);
+  }
+
+  /** A load failed since the last success, or the project answered 404. */
+  failed(): boolean {
+    return this.dead || this.gate.failing();
   }
 
   /** A transition's result, applied at once (the diagnostic goes before the next read). */
@@ -343,6 +353,11 @@ export class ProfileCache {
       views.set(p.language, view);
     }
     return (language: ProfileLanguage) => views.get(language) ?? null;
+  }
+
+  /** A load failed since the last success. */
+  failed(): boolean {
+    return this.gate.failing();
   }
 
   /** Settles every pending wait and aborts the loads still on their way. */

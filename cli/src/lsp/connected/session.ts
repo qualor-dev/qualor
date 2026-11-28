@@ -248,7 +248,7 @@ export class FolderSession {
   private retry = false;
   /** The token the server refused: not sent again. */
   private refused: string | null = null;
-  /** New caches at the next bind even for the same analysis (a new token or CA file). */
+  /** New caches at the next bind, same analysis or not (a new CA file; a token after a failure). */
   private renew = false;
   private client: { ca: string | undefined; api: ConnectedApi } | null = null;
   private branchCheckedAt = 0;
@@ -289,12 +289,27 @@ export class FolderSession {
     return true;
   }
 
-  /** A token was set or cleared for this folder's server: bind at once, with fresh caches. */
+  /**
+   * A token was set or cleared for this folder's server. A cleared one drops the server data at
+   * once, a bind still on its way included (M5). A new one (the refused one again included, M3)
+   * binds; the caches are renewed only when one of them failed, so an hourly OAuth rotation keeps
+   * the issues already read (M4).
+   */
   tokenChanged(): void {
     if (this.disposed) return;
     this.gate = new BackoffGate(this.deps.now);
     this.retry = false;
-    this.renew = true;
+    this.refused = null;
+    const b = this.bound;
+    if (b !== null && (b.issues?.failed() === true || b.profiles?.failed() === true)) {
+      this.renew = true;
+    }
+    const url = this.inputs.serverUrl;
+    if (url !== null && this.deps.tokens.get(url) === null) {
+      this.restart();
+      this.finish(this.state('signedOut', notSignedIn(new URL(url).origin)));
+      return;
+    }
     void this.bind('token');
   }
 
