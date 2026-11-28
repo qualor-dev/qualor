@@ -29,6 +29,9 @@ export function readRawSettings(scope: vscode.Uri | undefined): RawSettings {
       sonarjs: configuration.get<boolean>('localAnalysis.sonarjs', true),
       gitleaks: configuration.get<boolean>('localAnalysis.gitleaks', true),
       ruff: configuration.get<boolean>('localAnalysis.ruff', true),
+      pmd: configuration.get<boolean>('localAnalysis.pmd', true),
+      staticcheck: configuration.get<boolean>('localAnalysis.staticcheck', true),
+      govet: configuration.get<boolean>('localAnalysis.govet', true),
     },
     securityRulesWhileTyping: configuration.get<boolean>('securityRulesWhileTyping') === true,
   };

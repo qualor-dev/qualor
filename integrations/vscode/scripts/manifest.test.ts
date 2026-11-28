@@ -136,6 +136,36 @@ const SETTINGS: [string, Record<string, unknown>][] = [
     },
   ],
   [
+    'qualor.localAnalysis.pmd',
+    {
+      type: 'boolean',
+      default: true,
+      scope: 'resource',
+      markdownDescription:
+        'Check Java files with PMD when you open or save them (trusted workspaces only; needs Java 17 or newer).',
+    },
+  ],
+  [
+    'qualor.localAnalysis.staticcheck',
+    {
+      type: 'boolean',
+      default: true,
+      scope: 'resource',
+      markdownDescription:
+        'Check Go files with staticcheck when you open or save them (trusted workspaces only; needs the Go toolchain).',
+    },
+  ],
+  [
+    'qualor.localAnalysis.govet',
+    {
+      type: 'boolean',
+      default: true,
+      scope: 'resource',
+      markdownDescription:
+        'Check Go files with go vet when you open or save them (trusted workspaces only; needs the Go toolchain).',
+    },
+  ],
+  [
     'qualor.securityRulesWhileTyping',
     {
       type: 'boolean',
@@ -151,7 +181,7 @@ const SETTINGS: [string, Record<string, unknown>][] = [
       default: '',
       scope: 'machine',
       markdownDescription:
-        'A folder with your own `opengrep`, `gitleaks`, `ruff` and `ast-grep`, used instead of the bundled ones.',
+        'A folder with your own engines, laid out like the bundled `engines` folder (`opengrep`, `gitleaks`, `ruff`, `ast-grep`, `sonarjs/`, `pmd/`, `staticcheck`, `golang/run.mjs`), used instead of the bundled ones.',
     },
   ],
   [
@@ -222,6 +252,15 @@ describe('the extension manifest', () => {
     expect(
       pkg.contributes.configuration.properties['qualor.localAnalysis.sonarjs']?.['default'],
     ).toBe(DEFAULT_SETTINGS.localAnalysis.sonarjs);
+  });
+
+  it("defaults localAnalysis.pmd, staticcheck and govet to the CLI's defaults", () => {
+    const { properties } = pkg.contributes.configuration;
+    for (const engine of ['pmd', 'staticcheck', 'govet'] as const) {
+      expect(properties[`qualor.localAnalysis.${engine}`]?.['default']).toBe(
+        DEFAULT_SETTINGS.localAnalysis[engine],
+      );
+    }
   });
 
   it("defaults localAnalysis.quality to the CLI's default", () => {

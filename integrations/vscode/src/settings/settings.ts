@@ -15,6 +15,9 @@ export interface RawSettings {
     sonarjs: boolean;
     gitleaks: boolean;
     ruff: boolean;
+    pmd: boolean;
+    staticcheck: boolean;
+    govet: boolean;
   };
   securityRulesWhileTyping: boolean;
 }
