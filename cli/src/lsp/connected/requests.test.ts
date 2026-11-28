@@ -115,6 +115,27 @@ describe('RuleDescriptions', () => {
     expect(q.helpUri).toMatch(/^https:\/\//);
   });
 
+  it('answers only an http(s) help URI, from the server or a local finding (M-5)', async () => {
+    const { api } = await setup({
+      rules: {
+        'eslint:bad': { ...rule, key: 'eslint:bad', helpUri: 'javascript:alert(1)' },
+        'eslint:plain': { ...rule, key: 'eslint:plain', helpUri: 'http://docs.example.test/p' },
+      },
+    });
+    const d = new RuleDescriptions();
+    expect((await d.describe(api, ORG, 'eslint:bad')).helpUri).toBeNull();
+    expect((await d.describe(api, ORG, 'eslint:plain')).helpUri).toBe('http://docs.example.test/p');
+    // A local finding's link stands in for the refused one only when it is http(s) itself.
+    d.noteHelpUri('eslint:bad', 'command:workbench.action.terminal.new');
+    expect((await d.describe(api, ORG, 'eslint:bad')).helpUri).toBeNull();
+    d.noteHelpUri('eslint:bad', 'https://eslint.org/docs/latest/rules/bad');
+    expect((await d.describe(api, ORG, 'eslint:bad')).helpUri).toBe(
+      'https://eslint.org/docs/latest/rules/bad',
+    );
+    d.noteHelpUri('eslint:gone', 'vscode://x');
+    expect((await d.describe(null, null, 'eslint:gone')).helpUri).toBeNull();
+  });
+
   it('caches a 404 and a server answer, but never a failure', async () => {
     const { fake, api } = await setup({ rules: { 'eslint:no-eval': rule } });
     const d = new RuleDescriptions();

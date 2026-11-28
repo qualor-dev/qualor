@@ -1,6 +1,7 @@
 import { LONE_SURROGATE_SOURCE, ruleHelpUri } from '@qualor/shared';
 import { z } from 'zod';
 import { abortError, UnreachableError } from '../../server/http';
+import { httpHref } from '../diagnostics';
 import { ApiError, type AiRequestView, type ConnectedApi, type RuleInfo } from './api';
 import { AI_DEADLINE_MS, AI_POLL_DEFAULT_MS, MAX_CACHED_PATHS } from './limits';
 import { sanitizeMarkdown } from './markdown';
@@ -127,7 +128,8 @@ export class RuleDescriptions {
     orgId: string | null,
     ruleKey: string,
   ): Promise<RuleDescriptionResult> {
-    const fallbackUri = () => this.helpUris.get(ruleKey) ?? ruleHelpUri(ruleKey, null);
+    // Only an http(s) link, from the server or a local finding, as the diagnostics carry one.
+    const fallbackUri = () => httpHref(this.helpUris.get(ruleKey) ?? ruleHelpUri(ruleKey, null));
     const fallback = (): RuleDescriptionResult => ({
       title: ruleKey,
       markdown: null,
@@ -153,7 +155,7 @@ export class RuleDescriptions {
     return {
       title: info.name,
       markdown: info.descriptionMd === null ? null : sanitizeMarkdown(info.descriptionMd),
-      helpUri: ruleHelpUri(ruleKey, info.helpUri) ?? fallbackUri(),
+      helpUri: httpHref(ruleHelpUri(ruleKey, info.helpUri)) ?? fallbackUri(),
     };
   }
 
