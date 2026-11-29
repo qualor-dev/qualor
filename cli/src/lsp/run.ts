@@ -67,7 +67,9 @@ import {
   MAX_CONCURRENT_DOCUMENTS,
   type DocumentSnapshot,
 } from './scheduler';
-import { DEFAULT_SETTINGS, parseSettings, type QualorSettings } from './settings';
+import { EngineStatusBoard } from './engine-status';
+import { ENGINES } from './engines-protocol';
+import { DEFAULT_SETTINGS, enabledEngines, parseSettings, type QualorSettings } from './settings';
 
 export interface LspDeps {
   /** process.stdin and process.stdout unless given. */
@@ -316,6 +318,15 @@ class Session {
   private readonly extension: LspExtension;
   private readonly analyze: typeof analyzeFile;
   private readonly probes = createProbeCache();
+  /** What each local engine did, per folder (`qualor/engines`). */
+  private readonly board = new EngineStatusBoard({
+    send: (p) =>
+      this.safely(
+        'telling the extension the engines changed',
+        () => void this.lsp.connection.sendNotification(ENGINES, p),
+      ),
+    now: () => Date.now(),
+  });
   private readonly workDir: string;
   /** '' for a directory not given, empty or unreadable (ruling F8), as analyzeFile takes it. */
   private readonly dirs: { enginesDir: string; rulesDir: string };
@@ -612,6 +623,7 @@ class Session {
       },
     );
     const result = withWithheld(analysed, withheld);
+    this.board.analysed(folder.uri, relPath, result);
     // Not given (or empty) is said once, by the info line at initialized; unsaved changes are
     // no fault, and a save ends them.
     const quiet = new Set([
@@ -814,7 +826,13 @@ class Session {
       if (uris.has(d.folder.uri)) this.scheduler.invalidate(d.uri);
     }
     // After the invalidation: a request waiting for these settings then finds no stale result.
-    for (const s of changed) s.markReady();
+    for (const s of changed) {
+      const fresh = !s.folder.settingsReady;
+      s.markReady();
+      const enabled = enabledEngines(s.folder.settings);
+      if (fresh) this.board.folderAdded(s.folder.uri, enabled);
+      else this.board.settings(s.folder.uri, enabled);
+    }
     this.foldersChanged();
     this.refresh();
   }
@@ -857,6 +875,7 @@ class Session {
     for (const { uri } of event.removed) {
       this.folders.get(uri)?.markReady();
       this.folders.delete(uri);
+      this.board.folderRemoved(uri);
     }
     for (const { uri } of event.added) this.addFolder(uri);
     // A document may now belong to another folder, or to none.
@@ -903,6 +922,7 @@ class Session {
     this.refreshTimer = null;
     for (const timer of this.pullTimers) clearTimeout(timer);
     this.pullTimers.clear();
+    this.board.dispose();
     for (const s of this.folders.values()) s.markReady();
     await this.settled('the local analyses', this.scheduler.dispose());
     await this.settled('the sonarjs worker', this.sonarjs?.dispose() ?? Promise.resolve());

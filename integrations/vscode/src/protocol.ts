@@ -10,6 +10,7 @@ export const BRANCH_ISSUES = 'qualor/branchIssues';
 export const TOKEN_EXPIRED = 'qualor/tokenExpired';
 export const BINDING = 'qualor/binding';
 export const SELECT_PROJECT = 'qualor/selectProject';
+export const ENGINES = 'qualor/engines';
 
 /** C5. */
 export interface InitializationOptions {
@@ -155,3 +156,26 @@ export type BranchIssuesResult =
     }
   | { ok: true; kind: 'issues'; branchId: string; issues: BranchIssue[]; truncated: boolean }
   | FailureResult;
+
+export type LocalEngine =
+  'qualor' | 'quality' | 'sonarjs' | 'gitleaks' | 'ruff' | 'pmd' | 'staticcheck' | 'govet';
+
+/** C8 `qualor/engines`: the state of one local engine in one folder. */
+export interface EngineStatus {
+  engine: LocalEngine;
+  state: 'idle' | 'ran' | 'skipped' | 'off' | 'blocked';
+  /** skipped and blocked. */
+  reason: string | null;
+  /** ran: the folder-relative path of the last file it checked. */
+  lastFile: string | null;
+  /** ran. */
+  durationMs: number | null;
+  /** ISO 8601 of the last change. */
+  at: string | null;
+}
+
+/** Server to client; one entry per local engine, in the order of `localAnalysis`. */
+export interface EnginesParams {
+  folderUri: string;
+  engines: EngineStatus[];
+}
