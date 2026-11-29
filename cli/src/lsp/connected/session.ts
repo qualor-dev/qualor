@@ -1,6 +1,6 @@
 import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
-import { splitSourceLines } from '@qualor/shared';
+import { conditionText, splitSourceLines } from '@qualor/shared';
 import type { CodeAction, Diagnostic } from 'vscode-languageserver';
 import { z } from 'zod';
 import { isInside } from '../../analyzers/binary';
@@ -31,6 +31,8 @@ import { BRANCH_CHECK_MS, PROFILE_MAX_AGE_MS } from './limits';
 import { mergeFile } from './merge';
 import { localProfileRows, type ProfileView } from './profile';
 import type {
+  BranchIssuesParams,
+  BranchIssuesResult,
   AiParams,
   AiResult,
   Failure,
@@ -42,6 +44,7 @@ import type {
   TransitionParams,
   TransitionResult,
 } from './protocol';
+import { branchIssues } from './branch-issues';
 import { aiAnswer, failure, transition, type RuleDescriptions } from './requests';
 import { normalizeServerUrl, type TokenStore } from './tokens';
 import { probeServer } from './version';
@@ -85,6 +88,8 @@ export interface SessionDeps {
  * so a session compares copies, never the folder it was given.
  */
 export interface FolderInputs {
+  /** The workspace folder on disk; `root` is the repository root above or at it. */
+  path: string;
   root: string;
   /** qualor.serverUrl is set, usable or not. */
   serverSet: boolean;
@@ -99,6 +104,7 @@ export interface FolderInputs {
 export function inputsOf(f: LspFolder): FolderInputs {
   const raw = f.settings.serverUrl?.trim() ?? '';
   return {
+    path: f.path,
     root: f.root,
     serverSet: raw !== '',
     serverUrl: raw === '' ? null : normalizeServerUrl(raw),
@@ -110,6 +116,7 @@ export function inputsOf(f: LspFolder): FolderInputs {
 
 function sameInputs(a: FolderInputs, b: FolderInputs): boolean {
   return (
+    a.path === b.path &&
     a.root === b.root &&
     a.serverSet === b.serverSet &&
     a.serverUrl === b.serverUrl &&
@@ -129,10 +136,13 @@ export function localBinding(folderUri: string): QualorBinding {
     branch: null,
     lastAnalysisAt: null,
     aiAvailable: false,
+    gate: null,
     message: null,
   };
 }
 
+/** Analyses whose failed conditions are kept. */
+const GATE_MEMO_MAX = 20;
 const CA_OUTSIDE = 'qualor.caFile must be an absolute path outside the workspace folder';
 /** Not in the copy table: the URL itself is not shown, since user info in it may be a password. */
 const INVALID_URL = 'qualor.serverUrl must be an http(s) URL without user info, query or fragment';
@@ -203,10 +213,14 @@ function scoped(
     projects: (limit) => watch(api.projects(limit, signal)),
     branchesByName: (projectId, name) => watch(api.branchesByName(projectId, name, signal)),
     branches: (projectId) => watch(api.branches(projectId, signal)),
+    analysisGate: (analysisId) => watch(api.analysisGate(analysisId, signal)),
     projectProfiles: (projectId) => watch(api.projectProfiles(projectId, signal)),
     profileRows: (profileId, q) => watch(api.profileRows(profileId, q, signal)),
     organizationAi: (orgId) => watch(api.organizationAi(orgId, signal)),
     issues: (branchId, paths) => watch(api.issues(branchId, paths, signal)),
+    issueSummary: (branchId, newCodeOnly) => watch(api.issueSummary(branchId, newCodeOnly, signal)),
+    issuePage: (branchId, filter, newCodeOnly) =>
+      watch(api.issuePage(branchId, filter, newCodeOnly, signal)),
     rule: (key, orgId) => watch(api.rule(key, orgId, signal)),
     transition: (issueId, to, comment) => watch(api.transition(issueId, to, comment, signal)),
     aiExplain: (issueId) => watch(api.aiExplain(issueId, signal)),
@@ -222,6 +236,8 @@ interface Bound {
   tier: 'full' | 'limited';
   version: string;
   resolved: ResolvedBinding;
+  /** The branch's quality gate as the binding shows it; null when the server sent no status. */
+  gate: QualorBinding['gate'];
   /** The branch and its last analysis: a new one brings new caches. */
   key: string;
   issues: IssueCache | null;
@@ -281,6 +297,8 @@ export class FolderSession {
   private refused: string | null = null;
   /** New caches at the next bind, same analysis or not (a new CA file; a token after a failure). */
   private renew = false;
+  /** The failed conditions of the analyses read, by analysis id: at most GATE_MEMO_MAX, oldest out. */
+  private readonly gateMemo = new Map<string, string[]>();
   /**
    * The analysis whose GET /issues answered 404 last, until a read of it answers (M-2): its first
    * 404 rebinds at once, one more counts as a failed bind, so the rebind waits for the backoff.
@@ -440,6 +458,35 @@ export class FolderSession {
     return result;
   }
 
+  /**
+   * The bound branch's open issues. The ids join the published set, so a triage of one is accepted.
+   * Rejects with an AbortError when `signal` or the session aborts.
+   */
+  async branchIssues(p: BranchIssuesParams, signal: AbortSignal): Promise<BranchIssuesResult> {
+    const b = this.disposed ? null : this.bound;
+    const branch = b?.resolved.branch ?? null;
+    if (b === null || branch === null) return notConnected();
+    const both = AbortSignal.any([signal, this.controller.signal]);
+    const result = await this.track(
+      branchIssues(scoped(b.api, both), p, {
+        branchId: branch.id,
+        origin: b.origin,
+        folderPath: this.inputs.path,
+        root: this.inputs.root,
+        signal: both,
+      }),
+    );
+    // A rebind of the same branch while the page was on its way (every window focus) is no
+    // reason to forget it: the ids join the binding in place now.
+    const now = this.bound;
+    if (result.ok && result.kind === 'issues' && now?.resolved.branch?.id === branch.id) {
+      for (const i of result.issues) {
+        if (now.published.size < MAX_PUBLISHED) now.published.add(i.id);
+      }
+    }
+    return result;
+  }
+
   /** Rejects with an AbortError when `signal` or the session aborts. */
   ai(p: AiParams, signal: AbortSignal): Promise<AiResult> {
     const b = this.disposed ? null : this.bound;
@@ -577,8 +624,14 @@ export class FolderSession {
       // The analysis that answered 404 is found again: not a recovery yet, the backoff goes on.
       if (analysisKey(r) === this.lostKey) this.retry = false;
       else answered();
+      const branchGate = await this.readGate(bindApi, r);
+      if (stale()) return;
       this.refused = null;
-      this.adopt({ api, origin, tier, version: probe.version, resolved: r }, reuse, profiles);
+      this.adopt(
+        { api, origin, tier, version: probe.version, resolved: r, gate: branchGate },
+        reuse,
+        profiles,
+      );
     } catch (err) {
       if (stale() || isAbort(err)) return;
       this.bindFailed(err, { gate, started, origin, version, tier, answered });
@@ -658,6 +711,34 @@ export class FolderSession {
     }
   }
 
+  /**
+   * The branch's gate: its status, and when it failed the failed conditions of its last analysis
+   * (read once per analysis). An analysis that cannot be read leaves the status alone.
+   */
+  private async readGate(api: ConnectedApi, r: ResolvedBinding): Promise<QualorBinding['gate']> {
+    const status = r.branch?.gateStatus ?? null;
+    if (status === null) return null;
+    const id = r.branch?.lastAnalysisId ?? null;
+    if (status !== 'failed' || id === null) return { status, failed: [] };
+    const known = this.gateMemo.get(id);
+    if (known !== undefined) return { status, failed: known };
+    try {
+      const result = await api.analysisGate(id);
+      if (result === null) return { status, failed: [] };
+      const failed = result.conditions.filter((c) => c.status === 'failed').map(conditionText);
+      this.gateMemo.set(id, failed);
+      if (this.gateMemo.size > GATE_MEMO_MAX) {
+        this.gateMemo.delete(this.gateMemo.keys().next().value as string);
+      }
+      return { status, failed };
+    } catch (err) {
+      if (isAbort(err)) throw err;
+      const code = err instanceof ApiError ? err.status : 0;
+      this.deps.port.log.debug(`GET /api/v0/analyses/${id} failed (${code})`);
+      return { status, failed: [] };
+    }
+  }
+
   /** A bind that reached its project and branch: caches kept or new, the binding sent. */
   private adopt(
     o: Omit<Bound, 'key' | 'issues' | 'profiles' | 'profilesAt' | 'published'>,
@@ -718,6 +799,7 @@ export class FolderSession {
       branch: branch === null ? null : { id: branch.id, name: branch.name, source: r.source },
       lastAnalysisAt: branch?.lastAnalyzedAt ?? null,
       aiAvailable: r.aiAvailable,
+      gate: o.gate,
       // On a limited server both lines count: what is limited, and which branch is shown (M8).
       message:
         o.tier === 'limited'
@@ -754,6 +836,7 @@ export class FolderSession {
           ? null
           : { id: branch.id, name: branch.name, source: kept.resolved.source },
       lastAnalysisAt: branch?.lastAnalyzedAt ?? null,
+      gate: kept?.gate ?? null,
     });
   }
 

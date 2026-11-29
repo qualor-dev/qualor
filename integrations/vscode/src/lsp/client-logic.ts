@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { CliKind, ServerCommand } from './server-command';
 import { versionMismatch } from './version-check';
 
@@ -90,4 +91,23 @@ export function launchChanged(
     return false;
   }
   return !sameLaunch(running, command);
+}
+
+/**
+ * What to tell the person when `qualor lsp` itself cannot start because Windows (Smart App
+ * Control or an application control policy) refuses the program: a spawn that fails with UNKNOWN
+ * although the file exists. Null for any other failure.
+ */
+export function blockedStartMessage(
+  error: unknown,
+  command: string,
+  platform: NodeJS.Platform,
+  exists: (p: string) => boolean,
+): string | null {
+  if (platform !== 'win32' || !exists(command)) return null;
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const unknown = code === 'UNKNOWN' || code === 'EUNKNOWN' || /spawn E?UNKNOWN/.test(text);
+  if (!unknown) return null;
+  return `Windows blocked ${path.win32.basename(command)} (Smart App Control or an application control policy), so Qualor does not run in this editor.`;
 }

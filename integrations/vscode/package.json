@@ -4,6 +4,7 @@
   "publisher": "qualor",
   "displayName": "Qualor",
   "description": "Security issues and leaked secrets as you type, and your Qualor server's issues in the files you open.",
+  "icon": "media/icon.png",
   "version": "0.17.0",
   "license": "MIT",
   "type": "commonjs",
@@ -85,12 +86,14 @@
       {
         "command": "qualor.showOutput",
         "title": "Show Output",
-        "category": "Qualor"
+        "category": "Qualor",
+        "icon": "$(output)"
       },
       {
         "command": "qualor.refresh",
         "title": "Refresh",
-        "category": "Qualor"
+        "category": "Qualor",
+        "icon": "$(refresh)"
       },
       {
         "command": "qualor.showRule",
@@ -116,6 +119,77 @@
         "command": "qualor.suggestFix",
         "title": "Suggest a Fix with AI",
         "category": "Qualor"
+      },
+      {
+        "command": "qualor.openInQualor",
+        "title": "Open in Qualor",
+        "category": "Qualor",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "qualor.openSettings",
+        "title": "Open Settings",
+        "category": "Qualor",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "qualor.engine.open",
+        "title": "Open Engine Setting",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.issue.open",
+        "title": "Open Issue",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.issue.openInQualor",
+        "title": "Open in Qualor",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.issue.showRule",
+        "title": "Show Rule Description",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.issue.markFalsePositive",
+        "title": "Mark as False Positive",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.issue.markWontFix",
+        "title": "Mark as Won't Fix",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.issue.explain",
+        "title": "Explain Issue",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.issues.groupBySeverity",
+        "title": "Group by Severity",
+        "category": "Qualor",
+        "icon": "$(warning)"
+      },
+      {
+        "command": "qualor.issues.groupByFile",
+        "title": "Group by File",
+        "category": "Qualor",
+        "icon": "$(file)"
+      },
+      {
+        "command": "qualor.issues.newCodeOnly",
+        "title": "Show Only New Code",
+        "category": "Qualor",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "qualor.issues.allCode",
+        "title": "Show All Code",
+        "category": "Qualor",
+        "icon": "$(filter-filled)"
       }
     ],
     "menus": {
@@ -139,6 +213,142 @@
         {
           "command": "qualor.suggestFix",
           "when": "false"
+        },
+        {
+          "command": "qualor.openInQualor",
+          "when": "qualor.view.bound"
+        },
+        {
+          "command": "qualor.openSettings",
+          "when": "false"
+        },
+        {
+          "command": "qualor.engine.open",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issue.open",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issue.openInQualor",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issue.showRule",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issue.markFalsePositive",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issue.markWontFix",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issue.explain",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issues.groupBySeverity",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issues.groupByFile",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issues.newCodeOnly",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issues.allCode",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "qualor.refresh",
+          "when": "view == qualor.connection",
+          "group": "navigation@1"
+        },
+        {
+          "command": "qualor.openInQualor",
+          "when": "view == qualor.connection && qualor.view.bound",
+          "group": "navigation@2"
+        },
+        {
+          "command": "qualor.showOutput",
+          "when": "view == qualor.localChecks",
+          "group": "navigation@1"
+        },
+        {
+          "command": "qualor.openSettings",
+          "when": "view == qualor.localChecks",
+          "group": "navigation@2"
+        },
+        {
+          "command": "qualor.issues.groupBySeverity",
+          "when": "view == qualor.issues && qualor.issues.groupBy == file",
+          "group": "navigation@1"
+        },
+        {
+          "command": "qualor.issues.groupByFile",
+          "when": "view == qualor.issues && qualor.issues.groupBy == severity",
+          "group": "navigation@1"
+        },
+        {
+          "command": "qualor.issues.newCodeOnly",
+          "when": "view == qualor.issues && !qualor.issues.newCodeOnly",
+          "group": "navigation@2"
+        },
+        {
+          "command": "qualor.issues.allCode",
+          "when": "view == qualor.issues && qualor.issues.newCodeOnly",
+          "group": "navigation@2"
+        },
+        {
+          "command": "qualor.refresh",
+          "when": "view == qualor.issues",
+          "group": "navigation@3"
+        },
+        {
+          "command": "qualor.openInQualor",
+          "when": "view == qualor.issues && qualor.view.bound",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "qualor.issue.openInQualor",
+          "when": "view == qualor.issues && viewItem =~ /^issue/",
+          "group": "issue@0"
+        },
+        {
+          "command": "qualor.issue.open",
+          "when": "view == qualor.issues && viewItem =~ /^issue/",
+          "group": "issue@1"
+        },
+        {
+          "command": "qualor.issue.showRule",
+          "when": "view == qualor.issues && viewItem =~ /^issue/",
+          "group": "issue@2"
+        },
+        {
+          "command": "qualor.issue.explain",
+          "when": "view == qualor.issues && viewItem =~ /[.]ai$/",
+          "group": "issue@3"
+        },
+        {
+          "command": "qualor.issue.markFalsePositive",
+          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.trivy && viewItem != issue.trivy.ai",
+          "group": "issue@4"
+        },
+        {
+          "command": "qualor.issue.markWontFix",
+          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.trivy && viewItem != issue.trivy.ai",
+          "group": "issue@5"
         }
       ]
     },
@@ -241,7 +451,84 @@
           "markdownDescription": "Log the messages between the editor and Qualor, for troubleshooting."
         }
       }
-    }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "qualor",
+          "title": "Qualor",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "qualor": [
+        {
+          "id": "qualor.connection",
+          "name": "Connection"
+        },
+        {
+          "id": "qualor.issues",
+          "name": "Issues"
+        },
+        {
+          "id": "qualor.localChecks",
+          "name": "Local checks"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "qualor.connection",
+        "contents": "Connect to your Qualor server to see its issues and quality gate here. Local checks run without a server.\n[Sign in](command:qualor.signIn)",
+        "when": "qualor.view.welcome == signIn"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "This window is in Restricted Mode. Trust the workspace to connect to the server it names.\n[Manage Workspace Trust](command:workbench.trust.manage)",
+        "when": "qualor.view.welcome == trust"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "This workspace names a Qualor server. Confirm it before Qualor connects.\n[Confirm the Server](command:qualor.signIn)",
+        "when": "qualor.view.welcome == confirm"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "Open a folder to use Qualor.",
+        "when": "qualor.view.welcome == noFolder"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "Qualor is starting…",
+        "when": "qualor.view.welcome == starting"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "Qualor's analysis is not running.\n[Show Output](command:qualor.showOutput)",
+        "when": "qualor.view.welcome == unavailable"
+      },
+      {
+        "view": "qualor.issues",
+        "contents": "Sign in to see the open issues of this branch.\n[Sign in](command:qualor.signIn)",
+        "when": "qualor.issues.welcome == signIn"
+      },
+      {
+        "view": "qualor.issues",
+        "contents": "No analysis of this branch yet.",
+        "when": "qualor.issues.welcome == noBranch"
+      },
+      {
+        "view": "qualor.issues",
+        "contents": "Qualor is starting…",
+        "when": "qualor.issues.welcome == starting"
+      },
+      {
+        "view": "qualor.issues",
+        "contents": "Qualor's analysis is not running.\n[Show Output](command:qualor.showOutput)",
+        "when": "qualor.issues.welcome == unavailable"
+      }
+    ]
   },
   "scripts": {
     "build": "tsx scripts/build.ts",

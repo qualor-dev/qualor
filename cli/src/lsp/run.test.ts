@@ -22,6 +22,7 @@ import { VERSION } from '../index';
 import { createLogger } from '../log';
 import { captureIO } from '../../test/io';
 import { startInProcessLsp, type TestLsp } from '../../test/lsp-client';
+import { blockedReason } from '../analyzers/process';
 import { fakeEngines } from '../../test/lsp-parity';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import {
@@ -671,6 +672,52 @@ describe('qualor lsp', () => {
     expect(ruff).toHaveLength(1);
     expect(ruff[0]?.type).toBe(MessageType.Warning);
     expect(ruff[0]?.message).toContain(folder.uri);
+    expect(await lsp.shutdownAndExit()).toBe(0);
+  });
+
+  it('the board hears every analysis', async () => {
+    const folder = folderWith();
+    const uri = folder.file('app/main.py');
+    const { analyze } = fakeAnalyze((input) =>
+      Promise.resolve({ ...fakeResult(input), timingsMs: { qualor: 12 } }),
+    );
+    const lsp = await start({ deps: { analyze, enginesDelayMs: 20 } });
+    await lsp.initialize({ folders: [folder.uri] });
+    await lsp.open(uri, 'python', 'print(1)\n');
+    await lsp.pull(uri);
+    const first = (await lsp.nextNotification('qualor/engines')) as { folderUri: string };
+    expect(first.folderUri).toBe(folder.uri);
+    const next = (await lsp.nextNotification('qualor/engines')) as {
+      folderUri: string;
+      engines: Array<{ engine: string; state: string; lastFile: string | null }>;
+    };
+    expect(next.folderUri).toBe(folder.uri);
+    expect(next.engines).toHaveLength(8);
+    expect(next.engines.find((e) => e.engine === 'qualor')).toMatchObject({
+      state: 'ran',
+      lastFile: 'app/main.py',
+    });
+    expect(await lsp.shutdownAndExit()).toBe(0);
+  });
+
+  it('a blocked engine is named once', async () => {
+    const folder = folderWith();
+    const uri = folder.file('app/main.py');
+    const reason = blockedReason('C:\\engines\\ast-grep.exe');
+    const { analyze } = fakeAnalyze((input) =>
+      Promise.resolve({ ...fakeResult(input), skipped: [{ engine: 'quality', reason }] }),
+    );
+    const lsp = await start({ deps: { analyze } });
+    await lsp.initialize({ folders: [folder.uri] });
+    await lsp.open(uri, 'python', 'print(1)\n');
+    await lsp.pull(uri);
+    await lsp.change(uri, 2, 'print(2)\n');
+    await lsp.pullUntil(uri, () => true);
+    expect(await lsp.nextNotification('window/showMessage')).toEqual({
+      type: 2,
+      message: `Windows blocked ast-grep.exe (Smart App Control or an application control policy), so the editor runs without Qualor code quality rules.`,
+    });
+    await expect(lsp.nextNotification('window/showMessage', 300)).rejects.toThrow();
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 

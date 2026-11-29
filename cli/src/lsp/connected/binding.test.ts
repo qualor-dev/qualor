@@ -30,6 +30,7 @@ const branch = (o: Partial<BranchInfo> & { name: string }): BranchInfo => ({
   lastAnalysisId: 'a1',
   lastAnalyzedAt: '2026-11-01T00:00:00Z',
   lastScannerVersion: null,
+  gateStatus: null,
   ...o,
 });
 

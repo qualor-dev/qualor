@@ -8,6 +8,7 @@ import {
 } from '../../../cli/src/lsp/settings';
 
 interface Manifest {
+  icon: string;
   devDependencies: Record<string, string>;
   dependencies: Record<string, string>;
   version: string;
@@ -15,8 +16,11 @@ interface Manifest {
   capabilities: Record<string, unknown>;
   contributes: {
     authentication: unknown;
-    commands: { command: string; title: string; category: string }[];
-    menus: { commandPalette: { command: string; when: string }[] };
+    commands: { command: string; title: string; category: string; icon?: string }[];
+    menus: Record<string, { command: string; when: string; group?: string }[]>;
+    viewsContainers: unknown;
+    views: unknown;
+    viewsWelcome: { view: string; contents: string; when: string }[];
     configuration: { properties: Record<string, Record<string, unknown>> };
   };
 }
@@ -59,6 +63,55 @@ const COMMANDS: [string, string][] = [
   ['qualor.explain', 'Explain Issue'],
   ['qualor.suggestFix', 'Suggest a Fix with AI'],
 ];
+
+/** Added with the Qualor view; only openInQualor shows in the palette, and only when bound. */
+const VIEW_COMMANDS: [string, string, string | undefined][] = [
+  ['qualor.openInQualor', 'Open in Qualor', '$(link-external)'],
+  ['qualor.openSettings', 'Open Settings', '$(gear)'],
+  ['qualor.engine.open', 'Open Engine Setting', undefined],
+];
+
+/** The Issues view's commands: the row's, then the toggle pairs. */
+const ISSUE_COMMANDS: [string, string, string | undefined][] = [
+  ['qualor.issue.open', 'Open Issue', undefined],
+  ['qualor.issue.openInQualor', 'Open in Qualor', undefined],
+  ['qualor.issue.showRule', 'Show Rule Description', undefined],
+  ['qualor.issue.markFalsePositive', 'Mark as False Positive', undefined],
+  ['qualor.issue.markWontFix', "Mark as Won't Fix", undefined],
+  ['qualor.issue.explain', 'Explain Issue', undefined],
+  ['qualor.issues.groupBySeverity', 'Group by Severity', '$(warning)'],
+  ['qualor.issues.groupByFile', 'Group by File', '$(file)'],
+  ['qualor.issues.newCodeOnly', 'Show Only New Code', '$(filter)'],
+  ['qualor.issues.allCode', 'Show All Code', '$(filter-filled)'],
+];
+
+const NOT_RUNNING = "Qualor's analysis is not running.\n[Show Output](command:qualor.showOutput)";
+
+/** The Connection view's welcome texts, by value of qualor.view.welcome, in manifest order. */
+const CONNECTION_WELCOME: Record<string, string> = {
+  signIn:
+    'Connect to your Qualor server to see its issues and quality gate here. Local checks run without a server.\n[Sign in](command:qualor.signIn)',
+  trust:
+    'This window is in Restricted Mode. Trust the workspace to connect to the server it names.\n[Manage Workspace Trust](command:workbench.trust.manage)',
+  confirm:
+    'This workspace names a Qualor server. Confirm it before Qualor connects.\n[Confirm the Server](command:qualor.signIn)',
+  noFolder: 'Open a folder to use Qualor.',
+  starting: 'Qualor is starting…',
+  unavailable: NOT_RUNNING,
+};
+
+/** The Issues view's welcome texts, by value of qualor.issues.welcome, in manifest order. */
+const ISSUES_WELCOME: Record<string, string> = {
+  signIn: 'Sign in to see the open issues of this branch.\n[Sign in](command:qualor.signIn)',
+  noBranch: 'No analysis of this branch yet.',
+  starting: 'Qualor is starting…',
+  unavailable: NOT_RUNNING,
+};
+
+const ICONS: Record<string, string> = {
+  'qualor.refresh': '$(refresh)',
+  'qualor.showOutput': '$(output)',
+};
 
 const SETTINGS: [string, Record<string, unknown>][] = [
   [
@@ -230,13 +283,115 @@ describe('the extension manifest', () => {
     expect(pkg.version).toBe(VERSION.replace(/-.*$/, ''));
   });
 
-  it('contributes exactly the C7 commands, the five argument commands hidden from the palette', () => {
-    expect(pkg.contributes.commands).toEqual(
-      COMMANDS.map(([command, title]) => ({ command, title, category: 'Qualor' })),
+  it('contributes exactly the C7 commands and the view commands, the argument ones hidden', () => {
+    expect(pkg.contributes.commands).toEqual([
+      ...COMMANDS.map(([command, title]) => ({
+        command,
+        title,
+        category: 'Qualor',
+        ...(ICONS[command] === undefined ? {} : { icon: ICONS[command] }),
+      })),
+      ...[...VIEW_COMMANDS, ...ISSUE_COMMANDS].map(([command, title, icon]) => ({
+        command,
+        title,
+        category: 'Qualor',
+        ...(icon === undefined ? {} : { icon }),
+      })),
+    ]);
+    expect(pkg.contributes.menus['commandPalette']).toEqual([
+      ...COMMANDS.slice(5).map(([command]) => ({ command, when: 'false' })),
+      { command: 'qualor.openInQualor', when: 'qualor.view.bound' },
+      { command: 'qualor.openSettings', when: 'false' },
+      { command: 'qualor.engine.open', when: 'false' },
+      ...ISSUE_COMMANDS.map(([command]) => ({ command, when: 'false' })),
+    ]);
+  });
+
+  it('has the extension icon, a 128x128 PNG', () => {
+    expect(pkg.icon).toBe('media/icon.png');
+    const png = readFileSync(path.join(__dirname, '..', 'media', 'icon.png'));
+    expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
+    expect(png.readUInt32BE(16)).toBe(128);
+    expect(png.readUInt32BE(20)).toBe(128);
+  });
+
+  it('contributes the Qualor view container and its three views', () => {
+    expect(pkg.contributes.viewsContainers).toEqual({
+      activitybar: [{ id: 'qualor', title: 'Qualor', icon: 'media/activity.svg' }],
+    });
+    expect(pkg.contributes.views).toEqual({
+      qualor: [
+        { id: 'qualor.connection', name: 'Connection' },
+        { id: 'qualor.issues', name: 'Issues' },
+        { id: 'qualor.localChecks', name: 'Local checks' },
+      ],
+    });
+  });
+
+  it('has a welcome entry, with its text, per value of the context key qualor.view.welcome', () => {
+    const connection = pkg.contributes.viewsWelcome.filter((w) => w.view === 'qualor.connection');
+    expect(connection.map(({ when, contents }) => [when, contents])).toEqual(
+      Object.entries(CONNECTION_WELCOME).map(([value, text]) => [
+        `qualor.view.welcome == ${value}`,
+        text,
+      ]),
     );
-    expect(pkg.contributes.menus.commandPalette).toEqual(
-      COMMANDS.slice(5).map(([command]) => ({ command, when: 'false' })),
+  });
+
+  it('has a welcome entry, with its text, per value of the context key qualor.issues.welcome', () => {
+    const issues = pkg.contributes.viewsWelcome.filter((w) => w.view === 'qualor.issues');
+    expect(issues.map(({ when, contents }) => [when, contents])).toEqual(
+      Object.entries(ISSUES_WELCOME).map(([value, text]) => [
+        `qualor.issues.welcome == ${value}`,
+        text,
+      ]),
     );
+  });
+
+  it('puts the view title buttons where they belong', () => {
+    const title = pkg.contributes.menus['view/title'] ?? [];
+    const on = (view: string) =>
+      title.filter((m) => m.when.startsWith(`view == ${view}`)).map((m) => m.command);
+    expect(on('qualor.connection')).toEqual(['qualor.refresh', 'qualor.openInQualor']);
+    expect(on('qualor.localChecks')).toEqual(['qualor.showOutput', 'qualor.openSettings']);
+    expect(title.find((m) => m.command === 'qualor.openInQualor')?.when).toContain(
+      'qualor.view.bound',
+    );
+  });
+
+  it('puts the toggle pairs and the shortcuts in the Issues title menu', () => {
+    const title = pkg.contributes.menus['view/title'] ?? [];
+    const issues = title.filter((m) => m.when.startsWith('view == qualor.issues'));
+    expect(issues.map((m) => [m.command, m.when.replace('view == qualor.issues && ', '')])).toEqual(
+      [
+        ['qualor.issues.groupBySeverity', 'qualor.issues.groupBy == file'],
+        ['qualor.issues.groupByFile', 'qualor.issues.groupBy == severity'],
+        ['qualor.issues.newCodeOnly', '!qualor.issues.newCodeOnly'],
+        ['qualor.issues.allCode', 'qualor.issues.newCodeOnly'],
+        ['qualor.refresh', 'view == qualor.issues'],
+        ['qualor.openInQualor', 'qualor.view.bound'],
+      ],
+    );
+  });
+
+  it('puts the five issue commands in the issue row menu', () => {
+    const menu = pkg.contributes.menus['view/item/context'] ?? [];
+    const when = (command: string): string =>
+      menu.find((m) => m.command === command)?.when.replace('view == qualor.issues && ', '') ?? '';
+    expect(menu.map((m) => m.command)).toEqual([
+      'qualor.issue.openInQualor',
+      'qualor.issue.open',
+      'qualor.issue.showRule',
+      'qualor.issue.explain',
+      'qualor.issue.markFalsePositive',
+      'qualor.issue.markWontFix',
+    ]);
+    expect(when('qualor.issue.explain')).toBe('viewItem =~ /[.]ai$/');
+    expect(when('qualor.issue.markFalsePositive')).toContain('viewItem != issue.trivy');
+    expect(when('qualor.issue.markWontFix')).toContain('viewItem != issue.trivy');
+    expect(when('qualor.issue.markWontFix')).toContain('viewItem != issue.trivy.ai');
+    expect(when('qualor.issue.markFalsePositive')).toContain('viewItem != issue.trivy.ai');
+    expect(when('qualor.issue.open')).not.toContain('issue.trivy');
   });
 
   it('contributes exactly the C9 settings, with their types, defaults and scopes', () => {

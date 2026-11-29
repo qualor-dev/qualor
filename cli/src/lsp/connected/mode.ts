@@ -12,6 +12,8 @@ import { SERVER_WAIT_MS, TOKEN_WAIT_MS } from './limits';
 import type {
   AiParams,
   AiResult,
+  BranchIssuesParams,
+  BranchIssuesResult,
   QualorBinding,
   RuleDescriptionParams,
   RuleDescriptionResult,
@@ -21,6 +23,7 @@ import type {
 } from './protocol';
 import {
   parseAiParams,
+  parseBranchIssuesParams,
   parseRuleDescriptionParams,
   parseTransitionParams,
   RuleDescriptions,
@@ -233,6 +236,13 @@ export class ConnectedMode {
     const params = parseAiParams(p);
     const s = this.sessions.get(params.folderUri);
     return s === undefined ? notConnected() : s.ai(params, signal);
+  }
+
+  /** Invalid params throw InvalidParamsError; rejects with an AbortError when `signal` aborts. */
+  async branchIssues(p: BranchIssuesParams, signal: AbortSignal): Promise<BranchIssuesResult> {
+    const params = parseBranchIssuesParams(p);
+    const s = this.sessions.get(params.folderUri);
+    return s === undefined ? notConnected() : s.branchIssues(params, signal);
   }
 
   binding(folderUri: string): QualorBinding {

@@ -19,6 +19,7 @@ import {
 } from './mode';
 import type {
   AiParams,
+  BranchIssuesParams,
   RuleDescriptionParams,
   SelectProjectResult,
   SetTokenParams,
@@ -127,6 +128,10 @@ export function connectedExtension(o: ConnectedOptions = {}): LspExtension {
       connection.onRequest(
         'qualor/transition',
         handler((p: TransitionParams) => m.transition(p)),
+      );
+      connection.onRequest(
+        'qualor/branchIssues',
+        handler((p: BranchIssuesParams, signal) => m.branchIssues(p, signal)),
       );
       connection.onRequest(
         'qualor/ai',

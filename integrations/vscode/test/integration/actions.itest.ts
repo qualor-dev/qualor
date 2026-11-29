@@ -84,7 +84,8 @@ describe('rule descriptions, transitions and explanations', () => {
 
   it('marks an issue false positive with the comment', async () => {
     prompts.inputAnswers.push('  not reachable  ');
-    await vscode.commands.executeCommand(COMMANDS.markFalsePositive, data());
+    // The command resolves to whether the issue changed: the Issues view reloads on true.
+    assert.equal(await vscode.commands.executeCommand(COMMANDS.markFalsePositive, data()), true);
     assert.deepEqual(last(records(), 'request', TRANSITION).params, {
       folderUri: workspaceFolder().uri.toString(),
       issueId: 'i1',
@@ -116,14 +117,17 @@ describe('rule descriptions, transitions and explanations', () => {
 
   it('sends nothing when the comment box is dismissed', async () => {
     prompts.inputAnswers.push(undefined);
-    await vscode.commands.executeCommand(COMMANDS.markFalsePositive, data());
+    assert.equal(await vscode.commands.executeCommand(COMMANDS.markFalsePositive, data()), false);
     assert.ok(!records().some((r) => r.method === TRANSITION));
     assert.deepEqual(prompts.infos, []);
   });
 
   it("shows the server's title when a transition fails", async () => {
     prompts.inputAnswers.push('because');
-    await vscode.commands.executeCommand(COMMANDS.markFalsePositive, data({ issueId: 'i403' }));
+    assert.equal(
+      await vscode.commands.executeCommand(COMMANDS.markFalsePositive, data({ issueId: 'i403' })),
+      false,
+    );
     assert.deepEqual(prompts.errors, ['You may not change this issue.']);
     assert.deepEqual(prompts.infos, []);
   });

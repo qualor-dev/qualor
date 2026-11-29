@@ -27,7 +27,7 @@ import {
 } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { isInside } from '../analyzers/binary';
-import { killActiveProcesses } from '../analyzers/process';
+import { isBlockedReason, killActiveProcesses } from '../analyzers/process';
 import { createProbeCache } from '../analyzers/runner';
 import type { LspFlags } from '../args';
 import { CliError, type ExitCode } from '../errors';
@@ -46,6 +46,7 @@ import {
 import { codeActionsFor } from './code-actions';
 import { createLspConnection, type LspConnection } from './connection';
 import { directoryProblem } from './engines';
+import { ENGINE_LABELS } from './engine-labels';
 import {
   FolderConfigCache,
   folderFor,
@@ -66,7 +67,9 @@ import {
   MAX_CONCURRENT_DOCUMENTS,
   type DocumentSnapshot,
 } from './scheduler';
-import { DEFAULT_SETTINGS, parseSettings, type QualorSettings } from './settings';
+import { EngineStatusBoard } from './engine-status';
+import { ENGINES } from './engines-protocol';
+import { DEFAULT_SETTINGS, enabledEngines, parseSettings, type QualorSettings } from './settings';
 
 export interface LspDeps {
   /** process.stdin and process.stdout unless given. */
@@ -82,6 +85,8 @@ export interface LspDeps {
   tmpRoot?: string;
   /** CONFIG_PULL_TIMEOUT_MS unless given (tests). */
   configTimeoutMs?: number;
+  /** The least time between two `qualor/engines` messages of a folder (tests); 1 s unless given. */
+  enginesDelayMs?: number;
 }
 
 /** workspace/diagnostic/refresh requests within this time go out as one. */
@@ -315,6 +320,8 @@ class Session {
   private readonly extension: LspExtension;
   private readonly analyze: typeof analyzeFile;
   private readonly probes = createProbeCache();
+  /** What each local engine did, per folder (`qualor/engines`). */
+  private readonly board: EngineStatusBoard;
   private readonly workDir: string;
   /** '' for a directory not given, empty or unreadable (ruling F8), as analyzeFile takes it. */
   private readonly dirs: { enginesDir: string; rulesDir: string };
@@ -343,6 +350,15 @@ class Session {
     this.extension = deps.extension ?? LOCAL_ONLY;
     this.analyze = deps.analyze ?? analyzeFile;
     this.configTimeoutMs = deps.configTimeoutMs ?? CONFIG_PULL_TIMEOUT_MS;
+    this.board = new EngineStatusBoard({
+      send: (p) =>
+        this.safely(
+          'telling the extension the engines changed',
+          () => void this.lsp.connection.sendNotification(ENGINES, p),
+        ),
+      now: () => Date.now(),
+      ...(deps.enginesDelayMs !== undefined && { delayMs: deps.enginesDelayMs }),
+    });
     this.dirs = {
       enginesDir: offReason(flags.enginesDir, 'engines') === null ? (flags.enginesDir ?? '') : '',
       rulesDir: offReason(flags.rulesDir, 'rules') === null ? (flags.rulesDir ?? '') : '',
@@ -611,6 +627,7 @@ class Session {
       },
     );
     const result = withWithheld(analysed, withheld);
+    this.board.analysed(folder.uri, relPath, result);
     // Not given (or empty) is said once, by the info line at initialized; unsaved changes are
     // no fault, and a save ends them.
     const quiet = new Set([
@@ -625,6 +642,7 @@ class Session {
         'warn',
         `${engine} does not run in ${folder.uri}: ${reason}`,
       );
+      this.tellBlocked(engine, reason);
     }
     // A package the Go engines could not load settles with no finding: its warning says why.
     for (const { engine, text } of result.warnings) {
@@ -638,6 +656,18 @@ class Session {
       `${relPath} (version ${doc.version}) in ${folder.uri}: ${result.findings.length} finding(s) from ${[...engines].join(', ') || 'no engine'} in ${Math.round(performance.now() - started)} ms`,
     );
     return result;
+  }
+
+  /** Engines already named to the person as blocked by Windows: once per engine per process. */
+  private readonly blockedTold = new Set<LocalEngine>();
+
+  private tellBlocked(engine: LocalEngine, reason: string): void {
+    if (!isBlockedReason(reason) || this.blockedTold.has(engine)) return;
+    this.blockedTold.add(engine);
+    void this.lsp.connection.sendNotification('window/showMessage', {
+      type: MessageType.Warning,
+      message: `${reason}, so the editor runs without ${ENGINE_LABELS[engine]}.`,
+    });
   }
 
   /**
@@ -800,7 +830,13 @@ class Session {
       if (uris.has(d.folder.uri)) this.scheduler.invalidate(d.uri);
     }
     // After the invalidation: a request waiting for these settings then finds no stale result.
-    for (const s of changed) s.markReady();
+    for (const s of changed) {
+      const fresh = !s.folder.settingsReady;
+      s.markReady();
+      const enabled = enabledEngines(s.folder.settings);
+      if (fresh) this.board.folderAdded(s.folder.uri, enabled);
+      else this.board.settings(s.folder.uri, enabled);
+    }
     this.foldersChanged();
     this.refresh();
   }
@@ -843,6 +879,7 @@ class Session {
     for (const { uri } of event.removed) {
       this.folders.get(uri)?.markReady();
       this.folders.delete(uri);
+      this.board.folderRemoved(uri);
     }
     for (const { uri } of event.added) this.addFolder(uri);
     // A document may now belong to another folder, or to none.
@@ -889,6 +926,7 @@ class Session {
     this.refreshTimer = null;
     for (const timer of this.pullTimers) clearTimeout(timer);
     this.pullTimers.clear();
+    this.board.dispose();
     for (const s of this.folders.values()) s.markReady();
     await this.settled('the local analyses', this.scheduler.dispose());
     await this.settled('the sonarjs worker', this.sonarjs?.dispose() ?? Promise.resolve());

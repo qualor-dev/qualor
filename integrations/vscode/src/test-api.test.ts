@@ -70,6 +70,18 @@ function setup(state: 'running' | 'stopped' = 'running') {
     status: () => ({ text: '$(check) Qualor: app', tooltip: 't', command: null }),
     lastPanelHtml: (kind) => (kind === 'rule' ? '<p>rule</p>' : null),
     stubApplyEdit: () => undefined,
+    views: () => ({
+      connection: [],
+      localChecks: [],
+      issues: [],
+      welcome: { connection: null, issues: null },
+    }),
+    issuesBadge: () => undefined,
+    expandIssues: () => Promise.resolve(),
+    reloadIssues: () => undefined,
+    contextKey: () => undefined,
+    lastExternal: () => null,
+    lastSettingsQuery: () => null,
     resetUi: () => {
       calls.push('resetUi');
     },

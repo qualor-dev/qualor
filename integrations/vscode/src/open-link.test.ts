@@ -112,6 +112,7 @@ function binding(folder: string, over: Partial<QualorBinding> = {}): QualorBindi
     branch: null,
     lastAnalysisAt: null,
     aiAvailable: false,
+    gate: null,
     message: null,
     ...over,
   };

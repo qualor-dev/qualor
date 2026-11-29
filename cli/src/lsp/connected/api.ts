@@ -1,5 +1,6 @@
 import {
   FIX_BOUNDS,
+  type GateResult,
   QUALITIES,
   RULE_SCOPES,
   SEVERITIES,
@@ -49,6 +50,8 @@ export interface BranchInfo {
   lastAnalyzedAt: string | null;
   /** Null on a 0.16-0.17 server, which does not send it. */
   lastScannerVersion: string | null;
+  /** Null when the branch has no gate result yet, or a server that does not send it. */
+  gateStatus: 'passed' | 'failed' | 'error' | 'none' | null;
 }
 export interface ProjectProfile {
   language: string;
@@ -133,6 +136,8 @@ export interface ConnectedApi {
   projects(limit: number, signal?: AbortSignal): Promise<ProjectRef[]>;
   branchesByName(projectId: string, name: string, signal?: AbortSignal): Promise<BranchInfo[]>;
   branches(projectId: string, signal?: AbortSignal): Promise<BranchInfo[]>;
+  /** The gate result of an analysis; null when it has none or one this client cannot read. */
+  analysisGate(analysisId: string, signal?: AbortSignal): Promise<GateResult | null>;
   projectProfiles(projectId: string, signal?: AbortSignal): Promise<ProjectProfile[]>;
   /**
    * The rows of the default scope that a chain sets or that change the rule's own scope, of the
@@ -144,6 +149,25 @@ export interface ConnectedApi {
     signal?: AbortSignal,
   ): Promise<{ enabled: boolean; explain: boolean; fix: boolean }>;
   issues(branchId: string, paths: readonly string[], signal?: AbortSignal): Promise<ServerIssue[]>;
+  /** The open issues of a branch counted by file (the top 100) and by severity; one request. */
+  issueSummary(
+    branchId: string,
+    newCodeOnly: boolean,
+    signal?: AbortSignal,
+  ): Promise<{
+    paths: Array<{ key: string; count: number }>;
+    severities: Array<{ key: Severity; count: number }>;
+  }>;
+  /**
+   * One page (500) of the open issues of a branch, sorted by path: those under a path (a prefix
+   * on the server: the caller keeps the exact ones) or of a severity. `truncated`: more follow.
+   */
+  issuePage(
+    branchId: string,
+    filter: { path: string } | { severity: Severity },
+    newCodeOnly: boolean,
+    signal?: AbortSignal,
+  ): Promise<{ issues: ServerIssue[]; truncated: boolean }>;
   rule(key: string, orgId: string, signal?: AbortSignal): Promise<RuleInfo | null>;
   transition(
     issueId: string,
@@ -179,6 +203,25 @@ const projectSchema = projectRefSchema.extend({
   mainBranchName: z.string(),
   permissions: z.array(z.string()),
 });
+const GATE_STATUSES = ['passed', 'failed', 'error', 'none'] as const;
+const gateResultSchema: z.ZodType<GateResult> = z.object({
+  status: z.enum(GATE_STATUSES),
+  gate: z.object({ id: z.string(), name: z.string() }).nullable(),
+  conditions: z.array(
+    z.object({
+      metric: z.string(),
+      operator: z.enum(['gt', 'lt']),
+      threshold: z.number(),
+      value: z.number().nullable(),
+      status: z.enum(['passed', 'failed', 'no_value']),
+    }),
+  ),
+  ignoredConditions: z.array(
+    z.object({ metric: z.string(), reason: z.enum(['overall_on_branch', 'small_changeset']) }),
+  ),
+  warnings: z.array(z.string()),
+});
+const analysisSchema = z.looseObject({ gateResult: z.unknown() });
 const branchSchema = z.looseObject({
   id: z.string(),
   kind: z.enum(['branch', 'merge_request']),
@@ -188,6 +231,7 @@ const branchSchema = z.looseObject({
   lastAnalysisId: z.string().nullable(),
   lastAnalyzedAt: z.string().nullable(),
   lastScannerVersion: z.string().nullable().optional(),
+  gateStatus: z.enum(GATE_STATUSES).nullable().optional(),
 });
 const profileSchema = z.looseObject({
   language: z.string(),
@@ -270,6 +314,34 @@ const aiRequestSchema = z.looseObject({
 });
 const pageOf = <T extends z.ZodType>(item: T) =>
   z.looseObject({ items: z.array(item), nextCursor: z.string().nullable().optional() });
+const facetSchema = z.array(z.looseObject({ value: z.string(), count: z.number() }));
+const summarySchema = z.looseObject({
+  facets: z.looseObject({ path: facetSchema, severity: facetSchema }),
+});
+const issuePageSchema = pageOf(issueSchema);
+/** An issue the editor can place: it has a path and a status it knows; else null. */
+function toServerIssue(i: z.infer<typeof issueSchema>): ServerIssue | null {
+  const status = ISSUE_STATUSES.find((s) => s === i.status);
+  if (status === undefined || i.path === null) return null;
+  return {
+    id: i.id,
+    ruleKey: i.rule.key,
+    engine: i.rule.engine,
+    cwe: i.rule.cwe ?? [],
+    ...(i.quality === undefined ? {} : { quality: i.quality }),
+    severity: i.severity,
+    status,
+    message: i.message,
+    path: i.path,
+    startLine: i.startLine,
+    startColumn: i.startColumn,
+    endLine: i.endLine,
+    endColumn: i.endColumn,
+    fingerprint: i.fingerprint ?? null,
+    lineHash: i.lineHash ?? null,
+    contextHash: i.contextHash ?? null,
+  };
+}
 const versionSchema = z.looseObject({ version: z.string() });
 
 function problemError(res: HttpResponse): ApiError {
@@ -349,6 +421,7 @@ const toBranch = (b: z.infer<typeof branchSchema>): BranchInfo => ({
   lastAnalysisId: b.lastAnalysisId,
   lastAnalyzedAt: b.lastAnalyzedAt,
   lastScannerVersion: b.lastScannerVersion ?? null,
+  gateStatus: b.gateStatus ?? null,
 });
 const projectPath = (id: string) => `${API}/projects/${pathSegment(id)}`;
 
@@ -522,6 +595,16 @@ export function httpConnectedApi(o: {
       );
       return items.map(toBranch);
     },
+    async analysisGate(analysisId, signal) {
+      const body = await get(
+        `${API}/analyses/${pathSegment(analysisId)}`,
+        analysisSchema,
+        'analysis',
+        signal,
+      );
+      const gate = gateResultSchema.safeParse(body.gateResult);
+      return gate.success ? gate.data : null;
+    },
     async projectProfiles(projectId, signal) {
       const list = await get(
         `${projectPath(projectId)}/quality-profiles`,
@@ -584,28 +667,44 @@ export function httpConnectedApi(o: {
       for (const i of items) {
         // `path` is a prefix filter on the server: `src/a.tsx` comes back for `src/a.ts`.
         if (i.path === null || !wanted.has(i.path)) continue;
-        const status = ISSUE_STATUSES.find((s) => s === i.status);
-        if (status === undefined) continue;
-        out.push({
-          id: i.id,
-          ruleKey: i.rule.key,
-          engine: i.rule.engine,
-          cwe: i.rule.cwe ?? [],
-          ...(i.quality === undefined ? {} : { quality: i.quality }),
-          severity: i.severity,
-          status,
-          message: i.message,
-          path: i.path,
-          startLine: i.startLine,
-          startColumn: i.startColumn,
-          endLine: i.endLine,
-          endColumn: i.endColumn,
-          fingerprint: i.fingerprint ?? null,
-          lineHash: i.lineHash ?? null,
-          contextHash: i.contextHash ?? null,
-        });
+        const mapped = toServerIssue(i);
+        if (mapped !== null) out.push(mapped);
       }
       return out;
+    },
+    async issueSummary(branchId, newCodeOnly, signal) {
+      const body = await get(`${API}/issues`, summarySchema, 'issue summary', signal, {
+        branchId,
+        status: 'open',
+        limit: '1',
+        facets: 'path,severity',
+        ...(newCodeOnly && { inNewCode: 'true' }),
+      });
+      const severities: Array<{ key: Severity; count: number }> = [];
+      for (const f of body.facets.severity) {
+        const key = SEVERITIES.find((v) => v === f.value);
+        if (key !== undefined) severities.push({ key, count: f.count });
+      }
+      return {
+        paths: body.facets.path.map((f) => ({ key: f.value, count: f.count })),
+        severities,
+      };
+    },
+    async issuePage(branchId, filter, newCodeOnly, signal) {
+      const body = await get(`${API}/issues`, issuePageSchema, 'issue list', signal, {
+        branchId,
+        status: 'open',
+        limit: String(ISSUE_PAGE_LIMIT),
+        sort: 'path',
+        ...filter,
+        ...(newCodeOnly && { inNewCode: 'true' }),
+      });
+      const issues: ServerIssue[] = [];
+      for (const i of body.items) {
+        const mapped = i.path === null ? null : toServerIssue(i);
+        if (mapped !== null) issues.push(mapped);
+      }
+      return { issues, truncated: body.nextCursor !== null && body.nextCursor !== undefined };
     },
     async rule(key, orgId, signal) {
       const res = await call(

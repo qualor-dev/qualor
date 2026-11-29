@@ -10,6 +10,7 @@ export * from './sarif/normalize';
 export * from './sarif/mappings';
 export * from './metrics';
 export * from './gates/evaluate';
+export * from './gates/text';
 export * from './rules/equivalences';
 export * from './rules/defaults';
 export * from './rules/ruff';

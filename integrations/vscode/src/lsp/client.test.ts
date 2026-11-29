@@ -45,6 +45,7 @@ function deps(): QualorClientDeps {
       throw new Error('not asked in this test');
     },
     onBinding: none,
+    onEngines: none,
     onTokenExpired: none,
     onSelectProject: () => Promise.reject(new Error('not asked in this test')),
     onRunning: none,

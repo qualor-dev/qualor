@@ -13,6 +13,7 @@ import {
   failure,
   InvalidParamsError,
   parseAiParams,
+  parseBranchIssuesParams,
   parseRuleDescriptionParams,
   parseTransitionParams,
   RuleDescriptions,
@@ -694,5 +695,22 @@ describe('params', () => {
       expect(m).not.toContain(secret);
       expect(m.length).toBeLessThan(80);
     }
+  });
+
+  it('parses the params of qualor/branchIssues', () => {
+    const ok = { folderUri: 'f', groupBy: 'file', newCodeOnly: false, group: null } as const;
+    expect(parseBranchIssuesParams({ ...ok, extra: 1 })).toEqual(ok);
+    expect(parseBranchIssuesParams({ ...ok, group: 'g'.repeat(1_024) }).group).toHaveLength(1_024);
+    expect(parseBranchIssuesParams({ ...ok, groupBy: 'severity', group: 'blocker' }).group).toBe(
+      'blocker',
+    );
+    const bad = [
+      { ...ok, groupBy: 'rule' },
+      { ...ok, newCodeOnly: 'yes' },
+      { ...ok, group: 'g'.repeat(1_025) },
+      { ...ok, groupBy: 'severity', group: 'urgent' },
+      { ...ok, group: undefined },
+    ];
+    for (const p of bad) expect(() => parseBranchIssuesParams(p)).toThrow(InvalidParamsError);
   });
 });

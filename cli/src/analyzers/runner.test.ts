@@ -18,6 +18,7 @@ import type { ScopeFile } from '../discovery/discover';
 import type { Logger } from '../log';
 import { silentLogger } from '../log';
 import { findRepoBinary } from './binary';
+import { blockedReason } from './process';
 import { createDetektAnalyzer } from './detekt';
 import { TransformFailure } from './reason';
 import { builtinAnalyzers } from './registry';
@@ -1389,6 +1390,15 @@ describe('spawnFailureReason', () => {
     expect(spawnFailureReason('ENOENT')).toBe('not installed');
     expect(spawnFailureReason('EACCES')).toBe('could not start');
     expect(spawnFailureReason(undefined)).toBe('could not start');
+  });
+
+  it('names a program Windows blocks, when the file exists', () => {
+    const exe = path.join(tmp('qualor-blocked-'), 'ruff.exe');
+    writeFileSync(exe, '');
+    expect(spawnFailureReason('EUNKNOWN', exe, 'win32')).toBe(blockedReason(exe));
+    expect(spawnFailureReason('EUNKNOWN', exe, 'linux')).toBe('could not start');
+    expect(spawnFailureReason('EUNKNOWN', exe + '.missing', 'win32')).toBe('could not start');
+    expect(spawnFailureReason('ENOENT')).toBe('not installed');
   });
 });
 

@@ -50,6 +50,16 @@ describe('refreshTriggers', () => {
     triggers.dispose();
   });
 
+  it('tells the interval hook every 10 minutes, but not on focus', () => {
+    const onInterval = vi.fn();
+    const triggers = refreshTriggers(vi.fn(), undefined, onInterval);
+    window.listeners[0]?.({ focused: true });
+    expect(onInterval).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(600_000);
+    expect(onInterval).toHaveBeenCalledTimes(1);
+    triggers.dispose();
+  });
+
   it('dispose clears the interval and removes its listeners', () => {
     const onRefresh = vi.fn();
     const triggers = refreshTriggers(onRefresh);

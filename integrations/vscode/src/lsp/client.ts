@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import * as vscode from 'vscode';
 import {
   CloseAction,
@@ -17,8 +18,10 @@ import {
 } from 'vscode-languageclient/node';
 import {
   BINDING,
+  ENGINES,
   SELECT_PROJECT,
   TOKEN_EXPIRED,
+  type EnginesParams,
   type InitializationOptions,
   type QualorBinding,
   type QualorSettings,
@@ -30,6 +33,7 @@ import type { RedactingChannel } from './output';
 import { RestartPolicy } from './restart-policy';
 import type { CliKind, ServerCommand } from './server-command';
 import {
+  blockedStartMessage,
   closeAction,
   mergeConfiguration,
   otherSections,
@@ -49,6 +53,7 @@ export interface QualorClientDeps {
   command: () => ServerCommand;
   settingsFor: (scopeUri: string | undefined) => QualorSettings;
   onBinding: (b: QualorBinding) => void;
+  onEngines: (p: EnginesParams) => void;
   onTokenExpired: (serverUrl: string) => void;
   onSelectProject: (
     p: SelectProjectParams,
@@ -77,6 +82,7 @@ export class QualorClient implements vscode.Disposable {
   private settling: Promise<void> = Promise.resolve();
   private queue: Promise<void> = Promise.resolve();
   private disposed = false;
+  private blockedShown = false;
 
   constructor(private readonly deps: QualorClientDeps) {}
 
@@ -166,10 +172,22 @@ export class QualorClient implements vscode.Disposable {
     this.client = client;
     try {
       await client.start();
-    } catch {
-      // The client logged why; its StartFailed state reports it.
+    } catch (error) {
+      // The client logged why; its StartFailed state reports it. A program Windows blocks gets a
+      // plainer word, shown once per session; the output log keeps it either way.
+      this.reportBlocked(error, command.command);
     }
     await this.settling;
+  }
+
+  private reportBlocked(error: unknown, command: string): void {
+    const message = blockedStartMessage(error, command, process.platform, existsSync);
+    if (message === null) return;
+    this.deps.output.warn(message);
+    this.deps.onStopped(message);
+    if (this.blockedShown) return;
+    this.blockedShown = true;
+    void vscode.window.showWarningMessage(message);
   }
 
   private async stopNow(): Promise<void> {
@@ -217,6 +235,9 @@ export class QualorClient implements vscode.Disposable {
     owner.client = client;
     client.onNotification(BINDING, (binding: QualorBinding) => {
       this.deps.onBinding(binding);
+    });
+    client.onNotification(ENGINES, (params: EnginesParams) => {
+      this.deps.onEngines(params);
     });
     client.onNotification(TOKEN_EXPIRED, (params: TokenExpiredParams) => {
       this.deps.onTokenExpired(params.serverUrl);

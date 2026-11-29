@@ -151,6 +151,44 @@ describe('httpConnectedApi', () => {
     expect((await api.branches(PROJECT))[0]!.lastScannerVersion).toBe('0.18.6');
   });
 
+  it('maps the gate status of a branch, and null for one the server does not send', async () => {
+    const { api } = await setup({
+      branches: [branch(BRANCH, 'main', { gateStatus: 'failed' }), branch('other', 'feat')],
+    });
+    expect((await api.branches(PROJECT)).map((b) => b.gateStatus)).toEqual(['failed', null]);
+  });
+
+  describe('analysisGate', () => {
+    const GATE = {
+      status: 'failed',
+      gate: { id: 'g1', name: 'Qualor way' },
+      conditions: [
+        { metric: 'new_coverage', operator: 'lt', threshold: 80, value: 61.5, status: 'failed' },
+        { metric: 'new_issues', operator: 'gt', threshold: 0, value: null, status: 'no_value' },
+      ],
+      ignoredConditions: [],
+      warnings: [],
+    };
+
+    it('returns the parsed gate result of an analysis', async () => {
+      const { api } = await setup({ gateResults: { a1: GATE } });
+      expect(await api.analysisGate('a1')).toEqual(GATE);
+    });
+
+    it('is null for a missing or a malformed gate result', async () => {
+      const { api } = await setup({
+        gateResults: {
+          none: null,
+          bad: { status: 'failed', conditions: 'x' },
+          worse: { ...GATE, status: 'weird' },
+        },
+      });
+      expect(await api.analysisGate('none')).toBeNull();
+      expect(await api.analysisGate('bad')).toBeNull();
+      expect(await api.analysisGate('worse')).toBeNull();
+    });
+  });
+
   describe('on 401', () => {
     it('reports the token expired once and retries once with the new token', async () => {
       const { fake, tokens, onExpired, api } = await setup();
@@ -527,5 +565,65 @@ describe('signal (plan 0.18-4 Task 11)', () => {
       expect(err).toMatchObject({ name: 'AbortError' });
     }
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it('counts the open issues of a branch by file and severity in one request', async () => {
+    const issues = [
+      issue(1, 'src/a.ts', { severity: 'low' }),
+      issue(2, 'src/a.ts'),
+      issue(3, 'src/b.ts'),
+      issue(4, 'src/b.ts', { status: 'wont_fix' }),
+    ];
+    const { fake, api } = await setup({ issues });
+    expect(await api.issueSummary(BRANCH, false)).toEqual({
+      paths: [
+        { key: 'src/a.ts', count: 2 },
+        { key: 'src/b.ts', count: 1 },
+      ],
+      severities: [
+        { key: 'low', count: 1 },
+        { key: 'high', count: 2 },
+      ],
+    });
+    expect(fake.requests).toHaveLength(1);
+    const q = new URL(fake.requests[0]!.url, 'http://x').searchParams;
+    expect(Object.fromEntries(q)).toEqual({
+      branchId: BRANCH,
+      status: 'open',
+      limit: '1',
+      facets: 'path,severity',
+    });
+  });
+
+  it('counts the issues of new code only on request', async () => {
+    const issues = [issue(1, 'a.ts', { inNewCode: true }), issue(2, 'b.ts')];
+    const { fake, api } = await setup({ issues });
+    expect((await api.issueSummary(BRANCH, true)).paths).toEqual([{ key: 'a.ts', count: 1 }]);
+    expect(fake.requests[0]!.url).toContain('inNewCode=true');
+    expect(await api.issuePage(BRANCH, { path: 'a.ts' }, true)).toMatchObject({
+      issues: [{ id: 'issue-1' }],
+    });
+  });
+
+  it('reads one page of a path or a severity, sorted by path, and says when it was cut', async () => {
+    const issues = [3, 1, 2].map((n) =>
+      issue(n, `src/${n}.ts`, { severity: n === 2 ? 'low' : 'high' }),
+    );
+    const { fake, api } = await setup({ issues, pageSize: 2 });
+    const byPath = await api.issuePage(BRANCH, { path: 'src/' }, false);
+    expect(byPath.issues.map((i) => i.path)).toEqual(['src/1.ts', 'src/2.ts']);
+    expect(byPath.truncated).toBe(true);
+    const bySeverity = await api.issuePage(BRANCH, { severity: 'low' }, false);
+    expect(bySeverity).toMatchObject({ issues: [{ id: 'issue-2' }], truncated: false });
+    expect(fake.requests).toHaveLength(2);
+    const q = new URL(fake.requests[0]!.url, 'http://x').searchParams;
+    expect(q.get('limit')).toBe('500');
+    expect(q.get('sort')).toBe('path');
+    expect(q.get('status')).toBe('open');
+  });
+
+  it('answers a server that refuses facets with its problem', async () => {
+    const { api } = await setup({ legacy: true });
+    await expect(api.issueSummary(BRANCH, false)).rejects.toMatchObject({ status: 422 });
   });
 });

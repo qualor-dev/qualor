@@ -6,9 +6,11 @@ export const REFRESH = 'qualor/refresh';
 export const RULE_DESCRIPTION = 'qualor/ruleDescription';
 export const TRANSITION = 'qualor/transition';
 export const AI = 'qualor/ai';
+export const BRANCH_ISSUES = 'qualor/branchIssues';
 export const TOKEN_EXPIRED = 'qualor/tokenExpired';
 export const BINDING = 'qualor/binding';
 export const SELECT_PROJECT = 'qualor/selectProject';
+export const ENGINES = 'qualor/engines';
 
 /** C5. */
 export interface InitializationOptions {
@@ -106,6 +108,8 @@ export interface QualorBinding {
   branch: { id: string; name: string; source: 'branch' | 'mergeRequest' | 'mainFallback' } | null;
   lastAnalysisAt: string | null;
   aiAvailable: boolean;
+  /** The bound branch's quality gate; `failed` is the failed conditions, one line each. Null when unknown. */
+  gate: { status: 'passed' | 'failed' | 'error' | 'none'; failed: string[] } | null;
   message: string | null;
 }
 
@@ -115,4 +119,63 @@ export interface SelectProjectParams {
 }
 export interface SelectProjectResult {
   projectId: string | null;
+}
+
+type Severity = 'blocker' | 'high' | 'medium' | 'low' | 'info';
+
+/** The open issues of the bound branch: the groups (`group: null`), or one group's issues. */
+export interface BranchIssuesParams {
+  folderUri: string;
+  groupBy: 'file' | 'severity';
+  newCodeOnly: boolean;
+  /** Null: the groups; else a path (groupBy file) or a severity. */
+  group: string | null;
+}
+export interface BranchIssue {
+  id: string;
+  ruleKey: string;
+  engine: string;
+  severity: Severity;
+  message: string;
+  path: string;
+  startLine: number | null;
+  startColumn: number | null;
+  endLine: number | null;
+  endColumn: number | null;
+  /** The file inside the folder, when it exists there; else null. */
+  uri: string | null;
+}
+export type BranchIssuesResult =
+  | {
+      ok: true;
+      kind: 'groups';
+      branchId: string;
+      total: number;
+      groups: Array<{ key: string; count: number }>;
+      rest: number;
+    }
+  | { ok: true; kind: 'issues'; branchId: string; issues: BranchIssue[]; truncated: boolean }
+  | FailureResult;
+
+export type LocalEngine =
+  'qualor' | 'quality' | 'sonarjs' | 'gitleaks' | 'ruff' | 'pmd' | 'staticcheck' | 'govet';
+
+/** C8 `qualor/engines`: the state of one local engine in one folder. */
+export interface EngineStatus {
+  engine: LocalEngine;
+  state: 'idle' | 'ran' | 'skipped' | 'off' | 'blocked';
+  /** skipped and blocked. */
+  reason: string | null;
+  /** ran: the folder-relative path of the last file it checked. */
+  lastFile: string | null;
+  /** ran. */
+  durationMs: number | null;
+  /** ISO 8601 of the last change. */
+  at: string | null;
+}
+
+/** Server to client; one entry per local engine, in the order of `localAnalysis`. */
+export interface EnginesParams {
+  folderUri: string;
+  engines: EngineStatus[];
 }

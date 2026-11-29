@@ -20,6 +20,7 @@ interface GitExtension {
 export function refreshTriggers(
   onRefresh: () => void,
   log: (message: string, error: unknown) => void = () => undefined,
+  onInterval: () => void = () => undefined,
 ): vscode.Disposable {
   const subscriptions: vscode.Disposable[] = [];
   let disposed = false;
@@ -30,7 +31,10 @@ export function refreshTriggers(
       if (state.focused && throttle.allow()) onRefresh();
     }),
   );
-  const timer = setInterval(onRefresh, INTERVAL_MS);
+  const timer = setInterval(() => {
+    onRefresh();
+    onInterval();
+  }, INTERVAL_MS);
   subscriptions.push({ dispose: () => clearInterval(timer) });
 
   const watch = (repo: GitRepository): void => {

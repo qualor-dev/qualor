@@ -1,5 +1,6 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { createWriteStream, type WriteStream } from 'node:fs';
+import { spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process';
+import type { Readable } from 'node:stream';
+import { createWriteStream, existsSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
 import type { Logger } from '../log';
 
@@ -325,6 +326,28 @@ class StdoutFile {
   }
 }
 
+/** The reason an engine program that Windows refuses to start is skipped for. */
+export function blockedReason(command: string): string {
+  return `Windows blocked ${path.win32.basename(command)} (Smart App Control or an application control policy)`;
+}
+
+export function isBlockedReason(reason: string): boolean {
+  return reason.startsWith('Windows blocked ');
+}
+
+/**
+ * A spawn failure that means Windows (Smart App Control or an application control policy) refused
+ * an existing program: libuv reports it as UNKNOWN (Node) or EUNKNOWN (Bun), not as ENOENT.
+ */
+export function blockedByPolicy(
+  code: string | undefined,
+  command: string,
+  platform: NodeJS.Platform,
+  exists: (p: string) => boolean = existsSync,
+): boolean {
+  return platform === 'win32' && (code === 'UNKNOWN' || code === 'EUNKNOWN') && exists(command);
+}
+
 export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResult> {
   return new Promise((resolve) => {
     const started = performance.now();
@@ -349,14 +372,35 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       spec.stdoutFile === undefined
         ? null
         : new StdoutFile(spec.stdoutFile, spec.stdoutFileLimitBytes ?? MAX_STDOUT_FILE_BYTES);
-    const child = spawn(spec.command, [...spec.args], {
-      cwd: spec.cwd,
-      env: spec.env,
-      shell: false,
-      windowsHide: true,
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    let child: ChildProcessByStdio<null, Readable, Readable>;
+    try {
+      child = spawn(spec.command, [...spec.args], {
+        cwd: spec.cwd,
+        env: spec.env,
+        shell: false,
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      // Windows can refuse a program (Smart App Control) by throwing at once, with no 'error' event.
+      const e = err as NodeJS.ErrnoException;
+      log.debug(`${spec.command} did not start: ${e.message}`);
+      const result: ProcessResult = {
+        exitCode: null,
+        timedOut: false,
+        durationMs: performance.now() - started,
+        stdout: '',
+        stderr: '',
+        truncated: false,
+        spawnError: e.message,
+        ...(typeof e.code === 'string' && { spawnErrorCode: e.code }),
+      };
+      // The stdout file was opened before the spawn: close it, or its handle leaks.
+      if (file === null) resolve(result);
+      else file.end(() => resolve(result));
+      return;
+    }
     if (child.pid !== undefined) activePids.add(child.pid);
     const finish = (extra: Partial<ProcessResult> = {}) => {
       if (settled) return;
