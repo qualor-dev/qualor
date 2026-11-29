@@ -13,7 +13,11 @@ import type {
 } from '../src/lsp/connected/api';
 import { json, type Recorded, type useTestServers } from './http';
 
-export type FakeBranch = BranchInfo & { projectId: string };
+/** `gateStatus` is absent (sent as null) unless set. */
+export type FakeBranch = Omit<BranchInfo, 'gateStatus'> & {
+  projectId: string;
+  gateStatus?: BranchInfo['gateStatus'];
+};
 export type FakeIssue = ServerIssue & { branchId: string };
 /** `source` as the server's profile rows carry it: only `profile` and `inherited` rows are set by a chain. */
 export type FakeProfileRow = ProfileRow & { source: 'profile' | 'inherited' | 'default' };
@@ -29,6 +33,8 @@ export interface FakeQualorState {
   issues: FakeIssue[];
   /** By project id. */
   projectProfiles: Record<string, ProjectProfile[]>;
+  /** `gateResult` of an analysis, by analysis id; an unknown id is a 404, `undefined` a null result. */
+  gateResults: Record<string, unknown>;
   /** By profile id. */
   profileRows: Record<string, FakeProfileRow[]>;
   /** By organization id. */
@@ -110,6 +116,7 @@ function routeOf(method: string, parts: readonly string[], url: URL): keyof Conn
     }
     if (a === 'quality-profiles' && c === 'rules' && d === undefined) return 'profileRows';
     if (a === 'organizations' && c === 'ai' && d === undefined) return 'organizationAi';
+    if (a === 'analyses' && b !== undefined && c === undefined) return 'analysisGate';
     if (a === 'issues' && b === undefined) return 'issues';
     if (a === 'rules' && c === undefined && b !== undefined) return 'rule';
     if (a === 'ai-requests' && c === undefined && b !== undefined) return 'aiRequest';
@@ -158,6 +165,7 @@ export async function startFakeQualor(
     issues: [],
     projectProfiles: {},
     profileRows: {},
+    gateResults: {},
     ai: {},
     rules: {},
     aiRequests: {},
@@ -204,7 +212,7 @@ export async function startFakeQualor(
     lastAnalysisId: b.lastAnalysisId,
     lastAnalyzedAt: b.lastAnalyzedAt,
     ...(!full.legacy && { lastScannerVersion: b.lastScannerVersion }),
-    gateStatus: null,
+    gateStatus: b.gateStatus ?? null,
     measures: {},
   });
   const issueDto = (i: FakeIssue) => ({
@@ -320,6 +328,11 @@ export async function startFakeQualor(
             ...(ai.fix !== undefined && { fix: ai.fix }),
           },
         });
+      }
+      case 'analysisGate': {
+        const id = decodeURIComponent(parts[1] ?? '');
+        if (!Object.hasOwn(full.gateResults, id)) return notFound();
+        return json(res, 200, { id, gateResult: full.gateResults[id] ?? null });
       }
       case 'issues': {
         const statuses = q.getAll('status');

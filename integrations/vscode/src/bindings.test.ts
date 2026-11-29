@@ -12,6 +12,7 @@ function binding(folderUri: string): QualorBinding {
     branch: null,
     lastAnalysisAt: null,
     aiAvailable: false,
+    gate: null,
     message: null,
   };
 }

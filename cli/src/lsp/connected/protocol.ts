@@ -21,6 +21,8 @@ export interface QualorBinding {
   branch: { id: string; name: string; source: 'branch' | 'mergeRequest' | 'mainFallback' } | null;
   lastAnalysisAt: string | null;
   aiAvailable: boolean;
+  /** The bound branch's quality gate; `failed` is the failed conditions, one line each. Null when unknown. */
+  gate: { status: 'passed' | 'failed' | 'error' | 'none'; failed: string[] } | null;
   message: string | null;
 }
 

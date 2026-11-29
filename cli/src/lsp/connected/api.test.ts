@@ -151,6 +151,44 @@ describe('httpConnectedApi', () => {
     expect((await api.branches(PROJECT))[0]!.lastScannerVersion).toBe('0.18.6');
   });
 
+  it('maps the gate status of a branch, and null for one the server does not send', async () => {
+    const { api } = await setup({
+      branches: [branch(BRANCH, 'main', { gateStatus: 'failed' }), branch('other', 'feat')],
+    });
+    expect((await api.branches(PROJECT)).map((b) => b.gateStatus)).toEqual(['failed', null]);
+  });
+
+  describe('analysisGate', () => {
+    const GATE = {
+      status: 'failed',
+      gate: { id: 'g1', name: 'Qualor way' },
+      conditions: [
+        { metric: 'new_coverage', operator: 'lt', threshold: 80, value: 61.5, status: 'failed' },
+        { metric: 'new_issues', operator: 'gt', threshold: 0, value: null, status: 'no_value' },
+      ],
+      ignoredConditions: [],
+      warnings: [],
+    };
+
+    it('returns the parsed gate result of an analysis', async () => {
+      const { api } = await setup({ gateResults: { a1: GATE } });
+      expect(await api.analysisGate('a1')).toEqual(GATE);
+    });
+
+    it('is null for a missing or a malformed gate result', async () => {
+      const { api } = await setup({
+        gateResults: {
+          none: null,
+          bad: { status: 'failed', conditions: 'x' },
+          worse: { ...GATE, status: 'weird' },
+        },
+      });
+      expect(await api.analysisGate('none')).toBeNull();
+      expect(await api.analysisGate('bad')).toBeNull();
+      expect(await api.analysisGate('worse')).toBeNull();
+    });
+  });
+
   describe('on 401', () => {
     it('reports the token expired once and retries once with the new token', async () => {
       const { fake, tokens, onExpired, api } = await setup();

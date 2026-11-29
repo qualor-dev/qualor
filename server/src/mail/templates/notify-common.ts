@@ -1,4 +1,4 @@
-import { resolveMetricKey, type GateResult } from '@qualor/shared';
+import { failsWhen, metricLabel, metricValue, type GateResult } from '@qualor/shared';
 import { MAX_SUBJECT_LENGTH } from '../outbox';
 import { clipChars, oneLine } from '../text';
 import { html, type SafeHtml } from './html';
@@ -61,34 +61,7 @@ export function branchLabel(branch: { name: string; kind: 'branch' | 'merge_requ
   return branch.kind === 'merge_request' ? `!${branch.name}` : branch.name;
 }
 
-/** The catalog's name (packages/shared metrics.ts); `new_x` reads "<name> on new code", as in the UI. */
-export function metricLabel(key: string): string {
-  const resolved = resolveMetricKey(key);
-  if (!resolved) return key;
-  return resolved.scope === 'new'
-    ? `${resolved.definition.name} on new code`
-    : resolved.definition.name;
-}
-
-const RATING_LETTERS = ['A', 'B', 'C', 'D', 'E'];
-
-export function metricValue(key: string, value: number | null): string {
-  if (value === null) return 'no value';
-  const type = resolveMetricKey(key)?.definition.type;
-  if (type === 'rating') return RATING_LETTERS[Math.round(value) - 1] ?? String(value);
-  const shown = Number.isInteger(value) ? String(value) : value.toFixed(1);
-  return type === 'percent' ? `${shown}%` : shown;
-}
-
-const RATING_OPERATORS = { gt: 'worse than', lt: 'better than' } as const;
-const NUMBER_OPERATORS = { gt: 'greater than', lt: 'less than' } as const;
-
-/** The operator in words: "greater than 0", "less than 80%", "worse than A". */
-export function failsWhen(c: { metric: string; operator: 'gt' | 'lt'; threshold: number }): string {
-  const rating = resolveMetricKey(c.metric)?.definition.type === 'rating';
-  const word = (rating ? RATING_OPERATORS : NUMBER_OPERATORS)[c.operator];
-  return `${word} ${metricValue(c.metric, c.threshold)}`;
-}
+export { metricLabel, metricValue, failsWhen };
 
 const SEVERITIES = [
   ['blocker', 'Blocker'],

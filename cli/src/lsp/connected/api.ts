@@ -1,5 +1,6 @@
 import {
   FIX_BOUNDS,
+  type GateResult,
   QUALITIES,
   RULE_SCOPES,
   SEVERITIES,
@@ -49,6 +50,8 @@ export interface BranchInfo {
   lastAnalyzedAt: string | null;
   /** Null on a 0.16-0.17 server, which does not send it. */
   lastScannerVersion: string | null;
+  /** Null when the branch has no gate result yet, or a server that does not send it. */
+  gateStatus: 'passed' | 'failed' | 'error' | 'none' | null;
 }
 export interface ProjectProfile {
   language: string;
@@ -133,6 +136,8 @@ export interface ConnectedApi {
   projects(limit: number, signal?: AbortSignal): Promise<ProjectRef[]>;
   branchesByName(projectId: string, name: string, signal?: AbortSignal): Promise<BranchInfo[]>;
   branches(projectId: string, signal?: AbortSignal): Promise<BranchInfo[]>;
+  /** The gate result of an analysis; null when it has none or one this client cannot read. */
+  analysisGate(analysisId: string, signal?: AbortSignal): Promise<GateResult | null>;
   projectProfiles(projectId: string, signal?: AbortSignal): Promise<ProjectProfile[]>;
   /**
    * The rows of the default scope that a chain sets or that change the rule's own scope, of the
@@ -179,6 +184,25 @@ const projectSchema = projectRefSchema.extend({
   mainBranchName: z.string(),
   permissions: z.array(z.string()),
 });
+const GATE_STATUSES = ['passed', 'failed', 'error', 'none'] as const;
+const gateResultSchema: z.ZodType<GateResult> = z.object({
+  status: z.enum(GATE_STATUSES),
+  gate: z.object({ id: z.string(), name: z.string() }).nullable(),
+  conditions: z.array(
+    z.object({
+      metric: z.string(),
+      operator: z.enum(['gt', 'lt']),
+      threshold: z.number(),
+      value: z.number().nullable(),
+      status: z.enum(['passed', 'failed', 'no_value']),
+    }),
+  ),
+  ignoredConditions: z.array(
+    z.object({ metric: z.string(), reason: z.enum(['overall_on_branch', 'small_changeset']) }),
+  ),
+  warnings: z.array(z.string()),
+});
+const analysisSchema = z.looseObject({ gateResult: z.unknown() });
 const branchSchema = z.looseObject({
   id: z.string(),
   kind: z.enum(['branch', 'merge_request']),
@@ -188,6 +212,7 @@ const branchSchema = z.looseObject({
   lastAnalysisId: z.string().nullable(),
   lastAnalyzedAt: z.string().nullable(),
   lastScannerVersion: z.string().nullable().optional(),
+  gateStatus: z.enum(GATE_STATUSES).nullable().optional(),
 });
 const profileSchema = z.looseObject({
   language: z.string(),
@@ -349,6 +374,7 @@ const toBranch = (b: z.infer<typeof branchSchema>): BranchInfo => ({
   lastAnalysisId: b.lastAnalysisId,
   lastAnalyzedAt: b.lastAnalyzedAt,
   lastScannerVersion: b.lastScannerVersion ?? null,
+  gateStatus: b.gateStatus ?? null,
 });
 const projectPath = (id: string) => `${API}/projects/${pathSegment(id)}`;
 
@@ -521,6 +547,16 @@ export function httpConnectedApi(o: {
         signal,
       );
       return items.map(toBranch);
+    },
+    async analysisGate(analysisId, signal) {
+      const body = await get(
+        `${API}/analyses/${pathSegment(analysisId)}`,
+        analysisSchema,
+        'analysis',
+        signal,
+      );
+      const gate = gateResultSchema.safeParse(body.gateResult);
+      return gate.success ? gate.data : null;
     },
     async projectProfiles(projectId, signal) {
       const list = await get(

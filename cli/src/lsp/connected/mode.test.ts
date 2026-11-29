@@ -380,6 +380,7 @@ describe('ConnectedMode', () => {
         branch: { id: FEAT, name: 'feat', source: 'branch' },
         lastAnalysisAt: ANALYSED_AT,
         aiAvailable: true,
+        gate: null,
         message: null,
       },
     ]);
@@ -409,6 +410,7 @@ describe('ConnectedMode', () => {
       branch: null,
       lastAnalysisAt: null,
       aiAvailable: false,
+      gate: null,
       message: null,
     };
     expect(port.bindings(FOLDER)).toEqual([local]);
@@ -1322,6 +1324,84 @@ describe('ConnectedMode', () => {
     mode.refresh();
     await mode.idle();
     expect(port.messages).toHaveLength(4);
+  });
+
+  describe('the gate in the binding', () => {
+    const COVERAGE = {
+      metric: 'new_coverage',
+      operator: 'lt',
+      threshold: 80,
+      value: 61.5,
+      status: 'failed',
+    };
+    const failedGate = {
+      status: 'failed',
+      gate: { id: 'g1', name: 'Qualor way' },
+      conditions: [
+        COVERAGE,
+        {
+          ...COVERAGE,
+          metric: 'new_issues',
+          operator: 'gt',
+          threshold: 0,
+          value: 0,
+          status: 'passed',
+        },
+        { ...COVERAGE, metric: 'new_duplicated_lines_density', value: null, status: 'no_value' },
+      ],
+      ignoredConditions: [],
+      warnings: [],
+    };
+    const analysisReads = (fake: FakeQualor) =>
+      fake.requests.filter((r) => r.url.startsWith('/api/v0/analyses/'));
+
+    it('the binding carries the gate', async () => {
+      const { fake, port } = await bound({
+        state: { branches: [branch(FEAT, 'feat', { gateStatus: 'passed' })] },
+      });
+      expect(port.lastBinding(FOLDER)?.gate).toEqual({ status: 'passed', failed: [] });
+      expect(analysisReads(fake)).toHaveLength(0);
+    });
+
+    it("failed conditions in the email's wording", async () => {
+      const { fake, port, mode } = await bound({
+        state: {
+          branches: [branch(FEAT, 'feat', { gateStatus: 'failed' })],
+          gateResults: { 'analysis-feat': failedGate },
+        },
+      });
+      expect(port.lastBinding(FOLDER)?.gate).toEqual({
+        status: 'failed',
+        failed: ['Coverage on new code: 61.5% (fails when less than 80%)'],
+      });
+      expect(analysisReads(fake)).toHaveLength(1);
+      mode.refresh();
+      await mode.idle();
+      expect(analysisReads(fake)).toHaveLength(1);
+    });
+
+    it('an unreadable analysis keeps the status', async () => {
+      const { port } = await bound({
+        state: { branches: [branch(FEAT, 'feat', { gateStatus: 'failed' })] },
+      });
+      const last = port.lastBinding(FOLDER);
+      expect(last?.state).toBe('connected');
+      expect(last?.gate).toEqual({ status: 'failed', failed: [] });
+    });
+
+    it('a branch without a gate status, and local and signedOut bindings, have none', async () => {
+      const { fake, port, mode } = await setup();
+      mode.foldersChanged([folder({ serverUrl: fake.url })]);
+      await mode.idle();
+      expect(port.lastBinding(FOLDER)?.state).toBe('signedOut');
+      expect(port.lastBinding(FOLDER)?.gate).toBeNull();
+      mode.setToken({ serverUrl: fake.url, accessToken: TOKEN, kind: 'pat' });
+      await mode.idle();
+      expect(port.lastBinding(FOLDER)?.state).toBe('connected');
+      expect(port.lastBinding(FOLDER)?.gate).toBeNull();
+      expect(mode.binding(FOLDER)).toMatchObject({ gate: null });
+      expect(mode.binding('file:///elsewhere')).toMatchObject({ state: 'local', gate: null });
+    });
   });
 
   it('words a 403 by tier: the personal-token copy on a limited server, else "not visible" or the project-list line (M1)', async () => {

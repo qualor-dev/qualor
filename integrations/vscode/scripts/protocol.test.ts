@@ -10,6 +10,11 @@ import type * as Ext from '../src/protocol';
 describe('the wire types of the extension and of qualor lsp', () => {
   it('are the same', () => {
     expectTypeOf<Ext.QualorBinding>().toEqualTypeOf<Cli.QualorBinding>();
+    expectTypeOf<Ext.QualorBinding['gate']>().toEqualTypeOf<Cli.QualorBinding['gate']>();
+    expectTypeOf<Ext.QualorBinding['gate']>().toEqualTypeOf<{
+      status: 'passed' | 'failed' | 'error' | 'none';
+      failed: string[];
+    } | null>();
     expectTypeOf<Ext.SetTokenParams>().toEqualTypeOf<Cli.SetTokenParams>();
     expectTypeOf<Ext.TokenExpiredParams>().toEqualTypeOf<Cli.TokenExpiredParams>();
     expectTypeOf<Ext.SelectProjectParams>().toEqualTypeOf<Cli.SelectProjectParams>();

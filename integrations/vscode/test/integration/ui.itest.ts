@@ -21,6 +21,7 @@ function binding(over: Partial<QualorBinding> = {}): QualorBinding {
     branch: { id: 'b1', name: 'feature-x', source: 'branch' },
     lastAnalysisAt: null,
     aiAvailable: false,
+    gate: null,
     message: null,
     ...over,
   };
