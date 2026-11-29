@@ -5,6 +5,7 @@ import { projects, scmConnections } from '../db/schema';
 import { azureClientFor } from '../scm/azure/connections';
 import { gitlabClientFor, type ScmConnectionRow, type ScmDeps } from '../scm/connections';
 import { ScmError } from '../scm/provider';
+import { normalBaseUrl } from '../scm/url';
 import type { ScmRuntime } from '../scm/runtime';
 import type { RemoteRef, RepositoryMatch } from './by-repository';
 
@@ -231,7 +232,8 @@ async function repositoryIdOf(
   clients: LookupClients,
   o: ScmLookupOptions,
 ): Promise<string | null> {
-  const key = `${found.row.id}\u0000${found.lookup}`;
+  // The address is in the key: a connection an administrator points elsewhere is asked again.
+  const key = `${found.row.id}\u0000${normalBaseUrl(found.row.baseUrl)}\u0000${found.lookup}`;
   const cached = o.cache.get(key);
   if (cached !== undefined) return cached;
   try {

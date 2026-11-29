@@ -158,11 +158,30 @@ describe('projectsByScmId', () => {
     expect(await find(r)).toEqual([]);
     expect(warnings).toEqual([`repository lookup on connection ${c.id} failed (transient)`]);
     expect(warnings.join()).not.toContain('secret');
+    now += REPOSITORY_MISS_TTL_MS - 1;
     expect(await find(r)).toEqual([]);
     expect(calls.get(c.id)).toHaveLength(1);
-    now += REPOSITORY_MISS_TTL_MS;
+    expect(warnings).toHaveLength(1);
+    now += 1;
     expect(await find(r)).toEqual([]);
     expect(calls.get(c.id)).toHaveLength(2);
+  });
+
+  it('asks again when an administrator points the connection elsewhere', async () => {
+    const c = await connection('gitlab', 'https://repoint.gitlab.test');
+    const p = await mapped(c.id, '61');
+    gitlabAnswer = async () => ({ id: 61 });
+    const r = remote('https://repoint.gitlab.test/group/proj');
+    expect((await find(r)).map((m) => m.id)).toEqual([p.id]);
+    expect((await find(r)).map((m) => m.id)).toEqual([p.id]);
+    expect(calls.get(c.id)).toEqual(['group/proj']);
+    await ctx.db
+      .update(scmConnections)
+      .set({ baseUrl: 'https://repoint.gitlab.test/moved' })
+      .where(eq(scmConnections.id, c.id));
+    gitlabAnswer = async () => ({ id: 62 });
+    expect(await find(r)).toEqual([]);
+    expect(calls.get(c.id)).toEqual(['group/proj', 'group/proj']);
   });
 
   it('does not warn for a repository the SCM does not know', async () => {
@@ -182,6 +201,28 @@ describe('projectsByScmId', () => {
     await vi.advanceTimersByTimeAsync(SCM_LOOKUP_TIMEOUT_MS);
     expect(await pending).toEqual([]);
     expect(warnings).toEqual([`repository lookup on connection ${c.id} failed (transient)`]);
+  });
+
+  it('asks the connections in parallel: one timeout ends a call that waits on three', async () => {
+    for (let i = 0; i < MAX_SCM_LOOKUPS; i += 1) {
+      const c = await connection('gitlab', `https://parallel.gitlab.test/x${i}`);
+      await mapped(c.id, `${200 + i}`);
+    }
+    gitlabAnswer = () => new Promise(() => undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let settled = false;
+    const pending = find(remote('https://parallel.gitlab.test/group/proj')).finally(() => {
+      settled = true;
+    });
+    while (calls.size === 0) await new Promise((resolve) => setImmediate(resolve));
+    expect(calls.size).toBe(MAX_SCM_LOOKUPS);
+    await vi.advanceTimersByTimeAsync(SCM_LOOKUP_TIMEOUT_MS);
+    for (let i = 0; i < 50 && !settled; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(settled).toBe(true);
+    expect(await pending).toEqual([]);
+    expect(warnings).toHaveLength(MAX_SCM_LOOKUPS);
   });
 
   it('looks up at most three connections', async () => {

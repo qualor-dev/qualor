@@ -213,7 +213,9 @@ describe('GET /projects/by-repository', () => {
     expect((await get('git@gitlab.example.com:group/other.git')).json()).toEqual({ items: [] });
     expect(asked.length).toBe(before + 1);
     const hidden = await get('git@gitlab.example.com:group/third.git', outsider.headers);
-    const other = await get('https://dev.azure.com/acme/shop/_git/web', outsider.headers);
+    expect(asked.length).toBe(before + 1);
+    // A name no earlier request asked for: no cached answer can stand in for the lookup.
+    const other = await get('https://dev.azure.com/acme/shop/_git/outsider-only', outsider.headers);
     expect([hidden.json(), other.json()]).toEqual([{ items: [] }, { items: [] }]);
     expect(asked.length).toBe(before + 1);
   });
