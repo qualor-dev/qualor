@@ -18,6 +18,7 @@ import {
   type TransitionParams,
   type TransitionResult,
 } from '../protocol';
+import { plainNotice } from '../ui/plain-notice';
 import type { Prompts } from '../ui/prompts';
 import { safeHref } from '../webview/markdown';
 import type { MarkdownPanels } from '../webview/panel';
@@ -36,6 +37,8 @@ const NOT_ON_SERVER = 'This finding is not on the server yet. Mark it after the 
 const FIX_NOT_FOUND =
   'The lines this fix replaces are no longer in the file, so it cannot be applied.';
 const FIX_CHANGED = 'The file changed while the fix was shown; ask for the fix again.';
+const FIX_REFUSED =
+  'VS Code could not change this file (it may be read-only); the fix was not applied.';
 const APPLY_FIX = 'Apply fix';
 const DISCARD_FIX = 'Discard';
 
@@ -43,6 +46,8 @@ export interface ActionDeps {
   client: Pick<QualorClient, 'request' | 'state'>;
   prompts: () => Prompts;
   panels: Pick<MarkdownPanels, 'show'>;
+  /** `vscode.workspace.applyEdit`; the integration tests make it refuse. */
+  applyEdit: (edit: vscode.WorkspaceEdit) => Thenable<boolean>;
 }
 
 function isDiagnosticData(value: unknown): value is QualorDiagnosticData {
@@ -184,34 +189,40 @@ export function registerActions(deps: ActionDeps): vscode.Disposable {
       new vscode.Range(edit.start.line, edit.start.character, edit.end.line, edit.end.character),
       edit.text,
     );
-    // The editor refuses an edit made for an older version of the document.
-    if (!(await vscode.workspace.applyEdit(workspaceEdit))) prompts.error(FIX_CHANGED);
+    // A read-only file, or an edit made for an older version of the document.
+    if (!(await deps.applyEdit(workspaceEdit))) prompts.error(FIX_REFUSED);
   };
 
   const suggestFix = guarded(async (data, second) => {
-    if (data.issueId === undefined || !isCodeActionAt(second)) return;
+    if (!isCodeActionAt(second)) return;
+    const prompts = deps.prompts();
+    if (data.issueId === undefined) {
+      prompts.info(NOT_ON_SERVER);
+      return;
+    }
     let uri: vscode.Uri;
     try {
       uri = vscode.Uri.parse(second.uri, true);
     } catch {
       return;
     }
-    const prompts = deps.prompts();
+    // The rule key and the explanation reach notifications, which render links.
+    const rule = plainNotice(data.ruleKey);
     const document = await vscode.workspace.openTextDocument(uri);
     const result = await askAi<AiFixResult>(
       prompts,
-      `Asking the AI assistant for a fix for ${data.ruleKey}…`,
+      `Asking the AI assistant for a fix for ${rule}…`,
       { folderUri: data.folderUri, issueId: data.issueId, feature: 'fix' },
     );
     if (result === 'cancelled') return;
     if (!result.ok) {
-      prompts.error(result.title);
+      prompts.error(plainNotice(result.title));
       return;
     }
     const fix = result.fix;
     if (fix === null) {
       prompts.info(
-        `The AI assistant suggests no change for ${data.ruleKey}: ${result.explanation}`,
+        `The AI assistant suggests no change for ${rule}: ${plainNotice(result.explanation)}`,
       );
       return;
     }
@@ -235,10 +246,10 @@ export function registerActions(deps: ActionDeps): vscode.Disposable {
         'vscode.diff',
         document.uri,
         preview,
-        `${fileName}: AI fix for ${data.ruleKey}`,
+        `${fileName}: AI fix for ${rule}`,
       );
       const answer = await prompts.choose(
-        `AI fix for ${data.ruleKey}: ${shortExplanation(result.explanation)}`,
+        `AI fix for ${rule}: ${shortExplanation(plainNotice(result.explanation))}`,
         [APPLY_FIX, DISCARD_FIX],
       );
       if (answer === APPLY_FIX) await applyFix(prompts, document.uri, start, fix);

@@ -315,6 +315,58 @@ describe('rule descriptions, transitions and explanations', () => {
       assert.deepEqual(previewsOpened, [], 'a diff was shown');
     });
 
+    it('shows the explanation and the rule key without links in the notifications', async () => {
+      prompts.chooseAnswers.push('Discard');
+      await vscode.commands.executeCommand(
+        COMMANDS.suggestFix,
+        data({ issueId: 'i-link', ruleKey: 'x:[r](command:y)' }),
+        at(),
+      );
+
+      assert.deepEqual(prompts.progressTitles, [
+        'Asking the AI assistant for a fix for x:[r] (command :y)…',
+      ]);
+      assert.deepEqual(prompts.callsOf('choose'), [
+        [
+          'AI fix for x:[r] (command :y): Click [Apply] (command :workbench.action.reloadWindow) now.',
+          ['Apply fix', 'Discard'],
+        ],
+      ]);
+      assert.equal((await appDocument()).getText(), appText);
+    });
+
+    it('says so when VS Code refuses the edit', async () => {
+      const qualor = await api();
+      qualor.stubApplyEdit(false);
+      try {
+        prompts.chooseAnswers.push('Apply fix');
+        await vscode.commands.executeCommand(COMMANDS.suggestFix, data(), at());
+      } finally {
+        qualor.stubApplyEdit(null);
+      }
+
+      assert.equal(prompts.callsOf('choose').length, 1);
+      assert.deepEqual(prompts.errors, [
+        'VS Code could not change this file (it may be read-only); the fix was not applied.',
+      ]);
+      assert.equal((await appDocument()).getText(), appText);
+      assert.deepEqual(previewTabs(), [], 'the diff tab is left open');
+    });
+
+    it('says a local-only finding has no fix from the server yet', async () => {
+      await vscode.commands.executeCommand(
+        COMMANDS.suggestFix,
+        data({ issueId: undefined, origin: 'local' }),
+        at(),
+      );
+
+      assert.deepEqual(prompts.infos, [
+        'This finding is not on the server yet. Mark it after the next analysis.',
+      ]);
+      assert.deepEqual(prompts.progressTitles, []);
+      assert.ok(!records().some((r) => r.method === AI));
+    });
+
     it('ignores a call without the document and line', async () => {
       for (const second of [undefined, { uri: appUri().toString() }, { uri: 1, line: 1 }]) {
         await vscode.commands.executeCommand(COMMANDS.suggestFix, data(), second);

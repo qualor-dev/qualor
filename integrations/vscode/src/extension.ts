@@ -198,6 +198,9 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
   /** The dialogs every flow uses; the integration tests replace them through the test API. */
   const prompts = new PromptsRef(vscodePrompts());
   const panels = new MarkdownPanels(context.extensionUri);
+  /** How an AI fix is applied; the integration tests replace it through the test API. */
+  let applyEdit = (edit: vscode.WorkspaceEdit): Thenable<boolean> =>
+    vscode.workspace.applyEdit(edit);
   /** Read once: the LSP gets it as clientVersion, and E11 compares the CLI's version with it. */
   const packageVersion = (context.extension.packageJSON as { version?: unknown }).version;
   const version = typeof packageVersion === 'string' ? packageVersion : null;
@@ -555,7 +558,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     }),
     provider,
     panels,
-    registerActions({ client, prompts: () => prompts, panels }),
+    registerActions({ client, prompts: () => prompts, panels, applyEdit: (e) => applyEdit(e) }),
     { dispose: () => pusher.dispose() },
     vscode.authentication.registerAuthenticationProvider(
       AUTH_PROVIDER_ID,
@@ -628,6 +631,12 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     createSession: () => provider.createSession(),
     status: () => statusBar.current(),
     lastPanelHtml: (kind) => panels.lastHtml(kind),
+    stubApplyEdit: (answer) => {
+      applyEdit =
+        answer === null
+          ? (edit) => vscode.workspace.applyEdit(edit)
+          : () => Promise.resolve(answer);
+    },
     resetUi: () => {
       picker.reset();
       statusBar.reset();

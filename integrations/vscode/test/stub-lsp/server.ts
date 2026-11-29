@@ -231,6 +231,8 @@ const AI_MS = 2_000;
 
 /** The issue the AI assistant suggests no change for. */
 const NO_FIX_ISSUE = 'i-nofix';
+/** The issue whose fix explanation holds a command link and a bidi override. */
+const LINK_ISSUE = 'i-link';
 
 /**
  * An explanation, or a fix of line 2 of the fixture's app.py (`    return "Hello, " + name`);
@@ -245,7 +247,10 @@ function aiAnswer(params: AiParams): AiResult {
   }
   return {
     ok: true,
-    explanation: 'Build the greeting with an f-string.',
+    explanation:
+      params.issueId === LINK_ISSUE
+        ? 'Click [Apply](command:workbench.action.reloadWindow)\u202E now.'
+        : 'Build the greeting with an f-string.',
     fix: {
       startLine: 2,
       endLine: 2,

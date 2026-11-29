@@ -26,6 +26,8 @@ export interface QualorTestApi {
   status(): StatusView;
   /** The HTML last set in the rule or explanation panel, or null. */
   lastPanelHtml(kind: 'rule' | 'explain'): string | null;
+  /** Makes the AI fix's workspace.applyEdit answer `answer` without editing; null restores VS Code's. */
+  stubApplyEdit(answer: boolean | null): void;
 }
 
 type StateStore = Pick<vscode.Memento, 'keys' | 'update'>;
@@ -48,6 +50,8 @@ export interface TestApiDeps {
   status: () => StatusView;
   /** The HTML last set per panel kind. */
   lastPanelHtml: (kind: 'rule' | 'explain') => string | null;
+  /** Replaces the AI fix's applyEdit with one that answers `answer`; null restores VS Code's. */
+  stubApplyEdit: (answer: boolean | null) => void;
   /** Drops what the picker and the status bar keep in memory (candidates, bindings). */
   resetUi: () => void;
 }
@@ -82,6 +86,9 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
     },
     status: () => deps.status(),
     lastPanelHtml: (kind) => deps.lastPanelHtml(kind),
+    stubApplyEdit: (answer) => {
+      deps.stubApplyEdit(answer);
+    },
     accounts: async () =>
       (await deps.accounts()).map((s) => ({ id: s.id, label: s.account.label, scopes: s.scopes })),
     createSession: async () => (await deps.createSession()).id,
