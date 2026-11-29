@@ -675,6 +675,31 @@ describe('qualor lsp', () => {
     expect(await lsp.shutdownAndExit()).toBe(0);
   });
 
+  it('the board hears every analysis', async () => {
+    const folder = folderWith();
+    const uri = folder.file('app/main.py');
+    const { analyze } = fakeAnalyze((input) =>
+      Promise.resolve({ ...fakeResult(input), timingsMs: { qualor: 12 } }),
+    );
+    const lsp = await start({ deps: { analyze, enginesDelayMs: 20 } });
+    await lsp.initialize({ folders: [folder.uri] });
+    await lsp.open(uri, 'python', 'print(1)\n');
+    await lsp.pull(uri);
+    const first = (await lsp.nextNotification('qualor/engines')) as { folderUri: string };
+    expect(first.folderUri).toBe(folder.uri);
+    const next = (await lsp.nextNotification('qualor/engines')) as {
+      folderUri: string;
+      engines: Array<{ engine: string; state: string; lastFile: string | null }>;
+    };
+    expect(next.folderUri).toBe(folder.uri);
+    expect(next.engines).toHaveLength(8);
+    expect(next.engines.find((e) => e.engine === 'qualor')).toMatchObject({
+      state: 'ran',
+      lastFile: 'app/main.py',
+    });
+    expect(await lsp.shutdownAndExit()).toBe(0);
+  });
+
   it('a blocked engine is named once', async () => {
     const folder = folderWith();
     const uri = folder.file('app/main.py');

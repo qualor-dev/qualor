@@ -85,6 +85,8 @@ export interface LspDeps {
   tmpRoot?: string;
   /** CONFIG_PULL_TIMEOUT_MS unless given (tests). */
   configTimeoutMs?: number;
+  /** The least time between two `qualor/engines` messages of a folder (tests); 1 s unless given. */
+  enginesDelayMs?: number;
 }
 
 /** workspace/diagnostic/refresh requests within this time go out as one. */
@@ -319,14 +321,7 @@ class Session {
   private readonly analyze: typeof analyzeFile;
   private readonly probes = createProbeCache();
   /** What each local engine did, per folder (`qualor/engines`). */
-  private readonly board = new EngineStatusBoard({
-    send: (p) =>
-      this.safely(
-        'telling the extension the engines changed',
-        () => void this.lsp.connection.sendNotification(ENGINES, p),
-      ),
-    now: () => Date.now(),
-  });
+  private readonly board: EngineStatusBoard;
   private readonly workDir: string;
   /** '' for a directory not given, empty or unreadable (ruling F8), as analyzeFile takes it. */
   private readonly dirs: { enginesDir: string; rulesDir: string };
@@ -355,6 +350,15 @@ class Session {
     this.extension = deps.extension ?? LOCAL_ONLY;
     this.analyze = deps.analyze ?? analyzeFile;
     this.configTimeoutMs = deps.configTimeoutMs ?? CONFIG_PULL_TIMEOUT_MS;
+    this.board = new EngineStatusBoard({
+      send: (p) =>
+        this.safely(
+          'telling the extension the engines changed',
+          () => void this.lsp.connection.sendNotification(ENGINES, p),
+        ),
+      now: () => Date.now(),
+      ...(deps.enginesDelayMs !== undefined && { delayMs: deps.enginesDelayMs }),
+    });
     this.dirs = {
       enginesDir: offReason(flags.enginesDir, 'engines') === null ? (flags.enginesDir ?? '') : '',
       rulesDir: offReason(flags.rulesDir, 'rules') === null ? (flags.rulesDir ?? '') : '',
