@@ -27,7 +27,7 @@ import {
 } from 'vscode-languageserver';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { isInside } from '../analyzers/binary';
-import { killActiveProcesses } from '../analyzers/process';
+import { isBlockedReason, killActiveProcesses } from '../analyzers/process';
 import { createProbeCache } from '../analyzers/runner';
 import type { LspFlags } from '../args';
 import { CliError, type ExitCode } from '../errors';
@@ -46,6 +46,7 @@ import {
 import { codeActionsFor } from './code-actions';
 import { createLspConnection, type LspConnection } from './connection';
 import { directoryProblem } from './engines';
+import { ENGINE_LABELS } from './engine-labels';
 import {
   FolderConfigCache,
   folderFor,
@@ -625,6 +626,7 @@ class Session {
         'warn',
         `${engine} does not run in ${folder.uri}: ${reason}`,
       );
+      this.tellBlocked(engine, reason);
     }
     // A package the Go engines could not load settles with no finding: its warning says why.
     for (const { engine, text } of result.warnings) {
@@ -638,6 +640,18 @@ class Session {
       `${relPath} (version ${doc.version}) in ${folder.uri}: ${result.findings.length} finding(s) from ${[...engines].join(', ') || 'no engine'} in ${Math.round(performance.now() - started)} ms`,
     );
     return result;
+  }
+
+  /** Engines already named to the person as blocked by Windows: once per engine per process. */
+  private readonly blockedTold = new Set<LocalEngine>();
+
+  private tellBlocked(engine: LocalEngine, reason: string): void {
+    if (!isBlockedReason(reason) || this.blockedTold.has(engine)) return;
+    this.blockedTold.add(engine);
+    void this.lsp.connection.sendNotification('window/showMessage', {
+      type: MessageType.Warning,
+      message: `${reason}, so the editor runs without ${ENGINE_LABELS[engine]}. The server's issues still show.`,
+    });
   }
 
   /**

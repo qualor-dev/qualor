@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  blockedStartMessage,
   closeAction,
   launchChanged,
   mergeConfiguration,
@@ -168,5 +169,31 @@ describe('launchChanged', () => {
     expect(launchChanged(command('/a'), () => command('/a'), log)).toBe(false);
     expect(launchChanged(command('/a'), () => command('/b'), log)).toBe(true);
     expect(launchChanged(null, () => command('/a'), log)).toBe(true);
+  });
+});
+
+describe('blockedStartMessage', () => {
+  const exe = 'C:\\ext\\bin\\qualor.exe';
+  const message =
+    "Windows blocked qualor.exe (Smart App Control or an application control policy), so local analysis does not run. The server's issues still show.";
+
+  it('names the program when spawn failed with UNKNOWN for an existing file on Windows', () => {
+    const error = Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' });
+    expect(blockedStartMessage(error, exe, 'win32', () => true)).toBe(message);
+  });
+
+  it('also reads the message when there is no code', () => {
+    expect(blockedStartMessage(new Error('spawn UNKNOWN'), exe, 'win32', () => true)).toBe(message);
+    expect(blockedStartMessage(new Error('spawn EUNKNOWN'), exe, 'win32', () => true)).toBe(
+      message,
+    );
+  });
+
+  it('is null for ENOENT, on another platform and for a missing file', () => {
+    const missing = Object.assign(new Error('spawn qualor ENOENT'), { code: 'ENOENT' });
+    const blocked = Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' });
+    expect(blockedStartMessage(missing, exe, 'win32', () => true)).toBeNull();
+    expect(blockedStartMessage(blocked, exe, 'linux', () => true)).toBeNull();
+    expect(blockedStartMessage(blocked, exe, 'win32', () => false)).toBeNull();
   });
 });

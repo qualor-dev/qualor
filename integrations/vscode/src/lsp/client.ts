@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import * as vscode from 'vscode';
 import {
   CloseAction,
@@ -30,6 +31,7 @@ import type { RedactingChannel } from './output';
 import { RestartPolicy } from './restart-policy';
 import type { CliKind, ServerCommand } from './server-command';
 import {
+  blockedStartMessage,
   closeAction,
   mergeConfiguration,
   otherSections,
@@ -77,6 +79,7 @@ export class QualorClient implements vscode.Disposable {
   private settling: Promise<void> = Promise.resolve();
   private queue: Promise<void> = Promise.resolve();
   private disposed = false;
+  private blockedShown = false;
 
   constructor(private readonly deps: QualorClientDeps) {}
 
@@ -166,10 +169,22 @@ export class QualorClient implements vscode.Disposable {
     this.client = client;
     try {
       await client.start();
-    } catch {
-      // The client logged why; its StartFailed state reports it.
+    } catch (error) {
+      // The client logged why; its StartFailed state reports it. A program Windows blocks gets a
+      // plainer word, shown once per session; the output log keeps it either way.
+      this.reportBlocked(error, command.command);
     }
     await this.settling;
+  }
+
+  private reportBlocked(error: unknown, command: string): void {
+    const message = blockedStartMessage(error, command, process.platform, existsSync);
+    if (message === null) return;
+    this.deps.output.warn(message);
+    this.deps.onStopped(message);
+    if (this.blockedShown) return;
+    this.blockedShown = true;
+    void vscode.window.showWarningMessage(message);
   }
 
   private async stopNow(): Promise<void> {

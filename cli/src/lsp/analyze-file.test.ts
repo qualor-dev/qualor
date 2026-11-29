@@ -1477,6 +1477,36 @@ describe('analyzeFile', () => {
     expect(securityCrash.findings.map((f) => f.ruleKey)).toEqual(['qualor:fake/todo-comment']);
   });
 
+  it("a program that cannot start leaves the other engines' findings", async () => {
+    const repo = repoWith({
+      'app/A.java': `class A { String k = "${SECRET}"; void f() { eval(x); } }\n`,
+    });
+    const fakes = fakeEngines();
+    // spawn throws at once for a command it rejects, as it does for a program Windows blocks.
+    const throwing = analyzer(
+      'quality',
+      (ctx) =>
+        Promise.resolve({
+          run: {
+            command: 'ast-grep\0.exe',
+            args: [],
+            cwd: ctx.root,
+            sarifPath: path.join(ctx.workDir, 'out.sarif'),
+            okExitCodes: [0],
+          },
+        }),
+      ['java'],
+    );
+    const result = await analyzeFile(
+      input(repo, 'app/A.java', { enabled: ['qualor', 'quality', 'gitleaks'] }),
+      { analyzers: { qualor: fakes.qualor, gitleaks: fakes.gitleaks, quality: throwing } },
+    );
+    expect(result.skipped.map((s) => s.engine)).toEqual(['quality']);
+    expect(result.findings.map((f) => f.ruleKey)).toEqual(
+      expect.arrayContaining(['qualor:fake/eval-call', 'gitleaks:fake-secret']),
+    );
+  });
+
   it('reports a crashing engine with its fixed reason and keeps the others’ findings', async () => {
     const repo = repoWith({ 'app/a.py': `import os\nkey = "${SECRET}"\n` });
     const ruff = analyzer('ruff', (ctx) => Promise.resolve(nodeRun(ctx, 'process.exit(2)')), [

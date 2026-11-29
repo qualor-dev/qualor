@@ -7,6 +7,8 @@ import type { Logger } from '../log';
 import { findRepoBinary, resolveBinary } from './binary';
 import { confineAnalyzerEnv, mergeAnalyzerEnv, sanitizeAnalyzerEnv } from './env';
 import {
+  blockedByPolicy,
+  blockedReason,
   killActiveProcesses,
   MAX_STDOUT_FILE_BYTES,
   runProcess,
@@ -168,7 +170,14 @@ export function execEnv(
 
 /** Fix-round-2 finding 5: only a missing binary is "not installed"; anything else (e.g.
  * permission denied) is a distinct, still-fixed message. Exported for direct testing. */
-export function spawnFailureReason(code: string | undefined): string {
+export function spawnFailureReason(
+  code: string | undefined,
+  command?: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (command !== undefined && blockedByPolicy(code, command, platform)) {
+    return blockedReason(command);
+  }
   return code === 'ENOENT' ? 'not installed' : 'could not start';
 }
 
@@ -718,7 +727,7 @@ async function runCapture(
   if (result.cancelled === true) return done('failed', CANCELLED_REASON);
   if (result.timedOut) return done('timeout', `timed out after ${o.timeoutSeconds} s`);
   if (result.spawnError !== undefined)
-    return done('failed', spawnFailureReason(result.spawnErrorCode));
+    return done('failed', spawnFailureReason(result.spawnErrorCode, run.command));
   if (result.exitCode === null || !run.okExitCodes.includes(result.exitCode)) {
     const detail = run.failureDetail?.(result.exitCode, result.stderr) ?? null;
     if (detail !== null) state.log.warn(`${id}: ${detail}`);

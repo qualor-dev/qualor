@@ -1,11 +1,37 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import type * as ChildProcess from 'node:child_process';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTempDirs } from '../../test/tmp';
 import { silentLogger } from '../log';
 import { sanitizeAnalyzerEnv } from './env';
-import { descendantsOf, killActiveProcesses, runProcess } from './process';
+import {
+  blockedByPolicy,
+  blockedReason,
+  descendantsOf,
+  isBlockedReason,
+  killActiveProcesses,
+  runProcess,
+} from './process';
+
+/** While `blocked.on`, spawn throws at once, as Windows does for a program Smart App Control refuses. */
+const blocked = vi.hoisted(() => ({ on: false }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof ChildProcess>();
+  return {
+    ...actual,
+    spawn: ((...args: Parameters<typeof actual.spawn>) => {
+      if (blocked.on) {
+        throw Object.assign(new Error('EUNKNOWN: unknown error, uv_spawn'), {
+          code: 'EUNKNOWN',
+          errno: -134,
+        });
+      }
+      return actual.spawn(...args);
+    }) as typeof actual.spawn,
+  };
+});
 
 const tmp = useTempDirs();
 const node = (code: string, timeoutMs = 10_000) => ({
@@ -342,5 +368,47 @@ describe('runProcess stdoutFile', () => {
       "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit', detached: true }).unref(); process.stdout.write('x')";
     const r = await runProcess({ ...node(code), stdoutFile: file }, silentLogger);
     expect(r).toMatchObject({ exitCode: 0, timedOut: false, stdoutFileIncomplete: true });
+  });
+});
+
+describe('a program Windows blocks', () => {
+  afterEach(() => {
+    blocked.on = false;
+    vi.useRealTimers();
+  });
+
+  it('a synchronous spawn throw resolves', async () => {
+    blocked.on = true;
+    await expect(runProcess(node('0'), silentLogger)).resolves.toMatchObject({
+      exitCode: null,
+      timedOut: false,
+      spawnError: 'EUNKNOWN: unknown error, uv_spawn',
+      spawnErrorCode: 'EUNKNOWN',
+    });
+  });
+
+  it('leaves no timer behind', async () => {
+    vi.useFakeTimers();
+    blocked.on = true;
+    await runProcess(node('0'), silentLogger);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('blockedByPolicy needs Windows, an UNKNOWN code and an existing program', () => {
+    const exe = 'C:\\x\\ast-grep.exe';
+    expect(blockedByPolicy('UNKNOWN', exe, 'win32', () => true)).toBe(true);
+    expect(blockedByPolicy('EUNKNOWN', exe, 'win32', () => true)).toBe(true);
+    expect(blockedByPolicy('ENOENT', exe, 'win32', () => true)).toBe(false);
+    expect(blockedByPolicy('UNKNOWN', exe, 'linux', () => true)).toBe(false);
+    expect(blockedByPolicy('UNKNOWN', exe, 'win32', () => false)).toBe(false);
+  });
+
+  it('names the program in blockedReason', () => {
+    const reason = blockedReason('C:\\e\\ast-grep.exe');
+    expect(reason).toBe(
+      'Windows blocked ast-grep.exe (Smart App Control or an application control policy)',
+    );
+    expect(isBlockedReason(reason)).toBe(true);
+    expect(isBlockedReason('could not start')).toBe(false);
   });
 });
