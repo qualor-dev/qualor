@@ -35,9 +35,9 @@ interface Scope {
   ai: boolean;
 }
 
-function failureRow(title: string): Row {
+function failureRow(title: string, group = ''): Row {
   return {
-    id: 'issues.failure',
+    id: `issues.failure.${group}`,
     label: title,
     icon: 'warning',
     color: 'warning',
@@ -69,11 +69,12 @@ function issueOf(arg: unknown): BranchIssue | undefined {
 }
 
 /** The issue's range in the editor: 1-based lines and columns of the server become 0-based. */
-function selectionOf(i: BranchIssue): vscode.Range | undefined {
+export function selectionOf(i: BranchIssue): vscode.Range | undefined {
   if (i.startLine === null) return undefined;
   const start = new vscode.Position(i.startLine - 1, Math.max(0, (i.startColumn ?? 1) - 1));
   if (i.endLine === null) return new vscode.Range(start, start);
-  const end = new vscode.Position(i.endLine - 1, Math.max(0, (i.endColumn ?? 1) - 1));
+  // The server's end column is inclusive and 1-based: the 0-based exclusive end is the same number.
+  const end = new vscode.Position(i.endLine - 1, Math.max(0, i.endColumn ?? start.character));
   return new vscode.Range(start, end);
 }
 
@@ -248,7 +249,7 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
   private async loadRoots(scope: Scope): Promise<void> {
     const result = await this.request(scope, null);
     // An answer for what is no longer shown, or for another branch, is dropped.
-    if (this.scope?.key !== scope.key) return;
+    if (this.scope !== scope) return;
     if (!result.ok) {
       this.roots = [failureRow(result.title)];
     } else if (result.kind !== 'groups') {
@@ -278,15 +279,16 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
 
   private async loadGroup(scope: Scope, group: string): Promise<Row[]> {
     const result = await this.request(scope, group);
-    if (this.scope?.key !== scope.key) return [];
+    if (this.scope !== scope) return [];
     this.pending.delete(group);
-    if (!result.ok) return [failureRow(result.title)];
+    if (!result.ok) return [failureRow(result.title, group)];
     if (result.kind !== 'issues' || result.branchId !== scope.branchId) return [];
     const rows = issueRows(
       result,
       this.groupBy,
       this.counts.get(group) ?? result.issues.length,
       scope.ai,
+      group,
     );
     this.loaded.set(group, rows);
     return rows;
@@ -306,6 +308,14 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     this.sync(false);
   }
 
+  private async openInQualor(arg: unknown): Promise<void> {
+    const issue = issueOf(arg);
+    if (issue === undefined) return;
+    const b = this.deps.folderView.shown().binding;
+    if (b === null || b.serverUrl === null || b.project === null) return;
+    await this.deps.openLink(issueUrl(b.serverUrl, b.project.id, issue.id));
+  }
+
   private async open(arg: unknown): Promise<void> {
     const issue = issueOf(arg);
     if (issue === undefined) return;
@@ -320,9 +330,7 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
         // The file is gone or unreadable: the server's page for the issue still opens.
       }
     }
-    const b = this.deps.folderView.shown().binding;
-    if (b === null || b.serverUrl === null || b.project === null) return;
-    await this.deps.openLink(issueUrl(b.serverUrl, b.project.id, issue.id));
+    await this.openInQualor(issue);
   }
 
   /** The data the issue commands of the editor take. */
@@ -353,6 +361,7 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
       vscode.commands.registerCommand(command, run);
     return [
       reg(COMMANDS.issueOpen, (arg) => this.open(arg)),
+      reg(COMMANDS.issueOpenInQualor, (arg) => this.openInQualor(arg)),
       reg(COMMANDS.issueShowRule, this.forward(COMMANDS.showRule, false)),
       reg(COMMANDS.issueMarkFalsePositive, this.forward(COMMANDS.markFalsePositive, true)),
       reg(COMMANDS.issueMarkWontFix, this.forward(COMMANDS.markWontFix, true)),

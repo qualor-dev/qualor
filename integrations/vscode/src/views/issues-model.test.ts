@@ -128,8 +128,17 @@ describe('issueRows', () => {
   it('marks AI and Trivy rows for the context menu', () => {
     expect(issueRows(issues([issue()]), 'file', 1, true)[0]?.contextValue).toBe('issue.ai');
     expect(issueRows(issues([issue({ engine: 'trivy' })]), 'file', 1, true)[0]?.contextValue).toBe(
+      'issue.trivy.ai',
+    );
+    expect(issueRows(issues([issue({ engine: 'trivy' })]), 'file', 1, false)[0]?.contextValue).toBe(
       'issue.trivy',
     );
+  });
+
+  it('gives the rows of two groups distinct ids', () => {
+    const cut = issues([issue()], true);
+    const ids = ['a', 'b'].map((g) => issueRows(cut, 'severity', 900, false, g)[1]?.id);
+    expect(ids[0]).not.toBe(ids[1]);
   });
 
   it('says when the list is cut', () => {

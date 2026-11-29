@@ -143,6 +143,11 @@
         "category": "Qualor"
       },
       {
+        "command": "qualor.issue.openInQualor",
+        "title": "Open in Qualor",
+        "category": "Qualor"
+      },
+      {
         "command": "qualor.issue.showRule",
         "title": "Show Rule Description",
         "category": "Qualor"
@@ -219,6 +224,10 @@
         },
         {
           "command": "qualor.issue.open",
+          "when": "false"
+        },
+        {
+          "command": "qualor.issue.openInQualor",
           "when": "false"
         },
         {
@@ -308,6 +317,11 @@
       ],
       "view/item/context": [
         {
+          "command": "qualor.issue.openInQualor",
+          "when": "view == qualor.issues && viewItem =~ /^issue/",
+          "group": "issue@0"
+        },
+        {
           "command": "qualor.issue.open",
           "when": "view == qualor.issues && viewItem =~ /^issue/",
           "group": "issue@1"
@@ -319,17 +333,17 @@
         },
         {
           "command": "qualor.issue.explain",
-          "when": "view == qualor.issues && viewItem == issue.ai",
+          "when": "view == qualor.issues && viewItem =~ /[.]ai$/",
           "group": "issue@3"
         },
         {
           "command": "qualor.issue.markFalsePositive",
-          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.trivy",
+          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.trivy && viewItem != issue.trivy.ai",
           "group": "issue@4"
         },
         {
           "command": "qualor.issue.markWontFix",
-          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.trivy",
+          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.trivy && viewItem != issue.trivy.ai",
           "group": "issue@5"
         }
       ]

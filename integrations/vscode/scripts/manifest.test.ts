@@ -74,6 +74,7 @@ const VIEW_COMMANDS: [string, string, string | undefined][] = [
 /** The Issues view's commands: the row's, then the toggle pairs. */
 const ISSUE_COMMANDS: [string, string, string | undefined][] = [
   ['qualor.issue.open', 'Open Issue', undefined],
+  ['qualor.issue.openInQualor', 'Open in Qualor', undefined],
   ['qualor.issue.showRule', 'Show Rule Description', undefined],
   ['qualor.issue.markFalsePositive', 'Mark as False Positive', undefined],
   ['qualor.issue.markWontFix', "Mark as Won't Fix", undefined],
@@ -360,15 +361,18 @@ describe('the extension manifest', () => {
     const when = (command: string): string =>
       menu.find((m) => m.command === command)?.when.replace('view == qualor.issues && ', '') ?? '';
     expect(menu.map((m) => m.command)).toEqual([
+      'qualor.issue.openInQualor',
       'qualor.issue.open',
       'qualor.issue.showRule',
       'qualor.issue.explain',
       'qualor.issue.markFalsePositive',
       'qualor.issue.markWontFix',
     ]);
-    expect(when('qualor.issue.explain')).toBe('viewItem == issue.ai');
+    expect(when('qualor.issue.explain')).toBe('viewItem =~ /[.]ai$/');
     expect(when('qualor.issue.markFalsePositive')).toContain('viewItem != issue.trivy');
     expect(when('qualor.issue.markWontFix')).toContain('viewItem != issue.trivy');
+    expect(when('qualor.issue.markWontFix')).toContain('viewItem != issue.trivy.ai');
+    expect(when('qualor.issue.markFalsePositive')).toContain('viewItem != issue.trivy.ai');
     expect(when('qualor.issue.open')).not.toContain('issue.trivy');
   });
 

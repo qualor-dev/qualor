@@ -221,6 +221,51 @@ describe('the Issues view', () => {
     assert.equal(qualor.lastExternal(), issueUrl('https://review.qualor.dev', 'p 1', 'i 2'));
   });
 
+  it('selects the range of the issue, the end column being inclusive', async () => {
+    const qualor = await api();
+    answer(qualor, null, groupsAnswer());
+    answer(
+      qualor,
+      'src/app.ts',
+      listed([
+        branchIssue({ startLine: 2, startColumn: 5, endLine: 2, endColumn: 10 }),
+        branchIssue({ id: 'i2', startLine: 2, startColumn: 5, endLine: 2, endColumn: 5 }),
+      ]),
+    );
+    await connect();
+    await waitFor(() => qualor.views().issues.length === 2, 10_000, 'the group rows');
+    await qualor.expandIssues('src/app.ts');
+    const rows = qualor.views().issues[0]?.children ?? [];
+    const run = async (i: number): Promise<vscode.Selection | undefined> => {
+      await vscode.commands.executeCommand(
+        rows[i]?.command?.command ?? '',
+        ...(rows[i]?.command?.arguments ?? []),
+      );
+      return vscode.window.activeTextEditor?.selection;
+    };
+    const wide = await run(0);
+    assert.deepEqual(
+      [wide?.start.line, wide?.start.character, wide?.end.line, wide?.end.character],
+      [1, 4, 1, 10],
+    );
+    const one = await run(1);
+    assert.deepEqual([one?.start.character, one?.end.character], [4, 5]);
+  });
+
+  it('opens the page of the issue from the row menu command', async () => {
+    const qualor = await api();
+    answer(qualor, null, groupsAnswer());
+    answer(qualor, 'src/app.ts', listed([branchIssue({ id: 'i 9' })]));
+    await connect();
+    await waitFor(() => qualor.views().issues.length === 2, 10_000, 'the group rows');
+    await qualor.expandIssues('src/app.ts');
+    await vscode.commands.executeCommand(
+      COMMANDS.issueOpenInQualor,
+      qualor.views().issues[0]?.children?.[0],
+    );
+    assert.equal(qualor.lastExternal(), issueUrl('https://review.qualor.dev', 'p 1', 'i 9'));
+  });
+
   it('keeps the toggles in the requests, the context keys and the workspace state', async () => {
     const qualor = await api();
     answer(qualor, null, groupsAnswer());

@@ -21,6 +21,7 @@ export const COMMANDS = {
   openSettings: 'qualor.openSettings',
   engineOpen: 'qualor.engine.open',
   issueOpen: 'qualor.issue.open',
+  issueOpenInQualor: 'qualor.issue.openInQualor',
   issueShowRule: 'qualor.issue.showRule',
   issueMarkFalsePositive: 'qualor.issue.markFalsePositive',
   issueMarkWontFix: 'qualor.issue.markWontFix',

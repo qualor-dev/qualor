@@ -619,9 +619,15 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     localChecksTree,
     vscode.window.registerTreeDataProvider('qualor.connection', connectionTree),
     vscode.window.registerTreeDataProvider('qualor.localChecks', localChecksTree),
-    refreshTriggers(refreshAll, (message, error) => {
-      output.warn(message, error);
-    }),
+    refreshTriggers(
+      refreshAll,
+      (message, error) => {
+        output.warn(message, error);
+      },
+      () => {
+        issuesView.refresh();
+      },
+    ),
     vscode.window.onDidChangeActiveTextEditor(() => {
       statusBar.update();
     }),

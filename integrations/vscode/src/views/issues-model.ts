@@ -101,7 +101,8 @@ function issueRow(i: BranchIssue, groupBy: GroupBy, ai: boolean): Row {
     tooltip: `${message}\n${i.ruleKey}\n${i.engine}`,
     icon: severityIcon(i.severity),
     command: { command: 'qualor.issue.open', arguments: [i] },
-    contextValue: i.engine === 'trivy' ? 'issue.trivy' : ai ? 'issue.ai' : 'issue',
+    contextValue:
+      i.engine === 'trivy' ? (ai ? 'issue.trivy.ai' : 'issue.trivy') : ai ? 'issue.ai' : 'issue',
     data: i,
   };
 }
@@ -112,11 +113,12 @@ export function issueRows(
   groupBy: GroupBy,
   total: number,
   ai: boolean,
+  group = '',
 ): Row[] {
   const rows = r.issues.map((i) => issueRow(i, groupBy, ai));
   if (r.truncated) {
     rows.push({
-      id: 'issues.truncated',
+      id: `issues.truncated.${group}`,
       label: `Showing the first ${String(r.issues.length)} of ${String(total)}`,
       icon: 'link-external',
       command: OPEN_ISSUES,
