@@ -427,19 +427,33 @@ describe.skipIf(testAstGrep() === null)(
       expect(expected[0]?.startColumn).toBe((java.split('\n')[2]?.indexOf('catch') ?? -2) + 1);
     });
 
-    it('runs a tsx rule on an open .ts and .js document as qualor scan does, and on the unsaved buffer', async () => {
+    it('runs a tsx rule on an open .ts, .js, .tsx and .jsx document as qualor scan does, and on the unsaved buffer', async () => {
       const astGrep = testAstGrep() as string;
       const pack = writeQualityPack(tmp('qualor-lsp-pack-'), {
         quality: {
           'quality/js/statements/debugger-test.yml': { text: DEBUGGER_RULE, language: 'tsx' },
         },
       });
-      const sources: Record<string, string> = {
-        'web/a.ts':
-          'export function a(x: number): number {\n  debugger;\n  return x as number;\n}\n',
-        'web/b.js':
-          'export const B = () => <div className="b" />;\nexport function b() {\n  debugger;\n}\n',
+      // Each document and the line of its debugger statement.
+      const documents: Record<string, { text: string; line: number }> = {
+        'web/a.ts': {
+          text: 'export function a(x: number): number {\n  debugger;\n  return x as number;\n}\n',
+          line: 2,
+        },
+        'web/b.js': {
+          text: 'export const B = () => <div className="b" />;\nexport function b() {\n  debugger;\n}\n',
+          line: 3,
+        },
+        'web/c.tsx': {
+          text: 'export const C = (p: { n: number }) => (\n  <b onClick={() => {\n    debugger;\n  }}>{p.n as number}</b>\n);\n',
+          line: 3,
+        },
+        'web/d.jsx': {
+          text: 'export function D() {\n  debugger;\n  return <ul>{[1].map((i) => <li key={i} />)}</ul>;\n}\n',
+          line: 2,
+        },
       };
+      const sources = Object.fromEntries(Object.entries(documents).map(([f, d]) => [f, d.text]));
       const repo = tmp('qualor-lsp-repo-');
       writeTree(repo, { 'qualor.yml': 'version: 1\n', ...sources });
       initRepo(repo);
@@ -469,12 +483,12 @@ describe.skipIf(testAstGrep() === null)(
           },
           { env },
         );
-      for (const [file, text] of Object.entries(sources)) {
+      for (const [file, { text, line }] of Object.entries(documents)) {
         const expected = reportRows(report, file);
         expect(
           expected.map((r) => [r.ruleKey, r.startLine]),
           file,
-        ).toEqual([['qualor:js/debugger-test', file.endsWith('.ts') ? 2 : 3]]);
+        ).toEqual([['qualor:js/debugger-test', line]]);
         const result = await open(file, text);
         expect(result.skipped, file).toEqual([]);
         expect(localRows(result), file).toEqual(expected);
@@ -485,7 +499,7 @@ describe.skipIf(testAstGrep() === null)(
           file,
         ).toEqual([
           ['qualor:js/debugger-test', 'quality', 1],
-          ['qualor:js/debugger-test', 'quality', (file.endsWith('.ts') ? 2 : 3) + 1],
+          ['qualor:js/debugger-test', 'quality', line + 1],
         ]);
       }
     });
