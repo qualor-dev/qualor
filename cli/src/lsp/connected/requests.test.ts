@@ -532,6 +532,11 @@ describe('aiAnswer for a fix', () => {
     expect(JSON.parse(post.body.toString('utf8'))).toEqual({ refresh: false });
   });
 
+  it('keeps an original line that ends with a lone \\r, as a snippet line split on \\r?\\n can', async () => {
+    const r = await ask({ ...fixed, original: ['const a = eval(x);', 'use(a);\r'] });
+    expect(r).toMatchObject({ ok: true, fix: { original: ['const a = eval(x);', 'use(a);\r'] } });
+  });
+
   it('answers a not-applicable result with fix null', async () => {
     const r = await ask({ kind: 'fix', status: 'not_applicable', explanation: 'Needs a design' });
     expect(r).toEqual({ ok: true, explanation: 'Needs a design', fix: null });
@@ -552,6 +557,8 @@ describe('aiAnswer for a fix', () => {
     ['31 replacement lines', { ...fixed, replacement: Array(31).fill('a') }],
     ['a 401-character line', { ...fixed, replacement: ['a'.repeat(401), 'b'] }],
     ['a 401-character original line', { ...fixed, original: ['a'.repeat(401), 'b'] }],
+    ['a replacement line holding \\r', { ...fixed, replacement: ['const a = 1;\r', 'use(a);'] }],
+    ['an original line holding \\n', { ...fixed, original: ['const a = eval(x);\nuse(a);', 'b'] }],
     ['an endLine that does not match the original', { ...fixed, endLine: 9 }],
     ['an endLine before the startLine', { ...fixed, startLine: 5, endLine: 4, original: [] }],
     ['a startLine of 0', { ...fixed, startLine: 0, endLine: 1 }],

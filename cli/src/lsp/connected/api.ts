@@ -239,6 +239,10 @@ const explainResultSchema = z.looseObject({
   howToFix: z.string(),
 });
 const fixLine = z.string().max(FIX_BOUNDS.maxLineChars);
+/** A line of the snippet, split on \r?\n: no \n, and a lone trailing \r may stay (locateFix drops it). */
+const originalLine = fixLine.refine((line) => !line.includes('\n'));
+/** A line the editor inserts: no line break, as the server's checkFix refuses one. */
+const replacementLine = fixLine.refine((line) => !/[\r\n]/.test(line));
 const fixExplanation = z.string().max(4_000);
 const fixResultSchema = z.union([
   z
@@ -247,8 +251,8 @@ const fixResultSchema = z.union([
       status: z.literal('fixed'),
       startLine: z.int().min(1),
       endLine: z.int(),
-      original: z.array(fixLine).max(FIX_BOUNDS.maxRangeLines),
-      replacement: z.array(fixLine).max(FIX_BOUNDS.maxReplacementLines),
+      original: z.array(originalLine).max(FIX_BOUNDS.maxRangeLines),
+      replacement: z.array(replacementLine).max(FIX_BOUNDS.maxReplacementLines),
       explanation: fixExplanation,
     })
     .refine((r) => r.endLine >= r.startLine && r.endLine - r.startLine + 1 === r.original.length),
