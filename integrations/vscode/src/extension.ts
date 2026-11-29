@@ -44,8 +44,7 @@ import {
 } from './settings/settings';
 import { createTestApi, type QualorTestApi } from './test-api';
 import { ProjectPicker } from './ui/project-picker';
-import { handleOpenLink, parseOpenLink } from './open-link';
-import { realInsidePath } from './real-inside';
+import { fileDeps, handleOpenLink, parseOpenLink } from './open-link';
 import { PromptsRef } from './ui/prompts';
 import { refreshTriggers } from './ui/refresh-triggers';
 import { StatusBar, type StatusItem } from './ui/status-bar';
@@ -515,19 +514,13 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
           selection: new vscode.Range(position, position),
         });
       },
-      exists: async (target) => {
-        try {
-          await vscode.workspace.fs.stat(target);
-          return true;
-        } catch {
-          return false;
-        }
-      },
       hasSession: async (server) => (await sessions.read(server)) !== null,
-      realInside: (folder, target) =>
-        folder.scheme === 'file'
-          ? realInsidePath(folder.fsPath, target.fsPath)
-          : Promise.resolve(true),
+      trusted: () => vscode.workspace.isTrusted,
+      ...fileDeps({
+        stat: (target) => vscode.workspace.fs.stat(target),
+        file: (fsPath) => vscode.Uri.file(fsPath),
+        fileType: vscode.FileType.File,
+      }),
     });
   };
 

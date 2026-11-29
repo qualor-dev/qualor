@@ -1,8 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 import { FakePrompts } from '../test/helpers/fake-prompts';
 import { BindingStore } from './bindings';
-import { handleOpenLink, parseOpenLink, type OpenLink, type OpenLinkDeps } from './open-link';
+import {
+  fileDeps,
+  handleOpenLink,
+  parseOpenLink,
+  type FileApi,
+  type OpenLink,
+  type OpenLinkDeps,
+} from './open-link';
 import type { QualorBinding } from './protocol';
 
 /** A query as `Uri.query` gives it: already percent-decoded. */
@@ -50,6 +60,25 @@ describe('parseOpenLink', () => {
     [{ path: 'a//b' }, PATH_PROBLEM],
   ])('refuses %j', (over, problem) => {
     expect(parseOpenLink(q({ ...GOOD, ...over }))).toEqual({ problem });
+  });
+
+  // VS Code renders [label](command:…) in a notification as a link that runs the command.
+  it.each(['[x](command:foo)', 'a b', 'a<b', 'a]b', 'demo\u202Eexe'])(
+    'refuses the project %j, which is not a project key',
+    (project) => {
+      expect(parseOpenLink(q({ ...GOOD, project }))).toEqual({ problem: 'it names no project' });
+    },
+  );
+
+  it.each(['a\u0085b.py', 'src/\u202Eyp.exe', 'a\u200Bb.py'])(
+    'refuses the path %j, which holds a C1 control or a format character',
+    (p) => {
+      expect(parseOpenLink(q({ ...GOOD, path: p }))).toEqual({ problem: PATH_PROBLEM });
+    },
+  );
+
+  it.each(['acme/shop', 'a.b-c_d:e'])('reads the project key %s', (project) => {
+    expect(parseOpenLink(q({ ...GOOD, project }))).toMatchObject({ project });
   });
 
   it('clamps the line', () => {
@@ -101,6 +130,8 @@ function setup(bound: QualorBinding[], over: Partial<OpenLinkDeps> = {}) {
     exists: () => Promise.resolve(true),
     hasSession: () => Promise.resolve(false),
     realInside: () => Promise.resolve(true),
+    rootOf: (folder) => Promise.resolve(folder),
+    trusted: () => true,
     ...over,
   };
   return { deps, prompts, open };
@@ -132,6 +163,22 @@ describe('handleOpenLink', () => {
     await handleOpenLink(LINK, other.deps);
     expect(other.open).not.toHaveBeenCalled();
     expect(other.prompts.infos).toEqual([
+      'Open the folder of demo from https://qualor.example in this window, then click the link again.',
+    ]);
+  });
+
+  it('says to trust the workspace when Restricted Mode keeps the folder unbound', async () => {
+    const local = { state: 'local' as const, serverUrl: null, project: null };
+    const restricted = setup([binding('/a', local)], { trusted: () => false });
+    await handleOpenLink(LINK, restricted.deps);
+    expect(restricted.open).not.toHaveBeenCalled();
+    expect(restricted.prompts.infos).toEqual([
+      'This window is in Restricted Mode. Trust the workspace, then click the link again.',
+    ]);
+
+    const trusted = setup([binding('/a', local)]);
+    await handleOpenLink(LINK, trusted.deps);
+    expect(trusted.prompts.infos).toEqual([
       'Open the folder of demo from https://qualor.example in this window, then click the link again.',
     ]);
   });
@@ -202,5 +249,122 @@ describe('handleOpenLink', () => {
     });
     await handleOpenLink(LINK, deps);
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ path: '/b/app.py' }), 3);
+  });
+});
+
+/** A file: URI as vscode.Uri.file makes it, over a native path. */
+function fileUri(fsPath: string): vscode.Uri {
+  const slashed = fsPath.replaceAll('\\', '/');
+  const p = slashed.startsWith('/') ? slashed : `/${slashed}`;
+  const native = (q: string): string =>
+    process.platform === 'win32' ? q.slice(1).replaceAll('/', '\\') : q;
+  return {
+    scheme: 'file',
+    path: p,
+    fsPath,
+    toString: () => `file://${p}`,
+    with: (c: { path: string }) => fileUri(native(c.path)),
+  } as unknown as vscode.Uri;
+}
+
+/** The vscode API the file checks use, over the real disk (FileType.File 1, Directory 2). */
+const DISK: FileApi = {
+  stat: (u) => {
+    const s = statSync(u.fsPath);
+    return Promise.resolve({ type: s.isFile() ? 1 : s.isDirectory() ? 2 : 0 });
+  },
+  file: fileUri,
+  fileType: 1,
+};
+
+describe('handleOpenLink on disk', () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'qualor-open-link-'));
+  const repo = path.join(base, 'repo');
+  const api = path.join(repo, 'services', 'api');
+  mkdirSync(path.join(repo, '.git'), { recursive: true });
+  mkdirSync(path.join(api, 'src'), { recursive: true });
+  mkdirSync(path.join(repo, 'services', 'web'), { recursive: true });
+  writeFileSync(path.join(api, 'src', 'a.ts'), 'a\n');
+  writeFileSync(path.join(repo, 'services', 'web', 'x.ts'), 'x\n');
+
+  afterAll(() => {
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  /** One folder bound to demo, with the real file checks. */
+  function onDisk(folderPath: string, name: string) {
+    const folder = fileUri(folderPath);
+    const bindings = new BindingStore('linux');
+    bindings.set(binding('', { folderUri: folder.toString() }));
+    const prompts = new FakePrompts();
+    const open = vi.fn<OpenLinkDeps['open']>(() => Promise.resolve());
+    const deps: OpenLinkDeps = {
+      folders: [{ uri: folder, name }],
+      bindings,
+      prompts,
+      open,
+      hasSession: () => Promise.resolve(false),
+      trusted: () => true,
+      ...fileDeps(DISK),
+    };
+    return { deps, prompts, open };
+  }
+  const link = (p: string): OpenLink => ({ ...LINK, path: p, line: 4 });
+  const notIn = (p: string): string =>
+    `${p} is not in api. Check out the branch that has it, then click the link again.`;
+
+  it('reads the path from the repository root when the folder is a subfolder of it', async () => {
+    const { deps, open, prompts } = onDisk(api, 'api');
+    await handleOpenLink(link('services/api/src/a.ts'), deps);
+    expect(prompts.infos).toEqual([]);
+    expect(open.mock.calls.map(([u, line]) => [u.fsPath, line])).toEqual([
+      [path.join(api, 'src', 'a.ts'), 4],
+    ]);
+  });
+
+  it('refuses a file of the repository outside the opened subfolder', async () => {
+    const { deps, open, prompts } = onDisk(api, 'api');
+    await handleOpenLink(link('services/web/x.ts'), deps);
+    expect(open).not.toHaveBeenCalled();
+    expect(prompts.infos).toEqual([notIn('services/web/x.ts')]);
+  });
+
+  it('reads the path from the folder when the folder is the root', async () => {
+    const { deps, open } = onDisk(repo, 'repo');
+    await handleOpenLink(link('services/web/x.ts'), deps);
+    expect(open.mock.calls.map(([u]) => u.fsPath)).toEqual([
+      path.join(repo, 'services', 'web', 'x.ts'),
+    ]);
+  });
+
+  it('refuses a directory and a missing file', async () => {
+    for (const p of ['services/api/src', 'services/api/src/missing.ts']) {
+      const { deps, open, prompts } = onDisk(api, 'api');
+      await handleOpenLink(link(p), deps);
+      expect(open).not.toHaveBeenCalled();
+      expect(prompts.infos).toEqual([notIn(p)]);
+    }
+  });
+});
+
+describe('fileDeps', () => {
+  const virtual = (p: string): vscode.Uri =>
+    ({
+      scheme: 'vscode-vfs',
+      path: p,
+      fsPath: p,
+      toString: () => `vscode-vfs://${p}`,
+    }) as unknown as vscode.Uri;
+
+  it('fails closed for a folder that is not on disk, and keeps it as its own root', async () => {
+    const deps = fileDeps(DISK);
+    const folder = virtual('/r');
+    expect(await deps.realInside(folder, virtual('/r/a.ts'))).toBe(false);
+    expect(await deps.rootOf(folder)).toBe(folder);
+  });
+
+  it('answers false when the stat fails', async () => {
+    const deps = fileDeps({ ...DISK, stat: () => Promise.reject(new Error('gone')) });
+    expect(await deps.exists(fileUri(path.resolve('/nowhere/a.ts')))).toBe(false);
   });
 });

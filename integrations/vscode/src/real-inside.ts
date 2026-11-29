@@ -2,12 +2,15 @@ import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-/** `file` is `root` or below it (both absolute). Same rule as the CLI's analyzer binary check. */
-export function within(root: string, file: string): boolean {
-  const rel = path.relative(root, file);
+/**
+ * `file` is `root` or below it (both absolute). Same rule as the CLI's analyzer binary check;
+ * `api` is the platform's path rules (tests pass path.win32 or path.posix).
+ */
+export function within(root: string, file: string, api: path.PlatformPath = path): boolean {
+  const rel = api.relative(root, file);
   if (rel === '') return true;
-  if (path.isAbsolute(rel)) return false;
-  return rel !== '..' && !rel.startsWith(`..${path.sep}`);
+  if (api.isAbsolute(rel)) return false;
+  return rel !== '..' && !rel.startsWith(`..${api.sep}`);
 }
 
 /** On Windows the native form resolves 8.3 short names and long-path prefixes. */
