@@ -134,3 +134,56 @@ describe('status bar and project picker', () => {
     assert.equal(prompts.callsOf('quickPick').length, 2);
   });
 });
+
+describe('links from Qualor', () => {
+  isolateTests();
+
+  let prompts: FakePrompts;
+
+  before(async () => {
+    const qualor = await api();
+    await waitFor(() => qualor.clientState() === 'running', 20_000, 'the LSP running');
+  });
+
+  beforeEach(async () => {
+    prompts = new FakePrompts();
+    (await api()).setPrompts(prompts);
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  });
+
+  const link = (query: Record<string, string>): string =>
+    `vscode://qualor.qualor-vscode/open?${new URLSearchParams(query).toString()}`;
+
+  it('opens a link for the bound folder', async () => {
+    const qualor = await api();
+    qualor.notifyLsp(
+      'stub/binding',
+      binding({
+        serverUrl: 'https://qualor.example',
+        project: { id: 'p1', key: 'demo', name: 'Demo' },
+      }),
+    );
+    await waitFor(() => qualor.status().text.startsWith('$(check)'), 10_000, 'the binding');
+
+    qualor.handleUri(
+      link({ server: 'https://qualor.example', project: 'demo', path: 'app.py', line: '2' }),
+    );
+    await waitFor(
+      () => vscode.window.activeTextEditor?.document.uri.path.endsWith('/app.py') === true,
+      10_000,
+      'app.py in the editor',
+    );
+    assert.equal(vscode.window.activeTextEditor?.selection.active.line, 1);
+    assert.equal(vscode.window.activeTextEditor?.selection.active.character, 0);
+
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    qualor.handleUri(
+      link({ server: 'https://qualor.example', project: 'demo', path: '../x', line: '1' }),
+    );
+    await waitFor(() => prompts.errors.length === 1, 10_000, 'the path problem');
+    assert.deepEqual(prompts.errors, [
+      'Qualor could not open this link: its path is not a repository path',
+    ]);
+    assert.equal(vscode.window.activeTextEditor, undefined);
+  });
+});
