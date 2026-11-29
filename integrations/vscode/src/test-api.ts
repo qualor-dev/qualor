@@ -5,6 +5,7 @@ import { STATE_KEYS } from './constants';
 import type { QualorClient } from './lsp/client';
 import type { RedactingChannel } from './lsp/output';
 import type { Prompts } from './ui/prompts';
+import type { Row } from './views/rows';
 import type { StatusView } from './ui/status';
 
 /** What `activate` returns in ExtensionMode.Test, for the integration tests only. */
@@ -24,10 +25,23 @@ export interface QualorTestApi {
   createSession(): Promise<string>;
   /** What the status bar item shows now. */
   status(): StatusView;
+  /** The rows and welcome texts of the views. */
+  views(): ViewsState;
+  /** The last URL the extension opened in the browser (opening is stubbed in test mode). */
+  lastExternal(): string | null;
+  /** The last search the extension put into the settings editor. */
+  lastSettingsQuery(): string | null;
   /** The HTML last set in the rule or explanation panel, or null. */
   lastPanelHtml(kind: 'rule' | 'explain'): string | null;
   /** Makes the AI fix's workspace.applyEdit answer `answer` without editing; null restores VS Code's. */
   stubApplyEdit(answer: boolean | null): void;
+}
+
+export interface ViewsState {
+  connection: Row[];
+  localChecks: Row[];
+  issues: Row[];
+  welcome: { connection: string | null; issues: string | null };
 }
 
 type StateStore = Pick<vscode.Memento, 'keys' | 'update'>;
@@ -48,6 +62,9 @@ export interface TestApiDeps {
   createSession: () => Promise<AccountSession>;
   /** The status bar's current view. */
   status: () => StatusView;
+  views: () => ViewsState;
+  lastExternal: () => string | null;
+  lastSettingsQuery: () => string | null;
   /** The HTML last set per panel kind. */
   lastPanelHtml: (kind: 'rule' | 'explain') => string | null;
   /** Replaces the AI fix's applyEdit with one that answers `answer`; null restores VS Code's. */
@@ -85,6 +102,9 @@ export function createTestApi(deps: TestApiDeps): QualorTestApi {
       deps.handleUri(uri);
     },
     status: () => deps.status(),
+    views: () => deps.views(),
+    lastExternal: () => deps.lastExternal(),
+    lastSettingsQuery: () => deps.lastSettingsQuery(),
     lastPanelHtml: (kind) => deps.lastPanelHtml(kind),
     stubApplyEdit: (answer) => {
       deps.stubApplyEdit(answer);

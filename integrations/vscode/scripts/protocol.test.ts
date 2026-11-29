@@ -1,8 +1,10 @@
-import { describe, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import { ENGINE_LABELS as CLI_ENGINE_LABELS } from '../../../cli/src/lsp/engine-labels';
 import type * as CliDiagnostic from '../../../cli/src/lsp/connected/diagnostic';
 import type * as CliEngines from '../../../cli/src/lsp/engines-protocol';
 import type * as Cli from '../../../cli/src/lsp/connected/protocol';
 import type * as Ext from '../src/protocol';
+import { ENGINE_LABELS } from '../src/views/local-checks-model';
 
 /**
  * The extension and `qualor lsp` each hold their own copy of the C8 wire types. A field added on
@@ -40,5 +42,9 @@ describe('the wire types of the extension and of qualor lsp', () => {
 
   it("are the same for qualor.suggestFix's second argument (C7)", () => {
     expectTypeOf<Ext.CodeActionAt>().toEqualTypeOf<CliDiagnostic.CodeActionAt>();
+  });
+
+  it('name the local engines the same in the Local checks view and in the CLI', () => {
+    expect(ENGINE_LABELS).toEqual(CLI_ENGINE_LABELS);
   });
 });

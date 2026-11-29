@@ -1,0 +1,70 @@
+import * as vscode from 'vscode';
+import type { Row } from './rows';
+
+const COLORS: Record<NonNullable<Row['color']>, string> = {
+  passed: 'testing.iconPassed',
+  failed: 'testing.iconFailed',
+  warning: 'list.warningForeground',
+};
+
+/** A row as a tree item: its icon and color, its command, collapsed unless it asks otherwise. */
+export function toTreeItem(row: Row): vscode.TreeItem {
+  const hasChildren = row.children !== undefined && row.children.length > 0;
+  const item = new vscode.TreeItem(
+    row.label,
+    hasChildren
+      ? row.collapsed === false
+        ? vscode.TreeItemCollapsibleState.Expanded
+        : vscode.TreeItemCollapsibleState.Collapsed
+      : vscode.TreeItemCollapsibleState.None,
+  );
+  item.id = row.id;
+  item.description = row.description;
+  item.tooltip = row.tooltip;
+  item.contextValue = row.contextValue;
+  if (row.resourceUri !== undefined) {
+    item.resourceUri = vscode.Uri.parse(row.resourceUri);
+    item.iconPath = vscode.ThemeIcon.File;
+  } else {
+    item.iconPath = new vscode.ThemeIcon(
+      row.icon,
+      row.color === undefined ? undefined : new vscode.ThemeColor(COLORS[row.color]),
+    );
+  }
+  if (row.command !== undefined) {
+    item.command = {
+      command: row.command.command,
+      title: row.label,
+      arguments: row.command.arguments,
+    };
+  }
+  return item;
+}
+
+/** A tree view's data: the rows are replaced whole and the view refreshes. */
+export class RowsProvider implements vscode.TreeDataProvider<Row>, vscode.Disposable {
+  private readonly changed = new vscode.EventEmitter<Row | undefined>();
+  readonly onDidChangeTreeData = this.changed.event;
+  private rows: Row[] = [];
+
+  set(rows: Row[]): void {
+    this.rows = rows;
+    this.changed.fire(undefined);
+  }
+
+  current(): Row[] {
+    return this.rows;
+  }
+
+  getTreeItem(row: Row): vscode.TreeItem {
+    return toTreeItem(row);
+  }
+
+  getChildren(row?: Row): Row[] {
+    return row === undefined ? this.rows : (row.children ?? []);
+  }
+
+  dispose(): void {
+    this.changed.dispose();
+  }
+}

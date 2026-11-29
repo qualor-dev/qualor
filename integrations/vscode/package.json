@@ -4,6 +4,7 @@
   "publisher": "qualor",
   "displayName": "Qualor",
   "description": "Security issues and leaked secrets as you type, and your Qualor server's issues in the files you open.",
+  "icon": "media/icon.png",
   "version": "0.17.0",
   "license": "MIT",
   "type": "commonjs",
@@ -85,12 +86,14 @@
       {
         "command": "qualor.showOutput",
         "title": "Show Output",
-        "category": "Qualor"
+        "category": "Qualor",
+        "icon": "$(output)"
       },
       {
         "command": "qualor.refresh",
         "title": "Refresh",
-        "category": "Qualor"
+        "category": "Qualor",
+        "icon": "$(refresh)"
       },
       {
         "command": "qualor.showRule",
@@ -116,6 +119,23 @@
         "command": "qualor.suggestFix",
         "title": "Suggest a Fix with AI",
         "category": "Qualor"
+      },
+      {
+        "command": "qualor.openInQualor",
+        "title": "Open in Qualor",
+        "category": "Qualor",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "qualor.openSettings",
+        "title": "Open Settings",
+        "category": "Qualor",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "qualor.engine.open",
+        "title": "Open Engine Setting",
+        "category": "Qualor"
       }
     ],
     "menus": {
@@ -139,6 +159,36 @@
         {
           "command": "qualor.suggestFix",
           "when": "false"
+        },
+        {
+          "command": "qualor.openSettings",
+          "when": "false"
+        },
+        {
+          "command": "qualor.engine.open",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "qualor.refresh",
+          "when": "view == qualor.connection",
+          "group": "navigation@1"
+        },
+        {
+          "command": "qualor.openInQualor",
+          "when": "view == qualor.connection && qualor.view.bound",
+          "group": "navigation@2"
+        },
+        {
+          "command": "qualor.showOutput",
+          "when": "view == qualor.localChecks",
+          "group": "navigation@1"
+        },
+        {
+          "command": "qualor.openSettings",
+          "when": "view == qualor.localChecks",
+          "group": "navigation@2"
         }
       ]
     },
@@ -241,7 +291,59 @@
           "markdownDescription": "Log the messages between the editor and Qualor, for troubleshooting."
         }
       }
-    }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "qualor",
+          "title": "Qualor",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "qualor": [
+        {
+          "id": "qualor.connection",
+          "name": "Connection"
+        },
+        {
+          "id": "qualor.issues",
+          "name": "Issues"
+        },
+        {
+          "id": "qualor.localChecks",
+          "name": "Local checks"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "qualor.connection",
+        "contents": "Connect to your Qualor server to see its issues and quality gate here. Local checks run without a server.\n[Sign in](command:qualor.signIn)",
+        "when": "qualor.view.welcome == signIn"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "This window is in Restricted Mode. Trust the workspace to connect to the server it names.\n[Manage Workspace Trust](command:workbench.trust.manage)",
+        "when": "qualor.view.welcome == trust"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "This workspace names a Qualor server. Confirm it before Qualor connects.\n[Confirm the Server](command:qualor.signIn)",
+        "when": "qualor.view.welcome == confirm"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "Open a folder to use Qualor.",
+        "when": "qualor.view.welcome == noFolder"
+      },
+      {
+        "view": "qualor.connection",
+        "contents": "Qualor's analysis is not running.\n[Show Output](command:qualor.showOutput)",
+        "when": "qualor.view.welcome == unavailable"
+      }
+    ]
   },
   "scripts": {
     "build": "tsx scripts/build.ts",

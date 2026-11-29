@@ -8,6 +8,7 @@ import {
 } from '../../../cli/src/lsp/settings';
 
 interface Manifest {
+  icon: string;
   devDependencies: Record<string, string>;
   dependencies: Record<string, string>;
   version: string;
@@ -15,8 +16,11 @@ interface Manifest {
   capabilities: Record<string, unknown>;
   contributes: {
     authentication: unknown;
-    commands: { command: string; title: string; category: string }[];
-    menus: { commandPalette: { command: string; when: string }[] };
+    commands: { command: string; title: string; category: string; icon?: string }[];
+    menus: Record<string, { command: string; when: string; group?: string }[]>;
+    viewsContainers: unknown;
+    views: unknown;
+    viewsWelcome: { view: string; contents: string; when: string }[];
     configuration: { properties: Record<string, Record<string, unknown>> };
   };
 }
@@ -59,6 +63,18 @@ const COMMANDS: [string, string][] = [
   ['qualor.explain', 'Explain Issue'],
   ['qualor.suggestFix', 'Suggest a Fix with AI'],
 ];
+
+/** Added with the Qualor view; only openInQualor shows in the palette. */
+const VIEW_COMMANDS: [string, string, string | undefined][] = [
+  ['qualor.openInQualor', 'Open in Qualor', '$(link-external)'],
+  ['qualor.openSettings', 'Open Settings', '$(gear)'],
+  ['qualor.engine.open', 'Open Engine Setting', undefined],
+];
+
+const ICONS: Record<string, string> = {
+  'qualor.refresh': '$(refresh)',
+  'qualor.showOutput': '$(output)',
+};
 
 const SETTINGS: [string, Record<string, unknown>][] = [
   [
@@ -230,12 +246,67 @@ describe('the extension manifest', () => {
     expect(pkg.version).toBe(VERSION.replace(/-.*$/, ''));
   });
 
-  it('contributes exactly the C7 commands, the five argument commands hidden from the palette', () => {
-    expect(pkg.contributes.commands).toEqual(
-      COMMANDS.map(([command, title]) => ({ command, title, category: 'Qualor' })),
+  it('contributes exactly the C7 commands and the view commands, the argument ones hidden', () => {
+    expect(pkg.contributes.commands).toEqual([
+      ...COMMANDS.map(([command, title]) => ({
+        command,
+        title,
+        category: 'Qualor',
+        ...(ICONS[command] === undefined ? {} : { icon: ICONS[command] }),
+      })),
+      ...VIEW_COMMANDS.map(([command, title, icon]) => ({
+        command,
+        title,
+        category: 'Qualor',
+        ...(icon === undefined ? {} : { icon }),
+      })),
+    ]);
+    expect(pkg.contributes.menus['commandPalette']).toEqual([
+      ...COMMANDS.slice(5).map(([command]) => ({ command, when: 'false' })),
+      { command: 'qualor.openSettings', when: 'false' },
+      { command: 'qualor.engine.open', when: 'false' },
+    ]);
+  });
+
+  it('has the extension icon, a 128x128 PNG', () => {
+    expect(pkg.icon).toBe('media/icon.png');
+    const png = readFileSync(path.join(__dirname, '..', 'media', 'icon.png'));
+    expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
+    expect(png.readUInt32BE(16)).toBe(128);
+    expect(png.readUInt32BE(20)).toBe(128);
+  });
+
+  it('contributes the Qualor view container and its three views', () => {
+    expect(pkg.contributes.viewsContainers).toEqual({
+      activitybar: [{ id: 'qualor', title: 'Qualor', icon: 'media/activity.svg' }],
+    });
+    expect(pkg.contributes.views).toEqual({
+      qualor: [
+        { id: 'qualor.connection', name: 'Connection' },
+        { id: 'qualor.issues', name: 'Issues' },
+        { id: 'qualor.localChecks', name: 'Local checks' },
+      ],
+    });
+  });
+
+  it('has a welcome entry per value of the context key qualor.view.welcome', () => {
+    const values = pkg.contributes.viewsWelcome.map((w) => w.when);
+    expect(values).toEqual(
+      ['signIn', 'trust', 'confirm', 'noFolder', 'unavailable'].map(
+        (v) => `qualor.view.welcome == ${v}`,
+      ),
     );
-    expect(pkg.contributes.menus.commandPalette).toEqual(
-      COMMANDS.slice(5).map(([command]) => ({ command, when: 'false' })),
+    expect(pkg.contributes.viewsWelcome.every((w) => w.view === 'qualor.connection')).toBe(true);
+  });
+
+  it('puts the view title buttons where they belong', () => {
+    const title = pkg.contributes.menus['view/title'] ?? [];
+    const on = (view: string) =>
+      title.filter((m) => m.when.startsWith(`view == ${view}`)).map((m) => m.command);
+    expect(on('qualor.connection')).toEqual(['qualor.refresh', 'qualor.openInQualor']);
+    expect(on('qualor.localChecks')).toEqual(['qualor.showOutput', 'qualor.openSettings']);
+    expect(title.find((m) => m.command === 'qualor.openInQualor')?.when).toContain(
+      'qualor.view.bound',
     );
   });
 

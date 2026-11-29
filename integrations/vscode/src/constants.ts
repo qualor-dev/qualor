@@ -17,6 +17,9 @@ export const COMMANDS = {
   markWontFix: 'qualor.markWontFix',
   explain: 'qualor.explain',
   suggestFix: 'qualor.suggestFix',
+  openInQualor: 'qualor.openInQualor',
+  openSettings: 'qualor.openSettings',
+  engineOpen: 'qualor.engine.open',
 } as const;
 
 export const SECRET_KEYS = {

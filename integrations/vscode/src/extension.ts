@@ -47,8 +47,13 @@ import { ProjectPicker } from './ui/project-picker';
 import { fileDeps, handleOpenLink, parseOpenLink } from './open-link';
 import { PromptsRef } from './ui/prompts';
 import { refreshTriggers } from './ui/refresh-triggers';
+import { FolderView, type FolderViewDeps } from './ui/folder-view';
 import { StatusBar, type StatusItem } from './ui/status-bar';
 import { vscodePrompts } from './ui/vscode-prompts';
+import { connectionRows, connectionWelcome } from './views/connection-model';
+import { branchUrl } from './views/links';
+import { engineRows } from './views/local-checks-model';
+import { RowsProvider } from './views/tree';
 import { MarkdownPanels } from './webview/panel';
 
 const PAT_SIGNED_OUT =
@@ -277,7 +282,10 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
       ),
     onBinding: (binding) => {
       bindingStore.set(binding);
-      statusBar.setBinding(binding);
+      folderView.setBinding(binding);
+    },
+    onEngines: (engines) => {
+      folderView.setEngines(engines);
     },
     onTokenExpired: (serverUrl) => {
       pusher.onTokenExpired(serverUrl).catch((error: unknown) => {
@@ -340,8 +348,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     folderName,
     pick: askProject,
   });
-  const statusBar = new StatusBar({
-    item: statusItem(vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100)),
+  const folderViewDeps: FolderViewDeps = {
     platform: process.platform,
     folders: () => folders().map((f) => f.uri.toString()),
     activeFolder: () => activeFolder()?.uri.toString(),
@@ -362,7 +369,53 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
       }
       return { gate: null };
     },
-  });
+  };
+  const folderView = new FolderView(folderViewDeps);
+  const statusBar = new StatusBar(
+    {
+      ...folderViewDeps,
+      item: statusItem(vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100)),
+    },
+    folderView,
+  );
+  const connectionTree = new RowsProvider();
+  const issuesTree = new RowsProvider();
+  const localChecksTree = new RowsProvider();
+  const welcome: { connection: string | null; issues: string | null } = {
+    connection: null,
+    issues: null,
+  };
+  /** The last link opened, and the last settings search, for the integration tests. */
+  const lastOpened: { external: string | null; settings: string | null } = {
+    external: null,
+    settings: null,
+  };
+  const openLink = async (url: string): Promise<void> => {
+    if (testMode) {
+      lastOpened.external = url;
+      return;
+    }
+    await vscode.env.openExternal(vscode.Uri.parse(url));
+  };
+  const openSettings = async (query: string): Promise<void> => {
+    lastOpened.settings = query;
+    await vscode.commands.executeCommand('workbench.action.openSettings', query);
+  };
+  const renderViews = (): void => {
+    const shown = folderView.shown();
+    const next = connectionWelcome(shown);
+    welcome.connection = next;
+    connectionTree.set(connectionRows(shown, (iso) => new Date(iso).toLocaleString()));
+    localChecksTree.set(engineRows(shown.engines));
+    const bound =
+      shown.gate === null &&
+      shown.binding?.state !== undefined &&
+      (shown.binding.state === 'connected' || shown.binding.state === 'limited');
+    void vscode.commands.executeCommand('setContext', 'qualor.view.welcome', next ?? '');
+    void vscode.commands.executeCommand('setContext', 'qualor.view.bound', bound);
+  };
+  const viewsChange = folderView.onChange(renderViews);
+  renderViews();
   /** The window focus, a branch change, the 10-minute timer and qualor.refresh end here (E9). */
   const refreshAll = (): void => {
     client.notify(REFRESH, {});
@@ -550,6 +603,13 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     output,
     client,
     statusBar,
+    viewsChange,
+    connectionTree,
+    issuesTree,
+    localChecksTree,
+    vscode.window.registerTreeDataProvider('qualor.connection', connectionTree),
+    vscode.window.registerTreeDataProvider('qualor.issues', issuesTree),
+    vscode.window.registerTreeDataProvider('qualor.localChecks', localChecksTree),
     refreshTriggers(refreshAll, (message, error) => {
       output.warn(message, error);
     }),
@@ -607,6 +667,18 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
         : refreshAll(),
     ),
     vscode.commands.registerCommand(COMMANDS.selectProject, () => selectProject()),
+    vscode.commands.registerCommand(COMMANDS.openInQualor, async () => {
+      const b = folderView.shown().binding;
+      if (b === null || b.serverUrl === null || b.project === null || b.branch === null) return;
+      await openLink(branchUrl(b.serverUrl, b.project.id, b.branch.id));
+    }),
+    vscode.commands.registerCommand(COMMANDS.openSettings, () =>
+      openSettings('@ext:' + EXTENSION_ID),
+    ),
+    vscode.commands.registerCommand(COMMANDS.engineOpen, async (engine: string, state: string) => {
+      if (state === 'off') await openSettings(`qualor.localAnalysis.${engine}`);
+      else output.show(true);
+    }),
   );
   void client.start();
   // After the start began: the item shows "starting", not the initial "stopped".
@@ -637,7 +709,17 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
           ? (edit) => vscode.workspace.applyEdit(edit)
           : () => Promise.resolve(answer);
     },
+    views: () => ({
+      connection: connectionTree.current(),
+      localChecks: localChecksTree.current(),
+      issues: issuesTree.current(),
+      welcome: { ...welcome },
+    }),
+    lastExternal: () => lastOpened.external,
+    lastSettingsQuery: () => lastOpened.settings,
     resetUi: () => {
+      lastOpened.external = null;
+      lastOpened.settings = null;
       picker.reset();
       statusBar.reset();
       bindingStore.reset();

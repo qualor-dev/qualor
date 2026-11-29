@@ -22,12 +22,14 @@ import {
 import {
   AI,
   BINDING,
+  ENGINES,
   RULE_DESCRIPTION,
   SELECT_PROJECT,
   TOKEN_EXPIRED,
   TRANSITION,
   type AiParams,
   type AiResult,
+  type EnginesParams,
   type QualorBinding,
   type QualorDiagnosticData,
   type RuleDescriptionParams,
@@ -291,6 +293,10 @@ connection.onNotification('stub/crash', () => {
 connection.onNotification('stub/binding', (binding: QualorBinding) => {
   aiAvailable = binding.aiAvailable;
   void connection.sendNotification(BINDING, binding);
+});
+
+connection.onNotification('stub/engines', (params: EnginesParams) => {
+  void connection.sendNotification(ENGINES, params);
 });
 
 connection.onNotification('stub/selectProject', (params: SelectProjectParams) => {

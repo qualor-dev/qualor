@@ -18,8 +18,10 @@ import {
 } from 'vscode-languageclient/node';
 import {
   BINDING,
+  ENGINES,
   SELECT_PROJECT,
   TOKEN_EXPIRED,
+  type EnginesParams,
   type InitializationOptions,
   type QualorBinding,
   type QualorSettings,
@@ -51,6 +53,7 @@ export interface QualorClientDeps {
   command: () => ServerCommand;
   settingsFor: (scopeUri: string | undefined) => QualorSettings;
   onBinding: (b: QualorBinding) => void;
+  onEngines: (p: EnginesParams) => void;
   onTokenExpired: (serverUrl: string) => void;
   onSelectProject: (
     p: SelectProjectParams,
@@ -232,6 +235,9 @@ export class QualorClient implements vscode.Disposable {
     owner.client = client;
     client.onNotification(BINDING, (binding: QualorBinding) => {
       this.deps.onBinding(binding);
+    });
+    client.onNotification(ENGINES, (params: EnginesParams) => {
+      this.deps.onEngines(params);
     });
     client.onNotification(TOKEN_EXPIRED, (params: TokenExpiredParams) => {
       this.deps.onTokenExpired(params.serverUrl);
