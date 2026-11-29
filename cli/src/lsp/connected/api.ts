@@ -1,4 +1,5 @@
 import {
+  FIX_BOUNDS,
   QUALITIES,
   RULE_SCOPES,
   SEVERITIES,
@@ -84,11 +85,24 @@ export interface RuleInfo {
   descriptionMd: string | null;
   helpUri: string | null;
 }
+/** The server's fix answer (server/src/llm/dto.ts), checked against FIX_BOUNDS. */
+export type FixAnswer =
+  | {
+      kind: 'fix';
+      status: 'fixed';
+      startLine: number;
+      endLine: number;
+      original: string[];
+      replacement: string[];
+      explanation: string;
+    }
+  | { kind: 'fix'; status: 'not_applicable'; explanation: string };
 export interface AiRequestView {
   id: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed';
   error: { code: string } | null;
-  result: { kind: 'explain'; summary: string; explanation: string; howToFix: string } | null;
+  result:
+    { kind: 'explain'; summary: string; explanation: string; howToFix: string } | FixAnswer | null;
 }
 
 /** A non-2xx answer (a redirect included), or no token to send (`status` 401, `NOT_SIGNED_IN`). */
@@ -128,7 +142,7 @@ export interface ConnectedApi {
   organizationAi(
     orgId: string,
     signal?: AbortSignal,
-  ): Promise<{ enabled: boolean; explain: boolean }>;
+  ): Promise<{ enabled: boolean; explain: boolean; fix: boolean }>;
   issues(branchId: string, paths: readonly string[], signal?: AbortSignal): Promise<ServerIssue[]>;
   rule(key: string, orgId: string, signal?: AbortSignal): Promise<RuleInfo | null>;
   transition(
@@ -138,6 +152,10 @@ export interface ConnectedApi {
     signal?: AbortSignal,
   ): Promise<void>;
   aiExplain(
+    issueId: string,
+    signal?: AbortSignal,
+  ): Promise<{ request: AiRequestView; retryAfterMs: number | null }>;
+  aiFix(
     issueId: string,
     signal?: AbortSignal,
   ): Promise<{ request: AiRequestView; retryAfterMs: number | null }>;
@@ -212,7 +230,7 @@ const ruleSchema = z.looseObject({
 });
 const orgAiSchema = z.looseObject({
   enabled: z.boolean(),
-  features: z.looseObject({ explain: z.boolean() }),
+  features: z.looseObject({ explain: z.boolean(), fix: z.boolean().optional() }),
 });
 const explainResultSchema = z.looseObject({
   kind: z.literal('explain'),
@@ -220,6 +238,30 @@ const explainResultSchema = z.looseObject({
   explanation: z.string(),
   howToFix: z.string(),
 });
+const fixLine = z.string().max(FIX_BOUNDS.maxLineChars);
+/** A line of the snippet, split on \r?\n: no \n, and a lone trailing \r may stay (locateFix drops it). */
+const originalLine = fixLine.refine((line) => !line.includes('\n'));
+/** A line the editor inserts: no line break, as the server's checkFix refuses one. */
+const replacementLine = fixLine.refine((line) => !/[\r\n]/.test(line));
+const fixExplanation = z.string().max(4_000);
+const fixResultSchema = z.union([
+  z
+    .looseObject({
+      kind: z.literal('fix'),
+      status: z.literal('fixed'),
+      startLine: z.int().min(1),
+      endLine: z.int(),
+      original: z.array(originalLine).max(FIX_BOUNDS.maxRangeLines),
+      replacement: z.array(replacementLine).max(FIX_BOUNDS.maxReplacementLines),
+      explanation: fixExplanation,
+    })
+    .refine((r) => r.endLine >= r.startLine && r.endLine - r.startLine + 1 === r.original.length),
+  z.looseObject({
+    kind: z.literal('fix'),
+    status: z.literal('not_applicable'),
+    explanation: fixExplanation,
+  }),
+]);
 const aiRequestSchema = z.looseObject({
   id: z.string(),
   status: z.enum(['queued', 'running', 'succeeded', 'failed']),
@@ -248,20 +290,35 @@ function badAnswer(res: HttpResponse, what: string): ApiError {
   return new ApiError(res.status, 'INVALID_RESPONSE', `the server sent an invalid ${what}`, null);
 }
 
+function aiResult(raw: unknown): AiRequestView['result'] {
+  const explained = explainResultSchema.safeParse(raw);
+  if (explained.success) {
+    const { summary, explanation, howToFix } = explained.data;
+    return { kind: 'explain', summary, explanation, howToFix };
+  }
+  const fixed = fixResultSchema.safeParse(raw);
+  if (!fixed.success) return null;
+  const f = fixed.data;
+  if (f.status === 'not_applicable') {
+    return { kind: 'fix', status: 'not_applicable', explanation: f.explanation };
+  }
+  return {
+    kind: 'fix',
+    status: 'fixed',
+    startLine: f.startLine,
+    endLine: f.endLine,
+    original: f.original,
+    replacement: f.replacement,
+    explanation: f.explanation,
+  };
+}
+
 function aiView(raw: z.infer<typeof aiRequestSchema>): AiRequestView {
-  const result = explainResultSchema.safeParse(raw.result);
   return {
     id: raw.id,
     status: raw.status,
     error: raw.error === null ? null : { code: raw.error.code },
-    result: result.success
-      ? {
-          kind: 'explain',
-          summary: result.data.summary,
-          explanation: result.data.explanation,
-          howToFix: result.data.howToFix,
-        }
-      : null,
+    result: aiResult(raw.result),
   };
 }
 
@@ -504,7 +561,11 @@ export function httpConnectedApi(o: {
         'AI settings',
         signal,
       );
-      return { enabled: ai.enabled, explain: ai.enabled && ai.features.explain };
+      return {
+        enabled: ai.enabled,
+        explain: ai.enabled && ai.features.explain,
+        fix: ai.enabled && ai.features.fix === true,
+      };
     },
     async issues(branchId, paths, signal) {
       if (paths.length > MAX_PATHS_PER_CALL) {
@@ -576,6 +637,18 @@ export function httpConnectedApi(o: {
           {
             method: 'POST',
             path: `${API}/issues/${pathSegment(issueId)}/ai/explain`,
+            json: { refresh: false },
+          },
+          signal,
+        ),
+      );
+    },
+    async aiFix(issueId, signal) {
+      return aiAnswer(
+        await call(
+          {
+            method: 'POST',
+            path: `${API}/issues/${pathSegment(issueId)}/ai/fix`,
             json: { refresh: false },
           },
           signal,

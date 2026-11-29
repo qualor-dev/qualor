@@ -280,6 +280,16 @@
                   ></code
                 ></a
               >
+              @if (projectKey(); as key) {
+                <button
+                  type="button"
+                  class="btn btn-link open-in-vscode"
+                  i18n="@@issue.openInVsCode"
+                  (click)="openInVsCode(i, key)"
+                >
+                  Open in VS Code
+                </button>
+              }
             </dd>
           }
           <dt i18n="@@issue.details.firstSeen">First seen</dt>

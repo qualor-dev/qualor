@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import type {
   AiRequestView,
+  FixAnswer,
   BranchInfo,
   ConnectedApi,
   ProfileRow,
@@ -16,7 +17,8 @@ export type FakeBranch = BranchInfo & { projectId: string };
 export type FakeIssue = ServerIssue & { branchId: string };
 /** `source` as the server's profile rows carry it: only `profile` and `inherited` rows are set by a chain. */
 export type FakeProfileRow = ProfileRow & { source: 'profile' | 'inherited' | 'default' };
-export type FakeAiRequest = AiRequestView & { issueId: string };
+/** `feature` is `explain` when absent. */
+export type FakeAiRequest = AiRequestView & { issueId: string; feature?: 'explain' | 'fix' };
 
 export interface FakeQualorState {
   version: string;
@@ -30,11 +32,13 @@ export interface FakeQualorState {
   /** By profile id. */
   profileRows: Record<string, FakeProfileRow[]>;
   /** By organization id. */
-  ai: Record<string, { enabled: boolean; explain: boolean }>;
+  ai: Record<string, { enabled: boolean; explain: boolean; fix?: boolean }>;
   /** By rule key; an unknown key is a 404. */
   rules: Record<string, RuleInfo>;
   /** By request id. A POST adds a queued one; each poll advances it queued, running, succeeded. */
   aiRequests: Record<string, FakeAiRequest>;
+  /** The result a fix request ends with. */
+  fixResult: FixAnswer;
   /** By the remote exactly as the client sends it. */
   repositories: Record<string, ProjectRef[]>;
   /** Items per page (the server's maximum is 500), to force paging. */
@@ -83,6 +87,7 @@ const PROJECT_ROUTES: readonly (keyof ConnectedApi)[] = [
   'rule',
   'transition',
   'aiExplain',
+  'aiFix',
   'aiRequest',
 ];
 
@@ -112,6 +117,7 @@ function routeOf(method: string, parts: readonly string[], url: URL): keyof Conn
   if (method === 'POST' && a === 'issues' && b !== undefined) {
     if (c === 'transition' && d === undefined) return 'transition';
     if (c === 'ai' && d === 'explain') return 'aiExplain';
+    if (c === 'ai' && d === 'fix') return 'aiFix';
   }
   return null;
 }
@@ -155,6 +161,15 @@ export async function startFakeQualor(
     ai: {},
     rules: {},
     aiRequests: {},
+    fixResult: {
+      kind: 'fix',
+      status: 'fixed',
+      startLine: 1,
+      endLine: 1,
+      original: ['const a = eval(x);'],
+      replacement: ['const a = JSON.parse(x);'],
+      explanation: 'Parse the text instead of running it',
+    },
     repositories: {},
     pageSize: 500,
     redirect: null,
@@ -226,7 +241,7 @@ export async function startFakeQualor(
   const aiDto = (r: FakeAiRequest) => ({
     id: r.id,
     issueId: r.issueId,
-    feature: 'explain',
+    feature: r.feature ?? 'explain',
     status: r.status,
     error: r.error === null ? null : { code: r.error.code, detail: null },
     result: r.result,
@@ -299,7 +314,11 @@ export async function startFakeQualor(
         const ai = full.ai[parts[1] ?? ''] ?? { enabled: false, explain: false };
         return json(res, 200, {
           enabled: ai.enabled,
-          features: { explain: ai.explain, triage: false, fix: false },
+          features: {
+            explain: ai.explain,
+            triage: false,
+            ...(ai.fix !== undefined && { fix: ai.fix }),
+          },
         });
       }
       case 'issues': {
@@ -336,22 +355,31 @@ export async function startFakeQualor(
         issue.status = to;
         return json(res, 200, issueDto(issue));
       }
-      case 'aiExplain': {
+      case 'aiExplain':
+      case 'aiFix': {
+        const feature = route === 'aiFix' ? 'fix' : 'explain';
         const issueId = parts[1] ?? '';
         if (!full.issues.some((i) => i.id === issueId)) return notFound();
         const cached = Object.values(full.aiRequests).find(
-          (r) => r.issueId === issueId && r.status === 'succeeded',
+          (r) =>
+            r.issueId === issueId &&
+            (r.feature ?? 'explain') === feature &&
+            r.status === 'succeeded',
         );
         if (cached !== undefined) return json(res, 200, aiDto(cached));
         // As the real route: the request already in flight for this issue and feature.
         const inFlight = Object.values(full.aiRequests).find(
-          (r) => r.issueId === issueId && (r.status === 'queued' || r.status === 'running'),
+          (r) =>
+            r.issueId === issueId &&
+            (r.feature ?? 'explain') === feature &&
+            (r.status === 'queued' || r.status === 'running'),
         );
         if (inFlight !== undefined) return json(res, 202, aiDto(inFlight));
         aiCount += 1;
         const created: FakeAiRequest = {
           id: `ai-request-${aiCount}`,
           issueId,
+          feature,
           status: 'queued',
           error: null,
           result: null,
@@ -368,12 +396,15 @@ export async function startFakeQualor(
         if (r.status === 'queued') r.status = 'running';
         else if (r.status === 'running') {
           r.status = 'succeeded';
-          r.result = {
-            kind: 'explain',
-            summary: 'A summary',
-            explanation: 'An explanation',
-            howToFix: 'A fix',
-          };
+          r.result =
+            r.feature === 'fix'
+              ? full.fixResult
+              : {
+                  kind: 'explain',
+                  summary: 'A summary',
+                  explanation: 'An explanation',
+                  howToFix: 'A fix',
+                };
         }
         return json(
           res,

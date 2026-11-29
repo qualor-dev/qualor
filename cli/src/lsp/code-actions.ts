@@ -26,7 +26,12 @@ export function codeActionsFor(params: CodeActionParams, extension: LspExtension
       command: { title, command: SHOW_RULE_COMMAND, arguments: [parsed.data] },
       diagnostics: [diagnostic],
     });
-    more.push(...extension.codeActions(parsed.data));
+    more.push(
+      ...extension.codeActions(parsed.data, {
+        uri: params.textDocument.uri,
+        line: diagnostic.range.start.line,
+      }),
+    );
   }
   return [...showRule, ...more];
 }

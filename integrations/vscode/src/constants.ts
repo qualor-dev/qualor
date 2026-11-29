@@ -16,6 +16,7 @@ export const COMMANDS = {
   markFalsePositive: 'qualor.markFalsePositive',
   markWontFix: 'qualor.markWontFix',
   explain: 'qualor.explain',
+  suggestFix: 'qualor.suggestFix',
 } as const;
 
 export const SECRET_KEYS = {

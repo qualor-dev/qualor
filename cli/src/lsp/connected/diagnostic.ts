@@ -80,21 +80,40 @@ export function shownToDiagnostic(s: ShownFinding, ctx: DiagnosticContext): Diag
   };
 }
 
+/** Where the diagnostic is: the request's document and the line of its range start (0-based). */
+export interface CodeActionAt {
+  uri: string;
+  line: number;
+}
+
 function action(title: string, command: string, data: QualorDiagnosticData): CodeAction {
   return { title, kind: CodeActionKind.QuickFix, command: { title, command, arguments: [data] } };
 }
 
 /**
  * Contracts C7 server actions. Trivy's transitions need a reason the 0.18 client does not collect,
- * so false positive and won't fix are not offered for it; explain is offered whenever AI is available.
+ * so false positive and won't fix are not offered for it; explain and the fix suggestion are offered
+ * when the organisation's AI has that feature on.
  */
-export function serverActions(data: QualorDiagnosticData, aiAvailable: boolean): CodeAction[] {
+export function serverActions(
+  data: QualorDiagnosticData,
+  ai: { explain: boolean; fix: boolean },
+  at: CodeActionAt,
+): CodeAction[] {
   if (data.issueId === undefined) return [];
   const actions: CodeAction[] = [];
   if (data.engine !== 'trivy') {
     actions.push(action('Qualor: Mark as false positive', 'qualor.markFalsePositive', data));
     actions.push(action("Qualor: Mark as won't fix", 'qualor.markWontFix', data));
   }
-  if (aiAvailable) actions.push(action('Qualor: Explain with AI', 'qualor.explain', data));
+  if (ai.explain) actions.push(action('Qualor: Explain with AI', 'qualor.explain', data));
+  if (ai.fix) {
+    const title = 'Qualor: Suggest a fix with AI';
+    actions.push({
+      title,
+      kind: CodeActionKind.QuickFix,
+      command: { title, command: 'qualor.suggestFix', arguments: [data, at] },
+    });
+  }
   return actions;
 }

@@ -44,8 +44,8 @@ export interface LspExtension {
   attach(host: LspHost): void;
   /** Merge, profile, verdicts. */
   diagnostics(input: DiagnosticsInput, token: CancellationToken): Promise<Diagnostic[]>;
-  /** markFalsePositive, markWontFix, explain. */
-  codeActions(data: QualorDiagnosticData): CodeAction[];
+  /** markFalsePositive, markWontFix, explain, suggestFix; `at` is the diagnostic's document and line. */
+  codeActions(data: QualorDiagnosticData, at: { uri: string; line: number }): CodeAction[];
   /**
    * Added, removed, settings or qualor.yml changed. A folder with `settingsReady: false` (one added
    * while its first settings pull is open) holds the defaults; once its settings are applied it is

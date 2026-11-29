@@ -140,11 +140,13 @@ describe('shownToDiagnostic', () => {
 });
 
 describe('serverActions', () => {
+  const AT = { uri: 'file:///w/src/a.ts', line: 1 };
+  const AI = { explain: true, fix: false };
   const ids = (a: CodeAction[]): (string | undefined)[] => a.map((x) => x.command?.command);
 
   it("offers false positive and won't fix for an issue, explain only when AI is available, nothing without an issue id", () => {
     const withId = { ...DATA, issueId: ID };
-    const all = serverActions(withId, true);
+    const all = serverActions(withId, AI, AT);
     expect(ids(all)).toEqual(['qualor.markFalsePositive', 'qualor.markWontFix', 'qualor.explain']);
     expect(all.map((a) => a.title)).toEqual([
       'Qualor: Mark as false positive',
@@ -154,17 +156,46 @@ describe('serverActions', () => {
     expect(all.every((a) => a.kind === 'quickfix' && a.command?.arguments?.[0] === withId)).toBe(
       true,
     );
-    expect(ids(serverActions(withId, false))).toEqual([
+    expect(ids(serverActions(withId, { explain: false, fix: false }, AT))).toEqual([
       'qualor.markFalsePositive',
       'qualor.markWontFix',
     ]);
-    expect(serverActions(DATA, true)).toEqual([]);
+    expect(serverActions(DATA, AI, AT)).toEqual([]);
   });
 
-  it("never offers false positive or won't fix for a Trivy issue, and still offers explain with AI on", () => {
-    expect(ids(serverActions({ ...DATA, engine: 'trivy', issueId: ID }, true))).toEqual([
+  it('offers the fix action only when fix is on, with the data and where the diagnostic is', () => {
+    const withId = { ...DATA, issueId: ID };
+    const all = serverActions(withId, { explain: true, fix: true }, AT);
+    expect(ids(all)).toEqual([
+      'qualor.markFalsePositive',
+      'qualor.markWontFix',
       'qualor.explain',
+      'qualor.suggestFix',
     ]);
-    expect(serverActions({ ...DATA, engine: 'trivy', issueId: ID }, false)).toEqual([]);
+    expect(all[3]).toEqual({
+      title: 'Qualor: Suggest a fix with AI',
+      kind: 'quickfix',
+      command: {
+        title: 'Qualor: Suggest a fix with AI',
+        command: 'qualor.suggestFix',
+        arguments: [withId, { uri: 'file:///w/src/a.ts', line: 1 }],
+      },
+    });
+    expect(ids(serverActions(withId, { explain: true, fix: false }, AT))).not.toContain(
+      'qualor.suggestFix',
+    );
+    expect(ids(serverActions(withId, { explain: false, fix: true }, AT))).toContain(
+      'qualor.suggestFix',
+    );
+    expect(serverActions(DATA, { explain: true, fix: true }, AT)).toEqual([]);
+  });
+
+  it("never offers false positive or won't fix for a Trivy issue, and still offers the AI actions", () => {
+    const trivy = { ...DATA, engine: 'trivy', issueId: ID };
+    expect(ids(serverActions(trivy, { explain: true, fix: true }, AT))).toEqual([
+      'qualor.explain',
+      'qualor.suggestFix',
+    ]);
+    expect(serverActions(trivy, { explain: false, fix: false }, AT)).toEqual([]);
   });
 });

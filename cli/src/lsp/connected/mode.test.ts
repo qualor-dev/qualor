@@ -52,6 +52,7 @@ const OTHER = '00000000-0000-7000-8000-000000000011';
 const ISSUE = '00000000-0000-7000-8000-0000000000a1';
 const KEY = 'acme/x';
 const REL = 'src/a.ts';
+const AT = { uri: 'file:///w/src/a.ts', line: 0 };
 const TEXT = ['const a = 1;', 'eval(x);', 'const b = 2;'].join('\n');
 const LINES = splitSourceLines(TEXT);
 const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
@@ -1048,7 +1049,7 @@ describe('ConnectedMode', () => {
       expect(data.issueId).toBe(ISSUE);
       const marks = () =>
         mode
-          .codeActions(data)
+          .codeActions(data, AT)
           .map((a) => a.command?.command)
           .filter((c) => c !== 'qualor.explain');
       expect(marks()).toEqual(['qualor.markFalsePositive', 'qualor.markWontFix']);
@@ -1458,7 +1459,7 @@ describe('ConnectedMode', () => {
       mode.ai({ folderUri: FOLDER, issueId: 'x', feature: 'explain' }, quiet()),
     ).rejects.toBeInstanceOf(InvalidParamsError);
     await expect(
-      mode.ai({ folderUri: FOLDER, issueId: ISSUE, feature: 'fix' } as never, quiet()),
+      mode.ai({ folderUri: FOLDER, issueId: ISSUE, feature: 'triage' } as never, quiet()),
     ).rejects.toBeInstanceOf(InvalidParamsError);
     await expect(
       mode.ruleDescription({ folderUri: FOLDER, ruleKey: 1 } as never),
@@ -1519,6 +1520,37 @@ describe('ConnectedMode', () => {
     expect(port.lastBinding(FOLDER)?.project).toBeNull();
   });
 
+  it.each([
+    ['fix is on', { enabled: true, explain: true, fix: true }, true],
+    ['fix is off', { enabled: true, explain: true, fix: false }, false],
+    ['an older server sends no fix field', { enabled: true, explain: true }, false],
+    ['the organisation switched AI off', { enabled: false, explain: true, fix: true }, false],
+  ])('offers the fix action only when fix is on (%s)', async (_name, ai, fix) => {
+    const { mode, pull } = await bound({ state: { ai: { [ORG]: ai } } });
+    const [d] = await pull();
+    const data = d!.data as QualorDiagnosticData;
+    const actions = mode.codeActions(data, { uri: 'file:///w/src/a.ts', line: 7 });
+    expect(actions.map((a) => a.command?.command)).toEqual(
+      fix
+        ? ['qualor.markFalsePositive', 'qualor.markWontFix', 'qualor.explain', 'qualor.suggestFix']
+        : [
+            'qualor.markFalsePositive',
+            'qualor.markWontFix',
+            ...(ai.enabled ? ['qualor.explain'] : []),
+          ],
+    );
+    if (fix) {
+      expect(actions[3]).toMatchObject({
+        title: 'Qualor: Suggest a fix with AI',
+        kind: 'quickfix',
+        command: {
+          command: 'qualor.suggestFix',
+          arguments: [data, { uri: 'file:///w/src/a.ts', line: 7 }],
+        },
+      });
+    }
+  });
+
   it('offers the server actions on a server issue and describes its rule', async () => {
     const { mode, f, pull } = await bound({
       state: {
@@ -1534,10 +1566,13 @@ describe('ConnectedMode', () => {
     });
     const [d] = await pull();
     expect(
-      mode.codeActions(d!.data as QualorDiagnosticData).map((a) => a.command?.command),
+      mode.codeActions(d!.data as QualorDiagnosticData, AT).map((a) => a.command?.command),
     ).toEqual(['qualor.markFalsePositive', 'qualor.markWontFix', 'qualor.explain']);
     expect(
-      mode.codeActions({ ...(d!.data as QualorDiagnosticData), folderUri: 'file:///elsewhere' }),
+      mode.codeActions(
+        { ...(d!.data as QualorDiagnosticData), folderUri: 'file:///elsewhere' },
+        AT,
+      ),
     ).toEqual([]);
     const described = await mode.ruleDescription({ folderUri: FOLDER, ruleKey: 'eslint:no-eval' });
     expect(described).toMatchObject({ title: 'No eval' });

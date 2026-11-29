@@ -45,6 +45,12 @@ export interface QualorDiagnosticData {
   folderUri: string;
 }
 
+/** C7: the second argument of `qualor.suggestFix`, the document and the diagnostic's start line (0-based). */
+export interface CodeActionAt {
+  uri: string;
+  line: number;
+}
+
 /** C8, client to server. `accessToken: null` clears. */
 export interface SetTokenParams {
   serverUrl: string;
@@ -73,12 +79,18 @@ export interface TransitionParams {
 export type FailureResult = { ok: false; status: number; code: string | null; title: string };
 export type TransitionResult = { ok: true } | FailureResult;
 
-export interface AiParams {
-  folderUri: string;
-  issueId: string;
-  feature: 'explain';
+/** A fix the server proposes: replace lines startLine..endLine (1-based, inclusive) with replacement. */
+export interface AiFix {
+  startLine: number;
+  endLine: number;
+  original: string[];
+  replacement: string[];
 }
-export type AiResult = { ok: true; markdown: string } | FailureResult;
+
+export type AiParams = { folderUri: string; issueId: string; feature: 'explain' | 'fix' };
+export type AiExplainResult = { ok: true; markdown: string };
+export type AiFixResult = { ok: true; explanation: string; fix: AiFix | null };
+export type AiResult = AiExplainResult | AiFixResult | FailureResult;
 
 /** C8, server to client. */
 export interface TokenExpiredParams {

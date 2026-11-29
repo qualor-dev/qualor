@@ -1169,6 +1169,16 @@ export class AzureDevOpsClient {
     return repositoryOf(await this.#get(`/_apis/git/repositories/${id.toLowerCase()}`, repository));
   }
 
+  /** One repository by its project's and its own name (not id); every segment is URL-encoded. */
+  async repositoryByName(project: string, name: string): Promise<AzureRepository> {
+    // eslint-disable-next-line no-control-regex
+    if ([project, name].some((s) => /^\.{0,2}$|[/\\\u0000-\u001f\u007f]/.test(s))) {
+      throw new AzureError('refused', AZURE_TEXT.repositoryId, { reason: 'invalid_input' });
+    }
+    const path = `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(name)}`;
+    return repositoryOf(await this.#get(path, repository));
+  }
+
   /** `/_apis/git/repositories/<id>`: the id checked and lower-cased, so no path can be injected. */
   #repositoryPath(id: string): string {
     if (!AZURE_REPOSITORY_ID.test(id)) {

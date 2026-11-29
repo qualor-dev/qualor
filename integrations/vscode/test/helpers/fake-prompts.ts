@@ -17,6 +17,8 @@ export class FakePrompts implements Prompts {
   readonly confirmAnswers: boolean[] = [];
   /** Queued quickPick answers: the index of the item to pick (undefined, or an empty queue, dismisses). */
   readonly quickPickIndexes: Array<number | undefined> = [];
+  /** When set, choose() answers after it: plays what the user does while the question is shown. */
+  onChoose: ((message: string, actions: readonly string[]) => Promise<void>) | null = null;
   /** Called with each URL passed to openExternal: plays the browser. */
   onOpen: (url: string) => void = () => undefined;
   openResult = true;
@@ -51,7 +53,9 @@ export class FakePrompts implements Prompts {
 
   choose<T extends string>(message: string, actions: readonly T[]): Promise<T | undefined> {
     this.record('choose', message, actions);
-    return Promise.resolve(this.chooseAnswers.shift() as T | undefined);
+    const answer = (): T | undefined => this.chooseAnswers.shift() as T | undefined;
+    if (this.onChoose === null) return Promise.resolve(answer());
+    return this.onChoose(message, actions).then(answer);
   }
 
   info(message: string): void {

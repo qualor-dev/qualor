@@ -244,6 +244,48 @@ describe('connectedExtension over LSP', () => {
     expect(asked[0]!.candidates.map((c) => c.id)).toEqual([PROJECT, OTHER]);
   });
 
+  it('answers qualor/ai for a fix and offers the fix action where the organisation has it on', async () => {
+    const fake = await startServer({
+      ai: { [ORG]: { enabled: true, explain: true, fix: true } },
+      aiRequests: {
+        'fix-1': {
+          id: 'fix-1',
+          issueId: ISSUE,
+          feature: 'fix',
+          status: 'succeeded',
+          error: null,
+          result: {
+            kind: 'fix',
+            status: 'fixed',
+            startLine: 2,
+            endLine: 2,
+            original: ['eval(x);'],
+            replacement: ['run(x);'],
+            explanation: 'Do not eval',
+          },
+        },
+      },
+    });
+    const l = await start(fake);
+    await l.notify('qualor/setToken', { serverUrl: fake.url, accessToken: TOKEN, kind: 'pat' });
+    await bindingUntil(l, (b) => b.state === 'connected' && b.aiAvailable);
+    expect(
+      await l.request('qualor/ai', { folderUri: REPO_URI, issueId: ISSUE, feature: 'fix' }),
+    ).toEqual({
+      ok: true,
+      explanation: 'Do not eval',
+      fix: { startLine: 2, endLine: 2, original: ['eval(x);'], replacement: ['run(x);'] },
+    });
+    await l.open(A_TS, 'typescript', SOURCE);
+    const [d] = await l.pullUntil(A_TS, (ds) => ds.length > 0);
+    const fix = (await l.codeActions(A_TS, [d!])).find(
+      (a) => a.command?.command === 'qualor.suggestFix',
+    );
+    expect(fix?.command?.arguments).toEqual([d!.data, { uri: A_TS, line: d!.range.start.line }]);
+    lsp = null;
+    expect(await l.shutdownAndExit()).toBe(0);
+  });
+
   it('cancels qualor/ai with $/cancelRequest', async () => {
     const fake = await startServer({ aiRetryAfter: ['10'] });
     const l = await start(fake);
@@ -391,7 +433,7 @@ describe('connectedExtension without a client', () => {
     vi.spyOn(ConnectedMode.prototype, 'codeActions').mockImplementation(() => {
       throw new Error('boom');
     });
-    expect(ext.codeActions(data)).toEqual([]);
+    expect(ext.codeActions(data, { uri: 'file:///repo/a.ts', line: 0 })).toEqual([]);
     await ext.dispose();
   });
 

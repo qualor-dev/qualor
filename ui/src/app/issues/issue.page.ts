@@ -41,6 +41,7 @@ import { safeHelpUri } from '../shared/links';
 import { RetryOffer } from '../shared/retry';
 import { AiPanel } from './ai-panel';
 import { SEVERITIES } from './issue-filters';
+import { openInVsCodeLink } from './open-in-editor';
 import { readRelatedLocations, type RelatedLocation } from './related-locations';
 import {
   allowedTargets,
@@ -141,6 +142,24 @@ export class IssuePage {
   /** The card the issue shows: Jira, Azure Boards or, while that is not known yet, neither. */
   protected trackerOf(issue: IssueDetail): 'jira' | 'boards' | null {
     return findingTracker(issue, this.boards.of(this.projectId())());
+  }
+
+  /** The project's key, when it is loaded: with a file path, it lets the issue open in VS Code. */
+  protected readonly projectKey = computed(() => this.project.current()?.key ?? null);
+
+  /** Hands the issue to the VS Code extension (a `vscode:` link is not bound to an `href`, which Angular would block). */
+  protected openInVsCode(i: IssueDetail, projectKey: string): void {
+    if (!i.path) return;
+    const location = this.document.location;
+    location.assign(
+      openInVsCodeLink({
+        server: location.origin,
+        projectKey,
+        path: i.path,
+        line: i.startLine ?? 1,
+        issueId: i.id,
+      }),
+    );
   }
 
   /** The directory (with its last slash) and the file name, so the name can stay whole. */

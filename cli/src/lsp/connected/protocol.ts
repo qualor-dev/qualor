@@ -52,9 +52,15 @@ export interface TransitionParams {
 export type Failure = { ok: false; status: number; code: string | null; title: string };
 export type TransitionResult = { ok: true } | Failure;
 
-export interface AiParams {
-  folderUri: string;
-  issueId: string;
-  feature: 'explain';
+/** A fix the server proposes: replace lines startLine..endLine (1-based, inclusive) with replacement. */
+export interface AiFix {
+  startLine: number;
+  endLine: number;
+  original: string[];
+  replacement: string[];
 }
-export type AiResult = { ok: true; markdown: string } | Failure;
+
+export type AiParams = { folderUri: string; issueId: string; feature: 'explain' | 'fix' };
+export type AiExplainResult = { ok: true; markdown: string };
+export type AiFixResult = { ok: true; explanation: string; fix: AiFix | null };
+export type AiResult = AiExplainResult | AiFixResult | Failure;

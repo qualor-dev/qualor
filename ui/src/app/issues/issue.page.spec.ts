@@ -1,5 +1,7 @@
+import { DOCUMENT } from '@angular/common';
 import { type ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { vi } from 'vitest';
 import {
   boardsLink,
   boardsProjectSettings,
@@ -247,6 +249,64 @@ describe('IssuePage', () => {
     );
     expect(terms).toEqual(['Severity', 'Status', 'Type', 'Software quality', 'Rule', 'First seen']);
     expect(root.querySelector('.code-window')).toBeNull();
+  });
+
+  describe('Open in VS Code', () => {
+    /** The page's document, with a `location` that records `assign` instead of leaving the page. */
+    function stubLocation() {
+      const assign = vi.fn();
+      const location = { origin: 'https://review.example.com', assign };
+      const doc = new Proxy(document, {
+        get(target, prop) {
+          if (prop === 'location') return location;
+          const value = Reflect.get(target, prop, target) as unknown;
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      // The outer beforeEach has already built the module: build it again with this document.
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [IssuePage],
+        providers: [
+          provideRouter([{ path: '**', children: [] }]),
+          provideFakeServer(server),
+          { provide: DOCUMENT, useValue: doc },
+        ],
+      });
+      TestBed.inject(SessionStore).set(me());
+      return assign;
+    }
+
+    it('opens the issue file at its line through the extension link', async () => {
+      const assign = stubLocation();
+      server.on('GET', '/api/v0/projects/p1', { body: { ...PROJECT, key: 'acme/shop' } });
+      const { root } = await render();
+      const button = buttonIn(root, 'Open in VS Code');
+      expect(button?.type).toBe('button');
+      expect(button?.hasAttribute('href')).toBe(false);
+      button!.click();
+      expect(assign).toHaveBeenCalledTimes(1);
+      expect(assign).toHaveBeenCalledWith(
+        'vscode://qualor.qualor-vscode/open?server=https%3A%2F%2Freview.example.com' +
+          `&project=acme%2Fshop&path=src%2Frefunds%2Flimits.ts&line=44&issue=${ID}`,
+      );
+    });
+
+    it('opens line 1 for an issue without a line', async () => {
+      const assign = stubLocation();
+      server.on('GET', `/api/v0/issues/${ID}`, { body: detail({ startLine: null }) });
+      server.on('GET', '/api/v0/projects/p1', { body: { ...PROJECT, key: 'acme/shop' } });
+      const { root } = await render();
+      buttonIn(root, 'Open in VS Code')!.click();
+      expect(assign.mock.calls[0]?.[0]).toContain('&line=1&');
+    });
+
+    it('shows no button for an issue without a path', async () => {
+      server.on('GET', `/api/v0/issues/${ID}`, { body: detail({ path: null, startLine: null }) });
+      server.on('GET', '/api/v0/projects/p1', { body: { ...PROJECT, key: 'acme/shop' } });
+      const { root } = await render();
+      expect(buttonIn(root, 'Open in VS Code')).toBeUndefined();
+    });
   });
 
   it('keeps the line number whole: it sits in its own no-wrap span after the path', async () => {

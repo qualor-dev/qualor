@@ -1,4 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest';
+import type * as CliDiagnostic from '../../../cli/src/lsp/connected/diagnostic';
 import type * as Cli from '../../../cli/src/lsp/connected/protocol';
 import type * as Ext from '../src/protocol';
 
@@ -19,6 +20,13 @@ describe('the wire types of the extension and of qualor lsp', () => {
     expectTypeOf<Ext.TransitionResult>().toEqualTypeOf<Cli.TransitionResult>();
     expectTypeOf<Ext.FailureResult>().toEqualTypeOf<Cli.Failure>();
     expectTypeOf<Ext.AiParams>().toEqualTypeOf<Cli.AiParams>();
+    expectTypeOf<Ext.AiFix>().toEqualTypeOf<Cli.AiFix>();
+    expectTypeOf<Ext.AiExplainResult>().toEqualTypeOf<Cli.AiExplainResult>();
+    expectTypeOf<Ext.AiFixResult>().toEqualTypeOf<Cli.AiFixResult>();
     expectTypeOf<Ext.AiResult>().toEqualTypeOf<Cli.AiResult>();
+  });
+
+  it("are the same for qualor.suggestFix's second argument (C7)", () => {
+    expectTypeOf<Ext.CodeActionAt>().toEqualTypeOf<CliDiagnostic.CodeActionAt>();
   });
 });

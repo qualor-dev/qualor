@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
-import { buildApp } from '../src/app';
+import { buildApp, type AppDeps } from '../src/app';
 import type { AuditRecorder } from '../src/audit/recorder';
 import { bootstrap } from '../src/auth/bootstrap';
 import { hashPassword } from '../src/auth/password';
@@ -63,6 +63,8 @@ export async function createTestContext(
     beforeReady?: (app: FastifyInstance) => void;
     /** The update check's answer, as main.ts gives it while telemetry is on. */
     updates?: UpdateSource;
+    /** The clients and cache `projects/by-repository` asks the SCM with (fakes). */
+    repositoryLookup?: AppDeps['repositoryLookup'];
   } = {},
 ): Promise<TestContext> {
   const database = await createTestDatabase();
@@ -94,6 +96,7 @@ export async function createTestContext(
     ...(loaded?.audit ? { audit: loaded.audit } : {}),
     ...(options.updates ? { updates: options.updates } : {}),
     scmRuntime: createScmRuntime(),
+    ...(options.repositoryLookup ? { repositoryLookup: options.repositoryLookup } : {}),
     checkReady: async () => true,
   });
   options.beforeReady?.(app);

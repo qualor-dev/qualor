@@ -46,7 +46,7 @@ const transitionSchema = z.object({
 const aiSchema = z.object({
   folderUri: z.string(),
   issueId: z.uuid(),
-  feature: z.literal('explain'),
+  feature: z.enum(['explain', 'fix']),
 });
 
 /** Validates request params; the message is fixed text, so it never echoes a value. */
@@ -191,21 +191,39 @@ export async function transition(
 
 export function answerMarkdown(view: AiRequestView): AiResult {
   const r = view.result;
-  if (r === null) return { ok: false, status: 0, code: null, title: UNREADABLE_TITLE };
+  if (r?.kind !== 'explain') return { ok: false, status: 0, code: null, title: UNREADABLE_TITLE };
   return {
     ok: true,
     markdown: `**${sanitizeMarkdown(r.summary.replace(/\s+/g, ' ').trim())}**\n\n${sanitizeMarkdown(r.explanation)}\n\n**How to fix**\n\n${sanitizeMarkdown(r.howToFix)}`,
   };
 }
 
+/** The fix of a succeeded request; a result that is not a fix answer is unreadable. */
+export function answerFix(view: AiRequestView): AiResult {
+  const r = view.result;
+  if (r?.kind !== 'fix') return { ok: false, status: 0, code: null, title: UNREADABLE_TITLE };
+  if (r.status === 'not_applicable') return { ok: true, explanation: r.explanation, fix: null };
+  return {
+    ok: true,
+    explanation: r.explanation,
+    fix: {
+      startLine: r.startLine,
+      endLine: r.endLine,
+      original: r.original,
+      replacement: r.replacement,
+    },
+  };
+}
+
 /**
- * Asks for an explanation and polls until it is there, waiting what the server says
+ * Asks for an explanation or a fix and polls until it is there, waiting what the server says
  * (`Retry-After`, default `AI_POLL_DEFAULT_MS`) for at most `AI_DEADLINE_MS`. An abort rejects
  * with an AbortError (the caller answers RequestCancelled); every other failure is a result.
  */
-export async function explain(
+export async function aiAnswer(
   api: ConnectedApi,
   issueId: string,
+  feature: AiParams['feature'],
   signal: AbortSignal,
   o: {
     origin?: string;
@@ -222,10 +240,14 @@ export async function explain(
   try {
     checkAbort();
     const started = now();
-    let { request: view, retryAfterMs } = await api.aiExplain(issueId);
+    let { request: view, retryAfterMs } = await (feature === 'fix'
+      ? api.aiFix(issueId)
+      : api.aiExplain(issueId));
     for (;;) {
       checkAbort();
-      if (view.status === 'succeeded') return answerMarkdown(view);
+      if (view.status === 'succeeded') {
+        return feature === 'fix' ? answerFix(view) : answerMarkdown(view);
+      }
       if (view.status === 'failed') {
         const code = view.error?.code ?? 'UNKNOWN';
         return {

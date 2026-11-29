@@ -3,6 +3,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { registerActions } from './actions/commands';
 import { callbackQuery, PendingSignIns, redirectUriOf } from './auth/authorize';
+import { BindingStore } from './bindings';
 import { QualorAuthProvider } from './auth/provider';
 import { TokenRefresher } from './auth/refresher';
 import type { SecretStore } from './auth/secret-store';
@@ -43,13 +44,13 @@ import {
 } from './settings/settings';
 import { createTestApi, type QualorTestApi } from './test-api';
 import { ProjectPicker } from './ui/project-picker';
+import { fileDeps, handleOpenLink, parseOpenLink } from './open-link';
 import { PromptsRef } from './ui/prompts';
 import { refreshTriggers } from './ui/refresh-triggers';
 import { StatusBar, type StatusItem } from './ui/status-bar';
 import { vscodePrompts } from './ui/vscode-prompts';
 import { MarkdownPanels } from './webview/panel';
 
-const OPEN_LATER = "Opening issues from Qualor's UI comes in a later version.";
 const PAT_SIGNED_OUT =
   'Signed out. Your personal access token stays valid until you revoke it in Qualor.';
 const CONFIRM_DETAIL =
@@ -193,9 +194,13 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
   const secrets = secretStore(context.secrets);
   const sessions = new SessionStore(secrets);
   const pending = new PendingSignIns(Date.now);
+  const bindingStore = new BindingStore();
   /** The dialogs every flow uses; the integration tests replace them through the test API. */
   const prompts = new PromptsRef(vscodePrompts());
   const panels = new MarkdownPanels(context.extensionUri);
+  /** How an AI fix is applied; the integration tests replace it through the test API. */
+  let applyEdit = (edit: vscode.WorkspaceEdit): Thenable<boolean> =>
+    vscode.workspace.applyEdit(edit);
   /** Read once: the LSP gets it as clientVersion, and E11 compares the CLI's version with it. */
   const packageVersion = (context.extension.packageJSON as { version?: unknown }).version;
   const version = typeof packageVersion === 'string' ? packageVersion : null;
@@ -271,6 +276,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
         gate(),
       ),
     onBinding: (binding) => {
+      bindingStore.set(binding);
       statusBar.setBinding(binding);
     },
     onTokenExpired: (serverUrl) => {
@@ -491,6 +497,36 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
 
   const provider = new QualorAuthProvider({ sessions, signIn: signInFlow, signOut: signOutOf });
 
+  /** An /open link: opens a file only inside a folder bound to its server and project. No request, sign-in or write. */
+  const openFromLink = async (query: string): Promise<void> => {
+    const link = parseOpenLink(query);
+    if ('problem' in link) {
+      prompts.error(`Qualor could not open this link: ${link.problem}`);
+      return;
+    }
+    await handleOpenLink(link, {
+      folders: folders().map((f) => ({ uri: f.uri, name: f.name })),
+      bindings: bindingStore,
+      prompts,
+      open: async (target, line) => {
+        const doc = await vscode.workspace.openTextDocument(target);
+        const at = Math.min(line, doc.lineCount) - 1;
+        const position = new vscode.Position(at, 0);
+        await vscode.window.showTextDocument(doc, {
+          preview: false,
+          selection: new vscode.Range(position, position),
+        });
+      },
+      hasSession: async (server) => (await sessions.read(server)) !== null,
+      trusted: () => vscode.workspace.isTrusted,
+      ...fileDeps({
+        stat: (target) => vscode.workspace.fs.stat(target),
+        file: (fsPath) => vscode.Uri.file(fsPath),
+        fileType: vscode.FileType.File,
+      }),
+    });
+  };
+
   /** Registered once. Never throws; it logs no part of the URI, only why an answer was ignored. */
   const uriHandler: vscode.UriHandler = {
     handleUri: (uri) => {
@@ -500,7 +536,9 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
           const answer = pending.deliver(callbackQuery(uri.query));
           if (answer.result === 'ignored') output.warn(ignored(answer.reason));
         } else if (uri.path === URI_OPEN_PATH) {
-          output.info(OPEN_LATER);
+          openFromLink(uri.query).catch((error: unknown) => {
+            output.error('Opening a link from Qualor failed.', error);
+          });
         }
       } catch {
         // A link from outside never breaks the extension.
@@ -520,7 +558,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     }),
     provider,
     panels,
-    registerActions({ client, prompts: () => prompts, panels }),
+    registerActions({ client, prompts: () => prompts, panels, applyEdit: (e) => applyEdit(e) }),
     { dispose: () => pusher.dispose() },
     vscode.authentication.registerAuthenticationProvider(
       AUTH_PROVIDER_ID,
@@ -550,6 +588,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     // A removed folder's server gets its token cleared; an added one gets it.
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       pushTokens();
+      bindingStore.prune(folders().map((f) => f.uri.toString()));
       statusBar.foldersChanged();
     }),
     // Returns nothing: a command's result reaches any extension that runs it.
@@ -592,9 +631,16 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     createSession: () => provider.createSession(),
     status: () => statusBar.current(),
     lastPanelHtml: (kind) => panels.lastHtml(kind),
+    stubApplyEdit: (answer) => {
+      applyEdit =
+        answer === null
+          ? (edit) => vscode.workspace.applyEdit(edit)
+          : () => Promise.resolve(answer);
+    },
     resetUi: () => {
       picker.reset();
       statusBar.reset();
+      bindingStore.reset();
     },
   });
 }

@@ -57,6 +57,7 @@ const COMMANDS: [string, string][] = [
   ['qualor.markFalsePositive', 'Mark as False Positive'],
   ['qualor.markWontFix', "Mark as Won't Fix"],
   ['qualor.explain', 'Explain Issue'],
+  ['qualor.suggestFix', 'Suggest a Fix with AI'],
 ];
 
 const SETTINGS: [string, Record<string, unknown>][] = [
@@ -229,7 +230,7 @@ describe('the extension manifest', () => {
     expect(pkg.version).toBe(VERSION.replace(/-.*$/, ''));
   });
 
-  it('contributes exactly the C7 commands, the four argument commands hidden from the palette', () => {
+  it('contributes exactly the C7 commands, the five argument commands hidden from the palette', () => {
     expect(pkg.contributes.commands).toEqual(
       COMMANDS.map(([command, title]) => ({ command, title, category: 'Qualor' })),
     );

@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   addMember,
@@ -13,10 +14,41 @@ import {
   type TestContext,
 } from '../../test/app';
 import { encryptionKey, encryptSecret } from '../crypto/secrets';
-import { scmConnections } from '../db/schema';
+import { grantProject } from '../../test/rbac';
+import { projects, scmConnections } from '../db/schema';
+import type { LookupClients } from '../projects/by-repository-scm';
+import { GitLabError } from '../scm/gitlab/client';
 import { SCM_TOKEN_AAD } from '../scm/connections';
 
+const AZURE_GUID = 'ab12cd34-0000-4000-8000-00000000abcd';
+
 describe('GET /projects/by-repository', () => {
+  /** What the fake SCM clients were asked: `gitlab:<path>` and `azure:<project>/<repository>`. */
+  const asked: string[] = [];
+  const clients: LookupClients = {
+    gitlab: () => ({
+      client: {
+        project: async (path) => {
+          asked.push(`gitlab:${path}`);
+          if (path === 'group/proj') return { id: 42 };
+          if (path === 'group/visible-one') return { id: 4001 };
+          if (path === 'group/hidden-one') return { id: 4002 };
+          throw new GitLabError('not_found', 'not found');
+        },
+      },
+    }),
+    azure: () => ({
+      client: {
+        repositoryByName: async (project, name) => {
+          asked.push(`azure:${project}/${name}`);
+          if (project === 'shop' && name === 'web') return { id: AZURE_GUID.toUpperCase() };
+          throw new GitLabError('not_found', 'not found');
+        },
+      },
+    }),
+  };
+  let gitlabById: { id: string; key: string };
+  let azureById: { id: string; key: string };
   let ctx: TestContext;
   let admin: Session;
   let outsider: Session;
@@ -43,7 +75,7 @@ describe('GET /projects/by-repository', () => {
   };
 
   beforeAll(async () => {
-    ctx = await createTestContext();
+    ctx = await createTestContext({ repositoryLookup: { clients } });
     admin = await login(ctx, 'admin', ADMIN_PASSWORD);
     defaultOrg = await organizationId(ctx, 'default');
     otherOrg = (
@@ -80,6 +112,26 @@ describe('GET /projects/by-repository', () => {
     githubId = github!.id;
     mapped = await createProject(ctx, admin, { organizationId: defaultOrg, key: 'byrepo/one' });
     await map(mapped.id, githubId, 'acme/api');
+    const [azure] = await ctx.db
+      .insert(scmConnections)
+      .values({
+        organizationId: defaultOrg,
+        provider: 'azure',
+        baseUrl: 'https://dev.azure.com/acme',
+        azureAuth: 'pat',
+        tokenEnc,
+      })
+      .returning();
+    const byId = async (key: string, connectionId: string, ref: string) => {
+      const p = await createProject(ctx, admin, { organizationId: defaultOrg, key });
+      await ctx.db
+        .update(projects)
+        .set({ scmConnectionId: connectionId, scmProjectRef: ref })
+        .where(eq(projects.id, p.id));
+      return p;
+    };
+    gitlabById = await byId('byrepo/by-gitlab-id', gitlabId, '42');
+    azureById = await byId('byrepo/by-azure-guid', azure!.id, AZURE_GUID);
   });
   afterAll(async () => {
     await ctx.close();
@@ -135,6 +187,66 @@ describe('GET /projects/by-repository', () => {
     const token = await createProjectToken(ctx, admin, mapped.id);
     const res = await get('git@github.com:acme/api.git', bearer(token));
     expect([res.statusCode, res.json().code]).toEqual([403, 'TOKEN_NOT_ALLOWED']);
+  });
+
+  it('finds the project mapped by a GitLab numeric id and by an Azure DevOps GUID', async () => {
+    const gitlab = await get('git@gitlab.example.com:group/proj.git');
+    expect(gitlab.statusCode).toBe(200);
+    expect(gitlab.json()).toEqual({
+      items: [
+        {
+          id: gitlabById.id,
+          key: 'byrepo/by-gitlab-id',
+          name: 'byrepo/by-gitlab-id',
+          organizationId: defaultOrg,
+        },
+      ],
+    });
+    const azure = await get('https://dev.azure.com/acme/shop/_git/web');
+    expect(azure.json().items.map((i: { id: string }) => i.id)).toEqual([azureById.id]);
+    expect(asked).toContain('gitlab:group/proj');
+    expect(asked).toContain('azure:shop/web');
+  });
+
+  it('asks the SCM only for callers who see an id-mapped project on the connection', async () => {
+    const before = asked.length;
+    expect((await get('git@gitlab.example.com:group/other.git')).json()).toEqual({ items: [] });
+    expect(asked.length).toBe(before + 1);
+    const hidden = await get('git@gitlab.example.com:group/third.git', outsider.headers);
+    expect(asked.length).toBe(before + 1);
+    // A name no earlier request asked for: no cached answer can stand in for the lookup.
+    const other = await get('https://dev.azure.com/acme/shop/_git/outsider-only', outsider.headers);
+    expect([hidden.json(), other.json()]).toEqual([{ items: [] }, { items: [] }]);
+    expect(asked.length).toBe(before + 1);
+  });
+
+  it('never returns a hidden project that shares a connection with a visible id-mapped one', async () => {
+    const [conn] = await ctx.db
+      .insert(scmConnections)
+      .values({
+        organizationId: defaultOrg,
+        provider: 'gitlab',
+        baseUrl: 'https://gitlab.example.com',
+        tokenEnc: encryptSecret(encryptionKey(ctx.config.secretKey), 'x', SCM_TOKEN_AAD),
+      })
+      .returning();
+    const place = async (key: string, ref: string) => {
+      const p = await createProject(ctx, admin, { organizationId: defaultOrg, key });
+      await ctx.db
+        .update(projects)
+        .set({ scmConnectionId: conn!.id, scmProjectRef: ref })
+        .where(eq(projects.id, p.id));
+      return p;
+    };
+    const visibleOne = await place('byrepo/visible-one', '4001');
+    await place('byrepo/hidden-one', '4002');
+    const u = await createUser(ctx, { username: 'byrepo-granted' });
+    await grantProject(ctx, visibleOne.id, u.id, 'viewer');
+    const granted = await login(ctx, u.username, u.password);
+    const hidden = await get('https://gitlab.example.com/group/hidden-one.git', granted.headers);
+    expect([hidden.statusCode, hidden.json()]).toEqual([200, { items: [] }]);
+    const own = await get('https://gitlab.example.com/group/visible-one.git', granted.headers);
+    expect(own.json().items.map((i: { id: string }) => i.id)).toEqual([visibleOne.id]);
   });
 
   it('refuses an empty or 2049-character remote with 422, and takes 2048 characters', async () => {

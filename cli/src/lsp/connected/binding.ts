@@ -19,6 +19,8 @@ export interface ResolvedBinding {
   source: BranchSource;
   localBranch: string | null;
   aiAvailable: boolean;
+  /** The organisation's AI has `fix` on and the caller may use AI; not part of the wire binding. */
+  aiFix: boolean;
   /** The tooltip copy for a fallback or an empty project; null when the branch is the local one. */
   message: string | null;
 }
@@ -106,15 +108,19 @@ const newest = (rows: BranchInfo[]): BranchInfo | undefined =>
     undefined,
   );
 
-async function aiFor(i: ResolveInput, project: ProjectInfo): Promise<boolean> {
-  if (!project.permissions.includes('ai.use')) return false;
+async function aiFor(
+  i: ResolveInput,
+  project: ProjectInfo,
+): Promise<{ explain: boolean; fix: boolean }> {
+  const off = { explain: false, fix: false };
+  if (!project.permissions.includes('ai.use')) return off;
   try {
     const ai = await i.api.organizationAi(project.organizationId);
-    return ai.enabled && ai.explain;
+    return { explain: ai.enabled && ai.explain, fix: ai.enabled && ai.fix };
   } catch (err) {
     const status = err instanceof ApiError ? err.status : 0;
     i.debug?.(`GET /api/v0/organizations/${project.organizationId}/ai failed (${status})`);
-    return false;
+    return off;
   }
 }
 
@@ -132,14 +138,22 @@ async function resolve(i: ResolveInput): Promise<BindingOutcome> {
   }
   const localBranch = await i.git.branch(i.root);
   const main = project.mainBranchName;
-  const aiAvailable = await aiFor(i, project);
+  const ai = await aiFor(i, project);
   const done = (
     branch: BranchInfo | null,
     source: BranchSource,
     message: string | null,
   ): BindingOutcome => ({
     ok: true,
-    binding: { project, branch, source, localBranch, aiAvailable, message },
+    binding: {
+      project,
+      branch,
+      source,
+      localBranch,
+      aiAvailable: ai.explain,
+      aiFix: ai.fix,
+      message,
+    },
   });
 
   // A limited server has no name filter: its one list of every branch serves both lookups.

@@ -116,6 +116,6 @@ describe('LOCAL_ONLY', () => {
     const out = await LOCAL_ONLY.diagnostics(input(result), token);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ source: 'Qualor', code: 'qualor:r1', severity: 3 });
-    expect(LOCAL_ONLY.codeActions(data)).toEqual([]);
+    expect(LOCAL_ONLY.codeActions(data, { uri: 'file:///repo/a.ts', line: 0 })).toEqual([]);
   });
 });

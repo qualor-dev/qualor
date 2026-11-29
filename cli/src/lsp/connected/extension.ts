@@ -10,6 +10,7 @@ import {
 import { localDiagnostics, type QualorDiagnosticData } from '../diagnostics';
 import type { DiagnosticsInput, LspExtension, LspHost } from '../host';
 import { ApiError } from './api';
+import type { CodeActionAt } from './diagnostic';
 import {
   ConnectedMode,
   InvalidParamsError,
@@ -152,9 +153,9 @@ export function connectedExtension(o: ConnectedOptions = {}): LspExtension {
       }
     },
 
-    codeActions(data: QualorDiagnosticData): CodeAction[] {
+    codeActions(data: QualorDiagnosticData, at: CodeActionAt): CodeAction[] {
       try {
-        return mode?.codeActions(data) ?? [];
+        return mode?.codeActions(data, at) ?? [];
       } catch {
         return [];
       }
