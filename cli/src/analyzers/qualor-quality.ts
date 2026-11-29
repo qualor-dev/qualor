@@ -37,31 +37,37 @@ export const NO_QUALITY_RULES = 'no code quality rules for these languages';
 export type AstGrepCommand = Extract<AnalyzerPart['run'], { command: string }>;
 
 /**
- * The Qualor language each ast-grep language of the pack's rules analyses, and discovery's grammar
- * of its files (whose extensions it gets).
+ * The Qualor languages each ast-grep language of the pack's rules analyses, and discovery's grammars
+ * of their files (whose extensions it gets). qualor-rules writes every JavaScript and TypeScript
+ * rule in ast-grep's tsx grammar, which parses JavaScript, JSX and TypeScript: a tsx rule runs on
+ * every JS and TS file. `javascript` and `typescript` rules never apply (no pack has them), so no
+ * extension has two ast-grep languages.
  */
-const RULE_LANGUAGES: ReadonlyMap<string, { language: Language; grammar: GrammarId }> = new Map<
+const RULE_LANGUAGES: ReadonlyMap<
   string,
-  { language: Language; grammar: GrammarId }
->([
-  ['csharp', { language: 'csharp', grammar: 'csharp' }],
-  ['java', { language: 'java', grammar: 'java' }],
-  ['python', { language: 'python', grammar: 'python' }],
-  ['go', { language: 'go', grammar: 'go' }],
-  ['javascript', { language: 'javascript', grammar: 'javascript' }],
-  ['typescript', { language: 'typescript', grammar: 'typescript' }],
-  ['tsx', { language: 'typescript', grammar: 'tsx' }],
+  { languages: readonly Language[]; grammars: readonly GrammarId[] }
+> = new Map<string, { languages: readonly Language[]; grammars: readonly GrammarId[] }>([
+  ['csharp', { languages: ['csharp'], grammars: ['csharp'] }],
+  ['java', { languages: ['java'], grammars: ['java'] }],
+  ['python', { languages: ['python'], grammars: ['python'] }],
+  ['go', { languages: ['go'], grammars: ['go'] }],
+  [
+    'tsx',
+    { languages: ['javascript', 'typescript'], grammars: ['javascript', 'typescript', 'tsx'] },
+  ],
 ]);
 
-/** The quality rules whose ast-grep language is one of `languages` (csharp→csharp, java→java, python→python, go→go, javascript→javascript, typescript and tsx→typescript; any other never applies). */
+/** The Qualor languages a quality rule analyses (none for an ast-grep language of no map entry). */
+function ruleLanguages(rule: QualorAstGrepRule): readonly Language[] {
+  return RULE_LANGUAGES.get(rule.languages[0])?.languages ?? [];
+}
+
+/** The quality rules whose ast-grep language analyses one of `languages` (csharp→csharp, java→java, python→python, go→go, tsx→javascript and typescript; any other never applies). */
 export function applicableQualityRules(
   rules: readonly QualorAstGrepRule[],
   languages: ReadonlySet<Language>,
 ): QualorAstGrepRule[] {
-  return rules.filter((r) => {
-    const language = RULE_LANGUAGES.get(r.languages[0])?.language;
-    return language !== undefined && languages.has(language);
-  });
+  return rules.filter((r) => ruleLanguages(r).some((l) => languages.has(l)));
 }
 
 /** A position of ast-grep's output: 0-based line, and column in code points (0.51.3). */
@@ -318,8 +324,9 @@ function anyCase(ext: string): string {
 
 /**
  * sgconfig.yml naming the pack's own `quality/<lang>` directories of `rules` by absolute path, and
- * for each of their ast-grep languages the extensions discovery gives it, in any case: ast-grep
- * 0.51.3 knows only the lower-case ones and skips `V.JAVA` or `Store.CS` without a word.
+ * for each of their ast-grep languages the extensions discovery gives its grammars, in any case:
+ * ast-grep 0.51.3 knows only the lower-case ones and skips `V.JAVA` or `Store.CS` without a word,
+ * and gives tsx only `.tsx` (here it gets every JavaScript and TypeScript extension).
  */
 function sgconfig(packDir: string, rules: readonly QualorAstGrepRule[]): string {
   const dirs = [...new Set(rules.map((r) => r.path.split('/')[1] ?? ''))].sort(byCodeUnits);
@@ -328,8 +335,8 @@ function sgconfig(packDir: string, rules: readonly QualorAstGrepRule[]): string 
   const quoted = (s: string) => JSON.stringify(s);
   const ruleDirs = dirs.map((d) => `  - ${quoted(path.join(packDir, 'quality', d))}\n`);
   const globs = languages.map((l) => {
-    const grammar = RULE_LANGUAGES.get(l)?.grammar;
-    const patterns = grammar === undefined ? [] : grammarExtensions(grammar).map(anyCase);
+    const grammars = RULE_LANGUAGES.get(l)?.grammars ?? [];
+    const patterns = grammars.flatMap((g) => grammarExtensions(g)).map(anyCase);
     return `  ${quoted(l)}:\n${patterns.map((p) => `    - ${quoted(p)}\n`).join('')}`;
   });
   return `ruleDirs:\n${ruleDirs.join('')}languageGlobs:\n${globs.join('')}`;
@@ -476,7 +483,7 @@ export async function qualityCommand(
   }
   const rules = plan.quality.rules;
   const sarifOptions = { root: ctx.root, version, packVersion: manifest.version };
-  const languages = new Set(plan.rules.map((r) => RULE_LANGUAGES.get(r.languages[0])?.language));
+  const languages = new Set(plan.rules.flatMap(ruleLanguages));
   // The C# taint engine's files too: its drop of OpenGrep's C# results never applies here.
   const { targets, empty } = readableTargets(
     ctx,
