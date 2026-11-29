@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { assertNever } from '@qualor/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Executor } from '../db/client';
 import { projects, scmConnections } from '../db/schema';
@@ -214,12 +215,21 @@ interface Lookup {
 }
 
 function lookupOf(row: ScmConnectionRow, remote: RemoteRef): Lookup | null {
-  if (row.provider === 'gitlab') {
-    const path = gitlabPathOf(remote, row.baseUrl);
-    return path === null ? null : { row, lookup: path };
+  switch (row.provider) {
+    case 'gitlab': {
+      const path = gitlabPathOf(remote, row.baseUrl);
+      return path === null ? null : { row, lookup: path };
+    }
+    case 'azure': {
+      const found = azureRepositoryOf(remote, row.baseUrl);
+      return found === null ? null : { row, lookup: `${found.project}/${found.repository}` };
+    }
+    case 'github':
+      // The candidates query selects gitlab and azure rows only.
+      return null;
+    default:
+      return assertNever(row.provider, 'provider');
   }
-  const found = azureRepositoryOf(remote, row.baseUrl);
-  return found === null ? null : { row, lookup: `${found.project}/${found.repository}` };
 }
 
 async function askScm(
@@ -227,17 +237,25 @@ async function askScm(
   remote: RemoteRef,
   clients: LookupClients,
 ): Promise<string> {
-  if (row.provider === 'gitlab') {
-    const made = clients.gitlab(row);
-    if ('problem' in made) throw new Error(made.problem);
-    return String((await made.client.project(lookup)).id);
+  switch (row.provider) {
+    case 'gitlab': {
+      const made = clients.gitlab(row);
+      if ('problem' in made) throw new Error(made.problem);
+      return String((await made.client.project(lookup)).id);
+    }
+    case 'azure': {
+      const found = azureRepositoryOf(remote, row.baseUrl);
+      if (found === null) throw new Error('not an Azure DevOps remote');
+      const made = clients.azure(row);
+      if ('problem' in made) throw new Error(made.problem);
+      const repository = await made.client.repositoryByName(found.project, found.repository);
+      return repository.id.toLowerCase();
+    }
+    case 'github':
+      throw new Error('no repository lookup for a GitHub connection');
+    default:
+      return assertNever(row.provider, 'provider');
   }
-  const found = azureRepositoryOf(remote, row.baseUrl);
-  if (found === null) throw new Error('not an Azure DevOps remote');
-  const made = clients.azure(row);
-  if ('problem' in made) throw new Error(made.problem);
-  const repository = await made.client.repositoryByName(found.project, found.repository);
-  return repository.id.toLowerCase();
 }
 
 /** The repository id of the remote on the connection, null when there is none or it cannot be asked. */
