@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type * as ChildProcess from 'node:child_process';
+import type * as Fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,19 @@ import {
 
 /** While `blocked.on`, spawn throws at once, as Windows does for a program Smart App Control refuses. */
 const blocked = vi.hoisted(() => ({ on: false }));
+/** The write streams the code under test opened, to see whether they were closed. */
+const streams = vi.hoisted(() => [] as Fs.WriteStream[]);
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof Fs>();
+  return {
+    ...actual,
+    createWriteStream: ((...args: Parameters<typeof actual.createWriteStream>) => {
+      const stream = actual.createWriteStream(...args);
+      streams.push(stream);
+      return stream;
+    }) as typeof actual.createWriteStream,
+  };
+});
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
@@ -385,6 +399,19 @@ describe('a program Windows blocks', () => {
       spawnError: 'EUNKNOWN: unknown error, uv_spawn',
       spawnErrorCode: 'EUNKNOWN',
     });
+  });
+
+  it('closes the stdout file of a start that throws', async () => {
+    blocked.on = true;
+    streams.length = 0;
+    const stdoutFile = path.join(tmp('qualor-blocked-out-'), 'out.txt');
+    await expect(runProcess({ ...node('0'), stdoutFile }, silentLogger)).resolves.toMatchObject({
+      spawnErrorCode: 'EUNKNOWN',
+    });
+    expect(streams).toHaveLength(1);
+    await sleep(100);
+    expect(streams[0]?.writableEnded).toBe(true);
+    expect(streams[0]?.closed).toBe(true);
   });
 
   it('leaves no timer behind', async () => {

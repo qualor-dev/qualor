@@ -386,7 +386,7 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
       // Windows can refuse a program (Smart App Control) by throwing at once, with no 'error' event.
       const e = err as NodeJS.ErrnoException;
       log.debug(`${spec.command} did not start: ${e.message}`);
-      resolve({
+      const result: ProcessResult = {
         exitCode: null,
         timedOut: false,
         durationMs: performance.now() - started,
@@ -395,7 +395,10 @@ export function runProcess(spec: ProcessSpec, log: Logger): Promise<ProcessResul
         truncated: false,
         spawnError: e.message,
         ...(typeof e.code === 'string' && { spawnErrorCode: e.code }),
-      });
+      };
+      // The stdout file was opened before the spawn: close it, or its handle leaks.
+      if (file === null) resolve(result);
+      else file.end(() => resolve(result));
       return;
     }
     if (child.pid !== undefined) activePids.add(child.pid);
