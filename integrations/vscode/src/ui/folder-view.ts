@@ -68,7 +68,7 @@ export class FolderView {
     this.update();
   }
 
-  /** The test API's reset: nothing is kept. */
+  /** A new LSP process, and the test API's reset: nothing is kept. */
   reset(): void {
     this.bindings.clear();
     this.engines.clear();

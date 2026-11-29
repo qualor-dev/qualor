@@ -7,10 +7,18 @@ import {
   type BranchIssue,
   type BranchIssuesParams,
   type BranchIssuesResult,
+  type QualorBinding,
   type QualorDiagnosticData,
 } from '../protocol';
 import type { FolderView, Shown } from '../ui/folder-view';
-import { groupRows, issueRows, issuesBadge, issuesWelcome, LOADING_ROW } from './issues-model';
+import {
+  groupRows,
+  issueRows,
+  issuesBadge,
+  issuesWelcome,
+  LOADING_ROW,
+  type IssuesWelcome,
+} from './issues-model';
 import { issueUrl } from './links';
 import type { Row } from './rows';
 import { toTreeItem } from './tree';
@@ -33,7 +41,12 @@ interface Scope {
   branchId: string;
   branchName: string;
   ai: boolean;
+  /** The binding the scope was made from: a newer one is a new answer of the LSP. */
+  binding: QualorBinding;
 }
+
+/** The LSP had not bound the folder yet: an answer that is never final. */
+const NOT_CONNECTED = 'NOT_CONNECTED';
 
 function failureRow(title: string, group = ''): Row {
   return {
@@ -87,8 +100,10 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
 
   private groupBy: GroupBy = 'file';
   private newCodeOnly = false;
-  private welcomeText: 'signIn' | 'noBranch' | null = null;
+  private welcomeText: IssuesWelcome | null = null;
   private scope: Scope | null = null;
+  /** The binding a "not connected" answer came under: the next one asks again. */
+  private retryAfter: QualorBinding | null = null;
   private roots: Row[] = [];
   /** The groups' issue rows, once loaded; and the requests under way. */
   private readonly loaded = new Map<string, Row[]>();
@@ -125,7 +140,7 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     });
   }
 
-  welcome(): 'signIn' | 'noBranch' | null {
+  welcome(): IssuesWelcome | null {
     return this.welcomeText;
   }
 
@@ -193,32 +208,40 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
       branchId: b.branch.id,
       branchName: b.branch.name,
       ai: b.aiAvailable,
+      binding: b,
     };
   }
 
+  /**
+   * Follows the folder view. A new scope (folder, branch, analysis, toggle) starts from a loading
+   * row; a forced reload of the same scope (Refresh, the 10-minute tick, a triage) keeps the rows
+   * until the answer lands, so their ids stay and VS Code keeps the open groups open.
+   */
   private sync(force: boolean): void {
     const shown = this.deps.folderView.shown();
     const before = this.welcomeText;
     this.welcomeText = issuesWelcome(shown);
     this.deps.setContext('qualor.issues.welcome', this.welcomeText ?? '');
     const next = this.scopeOf(shown);
-    if (!force && next?.key === this.scope?.key) {
+    const same = next?.key === this.scope?.key;
+    const retry = this.retryAfter !== null && shown.binding !== this.retryAfter;
+    if (!force && same && !retry) {
       if (before !== this.welcomeText) this.changed.fire(undefined);
       return;
     }
+    this.retryAfter = null;
     this.scope = next;
-    this.loaded.clear();
     this.pending.clear();
-    this.counts.clear();
-    this.treeView.badge = undefined;
-    if (next === null) {
-      this.roots = [];
-      this.changed.fire(undefined);
+    if (next !== null && same) {
+      void this.loadRoots(next);
       return;
     }
-    this.roots = [LOADING_ROW('issues.loading')];
+    this.loaded.clear();
+    this.counts.clear();
+    this.treeView.badge = undefined;
+    this.roots = next === null ? [] : [LOADING_ROW('issues.loading')];
     this.changed.fire(undefined);
-    void this.loadRoots(next);
+    if (next !== null) void this.loadRoots(next);
   }
 
   private params(scope: Scope, group: string | null): BranchIssuesParams {
@@ -250,18 +273,27 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     const result = await this.request(scope, null);
     // An answer for what is no longer shown, or for another branch, is dropped.
     if (this.scope !== scope) return;
+    if (result.ok && result.kind === 'groups' && result.branchId !== scope.branchId) return;
+    // The groups of the rows kept until now load again when VS Code asks for them.
+    this.loaded.clear();
+    this.counts.clear();
+    this.treeView.badge = undefined;
     if (!result.ok) {
       this.roots = [failureRow(result.title)];
     } else if (result.kind !== 'groups') {
       this.roots = [failureRow('Qualor answered with something unexpected.')];
-    } else if (result.branchId !== scope.branchId) {
-      return;
     } else {
       for (const g of result.groups) this.counts.set(g.key, g.count);
-      this.roots = groupRows(result, this.groupBy);
+      this.roots = groupRows(result, this.groupBy, this.newCodeOnly);
       this.treeView.badge = issuesBadge(result.total, scope.branchName, this.newCodeOnly);
     }
     this.changed.fire(undefined);
+    if (!result.ok && result.code === NOT_CONNECTED) {
+      // The LSP answered before it had bound the folder: its next binding asks again, and one
+      // that came while this answer was on its way already does.
+      this.retryAfter = scope.binding;
+      this.sync(false);
+    }
   }
 
   private groupChildren(group: string): Promise<Row[]> | Row[] {
@@ -311,7 +343,8 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
   private async openInQualor(arg: unknown): Promise<void> {
     const issue = issueOf(arg);
     if (issue === undefined) return;
-    const b = this.deps.folderView.shown().binding;
+    // The server and project of the folder that listed the row.
+    const b = this.scope?.binding ?? null;
     if (b === null || b.serverUrl === null || b.project === null) return;
     await this.deps.openLink(issueUrl(b.serverUrl, b.project.id, issue.id));
   }
@@ -333,9 +366,9 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     await this.openInQualor(issue);
   }
 
-  /** The data the issue commands of the editor take. */
+  /** The data the issue commands of the editor take; the folder is the one that listed the rows. */
   private dataOf(issue: BranchIssue): QualorDiagnosticData | undefined {
-    const folderUri = this.deps.folderView.shown().folderUri;
+    const folderUri = this.scope?.folderUri;
     if (folderUri === undefined) return undefined;
     return {
       ruleKey: issue.ruleKey,
@@ -346,13 +379,14 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     };
   }
 
+  /** Runs the editor's command on the row's issue; a triage that changed the issue reloads. */
   private forward(command: string, refreshAfter: boolean): (arg: unknown) => Promise<void> {
     return async (arg) => {
       const issue = issueOf(arg);
       const data = issue === undefined ? undefined : this.dataOf(issue);
       if (data === undefined) return;
-      await vscode.commands.executeCommand(command, data);
-      if (refreshAfter) this.refresh();
+      const transitioned = await vscode.commands.executeCommand<unknown>(command, data);
+      if (refreshAfter && transitioned === true) this.refresh();
     };
   }
 

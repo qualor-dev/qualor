@@ -78,6 +78,16 @@ describe('groupRows', () => {
   it('adds no rest row without a rest', () => {
     expect(groupRows(groups(), 'file')).toEqual([]);
   });
+
+  it('says the branch has no open issue', () => {
+    const none = groups({ total: 0 });
+    expect(groupRows(none, 'file', false)).toEqual([
+      { id: 'issues.empty', label: 'No open issues on this branch.', icon: 'pass' },
+    ]);
+    expect(groupRows(none, 'severity', true)).toEqual([
+      { id: 'issues.empty', label: 'No open issues in new code on this branch.', icon: 'pass' },
+    ]);
+  });
 });
 
 describe('issueRows', () => {
@@ -209,5 +219,13 @@ describe('issuesWelcome', () => {
 
   it('leaves a gated view to the Connection view', () => {
     expect(issuesWelcome(shown(null, 'untrusted'))).toBeNull();
+    expect(issuesWelcome(shown(null, 'unconfirmed'))).toBeNull();
+    expect(issuesWelcome(shown(null, 'noFolder'))).toBeNull();
+  });
+
+  it('says Qualor is starting, or that its analysis is not running', () => {
+    expect(issuesWelcome(shown({}, 'starting'))).toBe('starting');
+    expect(issuesWelcome(shown({}, 'stopped'))).toBe('unavailable');
+    expect(issuesWelcome(shown(null, 'unavailable'))).toBe('unavailable');
   });
 });

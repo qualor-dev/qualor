@@ -98,6 +98,23 @@ describe('the Qualor view', () => {
     assert.equal(qualor.lastExternal(), branchUrl('https://review.qualor.dev', 'p 1', 'b1'));
   });
 
+  it('qualor.openInQualor says why it opens nothing', async () => {
+    const qualor = await api();
+    const prompts = new FakePrompts();
+    qualor.setPrompts(prompts);
+    qualor.notifyLsp('stub/binding', binding({ state: 'signedOut', gate: null }));
+    await waitFor(() => qualor.views().welcome.connection === 'signIn', 10_000, 'the welcome');
+    await vscode.commands.executeCommand(COMMANDS.openInQualor);
+    qualor.notifyLsp('stub/binding', binding({ branch: null, lastAnalysisAt: null, gate: null }));
+    await waitFor(() => qualor.contextKey('qualor.issues.welcome') === 'noBranch', 10_000, 'bound');
+    await vscode.commands.executeCommand(COMMANDS.openInQualor, 'issues');
+    assert.deepEqual(prompts.infos, [
+      'Sign in to a Qualor server first.',
+      'No analysis of this branch yet.',
+    ]);
+    assert.equal(qualor.lastExternal(), null);
+  });
+
   it('qualor.engine.open on an engine that is off opens its setting', async () => {
     const qualor = await api();
     await vscode.commands.executeCommand(COMMANDS.engineOpen, 'ruff', 'off');
@@ -349,6 +366,38 @@ describe('the Issues view', () => {
       10_000,
       'the groups request after the transition',
     );
+  });
+
+  it('drops the rows of a crashed LSP and lists the same branch again from the new one', async function () {
+    this.timeout(60_000);
+    const qualor = await api();
+    answer(qualor, null, groupsAnswer());
+    await connect();
+    await waitFor(() => qualor.views().issues.length === 2, 10_000, 'the group rows');
+    qualor.notifyLsp('stub/crash');
+    await waitFor(
+      () => records().some((r) => r.kind === 'request' && r.method === 'initialize'),
+      20_000,
+      'the restarted LSP',
+    );
+    await waitFor(() => qualor.clientState() === 'running', 20_000, 'the LSP running again');
+    // Nothing the dead process listed stays: its rows would triage into NOT_ON_BRANCH.
+    await waitFor(() => qualor.views().issues.length === 0, 10_000, 'the old rows dropped');
+    const before = branchRequests().length;
+    // The new process has none of the stub's answers; it binds the folder as the old one did.
+    answer(qualor, null, groupsAnswer());
+    answer(qualor, 'src/app.ts', listed([branchIssue()]));
+    await connect();
+    await waitFor(() => qualor.views().issues.length === 2, 10_000, 'the rows of the new LSP');
+    assert.ok(branchRequests().length > before, 'the new LSP was asked');
+    const prompts = new FakePrompts();
+    prompts.inputAnswers.push('Reviewed: not reachable from user input');
+    qualor.setPrompts(prompts);
+    await qualor.expandIssues('src/app.ts');
+    const row = qualor.views().issues[0]?.children?.[0];
+    await vscode.commands.executeCommand(COMMANDS.issueMarkFalsePositive, row);
+    assert.ok(records().some((r) => r.kind === 'request' && r.method === TRANSITION));
+    assert.deepEqual(prompts.infos, ['Marked as false positive.']);
   });
 
   it('shows a failure as one row that opens the output', async () => {

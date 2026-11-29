@@ -1,8 +1,13 @@
 import type { QualorBinding } from '../protocol';
 import type { Shown } from '../ui/folder-view';
+import { branchUrl, issuesUrl } from './links';
 import type { Row } from './rows';
 
-export type ConnectionWelcome = 'signIn' | 'trust' | 'confirm' | 'noFolder' | 'unavailable';
+export type ConnectionWelcome =
+  'signIn' | 'trust' | 'confirm' | 'noFolder' | 'starting' | 'unavailable';
+
+const SIGN_IN_FIRST = 'Sign in to a Qualor server first.';
+const NO_ANALYSIS = 'No analysis of this branch yet.';
 
 const SEP = ' · ';
 
@@ -116,6 +121,8 @@ export function connectionWelcome(s: Shown): ConnectionWelcome | null {
       return 'confirm';
     case 'noFolder':
       return 'noFolder';
+    case 'starting':
+      return 'starting';
     case 'unavailable':
     case 'stopped':
       return 'unavailable';
@@ -124,4 +131,22 @@ export function connectionWelcome(s: Shown): ConnectionWelcome | null {
   }
   const state = s.binding?.state;
   return state === 'local' || state === 'signedOut' ? 'signIn' : null;
+}
+
+/**
+ * Whether the folder in view is connected to its server (connected or limited, past every gate):
+ * the context key qualor.view.bound, and what qualor.openInQualor needs.
+ */
+export function isBound(s: Shown): boolean {
+  const state = s.binding?.state;
+  return s.gate === null && (state === 'connected' || state === 'limited');
+}
+
+/** The page qualor.openInQualor opens (the branch's, or its issue list for 'issues'), or why none. */
+export function openInQualorTarget(s: Shown, where: unknown): { url: string } | { info: string } {
+  const b = s.binding;
+  if (b === null || !isBound(s)) return { info: SIGN_IN_FIRST };
+  if (b.serverUrl === null || b.project === null || b.branch === null) return { info: NO_ANALYSIS };
+  const build = where === 'issues' ? issuesUrl : branchUrl;
+  return { url: build(b.serverUrl, b.project.id, b.branch.id) };
 }

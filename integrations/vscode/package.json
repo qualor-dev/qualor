@@ -215,6 +215,10 @@
           "when": "false"
         },
         {
+          "command": "qualor.openInQualor",
+          "when": "qualor.view.bound"
+        },
+        {
           "command": "qualor.openSettings",
           "when": "false"
         },
@@ -496,6 +500,11 @@
       },
       {
         "view": "qualor.connection",
+        "contents": "Qualor is starting…",
+        "when": "qualor.view.welcome == starting"
+      },
+      {
+        "view": "qualor.connection",
         "contents": "Qualor's analysis is not running.\n[Show Output](command:qualor.showOutput)",
         "when": "qualor.view.welcome == unavailable"
       },
@@ -508,6 +517,16 @@
         "view": "qualor.issues",
         "contents": "No analysis of this branch yet.",
         "when": "qualor.issues.welcome == noBranch"
+      },
+      {
+        "view": "qualor.issues",
+        "contents": "Qualor is starting…",
+        "when": "qualor.issues.welcome == starting"
+      },
+      {
+        "view": "qualor.issues",
+        "contents": "Qualor's analysis is not running.\n[Show Output](command:qualor.showOutput)",
+        "when": "qualor.issues.welcome == unavailable"
       }
     ]
   },

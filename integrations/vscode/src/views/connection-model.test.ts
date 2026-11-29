@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { QualorBinding } from '../protocol';
 import type { Shown } from '../ui/folder-view';
-import { connectionRows, connectionWelcome } from './connection-model';
+import { connectionRows, connectionWelcome, isBound, openInQualorTarget } from './connection-model';
+import { branchUrl, issuesUrl } from './links';
 
 const COND = 'Coverage on new code: 61.5% (fails when less than 80%)';
 
@@ -114,8 +115,46 @@ describe('connectionWelcome', () => {
     expect(connectionWelcome(shown(null, { gate: 'untrusted' }))).toBe('trust');
     expect(connectionWelcome(shown(null, { gate: 'unconfirmed' }))).toBe('confirm');
     expect(connectionWelcome(shown(null, { gate: 'noFolder' }))).toBe('noFolder');
+    expect(connectionWelcome(shown(null, { gate: 'starting' }))).toBe('starting');
     expect(connectionWelcome(shown(null, { gate: 'unavailable' }))).toBe('unavailable');
     expect(connectionWelcome(shown(null, { gate: 'stopped' }))).toBe('unavailable');
     expect(connectionWelcome(shown(binding()))).toBeNull();
+  });
+});
+
+describe('isBound', () => {
+  it('is a connected or limited binding with no gate', () => {
+    expect(isBound(shown(binding()))).toBe(true);
+    expect(isBound(shown(binding({ state: 'limited' })))).toBe(true);
+    expect(isBound(shown(binding({ branch: null })))).toBe(true);
+    expect(isBound(shown(binding(), { gate: 'stopped' }))).toBe(false);
+    expect(isBound(shown(binding({ state: 'signedOut' })))).toBe(false);
+    expect(isBound(shown(binding({ state: 'error' })))).toBe(false);
+    expect(isBound(shown(null))).toBe(false);
+  });
+});
+
+describe('openInQualorTarget', () => {
+  it('opens the branch page, or the issue list', () => {
+    const s = shown(binding());
+    expect(openInQualorTarget(s, undefined)).toEqual({
+      url: branchUrl('https://review.qualor.dev', 'p1', 'b1'),
+    });
+    expect(openInQualorTarget(s, 'issues')).toEqual({
+      url: issuesUrl('https://review.qualor.dev', 'p1', 'b1'),
+    });
+  });
+
+  it('asks to sign in first without a bound binding', () => {
+    const info = { info: 'Sign in to a Qualor server first.' };
+    expect(openInQualorTarget(shown(null), undefined)).toEqual(info);
+    expect(openInQualorTarget(shown(binding({ state: 'signedOut' })), undefined)).toEqual(info);
+    expect(openInQualorTarget(shown(binding(), { gate: 'stopped' }), 'issues')).toEqual(info);
+  });
+
+  it('says there is no analysis when bound without a branch', () => {
+    expect(openInQualorTarget(shown(binding({ branch: null })), undefined)).toEqual({
+      info: 'No analysis of this branch yet.',
+    });
   });
 });

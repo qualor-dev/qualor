@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import type { Row } from './rows';
+import { accessibleLabel, type Row } from './rows';
 
 const COLORS: Record<NonNullable<Row['color']>, string> = {
   passed: 'testing.iconPassed',
@@ -7,7 +7,10 @@ const COLORS: Record<NonNullable<Row['color']>, string> = {
   warning: 'list.warningForeground',
 };
 
-/** A row as a tree item: its icon and color, its command, collapsed unless it asks otherwise. */
+/**
+ * A row as a tree item: its icon and color, its command, collapsed unless it asks otherwise. A file
+ * group's path is a file name, never parsed as a URI (`#`, `?` and `%` are part of the name).
+ */
 export function toTreeItem(row: Row): vscode.TreeItem {
   const hasChildren = row.children !== undefined && row.children.length > 0;
   const item = new vscode.TreeItem(
@@ -21,9 +24,10 @@ export function toTreeItem(row: Row): vscode.TreeItem {
   item.id = row.id;
   item.description = row.description;
   item.tooltip = row.tooltip;
+  item.accessibilityInformation = { label: accessibleLabel(row) };
   item.contextValue = row.contextValue;
   if (row.resourceUri !== undefined) {
-    item.resourceUri = vscode.Uri.parse(row.resourceUri);
+    item.resourceUri = vscode.Uri.file(row.resourceUri);
     item.iconPath = vscode.ThemeIcon.File;
   } else {
     item.iconPath = new vscode.ThemeIcon(

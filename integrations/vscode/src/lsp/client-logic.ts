@@ -109,5 +109,5 @@ export function blockedStartMessage(
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
   const unknown = code === 'UNKNOWN' || code === 'EUNKNOWN' || /spawn E?UNKNOWN/.test(text);
   if (!unknown) return null;
-  return `Windows blocked ${path.win32.basename(command)} (Smart App Control or an application control policy), so local analysis does not run. The server's issues still show.`;
+  return `Windows blocked ${path.win32.basename(command)} (Smart App Control or an application control policy), so Qualor does not run in this editor.`;
 }

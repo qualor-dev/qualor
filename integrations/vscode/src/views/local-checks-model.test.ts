@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineStatus } from '../protocol';
-import { engineRows } from './local-checks-model';
+import { engineRows, localCheckRows } from './local-checks-model';
 
 function status(over: Partial<EngineStatus>): EngineStatus {
   return {
@@ -65,5 +65,34 @@ describe('engineRows', () => {
       color: 'failed',
       command: { command: 'qualor.engine.open', arguments: ['govet', 'blocked'] },
     });
+  });
+});
+
+describe('localCheckRows', () => {
+  const engines = [status({ state: 'ran', lastFile: 'a.py', durationMs: 1 })];
+
+  it('says Qualor is starting while the LSP starts', () => {
+    expect(localCheckRows({ gate: 'starting', engines: null })).toEqual([
+      { id: 'engines.starting', label: 'Qualor is starting…', icon: 'loading~spin' },
+    ]);
+  });
+
+  it('says the analysis is not running while stopped or unavailable, and opens the output', () => {
+    for (const gate of ['stopped', 'unavailable'] as const) {
+      expect(localCheckRows({ gate, engines: null })).toEqual([
+        {
+          id: 'engines.stopped',
+          label: "Qualor's analysis is not running.",
+          icon: 'circle-slash',
+          command: { command: 'qualor.showOutput' },
+        },
+      ]);
+    }
+  });
+
+  it('lists the engines otherwise', () => {
+    expect(localCheckRows({ gate: null, engines })).toEqual(engineRows(engines));
+    expect(localCheckRows({ gate: 'untrusted', engines })).toEqual(engineRows(engines));
+    expect(localCheckRows({ gate: null, engines: null })).toEqual(engineRows(null));
   });
 });

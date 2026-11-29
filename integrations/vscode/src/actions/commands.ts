@@ -82,15 +82,19 @@ export function registerActions(deps: ActionDeps): vscode.Disposable {
   /** The fixed texts the diffs show, by preview URI; each lives as long as its review. */
   const previews = new Map<string, string>();
 
-  /** Runs a command's body; a request that failed is reported, never thrown at the caller. */
+  /**
+   * Runs a command's body and resolves to its result (undefined when it did not run); a request
+   * that failed is reported, never thrown at the caller.
+   */
   const guarded =
-    (body: (data: QualorDiagnosticData, ...rest: unknown[]) => Promise<void>) =>
-    async (data: unknown, ...rest: unknown[]): Promise<void> => {
-      if (!isDiagnosticData(data)) return;
+    <T>(body: (data: QualorDiagnosticData, ...rest: unknown[]) => Promise<T>) =>
+    async (data: unknown, ...rest: unknown[]): Promise<T | undefined> => {
+      if (!isDiagnosticData(data)) return undefined;
       try {
-        await body(data, ...rest);
+        return await body(data, ...rest);
       } catch (error) {
         deps.prompts().error(failureMessage(client.state(), error));
+        return undefined;
       }
     };
 
@@ -126,19 +130,20 @@ export function registerActions(deps: ActionDeps): vscode.Disposable {
     }
   });
 
+  /** Resolves to whether the issue changed: false when cancelled or refused (the Issues view reloads on true). */
   const transition = (
     status: TransitionParams['status'],
     question: string,
     done: string,
-  ): ((data: unknown) => Promise<void>) =>
+  ): ((data: unknown) => Promise<boolean | undefined>) =>
     guarded(async (data) => {
       const prompts = deps.prompts();
       if (data.issueId === undefined) {
         prompts.info(NOT_ON_SERVER);
-        return;
+        return false;
       }
       const comment = await prompts.inputBox({ prompt: question, validate: commentProblem });
-      if (comment === undefined) return;
+      if (comment === undefined) return false;
       const params: TransitionParams = {
         folderUri: data.folderUri,
         issueId: data.issueId,
@@ -148,6 +153,7 @@ export function registerActions(deps: ActionDeps): vscode.Disposable {
       const result = await client.request<TransitionResult>(TRANSITION, params);
       if (result.ok) prompts.info(done);
       else prompts.error(result.title);
+      return result.ok;
     });
 
   const explain = guarded(async (data) => {

@@ -50,10 +50,14 @@ import { refreshTriggers } from './ui/refresh-triggers';
 import { FolderView, type FolderViewDeps } from './ui/folder-view';
 import { StatusBar, type StatusItem } from './ui/status-bar';
 import { vscodePrompts } from './ui/vscode-prompts';
-import { connectionRows, connectionWelcome } from './views/connection-model';
+import {
+  connectionRows,
+  connectionWelcome,
+  isBound,
+  openInQualorTarget,
+} from './views/connection-model';
 import { IssuesView } from './views/issues-view';
-import { branchUrl, issuesUrl } from './views/links';
-import { engineRows } from './views/local-checks-model';
+import { localCheckRows } from './views/local-checks-model';
 import { RowsProvider } from './views/tree';
 import { MarkdownPanels } from './webview/panel';
 
@@ -294,11 +298,12 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
       });
     },
     onSelectProject: (p) => picker.answer(p),
-    // A started LSP holds no token: every one is sent again.
+    // A started LSP holds no token: every one is sent again. It has bound no folder and run no
+    // engine either: the views drop what the last one said and load again from its first binding.
     onRunning: () => {
       pusher.forget();
       pushTokens();
-      statusBar.update();
+      folderView.reset();
     },
     onStopped: (reason) => {
       stopReason = reason;
@@ -416,13 +421,9 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     const next = connectionWelcome(shown);
     welcome.connection = next;
     connectionTree.set(connectionRows(shown, (iso) => new Date(iso).toLocaleString()));
-    localChecksTree.set(engineRows(shown.engines));
-    const bound =
-      shown.gate === null &&
-      shown.binding?.state !== undefined &&
-      (shown.binding.state === 'connected' || shown.binding.state === 'limited');
+    localChecksTree.set(localCheckRows(shown));
     void vscode.commands.executeCommand('setContext', 'qualor.view.welcome', next ?? '');
-    void vscode.commands.executeCommand('setContext', 'qualor.view.bound', bound);
+    void vscode.commands.executeCommand('setContext', 'qualor.view.bound', isBound(shown));
   };
   const viewsChange = folderView.onChange(renderViews);
   renderViews();
@@ -684,13 +685,9 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     }),
     vscode.commands.registerCommand(COMMANDS.selectProject, () => selectProject()),
     vscode.commands.registerCommand(COMMANDS.openInQualor, async (where?: unknown) => {
-      const b = folderView.shown().binding;
-      if (b === null || b.serverUrl === null || b.project === null || b.branch === null) return;
-      await openLink(
-        where === 'issues'
-          ? issuesUrl(b.serverUrl, b.project.id, b.branch.id)
-          : branchUrl(b.serverUrl, b.project.id, b.branch.id),
-      );
+      const target = openInQualorTarget(folderView.shown(), where);
+      if ('info' in target) prompts.info(target.info);
+      else await openLink(target.url);
     }),
     vscode.commands.registerCommand(COMMANDS.openSettings, () =>
       openSettings('@ext:' + EXTENSION_ID),

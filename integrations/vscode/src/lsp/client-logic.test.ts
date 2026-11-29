@@ -175,7 +175,7 @@ describe('launchChanged', () => {
 describe('blockedStartMessage', () => {
   const exe = 'C:\\ext\\bin\\qualor.exe';
   const message =
-    "Windows blocked qualor.exe (Smart App Control or an application control policy), so local analysis does not run. The server's issues still show.";
+    'Windows blocked qualor.exe (Smart App Control or an application control policy), so Qualor does not run in this editor.';
 
   it('names the program when spawn failed with UNKNOWN for an existing file on Windows', () => {
     const error = Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' });

@@ -61,11 +61,19 @@ function severityGroup(key: string, count: number): Row {
   };
 }
 
-/** The roots of the Issues view: one row per group, then a link to the issues not listed. */
+/**
+ * The roots of the Issues view: one row per group, then a link to the issues not listed; one row
+ * that says so when the branch has no open issue.
+ */
 export function groupRows(
   r: Extract<BranchIssuesResult, { kind: 'groups' }>,
   groupBy: GroupBy,
+  newCodeOnly = false,
 ): Row[] {
+  if (r.total === 0) {
+    const where = newCodeOnly ? 'in new code on this branch' : 'on this branch';
+    return [{ id: 'issues.empty', label: `No open issues ${where}.`, icon: 'pass' }];
+  }
   const rows = r.groups.map((g) =>
     groupBy === 'file' ? fileGroup(g.key, g.count) : severityGroup(g.key, g.count),
   );
@@ -139,8 +147,15 @@ export function issuesBadge(
   return { value: total, tooltip: `${String(total)} open ${noun} ${where}` };
 }
 
-/** Which welcome text the Issues view shows, or null for the rows. */
-export function issuesWelcome(s: Shown): 'signIn' | 'noBranch' | null {
+export type IssuesWelcome = 'signIn' | 'noBranch' | 'starting' | 'unavailable';
+
+/**
+ * Which welcome text the Issues view shows, or null for the rows. A gate of trust, confirmation or
+ * folder is the Connection view's to explain.
+ */
+export function issuesWelcome(s: Shown): IssuesWelcome | null {
+  if (s.gate === 'starting') return 'starting';
+  if (s.gate === 'stopped' || s.gate === 'unavailable') return 'unavailable';
   if (s.gate !== null) return null;
   const b = s.binding;
   if (b === null) return 'signIn';

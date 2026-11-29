@@ -64,7 +64,7 @@ const COMMANDS: [string, string][] = [
   ['qualor.suggestFix', 'Suggest a Fix with AI'],
 ];
 
-/** Added with the Qualor view; only openInQualor shows in the palette. */
+/** Added with the Qualor view; only openInQualor shows in the palette, and only when bound. */
 const VIEW_COMMANDS: [string, string, string | undefined][] = [
   ['qualor.openInQualor', 'Open in Qualor', '$(link-external)'],
   ['qualor.openSettings', 'Open Settings', '$(gear)'],
@@ -84,6 +84,29 @@ const ISSUE_COMMANDS: [string, string, string | undefined][] = [
   ['qualor.issues.newCodeOnly', 'Show Only New Code', '$(filter)'],
   ['qualor.issues.allCode', 'Show All Code', '$(filter-filled)'],
 ];
+
+const NOT_RUNNING = "Qualor's analysis is not running.\n[Show Output](command:qualor.showOutput)";
+
+/** The Connection view's welcome texts, by value of qualor.view.welcome, in manifest order. */
+const CONNECTION_WELCOME: Record<string, string> = {
+  signIn:
+    'Connect to your Qualor server to see its issues and quality gate here. Local checks run without a server.\n[Sign in](command:qualor.signIn)',
+  trust:
+    'This window is in Restricted Mode. Trust the workspace to connect to the server it names.\n[Manage Workspace Trust](command:workbench.trust.manage)',
+  confirm:
+    'This workspace names a Qualor server. Confirm it before Qualor connects.\n[Confirm the Server](command:qualor.signIn)',
+  noFolder: 'Open a folder to use Qualor.',
+  starting: 'Qualor is starting…',
+  unavailable: NOT_RUNNING,
+};
+
+/** The Issues view's welcome texts, by value of qualor.issues.welcome, in manifest order. */
+const ISSUES_WELCOME: Record<string, string> = {
+  signIn: 'Sign in to see the open issues of this branch.\n[Sign in](command:qualor.signIn)',
+  noBranch: 'No analysis of this branch yet.',
+  starting: 'Qualor is starting…',
+  unavailable: NOT_RUNNING,
+};
 
 const ICONS: Record<string, string> = {
   'qualor.refresh': '$(refresh)',
@@ -277,6 +300,7 @@ describe('the extension manifest', () => {
     ]);
     expect(pkg.contributes.menus['commandPalette']).toEqual([
       ...COMMANDS.slice(5).map(([command]) => ({ command, when: 'false' })),
+      { command: 'qualor.openInQualor', when: 'qualor.view.bound' },
       { command: 'qualor.openSettings', when: 'false' },
       { command: 'qualor.engine.open', when: 'false' },
       ...ISSUE_COMMANDS.map(([command]) => ({ command, when: 'false' })),
@@ -304,30 +328,24 @@ describe('the extension manifest', () => {
     });
   });
 
-  it('has a welcome entry per value of the context key qualor.view.welcome', () => {
+  it('has a welcome entry, with its text, per value of the context key qualor.view.welcome', () => {
     const connection = pkg.contributes.viewsWelcome.filter((w) => w.view === 'qualor.connection');
-    expect(connection.map((w) => w.when)).toEqual(
-      ['signIn', 'trust', 'confirm', 'noFolder', 'unavailable'].map(
-        (v) => `qualor.view.welcome == ${v}`,
-      ),
+    expect(connection.map(({ when, contents }) => [when, contents])).toEqual(
+      Object.entries(CONNECTION_WELCOME).map(([value, text]) => [
+        `qualor.view.welcome == ${value}`,
+        text,
+      ]),
     );
   });
 
-  it('has a welcome entry per value of the context key qualor.issues.welcome', () => {
+  it('has a welcome entry, with its text, per value of the context key qualor.issues.welcome', () => {
     const issues = pkg.contributes.viewsWelcome.filter((w) => w.view === 'qualor.issues');
-    expect(issues).toEqual([
-      {
-        view: 'qualor.issues',
-        contents:
-          'Sign in to see the open issues of this branch.\n[Sign in](command:qualor.signIn)',
-        when: 'qualor.issues.welcome == signIn',
-      },
-      {
-        view: 'qualor.issues',
-        contents: 'No analysis of this branch yet.',
-        when: 'qualor.issues.welcome == noBranch',
-      },
-    ]);
+    expect(issues.map(({ when, contents }) => [when, contents])).toEqual(
+      Object.entries(ISSUES_WELCOME).map(([value, text]) => [
+        `qualor.issues.welcome == ${value}`,
+        text,
+      ]),
+    );
   });
 
   it('puts the view title buttons where they belong', () => {
