@@ -523,6 +523,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
           return false;
         }
       },
+      hasSession: async (server) => (await sessions.read(server)) !== null,
       realInside: (folder, target) =>
         folder.scheme === 'file'
           ? realInsidePath(folder.fsPath, target.fsPath)

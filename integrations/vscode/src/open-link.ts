@@ -16,6 +16,29 @@ export interface OpenLink {
   line: number;
 }
 
+const KNOWN_PARAMETER = /^(?:server|project|path|line|issue)=/;
+
+/**
+ * VS Code has already percent-decoded `Uri.query`, so the values are taken literally (a second
+ * decoding would turn `+` into a space and `%41` into `A`). A `&` starts a parameter only when
+ * one of our names and `=` follow it.
+ */
+function decodedParams(decoded: string): Map<string, string> {
+  const parts: string[] = [];
+  for (const piece of decoded.split('&')) {
+    if (parts.length > 0 && !KNOWN_PARAMETER.test(piece)) parts[parts.length - 1] += `&${piece}`;
+    else parts.push(piece);
+  }
+  const params = new Map<string, string>();
+  for (const part of parts) {
+    const at = part.indexOf('=');
+    if (at < 0) continue;
+    const name = part.slice(0, at);
+    if (!params.has(name)) params.set(name, part.slice(at + 1));
+  }
+  return params;
+}
+
 function pathProblem(p: string): boolean {
   if (p === '' || p.length > MAX_PATH || p.startsWith('/')) return true;
   // eslint-disable-next-line no-control-regex -- control characters are refused on purpose
@@ -25,7 +48,7 @@ function pathProblem(p: string): boolean {
 
 /** Every value of an /open link is checked here; `issue` is accepted and not used. */
 export function parseOpenLink(query: string): OpenLink | { problem: string } {
-  const params = new URLSearchParams(query);
+  const params = decodedParams(query);
   const server = normalizeServerUrl(params.get('server') ?? '');
   if (server === null) return { problem: 'its server is not an http(s) URL' };
   const project = params.get('project') ?? '';
@@ -44,6 +67,8 @@ export interface OpenLinkDeps {
   prompts: Prompts;
   open(uri: vscode.Uri, line: number): Promise<void>;
   exists(uri: vscode.Uri): Promise<boolean>;
+  /** The extension holds a stored sign-in for this server. */
+  hasSession(server: string): Promise<boolean>;
   realInside(folder: vscode.Uri, target: vscode.Uri): Promise<boolean>;
 }
 
@@ -56,18 +81,30 @@ function child(folder: vscode.Uri, repoPath: string): vscode.Uri {
 /** Opens the file only in a workspace folder bound to the link's server and project. */
 export async function handleOpenLink(link: OpenLink, deps: OpenLinkDeps): Promise<void> {
   const { folders, bindings, prompts } = deps;
-  await bindings.settled(
-    folders.map((f) => f.uri.toString()),
-    BINDING_WAIT_MS,
-  );
+  const ids = folders.map((f) => f.uri.toString());
+  const deadline = Date.now() + BINDING_WAIT_MS;
+  await bindings.settled(ids, BINDING_WAIT_MS);
   const origin = serverOrigin(link.server);
-  const onServer = folders.filter((f) => {
-    const url = bindings.get(f.uri.toString())?.serverUrl;
-    return url !== null && url !== undefined && normalizeServerUrl(url) === link.server;
-  });
-  const candidates = onServer.filter(
-    (f) => bindings.get(f.uri.toString())?.project?.key === link.project,
-  );
+  const onServerNow = (): Folder[] =>
+    folders.filter((f) => {
+      const url = bindings.get(f.uri.toString())?.serverUrl;
+      return url !== null && url !== undefined && normalizeServerUrl(url) === link.server;
+    });
+  const candidatesOf = (list: Folder[]): Folder[] =>
+    list.filter((f) => bindings.get(f.uri.toString())?.project?.key === link.project);
+  const signedOut = (list: Folder[]): boolean =>
+    list.length > 0 && list.every((f) => bindings.get(f.uri.toString())?.state === 'signedOut');
+  let onServer = onServerNow();
+  let candidates = candidatesOf(onServer);
+  // The LSP says signedOut until the extension has pushed the token: wait for the next binding.
+  if (candidates.length === 0 && signedOut(onServer) && (await deps.hasSession(link.server))) {
+    for (let left = deadline - Date.now(); left > 0; left = deadline - Date.now()) {
+      await bindings.changed(left);
+      onServer = onServerNow();
+      candidates = candidatesOf(onServer);
+      if (candidates.length > 0 || !signedOut(onServer)) break;
+    }
+  }
   if (candidates.length === 0) {
     if (onServer.some((f) => bindings.get(f.uri.toString())?.state === 'signedOut')) {
       prompts.info(`Sign in to ${origin} (Qualor: Sign In), then click the link again.`);

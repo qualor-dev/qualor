@@ -33,6 +33,19 @@ export class BindingStore {
     this.bindings.clear();
   }
 
+  /** Resolves at the next binding set, or after `timeoutMs`. */
+  changed(timeoutMs: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer);
+        this.listeners.delete(finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      this.listeners.add(finish);
+    });
+  }
+
   /** Resolves when every folder has a binding, or after `timeoutMs`, whichever comes first. */
   settled(folderUris: readonly string[], timeoutMs: number): Promise<void> {
     const done = (): boolean => folderUris.every((uri) => this.get(uri) !== undefined);

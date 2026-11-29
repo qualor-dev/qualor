@@ -152,7 +152,9 @@ describe('links from Qualor', () => {
   });
 
   const link = (query: Record<string, string>): string =>
-    `vscode://qualor.qualor-vscode/open?${new URLSearchParams(query).toString()}`;
+    `vscode://qualor.qualor-vscode/open?${Object.entries(query)
+      .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+      .join('&')}`;
 
   it('opens a link for the bound folder', async () => {
     const qualor = await api();
@@ -176,7 +178,32 @@ describe('links from Qualor', () => {
     assert.equal(vscode.window.activeTextEditor?.selection.active.line, 1);
     assert.equal(vscode.window.activeTextEditor?.selection.active.character, 0);
 
-    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    // a path with a plus sign and a slash survives the link's encoding (contracts C3)
+    const route = vscode.Uri.joinPath(workspaceFolder().uri, 'src', 'routes', '+page.svelte');
+    await vscode.workspace.fs.writeFile(route, new TextEncoder().encode('<h1>a</h1>\n<p>b</p>\n'));
+    try {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      qualor.handleUri(
+        link({
+          server: 'https://qualor.example',
+          project: 'demo',
+          path: 'src/routes/+page.svelte',
+          line: '2',
+        }),
+      );
+      await waitFor(
+        () => vscode.window.activeTextEditor?.document.uri.path.endsWith('/+page.svelte') === true,
+        10_000,
+        '+page.svelte in the editor',
+      );
+      assert.equal(vscode.window.activeTextEditor?.selection.active.line, 1);
+    } finally {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.workspace.fs.delete(vscode.Uri.joinPath(workspaceFolder().uri, 'src'), {
+        recursive: true,
+      });
+    }
+
     qualor.handleUri(
       link({ server: 'https://qualor.example', project: 'demo', path: '../x', line: '1' }),
     );

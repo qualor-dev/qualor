@@ -5,9 +5,24 @@ import { BindingStore } from './bindings';
 import { handleOpenLink, parseOpenLink, type OpenLink, type OpenLinkDeps } from './open-link';
 import type { QualorBinding } from './protocol';
 
-const q = (o: Record<string, string>): string => new URLSearchParams(o).toString();
+/** A query as `Uri.query` gives it: already percent-decoded. */
+const q = (o: Record<string, string>): string =>
+  Object.entries(o)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&');
 const GOOD = { server: 'https://qualor.example', project: 'demo', path: 'src/app.py', line: '7' };
 const PATH_PROBLEM = 'its path is not a repository path';
+
+describe('parseOpenLink on a query VS Code already decoded', () => {
+  const parse = (query: string): unknown => parseOpenLink(query);
+  const base = 'server=https://qualor.example&project=demo&line=2&path=';
+  it.each(['src/routes/+page.svelte', 'a&b.py', 'lib/100%41.txt', 'c++/x y.cpp'])(
+    'keeps %s literally',
+    (p) => {
+      expect(parse(base + p)).toMatchObject({ path: p });
+    },
+  );
+});
 
 describe('parseOpenLink', () => {
   it('reads a valid link', () => {
@@ -84,6 +99,7 @@ function setup(bound: QualorBinding[], over: Partial<OpenLinkDeps> = {}) {
     prompts,
     open,
     exists: () => Promise.resolve(true),
+    hasSession: () => Promise.resolve(false),
     realInside: () => Promise.resolve(true),
     ...over,
   };
@@ -135,6 +151,43 @@ describe('handleOpenLink', () => {
     await handleOpenLink(LINK, deps);
     expect(prompts.callsOf('quickPick')).toHaveLength(1);
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ path: '/b/app.py' }), 3);
+  });
+
+  it('waits for the next binding when a stored sign-in meets signedOut', async () => {
+    vi.useFakeTimers();
+    try {
+      const { deps, prompts, open } = setup(
+        [binding('/a', { state: 'signedOut', project: null })],
+        {
+          hasSession: () => Promise.resolve(true),
+        },
+      );
+      const done = handleOpenLink(LINK, deps);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(open).not.toHaveBeenCalled();
+      deps.bindings.set(binding('/a'));
+      await done;
+      expect(open).toHaveBeenCalledWith(expect.objectContaining({ path: '/a/app.py' }), 3);
+      expect(prompts.infos).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives the sign-in message after the wait when the stored sign-in never binds', async () => {
+    vi.useFakeTimers();
+    try {
+      const { deps, prompts } = setup([binding('/a', { state: 'signedOut', project: null })], {
+        hasSession: () => Promise.resolve(true),
+      });
+      const done = handleOpenLink(LINK, deps);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await done;
+      expect(prompts.infos).toHaveLength(1);
+      expect(prompts.infos[0]).toMatch(/^Sign in to/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens nothing when the pick is dismissed', async () => {
