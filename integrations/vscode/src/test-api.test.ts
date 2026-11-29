@@ -76,6 +76,10 @@ function setup(state: 'running' | 'stopped' = 'running') {
       issues: [],
       welcome: { connection: null, issues: null },
     }),
+    issuesBadge: () => undefined,
+    expandIssues: () => Promise.resolve(),
+    reloadIssues: () => undefined,
+    contextKey: () => undefined,
     lastExternal: () => null,
     lastSettingsQuery: () => null,
     resetUi: () => {

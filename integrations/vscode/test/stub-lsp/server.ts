@@ -22,6 +22,7 @@ import {
 import {
   AI,
   BINDING,
+  BRANCH_ISSUES,
   ENGINES,
   RULE_DESCRIPTION,
   SELECT_PROJECT,
@@ -29,6 +30,8 @@ import {
   TRANSITION,
   type AiParams,
   type AiResult,
+  type BranchIssuesParams,
+  type BranchIssuesResult,
   type EnginesParams,
   type QualorBinding,
   type QualorDiagnosticData,
@@ -227,6 +230,34 @@ connection.onRequest<TransitionResult, TransitionParams>(TRANSITION, (params): T
   params.issueId === FORBIDDEN_ISSUE
     ? { ok: false, status: 403, code: 'forbidden', title: FORBIDDEN_TITLE }
     : { ok: true },
+);
+
+/** The canned qualor/branchIssues answers by group ('' for the groups answer), with their delay. */
+const branchAnswers = new Map<string, { answer: BranchIssuesResult; delayMs: number }>();
+
+connection.onNotification(
+  'stub/branchIssues',
+  (p: { group: string | null; answer?: BranchIssuesResult; delayMs?: number; reset?: boolean }) => {
+    if (p.reset === true) {
+      branchAnswers.clear();
+      return;
+    }
+    if (p.answer !== undefined) {
+      branchAnswers.set(p.group ?? '', { answer: p.answer, delayMs: p.delayMs ?? 0 });
+    }
+  },
+);
+
+connection.onRequest(
+  BRANCH_ISSUES,
+  async (params: BranchIssuesParams): Promise<BranchIssuesResult> => {
+    const canned = branchAnswers.get(params.group ?? '');
+    if (canned === undefined) {
+      return { ok: false, status: 0, code: null, title: 'The stub has no answer for this group.' };
+    }
+    if (canned.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, canned.delayMs));
+    return canned.answer;
+  },
 );
 
 const AI_MS = 2_000;

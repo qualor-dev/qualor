@@ -2,9 +2,19 @@
 import assert from 'node:assert/strict';
 import * as vscode from 'vscode';
 import { COMMANDS } from '../../src/constants';
-import type { EngineStatus, QualorBinding } from '../../src/protocol';
-import { branchUrl } from '../../src/views/links';
-import { api, isolateTests, waitFor, workspaceFolder } from './support';
+import {
+  BRANCH_ISSUES,
+  TRANSITION,
+  type BranchIssue,
+  type BranchIssuesParams,
+  type BranchIssuesResult,
+  type EngineStatus,
+  type QualorBinding,
+} from '../../src/protocol';
+import type { QualorTestApi } from '../../src/test-api';
+import { branchUrl, issueUrl } from '../../src/views/links';
+import { FakePrompts } from '../helpers/fake-prompts';
+import { api, isolateTests, records, waitFor, workspaceFolder } from './support';
 
 const CONDITION = 'Coverage on new code: 61.5% (fails when less than 80%)';
 
@@ -92,5 +102,232 @@ describe('the Qualor view', () => {
     const qualor = await api();
     await vscode.commands.executeCommand(COMMANDS.engineOpen, 'ruff', 'off');
     assert.equal(qualor.lastSettingsQuery(), 'qualor.localAnalysis.ruff');
+  });
+});
+
+type Groups = Extract<BranchIssuesResult, { kind: 'groups' }>;
+type Listed = Extract<BranchIssuesResult, { kind: 'issues' }>;
+
+function groupsAnswer(over: Partial<Groups> = {}): Groups {
+  return {
+    ok: true,
+    kind: 'groups',
+    branchId: 'b1',
+    total: 7,
+    groups: [{ key: 'src/app.ts', count: 2 }],
+    rest: 5,
+    ...over,
+  };
+}
+
+function branchIssue(over: Partial<BranchIssue> = {}): BranchIssue {
+  return {
+    id: 'i1',
+    ruleKey: 'qualor:java/sqli',
+    engine: 'qualor',
+    severity: 'high',
+    message: 'Query built from user input',
+    path: 'src/app.ts',
+    startLine: 3,
+    startColumn: 1,
+    endLine: 3,
+    endColumn: 4,
+    uri: vscode.Uri.joinPath(workspaceFolder().uri, 'app.py').toString(),
+    ...over,
+  };
+}
+
+function listed(issues: BranchIssue[], over: Partial<Listed> = {}): Listed {
+  return { ok: true, kind: 'issues', branchId: 'b1', issues, truncated: false, ...over };
+}
+
+function answer(
+  qualor: QualorTestApi,
+  group: string | null,
+  result: BranchIssuesResult,
+  delayMs = 0,
+): void {
+  qualor.notifyLsp('stub/branchIssues', { group, answer: result, delayMs });
+}
+
+function branchRequests(): BranchIssuesParams[] {
+  return records()
+    .filter((r) => r.kind === 'request' && r.method === BRANCH_ISSUES)
+    .map((r) => r.params as BranchIssuesParams);
+}
+
+describe('the Issues view', () => {
+  isolateTests();
+
+  before(async () => {
+    const qualor = await api();
+    await waitFor(() => qualor.clientState() === 'running', 20_000, 'the LSP running');
+  });
+
+  afterEach(async () => {
+    const qualor = await api();
+    qualor.notifyLsp('stub/branchIssues', { group: null, reset: true });
+    await vscode.commands.executeCommand(COMMANDS.issuesAllCode);
+    await vscode.commands.executeCommand(COMMANDS.issuesGroupByFile);
+  });
+
+  async function connect(over: Partial<QualorBinding> = {}): Promise<QualorTestApi> {
+    const qualor = await api();
+    qualor.notifyLsp('stub/binding', binding(over));
+    return qualor;
+  }
+
+  it('shows groups and the rest row, and the issues of an expanded group', async () => {
+    const qualor = await api();
+    answer(qualor, null, groupsAnswer());
+    answer(qualor, 'src/app.ts', listed([branchIssue(), branchIssue({ id: 'i2' })]));
+    await connect();
+    await waitFor(() => qualor.views().issues.length === 2, 10_000, 'the group rows');
+    const [group, rest] = qualor.views().issues;
+    assert.equal(group?.label, 'app.ts');
+    assert.equal(rest?.label, '5 more issues in other files');
+    await qualor.expandIssues('src/app.ts');
+    assert.deepEqual(branchRequests().slice(-1), [
+      {
+        folderUri: workspaceFolder().uri.toString(),
+        group: 'src/app.ts',
+        groupBy: 'file',
+        newCodeOnly: false,
+      },
+    ]);
+    assert.equal(qualor.views().issues[0]?.children?.length, 2);
+    assert.equal(qualor.views().issues[0]?.children?.[0]?.label, 'Query built from user input');
+  });
+
+  it('opens an issue with a file at its line, and one without in Qualor', async () => {
+    const qualor = await api();
+    answer(qualor, null, groupsAnswer());
+    answer(qualor, 'src/app.ts', listed([branchIssue(), branchIssue({ id: 'i 2', uri: null })]));
+    await connect();
+    await waitFor(() => qualor.views().issues.length === 2, 10_000, 'the group rows');
+    await qualor.expandIssues('src/app.ts');
+    const [first, second] = qualor.views().issues[0]?.children ?? [];
+    await vscode.commands.executeCommand(
+      first?.command?.command ?? '',
+      ...(first?.command?.arguments ?? []),
+    );
+    const editor = vscode.window.activeTextEditor;
+    assert.equal(editor?.document.uri.toString(), branchIssue().uri);
+    assert.equal(editor?.selection.start.line, 2);
+    await vscode.commands.executeCommand(
+      second?.command?.command ?? '',
+      ...(second?.command?.arguments ?? []),
+    );
+    assert.equal(qualor.lastExternal(), issueUrl('https://review.qualor.dev', 'p 1', 'i 2'));
+  });
+
+  it('keeps the toggles in the requests, the context keys and the workspace state', async () => {
+    const qualor = await api();
+    answer(qualor, null, groupsAnswer());
+    await connect();
+    await waitFor(() => qualor.views().issues.length === 2, 10_000, 'the group rows');
+    await vscode.commands.executeCommand(COMMANDS.issuesNewCodeOnly);
+    await waitFor(
+      () => branchRequests().some((p) => p.newCodeOnly),
+      10_000,
+      'the new code request',
+    );
+    assert.equal(qualor.contextKey('qualor.issues.newCodeOnly'), true);
+    await vscode.commands.executeCommand(COMMANDS.issuesGroupBySeverity);
+    await waitFor(
+      () => branchRequests().some((p) => p.groupBy === 'severity' && p.newCodeOnly),
+      10_000,
+      'the severity request',
+    );
+    assert.equal(qualor.contextKey('qualor.issues.groupBy'), 'severity');
+    const before = branchRequests().length;
+    qualor.reloadIssues();
+    await waitFor(() => branchRequests().length > before, 10_000, 'the request after a reload');
+    assert.deepEqual(branchRequests().slice(-1)[0], {
+      folderUri: workspaceFolder().uri.toString(),
+      group: null,
+      groupBy: 'severity',
+      newCodeOnly: true,
+    });
+  });
+
+  it('drops an answer for another branch', async () => {
+    const qualor = await api();
+    answer(
+      qualor,
+      null,
+      groupsAnswer({ branchId: 'b-1', groups: [{ key: 'old.ts', count: 1 }], rest: 0 }),
+      1_500,
+    );
+    await connect({ branch: { id: 'b-1', name: 'one', source: 'branch' } });
+    await waitFor(() => branchRequests().length === 1, 10_000, 'the first request');
+    answer(
+      qualor,
+      null,
+      groupsAnswer({ branchId: 'b-2', groups: [{ key: 'new.ts', count: 1 }], rest: 0 }),
+    );
+    qualor.notifyLsp(
+      'stub/binding',
+      binding({ branch: { id: 'b-2', name: 'two', source: 'branch' } }),
+    );
+    await waitFor(() => qualor.views().issues[0]?.label === 'new.ts', 10_000, 'the b-2 rows');
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    assert.deepEqual(
+      qualor.views().issues.map((r) => r.label),
+      ['new.ts'],
+    );
+  });
+
+  it('refreshes the list after a triage', async () => {
+    const qualor = await api();
+    const prompts = new FakePrompts();
+    prompts.inputAnswers.push('Reviewed: not reachable from user input');
+    qualor.setPrompts(prompts);
+    answer(qualor, null, groupsAnswer());
+    answer(qualor, 'src/app.ts', listed([branchIssue()]));
+    await connect();
+    await waitFor(() => qualor.views().issues.length === 2, 10_000, 'the group rows');
+    await qualor.expandIssues('src/app.ts');
+    const row = qualor.views().issues[0]?.children?.[0];
+    await vscode.commands.executeCommand(COMMANDS.issueMarkFalsePositive, row);
+    const wanted = (): ReturnType<typeof records> =>
+      records().filter(
+        (r) => r.kind === 'request' && (r.method === TRANSITION || r.method === BRANCH_ISSUES),
+      );
+    const at = wanted().findIndex((r) => r.method === TRANSITION);
+    assert.ok(at >= 0, 'a transition was sent');
+    await waitFor(
+      () =>
+        wanted()
+          .slice(at + 1)
+          .some((r) => (r.params as BranchIssuesParams).group === null),
+      10_000,
+      'the groups request after the transition',
+    );
+  });
+
+  it('shows a failure as one row that opens the output', async () => {
+    const qualor = await api();
+    answer(qualor, null, {
+      ok: false,
+      status: 0,
+      code: null,
+      title: 'Cannot reach https://q.example',
+    });
+    await connect();
+    await waitFor(
+      () => qualor.views().issues[0]?.label === 'Cannot reach https://q.example',
+      10_000,
+      'the failure row',
+    );
+    assert.equal(qualor.views().issues.length, 1);
+    assert.equal(qualor.views().issues[0]?.command?.command, COMMANDS.showOutput);
+  });
+
+  it('shows the number of open issues as the badge', async () => {
+    const qualor = await api();
+    answer(qualor, null, groupsAnswer({ total: 7 }));
+    await connect();
+    await waitFor(() => qualor.issuesBadge()?.value === 7, 10_000, 'the badge');
   });
 });

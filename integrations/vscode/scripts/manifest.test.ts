@@ -71,6 +71,19 @@ const VIEW_COMMANDS: [string, string, string | undefined][] = [
   ['qualor.engine.open', 'Open Engine Setting', undefined],
 ];
 
+/** The Issues view's commands: the row's, then the toggle pairs. */
+const ISSUE_COMMANDS: [string, string, string | undefined][] = [
+  ['qualor.issue.open', 'Open Issue', undefined],
+  ['qualor.issue.showRule', 'Show Rule Description', undefined],
+  ['qualor.issue.markFalsePositive', 'Mark as False Positive', undefined],
+  ['qualor.issue.markWontFix', "Mark as Won't Fix", undefined],
+  ['qualor.issue.explain', 'Explain Issue', undefined],
+  ['qualor.issues.groupBySeverity', 'Group by Severity', '$(warning)'],
+  ['qualor.issues.groupByFile', 'Group by File', '$(file)'],
+  ['qualor.issues.newCodeOnly', 'Show Only New Code', '$(filter)'],
+  ['qualor.issues.allCode', 'Show All Code', '$(filter-filled)'],
+];
+
 const ICONS: Record<string, string> = {
   'qualor.refresh': '$(refresh)',
   'qualor.showOutput': '$(output)',
@@ -254,7 +267,7 @@ describe('the extension manifest', () => {
         category: 'Qualor',
         ...(ICONS[command] === undefined ? {} : { icon: ICONS[command] }),
       })),
-      ...VIEW_COMMANDS.map(([command, title, icon]) => ({
+      ...[...VIEW_COMMANDS, ...ISSUE_COMMANDS].map(([command, title, icon]) => ({
         command,
         title,
         category: 'Qualor',
@@ -265,6 +278,7 @@ describe('the extension manifest', () => {
       ...COMMANDS.slice(5).map(([command]) => ({ command, when: 'false' })),
       { command: 'qualor.openSettings', when: 'false' },
       { command: 'qualor.engine.open', when: 'false' },
+      ...ISSUE_COMMANDS.map(([command]) => ({ command, when: 'false' })),
     ]);
   });
 
@@ -290,13 +304,29 @@ describe('the extension manifest', () => {
   });
 
   it('has a welcome entry per value of the context key qualor.view.welcome', () => {
-    const values = pkg.contributes.viewsWelcome.map((w) => w.when);
-    expect(values).toEqual(
+    const connection = pkg.contributes.viewsWelcome.filter((w) => w.view === 'qualor.connection');
+    expect(connection.map((w) => w.when)).toEqual(
       ['signIn', 'trust', 'confirm', 'noFolder', 'unavailable'].map(
         (v) => `qualor.view.welcome == ${v}`,
       ),
     );
-    expect(pkg.contributes.viewsWelcome.every((w) => w.view === 'qualor.connection')).toBe(true);
+  });
+
+  it('has a welcome entry per value of the context key qualor.issues.welcome', () => {
+    const issues = pkg.contributes.viewsWelcome.filter((w) => w.view === 'qualor.issues');
+    expect(issues).toEqual([
+      {
+        view: 'qualor.issues',
+        contents:
+          'Sign in to see the open issues of this branch.\n[Sign in](command:qualor.signIn)',
+        when: 'qualor.issues.welcome == signIn',
+      },
+      {
+        view: 'qualor.issues',
+        contents: 'No analysis of this branch yet.',
+        when: 'qualor.issues.welcome == noBranch',
+      },
+    ]);
   });
 
   it('puts the view title buttons where they belong', () => {
@@ -308,6 +338,38 @@ describe('the extension manifest', () => {
     expect(title.find((m) => m.command === 'qualor.openInQualor')?.when).toContain(
       'qualor.view.bound',
     );
+  });
+
+  it('puts the toggle pairs and the shortcuts in the Issues title menu', () => {
+    const title = pkg.contributes.menus['view/title'] ?? [];
+    const issues = title.filter((m) => m.when.startsWith('view == qualor.issues'));
+    expect(issues.map((m) => [m.command, m.when.replace('view == qualor.issues && ', '')])).toEqual(
+      [
+        ['qualor.issues.groupBySeverity', 'qualor.issues.groupBy == file'],
+        ['qualor.issues.groupByFile', 'qualor.issues.groupBy == severity'],
+        ['qualor.issues.newCodeOnly', '!qualor.issues.newCodeOnly'],
+        ['qualor.issues.allCode', 'qualor.issues.newCodeOnly'],
+        ['qualor.refresh', 'view == qualor.issues'],
+        ['qualor.openInQualor', 'qualor.view.bound'],
+      ],
+    );
+  });
+
+  it('puts the five issue commands in the issue row menu', () => {
+    const menu = pkg.contributes.menus['view/item/context'] ?? [];
+    const when = (command: string): string =>
+      menu.find((m) => m.command === command)?.when.replace('view == qualor.issues && ', '') ?? '';
+    expect(menu.map((m) => m.command)).toEqual([
+      'qualor.issue.open',
+      'qualor.issue.showRule',
+      'qualor.issue.explain',
+      'qualor.issue.markFalsePositive',
+      'qualor.issue.markWontFix',
+    ]);
+    expect(when('qualor.issue.explain')).toBe('viewItem == issue.ai');
+    expect(when('qualor.issue.markFalsePositive')).toContain('viewItem != issue.trivy');
+    expect(when('qualor.issue.markWontFix')).toContain('viewItem != issue.trivy');
+    expect(when('qualor.issue.open')).not.toContain('issue.trivy');
   });
 
   it('contributes exactly the C9 settings, with their types, defaults and scopes', () => {

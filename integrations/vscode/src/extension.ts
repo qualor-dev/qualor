@@ -51,7 +51,8 @@ import { FolderView, type FolderViewDeps } from './ui/folder-view';
 import { StatusBar, type StatusItem } from './ui/status-bar';
 import { vscodePrompts } from './ui/vscode-prompts';
 import { connectionRows, connectionWelcome } from './views/connection-model';
-import { branchUrl } from './views/links';
+import { IssuesView } from './views/issues-view';
+import { branchUrl, issuesUrl } from './views/links';
 import { engineRows } from './views/local-checks-model';
 import { RowsProvider } from './views/tree';
 import { MarkdownPanels } from './webview/panel';
@@ -379,11 +380,13 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     folderView,
   );
   const connectionTree = new RowsProvider();
-  const issuesTree = new RowsProvider();
   const localChecksTree = new RowsProvider();
-  const welcome: { connection: string | null; issues: string | null } = {
-    connection: null,
-    issues: null,
+  const welcome: { connection: string | null } = { connection: null };
+  /** The context keys set from here, for the integration tests. */
+  const contextKeys = new Map<string, unknown>();
+  const setContextKey = (key: string, value: unknown): void => {
+    contextKeys.set(key, value);
+    void vscode.commands.executeCommand('setContext', key, value);
   };
   /** The last link opened, and the last settings search, for the integration tests. */
   const lastOpened: { external: string | null; settings: string | null } = {
@@ -397,6 +400,13 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     }
     await vscode.env.openExternal(vscode.Uri.parse(url));
   };
+  const issuesView = new IssuesView({
+    client,
+    folderView,
+    state: context.workspaceState,
+    openLink,
+    setContext: setContextKey,
+  });
   const openSettings = async (query: string): Promise<void> => {
     lastOpened.settings = query;
     await vscode.commands.executeCommand('workbench.action.openSettings', query);
@@ -605,10 +615,9 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     statusBar,
     viewsChange,
     connectionTree,
-    issuesTree,
+    issuesView,
     localChecksTree,
     vscode.window.registerTreeDataProvider('qualor.connection', connectionTree),
-    vscode.window.registerTreeDataProvider('qualor.issues', issuesTree),
     vscode.window.registerTreeDataProvider('qualor.localChecks', localChecksTree),
     refreshTriggers(refreshAll, (message, error) => {
       output.warn(message, error);
@@ -659,18 +668,23 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     vscode.commands.registerCommand(COMMANDS.showOutput, () => {
       output.show(true);
     }),
-    vscode.commands.registerCommand(COMMANDS.refresh, () =>
-      client.state() === 'stopped'
+    vscode.commands.registerCommand(COMMANDS.refresh, () => {
+      issuesView.refresh();
+      return client.state() === 'stopped'
         ? client.restart().finally(() => {
             statusBar.update();
           })
-        : refreshAll(),
-    ),
+        : refreshAll();
+    }),
     vscode.commands.registerCommand(COMMANDS.selectProject, () => selectProject()),
-    vscode.commands.registerCommand(COMMANDS.openInQualor, async () => {
+    vscode.commands.registerCommand(COMMANDS.openInQualor, async (where?: unknown) => {
       const b = folderView.shown().binding;
       if (b === null || b.serverUrl === null || b.project === null || b.branch === null) return;
-      await openLink(branchUrl(b.serverUrl, b.project.id, b.branch.id));
+      await openLink(
+        where === 'issues'
+          ? issuesUrl(b.serverUrl, b.project.id, b.branch.id)
+          : branchUrl(b.serverUrl, b.project.id, b.branch.id),
+      );
     }),
     vscode.commands.registerCommand(COMMANDS.openSettings, () =>
       openSettings('@ext:' + EXTENSION_ID),
@@ -712,15 +726,22 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     views: () => ({
       connection: connectionTree.current(),
       localChecks: localChecksTree.current(),
-      issues: issuesTree.current(),
-      welcome: { ...welcome },
+      issues: issuesView.current(),
+      welcome: { ...welcome, issues: issuesView.welcome() },
     }),
+    issuesBadge: () => issuesView.badge(),
+    expandIssues: (group) => issuesView.expand(group),
+    reloadIssues: () => {
+      issuesView.reload();
+    },
+    contextKey: (key) => contextKeys.get(key),
     lastExternal: () => lastOpened.external,
     lastSettingsQuery: () => lastOpened.settings,
     resetUi: () => {
       lastOpened.external = null;
       lastOpened.settings = null;
       picker.reset();
+      issuesView.reset();
       statusBar.reset();
       bindingStore.reset();
     },

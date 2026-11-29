@@ -20,6 +20,15 @@ export const COMMANDS = {
   openInQualor: 'qualor.openInQualor',
   openSettings: 'qualor.openSettings',
   engineOpen: 'qualor.engine.open',
+  issueOpen: 'qualor.issue.open',
+  issueShowRule: 'qualor.issue.showRule',
+  issueMarkFalsePositive: 'qualor.issue.markFalsePositive',
+  issueMarkWontFix: 'qualor.issue.markWontFix',
+  issueExplain: 'qualor.issue.explain',
+  issuesGroupBySeverity: 'qualor.issues.groupBySeverity',
+  issuesGroupByFile: 'qualor.issues.groupByFile',
+  issuesNewCodeOnly: 'qualor.issues.newCodeOnly',
+  issuesAllCode: 'qualor.issues.allCode',
 } as const;
 
 export const SECRET_KEYS = {
@@ -34,4 +43,7 @@ export const STATE_KEYS = {
   project: (folderKey: string): string => `qualor.project.${folderKey}`,
   /** The candidate ids (sorted) of a project picker the user dismissed for the folder. */
   dismissed: (folderKey: string): string => `qualor.projectDismissed.${folderKey}`,
+  /** The Issues view's toggles: 'file' | 'severity' and a boolean. */
+  issuesGroupBy: 'qualor.issues.groupBy',
+  issuesNewCodeOnly: 'qualor.issues.newCodeOnly',
 };
