@@ -18,7 +18,8 @@ export type FakeBranch = Omit<BranchInfo, 'gateStatus'> & {
   projectId: string;
   gateStatus?: BranchInfo['gateStatus'];
 };
-export type FakeIssue = ServerIssue & { branchId: string };
+/** `inNewCode` is false when absent. */
+export type FakeIssue = ServerIssue & { branchId: string; inNewCode?: boolean };
 /** `source` as the server's profile rows carry it: only `profile` and `inherited` rows are set by a chain. */
 export type FakeProfileRow = ProfileRow & { source: 'profile' | 'inherited' | 'default' };
 /** `feature` is `explain` when absent. */
@@ -345,7 +346,33 @@ export async function startFakeQualor(
             wanted.includes(i.status) &&
             (paths.length === 0 || paths.some((p) => i.path.startsWith(p))),
         );
-        return json(res, 200, page(all, url, issueDto));
+        // As the route: `severity`, `inNewCode` and `sort=path`; `facets` count the filtered set (a
+        // legacy server refuses them with a 422).
+        const severity = q.get('severity');
+        let shown = all.filter(
+          (i) =>
+            (severity === null || i.severity === severity) &&
+            (q.get('inNewCode') !== 'true' || i.inNewCode === true),
+        );
+        if (q.get('sort') === 'path') {
+          shown = [...shown].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+        }
+        const facets = q.get('facets');
+        if (facets !== null && full.legacy) return problemDoc(res, 422, 'VALIDATION_FAILED');
+        const count = (by: (i: FakeIssue) => string) => {
+          const counts = new Map<string, number>();
+          for (const i of shown) counts.set(by(i), (counts.get(by(i)) ?? 0) + 1);
+          return [...counts].map(([value, n]) => ({ value, count: n })).slice(0, 100);
+        };
+        return json(res, 200, {
+          ...page(shown, url, issueDto),
+          ...(facets !== null && {
+            facets: {
+              ...(facets.includes('path') && { path: count((i) => i.path) }),
+              ...(facets.includes('severity') && { severity: count((i) => i.severity) }),
+            },
+          }),
+        });
       }
       case 'rule': {
         const rule = full.rules[decodeURIComponent(parts[1] ?? '')];

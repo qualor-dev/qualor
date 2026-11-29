@@ -149,6 +149,25 @@ export interface ConnectedApi {
     signal?: AbortSignal,
   ): Promise<{ enabled: boolean; explain: boolean; fix: boolean }>;
   issues(branchId: string, paths: readonly string[], signal?: AbortSignal): Promise<ServerIssue[]>;
+  /** The open issues of a branch counted by file (the top 100) and by severity; one request. */
+  issueSummary(
+    branchId: string,
+    newCodeOnly: boolean,
+    signal?: AbortSignal,
+  ): Promise<{
+    paths: Array<{ key: string; count: number }>;
+    severities: Array<{ key: Severity; count: number }>;
+  }>;
+  /**
+   * One page (500) of the open issues of a branch, sorted by path: those under a path (a prefix
+   * on the server: the caller keeps the exact ones) or of a severity. `truncated`: more follow.
+   */
+  issuePage(
+    branchId: string,
+    filter: { path: string } | { severity: Severity },
+    newCodeOnly: boolean,
+    signal?: AbortSignal,
+  ): Promise<{ issues: ServerIssue[]; truncated: boolean }>;
   rule(key: string, orgId: string, signal?: AbortSignal): Promise<RuleInfo | null>;
   transition(
     issueId: string,
@@ -295,6 +314,34 @@ const aiRequestSchema = z.looseObject({
 });
 const pageOf = <T extends z.ZodType>(item: T) =>
   z.looseObject({ items: z.array(item), nextCursor: z.string().nullable().optional() });
+const facetSchema = z.array(z.looseObject({ value: z.string(), count: z.number() }));
+const summarySchema = z.looseObject({
+  facets: z.looseObject({ path: facetSchema, severity: facetSchema }),
+});
+const issuePageSchema = pageOf(issueSchema);
+/** An issue the editor can place: it has a path and a status it knows; else null. */
+function toServerIssue(i: z.infer<typeof issueSchema>): ServerIssue | null {
+  const status = ISSUE_STATUSES.find((s) => s === i.status);
+  if (status === undefined || i.path === null) return null;
+  return {
+    id: i.id,
+    ruleKey: i.rule.key,
+    engine: i.rule.engine,
+    cwe: i.rule.cwe ?? [],
+    ...(i.quality === undefined ? {} : { quality: i.quality }),
+    severity: i.severity,
+    status,
+    message: i.message,
+    path: i.path,
+    startLine: i.startLine,
+    startColumn: i.startColumn,
+    endLine: i.endLine,
+    endColumn: i.endColumn,
+    fingerprint: i.fingerprint ?? null,
+    lineHash: i.lineHash ?? null,
+    contextHash: i.contextHash ?? null,
+  };
+}
 const versionSchema = z.looseObject({ version: z.string() });
 
 function problemError(res: HttpResponse): ApiError {
@@ -620,28 +667,44 @@ export function httpConnectedApi(o: {
       for (const i of items) {
         // `path` is a prefix filter on the server: `src/a.tsx` comes back for `src/a.ts`.
         if (i.path === null || !wanted.has(i.path)) continue;
-        const status = ISSUE_STATUSES.find((s) => s === i.status);
-        if (status === undefined) continue;
-        out.push({
-          id: i.id,
-          ruleKey: i.rule.key,
-          engine: i.rule.engine,
-          cwe: i.rule.cwe ?? [],
-          ...(i.quality === undefined ? {} : { quality: i.quality }),
-          severity: i.severity,
-          status,
-          message: i.message,
-          path: i.path,
-          startLine: i.startLine,
-          startColumn: i.startColumn,
-          endLine: i.endLine,
-          endColumn: i.endColumn,
-          fingerprint: i.fingerprint ?? null,
-          lineHash: i.lineHash ?? null,
-          contextHash: i.contextHash ?? null,
-        });
+        const mapped = toServerIssue(i);
+        if (mapped !== null) out.push(mapped);
       }
       return out;
+    },
+    async issueSummary(branchId, newCodeOnly, signal) {
+      const body = await get(`${API}/issues`, summarySchema, 'issue summary', signal, {
+        branchId,
+        status: 'open',
+        limit: '1',
+        facets: 'path,severity',
+        ...(newCodeOnly && { inNewCode: 'true' }),
+      });
+      const severities: Array<{ key: Severity; count: number }> = [];
+      for (const f of body.facets.severity) {
+        const key = SEVERITIES.find((v) => v === f.value);
+        if (key !== undefined) severities.push({ key, count: f.count });
+      }
+      return {
+        paths: body.facets.path.map((f) => ({ key: f.value, count: f.count })),
+        severities,
+      };
+    },
+    async issuePage(branchId, filter, newCodeOnly, signal) {
+      const body = await get(`${API}/issues`, issuePageSchema, 'issue list', signal, {
+        branchId,
+        status: 'open',
+        limit: String(ISSUE_PAGE_LIMIT),
+        sort: 'path',
+        ...filter,
+        ...(newCodeOnly && { inNewCode: 'true' }),
+      });
+      const issues: ServerIssue[] = [];
+      for (const i of body.items) {
+        const mapped = i.path === null ? null : toServerIssue(i);
+        if (mapped !== null) issues.push(mapped);
+      }
+      return { issues, truncated: body.nextCursor !== null && body.nextCursor !== undefined };
     },
     async rule(key, orgId, signal) {
       const res = await call(

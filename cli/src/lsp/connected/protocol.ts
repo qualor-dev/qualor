@@ -66,3 +66,39 @@ export type AiParams = { folderUri: string; issueId: string; feature: 'explain' 
 export type AiExplainResult = { ok: true; markdown: string };
 export type AiFixResult = { ok: true; explanation: string; fix: AiFix | null };
 export type AiResult = AiExplainResult | AiFixResult | Failure;
+
+type Severity = 'blocker' | 'high' | 'medium' | 'low' | 'info';
+
+/** The open issues of the bound branch: the groups (`group: null`), or one group's issues. */
+export interface BranchIssuesParams {
+  folderUri: string;
+  groupBy: 'file' | 'severity';
+  newCodeOnly: boolean;
+  /** Null: the groups; else a path (groupBy file) or a severity. */
+  group: string | null;
+}
+export interface BranchIssue {
+  id: string;
+  ruleKey: string;
+  engine: string;
+  severity: Severity;
+  message: string;
+  path: string;
+  startLine: number | null;
+  startColumn: number | null;
+  endLine: number | null;
+  endColumn: number | null;
+  /** The file inside the folder, when it exists there; else null. */
+  uri: string | null;
+}
+export type BranchIssuesResult =
+  | {
+      ok: true;
+      kind: 'groups';
+      branchId: string;
+      total: number;
+      groups: Array<{ key: string; count: number }>;
+      rest: number;
+    }
+  | { ok: true; kind: 'issues'; branchId: string; issues: BranchIssue[]; truncated: boolean }
+  | Failure;

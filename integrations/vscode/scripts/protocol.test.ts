@@ -29,6 +29,9 @@ describe('the wire types of the extension and of qualor lsp', () => {
     expectTypeOf<Ext.AiExplainResult>().toEqualTypeOf<Cli.AiExplainResult>();
     expectTypeOf<Ext.AiFixResult>().toEqualTypeOf<Cli.AiFixResult>();
     expectTypeOf<Ext.AiResult>().toEqualTypeOf<Cli.AiResult>();
+    expectTypeOf<Ext.BranchIssuesParams>().toEqualTypeOf<Cli.BranchIssuesParams>();
+    expectTypeOf<Ext.BranchIssue>().toEqualTypeOf<Cli.BranchIssue>();
+    expectTypeOf<Ext.BranchIssuesResult>().toEqualTypeOf<Cli.BranchIssuesResult>();
   });
 
   it("are the same for qualor.suggestFix's second argument (C7)", () => {

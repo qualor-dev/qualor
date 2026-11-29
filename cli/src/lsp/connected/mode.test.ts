@@ -1520,6 +1520,55 @@ describe('ConnectedMode', () => {
     ).toMatchObject({ ok: false, status: 0, code: 'NOT_CONNECTED' });
   });
 
+  describe('branchIssues', () => {
+    const OTHER = '00000000-0000-7000-8000-0000000000a9';
+    const file = (rel: string) => {
+      mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      writeFileSync(path.join(root, rel), 'x');
+    };
+
+    it('answers NOT_CONNECTED for a folder without server data', async () => {
+      const { mode } = await setup();
+      expect(
+        await mode.branchIssues(
+          { folderUri: 'file:///elsewhere', groupBy: 'file', newCodeOnly: false, group: null },
+          new AbortController().signal,
+        ),
+      ).toMatchObject({ ok: false, status: 0, code: 'NOT_CONNECTED' });
+    });
+
+    it('lists the issues of the bound branch, and their ids join the published set', async () => {
+      const { fake, mode, f } = await bound({
+        state: { issues: [serverIssue(), serverIssue({ id: OTHER, path: 'src/never-opened.ts' })] },
+      });
+      file('src/never-opened.ts');
+      const signal = new AbortController().signal;
+      const groups = await mode.branchIssues(
+        { folderUri: f.uri, groupBy: 'file', newCodeOnly: false, group: null },
+        signal,
+      );
+      expect(groups).toMatchObject({ ok: true, kind: 'groups', branchId: FEAT, total: 2, rest: 0 });
+      const r = await mode.branchIssues(
+        { folderUri: f.uri, groupBy: 'file', newCodeOnly: false, group: 'src/never-opened.ts' },
+        signal,
+      );
+      expect(r).toMatchObject({ ok: true, kind: 'issues', truncated: false });
+      expect(r.ok && r.kind === 'issues' ? r.issues[0]!.uri : null).toBe(
+        pathToFileURL(path.join(root, 'src/never-opened.ts')).href,
+      );
+      // No diagnostic of that file was ever pulled: only the listing published the id.
+      expect(
+        await mode.transition({
+          folderUri: f.uri,
+          issueId: OTHER,
+          status: 'false_positive',
+          comment: 'c',
+        }),
+      ).toEqual({ ok: true });
+      expect(fake.requests.some((q) => q.method === 'POST')).toBe(true);
+    });
+  });
+
   it('answers InvalidParamsError to malformed params, before any request', async () => {
     const { fake, mode, pull } = await bound();
     await pull();

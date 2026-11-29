@@ -1,4 +1,4 @@
-import { LONE_SURROGATE_SOURCE, ruleHelpUri } from '@qualor/shared';
+import { LONE_SURROGATE_SOURCE, ruleHelpUri, SEVERITIES } from '@qualor/shared';
 import { z } from 'zod';
 import { abortError, UnreachableError } from '../../server/http';
 import { httpHref } from '../diagnostics';
@@ -8,6 +8,7 @@ import { sanitizeMarkdown } from './markdown';
 import type {
   AiParams,
   AiResult,
+  BranchIssuesParams,
   Failure,
   RuleDescriptionParams,
   RuleDescriptionResult,
@@ -49,6 +50,16 @@ const aiSchema = z.object({
   feature: z.enum(['explain', 'fix']),
 });
 
+/** A group is a repository path (the server's 1 024-character path bound) or a severity. */
+const branchIssuesSchema = z
+  .object({
+    folderUri: z.string(),
+    groupBy: z.enum(['file', 'severity']),
+    newCodeOnly: z.boolean(),
+    group: z.string().min(1).max(1_024).refine(storable).nullable(),
+  })
+  .refine((p) => p.group === null || p.groupBy === 'file' || SEVERITIES.some((s) => s === p.group));
+
 /** Validates request params; the message is fixed text, so it never echoes a value. */
 function parseParams<T>(schema: z.ZodType<T>, raw: unknown, method: string): T {
   const parsed = schema.safeParse(raw);
@@ -59,6 +70,8 @@ export const parseRuleDescriptionParams = (raw: unknown): RuleDescriptionParams 
   parseParams(ruleDescriptionSchema, raw, 'qualor/ruleDescription');
 export const parseTransitionParams = (raw: unknown): TransitionParams =>
   parseParams(transitionSchema, raw, 'qualor/transition');
+export const parseBranchIssuesParams = (raw: unknown): BranchIssuesParams =>
+  parseParams(branchIssuesSchema, raw, 'qualor/branchIssues');
 export const parseAiParams = (raw: unknown): AiParams => parseParams(aiSchema, raw, 'qualor/ai');
 
 /** Waits `ms`; an abort rejects with an AbortError at once and leaves no timer behind. */

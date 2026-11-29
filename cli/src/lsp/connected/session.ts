@@ -31,6 +31,8 @@ import { BRANCH_CHECK_MS, PROFILE_MAX_AGE_MS } from './limits';
 import { mergeFile } from './merge';
 import { localProfileRows, type ProfileView } from './profile';
 import type {
+  BranchIssuesParams,
+  BranchIssuesResult,
   AiParams,
   AiResult,
   Failure,
@@ -42,6 +44,7 @@ import type {
   TransitionParams,
   TransitionResult,
 } from './protocol';
+import { branchIssues } from './branch-issues';
 import { aiAnswer, failure, transition, type RuleDescriptions } from './requests';
 import { normalizeServerUrl, type TokenStore } from './tokens';
 import { probeServer } from './version';
@@ -85,6 +88,8 @@ export interface SessionDeps {
  * so a session compares copies, never the folder it was given.
  */
 export interface FolderInputs {
+  /** The workspace folder on disk; `root` is the repository root above or at it. */
+  path: string;
   root: string;
   /** qualor.serverUrl is set, usable or not. */
   serverSet: boolean;
@@ -99,6 +104,7 @@ export interface FolderInputs {
 export function inputsOf(f: LspFolder): FolderInputs {
   const raw = f.settings.serverUrl?.trim() ?? '';
   return {
+    path: f.path,
     root: f.root,
     serverSet: raw !== '',
     serverUrl: raw === '' ? null : normalizeServerUrl(raw),
@@ -110,6 +116,7 @@ export function inputsOf(f: LspFolder): FolderInputs {
 
 function sameInputs(a: FolderInputs, b: FolderInputs): boolean {
   return (
+    a.path === b.path &&
     a.root === b.root &&
     a.serverSet === b.serverSet &&
     a.serverUrl === b.serverUrl &&
@@ -211,6 +218,9 @@ function scoped(
     profileRows: (profileId, q) => watch(api.profileRows(profileId, q, signal)),
     organizationAi: (orgId) => watch(api.organizationAi(orgId, signal)),
     issues: (branchId, paths) => watch(api.issues(branchId, paths, signal)),
+    issueSummary: (branchId, newCodeOnly) => watch(api.issueSummary(branchId, newCodeOnly, signal)),
+    issuePage: (branchId, filter, newCodeOnly) =>
+      watch(api.issuePage(branchId, filter, newCodeOnly, signal)),
     rule: (key, orgId) => watch(api.rule(key, orgId, signal)),
     transition: (issueId, to, comment) => watch(api.transition(issueId, to, comment, signal)),
     aiExplain: (issueId) => watch(api.aiExplain(issueId, signal)),
@@ -444,6 +454,32 @@ export class FolderSession {
     if (result.ok) {
       this.bound?.issues?.setStatus(p.issueId, p.status);
       this.deps.port.refreshDiagnostics();
+    }
+    return result;
+  }
+
+  /**
+   * The bound branch's open issues. The ids join the published set, so a triage of one is accepted.
+   * Rejects with an AbortError when `signal` or the session aborts.
+   */
+  async branchIssues(p: BranchIssuesParams, signal: AbortSignal): Promise<BranchIssuesResult> {
+    const b = this.disposed ? null : this.bound;
+    const branch = b?.resolved.branch ?? null;
+    if (b === null || branch === null) return notConnected();
+    const both = AbortSignal.any([signal, this.controller.signal]);
+    const result = await this.track(
+      branchIssues(scoped(b.api, both), p, {
+        branchId: branch.id,
+        origin: b.origin,
+        folderPath: this.inputs.path,
+        root: this.inputs.root,
+        signal: both,
+      }),
+    );
+    if (result.ok && result.kind === 'issues' && this.bound === b) {
+      for (const i of result.issues) {
+        if (b.published.size < MAX_PUBLISHED) b.published.add(i.id);
+      }
     }
     return result;
   }
