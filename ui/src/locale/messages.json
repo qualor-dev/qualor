@@ -639,6 +639,7 @@
     "issue.details.confidence.high": "High",
     "issue.details.rule": "Rule",
     "issue.details.file": "File",
+    "issue.openInVsCode": " Open in VS Code ",
     "issue.details.firstSeen": "First seen",
     "issue.details.branch": "Branch",
     "issue.actions": " Change ",

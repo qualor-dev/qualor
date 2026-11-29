@@ -231,3 +231,8 @@ q-ai-panel:empty {
   font-size: 14px;
   font-weight: 650;
 }
+.open-in-vscode {
+  display: block;
+  margin-top: 4px;
+  padding: 0;
+}

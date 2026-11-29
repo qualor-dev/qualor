@@ -27,6 +27,7 @@ import { FixProjectState } from '../fixes/fix-project';
 import { type FixTarget, fixPending } from '../fixes/fix-request';
 import { JiraLinkView } from '../jira/jira-link';
 import { JiraProjectState } from '../jira/jira-project';
+import { openInVsCodeLink } from './open-in-editor';
 import { refreshWhilePending } from '../jira/refresh';
 import { branchView, findBranch, notFound } from '../project/branches';
 import { codeFileLink } from '../project/code-links';
@@ -144,6 +145,24 @@ export class IssuePage {
   }
 
   /** The directory (with its last slash) and the file name, so the name can stay whole. */
+  /** The project's key, when it is loaded: with a file path, it lets the issue open in VS Code. */
+  protected readonly projectKey = computed(() => this.project.current()?.key ?? null);
+
+  /** Hands the issue to the VS Code extension (a `vscode:` link is not bound to an `href`, which Angular would block). */
+  protected openInVsCode(i: IssueDetail, projectKey: string): void {
+    if (!i.path) return;
+    const location = this.document.location;
+    location.assign(
+      openInVsCodeLink({
+        server: location.origin,
+        projectKey,
+        path: i.path,
+        line: i.startLine ?? 1,
+        issueId: i.id,
+      }),
+    );
+  }
+
   protected splitPath(path: string): { dir: string; base: string } {
     const cut = path.lastIndexOf('/') + 1;
     return { dir: path.slice(0, cut), base: path.slice(cut) };
