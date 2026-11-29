@@ -1567,6 +1567,30 @@ describe('ConnectedMode', () => {
       ).toEqual({ ok: true });
       expect(fake.requests.some((q) => q.method === 'POST')).toBe(true);
     });
+
+    it('keeps the ids of a listing that a rebind of the same branch overtook', async () => {
+      const { fake, mode, f } = await bound({
+        state: { issues: [serverIssue(), serverIssue({ id: OTHER, path: 'src/never-opened.ts' })] },
+      });
+      file('src/never-opened.ts');
+      fake.delay('issues', 300);
+      const listing = mode.branchIssues(
+        { folderUri: f.uri, groupBy: 'file', newCodeOnly: false, group: 'src/never-opened.ts' },
+        new AbortController().signal,
+      );
+      // The window got focus while the page was on its way: the folder binds again.
+      mode.refresh();
+      await mode.idle();
+      expect(await listing).toMatchObject({ ok: true, kind: 'issues' });
+      expect(
+        await mode.transition({
+          folderUri: f.uri,
+          issueId: OTHER,
+          status: 'false_positive',
+          comment: 'c',
+        }),
+      ).toEqual({ ok: true });
+    });
   });
 
   it('answers InvalidParamsError to malformed params, before any request', async () => {

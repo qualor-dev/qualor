@@ -715,7 +715,7 @@ describe('qualor lsp', () => {
     await lsp.pullUntil(uri, () => true);
     expect(await lsp.nextNotification('window/showMessage')).toEqual({
       type: 2,
-      message: `Windows blocked ast-grep.exe (Smart App Control or an application control policy), so the editor runs without Qualor code quality rules. The server's issues still show.`,
+      message: `Windows blocked ast-grep.exe (Smart App Control or an application control policy), so the editor runs without Qualor code quality rules.`,
     });
     await expect(lsp.nextNotification('window/showMessage', 300)).rejects.toThrow();
     expect(await lsp.shutdownAndExit()).toBe(0);

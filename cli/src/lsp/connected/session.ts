@@ -476,9 +476,12 @@ export class FolderSession {
         signal: both,
       }),
     );
-    if (result.ok && result.kind === 'issues' && this.bound === b) {
+    // A rebind of the same branch while the page was on its way (every window focus) is no
+    // reason to forget it: the ids join the binding in place now.
+    const now = this.bound;
+    if (result.ok && result.kind === 'issues' && now?.resolved.branch?.id === branch.id) {
       for (const i of result.issues) {
-        if (b.published.size < MAX_PUBLISHED) b.published.add(i.id);
+        if (now.published.size < MAX_PUBLISHED) now.published.add(i.id);
       }
     }
     return result;

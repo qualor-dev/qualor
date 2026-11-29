@@ -393,11 +393,14 @@ async function capture(
   // Secrets stripped, and PATH/CLASSPATH never pointing into the checkout (ruling V3).
   const analyzerEnv = confineAnalyzerEnv(sanitizeAnalyzerEnv(parentEnv), o.root, o.confineRoots);
   try {
-    const ctx = analyzerContext(o, languages, workDir, parentEnv, analyzerEnv);
+    const probes: ProbeFailure = { reason: null };
+    const ctx = analyzerContext(o, languages, workDir, parentEnv, analyzerEnv, probes);
     const prep = await prepareSafely(state, ctx, o.signal);
     if (isAborted(o.signal)) return cancelledCapture(state);
     if ('status' in prep) return prep;
-    if ('skip' in prep || 'unavailable' in prep) return notRunCapture(state, prep);
+    if ('skip' in prep || 'unavailable' in prep) {
+      return notRunCapture(state, withProbeFailure(prep, probes.reason));
+    }
     if ('collected' in prep) return collectedCapture(state, prep.collected);
     const runOptions: RunOptions = {
       parentEnv,
@@ -448,13 +451,30 @@ function skippedCapture(
   };
 }
 
-/** What an analyzer's `prepare` and `exec` see. */
+/** Why the first command `prepare` ran could not start; null while every one started. */
+interface ProbeFailure {
+  reason: string | null;
+}
+
+/**
+ * D9: an adapter that is unavailable because its version probe could not start says why in the
+ * runner's words (a program Windows blocks is named), not "printed no version".
+ */
+function withProbeFailure(
+  prep: Extract<Preparation, { skip: string } | { unavailable: string }>,
+  reason: string | null,
+): Extract<Preparation, { skip: string } | { unavailable: string }> {
+  return 'unavailable' in prep && reason !== null ? { ...prep, unavailable: reason } : prep;
+}
+
+/** What an analyzer's `prepare` and `exec` see; a command that cannot start is noted in `probes`. */
 function analyzerContext(
   o: RunAnalyzersOptions,
   languages: ReadonlySet<Language>,
   workDir: string,
   parentEnv: Readonly<Record<string, string | undefined>>,
   analyzerEnv: Record<string, string>,
+  probes: ProbeFailure,
 ): AnalyzerContext {
   return {
     root: o.root,
@@ -475,7 +495,7 @@ function analyzerContext(
         ? (name) => findRepoBinary(name, { root: o.root, env: parentEnv })
         : () => null,
     env: analyzerEnv,
-    exec: (command, args, options) => {
+    exec: async (command, args, options) => {
       const start = () =>
         runProcess(
           {
@@ -489,8 +509,13 @@ function analyzerContext(
           },
           o.log,
         );
-      if (options.reuse !== true || o.probes === undefined) return start();
-      return reusedProbe(o.probes, command, args, start);
+      const result = await (options.reuse !== true || o.probes === undefined
+        ? start()
+        : reusedProbe(o.probes, command, args, start));
+      if (result.spawnError !== undefined && probes.reason === null) {
+        probes.reason = spawnFailureReason(result.spawnErrorCode, command);
+      }
+      return result;
     },
   };
 }

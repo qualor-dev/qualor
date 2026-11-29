@@ -666,7 +666,7 @@ class Session {
     this.blockedTold.add(engine);
     void this.lsp.connection.sendNotification('window/showMessage', {
       type: MessageType.Warning,
-      message: `${reason}, so the editor runs without ${ENGINE_LABELS[engine]}. The server's issues still show.`,
+      message: `${reason}, so the editor runs without ${ENGINE_LABELS[engine]}.`,
     });
   }
 

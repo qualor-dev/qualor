@@ -177,6 +177,24 @@ describe('branchIssues of a group', () => {
     expect(issuePage).toHaveBeenCalledTimes(1);
   });
 
+  it('a file group is not cut when files sharing its prefix filled the page', async () => {
+    // The server lists by path: the rows of `a.ts` itself come before `a.ts.bak` and `a.tsx`.
+    const cut = (last: string) =>
+      fakeApi({ page: { issues: [issue('i1', 'a.ts'), issue('i2', last)], truncated: true } });
+    const siblings = cut('a.tsx').api;
+    expect(await branchIssues(siblings, params({ group: 'a.ts' }), ctx())).toMatchObject({
+      truncated: false,
+    });
+    const own = cut('a.ts').api;
+    expect(await branchIssues(own, params({ group: 'a.ts' }), ctx())).toMatchObject({
+      truncated: true,
+    });
+    const severity = cut('a.tsx').api;
+    expect(
+      await branchIssues(severity, params({ groupBy: 'severity', group: 'high' }), ctx()),
+    ).toMatchObject({ truncated: true });
+  });
+
   it('uri is null outside the folder or for a missing file', async () => {
     const { api } = fakeApi({
       page: {

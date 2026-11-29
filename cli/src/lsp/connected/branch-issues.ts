@@ -84,12 +84,15 @@ async function issues(
   const kept = p.groupBy === 'file' ? page.issues.filter((i) => i.path === group) : page.issues;
   if (p.groupBy === 'file') kept.sort(byLine);
   const exists = ctx.exists ?? fs.existsSync;
+  // The page is in path order, so the group's own rows come first: a page that ends on another
+  // file sharing the prefix holds all of them.
+  const truncated = page.truncated && (p.groupBy !== 'file' || page.issues.at(-1)?.path === group);
   return {
     ok: true,
     kind: 'issues',
     branchId: ctx.branchId,
     issues: kept.map((i) => toBranchIssue(i, ctx, exists)),
-    truncated: page.truncated,
+    truncated,
   };
 }
 
