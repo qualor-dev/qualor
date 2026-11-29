@@ -106,7 +106,35 @@ function sshForm(segments: string[], org: string): { project: string; repository
   return project && repository ? { project, repository } : null;
 }
 
-/** The Azure DevOps project and repository names the remote names, on the connection's organisation. */
+const VISUALSTUDIO = '.visualstudio.com';
+
+/**
+ * A cloud remote of the organisation `org` (lower case), on either of its hosts: an organisation
+ * keeps `<org>.visualstudio.com` after the move to `dev.azure.com/<org>`, and remotes cloned
+ * before it name the old host.
+ */
+function cloudForm(
+  remote: RemoteRef,
+  segments: string[],
+  org: string,
+): { project: string; repository: string } | null {
+  if (remote.host === 'dev.azure.com') {
+    return segments[0]?.toLowerCase() === org ? gitForm(segments.slice(1)) : null;
+  }
+  if (remote.host === `${org}${VISUALSTUDIO}`) {
+    const rest = segments[0]?.toLowerCase() === 'defaultcollection' ? segments.slice(1) : segments;
+    return gitForm(rest);
+  }
+  if (remote.host === 'ssh.dev.azure.com' || remote.host === `vs-ssh${VISUALSTUDIO}`) {
+    return sshForm(segments, org);
+  }
+  return null;
+}
+
+/**
+ * The Azure DevOps project and repository names the remote names, on the connection's
+ * organisation. The lookup goes to the connection's own base URL whichever host the remote names.
+ */
 export function azureRepositoryOf(
   remote: RemoteRef,
   baseUrl: string,
@@ -117,31 +145,18 @@ export function azureRepositoryOf(
   const segments = decoded(segmentsOf(remote.path));
   const baseSegments = decoded(segmentsOf(base.pathname));
   if (!segments || !baseSegments) return null;
-  const lower = (list: string[]) => list.map((s) => s.toLowerCase());
-  let found: { project: string; repository: string } | null = null;
   if (baseHost === 'dev.azure.com') {
     const org = baseSegments[0]?.toLowerCase();
-    if (org === undefined) return null;
-    if (remote.host === 'dev.azure.com') {
-      found = segments[0]?.toLowerCase() === org ? gitForm(segments.slice(1)) : null;
-    } else if (remote.host === 'ssh.dev.azure.com') {
-      found = sshForm(segments, org);
-    }
-  } else if (baseHost.endsWith('.visualstudio.com')) {
-    const org = baseHost.slice(0, -'.visualstudio.com'.length);
-    if (remote.host === baseHost) {
-      const rest =
-        segments[0]?.toLowerCase() === 'defaultcollection' ? segments.slice(1) : segments;
-      found = gitForm(rest);
-    } else if (remote.host === 'vs-ssh.visualstudio.com') {
-      found = sshForm(segments, org);
-    }
-  } else if (remote.host === baseHost) {
-    const prefix = lower(baseSegments);
-    const head = lower(segments.slice(0, prefix.length));
-    found = head.join('/') === prefix.join('/') ? gitForm(segments.slice(prefix.length)) : null;
+    return org === undefined ? null : cloudForm(remote, segments, org);
   }
-  return found;
+  if (baseHost.endsWith(VISUALSTUDIO)) {
+    return cloudForm(remote, segments, baseHost.slice(0, -VISUALSTUDIO.length));
+  }
+  if (remote.host !== baseHost) return null;
+  const lower = (list: string[]) => list.map((s) => s.toLowerCase());
+  const prefix = lower(baseSegments);
+  const head = lower(segments.slice(0, prefix.length));
+  return head.join('/') === prefix.join('/') ? gitForm(segments.slice(prefix.length)) : null;
 }
 
 /** What the lookups need of a GitLab or Azure DevOps client (tests give fakes). */

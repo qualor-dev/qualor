@@ -46,6 +46,26 @@ describe('azureRepositoryOf', () => {
     expect(azure(remote, base)).toEqual(expected);
   });
 
+  // An organisation keeps both hosts: remotes cloned before the move name the old one.
+  it.each([
+    ['https://acme.visualstudio.com/shop/_git/web', services],
+    ['https://ACME.visualstudio.com/DefaultCollection/shop/_git/web', services],
+    ['acme@vs-ssh.visualstudio.com:v3/Acme/shop/web', services],
+    ['https://dev.azure.com/Acme/shop/_git/web', 'https://acme.visualstudio.com'],
+    ['git@ssh.dev.azure.com:v3/acme/shop/web', 'https://ACME.visualstudio.com/'],
+  ])('reads %s on %s, the other host of the organisation', (remote, base) => {
+    expect(azure(remote, base)).toEqual(pr);
+  });
+
+  it('gives null for the other host of another organisation', () => {
+    expect(azure('https://other.visualstudio.com/shop/_git/web', services)).toBeNull();
+    expect(azure('other@vs-ssh.visualstudio.com:v3/other/shop/web', services)).toBeNull();
+    const old = 'https://acme.visualstudio.com';
+    expect(azure('https://dev.azure.com/other/shop/_git/web', old)).toBeNull();
+    expect(azure('git@ssh.dev.azure.com:v3/other/shop/web', old)).toBeNull();
+    expect(azure('https://tfs.example.com/acme/shop/_git/web', services)).toBeNull();
+  });
+
   it('decodes URL-encoded segments', () => {
     expect(azure('https://dev.azure.com/acme/shop/_git/my%20repo', services)).toEqual({
       project: 'shop',
