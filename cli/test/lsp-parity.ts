@@ -210,6 +210,16 @@ const RUFF_RULES: readonly FakeRule[] = [
   },
 ];
 
+/** go vet's printf check: its message quotes the call, as go vet quotes the argument it objects to. */
+const GOVET_RULES: readonly FakeRule[] = [
+  {
+    id: 'printf',
+    description: 'printf',
+    pattern: /\bfmt\.Printf\(/g,
+    message: (_m, line) => `fmt.Printf call has a wrong argument: ${line.trim()}`,
+  },
+];
+
 /** The results of `rules` on one file, as lines the normaliser reads them (UTF-8, else Latin-1). */
 function fileResults(rules: readonly FakeRule[], root: string, f: ScopeFile): unknown[] {
   const uri = path
@@ -308,13 +318,30 @@ export function fakeQualityEngine(): Analyzer {
   };
 }
 
+/** A stand-in for go vet: GOVET_RULES on the Go files, as the scan and the editor's disk pass see them. */
+export function fakeGovetEngine(): Analyzer {
+  return {
+    id: 'govet',
+    languages: ['go'],
+    ruleLanguages: ['go'],
+    prepare: (ctx) => {
+      const go = ctx.files.filter((f) => f.language === 'go');
+      if (go.length === 0) return Promise.resolve({ skip: 'no Go file in scope' });
+      return collected('govet', GOVET_RULES, ctx, go);
+    },
+  };
+}
+
 /**
  * Stand-ins for the three local engines that need no binary: each returns, as `collected` SARIF,
  * the matches of its rules in `ctx.files`' contents, choosing its files as the real adapter does
  * (qualor: main files of its languages; ruff: Python files; gitleaks: every file), so a scan of
  * the whole repository and `analyzeFile` on one file see the same engine output.
  */
-export function fakeEngines(): Record<Exclude<LocalEngine, 'quality' | 'sonarjs'>, Analyzer> {
+export function fakeEngines(): Record<
+  Extract<LocalEngine, 'qualor' | 'gitleaks' | 'ruff'>,
+  Analyzer
+> {
   return {
     qualor: {
       id: 'qualor',

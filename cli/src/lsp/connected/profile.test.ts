@@ -60,8 +60,16 @@ describe('profileEngines', () => {
   it('reads the quality rules with the qualor rows: the quality engine adds no request of its own', () => {
     // Every language Qualor's rules cover asks for `qualor:` once, as before the quality engine.
     for (const language of ['java', 'csharp', 'go']) {
-      expect(profileEngines(language)).toEqual(['qualor']);
+      expect(profileEngines(language).filter((e) => e === 'qualor' || e === 'quality')).toEqual([
+        'qualor',
+      ]);
     }
+    expect(profileEngines('csharp')).toEqual(['qualor']);
     expect(profileEngines('python')).not.toContain('quality');
+  });
+
+  it('reads the PMD rows for Java and the staticcheck and go vet rows for Go', () => {
+    expect(profileEngines('java')).toEqual(['qualor', 'pmd']);
+    expect(profileEngines('go')).toEqual(['qualor', 'staticcheck', 'govet']);
   });
 });

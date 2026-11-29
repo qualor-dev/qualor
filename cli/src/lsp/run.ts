@@ -37,8 +37,9 @@ import { parseLogLevel, type Logger, type LogLevel } from '../log';
 import {
   analyzeFile,
   applicableEngines,
+  GO_UNSAVED,
   LOCAL_ENGINES,
-  SONARJS_UNTRUSTED,
+  untrusted,
   type AnalyzeFileResult,
   type LocalEngine,
 } from './analyze-file';
@@ -264,6 +265,14 @@ function clientInfo(options: unknown): LspClientInfo | null {
   if (clientName === null || clientVersion === null || uriScheme === null) return null;
   return { clientName, clientVersion, uriScheme };
 }
+
+/**
+ * The engines that run only with --node (a trusted workspace): sonarjs on the editor's Node, PMD
+ * on the developer's Java, staticcheck and go vet on the developer's Go toolchain.
+ */
+const TRUSTED_ENGINES = ['sonarjs', 'pmd', 'staticcheck', 'govet'] as const;
+/** Of them, those that run the editor's Node, which --node names: sonarjs and the Go runner. */
+const NODE_ENGINES = ['sonarjs', 'staticcheck', 'govet'] as const;
 
 /** `result` with a skip reason for each withheld engine that would have analysed its file. */
 function withWithheld(
@@ -578,6 +587,7 @@ class Session {
     }
     const started = performance.now();
     const withheld = this.withheld(engines);
+    const node = this.flags.node;
     const analysed = await this.analyze(
       {
         root: folder.root,
@@ -593,14 +603,20 @@ class Session {
         log: this.log,
         probes: this.probes,
         ...(this.sonarjs !== null && { sonarjs: this.sonarjs }),
+        // A --node that cannot be used has withheld the engines that run it; PMD still runs.
+        ...(node !== undefined && {
+          trusted: { node, folders: this.folderList().map(({ root, uri }) => ({ root, uri })) },
+        }),
         onSecrets: (texts) => this.log.addSecrets(texts),
       },
     );
     const result = withWithheld(analysed, withheld);
-    // Not given (or empty) is said once, by the info line at initialized.
+    // Not given (or empty) is said once, by the info line at initialized; unsaved changes are
+    // no fault, and a save ends them.
     const quiet = new Set([
       directoryProblem('', folder.root, 'engines'),
       directoryProblem('', folder.root, 'rules'),
+      GO_UNSAVED,
     ]);
     for (const { engine, reason } of result.skipped) {
       if (quiet.has(reason)) continue;
@@ -608,6 +624,14 @@ class Session {
         `${folder.uri}|${engine}|${reason}`,
         'warn',
         `${engine} does not run in ${folder.uri}: ${reason}`,
+      );
+    }
+    // A package the Go engines could not load settles with no finding: its warning says why.
+    for (const { engine, text } of result.warnings) {
+      this.log.once(
+        `${folder.uri}|${engine}|warning|${text}`,
+        'warn',
+        `${engine} in ${folder.uri}: ${text}`,
       );
     }
     this.log.debug(
@@ -631,7 +655,7 @@ class Session {
       for (const engine of engines) out.set(engine, reason);
       return out;
     }
-    this.withholdSonarjs(engines, owner, out);
+    this.withholdTrusted(engines, owner, out);
     const rulesIn = owner(this.dirs.rulesDir);
     if (rulesIn !== undefined) {
       const reason = `--rules-dir lies inside the workspace folder ${rulesIn.uri}; rules are never taken from a repository`;
@@ -643,28 +667,33 @@ class Session {
   }
 
   /**
-   * sonarjs runs the editor's Node, which `--node` names, as --engines-dir names the engines: no
-   * --node (an untrusted workspace), a missing file, or one inside a workspace folder withholds it.
+   * sonarjs, PMD and the Go engines run only in a trusted workspace: without --node (an untrusted
+   * one) each is withheld. sonarjs and the Go runner run the editor's Node, which `--node` names
+   * as --engines-dir names the engines: a missing file, or one inside a workspace folder, withholds
+   * them too; PMD runs on the developer's Java and still runs.
    */
-  private withholdSonarjs(
+  private withholdTrusted(
     engines: ReadonlySet<LocalEngine>,
     owner: (dir: string) => LspFolder | undefined,
     out: Map<LocalEngine, string>,
   ): void {
-    if (!engines.has('sonarjs')) return;
     const node = this.flags.node;
     if (node === undefined) {
-      out.set('sonarjs', SONARJS_UNTRUSTED);
+      for (const engine of TRUSTED_ENGINES) {
+        if (engines.has(engine)) out.set(engine, untrusted(engine));
+      }
       return;
     }
     const inside = owner(node);
+    let reason: string | null = null;
     if (inside !== undefined) {
-      out.set(
-        'sonarjs',
-        `--node lies inside the workspace folder ${inside.uri}; the editor's Node is never taken from a repository`,
-      );
+      reason = `--node lies inside the workspace folder ${inside.uri}; the editor's Node is never taken from a repository`;
     } else if (!existsSync(node)) {
-      out.set('sonarjs', `--node ${node} does not exist`);
+      reason = `--node ${node} does not exist`;
+    }
+    if (reason === null) return;
+    for (const engine of NODE_ENGINES) {
+      if (engines.has(engine)) out.set(engine, reason);
     }
   }
 

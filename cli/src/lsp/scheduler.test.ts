@@ -14,6 +14,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../log';
 import {
+  GO_UNSAVED,
+  TOO_LARGE,
   toLocalFindings,
   type AnalyzeFileResult,
   type LocalEngine,
@@ -32,8 +34,22 @@ import { DEFAULT_SETTINGS, type QualorSettings } from './settings';
 
 const URI = 'file:///repo/src/app.js';
 const PATH = 'src/app.js';
-const ALL: ReadonlySet<LocalEngine> = new Set(['qualor', 'quality', 'sonarjs', 'gitleaks', 'ruff']);
+const ALL: ReadonlySet<LocalEngine> = new Set([
+  'qualor',
+  'quality',
+  'sonarjs',
+  'gitleaks',
+  'ruff',
+  'pmd',
+  'staticcheck',
+  'govet',
+]);
+/** A change (securityRulesWhileTyping off): without qualor, PMD, staticcheck and go vet. */
 const TYPING: ReadonlySet<LocalEngine> = new Set(['quality', 'sonarjs', 'gitleaks', 'ruff']);
+/** A change with securityRulesWhileTyping. */
+const TYPING_SECURITY: ReadonlySet<LocalEngine> = new Set([...TYPING, 'qualor']);
+/** A change while the document has no qualor and no PMD result yet. */
+const FIRST_CHANGE: ReadonlySet<LocalEngine> = new Set([...TYPING, 'qualor', 'pmd']);
 const None = CancellationToken.None;
 /** Ten different lines. */
 const TEXT = 'a();\nb();\neval(x);\nc();\nd();\ne();\nf();\ng();\nh();\ni();\n';
@@ -71,6 +87,7 @@ function result(findings: LocalFinding[]): AnalyzeFileResult {
     findings,
     skipped: [],
     timingsMs: {},
+    warnings: [],
   };
 }
 
@@ -175,11 +192,29 @@ function watchProcess(): { errors: unknown[]; stop(): void } {
 
 const ONLY_QUALOR: QualorSettings = {
   ...DEFAULT_SETTINGS,
-  localAnalysis: { qualor: true, quality: false, sonarjs: false, gitleaks: false, ruff: false },
+  localAnalysis: {
+    qualor: true,
+    quality: false,
+    sonarjs: false,
+    gitleaks: false,
+    ruff: false,
+    pmd: false,
+    staticcheck: false,
+    govet: false,
+  },
 };
 const ALL_OFF: QualorSettings = {
   ...DEFAULT_SETTINGS,
-  localAnalysis: { qualor: false, quality: false, sonarjs: false, gitleaks: false, ruff: false },
+  localAnalysis: {
+    qualor: false,
+    quality: false,
+    sonarjs: false,
+    gitleaks: false,
+    ruff: false,
+    pmd: false,
+    staticcheck: false,
+    govet: false,
+  },
 };
 const refreshFails = (): void => {
   throw new Error('refresh failed');
@@ -196,16 +231,25 @@ afterEach(() => {
 });
 
 describe('enginesFor', () => {
-  it('gives open and save every enabled engine, and a change all but qualor unless securityRulesWhileTyping', () => {
+  it('gives open and save every enabled engine, and a change all but the open-and-save engines, and qualor unless securityRulesWhileTyping', () => {
     expect(enginesFor('open', DEFAULT_SETTINGS)).toEqual(ALL);
     expect(enginesFor('save', DEFAULT_SETTINGS)).toEqual(ALL);
     expect(enginesFor('change', DEFAULT_SETTINGS)).toEqual(TYPING);
     expect(enginesFor('change', { ...DEFAULT_SETTINGS, securityRulesWhileTyping: true })).toEqual(
-      ALL,
+      TYPING_SECURITY,
     );
     const noRuff: QualorSettings = {
       ...DEFAULT_SETTINGS,
-      localAnalysis: { qualor: true, quality: false, sonarjs: false, gitleaks: true, ruff: false },
+      localAnalysis: {
+        qualor: true,
+        quality: false,
+        sonarjs: false,
+        gitleaks: true,
+        ruff: false,
+        pmd: false,
+        staticcheck: false,
+        govet: false,
+      },
     };
     expect(enginesFor('save', noRuff)).toEqual(new Set(['qualor', 'gitleaks']));
     expect(enginesFor('change', noRuff)).toEqual(new Set(['gitleaks']));
@@ -233,6 +277,20 @@ describe('carryOver', () => {
     );
     expect(carryOver(previous, TEXT, 'qualor').map((f) => f.ruleKey)).toEqual(['qualor:js.eval']);
     expect(carryOver(previous, 'a();\nb();\neval(x);\n', 'qualor')).toEqual([]);
+  });
+
+  it('tells the quality findings from the security findings of engine qualor by their source', () => {
+    const previous = [
+      ...local(located(TEXT, 'qualor', 'js.eval', 3)),
+      ...local(located(TEXT, 'qualor', 'js.empty-block', 8)).map((f) => ({
+        ...f,
+        source: 'quality' as const,
+      })),
+    ];
+    expect(carryOver(previous, TEXT, 'qualor').map((f) => f.ruleKey)).toEqual(['qualor:js.eval']);
+    expect(carryOver(previous, TEXT, 'quality').map((f) => f.ruleKey)).toEqual([
+      'qualor:js.empty-block',
+    ]);
   });
 
   it('reads a CRLF text as the scan reads the saved CRLF file', () => {
@@ -377,6 +435,9 @@ describe('AnalysisScheduler', () => {
           sonarjs: false,
           gitleaks: false,
           ruff: true,
+          pmd: false,
+          staticcheck: false,
+          govet: false,
         },
       },
     });
@@ -503,7 +564,7 @@ describe('AnalysisScheduler', () => {
     h.setSettings({ ...DEFAULT_SETTINGS, securityRulesWhileTyping: true });
     h.scheduler.changed(doc(5));
     vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
-    expect(h.at(5).engines).toEqual(ALL);
+    expect(h.at(5).engines).toEqual(TYPING_SECURITY);
     const own = result(local(located(TEXT, 'gitleaks', 'generic-api-key', 2)));
     h.at(5).resolve(own);
     await expect(h.scheduler.resultFor(URI, 5, None)).resolves.toEqual(own);
@@ -519,6 +580,9 @@ describe('AnalysisScheduler', () => {
           sonarjs: false,
           gitleaks: false,
           ruff: false,
+          pmd: false,
+          staticcheck: false,
+          govet: false,
         },
       },
     });
@@ -548,6 +612,9 @@ describe('AnalysisScheduler', () => {
           sonarjs: false,
           gitleaks: false,
           ruff: false,
+          pmd: false,
+          staticcheck: false,
+          govet: false,
         },
       },
     });
@@ -609,8 +676,8 @@ describe('AnalysisScheduler', () => {
     h.at(2).resolve(result([]));
     await flush();
     expect(h.at(4).doc).toEqual(doc(2, 'a2\n', a));
-    // a's open run was aborted before any qualor result: its change runs qualor too.
-    expect(h.at(4).engines).toEqual(ALL);
+    // a's open run was aborted before any qualor result: its change runs qualor (and PMD) too.
+    expect(h.at(4).engines).toEqual(FIRST_CHANGE);
     expect(h.maxRunning()).toBe(MAX_CONCURRENT_DOCUMENTS);
   });
 
@@ -707,7 +774,7 @@ describe('AnalysisScheduler', () => {
     h.scheduler.invalidate(URI);
     h.scheduler.changed(doc(2, editLine(TEXT, 10, 'e();')));
     vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
-    expect(h.at(6).engines).toEqual(ALL);
+    expect(h.at(6).engines).toEqual(FIRST_CHANGE);
     h.at(6).resolve(result([]));
     expect((await h.scheduler.resultFor(URI, 2, None))?.findings).toEqual([]);
     h.scheduler.changed(doc(3, editLine(TEXT, 9, 'e();')));
@@ -1040,7 +1107,7 @@ describe('AnalysisScheduler', () => {
     h.scheduler.changed(doc(2));
     expect(h.at(0).signal.aborted).toBe(true);
     vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
-    expect(h.at(1).engines).toEqual(ALL);
+    expect(h.at(1).engines).toEqual(FIRST_CHANGE);
     h.at(1).resolve(result(local(located(TEXT, 'qualor', 'js.eval', 3))));
     await flush();
     // Once there are qualor findings, a change carries them over instead.
@@ -1052,17 +1119,26 @@ describe('AnalysisScheduler', () => {
     const r = await h.scheduler.resultFor(URI, 3, None);
     expect(r?.findings.map((f) => f.ruleKey)).toEqual(['qualor:js.eval']);
 
-    // Without the qualor engine enabled, a change never runs it.
+    // Without the qualor engine enabled, a change never runs it (PMD, with no result yet, it does).
     const off = harness({
       settings: {
         ...DEFAULT_SETTINGS,
-        localAnalysis: { qualor: false, quality: true, sonarjs: true, gitleaks: true, ruff: true },
+        localAnalysis: {
+          qualor: false,
+          quality: true,
+          sonarjs: true,
+          gitleaks: true,
+          ruff: true,
+          pmd: true,
+          staticcheck: true,
+          govet: true,
+        },
       },
     });
     off.scheduler.opened(doc(1));
     off.scheduler.changed(doc(2));
     vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
-    expect(off.at(1).engines).toEqual(TYPING);
+    expect(off.at(1).engines).toEqual(new Set([...TYPING, 'pmd']));
   });
 
   it('answers every request waiting for a version with one result', async () => {
@@ -1125,5 +1201,168 @@ describe('AnalysisScheduler', () => {
     await flush();
     await expect(h.scheduler.resultFor(URI, 1, None)).resolves.toEqual(r);
     expect(h.settled).toEqual([{ uri: URI, version: 1, waited: false }]);
+  });
+
+  it('never runs the open-and-save engines on a change', async () => {
+    const h = harness({ settings: { ...DEFAULT_SETTINGS, securityRulesWhileTyping: false } });
+    h.scheduler.opened(doc(1));
+    expect(h.at(0).engines).toEqual(ALL);
+    h.at(0).resolve(result([]));
+    await flush();
+    h.scheduler.changed(doc(2, 'v2\n'));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(1).engines).toEqual(new Set(['quality', 'sonarjs', 'gitleaks', 'ruff']));
+    h.at(1).resolve(result([]));
+    await flush();
+    h.scheduler.saved(doc(2, 'v2\n'));
+    expect(h.at(2).engines).toEqual(ALL);
+  });
+
+  it("carries each open-and-save engine's findings while typing", async () => {
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    h.at(0).resolve(
+      result(
+        local(located(TEXT, 'pmd', 'UnusedLocalVariable', 3), located(TEXT, 'govet', 'printf', 8)),
+      ),
+    );
+    await flush();
+
+    // A line inserted above both: each moves down one line, re-fingerprinted.
+    const inserted = `new();\n${TEXT}`;
+    h.scheduler.changed(doc(2, inserted));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(1).engines).toEqual(TYPING);
+    h.at(1).resolve(result(local(located(inserted, 'ruff', 'F821', 1))));
+    const moved = (await h.scheduler.resultFor(URI, 2, None))?.findings ?? [];
+    expect(moved.map((f) => [f.ruleKey, f.finding.location?.startLine])).toEqual([
+      ['ruff:F821', 1],
+      ['pmd:UnusedLocalVariable', 4],
+      ['govet:printf', 9],
+    ]);
+    expect(moved.map((f) => f.fingerprint)).toEqual(
+      reportFingerprints(moved.map((f) => f.finding)),
+    );
+
+    // Deleting the PMD finding's line drops only that one.
+    const deleted = inserted.replace('eval(x);\n', '');
+    h.scheduler.changed(doc(3, deleted));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    h.at(2).resolve(result([]));
+    const kept = (await h.scheduler.resultFor(URI, 3, None))?.findings ?? [];
+    expect(kept.map((f) => [f.ruleKey, f.finding.location?.startLine])).toEqual([
+      ['govet:printf', 8],
+    ]);
+  });
+
+  it('runs PMD on a change only until it has a result', async () => {
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    // Typing before the open run finishes: the change runs PMD and qualor, never the Go engines.
+    h.scheduler.changed(doc(2));
+    expect(h.at(0).signal.aborted).toBe(true);
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(1).engines).toEqual(new Set([...TYPING, 'qualor', 'pmd']));
+    expect(h.at(1).engines.has('staticcheck')).toBe(false);
+    expect(h.at(1).engines.has('govet')).toBe(false);
+    h.at(1).resolve(result(local(located(TEXT, 'pmd', 'UnusedLocalVariable', 3))));
+    await flush();
+
+    // With a PMD result, a change carries its findings over instead.
+    h.scheduler.changed(doc(3, editLine(TEXT, 10, 'e();')));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(2).engines).toEqual(TYPING);
+    h.at(2).resolve(result([]));
+    const r = await h.scheduler.resultFor(URI, 3, None);
+    expect(r?.findings.map((f) => f.ruleKey)).toEqual(['pmd:UnusedLocalVariable']);
+
+    // A PMD that could not run has a result too: the next change does not run it again.
+    const failing = harness();
+    failing.scheduler.opened(doc(1));
+    failing.scheduler.changed(doc(2));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    failing.at(1).resolve({ ...result([]), skipped: [{ engine: 'pmd', reason: 'no Java' }] });
+    await flush();
+    failing.scheduler.changed(doc(3));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(failing.at(2).engines).toEqual(TYPING);
+  });
+
+  it('shows no finding for a buffer over 1 MiB, carried ones included', async () => {
+    const tooLarge = (engines: ReadonlySet<LocalEngine>): AnalyzeFileResult => ({
+      ...result([]),
+      skipped: [...engines].map((engine) => ({ engine, reason: TOO_LARGE })),
+    });
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    h.at(0).resolve(
+      result(
+        local(
+          located(TEXT, 'pmd', 'UnusedLocalVariable', 3),
+          located(TEXT, 'govet', 'printf', 8),
+          located(TEXT, 'quality', 'q1', 1),
+        ),
+      ),
+    );
+    await flush();
+
+    // Typing makes the buffer too large: what the open run found is not carried into it.
+    h.scheduler.changed(doc(2));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    expect(h.at(1).engines).toEqual(TYPING);
+    h.at(1).resolve(tooLarge(h.at(1).engines));
+    expect((await h.scheduler.resultFor(URI, 2, None))?.findings).toEqual([]);
+
+    // Saved that large, every engine answers so: their findings are gone, for the changes after it too.
+    h.scheduler.saved(doc(3));
+    expect(h.at(2).engines).toEqual(ALL);
+    h.at(2).resolve(tooLarge(h.at(2).engines));
+    expect((await h.scheduler.resultFor(URI, 3, None))?.findings).toEqual([]);
+    h.scheduler.changed(doc(4));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    h.at(3).resolve(result([]));
+    expect((await h.scheduler.resultFor(URI, 4, None))?.findings).toEqual([]);
+  });
+
+  it("keeps an engine's findings across a run that skipped it", async () => {
+    const h = harness();
+    h.scheduler.opened(doc(1));
+    h.at(0).resolve(result(local(located(TEXT, 'govet', 'printf', 8))));
+    await flush();
+
+    // A run that skipped govet still serves its finding, moved with its line.
+    const moved = `new();\n${TEXT}`;
+    const unsaved: AnalyzeFileResult = {
+      ...result([]),
+      skipped: [{ engine: 'govet', reason: GO_UNSAVED }],
+    };
+    h.scheduler.saved(doc(2, moved));
+    expect(h.at(1).engines.has('govet')).toBe(true);
+    h.at(1).resolve(unsaved);
+    const kept = await h.scheduler.resultFor(URI, 2, None);
+    expect(kept?.findings.map((f) => [f.ruleKey, f.finding.location?.startLine])).toEqual([
+      ['govet:printf', 9],
+    ]);
+    expect(kept?.skipped).toEqual(unsaved.skipped);
+
+    // A later save where govet ran with no findings clears it, for the changes after it too.
+    h.scheduler.saved(doc(3, moved));
+    h.at(2).resolve({ ...result([]), timingsMs: { govet: 12 } });
+    expect((await h.scheduler.resultFor(URI, 3, None))?.findings).toEqual([]);
+    h.scheduler.changed(doc(4, `${moved}j();\n`));
+    vi.advanceTimersByTime(LSP_DEBOUNCE_MS);
+    h.at(3).resolve(result([]));
+    expect((await h.scheduler.resultFor(URI, 4, None))?.findings).toEqual([]);
+
+    // invalidate() drops the carried findings with the results: a run that skips govet then has
+    // none to keep.
+    const again = harness();
+    again.scheduler.opened(doc(1));
+    again.at(0).resolve(result(local(located(TEXT, 'govet', 'printf', 8))));
+    await flush();
+    again.scheduler.invalidate(URI);
+    const pending = again.scheduler.resultFor(URI, 1, None);
+    again.at(1).resolve(unsaved);
+    expect((await pending)?.findings).toEqual([]);
   });
 });

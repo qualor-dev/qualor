@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import { silentLogger } from '../log';
-import { fileLines, normalizeCaptures } from './normalize';
+import { fileLines, normalizeCaptures, type FoundSecrets } from './normalize';
 import type { SarifCapture } from './types';
 
 const LINES: Record<string, string[]> = { 'src/a.ts': ['const a = 1;', 'console.log(a);'] };
@@ -301,6 +301,26 @@ describe('normalizeCaptures cross-engine secret redaction (fix-round finding 1)'
     ]);
     expect(JSON.stringify(out)).not.toContain(SECRET);
     expect(warnings.join('\n')).toContain('gitleaks');
+  });
+
+  it("gives another normalisation's engines with foreignSecrets what one normalisation of all gives", () => {
+    const broken = { version: '2.1.0', runs: [{ secret: SECRET }] };
+    for (const secrets of [gitleaksSarif(), broken]) {
+      const gitleaks = capture({
+        engineId: 'gitleaks',
+        mapping: { redactRegion: true },
+        sarif: secrets,
+      });
+      const other = capture({ engineId: 'other', sarif: detailedOtherSarif() });
+      const together = normalizeCaptures([gitleaks, other], crossOpts);
+      let found: FoundSecrets | undefined;
+      normalizeCaptures([gitleaks], { ...crossOpts, onFoundSecrets: (f) => (found = f) });
+      expect(found?.unknown).toBe(secrets === broken);
+      const apart = normalizeCaptures([other], { ...crossOpts, foreignSecrets: found });
+      expect(apart.findings).toEqual(together.findings.filter((f) => f.engineId === 'other'));
+      expect(apart.engines).toEqual(together.engines.filter((e) => e.id === 'other'));
+      expect(JSON.stringify(apart)).not.toContain(SECRET);
+    }
   });
 
   it('does not fail closed when a failing engine is not a secret engine', () => {

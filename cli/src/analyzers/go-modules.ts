@@ -232,15 +232,20 @@ export function goModuleCache(
   env: Readonly<Record<string, string | undefined>>,
   root: string,
   workDir: string,
+  platform: NodeJS.Platform = process.platform,
 ): { dir: string; warning: string | null } {
   const own = path.join(workDir, 'gomodcache');
-  const gopath = env['GOPATH']?.split(path.delimiter).find((p) => p !== '');
-  const home = env['HOME'];
+  const p = platform === 'win32' ? path.win32 : path;
+  const gopath = env['GOPATH']?.split(p.delimiter).find((e) => e !== '');
+  // Go's default GOPATH on Windows is %USERPROFILE%\go, whatever HOME (set by Git Bash or MSYS)
+  // says; HOME only when USERPROFILE is not set. The CLI's own environment, as for the editor's
+  // language server.
+  const home = platform === 'win32' ? env['USERPROFILE'] || env['HOME'] : env['HOME'];
   let fallback = '';
-  if (gopath !== undefined) fallback = path.join(gopath, 'pkg', 'mod');
-  else if (home) fallback = path.join(home, 'go', 'pkg', 'mod');
+  if (gopath !== undefined) fallback = p.join(gopath, 'pkg', 'mod');
+  else if (home) fallback = p.join(home, 'go', 'pkg', 'mod');
   const candidate = env['GOMODCACHE'] || fallback;
-  if (candidate === '' || !path.isAbsolute(candidate)) return { dir: own, warning: null };
+  if (candidate === '' || !p.isAbsolute(candidate)) return { dir: own, warning: null };
   if (isInside(root, candidate)) {
     return {
       dir: own,

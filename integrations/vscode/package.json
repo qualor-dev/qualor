@@ -193,6 +193,24 @@
           "scope": "resource",
           "markdownDescription": "Check Python files with Ruff in the editor."
         },
+        "qualor.localAnalysis.pmd": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check Java files with PMD when you open or save them (trusted workspaces only; needs Java 17 or newer)."
+        },
+        "qualor.localAnalysis.staticcheck": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check Go files with staticcheck when you open or save them (trusted workspaces only; needs the Go toolchain)."
+        },
+        "qualor.localAnalysis.govet": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "markdownDescription": "Check Go files with go vet when you open or save them (trusted workspaces only; needs the Go toolchain)."
+        },
         "qualor.securityRulesWhileTyping": {
           "type": "boolean",
           "default": false,
@@ -203,7 +221,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "A folder with your own `opengrep`, `gitleaks`, `ruff` and `ast-grep`, used instead of the bundled ones."
+          "markdownDescription": "A folder with your own engines, laid out like the bundled `engines` folder (`opengrep`, `gitleaks`, `ruff`, `ast-grep`, `sonarjs/`, `pmd/`, `staticcheck`, `golang/run.mjs`), used instead of the bundled ones."
         },
         "qualor.cliPath": {
           "type": "string",

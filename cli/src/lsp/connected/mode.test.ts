@@ -274,6 +274,7 @@ const localResult = (findings: LocalFinding[]): AnalyzeFileResult => ({
   findings,
   skipped: [],
   timingsMs: { qualor: 1 },
+  warnings: [],
 });
 
 /** What analyzeFile answers without engines (the universal VSIX, §C5): every engine skipped. */
@@ -630,6 +631,9 @@ describe('ConnectedMode', () => {
           sonarjs: false,
           gitleaks: true,
           ruff: true,
+          pmd: false,
+          staticcheck: false,
+          govet: false,
         },
       };
     });

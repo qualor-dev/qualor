@@ -21,6 +21,15 @@ export type GoTool = 'staticcheck' | 'govet' | 'gosec';
 /** Where the qualor/scanner image installs Qualor's Go runner (config.md §4 QUALOR_GO_DIR). */
 export const DEFAULT_GO_DIR = '/opt/qualor/go';
 
+/** The skip reason of a QUALOR_GO_DIR without run.mjs. */
+export const GO_RUNNER_NOT_INSTALLED = "Qualor's Go runner is not installed (qualor/scanner image)";
+
+/** The skip reason of a Go tool (go, staticcheck, gosec) that is not installed. */
+export function goToolNotInstalled(name: string, repositoryCopy: boolean): string {
+  const base = `${name} is not installed (${name} on PATH or in the qualor/scanner image)`;
+  return repositoryCopy ? `${base}; the repository's own ${name} is never run` : base;
+}
+
 /**
  * The runner script, or why it cannot run. A missing install is a skip (an image-bundled resource
  * absent on a plain host, ruling G6); a relative or in-repository QUALOR_GO_DIR is unavailable (a
@@ -34,8 +43,7 @@ export function goRunnerScript(
     return { unavailable: 'QUALOR_GO_DIR must be an absolute path outside the repository' };
   }
   const script = path.join(dir, 'run.mjs');
-  if (!existsSync(script))
-    return { skip: "Qualor's Go runner is not installed (qualor/scanner image)" };
+  if (!existsSync(script)) return { skip: GO_RUNNER_NOT_INSTALLED };
   return { script };
 }
 
@@ -97,10 +105,7 @@ function logSummary(log: Logger, tool: GoTool, stdout: string): void {
 }
 
 function notInstalled(ctx: AnalyzerContext, name: string): string {
-  const base = `${name} is not installed (${name} on PATH or in the qualor/scanner image)`;
-  return ctx.repoBinary(name) === null
-    ? base
-    : `${base}; the repository's own ${name} is never run`;
+  return goToolNotInstalled(name, ctx.repoBinary(name) !== null);
 }
 
 /**
@@ -114,6 +119,10 @@ const PROBE_ENV: Readonly<Record<string, string>> = Object.freeze({
   GOFLAGS: '',
 });
 
+/**
+ * A version probe, reusable for the life of the caller's probe cache (`qualor lsp`'s session; a
+ * scan has none, so it probes once per engine as before): only a run that exited 0 is kept.
+ */
 async function probe(
   ctx: AnalyzerContext,
   binary: string,
@@ -124,6 +133,7 @@ async function probe(
     timeoutMs: 30_000,
     cwd: ctx.workDir,
     env: PROBE_ENV,
+    reuse: true,
   });
   return r.exitCode === 0 ? parse(r.stdout) : null;
 }
@@ -216,7 +226,16 @@ async function findTool(
   return { toolPath: bin, version: v };
 }
 
-async function prepareGo(ctx: AnalyzerContext, tool: GoTool): Promise<Preparation> {
+export interface GoAnalyzerOptions {
+  /** Merged over goEnv's variables; kept by dropEnv. */
+  extraEnv?: Readonly<Record<string, string>>;
+}
+
+async function prepareGo(
+  ctx: AnalyzerContext,
+  tool: GoTool,
+  options: GoAnalyzerOptions,
+): Promise<Preparation> {
   const goFiles = ctx.files.filter((f) => f.language === 'go');
   if (goFiles.length === 0) return { skip: 'no Go file in scope' };
   const runner = goRunnerScript(ctx);
@@ -258,12 +277,15 @@ async function prepareGo(ctx: AnalyzerContext, tool: GoTool): Promise<Preparatio
       gosecExclude: tool === 'gosec' ? [...ctx.config.analyzers.gosec.exclude] : [],
     }),
   );
-  const own = goEnv({
-    workDir: ctx.workDir,
-    go,
-    moduleCache: cache.dir,
-    path: ctx.env['PATH'] ?? ctx.env['Path'],
-  });
+  const own = {
+    ...goEnv({
+      workDir: ctx.workDir,
+      go,
+      moduleCache: cache.dir,
+      path: ctx.env['PATH'] ?? ctx.env['Path'],
+    }),
+    ...options.extraEnv,
+  };
   return {
     run: {
       command: node,
@@ -285,13 +307,13 @@ async function prepareGo(ctx: AnalyzerContext, tool: GoTool): Promise<Preparatio
   };
 }
 
-const goAnalyzer = (id: GoTool): Analyzer => ({
-  id,
+export const createGoAnalyzer = (tool: GoTool, options: GoAnalyzerOptions = {}): Analyzer => ({
+  id: tool,
   languages: ['go'],
   ruleLanguages: ['go'],
-  prepare: (ctx) => prepareGo(ctx, id),
+  prepare: (ctx) => prepareGo(ctx, tool, options),
 });
 
-export const staticcheckAnalyzer: Analyzer = goAnalyzer('staticcheck');
-export const govetAnalyzer: Analyzer = goAnalyzer('govet');
-export const gosecAnalyzer: Analyzer = goAnalyzer('gosec');
+export const staticcheckAnalyzer: Analyzer = createGoAnalyzer('staticcheck');
+export const govetAnalyzer: Analyzer = createGoAnalyzer('govet');
+export const gosecAnalyzer: Analyzer = createGoAnalyzer('gosec');

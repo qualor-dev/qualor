@@ -25,7 +25,13 @@ import type { ScopeFile } from '../discovery/discover';
 import { silentLogger } from '../log';
 import { resolveBinary } from './binary';
 import { DEAD_PROXY_PROPERTIES } from './jvm';
-import { checkPmdConfig, pmdAnalyzer, PMD_DEFAULT_RULESET, resolveRuleset } from './pmd';
+import {
+  checkPmdConfig,
+  createPmdAnalyzer,
+  pmdAnalyzer,
+  PMD_DEFAULT_RULESET,
+  resolveRuleset,
+} from './pmd';
 import { checkRulesetTree, MAX_RULESET_BYTES, rulesetRefs } from './pmd-ruleset';
 import { runAnalyzers } from './runner';
 
@@ -233,6 +239,92 @@ describe('pmdAnalyzer.prepare', () => {
       });
     },
   );
+});
+
+describe('createPmdAnalyzer options (the editor)', () => {
+  const withJava = (root: string, o: Parameters<typeof fakeContext>[1]) => ({
+    ...fakeContext(root, o),
+    files: [javaFile(root, 'A.java')],
+  });
+
+  it("the default launch is the scanner's command", async () => {
+    const root = tmp();
+    const ctx = withJava(root, { binaries: { pmd: '/opt/qualor/bin/pmd' }, workDir: tmp() });
+    const prep = await pmdAnalyzer.prepare(ctx);
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(prep.run.command).toBe('/opt/qualor/bin/pmd');
+    expect(prep.run.args.slice(0, 2)).toEqual(['check', '--file-list']);
+    expect(prep.run.env).toEqual({ PMD_JAVA_OPTS: DEAD_PROXY_PROPERTIES.join(' ') });
+  });
+
+  it("a launch option puts its command and args before PMD's", async () => {
+    const root = tmp();
+    const ctx = withJava(root, { binaries: { pmd: '/opt/qualor/bin/pmd' }, workDir: tmp() });
+    const plain = await pmdAnalyzer.prepare(ctx);
+    const launched = await createPmdAnalyzer({
+      launch: () =>
+        Promise.resolve({
+          command: '/jdk/bin/java',
+          args: ['-cp', 'X', 'net.sourceforge.pmd.cli.PmdCli'],
+          env: {},
+        }),
+    }).prepare(ctx);
+    if (!('run' in plain) || !('run' in launched)) throw new Error(JSON.stringify(launched));
+    expect(launched.run.command).toBe('/jdk/bin/java');
+    expect(launched.run.args).toEqual([
+      '-cp',
+      'X',
+      'net.sourceforge.pmd.cli.PmdCli',
+      ...plain.run.args,
+    ]);
+    expect(launched.run.env).not.toHaveProperty('PMD_JAVA_OPTS');
+  });
+
+  it('a launch skip or unavailable becomes the preparation', async () => {
+    const root = tmp();
+    const ctx = withJava(root, { workDir: tmp() });
+    expect(
+      await createPmdAnalyzer({ launch: () => Promise.resolve({ skip: 'x' }) }).prepare(ctx),
+    ).toEqual({ skip: 'x' });
+    expect(
+      await createPmdAnalyzer({ launch: () => Promise.resolve({ unavailable: 'y' }) }).prepare(ctx),
+    ).toEqual({ unavailable: 'y' });
+  });
+
+  it('rulesetRoot resolves repository rulesets, and PMD runs there so their refs resolve as in the scan', async () => {
+    const copy = tmp();
+    const rulesetRoot = tmp();
+    writeTree(rulesetRoot, { 'config/pmd.xml': '<ruleset/>' });
+    const ctx = withJava(copy, {
+      config: { analyzers: { pmd: { rulesets: ['config/pmd.xml'] } } },
+      binaries: { pmd: '/opt/qualor/bin/pmd' },
+      workDir: tmp(),
+    });
+    const prep = await createPmdAnalyzer({ rulesetRoot }).prepare(ctx);
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    const at = prep.run.args.indexOf('--rulesets');
+    expect(prep.run.args[at + 1]).toBe(path.join(rulesetRoot, 'config', 'pmd.xml'));
+    // PMD resolves a ruleset's relative rule refs against its working directory.
+    expect(prep.run.cwd).toBe(rulesetRoot);
+    expect(await pmdAnalyzer.prepare(ctx)).toEqual({
+      skip: 'ruleset config/pmd.xml does not exist',
+    });
+    // Without rulesetRoot (the scan), PMD runs in the root it analyses.
+    const scan = await pmdAnalyzer.prepare(
+      withJava(rulesetRoot, {
+        config: { analyzers: { pmd: { rulesets: ['config/pmd.xml'] } } },
+        binaries: { pmd: '/opt/qualor/bin/pmd' },
+        workDir: tmp(),
+      }),
+    );
+    if (!('run' in scan)) throw new Error(JSON.stringify(scan));
+    expect(scan.run.cwd).toBe(rulesetRoot);
+    const plain = await pmdAnalyzer.prepare(
+      withJava(copy, { binaries: { pmd: '/opt/qualor/bin/pmd' }, workDir: tmp() }),
+    );
+    if (!('run' in plain)) throw new Error(JSON.stringify(plain));
+    expect(plain.run.cwd).toBe(copy);
+  });
 });
 
 const RULESET = (rules: string, head = '<?xml version="1.0"?>\n') =>

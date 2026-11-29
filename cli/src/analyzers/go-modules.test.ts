@@ -336,6 +336,26 @@ describe('goModuleCache and goEnv (config.md §6, plan 9C)', () => {
     });
   });
 
+  it("follows Go's default on Windows: USERPROFILE, then HOME", () => {
+    const root = tmp();
+    const work = tmp();
+    const env = { USERPROFILE: 'C:\\Users\\dev' };
+    expect(goModuleCache(env, root, work, 'win32')).toEqual({
+      dir: 'C:\\Users\\dev\\go\\pkg\\mod',
+      warning: null,
+    });
+    expect(goModuleCache(env, root, work, 'linux')).toEqual({
+      dir: path.join(work, 'gomodcache'),
+      warning: null,
+    });
+    // Git Bash and MSYS set HOME too; go itself uses USERPROFILE on Windows.
+    const both = { HOME: 'C:\\msys\\home\\dev', USERPROFILE: 'C:\\Users\\dev' };
+    expect(goModuleCache(both, root, work, 'win32').dir).toBe('C:\\Users\\dev\\go\\pkg\\mod');
+    expect(goModuleCache({ HOME: 'C:\\msys\\home\\dev' }, root, work, 'win32').dir).toBe(
+      'C:\\msys\\home\\dev\\go\\pkg\\mod',
+    );
+  });
+
   it('locks the go command down and keeps only an allowlist of inherited variables', () => {
     const work = path.resolve('/w');
     const env = goEnv({

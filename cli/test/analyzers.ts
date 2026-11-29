@@ -253,6 +253,26 @@ export function fakeContext(root: string, o: FakeContextOptions = {}): AnalyzerC
   };
 }
 
+/**
+ * `exec` with the runner's probe reuse (`ExecOptions.reuse`, `ProbeCache`): a `reuse: true` call
+ * is answered from `cache` when the same command line exited 0 before; any other result is not
+ * kept. Share `cache` between contexts to stand for one session's runs.
+ */
+export function probeCachingExec(
+  exec: NonNullable<FakeContextOptions['exec']>,
+  cache: Map<string, ProcessResult> = new Map(),
+): NonNullable<FakeContextOptions['exec']> {
+  return (command, args, options) => {
+    if (options.reuse !== true) return exec(command, args, options);
+    const key = [command, ...args].join('\0');
+    const kept = cache.get(key);
+    if (kept !== undefined) return kept;
+    const result = exec(command, args, options);
+    if (result.exitCode === 0) cache.set(key, result);
+    return result;
+  };
+}
+
 function filesUnder(dir: string): string[] {
   return readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((d) => d.isFile())
@@ -670,7 +690,10 @@ export function describeWithQualorRules(): typeof describe {
  */
 export function localEnginesDir(): string | null {
   const dirs = new Set<string>();
-  for (const name of Object.values(ENGINE_BINARIES)) {
+  // The three the suite runs: the other engines' files (sonarjs/worker.mjs, pmd/lib,
+  // golang/run.mjs) are not on PATH, and their suites build an engines directory of their own.
+  for (const engine of ['qualor', 'gitleaks', 'ruff'] as const) {
+    const name = ENGINE_BINARIES[engine];
     const bin = resolveBinary(name, { root: process.cwd(), env: process.env });
     if (bin === null) return null;
     dirs.add(path.dirname(bin));

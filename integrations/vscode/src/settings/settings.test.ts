@@ -14,6 +14,17 @@ const A = 'https://a.example.com';
 const B = 'https://b.example.com';
 const open = { trusted: true, confirmed: new Set<string>() };
 
+const ALL_ON = {
+  qualor: true,
+  quality: true,
+  sonarjs: true,
+  gitleaks: true,
+  ruff: true,
+  pmd: true,
+  staticcheck: true,
+  govet: true,
+};
+
 function raw(
   serverUrl: Partial<RawSettings['serverUrl']>,
   extra: Partial<Omit<RawSettings, 'serverUrl'>> = {},
@@ -22,7 +33,7 @@ function raw(
     serverUrl: { user: undefined, workspace: undefined, folder: undefined, ...serverUrl },
     projectKey: '',
     caFile: '',
-    localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: true, ruff: true },
+    localAnalysis: ALL_ON,
     securityRulesWhileTyping: DEFAULT,
     ...extra,
   };
@@ -156,6 +167,9 @@ describe('toLspSettings', () => {
       sonarjs: true,
       gitleaks: true,
       ruff: true,
+      pmd: true,
+      staticcheck: true,
+      govet: true,
     });
     expect(
       toLspSettings(
@@ -168,12 +182,19 @@ describe('toLspSettings', () => {
               sonarjs: true,
               gitleaks: true,
               ruff: true,
+              pmd: true,
+              staticcheck: true,
+              govet: true,
             },
           },
         ),
         untrusted,
       ).localAnalysis.quality,
     ).toBe(false);
+    expect(
+      toLspSettings(raw({}, { localAnalysis: { ...ALL_ON, pmd: false, govet: false } }), open)
+        .localAnalysis,
+    ).toMatchObject({ pmd: false, staticcheck: true, govet: false });
   });
 
   it('gives the LSP no server until a workspace server is confirmed', () => {
@@ -189,7 +210,7 @@ describe('toLspSettings', () => {
       serverUrl: A,
       projectKey: null,
       caFile: null,
-      localAnalysis: { qualor: true, quality: true, sonarjs: true, gitleaks: true, ruff: true },
+      localAnalysis: ALL_ON,
       securityRulesWhileTyping: DEFAULT,
     }));
 
