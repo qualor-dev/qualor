@@ -34,6 +34,13 @@ function lspArgs(): string[] {
   return argv.slice(at + 1);
 }
 
+/** The value after --log-file. */
+function logFileOf(args: readonly string[]): string {
+  const at = args.indexOf('--log-file');
+  assert.ok(at >= 0, `--log-file in ${JSON.stringify(args)}`);
+  return args[at + 1] ?? '';
+}
+
 const count = (method: string): number =>
   records().filter((r) => r.kind === 'request' && r.method === method).length;
 
@@ -74,7 +81,7 @@ describe('qualor lsp', () => {
   it('starts the LSP with the launch arguments', () => {
     const args = lspArgs();
     const ext = extension().extensionPath;
-    const logFile = args[7] ?? '';
+    const logFile = logFileOf(args);
     assert.deepEqual(
       args.map(spelling),
       [
@@ -84,6 +91,8 @@ describe('qualor lsp', () => {
         path.join(ext, 'engines'),
         '--rules-dir',
         path.join(ext, 'rules'),
+        // As extension.ts builds it: the editor's Node, in a trusted workspace only.
+        ...(vscode.workspace.isTrusted ? ['--node', process.execPath] : []),
         '--log-file',
         logFile,
       ].map(spelling),
@@ -93,7 +102,7 @@ describe('qualor lsp', () => {
   });
 
   it('creates the log folder and the empty engine and rule folders before the start', () => {
-    const logFile = lspArgs()[7] ?? '';
+    const logFile = logFileOf(lspArgs());
     assert.ok(existsSync(path.dirname(logFile)), path.dirname(logFile));
     const storage = path.join(userDataDir(), 'User', 'globalStorage', EXTENSION_ID);
     assert.ok(existsSync(path.join(storage, 'no-engines')), storage);
