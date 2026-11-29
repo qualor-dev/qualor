@@ -27,7 +27,6 @@ import { FixProjectState } from '../fixes/fix-project';
 import { type FixTarget, fixPending } from '../fixes/fix-request';
 import { JiraLinkView } from '../jira/jira-link';
 import { JiraProjectState } from '../jira/jira-project';
-import { openInVsCodeLink } from './open-in-editor';
 import { refreshWhilePending } from '../jira/refresh';
 import { branchView, findBranch, notFound } from '../project/branches';
 import { codeFileLink } from '../project/code-links';
@@ -42,6 +41,7 @@ import { safeHelpUri } from '../shared/links';
 import { RetryOffer } from '../shared/retry';
 import { AiPanel } from './ai-panel';
 import { SEVERITIES } from './issue-filters';
+import { openInVsCodeLink } from './open-in-editor';
 import { readRelatedLocations, type RelatedLocation } from './related-locations';
 import {
   allowedTargets,
@@ -144,7 +144,6 @@ export class IssuePage {
     return findingTracker(issue, this.boards.of(this.projectId())());
   }
 
-  /** The directory (with its last slash) and the file name, so the name can stay whole. */
   /** The project's key, when it is loaded: with a file path, it lets the issue open in VS Code. */
   protected readonly projectKey = computed(() => this.project.current()?.key ?? null);
 
@@ -163,6 +162,7 @@ export class IssuePage {
     );
   }
 
+  /** The directory (with its last slash) and the file name, so the name can stay whole. */
   protected splitPath(path: string): { dir: string; base: string } {
     const cut = path.lastIndexOf('/') + 1;
     return { dir: path.slice(0, cut), base: path.slice(cut) };
