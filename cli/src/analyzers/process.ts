@@ -328,7 +328,7 @@ class StdoutFile {
 
 /** The reason an engine program that Windows refuses to start is skipped for. */
 export function blockedReason(command: string): string {
-  return `Windows blocked ${path.basename(command)} (Smart App Control or an application control policy)`;
+  return `Windows blocked ${path.win32.basename(command)} (Smart App Control or an application control policy)`;
 }
 
 export function isBlockedReason(reason: string): boolean {
