@@ -85,6 +85,18 @@ const NAN_TEST = [
 
 const CSHARP = ['class Store', '{', '  bool F(double x) => x == double.NaN;', '}', ''].join('\n');
 
+/** Our own JS/TS test rule, in the tsx grammar every JS/TS quality rule uses: a debugger statement. */
+const DEBUGGER_TEST = [
+  'id: js.debugger-test',
+  'language: tsx',
+  'severity: warning',
+  'message: A test rule.',
+  'rule:',
+  '  kind: debugger_statement',
+  '',
+].join('\n');
+const DEBUGGER_RULE = 'quality/js/statements/debugger-test.yml';
+
 /** An 18-byte line: JAVA's 8 lines and 200,000 - 8 of these make more than 3,000,000 bytes. */
 const FILLER = '// generated line\n';
 
@@ -233,6 +245,54 @@ describe.skipIf(AST_GREP === null)("Qualor's code quality rules with real ast-gr
         expect(warnings).toContain(
           "qualor: Qualor's code quality rules read UTF-8 only and skipped 1 file that is not UTF-8 (src/Latin.java)",
         );
+      }
+    },
+  );
+
+  it(
+    'runs a tsx rule on every JavaScript and TypeScript file, JSX and TypeScript syntax included',
+    { timeout: 120_000 },
+    async () => {
+      const pack = writeQualityPack(tmp(), {
+        quality: { [DEBUGGER_RULE]: { text: DEBUGGER_TEST, language: 'tsx' } },
+      });
+      const root = tmp();
+      const stop = 'function stop() {\n  debugger;\n}\n';
+      writeTree(root, {
+        'src/a.js': stop,
+        'src/b.jsx': `export const B = () => <div className="b" />;\n${stop}`,
+        'src/c.mjs': stop,
+        'src/d.ts': `export function d(x: number): number {\n  debugger;\n  return x;\n}\n`,
+        'src/E.MTS': `export type E = { e: string };\n${stop}`,
+        'src/f.tsx': `export const F = (p: { n: number }) => <b>{p.n as number}</b>;\n${stop}`,
+        'src/g.test.ts': stop,
+      });
+      const files = [
+        scopeFile(root, 'src/a.js', 'main', 'javascript'),
+        scopeFile(root, 'src/b.jsx', 'main', 'javascript'),
+        scopeFile(root, 'src/c.mjs', 'main', 'javascript'),
+        scopeFile(root, 'src/d.ts', 'main', 'typescript'),
+        scopeFile(root, 'src/E.MTS', 'main', 'typescript'),
+        scopeFile(root, 'src/f.tsx', 'main', 'typescript'),
+        scopeFile(root, 'src/g.test.ts', 'test', 'typescript'),
+      ];
+      // Named on the command line, and below `.` when the list does not fit one.
+      for (const maxTargetArgBytes of [undefined, 1]) {
+        const analyzer = createQualorAnalyzer({
+          defaultDir: pack,
+          part: 'quality',
+          ...(maxTargetArgBytes !== undefined && { maxTargetArgBytes }),
+        });
+        const { c, keys } = await capture(analyzer, root, files);
+        expect(c.status, `${String(maxTargetArgBytes)}: ${c.reason ?? ''}`).toBe('ok');
+        expect(keys, String(maxTargetArgBytes)).toEqual([
+          'qualor:js/debugger-test src/E.MTS:3 [medium]',
+          'qualor:js/debugger-test src/a.js:2 [medium]',
+          'qualor:js/debugger-test src/b.jsx:3 [medium]',
+          'qualor:js/debugger-test src/c.mjs:2 [medium]',
+          'qualor:js/debugger-test src/d.ts:2 [medium]',
+          'qualor:js/debugger-test src/f.tsx:3 [medium]',
+        ]);
       }
     },
   );

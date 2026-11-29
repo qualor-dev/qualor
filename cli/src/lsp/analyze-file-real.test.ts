@@ -335,6 +335,16 @@ const EMPTY_CATCH_RULE = [
   '    regex: ^\\{\\s*\\}$',
   '',
 ].join('\n');
+/** Our own JS/TS test rule, in the tsx grammar every JS/TS quality rule uses. */
+const DEBUGGER_RULE = [
+  'id: js.debugger-test',
+  'language: tsx',
+  'severity: warning',
+  'message: A debugger statement.',
+  'rule:',
+  '  kind: debugger_statement',
+  '',
+].join('\n');
 const PRINT_RULE = [
   'id: java.print-line',
   'language: java',
@@ -415,6 +425,69 @@ describe.skipIf(testAstGrep() === null)(
       expect(localRows(result)).toEqual(expected);
       // UTF-16 columns: the catch starts after "Ω🙂" (the emoji is two UTF-16 units).
       expect(expected[0]?.startColumn).toBe((java.split('\n')[2]?.indexOf('catch') ?? -2) + 1);
+    });
+
+    it('runs a tsx rule on an open .ts and .js document as qualor scan does, and on the unsaved buffer', async () => {
+      const astGrep = testAstGrep() as string;
+      const pack = writeQualityPack(tmp('qualor-lsp-pack-'), {
+        quality: {
+          'quality/js/statements/debugger-test.yml': { text: DEBUGGER_RULE, language: 'tsx' },
+        },
+      });
+      const sources: Record<string, string> = {
+        'web/a.ts':
+          'export function a(x: number): number {\n  debugger;\n  return x as number;\n}\n',
+        'web/b.js':
+          'export const B = () => <div className="b" />;\nexport function b() {\n  debugger;\n}\n',
+      };
+      const repo = tmp('qualor-lsp-repo-');
+      writeTree(repo, { 'qualor.yml': 'version: 1\n', ...sources });
+      initRepo(repo);
+      commitAll(repo, 'fixture');
+      const enginesDir = tmp('qualor-lsp-engines-');
+      copyFileSync(astGrep, path.join(enginesDir, path.basename(astGrep)));
+      const env: Record<string, string | undefined> = {
+        ...SCAN_TEST_ENV,
+        PATH: [enginesDir, process.env['PATH'] ?? process.env['Path'] ?? ''].join(path.delimiter),
+      };
+      delete env['Path'];
+      const report = await dryRunReport(
+        repo,
+        [createQualorAnalyzer({ defaultDir: pack, part: 'quality' })],
+        env,
+      );
+      const open = (relPath: string, text: string) =>
+        analyzeFile(
+          {
+            root: repo,
+            relPath,
+            text,
+            config: parseConfig({ version: 1 }),
+            engines: { enginesDir, rulesDir: pack, enabled: new Set<LocalEngine>(['quality']) },
+            workDir: tmp('qualor-lsp-work-'),
+            signal: new AbortController().signal,
+          },
+          { env },
+        );
+      for (const [file, text] of Object.entries(sources)) {
+        const expected = reportRows(report, file);
+        expect(
+          expected.map((r) => [r.ruleKey, r.startLine]),
+          file,
+        ).toEqual([['qualor:js/debugger-test', file.endsWith('.ts') ? 2 : 3]]);
+        const result = await open(file, text);
+        expect(result.skipped, file).toEqual([]);
+        expect(localRows(result), file).toEqual(expected);
+        // The open buffer, not the saved file: a debugger statement typed on line 1.
+        const edited = await open(file, `debugger;\n${text}`);
+        expect(
+          edited.findings.map((f) => [f.ruleKey, f.source, f.finding.location?.startLine]),
+          file,
+        ).toEqual([
+          ['qualor:js/debugger-test', 'quality', 1],
+          ['qualor:js/debugger-test', 'quality', (file.endsWith('.ts') ? 2 : 3) + 1],
+        ]);
+      }
     });
   },
 );

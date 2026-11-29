@@ -25,6 +25,7 @@ import {
   AST_GREP_NOT_INSTALLED,
   astGrepSarif,
   MAIN_KEPT_NOTE,
+  NO_QUALITY_RULES,
   PART_KEPT_NOTE,
 } from './qualor-quality';
 import { TransformFailure } from './reason';
@@ -400,8 +401,11 @@ describe('applicableQualityRules (0.18-7)', () => {
     const all = ['csharp', 'java', 'python', 'go', 'javascript', 'typescript', 'tsx', 'kotlin'];
     const ids = (languages: ScopeFile['language'][]) =>
       applicableQualityRules(all.map(rule), new Set(languages)).map((r) => r.languages[0]);
-    expect(ids(['typescript'])).toEqual(['typescript', 'tsx']);
-    expect(ids(['javascript', 'java'])).toEqual(['java', 'javascript']);
+    // A tsx rule analyses JavaScript and TypeScript; javascript and typescript rules never apply
+    // (qualor-rules writes every JS/TS quality rule in tsx).
+    expect(ids(['typescript'])).toEqual(['tsx']);
+    expect(ids(['javascript'])).toEqual(['tsx']);
+    expect(ids(['javascript', 'java'])).toEqual(['java', 'tsx']);
     expect(ids(['kotlin', 'php'])).toEqual([]);
     expect(ids(['csharp', 'python', 'go'])).toEqual(['csharp', 'python', 'go']);
     // A name that is not a language of the map, whatever it is.
@@ -768,15 +772,77 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
     );
     const globs = (language: string, patterns: string[]) =>
       `  "${language}":\n${patterns.map((p) => `    - "${p}"\n`).join('')}`;
+    // tsx takes every extension of discovery's javascript, typescript and tsx grammars; the
+    // javascript and typescript rules do not apply, so no extension is claimed twice.
     expect(readFileSync(path.join(ctx.workDir, 'sgconfig.yml'), 'utf8')).toBe(
       `ruleDirs:\n${dirs.join('')}languageGlobs:\n` +
         globs('csharp', ['*.[cC][sS]']) +
         globs('go', ['*.[gG][oO]']) +
-        globs('javascript', ['*.[jJ][sS]', '*.[mM][jJ][sS]', '*.[cC][jJ][sS]', '*.[jJ][sS][xX]']) +
         globs('python', ['*.[pP][yY]']) +
-        globs('tsx', ['*.[tT][sS][xX]']) +
-        globs('typescript', ['*.[tT][sS]', '*.[mM][tT][sS]', '*.[cC][tT][sS]']),
+        globs('tsx', [
+          '*.[jJ][sS]',
+          '*.[mM][jJ][sS]',
+          '*.[cC][jJ][sS]',
+          '*.[jJ][sS][xX]',
+          '*.[tT][sS]',
+          '*.[mM][tT][sS]',
+          '*.[cC][tT][sS]',
+          '*.[tT][sS][xX]',
+        ]),
     );
+  });
+
+  it('a tsx rule targets every JavaScript and TypeScript main file; javascript and typescript rules no longer apply', async () => {
+    const root = tmp();
+    const rule = (language: string) => ({ text: `id: x.${language}\n`, language });
+    const files = [
+      scopeFile(root, 'src/a.js', 'javascript'),
+      scopeFile(root, 'src/b.jsx', 'javascript'),
+      scopeFile(root, 'src/c.cjs', 'javascript'),
+      scopeFile(root, 'src/d.ts', 'typescript'),
+      scopeFile(root, 'src/e.mts', 'typescript'),
+      scopeFile(root, 'src/f.tsx', 'typescript'),
+      scopeFile(root, 'src/A.java', 'java'),
+      scopeFile(root, 'src/a.test.ts', 'typescript', 'test'),
+    ];
+    writeTree(root, Object.fromEntries(files.map((f) => [f.path, 'x\n'])));
+    const tsx = writeQualityPack(tmp(), { quality: { 'quality/js/a/b.yml': rule('tsx') } });
+    for (const part of ['quality', 'all'] as const) {
+      const { ctx } = context(root, files);
+      const prep = await createQualorAnalyzer({ defaultDir: tsx, part }).prepare(ctx);
+      const run = part === 'quality' && 'run' in prep ? prep.run : partCommand(prep);
+      expect(targets(run.args), part).toEqual([
+        'src/a.js',
+        'src/b.jsx',
+        'src/c.cjs',
+        'src/d.ts',
+        'src/e.mts',
+        'src/f.tsx',
+      ]);
+    }
+    // Only JavaScript, or only TypeScript, in scope: the tsx rule applies all the same.
+    for (const only of [files.slice(0, 1), files.slice(4, 5)]) {
+      const prep = await createQualorAnalyzer({ defaultDir: tsx, part: 'quality' }).prepare(
+        context(root, only).ctx,
+      );
+      expect('run' in prep && targets(prep.run.args)).toEqual(only.map((f) => f.path));
+    }
+    // A pack whose JS/TS rules are javascript or typescript rules: no quality rule applies.
+    const old = writeQualityPack(tmp(), {
+      quality: {
+        'quality/js/a/b-js.yml': rule('javascript'),
+        'quality/js/a/b-ts.yml': rule('typescript'),
+      },
+    });
+    expect(
+      await createQualorAnalyzer({ defaultDir: old, part: 'quality' }).prepare(
+        context(root, files).ctx,
+      ),
+    ).toEqual({ skip: NO_QUALITY_RULES });
+    const all = context(root, files);
+    const security = await createQualorAnalyzer({ defaultDir: old }).prepare(all.ctx);
+    expect('run' in security && security.part).toBeUndefined();
+    expect(all.asked).not.toContain('ast-grep');
   });
 
   it('leaves out the targets that are not UTF-8, saying so once', async () => {
