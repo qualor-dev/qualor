@@ -495,6 +495,51 @@ describe.skipIf(!have && !required)('sonarjs run.mjs', { timeout: 120_000 }, () 
     expect(mod.listedFiles(root, [huge], () => {}, mod.MAX_FILE_BYTES)).toEqual([]);
   });
 
+  it('produces identical untyped SARIF and summary with --jobs 2 as with --jobs 1', () => {
+    const root = repo({
+      'a.js': BRANCHES,
+      'b.js': 'function g() {}\nlet q;\nq && g();\n',
+      'c.ts': 'export const x = 1;\n',
+      'd.js': BRANCHES,
+      'e.ts': BRANCHES,
+      'f.js': 'export const y = 2;\n',
+    });
+    const one = run(root, ['--type-checking', 'off', '--jobs', '1']);
+    const two = run(root, ['--type-checking', 'off', '--jobs', '2']);
+    expect(two.info).toEqual(one.info);
+    expect(two.log).toEqual(one.log);
+    expect(two.info.files).toBe(6);
+  });
+
+  it('produces identical type-aware SARIF across multiple tsconfigs with --jobs 2 as with --jobs 1', () => {
+    const root = repo({
+      'tsconfig.json': JSON.stringify({
+        files: [],
+        references: [{ path: './apps/a' }, { path: './libs/b' }],
+      }),
+      'apps/a/tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['src/**/*.ts'],
+      }),
+      'apps/a/src/a.ts': SORT + BRANCHES,
+      'libs/b/tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['src/**/*.ts'],
+      }),
+      'libs/b/src/b.ts': SORT,
+    });
+    const one = run(root, ['--jobs', '1']);
+    const two = run(root, ['--jobs', '2']);
+    expect(two.info).toEqual(one.info);
+    expect(two.log).toEqual(one.log);
+    expect(two.info).toEqual({ typeChecking: 'on', files: 2, parseErrors: 0, disabledRules: [] });
+    expect(() =>
+      execFileSync(process.execPath, [RUN, '--root', root, '--out', path.join(root, 'x.sarif'), '--jobs', '0'], {
+        stdio: 'pipe',
+      }),
+    ).toThrow(expect.objectContaining({ status: 2 }));
+  });
+
   it('drops a negated exclude, which would re-include node_modules', () => {
     const root = repo({ 'node_modules/p/i.js': BRANCHES, 'src/a.js': 'export const a = 1;\n' });
     const out = path.join(root, '..', path.basename(root) + '.sarif');
@@ -890,5 +935,19 @@ describe.skipIf(!installed && !required)('sonarjs run.mjs helpers', () => {
       parseErrors: 1,
       disabledRules: ['S1186', 'S1854'],
     });
+  });
+
+  it('partitionFiles balances heavy items across buckets and drops empty buckets', async () => {
+    const mod = (await import(pathToFileURL(RUN).href)) as {
+      partitionFiles: <T>(items: T[], workers: number, weightOf?: (item: T) => number) => T[][];
+    };
+    const weights: Record<string, number> = { a: 100, b: 80, c: 30, d: 20, e: 10 };
+    const buckets = mod.partitionFiles(['e', 'a', 'd', 'b', 'c'], 2, (x) => weights[x] ?? 1);
+    expect(buckets).toHaveLength(2);
+    const sums = buckets.map((b) => b.reduce((s, x) => s + (weights[x] ?? 0), 0)).sort((x, y) => x - y);
+    // [100 + 20 = 120] and [80 + 30 + 10 = 120]
+    expect(sums).toEqual([120, 120]);
+    expect(buckets.flat().sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(mod.partitionFiles(['only'], 4)).toEqual([['only']]);
   });
 });

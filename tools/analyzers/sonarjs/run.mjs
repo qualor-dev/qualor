@@ -21,8 +21,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
+import { availableParallelism, totalmem } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { ESLint } from 'eslint';
 import sonarjs from 'eslint-plugin-sonarjs';
 import tsParser, { clearCaches } from '@typescript-eslint/parser';
@@ -370,6 +372,97 @@ const MAX_TSCONFIGS = 256;
 const MAX_TSCONFIG_DEPTH = 16;
 const TS_NO_INPUTS_ERROR = 18003;
 const HAS_GLOB = /[*?[\](){}!]/;
+const MIN_FILES_PER_WORKER = 25;
+const GIB = 1024 * 1024 * 1024;
+
+/** Default worker count for parallel linting: bounded by CPUs and memory. */
+export function defaultJobs(kind) {
+  const cpus = Math.max(1, availableParallelism());
+  const memGb = Math.max(1, Math.floor(totalmem() / GIB));
+  if (kind === 'typed') return Math.max(1, Math.min(4, cpus, Math.max(1, Math.floor(memGb / 2))));
+  return Math.max(1, Math.min(8, cpus, memGb));
+}
+
+/**
+ * Greedy largest-first bin packing: balances heavy files or tsconfig groups across at most
+ * `workers` non-empty buckets.
+ */
+export function partitionFiles(items, workers, weightOf = () => 1) {
+  const n = Math.max(1, Math.min(workers, items.length));
+  if (items.length === 0) return [];
+  if (n === 1) return [[...items]];
+  const weighted = items.map((item, i) => ({ item, i, weight: Math.max(1, weightOf(item)) }));
+  weighted.sort((a, b) => b.weight - a.weight || a.i - b.i);
+  const buckets = Array.from({ length: n }, () => ({ total: 0, items: [] }));
+  for (const entry of weighted) {
+    let best = buckets[0];
+    for (let j = 1; j < buckets.length; j += 1) {
+      if (buckets[j].total < best.total) best = buckets[j];
+    }
+    best.items.push(entry.item);
+    best.total += entry.weight;
+  }
+  return buckets.map((b) => b.items).filter((b) => b.length > 0);
+}
+
+function fileSizeOf(file) {
+  try {
+    return lstatSync(file).size;
+  } catch {
+    return 1;
+  }
+}
+
+function plainResults(results) {
+  return results.map(({ filePath, messages }) => ({ filePath, messages }));
+}
+
+function spawnLintWorker(data) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: data });
+    let answer;
+    worker.on('message', (msg) => {
+      answer = msg;
+    });
+    worker.on('error', reject);
+    worker.on('exit', (code) => {
+      if (code !== 0) reject(new Error(`sonarjs worker exited with code ${code}`));
+      else if (answer === undefined) reject(new Error('sonarjs worker produced no result'));
+      else resolve(answer);
+    });
+  });
+}
+
+async function runTypedGroupsInProcess(root, groups, disabled, excludes, clearBetween) {
+  const results = [];
+  const untypedQueue = [];
+  const retryUntyped = [];
+  let fallback = false;
+  for (const group of groups) {
+    try {
+      const groupResults = await lintGuarded(
+        () =>
+          new ESLint(
+            eslintOptions(root, { typed: true, tsconfig: group.tsconfig, disabled, excludes }),
+          ).lintFiles(group.files),
+        disabled,
+      );
+      for (const r of groupResults) {
+        if (r.messages.some((m) => m.fatal)) retryUntyped.push(r.filePath);
+        else results.push({ filePath: r.filePath, messages: r.messages });
+      }
+    } catch (err) {
+      stderr(
+        `sonarjs: the type-aware pass failed for ${path.relative(root, group.tsconfig)}, linting without type information: ${String(err?.message).split('\n')[0]}\n`,
+      );
+      fallback = true;
+      untypedQueue.push(...group.files);
+    } finally {
+      if (clearBetween) clearCaches();
+    }
+  }
+  return { results, untypedQueue, retryUntyped, fallback };
+}
 
 const pathKeyOf = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
 const comparePath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -615,8 +708,14 @@ async function main(args) {
     args.flatMap((a, i) => (a === name && args[i + 1] !== undefined ? [args[i + 1]] : []));
   if (!opt('--root') || !opt('--out'))
     throw new Error(
-      'usage: run.mjs --root <dir> --out <file> [--files <list.json>] [--type-checking on|off] [--exclude <glob>]...',
+      'usage: run.mjs --root <dir> --out <file> [--files <list.json>] [--type-checking on|off] [--jobs <n>] [--exclude <glob>]...',
     );
+  const jobsArg = opt('--jobs');
+  let explicitJobs;
+  if (jobsArg !== undefined) {
+    if (!/^[1-9]\d*$/.test(jobsArg)) throw new Error('--jobs must be a positive integer');
+    explicitJobs = Number(jobsArg);
+  }
   const root = path.resolve(opt('--root'));
   const out = path.resolve(opt('--out'));
   const allowTypes = opt('--type-checking') !== 'off';
@@ -625,15 +724,82 @@ async function main(args) {
   const disabled = new Set(); // rules that crashed, turned off for the rest of the run
   const excludes = usableExcludes(all('--exclude'));
 
-  async function lint(types, targetFiles, tsconfig) {
+  async function lintUntyped(targetFiles) {
     if (targetFiles.length === 0) return [];
-    return lintGuarded(
-      () =>
-        new ESLint(
-          eslintOptions(root, { typed: types, tsconfig, disabled, excludes }),
-        ).lintFiles(targetFiles),
-      disabled,
+    const want = explicitJobs ?? defaultJobs('untyped');
+    const useWorkers =
+      want > 1 &&
+      (explicitJobs !== undefined
+        ? targetFiles.length >= 2
+        : targetFiles.length >= 2 * MIN_FILES_PER_WORKER);
+    if (!useWorkers) {
+      const res = await lintGuarded(
+        () =>
+          new ESLint(eslintOptions(root, { typed: false, disabled, excludes })).lintFiles(
+            targetFiles,
+          ),
+        disabled,
+      );
+      return plainResults(res);
+    }
+    const maxWorkers =
+      explicitJobs !== undefined
+        ? Math.min(want, targetFiles.length)
+        : Math.min(want, Math.floor(targetFiles.length / MIN_FILES_PER_WORKER));
+    const buckets = partitionFiles(targetFiles, maxWorkers, fileSizeOf);
+    const answers = await Promise.all(
+      buckets.map((chunk) =>
+        spawnLintWorker({
+          kind: 'untyped',
+          root,
+          files: chunk,
+          disabled: [...disabled],
+          excludes,
+        }),
+      ),
     );
+    const merged = [];
+    for (const ans of answers) {
+      for (const id of ans.disabled) disabled.add(id);
+      merged.push(...ans.results);
+    }
+    return merged.sort((a, b) => comparePath(a.filePath, b.filePath));
+  }
+
+  async function lintTypedGroups(groups) {
+    if (groups.length === 0) {
+      return { results: [], untypedQueue: [], retryUntyped: [], fallback: false };
+    }
+    const want = explicitJobs ?? defaultJobs('typed');
+    if (want <= 1 || groups.length < 2) {
+      return runTypedGroupsInProcess(root, groups, disabled, excludes, groups.length > 1);
+    }
+    const buckets = partitionFiles(groups, Math.min(want, groups.length), (g) =>
+      g.files.reduce((sum, f) => sum + fileSizeOf(f), 0),
+    );
+    const answers = await Promise.all(
+      buckets.map((chunk) =>
+        spawnLintWorker({
+          kind: 'typed',
+          root,
+          groups: chunk,
+          disabled: [...disabled],
+          excludes,
+        }),
+      ),
+    );
+    const results = [];
+    const untypedQueue = [];
+    const retryUntyped = [];
+    let fallback = false;
+    for (const ans of answers) {
+      for (const id of ans.disabled) disabled.add(id);
+      results.push(...ans.results);
+      untypedQueue.push(...ans.untypedQueue);
+      retryUntyped.push(...ans.retryUntyped);
+      if (ans.fallback) fallback = true;
+    }
+    return { results, untypedQueue, retryUntyped, fallback };
   }
 
   // Explicit paths, never a glob ESLint expands itself (that would follow symbolic links); ESLint
@@ -646,39 +812,24 @@ async function main(args) {
   let mode = 'off';
   let results = [];
   if (!allowTypes) {
-    results = await lint(false, files);
+    results = await lintUntyped(files);
   } else {
     const plan = planTypeChecking(root, files);
     if (!plan.hasTsconfig) {
-      results = await lint(false, files);
+      results = await lintUntyped(files);
     } else {
       mode = plan.untyped.length > 0 || plan.fallback ? 'fallback' : 'on';
-      const untypedQueue = [...plan.untyped];
-      const retryUntyped = [];
-      for (const group of plan.groups) {
-        try {
-          const groupResults = await lint(true, group.files, group.tsconfig);
-          for (const r of groupResults) {
-            if (r.messages.some((m) => m.fatal)) retryUntyped.push(r.filePath);
-            else results.push(r);
-          }
-        } catch (err) {
-          stderr(
-            `sonarjs: the type-aware pass failed for ${path.relative(root, group.tsconfig)}, linting without type information: ${String(err?.message).split('\n')[0]}\n`,
-          );
-          mode = 'fallback';
-          untypedQueue.push(...group.files);
-        } finally {
-          if (plan.groups.length > 1) clearCaches();
-        }
-      }
-      if (retryUntyped.length > 0) {
-        const retried = await lint(false, retryUntyped);
+      const typed = await lintTypedGroups(plan.groups);
+      if (typed.fallback) mode = 'fallback';
+      results.push(...typed.results);
+      const untypedQueue = [...plan.untyped, ...typed.untypedQueue];
+      if (typed.retryUntyped.length > 0) {
+        const retried = await lintUntyped(typed.retryUntyped);
         if (retried.some((r) => !r.messages.some((m) => m.fatal))) mode = 'fallback';
         results.push(...retried);
       }
       if (untypedQueue.length > 0) {
-        results.push(...(await lint(false, untypedQueue)));
+        results.push(...(await lintUntyped(untypedQueue)));
       }
       results.sort((a, b) => comparePath(a.filePath, b.filePath));
     }
@@ -708,7 +859,33 @@ async function main(args) {
   process.stdout.write(`${JSON.stringify(summary(mode, results, disabled, keyOf))}\n`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (!isMainThread && parentPort && workerData) {
+  const { kind, root, disabled: initialDisabled, excludes } = workerData;
+  const workerDisabled = new Set(initialDisabled);
+  if (kind === 'untyped') {
+    const res = await lintGuarded(
+      () =>
+        new ESLint(
+          eslintOptions(root, { typed: false, disabled: workerDisabled, excludes }),
+        ).lintFiles(workerData.files),
+      workerDisabled,
+    );
+    parentPort.postMessage({ results: plainResults(res), disabled: [...workerDisabled] });
+  } else if (kind === 'typed') {
+    const out = await runTypedGroupsInProcess(
+      root,
+      workerData.groups,
+      workerDisabled,
+      excludes,
+      true,
+    );
+    parentPort.postMessage({ ...out, disabled: [...workerDisabled] });
+  }
+} else if (
+  isMainThread &&
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   try {
     await main(process.argv.slice(2));
   } catch (err) {
