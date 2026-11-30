@@ -1367,7 +1367,8 @@ own `sources.exclude`. A committed `coverage/` directory is not excluded automat
 `sources.exclude` if yours is generated output.
 
 Test files are recognised by `tests.include`. By default these are `*.test.*`, `*.spec.*`,
-`__tests__/`, `src/test/`, `*Tests/`, `test_*.py`, `*_test.py`, `conftest.py`, `*Test.php`,
+`__tests__/`, `src/test/`, `*Tests/`, `test/**/*.cs`, `tests/**/*.cs`, `test_*.py`, `*_test.py`, `conftest.py`, `tests.py`,
+`tests/**/*.py`, `*Test.php`,
 `src/androidTest/`, `src/*Test/`, `*_spec.rb`, `*_test.rb`, `spec/**/*.rb`, `test/**/*.rb` and
 `*_test.go`. Test code does not count in lines of code, complexity, duplication or coverage.
 Most of the bundled `sonarjs` rules apply to main code only, such as the limit on nested functions:

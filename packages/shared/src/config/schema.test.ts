@@ -238,7 +238,15 @@ describe('parseConfig', () => {
       timeoutSeconds: 600,
     });
     expect(parseConfig({ version: 1, languages: ['python'] }).languages).toEqual(['python']);
-    for (const glob of ['**/test_*.py', '**/*_test.py', '**/conftest.py']) {
+    for (const glob of [
+      '**/test_*.py',
+      '**/*_test.py',
+      '**/conftest.py',
+      '**/tests.py',
+      '**/tests/**/*.py',
+      '**/test/**/*.cs',
+      '**/tests/**/*.cs',
+    ]) {
       expect(c.tests.include).toContain(glob);
     }
     for (const glob of [

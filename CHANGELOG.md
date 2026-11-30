@@ -8,6 +8,10 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Changed
 
+- Files matching `tests.py`, `tests/**/*.py`, `test/**/*.cs` and `tests/**/*.cs` count as test code by
+  default, so a Django app's `tests.py`, a Python `tests/` package and a .NET repository's `test/` or
+  `tests/` projects are no longer scanned as main code
+  ([Languages and analyzers](docs/guide/languages-and-analyzers.md#what-is-scanned)).
 - The Qualor extension for Azure Pipelines is public in the
   [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor):
   Azure DevOps Services installs it from there

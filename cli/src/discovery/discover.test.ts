@@ -276,6 +276,34 @@ describe('discoverFiles', () => {
     ]);
   });
 
+  it('marks Django tests.py, tests/ packages and .NET test/ and tests/ projects as tests, not look-alikes', () => {
+    const root = tmp();
+    writeTree(root, {
+      'shop/tests.py': 'x = 1\n',
+      'shop/tests/helpers.py': 'x = 1\n',
+      'src/contests.py': 'x = 1\n',
+      'src/latest/x.py': 'x = 1\n',
+      'test/Api/ApiTest.cs': 'class A {}\n',
+      'tests/Core/CoreCheck.cs': 'class B {}\n',
+      'src/latest/x.cs': 'class C {}\n',
+    });
+    const files = discoverFiles({
+      root,
+      config: config(),
+      warnings: new Warnings(),
+      log: silentLogger,
+    });
+    expect(files.map((f) => [f.path, f.kind]).sort()).toEqual([
+      ['shop/tests.py', 'test'],
+      ['shop/tests/helpers.py', 'test'],
+      ['src/contests.py', 'main'],
+      ['src/latest/x.cs', 'main'],
+      ['src/latest/x.py', 'main'],
+      ['test/Api/ApiTest.cs', 'test'],
+      ['tests/Core/CoreCheck.cs', 'test'],
+    ]);
+  });
+
   it('leaves CocoaPods, Carthage and SwiftPM checkouts out (plan 8F)', () => {
     const root = tmp();
     writeTree(root, {

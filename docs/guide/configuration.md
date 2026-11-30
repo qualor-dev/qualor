@@ -47,7 +47,8 @@ sources:
   useGitignore: true
 tests:
   include: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/src/test/**', '**/*Tests/**',
-            '**/test_*.py', '**/*_test.py', '**/conftest.py', '**/*Test.php',
+            '**/test/**/*.cs', '**/tests/**/*.cs', '**/test_*.py', '**/*_test.py',
+            '**/conftest.py', '**/tests.py', '**/tests/**/*.py', '**/*Test.php',
             '**/src/androidTest/**', '**/src/*Test/**', '**/*_spec.rb', '**/*_test.rb',
             '**/spec/**/*.rb', '**/test/**/*.rb', '**/*_test.go']
   exclude: []
