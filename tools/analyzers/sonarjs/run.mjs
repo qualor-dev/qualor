@@ -25,7 +25,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import sonarjs from 'eslint-plugin-sonarjs';
-import tsParser from '@typescript-eslint/parser';
+import tsParser, { clearCaches } from '@typescript-eslint/parser';
+import ts from 'typescript';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -124,7 +125,7 @@ const CRASHED_RULE = /rule '(sonarjs\/[\w-]+)'|Rule: "(sonarjs\/[\w-]+)"/;
 // tests the pattern against the callee's source text and keeps its built-in exceptions
 // (`Number()`, `String()`, ...) whatever the options say, so `Foo()`, `obj.Foo()`, `obj.GETTER()`
 // and `obj.Get()` are still reported.
-const OPTIONS = {
+export const OPTIONS = {
   'sonarjs/new-cap': [
     {
       capIsNew: true,
@@ -299,7 +300,7 @@ function ruleSetting(id, level, off) {
  * The type-aware pass over `files` (`lint(types, files)`), and its mode: `on`, or `fallback` when
  * a file only parsed without types. Results are undefined when the pass failed as a whole.
  */
-async function typeAwareLint(lint, files) {
+export async function typeAwareLint(lint, files) {
   try {
     let results = await lint(true, files);
     let mode = 'on';
@@ -332,7 +333,7 @@ async function typeAwareLint(lint, files) {
 }
 
 /** ESLint's results as SARIF results keyed by RSPEC id; adds each reporting rule's name to `used`. */
-function sarifResultsOf(results, root, keyOf, used) {
+export function sarifResultsOf(results, root, keyOf, used) {
   const sarifResults = [];
   for (const file of results) {
     const uri = path.relative(root, file.filePath).split(path.sep).join('/');
@@ -358,52 +359,206 @@ function sarifResultsOf(results, root, keyOf, used) {
   return sarifResults;
 }
 
-async function main(args) {
-  const opt = (name) => {
-    const i = args.indexOf(name);
-    return i < 0 ? undefined : args[i + 1];
-  };
-  const all = (name) =>
-    args.flatMap((a, i) => (a === name && args[i + 1] !== undefined ? [args[i + 1]] : []));
-  if (!opt('--root') || !opt('--out'))
-    throw new Error(
-      'usage: run.mjs --root <dir> --out <file> [--files <list.json>] [--type-checking on|off] [--exclude <glob>]...',
-    );
-  const root = path.resolve(opt('--root'));
-  const out = path.resolve(opt('--out'));
-  const tsconfig = path.join(root, 'tsconfig.json');
-  const wantTypes = opt('--type-checking') !== 'off' && existsSync(tsconfig);
+const typeAwareRules = new Set(
+  Object.entries(sonarjs.rules)
+    .filter(([, r]) => r.meta?.docs?.requiresTypeChecking)
+    .map(([name]) => `sonarjs/${name}`),
+);
+let sharedPlugin;
 
-  const categories = JSON.parse(readFileSync(path.join(here, 'categories.json'), 'utf8')); // { S1192: "Critical Code Smell", ... }
-  // { S2004: "main" }: where a rule applies (categories.mjs); absent in an install that predates it.
-  const scopesFile = path.join(here, 'scopes.json');
-  const scopes = existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, 'utf8')) : {};
-  const keyOf = rspecKeys();
-  const typeAware = new Set(
-    Object.entries(sonarjs.rules)
-      .filter(([, r]) => r.meta?.docs?.requiresTypeChecking)
-      .map(([name]) => `sonarjs/${name}`),
-  );
+const MAX_TSCONFIGS = 256;
+const MAX_TSCONFIG_DEPTH = 16;
+const TS_NO_INPUTS_ERROR = 18003;
+const HAS_GLOB = /[*?[\](){}!]/;
+
+const pathKeyOf = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+const comparePath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Real path of a regular file <= MAX_FILE_BYTES inside `realRoot`, else null. */
+function safeRealFile(realRoot, candidate) {
+  try {
+    const real = realpathSync(candidate);
+    if (real !== realRoot && !real.startsWith(`${realRoot}${path.sep}`)) return null;
+    const st = lstatSync(real);
+    return st.isFile() && st.size <= MAX_FILE_BYTES ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Real path of a directory inside `realRoot`, else null. */
+function safeRealDir(realRoot, candidate) {
+  try {
+    const real = realpathSync(candidate);
+    if (real !== realRoot && !real.startsWith(`${realRoot}${path.sep}`)) return null;
+    return lstatSync(real).isDirectory() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Discovers `tsconfig.json` files along ancestor directories of `files` up to `root`, deepest first. */
+function discoverTsconfigs(root, realRoot, files) {
+  const dirs = new Set([root]);
+  for (const file of files) {
+    let dir = path.dirname(file);
+    while (!dirs.has(dir)) {
+      const rel = path.relative(root, dir);
+      if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) break;
+      dirs.add(dir);
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  const found = [];
+  for (const dir of dirs) {
+    const candidate = path.join(dir, 'tsconfig.json');
+    if (safeRealFile(realRoot, candidate) !== null) found.push(candidate);
+  }
+  return found.sort((a, b) => {
+    const depthDiff =
+      path.relative(root, b).split(path.sep).length - path.relative(root, a).split(path.sep).length;
+    return depthDiff !== 0 ? depthDiff : comparePath(a, b);
+  });
+}
+
+/**
+ * Plans type-aware linting for `files` under `root`: discovers nested `tsconfig.json` files along
+ * the files' ancestor directories, expands TypeScript project `references` post-order (leaf and
+ * deeper configs claim files before parents/root), and keeps every file read confined inside
+ * `realRoot`. Uncovered, broken or unsafe configs fall back to `untyped`.
+ */
+export function planTypeChecking(root, files, warn = stderr) {
+  const realRoot = realpathSync(root);
+  const discovered = discoverTsconfigs(root, realRoot, files);
+  if (discovered.length === 0) {
+    return { hasTsconfig: false, groups: [], untyped: [...files], fallback: false };
+  }
+  const host = {
+    useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
+    fileExists: (p) => safeRealFile(realRoot, p) !== null,
+    readFile: (p) => {
+      const real = safeRealFile(realRoot, p);
+      if (real === null) return undefined;
+      try {
+        return readFileSync(real, 'utf8');
+      } catch {
+        return undefined;
+      }
+    },
+    readDirectory: (rootDir, extensions, excludes, includes, depth) => {
+      if (safeRealDir(realRoot, rootDir) === null) return [];
+      const merged = [...(excludes ?? []), '**/node_modules/**', '**/.git/**'];
+      return ts.sys.readDirectory(rootDir, extensions, merged, includes, depth);
+    },
+  };
+  const unassigned = new Map(files.map((f) => [pathKeyOf(f), f]));
+  const visited = new Set();
+  const groups = [];
+  let fallback = false;
+  let capWarned = false;
+
+  const visit = (configPath, depth) => {
+    const real = safeRealFile(realRoot, configPath);
+    if (real === null) {
+      fallback = true;
+      warn(`sonarjs: skipping tsconfig outside the root or unreadable: ${configPath}\n`);
+      return;
+    }
+    const key = pathKeyOf(real);
+    if (visited.has(key)) return;
+    if (visited.size >= MAX_TSCONFIGS || depth > MAX_TSCONFIG_DEPTH) {
+      fallback = true;
+      if (!capWarned) {
+        capWarned = true;
+        warn(`sonarjs: tsconfig limit reached; remaining files will be linted without type information\n`);
+      }
+      return;
+    }
+    visited.add(key);
+
+    const read = ts.readConfigFile(configPath, host.readFile);
+    if (read.error) {
+      fallback = true;
+      const msg = ts.flattenDiagnosticMessageText(read.error.messageText, ' ');
+      warn(`sonarjs: skipping unreadable tsconfig ${path.relative(root, configPath)}: ${msg}\n`);
+      return;
+    }
+    const parsed = ts.parseJsonConfigFileContent(
+      read.config,
+      host,
+      path.dirname(configPath),
+      undefined,
+      configPath,
+    );
+    const fatalErrors = parsed.errors.filter((e) => e.code !== TS_NO_INPUTS_ERROR);
+
+    // Post-order: referenced leaf projects claim their files before the referencing config does.
+    for (const ref of parsed.projectReferences ?? []) {
+      const refDir = safeRealDir(realRoot, ref.path);
+      const refPath = refDir !== null ? path.join(ref.path, 'tsconfig.json') : ref.path;
+      visit(refPath, depth + 1);
+    }
+
+    if (fatalErrors.length > 0) {
+      fallback = true;
+      const msg = ts.flattenDiagnosticMessageText(fatalErrors[0].messageText, ' ');
+      warn(`sonarjs: skipping tsconfig ${path.relative(root, configPath)}: ${msg}\n`);
+      return;
+    }
+    const rel = path.relative(root, configPath);
+    if (HAS_GLOB.test(rel)) {
+      fallback = true;
+      warn(`sonarjs: skipping tsconfig with glob characters in path: ${rel}\n`);
+      return;
+    }
+    const matched = [];
+    for (const name of parsed.fileNames) {
+      const k = pathKeyOf(name);
+      const file = unassigned.get(k);
+      if (file !== undefined) {
+        matched.push(file);
+        unassigned.delete(k);
+      }
+    }
+    if (matched.length > 0) groups.push({ tsconfig: configPath, files: matched.sort(comparePath) });
+  };
+
+  for (const cfg of discovered) visit(cfg, 0);
+  return {
+    hasTsconfig: true,
+    groups,
+    untyped: [...unassigned.values()].sort(comparePath),
+    fallback,
+  };
+}
+
+/**
+ * The options of one ESLint instance for the pass: the plugin's `recommended` rules on Qualor's own
+ * config, type-aware (`typed`, with `tsconfig` under `root`) or not, minus the `disabled` rule ids
+ * (the crash guard's set) and with `excludes` (already usable) narrowing the linted set.
+ */
+export function eslintOptions(root, { typed, tsconfig, disabled = new Set(), excludes = [] }) {
   // The plugin's flat `recommended` config: { name, plugins: { sonarjs }, rules: { 'sonarjs/<name>': 'error' | 'off' }, settings }.
   const recommended = sonarjs.configs.recommended;
-  const plugin = safePlugin();
-  const disabled = new Set(); // rules that crashed, turned off for the rest of the run
-  const excludes = usableExcludes(all('--exclude'));
-
-  function config(types) {
-    const rules = Object.fromEntries(
-      Object.entries(recommended.rules).map(([id, level]) => [
-        id,
-        ruleSetting(id, level, disabled.has(id) || (!types && typeAware.has(id))),
-      ]),
-    );
-    return [
+  sharedPlugin ??= safePlugin();
+  const rules = Object.fromEntries(
+    Object.entries(recommended.rules).map(([id, level]) => [
+      id,
+      ruleSetting(id, level, disabled.has(id) || (!typed && typeAwareRules.has(id))),
+    ]),
+  );
+  return {
+    cwd: root,
+    overrideConfigFile: true,
+    overrideConfig: [
       ...(excludes.length > 0 ? [{ ignores: excludes }] : []),
       // The fixed ignores come last, so that nothing before them can re-include their paths.
       { ignores: NEVER },
       {
         files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
-        plugins: { sonarjs: plugin },
+        plugins: { sonarjs: sharedPlugin },
         // The plugin's own settings, written out rather than inherited: an explicit React version,
         // so eslint-plugin-react never detects it by loading `react` from the checkout, and no
         // `import/*` settings (S7060 above never reads them). The regression test in run.test.ts
@@ -416,44 +571,25 @@ async function main(args) {
             ecmaVersion: 'latest',
             sourceType: 'module',
             ecmaFeatures: { jsx: true },
-            ...(types && { project: tsconfig, tsconfigRootDir: root }),
+            ...(typed && { project: tsconfig, tsconfigRootDir: root }),
           },
         },
         linterOptions: { reportUnusedDisableDirectives: 'off' },
         rules,
       },
-    ];
-  }
+    ],
+    errorOnUnmatchedPattern: false,
+    warnIgnored: false,
+  };
+}
 
-  async function lint(types, files) {
-    if (files.length === 0) return [];
-    return lintGuarded(
-      () =>
-        new ESLint({
-          cwd: root,
-          overrideConfigFile: true,
-          overrideConfig: config(types),
-          errorOnUnmatchedPattern: false,
-          warnIgnored: false,
-        }).lintFiles(files),
-      disabled,
-    );
-  }
-
-  // Explicit paths, never a glob ESLint expands itself (that would follow symbolic links); ESLint
-  // still applies the ignores above to each of them.
-  const list = opt('--files');
-  const listed = list ? JSON.parse(readFileSync(path.resolve(list), 'utf8')) : undefined;
-  if (list && !Array.isArray(listed)) throw new Error('--files must name a JSON array of paths');
-  const files = listed ? listedFiles(root, listed, stderr, MAX_FILE_BYTES) : sourceFiles(root);
-  let mode = wantTypes ? 'on' : 'off';
-  let results;
-  if (wantTypes) ({ mode, results } = await typeAwareLint(lint, files));
-  results ??= await lint(false, files);
-
-  const used = new Set();
-  const sarifResults = sarifResultsOf(results, root, keyOf, used);
-  const rules = [...used].sort().map((name) => {
+/** The SARIF driver `rules` for the rule names in `used`: id, name, description, link, category and scope. */
+export function sarifRules(used, keyOf) {
+  const categories = JSON.parse(readFileSync(path.join(here, 'categories.json'), 'utf8')); // { S1192: "Critical Code Smell", ... }
+  // { S2004: "main" }: where a rule applies (categories.mjs); absent in an install that predates it.
+  const scopesFile = path.join(here, 'scopes.json');
+  const scopes = existsSync(scopesFile) ? JSON.parse(readFileSync(scopesFile, 'utf8')) : {};
+  return [...used].sort().map((name) => {
     const key = keyOf.get(name);
     return {
       id: key,
@@ -468,6 +604,89 @@ async function main(args) {
       }),
     };
   });
+}
+
+async function main(args) {
+  const opt = (name) => {
+    const i = args.indexOf(name);
+    return i < 0 ? undefined : args[i + 1];
+  };
+  const all = (name) =>
+    args.flatMap((a, i) => (a === name && args[i + 1] !== undefined ? [args[i + 1]] : []));
+  if (!opt('--root') || !opt('--out'))
+    throw new Error(
+      'usage: run.mjs --root <dir> --out <file> [--files <list.json>] [--type-checking on|off] [--exclude <glob>]...',
+    );
+  const root = path.resolve(opt('--root'));
+  const out = path.resolve(opt('--out'));
+  const allowTypes = opt('--type-checking') !== 'off';
+
+  const keyOf = rspecKeys();
+  const disabled = new Set(); // rules that crashed, turned off for the rest of the run
+  const excludes = usableExcludes(all('--exclude'));
+
+  async function lint(types, targetFiles, tsconfig) {
+    if (targetFiles.length === 0) return [];
+    return lintGuarded(
+      () =>
+        new ESLint(
+          eslintOptions(root, { typed: types, tsconfig, disabled, excludes }),
+        ).lintFiles(targetFiles),
+      disabled,
+    );
+  }
+
+  // Explicit paths, never a glob ESLint expands itself (that would follow symbolic links); ESLint
+  // still applies the ignores above to each of them.
+  const list = opt('--files');
+  const listed = list ? JSON.parse(readFileSync(path.resolve(list), 'utf8')) : undefined;
+  if (list && !Array.isArray(listed)) throw new Error('--files must name a JSON array of paths');
+  const files = listed ? listedFiles(root, listed, stderr, MAX_FILE_BYTES) : sourceFiles(root);
+
+  let mode = 'off';
+  let results = [];
+  if (!allowTypes) {
+    results = await lint(false, files);
+  } else {
+    const plan = planTypeChecking(root, files);
+    if (!plan.hasTsconfig) {
+      results = await lint(false, files);
+    } else {
+      mode = plan.untyped.length > 0 || plan.fallback ? 'fallback' : 'on';
+      const untypedQueue = [...plan.untyped];
+      const retryUntyped = [];
+      for (const group of plan.groups) {
+        try {
+          const groupResults = await lint(true, group.files, group.tsconfig);
+          for (const r of groupResults) {
+            if (r.messages.some((m) => m.fatal)) retryUntyped.push(r.filePath);
+            else results.push(r);
+          }
+        } catch (err) {
+          stderr(
+            `sonarjs: the type-aware pass failed for ${path.relative(root, group.tsconfig)}, linting without type information: ${String(err?.message).split('\n')[0]}\n`,
+          );
+          mode = 'fallback';
+          untypedQueue.push(...group.files);
+        } finally {
+          if (plan.groups.length > 1) clearCaches();
+        }
+      }
+      if (retryUntyped.length > 0) {
+        const retried = await lint(false, retryUntyped);
+        if (retried.some((r) => !r.messages.some((m) => m.fatal))) mode = 'fallback';
+        results.push(...retried);
+      }
+      if (untypedQueue.length > 0) {
+        results.push(...(await lint(false, untypedQueue)));
+      }
+      results.sort((a, b) => comparePath(a.filePath, b.filePath));
+    }
+  }
+
+  const used = new Set();
+  const sarifResults = sarifResultsOf(results, root, keyOf, used);
+  const rules = sarifRules(used, keyOf);
   const log = {
     version: '2.1.0',
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',

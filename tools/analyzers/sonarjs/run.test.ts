@@ -317,6 +317,184 @@ describe.skipIf(!have && !required)('sonarjs run.mjs', { timeout: 120_000 }, () 
     expect(run(root).info.typeChecking).toBe('off');
   });
 
+  it('follows project references from a solution tsconfig.json', () => {
+    const root = repo({
+      'tsconfig.json': JSON.stringify({
+        files: [],
+        references: [{ path: './apps/a' }, { path: './libs/b/tsconfig.lib.json' }],
+      }),
+      'apps/a/tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['src/**/*.ts'],
+      }),
+      'apps/a/src/a.ts': SORT,
+      'libs/b/tsconfig.lib.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['src/**/*.ts'],
+      }),
+      'libs/b/src/b.ts': SORT,
+    });
+    const { log, info } = run(root);
+    expect(info).toEqual({ typeChecking: 'on', files: 2, parseErrors: 0, disabledRules: [] });
+    const hits = log.runs[0].results.filter((r: { ruleId: string }) => r.ruleId === 'S2871');
+    expect(
+      hits
+        .map(
+          (r: { locations: { physicalLocation: { artifactLocation: { uri: string } } }[] }) =>
+            r.locations[0]!.physicalLocation.artifactLocation.uri,
+        )
+        .sort(),
+    ).toEqual(['apps/a/src/a.ts', 'libs/b/src/b.ts']);
+  });
+
+  it('discovers nested tsconfigs deepest-first before falling back to root tsconfig.json', async () => {
+    const root = repo({
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['apps/**/*', 'libs/**/*', 'root.ts'],
+      }),
+      'apps/a/tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['src/**/*.ts'],
+      }),
+      'apps/a/src/a.ts': SORT,
+      'libs/b/tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['src/**/*.ts'],
+      }),
+      'libs/b/src/b.ts': SORT,
+      'root.ts': SORT,
+    });
+    const mod = (await import(pathToFileURL(RUN).href)) as {
+      planTypeChecking: (
+        r: string,
+        files: string[],
+        warn?: (l: string) => void,
+      ) => {
+        hasTsconfig: boolean;
+        groups: { tsconfig: string; files: string[] }[];
+        untyped: string[];
+        fallback: boolean;
+      };
+    };
+    const files = [
+      path.join(root, 'apps/a/src/a.ts'),
+      path.join(root, 'libs/b/src/b.ts'),
+      path.join(root, 'root.ts'),
+    ];
+    const plan = mod.planTypeChecking(root, files, () => {});
+    expect(plan.hasTsconfig).toBe(true);
+    expect(plan.untyped).toEqual([]);
+    expect(plan.fallback).toBe(false);
+    expect(
+      plan.groups.map((g) => ({
+        tsconfig: path.relative(root, g.tsconfig).split(path.sep).join('/'),
+        files: g.files.map((f) => path.relative(root, f).split(path.sep).join('/')),
+      })),
+    ).toEqual([
+      { tsconfig: 'apps/a/tsconfig.json', files: ['apps/a/src/a.ts'] },
+      { tsconfig: 'libs/b/tsconfig.json', files: ['libs/b/src/b.ts'] },
+      { tsconfig: 'tsconfig.json', files: ['root.ts'] },
+    ]);
+    const { log, info } = run(root);
+    expect(info).toEqual({ typeChecking: 'on', files: 3, parseErrors: 0, disabledRules: [] });
+    expect(log.runs[0].results.filter((r: { ruleId: string }) => r.ruleId === 'S2871')).toHaveLength(
+      3,
+    );
+  });
+
+  it('handles cyclic project references without looping', () => {
+    const root = repo({
+      'tsconfig.json': JSON.stringify({
+        files: [],
+        references: [{ path: './a' }, { path: './b' }],
+      }),
+      'a/tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['*.ts'],
+        references: [{ path: '../b' }],
+      }),
+      'a/a.ts': SORT,
+      'b/tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['*.ts'],
+        references: [{ path: '../a' }],
+      }),
+      'b/b.ts': SORT,
+    });
+    const { log, info } = run(root);
+    expect(info).toEqual({ typeChecking: 'on', files: 2, parseErrors: 0, disabledRules: [] });
+    expect(log.runs[0].results.filter((r: { ruleId: string }) => r.ruleId === 'S2871')).toHaveLength(
+      2,
+    );
+  });
+
+  it('refuses a tsconfig reference or extends outside the root and falls back to untyped', () => {
+    const outside = repo({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }),
+    });
+    const relOut = path.relative(path.join(outside, '..', 'x'), outside).split(path.sep).join('/');
+    const root = repo({
+      'tsconfig.json': JSON.stringify({
+        extends: path.join(outside, 'tsconfig.json'),
+        include: ['*.ts'],
+      }),
+      'a.ts': SORT + BRANCHES,
+    });
+    const { log, info } = run(root);
+    expect(info.typeChecking).toBe('fallback');
+    expect(ruleIds(log)).toContain('S1871');
+    expect(ruleIds(log)).not.toContain('S2871');
+
+    const rootRef = repo({
+      'tsconfig.json': JSON.stringify({
+        files: [],
+        references: [{ path: relOut }],
+      }),
+      'a.ts': SORT + BRANCHES,
+    });
+    const refRun = run(rootRef);
+    expect(refRun.info.typeChecking).toBe('fallback');
+    expect(ruleIds(refRun.log)).toContain('S1871');
+    expect(ruleIds(refRun.log)).not.toContain('S2871');
+  });
+
+  it('skips a tsconfig whose path contains glob metacharacters and falls back to untyped', () => {
+    const root = repo({
+      'apps/[id]/tsconfig.json': JSON.stringify({
+        compilerOptions: { strict: true },
+        include: ['*.ts'],
+      }),
+      'apps/[id]/a.ts': SORT + BRANCHES,
+    });
+    const { log, info } = run(root);
+    expect(info.typeChecking).toBe('fallback');
+    expect(ruleIds(log)).toContain('S1871');
+    expect(ruleIds(log)).not.toContain('S2871');
+  });
+
+  it('skips files larger than 1 MiB in main while keeping listedFiles unbounded by default', async () => {
+    const root = repo({
+      'small.js': BRANCHES,
+      'huge.js': `// ${'x'.repeat(1024 * 1024)}\n${BRANCHES}`,
+    });
+    const { info, log } = run(root);
+    expect(info.files).toBe(1);
+    expect(ruleIds(log)).toEqual(['S1871']);
+    const mod = (await import(pathToFileURL(RUN).href)) as {
+      listedFiles: (
+        r: string,
+        entries: string[],
+        warn?: (l: string) => void,
+        maxBytes?: number,
+      ) => string[];
+      MAX_FILE_BYTES: number;
+    };
+    const huge = path.join(root, 'huge.js');
+    expect(mod.listedFiles(root, [huge], () => {})).toEqual([huge]);
+    expect(mod.listedFiles(root, [huge], () => {}, mod.MAX_FILE_BYTES)).toEqual([]);
+  });
+
   it('drops a negated exclude, which would re-include node_modules', () => {
     const root = repo({ 'node_modules/p/i.js': BRANCHES, 'src/a.js': 'export const a = 1;\n' });
     const out = path.join(root, '..', path.basename(root) + '.sarif');
