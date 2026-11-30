@@ -41,7 +41,7 @@ import { builtinAnalyzers } from '../analyzers/registry';
 import { trivyJsonToSarif } from '../analyzers/trivy-output';
 import type { Analyzer } from '../analyzers/types';
 import { ANALYZER_OUTPUT_DIR } from '../../test/analyzers';
-import { runScan, unnamedHead } from './run';
+import { logDiscoverySummary, runScan, unnamedHead } from './run';
 import { resolveVulnerabilityDb } from './vulndb';
 
 const tmp = useTempDirs();
@@ -83,6 +83,58 @@ describe('unnamedHead', () => {
     expect(unnamedHead(ci('azure'))).toBe(
       'SYSTEM_PULLREQUEST_SOURCECOMMITID is not a commit id and the merge commit has no second parent',
     );
+  });
+});
+
+describe('logDiscoverySummary', () => {
+  const file = (
+    p: string,
+    language: 'typescript' | 'javascript' | 'html',
+    size: number,
+    kind: 'main' | 'test' = 'main',
+  ) => ({
+    path: p,
+    absPath: `/repo/${p}`,
+    language,
+    grammar: null,
+    kind,
+    size,
+  });
+
+  it('logs counts by kind and language and omits largest-files when all files are under 256 KiB', () => {
+    const lines: string[] = [];
+    const log = { ...silentLogger, debug: (m: string) => lines.push(m) };
+    logDiscoverySummary(
+      [
+        file('src/a.ts', 'typescript', 1024, 'main'),
+        file('src/b.ts', 'typescript', 2048, 'test'),
+        file('src/c.html', 'html', 512, 'main'),
+      ],
+      log,
+    );
+    expect(lines).toEqual(['discovered 3 files (2 main, 1 test; 3.5 KiB): typescript=2, html=1']);
+  });
+
+  it('lists up to 5 largest files of 256 KiB or more sorted by size descending', () => {
+    const lines: string[] = [];
+    const log = { ...silentLogger, debug: (m: string) => lines.push(m) };
+    const KiB = 1024;
+    logDiscoverySummary(
+      [
+        file('a.ts', 'typescript', 256 * KiB),
+        file('b.ts', 'typescript', 300 * KiB),
+        file('c.ts', 'typescript', 400 * KiB),
+        file('d.ts', 'typescript', 500 * KiB),
+        file('e.ts', 'typescript', 600 * KiB),
+        file('f.ts', 'typescript', 2 * 1024 * KiB),
+        file('small.ts', 'typescript', 255 * KiB),
+      ],
+      log,
+    );
+    expect(lines).toEqual([
+      'discovered 7 files (7 main, 0 test; 4.3 MiB): typescript=7',
+      'largest files in scope: f.ts (2.0 MiB), e.ts (600.0 KiB), d.ts (500.0 KiB), c.ts (400.0 KiB), b.ts (300.0 KiB)',
+    ]);
   });
 });
 

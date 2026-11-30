@@ -27,7 +27,7 @@ import { platformId } from '../commands/version';
 import type { CiMergeRequest } from '../config/ci';
 import { loadSettings, requireServer, type Settings } from '../config/settings';
 import { importCoverage } from '../coverage/import';
-import { discoverFiles } from '../discovery/discover';
+import { discoverFiles, type ScopeFile } from '../discovery/discover';
 import { detectDuplications } from '../duplication/detect';
 import { CliError, EXIT, type ExitCode } from '../errors';
 import { createGit, type Git } from '../git/git';
@@ -249,6 +249,48 @@ async function buildVersionReport(inputs: {
   };
 }
 
+const LARGE_FILE_DEBUG_BYTES = 256 * 1024;
+const MAX_LARGEST_FILES_LOGGED = 5;
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${bytes} B`;
+}
+
+/**
+ * Debug summary of the discovered scope: file counts by kind and language, total size, and up to
+ * five files of 256 KiB or more so slow scans can spot generated bundles immediately.
+ */
+export function logDiscoverySummary(scope: readonly ScopeFile[], log: Logger): void {
+  let mainCount = 0;
+  let testCount = 0;
+  let totalBytes = 0;
+  const byLanguage = new Map<string, number>();
+  for (const f of scope) {
+    if (f.kind === 'main') mainCount += 1;
+    else testCount += 1;
+    totalBytes += f.size;
+    byLanguage.set(f.language, (byLanguage.get(f.language) ?? 0) + 1);
+  }
+  const langs = [...byLanguage.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([lang, n]) => `${lang}=${n}`)
+    .join(', ');
+  const breakdown = langs.length > 0 ? `: ${langs}` : '';
+  log.debug(
+    `discovered ${scope.length} files (${mainCount} main, ${testCount} test; ${formatBytes(totalBytes)})${breakdown}`,
+  );
+  const large = scope
+    .filter((f) => f.size >= LARGE_FILE_DEBUG_BYTES)
+    .sort((a, b) => b.size - a.size || a.path.localeCompare(b.path))
+    .slice(0, MAX_LARGEST_FILES_LOGGED);
+  if (large.length > 0) {
+    const listed = large.map((f) => `${f.path} (${formatBytes(f.size)})`).join(', ');
+    log.debug(`largest files in scope: ${listed}`);
+  }
+}
+
 /** The new-code baseline client: the test's, else an HTTP client when there is a server. */
 function baselineClientFor(
   deps: ScanDeps,
@@ -315,6 +357,7 @@ async function buildReport(inputs: {
     log,
     ...(cacheDir !== null && { leaveOut: [cacheDir] }),
   });
+  logDiscoverySummary(scope, log);
   if (versionMode) return buildVersionReport({ ...inputs, scm, scope, warnings, analysisDate });
   const parsers = deps.parsers ?? (await loadParsers());
   let analyzed: AnalyzedFile[];

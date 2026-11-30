@@ -151,8 +151,8 @@ These always apply. You can add to them, but not remove them.
 | C and C++ | CMake's `CMakeFiles/`, CLion's `cmake-build-*/` and FetchContent's `_deps/` |
 | Other | binary files |
 
-Files over 1 MiB are skipped for metrics and duplication. Analyzers still see them, except detekt
-and SwiftLint, which are not given Kotlin or Swift files over 1 MiB.
+Files over 1 MiB are skipped for metrics and duplication. Analyzers still see them, except detekt,
+SwiftLint, `sonarjs` and `qualor`, which skip files over 1 MiB.
 
 OpenGrep sometimes selects the files itself: for the `semgrep` analyzer, and when the file list is
 too long for one command line (about 1 MB on Linux, about 24 kB on Windows). It is then given, as
