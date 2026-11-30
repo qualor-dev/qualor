@@ -634,131 +634,187 @@ export function opengrepJobs(): number {
   return Math.max(1, Math.min(MAX_OPENGREP_JOBS, availableParallelism(), memJobs));
 }
 
+function extraConfigArgBytes(configs: readonly string[]): number {
+  if (configs.length <= 1) return 0;
+  return configs
+    .slice(1)
+    .reduce((n, c) => n + Buffer.byteLength('--config') + 9 + Buffer.byteLength(c) + 9, 0);
+}
+
+function skipOrEngineOnly(
+  engine: TaintEngineLog | null,
+  taint: TaintRun | null,
+  manifest: QualorManifest,
+  skip: string,
+  reason: boolean | 'oversized',
+): Preparation {
+  if (engine !== null) return engineOnly(engine, taint);
+  const warnings = taintWarnings(taint, manifest, reason);
+  return { skip, ...(warnings.length > 0 && { warnings }) };
+}
+
+function buildOpengrepRun(params: {
+  ctx: AnalyzerContext;
+  opengrep: string;
+  pack: QualorPack;
+  configs: readonly string[];
+  files: readonly string[];
+  budget: number;
+  jobs: number;
+  tests: ReadonlySet<string>;
+  engine: TaintEngineLog | null;
+  byEngine: (rel: string) => boolean;
+  salvage: { sarif: Record<string, unknown>; version: string | null } | undefined;
+  fallbackWarnings: readonly NormalizeWarning[];
+}): Preparation {
+  const { ctx, opengrep, pack, configs, files, budget, jobs, tests, engine, byEngine } = params;
+  // Named files are scanned whatever .gitignore, .semgrepignore or OpenGrep's own ignores say.
+  const explicit = fitsCommandLine(files, Math.max(0, budget - extraConfigArgBytes(configs)), ctx);
+  const out = path.join(ctx.workDir, 'qualor.sarif');
+  return {
+    run: {
+      command: opengrep,
+      args: [
+        'scan',
+        ...configs.flatMap((c) => ['--config', c]),
+        // Taint followed through the file's own functions, as the pack is tested (plan 6B-6).
+        ...(pack.manifest.taintIntrafile === true ? ['--taint-intrafile'] : []),
+        '-j',
+        String(jobs),
+        '--sarif',
+        '--output',
+        out,
+        ...offlineFlags('opengrep'),
+        ...opengrepTargets(explicit, files, ctx),
+      ],
+      cwd: ctx.root,
+      env: deadProxyEnv(),
+      dropEnv: isOpengrepVariable,
+      sarifPath: out,
+      exclusive: OPENGREP_GROUP,
+      // Like the semgrep engine: exit 0 with or without findings; anything else is a failure.
+      okExitCodes: [0],
+      version: null,
+      transform: (output: unknown) => {
+        warnOtherOpengrep(output, pack.manifest, ctx);
+        withQualorRules(output, pack.manifest);
+        dropResultsOn(output, tests, ctx.root);
+        if (engine !== null) withTaintEngineRuns(output, engine.sarif, ctx.root, byEngine);
+        return output;
+      },
+      ...(params.salvage !== undefined && { salvage: params.salvage }),
+      ...(params.fallbackWarnings.length > 0 && { warnings: [...params.fallbackWarnings] }),
+    },
+  };
+}
+
+function resolveDotnetTaint(
+  ctx: AnalyzerContext,
+  manifest: QualorManifest,
+  tests: ReadonlySet<string>,
+): { taint: TaintRun | null; engine: TaintEngineLog | null; byEngine: (rel: string) => boolean } {
+  // R-4: the taint engine's complete run replaces the OpenGrep C# rules for the .cs files.
+  const taint = ctx.dotnet?.kind === 'collected' ? ctx.dotnet.taint : null;
+  if (taint?.kind !== 'ok') return { taint, engine: null, byEngine: () => false };
+  const engine = taintEngineLog(taint.sarif, manifest, ctx.root, tests);
+  // Only the files the engine analysed (those of a compilation the build recorded) leave
+  // OpenGrep: a .cs file of no built project keeps the OpenGrep C# rules (fix round 1, I2).
+  const analysed = new Set(taint.sources.map(pathKey));
+  return { taint, engine, byEngine: (rel) => analysed.has(pathKey(rel)) };
+}
+
+function prepareQualor(
+  ctx: AnalyzerContext,
+  defaultDir: string,
+  budget: number,
+  jobs: number,
+): Preparation {
+  const pack = locateQualorPack(ctx.root, ctx.env, defaultDir);
+  if (!('manifest' in pack)) return pack;
+  const ofLanguages = ctx.files.filter((f) => QUALOR_LANGUAGES.includes(f.language));
+  if (ofLanguages.length === 0) {
+    return { skip: 'no JavaScript, TypeScript, Python, Java, Go or C# files in scope' };
+  }
+  // The rules analyse application code: test files (`tests.include`) are not targets.
+  const inScope = ofLanguages.filter((f) => f.kind === 'main');
+  if (inScope.length === 0) return { skip: 'no main files in scope' };
+  const relOf = (f: ScopeFile) => path.relative(ctx.root, f.absPath).split(path.sep).join('/');
+  const tests = new Set(ofLanguages.filter((f) => f.kind === 'test').map((f) => pathKey(relOf(f))));
+  const { taint, engine, byEngine } = resolveDotnetTaint(ctx, pack.manifest, tests);
+  const forOpengrep = inScope
+    .map((f) => ({ f, rel: relOf(f) }))
+    .filter(({ f, rel }) => engine === null || f.language !== 'csharp' || !byEngine(rel));
+  if (engine !== null && forOpengrep.length === 0) return engineOnly(engine, taint);
+  // Cap explicit OpenGrep targets at 1 MiB, matching the `--max-target-bytes` fallback bound.
+  const kept = forOpengrep.filter(({ f }) => f.size <= MAX_ANALYZED_BYTES);
+  const skippedLarge = forOpengrep.length - kept.length;
+  if (skippedLarge > 0) {
+    ctx.log.warn(`qualor: ${skippedLarge} file(s) larger than 1 MiB were not analysed`);
+  }
+  if (kept.length === 0) {
+    return skipOrEngineOnly(
+      engine,
+      taint,
+      pack.manifest,
+      'no main files in scope (all are larger than 1 MiB)',
+      'oversized',
+    );
+  }
+  const matchedConfigs = qualorRuleConfigs(pack, new Set(kept.map(({ f }) => f.language)));
+  if (matchedConfigs.length === 0) {
+    return skipOrEngineOnly(
+      engine,
+      taint,
+      pack.manifest,
+      'the rules pack has no rules for this language',
+      false,
+    );
+  }
+  const configs =
+    matchedConfigs.length === pack.manifest.rules.length
+      ? [path.join(pack.dir, 'rules')]
+      : matchedConfigs;
+  // Plan 6B-1: only the OpenGrep the pack is tested with, never Semgrep.
+  const opengrep = ctx.resolveBinary('opengrep');
+  // The engine's findings stand without OpenGrep (Task 24), whatever happens to its run.
+  const salvage = engine === null ? undefined : { sarif: engine.sarif, version: engine.version };
+  const fallbackWarnings = taintWarnings(taint, pack.manifest, opengrep === null);
+  if (opengrep === null) {
+    return {
+      unavailable: 'OpenGrep is not installed',
+      ...(salvage && { salvage }),
+      ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
+    };
+  }
+  return buildOpengrepRun({
+    ctx,
+    opengrep,
+    pack,
+    configs,
+    files: kept.map(({ rel }) => rel),
+    budget,
+    jobs,
+    tests,
+    engine,
+    byEngine,
+    salvage,
+    fallbackWarnings,
+  });
+}
+
 export function createQualorAnalyzer(
   o: { defaultDir?: string; maxTargetArgBytes?: number; jobs?: number } = {},
 ): Analyzer {
   const defaultDir = o.defaultDir ?? DEFAULT_QUALOR_RULES_DIR;
   const budget = o.maxTargetArgBytes ?? MAX_TARGET_ARG_BYTES;
   const jobs = Math.max(1, Math.floor(o.jobs ?? opengrepJobs()));
-  const prepare = (ctx: AnalyzerContext): Preparation => {
-    const pack = locateQualorPack(ctx.root, ctx.env, defaultDir);
-    if (!('manifest' in pack)) return pack;
-    const ofLanguages = ctx.files.filter((f) => QUALOR_LANGUAGES.includes(f.language));
-    if (ofLanguages.length === 0) {
-      return { skip: 'no JavaScript, TypeScript, Python, Java, Go or C# files in scope' };
-    }
-    // The rules analyse application code: test files (`tests.include`) are not targets.
-    const inScope = ofLanguages.filter((f) => f.kind === 'main');
-    if (inScope.length === 0) return { skip: 'no main files in scope' };
-    const relOf = (f: ScopeFile) => path.relative(ctx.root, f.absPath).split(path.sep).join('/');
-    const tests = new Set(
-      ofLanguages.filter((f) => f.kind === 'test').map((f) => pathKey(relOf(f))),
-    );
-    // R-4: the taint engine's complete run replaces the OpenGrep C# rules for the .cs files.
-    const taint = ctx.dotnet?.kind === 'collected' ? ctx.dotnet.taint : null;
-    const engine =
-      taint?.kind === 'ok' ? taintEngineLog(taint.sarif, pack.manifest, ctx.root, tests) : null;
-    // Only the files the engine analysed (those of a compilation the build recorded) leave
-    // OpenGrep: a .cs file of no built project keeps the OpenGrep C# rules (fix round 1, I2).
-    const analysed = new Set(taint?.kind === 'ok' ? taint.sources.map(pathKey) : []);
-    const byEngine = (rel: string) => analysed.has(pathKey(rel));
-    const forOpengrep = inScope
-      .map((f) => ({ f, rel: relOf(f) }))
-      .filter(({ f, rel }) => engine === null || f.language !== 'csharp' || !byEngine(rel));
-    if (engine !== null && forOpengrep.length === 0) return engineOnly(engine, taint);
-    // Cap explicit OpenGrep targets at 1 MiB, matching the `--max-target-bytes` fallback bound.
-    const kept = forOpengrep.filter(({ f }) => f.size <= MAX_ANALYZED_BYTES);
-    const skippedLarge = forOpengrep.length - kept.length;
-    if (skippedLarge > 0) {
-      ctx.log.warn(`qualor: ${skippedLarge} file(s) larger than 1 MiB were not analysed`);
-    }
-    if (kept.length === 0) {
-      if (engine !== null) return engineOnly(engine, taint);
-      const warnings = taintWarnings(taint, pack.manifest, 'oversized');
-      return {
-        skip: 'no main files in scope (all are larger than 1 MiB)',
-        ...(warnings.length > 0 && { warnings }),
-      };
-    }
-    const matchedConfigs = qualorRuleConfigs(pack, new Set(kept.map(({ f }) => f.language)));
-    if (matchedConfigs.length === 0) {
-      if (engine !== null) return engineOnly(engine, taint);
-      const warnings = taintWarnings(taint, pack.manifest, false);
-      return {
-        skip: 'the rules pack has no rules for this language',
-        ...(warnings.length > 0 && { warnings }),
-      };
-    }
-    const configs =
-      matchedConfigs.length === pack.manifest.rules.length
-        ? [path.join(pack.dir, 'rules')]
-        : matchedConfigs;
-    const files = kept.map(({ rel }) => rel);
-    // Plan 6B-1: only the OpenGrep the pack is tested with, never Semgrep.
-    const opengrep = ctx.resolveBinary('opengrep');
-    // The engine's findings stand without OpenGrep (Task 24), whatever happens to its run.
-    const salvage = engine === null ? undefined : { sarif: engine.sarif, version: engine.version };
-    const fallbackWarnings = taintWarnings(taint, pack.manifest, opengrep === null);
-    if (opengrep === null) {
-      return {
-        unavailable: 'OpenGrep is not installed',
-        ...(salvage && { salvage }),
-        ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
-      };
-    }
-    // Account for extra per-rule `--config <path>` flags so Windows command lines stay in budget.
-    const extraConfigBytes =
-      configs.length > 1
-        ? configs
-            .slice(1)
-            .reduce((n, c) => n + Buffer.byteLength('--config') + 9 + Buffer.byteLength(c) + 9, 0)
-        : 0;
-    // Named files are scanned whatever .gitignore, .semgrepignore or OpenGrep's own ignores say.
-    const explicit = fitsCommandLine(files, Math.max(0, budget - extraConfigBytes), ctx);
-    const out = path.join(ctx.workDir, 'qualor.sarif');
-    return {
-      run: {
-        command: opengrep,
-        args: [
-          'scan',
-          ...configs.flatMap((c) => ['--config', c]),
-          // Taint followed through the file's own functions, as the pack is tested (plan 6B-6).
-          ...(pack.manifest.taintIntrafile === true ? ['--taint-intrafile'] : []),
-          '-j',
-          String(jobs),
-          '--sarif',
-          '--output',
-          out,
-          ...offlineFlags('opengrep'),
-          ...opengrepTargets(explicit, files, ctx),
-        ],
-        cwd: ctx.root,
-        env: deadProxyEnv(),
-        dropEnv: isOpengrepVariable,
-        sarifPath: out,
-        exclusive: OPENGREP_GROUP,
-        // Like the semgrep engine: exit 0 with or without findings; anything else is a failure.
-        okExitCodes: [0],
-        version: null,
-        transform: (output: unknown) => {
-          warnOtherOpengrep(output, pack.manifest, ctx);
-          withQualorRules(output, pack.manifest);
-          dropResultsOn(output, tests, ctx.root);
-          if (engine !== null) withTaintEngineRuns(output, engine.sarif, ctx.root, byEngine);
-          return output;
-        },
-        ...(salvage !== undefined && { salvage }),
-        ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
-      },
-    };
-  };
   return {
     id: 'qualor',
     languages: QUALOR_LANGUAGES,
     // The rules apply to these languages only (report-format §5), so language profiles govern them.
     ruleLanguages: QUALOR_LANGUAGES,
     prepare: async (ctx) => {
-      const prep = prepare(ctx);
+      const prep = prepareQualor(ctx, defaultDir, budget, jobs);
       // Plan 6B-6: never unpacking OpenGrep at the same time as another qualor scan.
       if ('run' in prep) await warmOpengrep(ctx, prep.run.command);
       return prep;
