@@ -109,6 +109,8 @@ export function helpUriOf(key) {
 const NEVER = ['**/node_modules/**', '**/.git/**'];
 const NEVER_DIRS = new Set(['node_modules', '.git']);
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+/** Files larger than 1 MiB are skipped as defence in depth (matching the CLI's MAX_ANALYZED_BYTES). */
+export const MAX_FILE_BYTES = 1024 * 1024;
 
 // The rule named in the error ESLint throws when a rule crashes: "Error while loading rule
 // 'sonarjs/<name>'" (in create) or "Rule: \"sonarjs/<name>\"" (while linting a file).
@@ -178,7 +180,7 @@ export function usableExcludes(excludes, warn = stderr) {
  * junction (to a file or a directory, inside the checkout or outside it) is neither linted nor
  * entered, and node_modules and .git are never entered.
  */
-export function sourceFiles(root) {
+export function sourceFiles(root, maxBytes = MAX_FILE_BYTES) {
   const out = [];
   const visit = (dir) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -186,7 +188,13 @@ export function sourceFiles(root) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!NEVER_DIRS.has(entry.name)) visit(full);
-      } else if (entry.isFile() && SOURCE.test(entry.name)) out.push(full);
+      } else if (entry.isFile() && SOURCE.test(entry.name)) {
+        try {
+          if (lstatSync(full).size <= maxBytes) out.push(full);
+        } catch {
+          // unreadable entry skipped
+        }
+      }
     }
   };
   visit(root);
@@ -198,8 +206,10 @@ export function sourceFiles(root) {
  * relative to `root`) of regular JS/TS files inside `root`, reached without a symbolic link or
  * junction in any component, and never under node_modules or .git. The list comes from the CLI,
  * but each entry is checked against the disk again here, as `sourceFiles` would find it.
+ * `maxBytes` defaults to `Infinity` so callers that check buffer sizes themselves (e.g. an editor
+ * worker) keep their own size error; `main()` passes `MAX_FILE_BYTES`.
  */
-export function listedFiles(root, entries, warn = stderr) {
+export function listedFiles(root, entries, warn = stderr, maxBytes = Infinity) {
   const realRoot = realpathSync(root);
   const out = new Set();
   let dropped = 0;
@@ -216,7 +226,12 @@ export function listedFiles(root, entries, warn = stderr) {
       (() => {
         try {
           // lstat: the file itself is no link; realpath: no directory on the way is one either.
-          return lstatSync(full).isFile() && realpathSync(full) === path.join(realRoot, rel);
+          const st = lstatSync(full);
+          return (
+            st.isFile() &&
+            st.size <= maxBytes &&
+            realpathSync(full) === path.join(realRoot, rel)
+          );
         } catch {
           return false;
         }
@@ -430,7 +445,7 @@ async function main(args) {
   const list = opt('--files');
   const listed = list ? JSON.parse(readFileSync(path.resolve(list), 'utf8')) : undefined;
   if (list && !Array.isArray(listed)) throw new Error('--files must name a JSON array of paths');
-  const files = listed ? listedFiles(root, listed) : sourceFiles(root);
+  const files = listed ? listedFiles(root, listed, stderr, MAX_FILE_BYTES) : sourceFiles(root);
   let mode = wantTypes ? 'on' : 'off';
   let results;
   if (wantTypes) ({ mode, results } = await typeAwareLint(lint, files));

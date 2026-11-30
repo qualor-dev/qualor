@@ -10,7 +10,7 @@ import {
   WORK,
 } from '../../test/analyzers';
 import { useTempDirs } from '../../test/tmp';
-import type { ScopeFile } from '../discovery/discover';
+import { MAX_ANALYZED_BYTES, type ScopeFile } from '../discovery/discover';
 import { createLogger, silentLogger } from '../log';
 import { logSonarjsSummary, sonarjsAnalyzer } from './sonarjs';
 import { runAnalyzers } from './runner';
@@ -23,13 +23,17 @@ const NODE = path.join(path.dirname(ROOT), 'bin', 'node');
 const ctx = (o: Parameters<typeof fakeContext>[1] = {}) =>
   fakeContext(ROOT, { binaries: { node: NODE }, workDir: WORK, ...o });
 
-const scopeFile = (p: string, language: ScopeFile['language']): ScopeFile => ({
+const scopeFile = (
+  p: string,
+  language: ScopeFile['language'],
+  size: number = 1,
+): ScopeFile => ({
   path: p,
   absPath: path.join(ROOT, p),
   language,
   grammar: null,
   kind: 'main',
-  size: 1,
+  size,
 });
 
 describe('sonarjsAnalyzer.prepare', () => {
@@ -136,6 +140,47 @@ describe('sonarjsAnalyzer.prepare', () => {
       files: [scopeFile('src/C.java', 'java')],
     });
     expect(p).toEqual({ skip: 'no JavaScript or TypeScript files in scope' });
+  });
+
+  it('skips JS/TS files larger than 1 MiB with a warning, keeping files up to 1 MiB', async () => {
+    const dir = fakeSonarjsDir();
+    const work = tmp();
+    const lines: string[] = [];
+    const p = await sonarjsAnalyzer.prepare({
+      ...ctx({
+        env: { QUALOR_SONARJS_DIR: dir },
+        workDir: work,
+      }),
+      log: createLogger('warn', (t) => lines.push(t)),
+      files: [
+        scopeFile('src/exact.ts', 'typescript', MAX_ANALYZED_BYTES),
+        scopeFile('src/huge.ts', 'typescript', MAX_ANALYZED_BYTES + 1),
+      ],
+    });
+    if (!('run' in p)) throw new Error(JSON.stringify(p));
+    const list = path.join(work, 'sonarjs-files.json');
+    expect(JSON.parse(readFileSync(list, 'utf8'))).toEqual([path.join(ROOT, 'src/exact.ts')]);
+    expect(lines.join('')).toContain(
+      'sonarjs: 1 JavaScript/TypeScript file(s) larger than 1 MiB were not analysed',
+    );
+  });
+
+  it('skips when every JS/TS file in scope is larger than 1 MiB', async () => {
+    const lines: string[] = [];
+    const p = await sonarjsAnalyzer.prepare({
+      ...ctx({
+        env: { QUALOR_SONARJS_DIR: fakeSonarjsDir() },
+        workDir: tmp(),
+      }),
+      log: createLogger('warn', (t) => lines.push(t)),
+      files: [scopeFile('src/huge.js', 'javascript', MAX_ANALYZED_BYTES + 1)],
+    });
+    expect(p).toEqual({
+      skip: 'no JavaScript or TypeScript files in scope (all are larger than 1 MiB)',
+    });
+    expect(lines.join('')).toContain(
+      'sonarjs: 1 JavaScript/TypeScript file(s) larger than 1 MiB were not analysed',
+    );
   });
 
   it('passes --type-checking on for typeChecking auto or true (run.mjs decides from tsconfig.json)', async () => {
