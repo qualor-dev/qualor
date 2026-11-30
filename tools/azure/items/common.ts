@@ -173,7 +173,7 @@ export function buildRedactionTable(env: Record<string, string | undefined>): Re
   const orgs: string[] = [];
   if (servicesUrl) {
     try {
-      const org = new URL(servicesUrl).pathname.split('/').filter(Boolean)[0];
+      const org = new URL(servicesUrl).pathname.split('/').find(Boolean);
       if (org) orgs.push(org);
     } catch {
       // not a URL: loadTarget's client refuses it before any request
