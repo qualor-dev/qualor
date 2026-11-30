@@ -6,8 +6,21 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-11-30
+
 ### Changed
 
+- `sonarjs`: discovers nested `tsconfig.json` files and follows TypeScript project `references` in
+  monorepos, analyses each project separately (releasing TypeScript caches between projects), and
+  lints both untyped files and multi-project groups in parallel worker threads.
+- `sonarjs` and `qualor`: skip files larger than 1 MiB (matching OpenGrep's `--max-target-bytes`
+  bound) and log how many were skipped.
+- `qualor`: passes only OpenGrep rule files matching the languages in scope and sets container-aware
+  `-j` parallelism.
+- Security rules pack pinned to `qualor-rules` 2026.10.7: JavaScript/TypeScript taint rules gate on
+  HTTP handler signatures in OpenGrep's prefilter so non-server files are skipped before parsing.
+- Debug logging (`QUALOR_LOG_LEVEL=debug`) prints a scope discovery summary (counts by kind and
+  language, total size, and the five largest files of 256 KiB or more).
 - The Qualor extension for Azure Pipelines is public in the
   [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor):
   Azure DevOps Services installs it from there
