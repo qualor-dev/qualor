@@ -152,7 +152,7 @@ These always apply. You can add to them, but not remove them.
 | Other | binary files |
 
 Files over 1 MiB are skipped for metrics and duplication. Analyzers still see them, except detekt,
-SwiftLint, `sonarjs` and `qualor`, which skip files over 1 MiB.
+SwiftLint, PHPStan, RuboCop, cppcheck, `sonarjs` and `qualor`, which skip files over 1 MiB.
 
 OpenGrep sometimes selects the files itself: for the `semgrep` analyzer, and when the file list is
 too long for one command line (about 1 MB on Linux, about 24 kB on Windows). It is then given, as

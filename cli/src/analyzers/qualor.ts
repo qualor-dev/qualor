@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, opendirSync, readFileSync, type Dir, type Stats } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -330,7 +330,7 @@ function taintProblemWarning(taint: TaintRun | null): NormalizeWarning[] {
 export function taintFallbackWarning(
   reason: TaintFallbackReason,
   manifest?: QualorManifest,
-  opengrepMissing = false,
+  opengrepMissing: boolean | 'oversized' = false,
 ): NormalizeWarning {
   // A pack without C# rules (before 2026.10.5) leaves nothing to analyse the C# files.
   const csharpRules =
@@ -344,12 +344,16 @@ export function taintFallbackWarning(
 }
 
 /** What analysed the C# files in the engine's place, for `taintFallbackWarning`. */
-function fallbackOutcome(csharpRules: boolean, opengrepMissing: boolean): string {
+function fallbackOutcome(csharpRules: boolean, opengrepMissing: boolean | 'oversized'): string {
   if (!csharpRules) {
     return "the rules pack has no OpenGrep C# rules, so Qualor's C# security rules did not run";
   }
-  if (opengrepMissing)
+  if (opengrepMissing === true) {
     return "OpenGrep is not installed, so Qualor's C# security rules did not run";
+  }
+  if (opengrepMissing === 'oversized') {
+    return "all C# files are larger than 1 MiB, so Qualor's C# security rules did not run";
+  }
   return 'the OpenGrep C# rules analysed the C# files';
 }
 
@@ -546,7 +550,7 @@ function fitsCommandLine(files: readonly string[], budget: number, ctx: Analyzer
 function taintWarnings(
   taint: TaintRun | null,
   manifest: QualorManifest,
-  opengrepMissing: boolean,
+  opengrepMissing: boolean | 'oversized',
 ): NormalizeWarning[] {
   const warnings = taintProblemWarning(taint);
   if (taint?.kind === 'fallback') {
@@ -606,16 +610,28 @@ export function qualorRuleConfigs(pack: QualorPack, languages: ReadonlySet<Langu
     const name = OPENGREP_LANGUAGE[l];
     if (name !== undefined) names.add(name);
   }
-  return pack.manifest.rules
-    .filter((r) => r.languages.some((l) => names.has(l)))
-    .map((r) => r.path)
+  return [
+    ...new Set(
+      pack.manifest.rules.filter((r) => r.languages.some((l) => names.has(l))).map((r) => r.path),
+    ),
+  ]
     .sort()
     .map((rel) => path.join(pack.dir, ...rel.split('/')));
 }
 
-/** Parallel OpenGrep jobs: Node's `availableParallelism()` respects container CPU quotas. */
+const OPENGREP_BYTES_PER_JOB = 512 * 1024 * 1024;
+const MAX_OPENGREP_JOBS = 8;
+
+/**
+ * Parallel OpenGrep jobs: bounded by `availableParallelism()`, container memory (at least 512 MiB
+ * per worker), and `MAX_OPENGREP_JOBS` so concurrent analyzers do not oversubscribe CPU or OOM.
+ */
 export function opengrepJobs(): number {
-  return Math.max(1, availableParallelism());
+  const constrained =
+    typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : 0;
+  const memBytes = constrained > 0 ? Math.min(totalmem(), constrained) : totalmem();
+  const memJobs = Math.max(1, Math.floor(memBytes / OPENGREP_BYTES_PER_JOB));
+  return Math.max(1, Math.min(MAX_OPENGREP_JOBS, availableParallelism(), memJobs));
 }
 
 export function createQualorAnalyzer(
@@ -658,7 +674,7 @@ export function createQualorAnalyzer(
     }
     if (kept.length === 0) {
       if (engine !== null) return engineOnly(engine, taint);
-      const warnings = taintWarnings(taint, pack.manifest, false);
+      const warnings = taintWarnings(taint, pack.manifest, 'oversized');
       return {
         skip: 'no main files in scope (all are larger than 1 MiB)',
         ...(warnings.length > 0 && { warnings }),
@@ -690,8 +706,15 @@ export function createQualorAnalyzer(
         ...(fallbackWarnings.length > 0 && { warnings: fallbackWarnings }),
       };
     }
+    // Account for extra per-rule `--config <path>` flags so Windows command lines stay in budget.
+    const extraConfigBytes =
+      configs.length > 1
+        ? configs
+            .slice(1)
+            .reduce((n, c) => n + Buffer.byteLength('--config') + 9 + Buffer.byteLength(c) + 9, 0)
+        : 0;
     // Named files are scanned whatever .gitignore, .semgrepignore or OpenGrep's own ignores say.
-    const explicit = fitsCommandLine(files, budget, ctx);
+    const explicit = fitsCommandLine(files, Math.max(0, budget - extraConfigBytes), ctx);
     const out = path.join(ctx.workDir, 'qualor.sarif');
     return {
       run: {

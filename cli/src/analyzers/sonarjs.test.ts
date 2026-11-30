@@ -23,11 +23,7 @@ const NODE = path.join(path.dirname(ROOT), 'bin', 'node');
 const ctx = (o: Parameters<typeof fakeContext>[1] = {}) =>
   fakeContext(ROOT, { binaries: { node: NODE }, workDir: WORK, ...o });
 
-const scopeFile = (
-  p: string,
-  language: ScopeFile['language'],
-  size: number = 1,
-): ScopeFile => ({
+const scopeFile = (p: string, language: ScopeFile['language'], size: number = 1): ScopeFile => ({
   path: p,
   absPath: path.join(ROOT, p),
   language,

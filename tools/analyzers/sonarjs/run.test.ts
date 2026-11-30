@@ -398,9 +398,9 @@ describe.skipIf(!have && !required)('sonarjs run.mjs', { timeout: 120_000 }, () 
     ]);
     const { log, info } = run(root);
     expect(info).toEqual({ typeChecking: 'on', files: 3, parseErrors: 0, disabledRules: [] });
-    expect(log.runs[0].results.filter((r: { ruleId: string }) => r.ruleId === 'S2871')).toHaveLength(
-      3,
-    );
+    expect(
+      log.runs[0].results.filter((r: { ruleId: string }) => r.ruleId === 'S2871'),
+    ).toHaveLength(3);
   });
 
   it('handles cyclic project references without looping', () => {
@@ -424,16 +424,19 @@ describe.skipIf(!have && !required)('sonarjs run.mjs', { timeout: 120_000 }, () 
     });
     const { log, info } = run(root);
     expect(info).toEqual({ typeChecking: 'on', files: 2, parseErrors: 0, disabledRules: [] });
-    expect(log.runs[0].results.filter((r: { ruleId: string }) => r.ruleId === 'S2871')).toHaveLength(
-      2,
-    );
+    expect(
+      log.runs[0].results.filter((r: { ruleId: string }) => r.ruleId === 'S2871'),
+    ).toHaveLength(2);
   });
 
   it('refuses a tsconfig reference or extends outside the root and falls back to untyped', () => {
     const outside = repo({
       'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }),
     });
-    const relOut = path.relative(path.join(outside, '..', 'x'), outside).split(path.sep).join('/');
+    const relOut = path
+      .relative(path.join(outside, '..', 'x'), outside)
+      .split(path.sep)
+      .join('/');
     const root = repo({
       'tsconfig.json': JSON.stringify({
         extends: path.join(outside, 'tsconfig.json'),
@@ -534,9 +537,13 @@ describe.skipIf(!have && !required)('sonarjs run.mjs', { timeout: 120_000 }, () 
     expect(two.log).toEqual(one.log);
     expect(two.info).toEqual({ typeChecking: 'on', files: 2, parseErrors: 0, disabledRules: [] });
     expect(() =>
-      execFileSync(process.execPath, [RUN, '--root', root, '--out', path.join(root, 'x.sarif'), '--jobs', '0'], {
-        stdio: 'pipe',
-      }),
+      execFileSync(
+        process.execPath,
+        [RUN, '--root', root, '--out', path.join(root, 'x.sarif'), '--jobs', '0'],
+        {
+          stdio: 'pipe',
+        },
+      ),
     ).toThrow(expect.objectContaining({ status: 2 }));
   });
 
@@ -944,10 +951,74 @@ describe.skipIf(!installed && !required)('sonarjs run.mjs helpers', () => {
     const weights: Record<string, number> = { a: 100, b: 80, c: 30, d: 20, e: 10 };
     const buckets = mod.partitionFiles(['e', 'a', 'd', 'b', 'c'], 2, (x) => weights[x] ?? 1);
     expect(buckets).toHaveLength(2);
-    const sums = buckets.map((b) => b.reduce((s, x) => s + (weights[x] ?? 0), 0)).sort((x, y) => x - y);
+    const sums = buckets
+      .map((b) => b.reduce((s, x) => s + (weights[x] ?? 0), 0))
+      .sort((x, y) => x - y);
     // [100 + 20 = 120] and [80 + 30 + 10 = 120]
     expect(sums).toEqual([120, 120]);
     expect(buckets.flat().sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
     expect(mod.partitionFiles(['only'], 4)).toEqual([['only']]);
+  });
+
+  it('planTypeChecking rejects tsconfigs whose include or files escape root, and ignores symlinked dirs', async () => {
+    const mod = (await import(pathToFileURL(RUN).href)) as {
+      planTypeChecking: (
+        root: string,
+        files: string[],
+        warn?: (line: string) => void,
+      ) => {
+        hasTsconfig: boolean;
+        groups: { tsconfig: string; files: string[] }[];
+        untyped: string[];
+        fallback: boolean;
+      };
+    };
+    const outside = repo({ 'secret.ts': SORT });
+
+    // 1. include climbing outside root
+    const climbRoot = repo({
+      'tsconfig.json': JSON.stringify({ include: ['../../../**', 'src/**/*.ts'] }),
+      'src/a.ts': SORT,
+    });
+    const climbPlan = mod.planTypeChecking(climbRoot, [path.join(climbRoot, 'src/a.ts')], () => {});
+    expect(climbPlan.groups).toEqual([]);
+    expect(climbPlan.untyped).toEqual([path.join(climbRoot, 'src/a.ts')]);
+    expect(climbPlan.fallback).toBe(true);
+
+    // 2. files listing an out-of-root file alongside a valid file
+    const filesEscapeRoot = repo({
+      'tsconfig.json': JSON.stringify({ files: [path.join(outside, 'secret.ts'), 'src/a.ts'] }),
+      'src/a.ts': SORT,
+    });
+    const filesEscapePlan = mod.planTypeChecking(
+      filesEscapeRoot,
+      [path.join(filesEscapeRoot, 'src/a.ts')],
+      () => {},
+    );
+    expect(filesEscapePlan.groups).toEqual([]);
+    expect(filesEscapePlan.untyped).toEqual([path.join(filesEscapeRoot, 'src/a.ts')]);
+    expect(filesEscapePlan.fallback).toBe(true);
+
+    // 3. symlinked directory inside root pointing outside root is never traversed
+    const linkRoot = repo({
+      'tsconfig.json': JSON.stringify({ include: ['**/*.ts'] }),
+      'src/a.ts': SORT,
+    });
+    symlinkSync(outside, path.join(linkRoot, 'linked'), 'junction');
+    const linkPlan = mod.planTypeChecking(linkRoot, [path.join(linkRoot, 'src/a.ts')], () => {});
+    expect(linkPlan.groups).toHaveLength(1);
+    expect(linkPlan.groups[0]?.files).toEqual([path.join(linkRoot, 'src/a.ts')]);
+    expect(linkPlan.fallback).toBe(false);
+  });
+
+  it('passes relative project paths so type-aware linting works when root has glob characters', () => {
+    const parent = mkdtempSync(path.join(os.tmpdir(), 'qualor-sonarjs-glob-'));
+    const root = path.join(parent, 'proj (1)');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(path.join(root, 'tsconfig.json'), TSCONFIG);
+    writeFileSync(path.join(root, 'a.ts'), SORT);
+    const { log, info } = run(root);
+    expect(info).toEqual({ typeChecking: 'on', files: 1, parseErrors: 0, disabledRules: [] });
+    expect(ruleIds(log)).toContain('S2871');
   });
 });

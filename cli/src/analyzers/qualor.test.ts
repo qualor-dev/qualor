@@ -675,6 +675,7 @@ describe('qualorAnalyzer.prepare (config.md §6, plan 6B-1)', () => {
     const root = tmp();
     const packDir = writePack(tmp());
     expect(opengrepJobs()).toBeGreaterThanOrEqual(1);
+    expect(opengrepJobs()).toBeLessThanOrEqual(8);
     const prep = await createQualorAnalyzer({ defaultDir: packDir, jobs: 4 }).prepare(
       context(root),
     );
@@ -1485,6 +1486,25 @@ describe("qualor with Qualor's Roslyn taint engine under qualor dotnet end (6B-C
     expect(csFallbackSkip).toMatchObject({
       skip: 'the rules pack has no rules for this language',
       warnings: [{ code: 'TAINT_ENGINE_FALLBACK' }],
+    });
+
+    // Fallback when all C# files exceed 1 MiB: warning says C# security rules did not run.
+    const csFallbackBig = await createQualorAnalyzer({ defaultDir: pack }).prepare(
+      withTaint(root, [bigCs], {
+        kind: 'fallback',
+        reason: 'crash',
+        detail: 'boom',
+      }),
+    );
+    expect(csFallbackBig).toMatchObject({
+      skip: 'no main files in scope (all are larger than 1 MiB)',
+      warnings: [
+        {
+          code: 'TAINT_ENGINE_FALLBACK',
+          message:
+            "Qualor's Roslyn taint engine did not run (crash: the engine failed); all C# files are larger than 1 MiB, so Qualor's C# security rules did not run",
+        },
+      ],
     });
   });
 });

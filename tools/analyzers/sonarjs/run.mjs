@@ -231,9 +231,7 @@ export function listedFiles(root, entries, warn = stderr, maxBytes = Infinity) {
           // lstat: the file itself is no link; realpath: no directory on the way is one either.
           const st = lstatSync(full);
           return (
-            st.isFile() &&
-            st.size <= maxBytes &&
-            realpathSync(full) === path.join(realRoot, rel)
+            st.isFile() && st.size <= maxBytes && realpathSync(full) === path.join(realRoot, rel)
           );
         } catch {
           return false;
@@ -371,14 +369,20 @@ let sharedPlugin;
 const MAX_TSCONFIGS = 256;
 const MAX_TSCONFIG_DEPTH = 16;
 const TS_NO_INPUTS_ERROR = 18003;
-const HAS_GLOB = /[*?[\](){}!]/;
+const HAS_GLOB = process.platform === 'win32' ? /[*?[\](){}!@+]/ : /[*?[\](){}!@+\\]/;
 const MIN_FILES_PER_WORKER = 25;
 const GIB = 1024 * 1024 * 1024;
 
-/** Default worker count for parallel linting: bounded by CPUs and memory. */
+function availableMemoryBytes() {
+  const constrained =
+    typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : 0;
+  return constrained > 0 ? Math.min(totalmem(), constrained) : totalmem();
+}
+
+/** Default worker count for parallel linting: bounded by CPUs and container memory. */
 export function defaultJobs(kind) {
   const cpus = Math.max(1, availableParallelism());
-  const memGb = Math.max(1, Math.floor(totalmem() / GIB));
+  const memGb = Math.max(1, Math.floor(availableMemoryBytes() / GIB));
   if (kind === 'typed') return Math.max(1, Math.min(4, cpus, Math.max(1, Math.floor(memGb / 2))));
   return Math.max(1, Math.min(8, cpus, memGb));
 }
@@ -417,20 +421,40 @@ function plainResults(results) {
   return results.map(({ filePath, messages }) => ({ filePath, messages }));
 }
 
-function spawnLintWorker(data) {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL(import.meta.url), { workerData: data });
-    let answer;
-    worker.on('message', (msg) => {
-      answer = msg;
-    });
-    worker.on('error', reject);
-    worker.on('exit', (code) => {
-      if (code !== 0) reject(new Error(`sonarjs worker exited with code ${code}`));
-      else if (answer === undefined) reject(new Error('sonarjs worker produced no result'));
-      else resolve(answer);
-    });
-  });
+async function runWorkerPool(payloads) {
+  const workers = [];
+  try {
+    return await Promise.all(
+      payloads.map(
+        (data) =>
+          new Promise((resolve, reject) => {
+            const worker = new Worker(new URL(import.meta.url), { workerData: data });
+            workers.push(worker);
+            let answer;
+            worker.on('message', (msg) => {
+              answer = msg;
+            });
+            worker.on('error', reject);
+            worker.on('exit', (code) => {
+              if (code !== 0) reject(new Error(`sonarjs worker exited with code ${code}`));
+              else if (answer === undefined) reject(new Error('sonarjs worker produced no result'));
+              else resolve(answer);
+            });
+          }),
+      ),
+    );
+  } catch (err) {
+    await Promise.allSettled(workers.map((w) => w.terminate()));
+    throw err;
+  }
+}
+
+function dropDisabledMessages(results, disabled) {
+  if (disabled.size === 0) return results;
+  return results.map((r) => ({
+    filePath: r.filePath,
+    messages: r.messages.filter((m) => !m.ruleId || !disabled.has(m.ruleId)),
+  }));
 }
 
 async function runTypedGroupsInProcess(root, groups, disabled, excludes, clearBetween) {
@@ -464,7 +488,8 @@ async function runTypedGroupsInProcess(root, groups, disabled, excludes, clearBe
   return { results, untypedQueue, retryUntyped, fallback };
 }
 
-const pathKeyOf = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+const pathKeyOf = (p) =>
+  process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
 const comparePath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Real path of a regular file <= MAX_FILE_BYTES inside `realRoot`, else null. */
@@ -516,11 +541,72 @@ function discoverTsconfigs(root, realRoot, files) {
   });
 }
 
+function isInsideRoot(realRoot, target) {
+  const rel = path.relative(realRoot, path.resolve(target));
+  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+}
+
+/** True when `filePath` and its real path (or nearest existing ancestor) stay inside `realRoot`. */
+function isConfinedPath(realRoot, filePath) {
+  if (!isInsideRoot(realRoot, filePath)) return false;
+  try {
+    return isInsideRoot(realRoot, realpathSync(filePath));
+  } catch {
+    let dir = path.dirname(path.resolve(filePath));
+    while (dir !== path.dirname(dir)) {
+      try {
+        return isInsideRoot(realRoot, realpathSync(dir));
+      } catch {
+        dir = path.dirname(dir);
+      }
+    }
+    return false;
+  }
+}
+
+/** True when a tsconfig `include` pattern cannot escape `realRoot`. */
+function isConfinedPattern(realRoot, baseDir, pattern) {
+  if (typeof pattern !== 'string') return true;
+  if (path.isAbsolute(pattern) || pattern.startsWith('/') || pattern.startsWith('\\')) return false;
+  const segments = pattern.split(/[\\/]/);
+  const staticParts = [];
+  for (const seg of segments) {
+    if (/[*?[\]]/.test(seg)) break;
+    staticParts.push(seg);
+  }
+  const resolved = path.resolve(baseDir, ...staticParts);
+  return isInsideRoot(realRoot, resolved);
+}
+
+/** Symlink-safe directory listing confined inside `realRoot` for `ts.matchFiles`. */
+function confinedEntries(realRoot, dirPath) {
+  const realDir = safeRealDir(realRoot, dirPath);
+  if (realDir === null) return { files: [], directories: [] };
+  let entries;
+  try {
+    entries = readdirSync(realDir, { withFileTypes: true });
+  } catch {
+    return { files: [], directories: [] };
+  }
+  const files = [];
+  const directories = [];
+  for (const e of entries) {
+    if (e.isSymbolicLink()) continue;
+    if (e.isDirectory()) {
+      if (e.name === '.git' || e.name === 'node_modules') continue;
+      directories.push(e.name);
+    } else if (e.isFile()) {
+      files.push(e.name);
+    }
+  }
+  return { files, directories };
+}
+
 /**
  * Plans type-aware linting for `files` under `root`: discovers nested `tsconfig.json` files along
  * the files' ancestor directories, expands TypeScript project `references` post-order (leaf and
- * deeper configs claim files before parents/root), and keeps every file read confined inside
- * `realRoot`. Uncovered, broken or unsafe configs fall back to `untyped`.
+ * deeper configs claim files before parents/root), and keeps every file read and directory walk
+ * confined inside `realRoot`. Uncovered, broken or unsafe configs fall back to `untyped`.
  */
 export function planTypeChecking(root, files, warn = stderr) {
   const realRoot = realpathSync(root);
@@ -528,6 +614,7 @@ export function planTypeChecking(root, files, warn = stderr) {
   if (discovered.length === 0) {
     return { hasTsconfig: false, groups: [], untyped: [...files], fallback: false };
   }
+  let escaped = false;
   const host = {
     useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
     fileExists: (p) => safeRealFile(realRoot, p) !== null,
@@ -541,9 +628,28 @@ export function planTypeChecking(root, files, warn = stderr) {
       }
     },
     readDirectory: (rootDir, extensions, excludes, includes, depth) => {
-      if (safeRealDir(realRoot, rootDir) === null) return [];
+      if (safeRealDir(realRoot, rootDir) === null) {
+        escaped = true;
+        return [];
+      }
+      for (const inc of includes ?? []) {
+        if (!isConfinedPattern(realRoot, rootDir, inc)) {
+          escaped = true;
+          return [];
+        }
+      }
       const merged = [...(excludes ?? []), '**/node_modules/**', '**/.git/**'];
-      return ts.sys.readDirectory(rootDir, extensions, merged, includes, depth);
+      return ts.matchFiles(
+        rootDir,
+        extensions,
+        merged,
+        includes,
+        ts.sys.useCaseSensitiveFileNames,
+        rootDir,
+        depth,
+        (d) => confinedEntries(realRoot, d),
+        (p) => safeRealDir(realRoot, p) ?? safeRealFile(realRoot, p) ?? p,
+      );
     },
   };
   const unassigned = new Map(files.map((f) => [pathKeyOf(f), f]));
@@ -565,7 +671,9 @@ export function planTypeChecking(root, files, warn = stderr) {
       fallback = true;
       if (!capWarned) {
         capWarned = true;
-        warn(`sonarjs: tsconfig limit reached; remaining files will be linted without type information\n`);
+        warn(
+          `sonarjs: tsconfig limit reached; remaining files will be linted without type information\n`,
+        );
       }
       return;
     }
@@ -578,10 +686,31 @@ export function planTypeChecking(root, files, warn = stderr) {
       warn(`sonarjs: skipping unreadable tsconfig ${path.relative(root, configPath)}: ${msg}\n`);
       return;
     }
+    const configDir = path.dirname(configPath);
+    escaped = false;
+    if (Array.isArray(read.config?.files)) {
+      for (const entry of read.config.files) {
+        if (
+          typeof entry === 'string' &&
+          !isConfinedPath(realRoot, path.resolve(configDir, entry))
+        ) {
+          escaped = true;
+          break;
+        }
+      }
+    }
+    if (!escaped && Array.isArray(read.config?.include)) {
+      for (const inc of read.config.include) {
+        if (!isConfinedPattern(realRoot, configDir, inc)) {
+          escaped = true;
+          break;
+        }
+      }
+    }
     const parsed = ts.parseJsonConfigFileContent(
       read.config,
       host,
-      path.dirname(configPath),
+      configDir,
       undefined,
       configPath,
     );
@@ -594,6 +723,13 @@ export function planTypeChecking(root, files, warn = stderr) {
       visit(refPath, depth + 1);
     }
 
+    if (escaped || parsed.fileNames.some((name) => !isConfinedPath(realRoot, name))) {
+      fallback = true;
+      warn(
+        `sonarjs: skipping tsconfig referencing paths outside the root: ${path.relative(root, configPath)}\n`,
+      );
+      return;
+    }
     if (fatalErrors.length > 0) {
       fallback = true;
       const msg = ts.flattenDiagnosticMessageText(fatalErrors[0].messageText, ' ');
@@ -664,7 +800,16 @@ export function eslintOptions(root, { typed, tsconfig, disabled = new Set(), exc
             ecmaVersion: 'latest',
             sourceType: 'module',
             ecmaFeatures: { jsx: true },
-            ...(typed && { project: tsconfig, tsconfigRootDir: root }),
+            ...(typed && {
+              project: `./${path
+                .relative(
+                  root,
+                  tsconfig ? path.resolve(root, tsconfig) : path.join(root, 'tsconfig.json'),
+                )
+                .split(path.sep)
+                .join('/')}`,
+              tsconfigRootDir: root,
+            }),
           },
         },
         linterOptions: { reportUnusedDisableDirectives: 'off' },
@@ -747,23 +892,23 @@ async function main(args) {
         ? Math.min(want, targetFiles.length)
         : Math.min(want, Math.floor(targetFiles.length / MIN_FILES_PER_WORKER));
     const buckets = partitionFiles(targetFiles, maxWorkers, fileSizeOf);
-    const answers = await Promise.all(
-      buckets.map((chunk) =>
-        spawnLintWorker({
-          kind: 'untyped',
-          root,
-          files: chunk,
-          disabled: [...disabled],
-          excludes,
-        }),
-      ),
+    const answers = await runWorkerPool(
+      buckets.map((chunk) => ({
+        kind: 'untyped',
+        root,
+        files: chunk,
+        disabled: [...disabled],
+        excludes,
+      })),
     );
     const merged = [];
     for (const ans of answers) {
       for (const id of ans.disabled) disabled.add(id);
       merged.push(...ans.results);
     }
-    return merged.sort((a, b) => comparePath(a.filePath, b.filePath));
+    return dropDisabledMessages(merged, disabled).sort((a, b) =>
+      comparePath(a.filePath, b.filePath),
+    );
   }
 
   async function lintTypedGroups(groups) {
@@ -777,16 +922,14 @@ async function main(args) {
     const buckets = partitionFiles(groups, Math.min(want, groups.length), (g) =>
       g.files.reduce((sum, f) => sum + fileSizeOf(f), 0),
     );
-    const answers = await Promise.all(
-      buckets.map((chunk) =>
-        spawnLintWorker({
-          kind: 'typed',
-          root,
-          groups: chunk,
-          disabled: [...disabled],
-          excludes,
-        }),
-      ),
+    const answers = await runWorkerPool(
+      buckets.map((chunk) => ({
+        kind: 'typed',
+        root,
+        groups: chunk,
+        disabled: [...disabled],
+        excludes,
+      })),
     );
     const results = [];
     const untypedQueue = [];
@@ -799,7 +942,12 @@ async function main(args) {
       retryUntyped.push(...ans.retryUntyped);
       if (ans.fallback) fallback = true;
     }
-    return { results, untypedQueue, retryUntyped, fallback };
+    return {
+      results: dropDisabledMessages(results, disabled),
+      untypedQueue,
+      retryUntyped,
+      fallback,
+    };
   }
 
   // Explicit paths, never a glob ESLint expands itself (that would follow symbolic links); ESLint
