@@ -19,8 +19,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - The Qualor view in the Activity Bar: the connection and its quality gate, the branch's open issues
   by file or severity, and the local checks that were skipped or blocked
   ([The Qualor view](docs/guide/vscode.md#the-qualor-view)).
-- Local checks in the editor: Qualor's code quality and security rules, Gitleaks, Ruff and sonarjs
-  while you type, and PMD, staticcheck and go vet when you open or save a file
+- Local checks in the editor: Qualor's code quality rules, Gitleaks, Ruff and sonarjs while you
+  type, and Qualor's security rules, PMD, staticcheck and go vet when you open or save a file
   ([What runs where](docs/guide/vscode.md#what-runs-where)).
 - Suggest a fix with AI in the editor: review it as a diff and apply it with one click
   ([Actions](docs/guide/vscode.md#actions)).
