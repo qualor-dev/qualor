@@ -1992,3 +1992,188 @@ describe('qualor scan: the head files the scan did not see (6I-2, ruling R14)', 
     },
   );
 });
+
+describe('qualor scan: auto-create missing projects (issue #42)', () => {
+  interface AutoCreateMock {
+    baseline?: (call: number, res: ServerResponse) => void;
+    ensure?: (res: ServerResponse) => void;
+    upload?: (call: number, res: ServerResponse) => void;
+  }
+
+  async function autoCreateServer(mock: AutoCreateMock) {
+    const paths: string[] = [];
+    const ensureBodies: unknown[] = [];
+    const uploaded: Report[] = [];
+    let baselineCalls = 0;
+    let uploadCalls = 0;
+    const { url } = await serve((req, res, recorded) => {
+      const u = new URL(req.url ?? '/', 'http://x');
+      paths.push(`${req.method} ${u.pathname}`);
+      if (u.pathname === '/api/v0/system/version') {
+        json(res, 200, { version: VERSION });
+      } else if (u.pathname === '/api/v0/projects/new-code-baseline') {
+        baselineCalls += 1;
+        if (mock.baseline !== undefined) mock.baseline(baselineCalls, res);
+        else json(res, 200, { revision: null, mainBranchName: 'main', warnings: [] });
+      } else if (u.pathname === '/api/v0/projects/ensure' && req.method === 'POST') {
+        ensureBodies.push(JSON.parse(recorded.body.toString('utf8')));
+        if (mock.ensure !== undefined) mock.ensure(res);
+        else {
+          json(res, 201, {
+            id: '11111111-1111-1111-1111-111111111111',
+            organizationId: '22222222-2222-2222-2222-222222222222',
+            key: 'acme/app',
+            name: 'acme/app',
+            mainBranchName: 'main',
+            created: true,
+          });
+        }
+      } else if (u.pathname === '/api/v0/analyses' && req.method === 'POST') {
+        uploadCalls += 1;
+        if (mock.upload !== undefined) {
+          mock.upload(uploadCalls, res);
+          return;
+        }
+        const text = gunzipSync(recorded.body).toString('utf8');
+        uploaded.push(reportSchema.parse(JSON.parse(text)));
+        json(res, 202, { analysisId: ID, status: 'queued', statusUrl: `/api/v0/analyses/${ID}` });
+      } else {
+        problem(res, 404, 'NOT_FOUND');
+      }
+    });
+    return { url, paths, ensureBodies, uploaded };
+  }
+
+  async function runAutoCreateScan(
+    root: string,
+    url: string,
+    argv: string[] = [],
+    env: Record<string, string> = {},
+  ): Promise<{ code: number; stderr: string }> {
+    const c = captureIO({
+      cwd: root,
+      env: { ...SCAN_TEST_ENV, QUALOR_URL: url, QUALOR_TOKEN: TOKEN, ...env },
+    });
+    const log = createLogger('info', c.io.stderr);
+    const code = await runScan(flags(['--no-wait', ...argv]), c.io, log, {
+      analyzers: [],
+      wait: () => Promise.resolve(),
+    }).catch((err: unknown) => {
+      if (!(err instanceof CliError)) throw err;
+      log.error(err.message);
+      return err.exitCode;
+    });
+    return { code, stderr: c.stderr() };
+  }
+
+  it(
+    'branch scan on missing project ensures via new-code-baseline 404, retries baseline, and uploads',
+    { timeout: 60_000 },
+    async () => {
+      const server = await autoCreateServer({
+        baseline: (call, res) => {
+          if (call === 1) problem(res, 404, 'PROJECT_NOT_FOUND');
+          else json(res, 200, { revision: null, mainBranchName: 'main', warnings: [] });
+        },
+        ensure: (res) =>
+          json(res, 201, {
+            id: '11111111-1111-1111-1111-111111111111',
+            organizationId: '22222222-2222-2222-2222-222222222222',
+            key: 'acme/app',
+            name: 'Acme App',
+            mainBranchName: 'main',
+            created: true,
+          }),
+      });
+      const root = repo('version: 1\nproject:\n  name: Acme App\n');
+      const { code, stderr } = await runAutoCreateScan(root, server.url, [
+        '--organization',
+        'acme-org',
+      ]);
+      expect(code, stderr).toBe(0);
+      expect(server.paths).toEqual([
+        'GET /api/v0/system/version',
+        'GET /api/v0/projects/new-code-baseline',
+        'POST /api/v0/projects/ensure',
+        'GET /api/v0/projects/new-code-baseline',
+        'POST /api/v0/analyses',
+      ]);
+      expect(server.ensureBodies).toEqual([
+        { key: 'acme/app', name: 'Acme App', mainBranchName: 'main', organizationKey: 'acme-org' },
+      ]);
+      expect(server.uploaded).toHaveLength(1);
+      expect(stderr).toContain('created project acme/app (main branch: main)');
+    },
+  );
+
+  it(
+    'MR scan on missing project ensures via POST /api/v0/analyses 404 and retries upload',
+    { timeout: 60_000 },
+    async () => {
+      const server = await autoCreateServer({
+        upload: (call, res) => {
+          if (call === 1) problem(res, 404, 'PROJECT_NOT_FOUND');
+          else {
+            json(res, 202, {
+              analysisId: ID,
+              status: 'queued',
+              statusUrl: `/api/v0/analyses/${ID}`,
+            });
+          }
+        },
+      });
+      const root = repo('version: 1\nscm:\n  autoFetch: false\n');
+      const { code, stderr } = await runAutoCreateScan(root, server.url, [
+        '--mr',
+        '7',
+        '--mr-target',
+        'main',
+      ]);
+      expect(code, stderr).toBe(0);
+      expect(server.paths).toEqual([
+        'GET /api/v0/system/version',
+        'POST /api/v0/analyses',
+        'POST /api/v0/projects/ensure',
+        'POST /api/v0/analyses',
+      ]);
+      expect(server.ensureBodies).toEqual([{ key: 'acme/app', mainBranchName: 'main' }]);
+    },
+  );
+
+  it.each([
+    [403, 'INSUFFICIENT_SCOPE'],
+    [404, 'NOT_FOUND'],
+  ])(
+    'exits 4 with original 404 PROJECT_NOT_FOUND message when ensure returns %i %s',
+    { timeout: 60_000 },
+    async (status, problemCode) => {
+      const server = await autoCreateServer({
+        baseline: (_call, res) => problem(res, 404, 'PROJECT_NOT_FOUND'),
+        ensure: (res) => problem(res, status, problemCode),
+      });
+      const { code, stderr } = await runAutoCreateScan(repo(), server.url);
+      expect(code).toBe(4);
+      expect(stderr).toContain('project acme/app does not exist on the server');
+      expect(stderr).toContain('404 PROJECT_NOT_FOUND');
+    },
+  );
+
+  it(
+    'exits 2 with guidance naming --organization on 409 ORGANIZATION_REQUIRED',
+    { timeout: 60_000 },
+    async () => {
+      const server = await autoCreateServer({
+        baseline: (_call, res) => problem(res, 404, 'PROJECT_NOT_FOUND'),
+        ensure: (res) =>
+          json(res, 409, {
+            status: 409,
+            code: 'ORGANIZATION_REQUIRED',
+            title: 'Multiple organizations allow creating projects',
+          }),
+      });
+      const { code, stderr } = await runAutoCreateScan(repo(), server.url);
+      expect(code).toBe(2);
+      expect(stderr).toContain('--organization');
+    },
+  );
+});

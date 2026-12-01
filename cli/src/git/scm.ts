@@ -5,6 +5,7 @@ import { CliError, EXIT } from '../errors';
 import type { Logger } from '../log';
 import { BASELINE_WARNING_MESSAGES, type NewCodeBaselineClient } from '../server/baseline-client';
 import { clean } from '../server/http';
+import { withAutoCreate, type EnsureProjectOutcome } from '../server/project-ensure';
 import type { Warnings } from '../warnings';
 import {
   DEFAULT_DEEPEN_STEPS,
@@ -38,6 +39,7 @@ export interface ResolveScmOptions {
   settings: Settings;
   flags: ScmFlags;
   baselineClient: NewCodeBaselineClient | null;
+  ensureProject?: (mainBranchName: string) => Promise<EnsureProjectOutcome>;
   warnings: Warnings;
   log: Logger;
   deepenSteps?: readonly number[];
@@ -186,7 +188,8 @@ async function mainBranchBaseline(
   ctx: BaselineContext,
 ): Promise<Baseline> {
   const projectKey = o.settings.config.project.key;
-  if (o.baselineClient === null) {
+  const client = o.baselineClient;
+  if (client === null) {
     o.warnings.add(
       'BASELINE_SERVER_NOT_CONFIGURED',
       'no server is configured, so the main-branch new-code baseline is unknown',
@@ -202,11 +205,16 @@ async function mainBranchBaseline(
   }
   // Ruling U8: the version this scan reports, for a `previous_version` new-code definition.
   const version = normalizedVersion(o.settings);
-  const answer = await o.baselineClient.fetchBaseline({
-    projectKey,
-    branch,
-    ...(version === undefined ? {} : { version }),
-  });
+  const ensureProject = o.ensureProject;
+  const answer = await withAutoCreate(
+    () =>
+      client.fetchBaseline({
+        projectKey,
+        branch,
+        ...(version === undefined ? {} : { version }),
+      }),
+    ensureProject ? () => ensureProject(branch) : undefined,
+  );
   if (answer === 'unsupported' || answer === 'branch_required') {
     return unavailableEndpointBaseline(o.warnings);
   }
@@ -297,9 +305,10 @@ async function resolveBranchScan(
 ): Promise<{ mainBranch: string; baseline: Baseline }> {
   const { branch, localMainBranch } = refs;
   const projectKey = o.settings.config.project.key;
+  const client = o.baselineClient;
   if (
     o.settings.config.scm.mainBranch !== null ||
-    o.baselineClient === null ||
+    client === null ||
     projectKey === undefined ||
     projectKey === ''
   ) {
@@ -313,10 +322,15 @@ async function resolveBranchScan(
   }
   // Ruling U8: the version this scan reports, for a `previous_version` new-code definition.
   const version = normalizedVersion(o.settings);
-  const answer = await o.baselineClient.fetchBaseline({
-    projectKey,
-    ...(version === undefined ? {} : { version }),
-  });
+  const ensureProject = o.ensureProject;
+  const answer = await withAutoCreate(
+    () =>
+      client.fetchBaseline({
+        projectKey,
+        ...(version === undefined ? {} : { version }),
+      }),
+    ensureProject ? () => ensureProject(localMainBranch) : undefined,
+  );
   if (answer === 'unsupported') {
     return branch !== localMainBranch
       ? {

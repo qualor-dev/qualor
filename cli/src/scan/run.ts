@@ -46,6 +46,7 @@ import { httpBaselineClient, type NewCodeBaselineClient } from '../server/baseli
 import { serverEndpoint } from '../server/endpoint';
 import { describeGate, gateExitCode, waitForAnalysis, type WaitOptions } from '../server/gate';
 import { clean, type ServerEndpoint } from '../server/http';
+import { ensureProject, withAutoCreate, type EnsureProjectOutcome } from '../server/project-ensure';
 import { uploadReport } from '../server/upload';
 import { checkServerVersion } from '../server/version';
 import { Warnings } from '../warnings';
@@ -301,6 +302,25 @@ function baselineClientFor(
   return endpoint === null ? null : httpBaselineClient(endpoint, log);
 }
 
+function projectEnsurer(
+  endpoint: ServerEndpoint,
+  projectKey: string,
+  settings: Settings,
+  log: Logger,
+): (mainBranchName: string) => Promise<EnsureProjectOutcome> {
+  return (mainBranchName) =>
+    ensureProject(
+      endpoint,
+      {
+        key: projectKey,
+        name: settings.config.project.name,
+        mainBranchName,
+        organizationKey: settings.config.project.organization,
+      },
+      log,
+    );
+}
+
 async function buildReport(inputs: {
   settings: Settings;
   flags: ScanFlags;
@@ -339,12 +359,17 @@ async function buildReport(inputs: {
   const external = inputs.external.captures;
   warnings.addAll(inputs.external.warnings.list());
 
+  const ensureForScan =
+    !flags.dryRun && endpoint !== null
+      ? projectEnsurer(endpoint, projectKey, settings, log)
+      : undefined;
   const baselineClient = baselineClientFor(deps, endpoint, log);
   const scm = await resolveScm({
     git: deps.git ?? createGit(root, io.env),
     settings,
     flags,
     baselineClient,
+    ...(ensureForScan !== undefined && { ensureProject: ensureForScan }),
     warnings,
     log,
   });
@@ -1161,12 +1186,17 @@ export async function runScan(
     );
     return EXIT.OK;
   }
+  const ensureForUpload = projectEnsurer(endpoint, projectKey, settings, log);
   const { analysisId } = await withPrivateReportFile(report, ({ file, size }) => {
     log.info(`uploading the report (${size} bytes gzipped): ${summary(report)}`);
-    return uploadReport(
-      endpoint,
-      { projectKey, file, size },
-      { log, ...(deps.wait !== undefined && { wait: deps.wait }) },
+    return withAutoCreate(
+      () =>
+        uploadReport(
+          endpoint,
+          { projectKey, file, size },
+          { log, ...(deps.wait !== undefined && { wait: deps.wait }) },
+        ),
+      () => ensureForUpload(report.scm.mainBranch),
     );
   });
   log.info(`analysis ${analysisId} queued on ${new URL(endpoint.url).origin}`);

@@ -156,4 +156,87 @@ describe('runUploadSbom', () => {
     expect(r.code).toBe(0);
     expect(requests[0]?.url).toContain('projectKey=from%2Fyml');
   });
+
+  it('auto-creates a missing project on 404 PROJECT_NOT_FOUND and retries the SBOM upload', async () => {
+    let sbomCalls = 0;
+    const ensureBodies: unknown[] = [];
+    const { url, requests } = await serve((req, res, recorded) => {
+      const u = new URL(req.url ?? '/', 'http://x');
+      if (u.pathname === '/api/v0/projects/sbom' && req.method === 'PUT') {
+        sbomCalls += 1;
+        if (sbomCalls === 1) problem(res, 404, 'PROJECT_NOT_FOUND');
+        else json(res, 201, answer);
+      } else if (u.pathname === '/api/v0/projects/ensure' && req.method === 'POST') {
+        ensureBodies.push(JSON.parse(recorded.body.toString('utf8')));
+        json(res, 201, {
+          id: '11111111-1111-1111-1111-111111111111',
+          organizationId: '22222222-2222-2222-2222-222222222222',
+          key: 'acme/shop',
+          name: 'Acme Shop',
+          mainBranchName: 'trunk',
+          created: true,
+        });
+      } else {
+        problem(res, 404, 'NOT_FOUND');
+      }
+    });
+    const r = await run(
+      { projectKey: 'acme/shop', organization: 'flag-org' },
+      { QUALOR_URL: url, QUALOR_TOKEN: TOKEN, QUALOR_ORGANIZATION: 'env-org' },
+      { 'qualor.yml': 'version: 1\nproject:\n  name: Acme Shop\nscm:\n  mainBranch: trunk\n' },
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('created version 1.4.0');
+    expect(r.err).toContain('created project acme/shop (main branch: trunk)');
+    expect(
+      requests.map((q) => `${q.method} ${new URL(q.url ?? '/', 'http://x').pathname}`),
+    ).toEqual([
+      'PUT /api/v0/projects/sbom',
+      'POST /api/v0/projects/ensure',
+      'PUT /api/v0/projects/sbom',
+    ]);
+    expect(ensureBodies).toEqual([
+      {
+        key: 'acme/shop',
+        name: 'Acme Shop',
+        mainBranchName: 'trunk',
+        organizationKey: 'flag-org',
+      },
+    ]);
+  });
+
+  it.each([
+    [403, 'INSUFFICIENT_SCOPE'],
+    [404, 'NOT_FOUND'],
+  ])(
+    'exits 4 with original 404 PROJECT_NOT_FOUND message when ensure returns %i %s',
+    async (status, code) => {
+      const { url } = await serve((req, res) => {
+        const u = new URL(req.url ?? '/', 'http://x');
+        if (u.pathname === '/api/v0/projects/sbom') problem(res, 404, 'PROJECT_NOT_FOUND');
+        else problem(res, status, code);
+      });
+      const r = await run({ projectKey: 'acme/shop' }, { QUALOR_URL: url, QUALOR_TOKEN: TOKEN });
+      expect(r.code).toBe(4);
+      expect(r.err).toContain('project acme/shop does not exist on the server');
+      expect(r.err).toContain('404 PROJECT_NOT_FOUND');
+    },
+  );
+
+  it('exits 2 with --organization guidance when ensure returns 409 ORGANIZATION_REQUIRED', async () => {
+    const { url } = await serve((req, res) => {
+      const u = new URL(req.url ?? '/', 'http://x');
+      if (u.pathname === '/api/v0/projects/sbom') problem(res, 404, 'PROJECT_NOT_FOUND');
+      else {
+        json(res, 409, {
+          status: 409,
+          code: 'ORGANIZATION_REQUIRED',
+          title: 'Multiple organizations allow creating projects',
+        });
+      }
+    });
+    const r = await run({ projectKey: 'acme/shop' }, { QUALOR_URL: url, QUALOR_TOKEN: TOKEN });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('--organization');
+  });
 });

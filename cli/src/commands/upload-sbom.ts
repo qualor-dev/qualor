@@ -10,6 +10,7 @@ import type { Logger } from '../log';
 import { withPrivateGzipFile } from '../scan/report';
 import { serverEndpoint } from '../server/endpoint';
 import { clean } from '../server/http';
+import { ensureProject, withAutoCreate } from '../server/project-ensure';
 import { uploadSbom, type SbomUploadAnswer } from '../server/sbom-upload';
 
 /** The SBOM file, which must be a readable regular file (exit 2 otherwise). */
@@ -89,6 +90,7 @@ export async function runUploadSbom(
     wait: true,
     ...(flags.config !== undefined && { config: flags.config }),
     ...(flags.projectKey !== undefined && { projectKey: flags.projectKey }),
+    ...(flags.organization !== undefined && { organization: flags.organization }),
     ...(flags.tokenFile !== undefined && { tokenFile: flags.tokenFile }),
     ...(flags.serverUrl !== undefined && { serverUrl: flags.serverUrl }),
     ...(flags.caFile !== undefined && { caFile: flags.caFile }),
@@ -110,10 +112,29 @@ export async function runUploadSbom(
     (dest) => gzipTo(source, dest),
     ({ file, size }) => {
       log.info(`uploading the SBOM (${size} bytes gzipped)`);
-      return uploadSbom(
-        endpoint,
-        { projectKey, ...(flags.version !== undefined && { version: flags.version }), file, size },
-        { log, ...(deps.wait !== undefined && { wait: deps.wait }) },
+      return withAutoCreate(
+        () =>
+          uploadSbom(
+            endpoint,
+            {
+              projectKey,
+              ...(flags.version !== undefined && { version: flags.version }),
+              file,
+              size,
+            },
+            { log, ...(deps.wait !== undefined && { wait: deps.wait }) },
+          ),
+        () =>
+          ensureProject(
+            endpoint,
+            {
+              key: projectKey,
+              name: settings.config.project.name,
+              mainBranchName: settings.config.scm.mainBranch ?? settings.ci.mainBranch ?? undefined,
+              organizationKey: settings.config.project.organization,
+            },
+            log,
+          ),
       );
     },
     { what: 'SBOM', ...(deps.tempRoot !== undefined && { tempRoot: deps.tempRoot }) },

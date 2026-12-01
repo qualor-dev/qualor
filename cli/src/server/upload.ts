@@ -12,6 +12,7 @@ import {
   type HttpResponse,
   type ServerEndpoint,
 } from './http';
+import { ProjectNotFoundError } from './project-ensure';
 
 export const REPORT_CONTENT_TYPE = 'application/vnd.qualor.report+json';
 /** 503 `UPLOADS_BUSY` is retried this many times in all, waiting `Retry-After` (1–30 s). */
@@ -71,8 +72,7 @@ function uploadRefusal(res: HttpResponse, input: UploadInput): CliError {
     return new CliError(EXIT.AUTH, `the server rejected the upload (${describeFailure(res)})`);
   }
   if (res.status === 404 && problem?.code === 'PROJECT_NOT_FOUND') {
-    return new CliError(
-      EXIT.SERVER,
+    return new ProjectNotFoundError(
       `project ${input.projectKey} does not exist on the server, or the token cannot see it (404 PROJECT_NOT_FOUND)`,
     );
   }

@@ -7,6 +7,7 @@ import { detectCi, type CiInfo } from '../config/ci';
 import { CliError } from '../errors';
 import { createLogger, silentLogger, type Logger } from '../log';
 import type { BaselineWarning, NewCodeBaselineClient } from '../server/baseline-client';
+import { ProjectNotFoundError, type EnsureProjectOutcome } from '../server/project-ensure';
 import { Warnings } from '../warnings';
 import { createGit, type Git } from './git';
 import { azureHead, resolveScm, type ScmFlags } from './scm';
@@ -21,6 +22,7 @@ function resolve(
     config?: Parameters<typeof settingsFor>[1];
     ci?: Parameters<typeof settingsFor>[2];
     client?: NewCodeBaselineClient | null;
+    ensureProject?: (mainBranchName: string) => Promise<EnsureProjectOutcome>;
     log?: Logger;
   } = {},
 ) {
@@ -30,6 +32,7 @@ function resolve(
     settings: settingsFor(root, options.config, options.ci),
     flags: options.flags ?? {},
     baselineClient: options.client ?? null,
+    ...(options.ensureProject !== undefined && { ensureProject: options.ensureProject }),
     warnings,
     log: options.log ?? silentLogger,
     deepenSteps: [50],
@@ -960,5 +963,139 @@ describe('scm.tag (versions)', () => {
   it('has tag null without any tag', async () => {
     const { scm } = await resolve(tagRepo()).result;
     expect(scm.tag).toBeNull();
+  });
+});
+
+describe('resolveScm: project auto-creation', () => {
+  function mainBranchRepo(branch = 'main'): string {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, { 'src/a.ts': TEN });
+    commitAll(root, 'c1');
+    if (branch !== 'main') gitSync(root, 'branch', '-m', 'main', branch);
+    return root;
+  }
+
+  const notFound = () =>
+    new ProjectNotFoundError(
+      'project acme/app does not exist on the server, or the token cannot see it (404 PROJECT_NOT_FOUND)',
+    );
+
+  const created = (mainBranchName: string): EnsureProjectOutcome => ({
+    status: 'created',
+    project: { id: '1', key: 'acme/app', name: 'acme/app', mainBranchName },
+  });
+
+  it('calls ensureProject(localMainBranch) once and retries fetchBaseline once on ProjectNotFoundError', async () => {
+    const root = mainBranchRepo('trunk');
+    const ci = { ...detectCi({}), mainBranch: 'trunk', branch: 'trunk' };
+    let baselineCalls = 0;
+    const ensureCalls: string[] = [];
+    const { scm } = await resolve(root, {
+      ci,
+      client: {
+        fetchBaseline: () => {
+          baselineCalls += 1;
+          if (baselineCalls === 1) return Promise.reject(notFound());
+          return Promise.resolve({ revision: null, warnings: [], mainBranchName: 'trunk' });
+        },
+      },
+      ensureProject: (mainBranchName) => {
+        ensureCalls.push(mainBranchName);
+        return Promise.resolve(created(mainBranchName));
+      },
+    }).result;
+    expect(ensureCalls).toEqual(['trunk']);
+    expect(baselineCalls).toBe(2);
+    expect(scm.baseline).toEqual({
+      revision: null,
+      kind: 'server_baseline',
+      status: 'first_analysis',
+    });
+  });
+
+  it('also retries once in mainBranchBaseline when scm.mainBranch is configured', async () => {
+    const root = mainBranchRepo('trunk');
+    let baselineCalls = 0;
+    const ensureCalls: string[] = [];
+    const { scm } = await resolve(root, {
+      config: { scm: { mainBranch: 'trunk' } },
+      client: {
+        fetchBaseline: () => {
+          baselineCalls += 1;
+          if (baselineCalls === 1) return Promise.reject(notFound());
+          return Promise.resolve({ revision: null, warnings: [] });
+        },
+      },
+      ensureProject: (mainBranchName) => {
+        ensureCalls.push(mainBranchName);
+        return Promise.resolve(created(mainBranchName));
+      },
+    }).result;
+    expect(ensureCalls).toEqual(['trunk']);
+    expect(baselineCalls).toBe(2);
+    expect(scm.baseline.status).toBe('first_analysis');
+  });
+
+  it('rethrows ProjectNotFoundError if the single retry still throws ProjectNotFoundError (no infinite loop)', async () => {
+    const root = mainBranchRepo();
+    let baselineCalls = 0;
+    let ensureCalls = 0;
+    const err = await resolve(root, {
+      client: {
+        fetchBaseline: () => {
+          baselineCalls += 1;
+          return Promise.reject(notFound());
+        },
+      },
+      ensureProject: (mainBranchName) => {
+        ensureCalls += 1;
+        return Promise.resolve(created(mainBranchName));
+      },
+    }).result.catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ProjectNotFoundError);
+    expect(ensureCalls).toBe(1);
+    expect(baselineCalls).toBe(2);
+  });
+
+  it.each(['not_allowed', 'unsupported'] as const)(
+    'rethrows original ProjectNotFoundError when ensureProject returns %s',
+    async (status) => {
+      const root = mainBranchRepo();
+      const original = notFound();
+      let baselineCalls = 0;
+      let ensureCalls = 0;
+      const err = await resolve(root, {
+        client: {
+          fetchBaseline: () => {
+            baselineCalls += 1;
+            return Promise.reject(original);
+          },
+        },
+        ensureProject: () => {
+          ensureCalls += 1;
+          return Promise.resolve({ status });
+        },
+      }).result.catch((e: unknown) => e);
+      expect(err).toBe(original);
+      expect(ensureCalls).toBe(1);
+      expect(baselineCalls).toBe(1);
+    },
+  );
+
+  it('propagates ProjectNotFoundError immediately when ensureProject is omitted (e.g. --dry-run)', async () => {
+    const root = mainBranchRepo();
+    const original = notFound();
+    let baselineCalls = 0;
+    const err = await resolve(root, {
+      client: {
+        fetchBaseline: () => {
+          baselineCalls += 1;
+          return Promise.reject(original);
+        },
+      },
+    }).result.catch((e: unknown) => e);
+    expect(err).toBe(original);
+    expect(baselineCalls).toBe(1);
   });
 });

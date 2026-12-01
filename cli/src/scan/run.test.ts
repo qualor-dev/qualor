@@ -863,6 +863,46 @@ describe('qualor scan --dry-run', () => {
   );
 
   it(
+    'exits 4 on 404 PROJECT_NOT_FOUND under --dry-run and never calls POST /api/v0/projects/ensure',
+    { timeout: 60_000 },
+    async () => {
+      const server = await serve((req, res) => {
+        const u = new URL(req.url ?? '/', 'http://x');
+        if (u.pathname === '/api/v0/system/version') json(res, 200, { version: VERSION });
+        else if (u.pathname === '/api/v0/projects/new-code-baseline') {
+          problem(res, 404, 'PROJECT_NOT_FOUND');
+        } else {
+          problem(res, 404, 'NOT_FOUND');
+        }
+      });
+      const repo = path.join(tmp(), 'repo');
+      writeTree(repo, { 'qualor.yml': 'version: 1\n', 'src/a.ts': 'export const a = 1;\n' });
+      initRepo(repo);
+      commitAll(repo, 'init');
+      const c = captureIO({
+        cwd: repo,
+        env: { ...SCAN_TEST_ENV, QUALOR_URL: server.url, QUALOR_TOKEN: 'qlr_prj_dry' },
+      });
+      const log = createLogger('info', c.io.stderr);
+      const code = await runScan(
+        scanFlags(['--dry-run', '--output', 'r.json.gz', '--project-key', 'acme/a']),
+        c.io,
+        log,
+        { analyzers: [] },
+      ).catch((err: unknown) => {
+        if (!(err instanceof CliError)) throw err;
+        log.error(err.message);
+        return err.exitCode;
+      });
+      expect(code).toBe(4);
+      expect(c.stderr()).toContain('project acme/a does not exist on the server');
+      expect(
+        server.requests.map((r) => `${r.method} ${new URL(r.url ?? '/', 'http://x').pathname}`),
+      ).toEqual(['GET /api/v0/system/version', 'GET /api/v0/projects/new-code-baseline']);
+    },
+  );
+
+  it(
     'writes the report and exits 3 when a required analyzer cannot run',
     { timeout: 60_000 },
     async () => {

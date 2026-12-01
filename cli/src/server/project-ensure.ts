@@ -133,3 +133,24 @@ export async function ensureProject(
     `the server answered ${describeFailure(res)} when creating project ${clean(input.key)}`,
   );
 }
+
+/**
+ * Runs `run`. If it throws `ProjectNotFoundError` and `ensure` is defined, calls `ensure()` once
+ * and retries `run()` once when the project was `'created'` or `'exists'`. Otherwise rethrows the
+ * original `ProjectNotFoundError`.
+ */
+export async function withAutoCreate<T>(
+  run: () => Promise<T>,
+  ensure?: () => Promise<EnsureProjectOutcome>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (!(err instanceof ProjectNotFoundError) || ensure === undefined) throw err;
+    const outcome = await ensure();
+    if (outcome.status === 'created' || outcome.status === 'exists') {
+      return await run();
+    }
+    throw err;
+  }
+}

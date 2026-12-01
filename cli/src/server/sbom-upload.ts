@@ -11,6 +11,7 @@ import {
   type HttpResponse,
   type ServerEndpoint,
 } from './http';
+import { ProjectNotFoundError } from './project-ensure';
 import { busyRetryDelay } from './upload';
 
 /**
@@ -76,8 +77,7 @@ function sbomRefusal(res: HttpResponse, input: SbomUploadInput): CliError {
     return new CliError(EXIT.AUTH, `the server rejected the SBOM upload (${text})`);
   }
   if (res.status === 404 && parseProblem(res.body)?.code === 'PROJECT_NOT_FOUND') {
-    return new CliError(
-      EXIT.SERVER,
+    return new ProjectNotFoundError(
       `project ${clean(input.projectKey)} does not exist on the server, or the token cannot see it (${text})`,
     );
   }

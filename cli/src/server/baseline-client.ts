@@ -10,6 +10,7 @@ import {
   type HttpResponse,
   type ServerEndpoint,
 } from './http';
+import { ProjectNotFoundError } from './project-ensure';
 
 /**
  * The warning codes `GET /projects/new-code-baseline` may return (api.md §3: an enum, a
@@ -157,8 +158,7 @@ export function httpBaselineClient(
       }
       const problem = parseProblem(res.body);
       if (res.status === 404) {
-        throw new CliError(
-          EXIT.SERVER,
+        throw new ProjectNotFoundError(
           `project ${projectKey} does not exist on the server, or the token cannot see it (404 PROJECT_NOT_FOUND)`,
         );
       }
