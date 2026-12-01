@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { addMember, createUser, login, type Session } from '../../test/app';
+import { addMember, bearer, createUser, login, type Session } from '../../test/app';
 import { createFakeAzureDevOps, type FakeAzureDevOps } from '../../test/fake-azure-devops';
 import { createFakeGitHub, type FakeGitHub, type FakeRepository } from '../../test/fake-github';
 import { createFakeGitLab, type FakeGitLab } from '../../test/fake-gitlab';
@@ -305,6 +305,122 @@ describe('Listing a connection’s repositories and its CI-setup status', () => 
       expect(fake.requests.filter((r) => r.path === '/projects')).toHaveLength(0);
       const missing = await listed('00000000-0000-4000-8000-000000000000');
       expect(missing.statusCode).toBe(404);
+    });
+
+    it('requires the admin scope (not projects:create) while preserving 404 and 403 FORBIDDEN precedence', async () => {
+      const fake = await gitlab();
+      const { id } = await connectGitLab(fake);
+      const mintPat = async (session: Session, scopes: string[]) => {
+        const res = await h.ctx.app.inject({
+          method: 'POST',
+          url: '/api/v0/tokens',
+          headers: session.headers,
+          payload: { name: `rs-${scopes.join('+')}`, scopes },
+        });
+        expect(res.statusCode, res.body).toBe(201);
+        return (res.json() as { token: string }).token;
+      };
+
+      const adminRun = await h.ctx.app.inject({
+        method: 'POST',
+        url: '/api/v0/repository-setups',
+        headers: h.orgAdmin.headers,
+        payload: {
+          organizationId: h.organizationId,
+          connectionId: id,
+          repositories: ['group/project'],
+          ciSetup: false,
+        },
+      });
+      expect(adminRun.statusCode, adminRun.body).toBe(202);
+      const runId = (adminRun.json() as { id: string }).id;
+
+      const adminProjectsCreateRead = await mintPat(h.orgAdmin, ['projects:create', 'read']);
+      const adminProjectsCreateOnly = await mintPat(h.orgAdmin, ['projects:create']);
+      const memberToken = await mintPat(member, ['projects:create', 'read']);
+      const outsiderToken = await mintPat(outsider, ['projects:create', 'read']);
+
+      for (const token of [adminProjectsCreateRead, adminProjectsCreateOnly]) {
+        const listRes = await h.ctx.app.inject({
+          method: 'GET',
+          url: `/api/v0/scm-connections/${id}/repositories`,
+          headers: bearer(token),
+        });
+        expect([listRes.statusCode, listRes.json().code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+        expect(listRes.json().title).toContain('"admin"');
+
+        const startRes = await h.ctx.app.inject({
+          method: 'POST',
+          url: '/api/v0/repository-setups',
+          headers: bearer(token),
+          payload: {
+            organizationId: h.organizationId,
+            connectionId: id,
+            repositories: ['group/other'],
+            ciSetup: false,
+          },
+        });
+        expect([startRes.statusCode, startRes.json().code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+        expect(startRes.json().title).toContain('"admin"');
+
+        const getRunRes = await h.ctx.app.inject({
+          method: 'GET',
+          url: `/api/v0/repository-setups/${runId}`,
+          headers: bearer(token),
+        });
+        expect([getRunRes.statusCode, getRunRes.json().code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+        expect(getRunRes.json().title).toContain('"admin"');
+      }
+
+      const memberList = await h.ctx.app.inject({
+        method: 'GET',
+        url: `/api/v0/scm-connections/${id}/repositories`,
+        headers: bearer(memberToken),
+      });
+      expect([memberList.statusCode, memberList.json().code]).toEqual([403, 'FORBIDDEN']);
+      const memberStart = await h.ctx.app.inject({
+        method: 'POST',
+        url: '/api/v0/repository-setups',
+        headers: bearer(memberToken),
+        payload: {
+          organizationId: h.organizationId,
+          connectionId: id,
+          repositories: ['group/other'],
+          ciSetup: false,
+        },
+      });
+      expect([memberStart.statusCode, memberStart.json().code]).toEqual([403, 'FORBIDDEN']);
+      const memberGetRun = await h.ctx.app.inject({
+        method: 'GET',
+        url: `/api/v0/repository-setups/${runId}`,
+        headers: bearer(memberToken),
+      });
+      expect([memberGetRun.statusCode, memberGetRun.json().code]).toEqual([403, 'FORBIDDEN']);
+
+      const outsiderList = await h.ctx.app.inject({
+        method: 'GET',
+        url: `/api/v0/scm-connections/${id}/repositories`,
+        headers: bearer(outsiderToken),
+      });
+      expect(outsiderList.statusCode).toBe(404);
+      const outsiderStart = await h.ctx.app.inject({
+        method: 'POST',
+        url: '/api/v0/repository-setups',
+        headers: bearer(outsiderToken),
+        payload: {
+          organizationId: h.organizationId,
+          connectionId: id,
+          repositories: ['group/other'],
+          ciSetup: false,
+        },
+      });
+      expect(outsiderStart.statusCode).toBe(404);
+      const outsiderGetRun = await h.ctx.app.inject({
+        method: 'GET',
+        url: `/api/v0/repository-setups/${runId}`,
+        headers: bearer(outsiderToken),
+      });
+      expect(outsiderGetRun.statusCode).toBe(404);
     });
 
     it('rejects a page below 1', async () => {

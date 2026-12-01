@@ -12,16 +12,24 @@ import {
 } from './policy';
 import type { Principal, UserPrincipal } from './principal';
 
-export type AccessScope = Exclude<TokenScope, 'analysis:write'>;
+export type AccessScope = Exclude<TokenScope, 'analysis:write' | 'projects:create'>;
 const RANK: Record<AccessScope, number> = { read: 1, write: 2, admin: 3 };
 
-/** A session carries every scope; token scopes are hierarchical (admin ⊃ write ⊃ read) except analysis:write. */
+/**
+ * A session carries every scope; token scopes are hierarchical (admin ⊃ write ⊃ read) except
+ * analysis:write and projects:create (which admin implies).
+ */
 export function hasScope(principal: Principal, scope: TokenScope): boolean {
   if (principal.kind === 'session') return true;
   if (principal.kind === 'project') return scope === 'analysis:write';
   // personal and oauth (the internal call's effective scopes) share this generic branch.
   if (scope === 'analysis:write') return principal.scopes.includes('analysis:write');
-  return principal.scopes.some((s) => s !== 'analysis:write' && RANK[s] >= RANK[scope]);
+  if (scope === 'projects:create') {
+    return principal.scopes.includes('projects:create') || principal.scopes.includes('admin');
+  }
+  return principal.scopes.some(
+    (s) => s !== 'analysis:write' && s !== 'projects:create' && RANK[s] >= RANK[scope],
+  );
 }
 
 export function requirePrincipal(request: FastifyRequest): Principal {
@@ -29,7 +37,10 @@ export function requirePrincipal(request: FastifyRequest): Principal {
   return request.principal;
 }
 
-export function requireUser(request: FastifyRequest, scope: AccessScope = 'read'): UserPrincipal {
+export function requireUser(
+  request: FastifyRequest,
+  scope: TokenScope | null = 'read',
+): UserPrincipal {
   const principal = requirePrincipal(request);
   if (principal.kind === 'project') {
     throw forbidden(
@@ -37,7 +48,7 @@ export function requireUser(request: FastifyRequest, scope: AccessScope = 'read'
       "Project analysis tokens can only upload and read analyses, upload SBOMs, download their project's SBOM and VEX, and claim and upload their project's fixes",
     );
   }
-  if (!hasScope(principal, scope))
+  if (scope !== null && !hasScope(principal, scope))
     throw forbidden('INSUFFICIENT_SCOPE', `This token lacks the "${scope}" scope`);
   return principal;
 }
@@ -97,10 +108,11 @@ export function requirePermission<P extends Permission>(
   permission: P,
   visibility: P,
   what: string,
+  options?: { scope?: TokenScope },
 ): void {
   if (!granted.has(visibility)) throw notFound(what);
   if (!granted.has(permission)) throw forbidden('FORBIDDEN', 'Your role does not allow this');
-  const scope = permissionScope(permission);
+  const scope = options?.scope ?? permissionScope(permission);
   if (!hasScope(principal, scope)) {
     throw forbidden('INSUFFICIENT_SCOPE', `This token lacks the "${scope}" scope`);
   }
@@ -123,6 +135,7 @@ export async function requireOrganizationAccess(
   principal: UserPrincipal,
   organizationId: string,
   permission: OrganizationPermission,
+  options?: { scope?: TokenScope },
 ): Promise<OrganizationAccess> {
   const [row] = await access.db
     .select({
@@ -136,7 +149,7 @@ export async function requireOrganizationAccess(
   const permissions = row
     ? organizationPermissions(organizationFacts(principal.user, row))
     : NO_PERMISSIONS;
-  requirePermission(principal, permissions, permission, 'org.read', 'Organization');
+  requirePermission(principal, permissions, permission, 'org.read', 'Organization', options);
   // requirePermission refused a missing organisation (it holds not even org.read).
   if (!row) throw notFound('Organization');
   return {

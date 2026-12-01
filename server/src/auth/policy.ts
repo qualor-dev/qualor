@@ -79,13 +79,13 @@ export const ROLE_PERMISSIONS: Readonly<Record<OrganizationRole, Readonly<RolePe
     }),
   });
 
-export type PermissionScope = 'read' | 'write' | 'admin' | 'analysis:write';
+export type PermissionScope = 'read' | 'write' | 'admin' | 'projects:create' | 'analysis:write';
 
 const SCOPES: Readonly<Record<Permission, PermissionScope>> = Object.freeze({
   'org.read': 'read',
   'org.members.read': 'admin',
   'org.members.manage': 'admin',
-  'org.projects.create': 'admin',
+  'org.projects.create': 'projects:create',
   'org.gates.manage': 'admin',
   'org.profiles.manage': 'admin',
   'org.webhooks.manage': 'admin',

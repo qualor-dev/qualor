@@ -33,7 +33,13 @@ import {
 } from 'drizzle-orm/pg-core';
 import { uuidv7 } from './ids';
 
-export const TOKEN_SCOPES = ['read', 'write', 'admin', 'analysis:write'] as const;
+export const TOKEN_SCOPES = [
+  'read',
+  'write',
+  'admin',
+  'projects:create',
+  'analysis:write',
+] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
 /** rbac-audit.md §3.2, §6.1: `admin` is the org admin, `member` the maintainer; every edition. */
 export const ORGANIZATION_ROLES = ['admin', 'project_admin', 'member', 'viewer'] as const;

@@ -188,6 +188,7 @@ describe('the policy module (rbac-audit.md §3–§4)', () => {
     expect(permissionScope('issue.triage')).toBe('write');
     expect(permissionScope('ai.use')).toBe('write');
     expect(permissionScope('project.analyze')).toBe('analysis:write');
+    expect(permissionScope('org.projects.create')).toBe('projects:create');
     expect(permissionScope('project.settings')).toBe('admin');
     expect(permissionScope('org.members.read')).toBe('admin');
   });

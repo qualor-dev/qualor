@@ -208,7 +208,7 @@ export const repositorySetupRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireUser(request, null);
       const [row] = await deps.db
         .select()
         .from(scmConnections)
@@ -219,6 +219,7 @@ export const repositorySetupRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
         principal,
         row.organizationId,
         'org.projects.create',
+        { scope: 'admin' },
       );
       const { page } = request.query;
       const filter = request.query.filter?.trim() ?? '';
@@ -355,13 +356,14 @@ export const repositorySetupRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
       },
     },
     async (request, reply) => {
-      const principal = requireUser(request);
+      const principal = requireUser(request, null);
       const body = request.body;
       await requireOrganizationAccess(
         accessOf(deps),
         principal,
         body.organizationId,
         'org.projects.create',
+        { scope: 'admin' },
       );
       const [connection] = await deps.db
         .select()
@@ -454,7 +456,7 @@ export const repositorySetupRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
     async (request, reply) => {
       // The answer may hold a token shown once: no cache keeps it.
       void reply.header('cache-control', 'no-store');
-      const principal = requireUser(request);
+      const principal = requireUser(request, null);
       const [run] = await deps.db
         .select()
         .from(repositorySetupRuns)
@@ -465,6 +467,7 @@ export const repositorySetupRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
         principal,
         run.organizationId,
         'org.projects.create',
+        { scope: 'admin' },
       );
       const creator = run.createdBy === principal.user.id;
       const { rows, tokens } = await deps.db.transaction(async (tx) => {

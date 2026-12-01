@@ -127,13 +127,14 @@ export const setupChecklistRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = 
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireUser(request, null);
       const organizationId = request.params.id;
       await requireOrganizationAccess(
         accessOf(deps),
         principal,
         organizationId,
         'org.projects.create',
+        { scope: 'admin' },
       );
       return checklistOf(organizationId, principal.user.id, principal.user.isInstanceAdmin);
     },
@@ -152,13 +153,14 @@ export const setupChecklistRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = 
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireUser(request, null);
       const organizationId = request.params.id;
       await requireOrganizationAccess(
         accessOf(deps),
         principal,
         organizationId,
         'org.projects.create',
+        { scope: 'admin' },
       );
       if (request.body.closed) {
         await db

@@ -268,6 +268,58 @@ describe('projects', () => {
     expect(member403.json().code).toBe('FORBIDDEN');
   });
 
+  it('POST /projects enforces projects:create scope and role/visibility precedence', async () => {
+    const mintPat = async (session: Session, scopes: string[]) => {
+      const res = await call('POST', '/tokens', session.headers, {
+        name: `pat-${scopes.join('+')}-${Math.random().toString(36).slice(2, 7)}`,
+        scopes,
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      return (res.json() as { token: string }).token;
+    };
+
+    const adminCreateOnly = await mintPat(orgAdmin, ['projects:create']);
+    const createdByNarrow = await call('POST', '/projects', bearer(adminCreateOnly), {
+      organizationId: defaultOrg,
+      key: 'scope/create-only',
+      name: 'Narrow Created',
+    });
+    expect(createdByNarrow.statusCode, createdByNarrow.body).toBe(201);
+
+    const adminFull = await mintPat(orgAdmin, ['admin']);
+    const createdByAdmin = await call('POST', '/projects', bearer(adminFull), {
+      organizationId: defaultOrg,
+      key: 'scope/admin-compat',
+      name: 'Admin Created',
+    });
+    expect(createdByAdmin.statusCode, createdByAdmin.body).toBe(201);
+
+    const adminReadOnly = await mintPat(orgAdmin, ['read']);
+    const deniedRead = await call('POST', '/projects', bearer(adminReadOnly), {
+      organizationId: defaultOrg,
+      key: 'scope/read-only',
+      name: 'Read Denied',
+    });
+    expect([deniedRead.statusCode, deniedRead.json().code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+    expect(deniedRead.json().title).toContain('"projects:create"');
+
+    const memberCreateOnly = await mintPat(member, ['projects:create']);
+    const deniedMember = await call('POST', '/projects', bearer(memberCreateOnly), {
+      organizationId: defaultOrg,
+      key: 'scope/member-denied',
+      name: 'Member Denied',
+    });
+    expect([deniedMember.statusCode, deniedMember.json().code]).toEqual([403, 'FORBIDDEN']);
+
+    const outsiderCreateOnly = await mintPat(outsider, ['projects:create']);
+    const deniedOutsider = await call('POST', '/projects', bearer(outsiderCreateOnly), {
+      organizationId: defaultOrg,
+      key: 'scope/outsider-denied',
+      name: 'Outsider Denied',
+    });
+    expect(deniedOutsider.statusCode).toBe(404);
+  });
+
   it('newCodeDefinition of type analysis must reference a succeeded analysis on the main branch (ruling S10)', async () => {
     const p = await createProject(ctx, orgAdmin, {
       organizationId: defaultOrg,

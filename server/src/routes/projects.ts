@@ -598,7 +598,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request, reply) => {
-      const principal = requireUser(request);
+      const principal = requireUser(request, null);
       const body = request.body;
       const access = accessOf(deps);
       await requireOrganizationAccess(

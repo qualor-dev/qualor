@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   addMember,
+  bearer,
   createProject,
   createTestContext,
   createUser,
@@ -353,5 +354,71 @@ describe('The setup checklist', () => {
     expect((await get(otherAdmin)).statusCode).toBe(404);
     expect((await put(true, otherAdmin)).statusCode).toBe(404);
     expect((await get(admin, '00000000-0000-4000-8000-000000000000')).statusCode).toBe(404);
+  });
+
+  it('requires the admin scope (not projects:create) while preserving 404 and 403 FORBIDDEN precedence', async () => {
+    await addMember(ctx, org, memberId, 'member');
+    const mintPat = async (session: Session, scopes: string[]) => {
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: '/api/v0/tokens',
+        headers: session.headers,
+        payload: { name: `sc-${scopes.join('+')}`, scopes },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      return (res.json() as { token: string }).token;
+    };
+
+    const adminProjectsCreateRead = await mintPat(admin, ['projects:create', 'read']);
+    const adminProjectsCreateOnly = await mintPat(admin, ['projects:create']);
+    const memberToken = await mintPat(member, ['projects:create']);
+    const outsiderToken = await mintPat(otherAdmin, ['projects:create']);
+
+    for (const token of [adminProjectsCreateRead, adminProjectsCreateOnly]) {
+      const got = await ctx.app.inject({
+        method: 'GET',
+        url: url(),
+        headers: bearer(token),
+      });
+      expect([got.statusCode, got.json().code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+      expect(got.json().title).toContain('"admin"');
+
+      const updated = await ctx.app.inject({
+        method: 'PUT',
+        url: url(),
+        headers: bearer(token),
+        payload: { closed: true },
+      });
+      expect([updated.statusCode, updated.json().code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+      expect(updated.json().title).toContain('"admin"');
+    }
+
+    const memberGet = await ctx.app.inject({
+      method: 'GET',
+      url: url(),
+      headers: bearer(memberToken),
+    });
+    expect([memberGet.statusCode, memberGet.json().code]).toEqual([403, 'FORBIDDEN']);
+    const memberPut = await ctx.app.inject({
+      method: 'PUT',
+      url: url(),
+      headers: bearer(memberToken),
+      payload: { closed: true },
+    });
+    expect([memberPut.statusCode, memberPut.json().code]).toEqual([403, 'FORBIDDEN']);
+
+    const outsiderGet = await ctx.app.inject({
+      method: 'GET',
+      url: url(),
+      headers: bearer(outsiderToken),
+    });
+    expect(outsiderGet.statusCode).toBe(404);
+    const outsiderPut = await ctx.app.inject({
+      method: 'PUT',
+      url: url(),
+      headers: bearer(outsiderToken),
+      payload: { closed: true },
+    });
+    expect(outsiderPut.statusCode).toBe(404);
   });
 });

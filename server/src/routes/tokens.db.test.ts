@@ -1,10 +1,13 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  addMember,
   bearer,
+  createProject,
   createTestContext,
   createUser,
   login,
+  organizationId,
   type Session,
   type TestContext,
 } from '../../test/app';
@@ -125,6 +128,83 @@ describe('personal access tokens', () => {
     const { token } = await mint(alice, ['analysis:write']);
     const res = await me(bearer(token));
     expect([res.statusCode, res.json().code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+  });
+
+  it('mints projects:create tokens and isolates projects:create from read, analysis:write, and admin', async () => {
+    const orgId = await organizationId(ctx, 'default');
+    const creator = await createUser(ctx, { username: 'creator' });
+    await addMember(ctx, orgId, creator.id, 'admin');
+    const creatorSession = await login(ctx, creator.username, creator.password);
+    const project = await createProject(ctx, creatorSession, {
+      organizationId: orgId,
+      key: 'scope-isolation/app',
+    });
+
+    const createOnlyRes = await create(creatorSession, {
+      name: 'ci-create',
+      scopes: ['projects:create'],
+    });
+    expect(createOnlyRes.statusCode, createOnlyRes.body).toBe(201);
+    expect(createOnlyRes.json().scopes).toEqual(['projects:create']);
+    const createOnlyToken = (createOnlyRes.json() as { token: string }).token;
+
+    const combinedRes = await create(creatorSession, {
+      name: 'ci-create-and-scan',
+      scopes: ['projects:create', 'analysis:write'],
+    });
+    expect(combinedRes.statusCode, combinedRes.body).toBe(201);
+    expect(combinedRes.json().scopes).toEqual(['projects:create', 'analysis:write']);
+
+    const listProjects = await ctx.app.inject({
+      method: 'GET',
+      url: '/api/v0/projects',
+      headers: bearer(createOnlyToken),
+    });
+    expect([listProjects.statusCode, listProjects.json().code]).toEqual([
+      403,
+      'INSUFFICIENT_SCOPE',
+    ]);
+    expect(listProjects.json().title).toContain('"read"');
+
+    const uploadAnalysis = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v0/analyses?projectKey=${encodeURIComponent(project.key)}`,
+      headers: bearer(createOnlyToken),
+    });
+    expect([uploadAnalysis.statusCode, uploadAnalysis.json().code]).toEqual([
+      403,
+      'INSUFFICIENT_SCOPE',
+    ]);
+    expect(uploadAnalysis.json().title).toContain('"analysis:write"');
+
+    const patchProject = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v0/projects/${project.id}`,
+      headers: bearer(createOnlyToken),
+      payload: { name: 'Renamed' },
+    });
+    expect([patchProject.statusCode, patchProject.json().code]).toEqual([
+      403,
+      'INSUFFICIENT_SCOPE',
+    ]);
+
+    const createAndReadRes = await create(creatorSession, {
+      name: 'ci-create-and-read',
+      scopes: ['projects:create', 'read'],
+    });
+    expect(createAndReadRes.statusCode, createAndReadRes.body).toBe(201);
+    const createAndReadToken = (createAndReadRes.json() as { token: string }).token;
+    const patchWithRead = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v0/projects/${project.id}`,
+      headers: bearer(createAndReadToken),
+      payload: { name: 'Renamed' },
+    });
+    expect([patchWithRead.statusCode, patchWithRead.json().code]).toEqual([
+      403,
+      'INSUFFICIENT_SCOPE',
+    ]);
+    expect(patchWithRead.json().title).toContain('"admin"');
   });
 
   it('rejects revoked, expired, tampered and orphaned tokens with 401', async () => {
