@@ -56,6 +56,8 @@ describe('UpdateBanner (telemetry.md "Update check")', () => {
       'https://github.com/qualor-dev/qualor/releases/tag/v0.8.0',
       '/docs/install-server#upgrades',
     ]);
+    // The banner's own Dismiss style keeps a gap after the last link, as on the licence banner.
+    expect(root.querySelector('button')!.className).toBe('license-banner-dismiss');
   });
 
   it('hides after Dismiss and remembers that release', async () => {
