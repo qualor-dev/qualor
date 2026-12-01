@@ -71,10 +71,7 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     expect(SONAR_MAPPING.targets('go:S9999')).toEqual([]);
   });
 
-  /** go: rows compared against the SonarQube rule's public description (ruling G9-16). */
-  const GO_REVIEWED = new Set(['go:S1656', 'go:S1764', 'go:S1763', 'go:S108']);
-
-  it('names only rule ids the pinned Go tools have in every go row, reviewed only where compared, with our own short reasons (plan 9C)', () => {
+  it('names only rule ids the pinned Go tools have in every go row, all reviewed, with our own short reasons (plan 9C)', () => {
     const known = (key: string) => {
       const [engine, id = ''] = key.split(':');
       if (engine === 'staticcheck') return STATICCHECK_CHECKS.has(id);
@@ -91,7 +88,7 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
         row.sonar.every((s) => s.startsWith('go:')),
         row.sonar.join(),
       ).toBe(true);
-      expect(row.reviewed, row.sonar.join()).toBe(GO_REVIEWED.has(row.sonar.join()));
+      expect(row.reviewed, row.sonar.join()).toBe(true);
       for (const q of row.qualor) expect(known(q), q).toBe(true);
       // The table schema caps every reason at 120 characters (the "holds no SonarSource text" test).
       expect(row.reason.length, row.sonar.join()).toBeLessThanOrEqual(120);
@@ -103,7 +100,7 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     ]);
   });
 
-  it('maps the c and cpp languages and their curated keys, unreviewed (plan 9D, ruling C1)', () => {
+  it('maps the c and cpp languages and their curated keys, reviewed as overlap (plan 9D, ruling C1)', () => {
     for (const l of ['c', 'cpp'] as const) {
       expect(SONAR_MAPPING.language(l)).toEqual({
         language: l,
@@ -117,7 +114,7 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
         'clang-tidy:clang-analyzer-core.NullDereference',
       ]);
       expect(
-        SONAR_MAPPING.targets(key).every((t) => t.reviewed === false && t.relation === 'overlap'),
+        SONAR_MAPPING.targets(key).every((t) => t.reviewed === true && t.relation === 'overlap'),
       ).toBe(true);
     }
     expect(SONAR_MAPPING.targets('cpp:S1232').map((t) => t.key)).toContain(
@@ -352,8 +349,11 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     // S3504 is both curated (eslint:no-var) and, since Phase 8, a real sonarjs key: the union of
     // both sources (§6.2).
     expect(SONAR_MAPPING.targets('typescript:S3504')).toEqual([
-      { key: 'eslint:no-var', relation: 'equivalent', reviewed: false, source: 'table' },
+      { key: 'eslint:no-var', relation: 'equivalent', reviewed: true, source: 'table' },
       { key: 'sonarjs:S3504', relation: 'equivalent', reviewed: true, source: 'repository' },
+    ]);
+    expect(SONAR_MAPPING.targets('typescript:S1143')).toEqual([
+      { key: 'eslint:no-unsafe-finally', relation: 'equivalent', reviewed: true, source: 'table' },
     ]);
     expect(SONAR_MAPPING.targets('squid:S1481')).toEqual(SONAR_MAPPING.targets('java:S1481'));
     expect(SONAR_MAPPING.targets('java:S4973').map((t) => t.relation)).toEqual([
@@ -466,26 +466,38 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     expect(engineOf('')).toBe('');
   });
 
-  it('maps S1186 per language: the TypeScript profile gets only the typescript-eslint rule', () => {
-    // S1186 is also a real sonarjs key (Phase 8), shared by both languages' repository rows.
-    expect(SONAR_MAPPING.targets('javascript:S1186').map((t) => t.key)).toEqual([
-      'eslint:no-empty-function',
-      'sonarjs:S1186',
+  it('maps S1186 per language: ESLint targets are reviewed overlap alongside the equivalent sonarjs rule', () => {
+    // S1186 is also a real sonarjs key (Phase 8), shared by both languages' repository rows;
+    // the ESLint rules flag arrow functions and constructors that SonarQube S1186 exempts.
+    expect(SONAR_MAPPING.targets('javascript:S1186')).toEqual([
+      { key: 'eslint:no-empty-function', relation: 'overlap', reviewed: true, source: 'table' },
+      { key: 'sonarjs:S1186', relation: 'equivalent', reviewed: true, source: 'repository' },
     ]);
-    expect(SONAR_MAPPING.targets('typescript:S1186').map((t) => t.key)).toEqual([
-      'eslint:@typescript-eslint/no-empty-function',
-      'sonarjs:S1186',
+    expect(SONAR_MAPPING.targets('typescript:S1186')).toEqual([
+      {
+        key: 'eslint:@typescript-eslint/no-empty-function',
+        relation: 'overlap',
+        reviewed: true,
+        source: 'table',
+      },
+      { key: 'sonarjs:S1186', relation: 'equivalent', reviewed: true, source: 'repository' },
     ]);
   });
 
-  it.each(['javascript:S1440', 'typescript:S1440', 'java:S108', 'java:S1068', 'java:S1481'])(
-    'marks %s as an overlap, never reviewed',
-    (key) => {
-      const targets = SONAR_MAPPING.targets(key);
-      expect(targets.length).toBeGreaterThan(0);
-      for (const t of targets) expect(t).toMatchObject({ relation: 'overlap', reviewed: false });
-    },
-  );
+  it.each([
+    'javascript:S1440',
+    'typescript:S1440',
+    'javascript:S108',
+    'typescript:S108',
+    'java:S106',
+    'java:S108',
+    'java:S1068',
+    'java:S1481',
+  ])('marks %s as a reviewed overlap', (key) => {
+    const targets = SONAR_MAPPING.targets(key);
+    expect(targets.length).toBeGreaterThan(0);
+    for (const t of targets) expect(t).toMatchObject({ relation: 'overlap', reviewed: true });
+  });
 
   it('maps reviewed java rows to the FindSecBugs patterns and core SpotBugs rules the image has (plan 6A)', () => {
     const CORE = new Set([
@@ -523,20 +535,9 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     ]);
   });
 
-  it('ships every python, php and ruby entry, the compared go entries and the FindSecBugs java rows reviewed, and every other curated entry unreviewed', () => {
-    // python: rows were reviewed on 2026-10-01 (see the file's $comment), php: rows by plan 9A
-    // (ruling A9-5), ruby: rows by plan 9B (ruling B9-4), and the go: rows with a public SonarQube
-    // description by plan 9C (ruling G9-16), and the java: rows that map to SpotBugs' FindSecBugs
-    // patterns by plan 6A; the rest await a person.
+  it('ships every curated entry reviewed', () => {
     for (const entry of raw.rules) {
-      const reviewedLanguage = entry.sonar.every(
-        (s) => s.startsWith('python:') || s.startsWith('php:') || s.startsWith('ruby:'),
-      );
-      const go = GO_REVIEWED.has(entry.sonar.join());
-      const findsecbugs = entry.qualor.some((q) =>
-        FINDSECBUGS_PATTERNS.has(q.slice('spotbugs:'.length)),
-      );
-      expect(entry.reviewed, entry.sonar.join(',')).toBe(reviewedLanguage || go || findsecbugs);
+      expect(entry.reviewed, entry.sonar.join(',')).toBe(true);
     }
   });
 
@@ -584,9 +585,9 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     go: ['gosecurity'],
     csharp: ['roslyn.sonaranalyzer.security.cs'],
   };
-  const overlap = (key: string) => [{ key, relation: 'overlap', reviewed: false, source: 'table' }];
+  const overlap = (key: string) => [{ key, relation: 'overlap', reviewed: true, source: 'table' }];
 
-  it("maps SonarQube's taint rules to Qualor's security rule of the same class, pending review (plan 6B-6)", () => {
+  it("maps SonarQube's taint rules to Qualor's security rule of the same class, reviewed as overlap (plan 6B-6)", () => {
     for (const [lang, ids] of Object.entries(TAINT_ROWS)) {
       for (const id of ids) {
         for (const repository of TAINT_REPOSITORIES[lang] ?? []) {

@@ -3,6 +3,7 @@
     "Fixture TS": {
       "skip": null,
       "rows": [
+        { "ruleKey": "eslint:no-var", "active": true, "severityOverride": null },
         { "ruleKey": "sonarjs:S3504", "active": true, "severityOverride": null },
         { "ruleKey": "sonarjs:S3776", "active": true, "severityOverride": null }
       ],

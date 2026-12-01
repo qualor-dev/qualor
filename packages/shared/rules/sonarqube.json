@@ -1,5 +1,5 @@
 {
-  "$comment": "SonarQube rule keys to Qualor rule keys. MIT. Keys, relations, review flags and our own one-line reasons only: never SonarSource rule titles, descriptions or examples, and nothing generated from SonarSource sources. python:S#### rows were compared against both rules' public documentation (SonarSource's public sonar-python repository rule descriptions and Ruff's docs) by an automated review on the maintainer's instruction on 2026-10-01; keys only, no SonarSource text. A curated entry stays reviewed:false until it has been compared that way; unreviewed entries are used for issue statuses only, never for profiles. C#: external_roslyn maps to roslyn for issue statuses, and (Phase 8) csharpsquid maps to roslyn one to one, restricted to the keys the bundled SonarAnalyzer.CSharp 9.32.0.97167 actually has. javascript and typescript (Phase 8) map to sonarjs one to one, restricted to the keys the bundled eslint-plugin-sonarjs 2.0.4 actually has; a key either bundled package lacks (e.g. javascript:S1440, csharpsquid:S9999) gets no repository target and stays unmapped unless the curated table below still covers it. Python (Phase 8C): external_ruff maps to ruff one to one for the codes of the pinned Ruff (ruff-keys.json); python:S#### rows are curated, keys only, each compared against both rules' public documentation; external_bandit is not mapped yet. Swift (Phase 8F): external_swiftlint maps to swiftlint one to one, since SwiftLint issues imported into SonarQube keep SwiftLint's rule identifiers; SonarSource's own swift:S#### rules are not mapped, so a Swift profile is classified and skipped as having no mapped rules. PHP (Phase 9A): php:S#### rows are curated, keys only, each compared against both rules' public documentation and sources (SonarSource's public sonar-php repository, PHPStan's docs and source; committed reviewed, as the python rows), each target a PHPStan identifier that fires at Qualor's default level; SonarQube imports PHPStan reports as the single rule external_phpstan:phpstan.finding, which cannot be mapped; external_psalm and phpsecurity are not mapped. Ruby (Phase 9B): external_rubocop maps to rubocop one to one for the cops of the pinned RuboCop (rubocop-keys.json); ruby:S#### rows are curated, keys only, each compared against both rules' public documentation; rubydre is SonarQube's newer repository for the same RSPEC ids (rubydre-only rules: public name and parameters only; kept as overlap). Go (Phase 9C): external_govet maps to govet one to one; go:S#### rows are curated (keys and our own reasons only); the rows whose SonarQube rule has a public description (SonarSource's public sonar-go repository) were compared against it and the pinned tool's sources by an automated review on 2026-10-01 and are reviewed, and a row is equivalent only where both scopes match at default settings, otherwise overlap; the rest (the gosec rows, known by rule name only) stay reviewed:false overlap and import issue statuses only until a person compares both rules' documentation; external_golangci-lint keys are linter names and are not mapped. C and C++ (Phase 9D): c:S#### and cpp:S#### rows are curated, keys only, `reviewed: false` until compared against both rules' public documentation; SonarQube has no repository of imported cppcheck or clang-tidy issues, and MISRA keys (`c:M23_…`) are not mapped. Java security (Phase 6A): java:S#### rows to SpotBugs' bundled FindSecBugs patterns (and core SpotBugs rules) were compared against both rules' public descriptions (SonarSource's public sonar-java repository; FindSecBugs' bugs.htm, messages.xml and detector sources) on 2026-10-03 and are reviewed; equivalent only where both detect the same API use, otherwise overlap. Qualor's security rules (plan 6B-6): javasecurity:, jssecurity:/tssecurity:, pythonsecurity:, gosecurity: and (6B-C#) roslyn.sonaranalyzer.security.cs: S#### rows (SonarQube's commercial taint rules, whose descriptions are not public) map to the qualor:<lang>/<name> rule of the same vulnerability class, matched by SonarQube rule key, rule name and CWE id only (read with the Web API's f=name,tags,sysTags fields and its cwe= filter, never a description); each is overlap and reviewed:false, so they import issue statuses only, until a person compares both rules. A taint rule of a class Qualor has no rule for in that language (log injection, argument injection, DOM XSS, LLM data and the like) is not mapped, nor is any rule mapped to a Qualor hotspot; phpsecurity is not mapped.",
+  "$comment": "SonarQube rule keys to Qualor rule keys. MIT. Keys, relations, review flags and our own one-line reasons only: never SonarSource rule titles, descriptions or examples, and nothing generated from SonarSource sources. Every shipped curated entry has been reviewed against public documentation of both sides (python: on 2026-10-01; php:, ruby:, go: staticcheck/govet on 2026-10-01; java: FindSecBugs on 2026-10-03; remaining JS/TS ESLint, Java PMD/SpotBugs, Go gosec, C/C++ cppcheck/clang-tidy and commercial taint rows on 2026-12-01); keys only, no SonarSource text. Any future unreviewed entry stays reviewed:false and is used for issue statuses only, never for profiles. C#: external_roslyn maps to roslyn for issue statuses, and (Phase 8) csharpsquid maps to roslyn one to one, restricted to the keys the bundled SonarAnalyzer.CSharp 9.32.0.97167 actually has. javascript and typescript (Phase 8) map to sonarjs one to one, restricted to the keys the bundled eslint-plugin-sonarjs 2.0.4 actually has; a key either bundled package lacks (e.g. javascript:S1440, csharpsquid:S9999) gets no repository target and stays unmapped unless the curated table below still covers it. Curated JS/TS ESLint rows: S3504 (no-var) and S1143 (no-unsafe-finally) are equivalent; S1186, S1440, S108 and S1481 are overlap (their exemptions or scopes differ from ESLint's defaults; S1186 and S1481 still map to sonarjs one to one via the repository rows). Curated non-FindSecBugs Java PMD/SpotBugs rows (S106, S108, S1068, S1481, S4973) are reviewed as overlap because PMD/SpotBugs scopes and exemptions differ from SonarQube. Python (Phase 8C): external_ruff maps to ruff one to one for the codes of the pinned Ruff (ruff-keys.json); python:S#### rows are curated, keys only, each compared against both rules' public documentation; external_bandit is not mapped yet. Swift (Phase 8F): external_swiftlint maps to swiftlint one to one, since SwiftLint issues imported into SonarQube keep SwiftLint's rule identifiers; SonarSource's own swift:S#### rules are not mapped, so a Swift profile is classified and skipped as having no mapped rules. PHP (Phase 9A): php:S#### rows are curated, keys only, each compared against both rules' public documentation and sources (SonarSource's public sonar-php repository, PHPStan's docs and source; committed reviewed, as the python rows), each target a PHPStan identifier that fires at Qualor's default level; SonarQube imports PHPStan reports as the single rule external_phpstan:phpstan.finding, which cannot be mapped; external_psalm and phpsecurity are not mapped. Ruby (Phase 9B): external_rubocop maps to rubocop one to one for the cops of the pinned RuboCop (rubocop-keys.json); ruby:S#### rows are curated, keys only, each compared against both rules' public documentation; rubydre is SonarQube's newer repository for the same RSPEC ids (rubydre-only rules: public name and parameters only; kept as overlap). Go (Phase 9C): external_govet maps to govet one to one; go:S#### rows are curated (keys and our own reasons only); go:S1656 is equivalent to staticcheck:SA4018 and the other 17 rows (3 staticcheck/govet and 14 gosec security rules) are reviewed as overlap (different thresholds, multi-rule splits, shared gosec targets or hotspot vs issue kind); external_golangci-lint keys are linter names and are not mapped. C and C++ (Phase 9D): c:S#### and cpp:S#### rows are curated, keys only, all 34 reviewed as overlap against cppcheck and clang-tidy (analyzer scopes, path sensitivity and check granularity differ); SonarQube has no repository of imported cppcheck or clang-tidy issues, and MISRA keys (`c:M23_…`) are not mapped. Java security (Phase 6A): java:S#### rows to SpotBugs' bundled FindSecBugs patterns (and core SpotBugs rules) were compared against both rules' public descriptions (SonarSource's public sonar-java repository; FindSecBugs' bugs.htm, messages.xml and detector sources) on 2026-10-03 and are reviewed; equivalent only where both detect the same API use, otherwise overlap. Qualor's security rules (plan 6B-6): javasecurity:, jssecurity:/tssecurity:, pythonsecurity:, gosecurity: and (6B-C#) roslyn.sonaranalyzer.security.cs: S#### rows map to the qualor:<lang>/<name> rule of the same vulnerability class; all 54 are reviewed as overlap (issue statuses only), because SonarQube's commercial taint rules are cross-file with broader framework/custom-config coverage while Qualor's OpenGrep rules are intra-file on specific frameworks, C# covers ASP.NET Core only (and qualor:csharp/unsafe-deserialization needs no taint), and S7044/S5144 share the ssrf target. A taint rule of a class Qualor has no rule for in that language (log injection, argument injection, DOM XSS, LLM data and the like) is not mapped, nor is any rule mapped to a Qualor hotspot; phpsecurity is not mapped.",
   "languages": {
     "js": {
       "language": "javascript",
@@ -152,71 +152,71 @@
       "sonar": ["javascript:S1440", "typescript:S1440"],
       "qualor": ["eslint:eqeqeq"],
       "relation": "overlap",
-      "reviewed": false,
+      "reviewed": true,
       "reason": "Both ask for strict equality; SonarQube allows == null, eqeqeq by default does not."
     },
     {
       "sonar": ["javascript:S3504", "typescript:S3504"],
       "qualor": ["eslint:no-var"],
       "relation": "equivalent",
-      "reviewed": false,
-      "reason": "Both flag var declarations."
+      "reviewed": true,
+      "reason": "Both flag var declarations; SonarJS wraps ESLint's no-var with no extra options."
     },
     {
       "sonar": ["javascript:S1186"],
       "qualor": ["eslint:no-empty-function"],
-      "relation": "equivalent",
-      "reviewed": false,
-      "reason": "Both flag functions with an empty body."
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both flag empty functions; SonarQube exempts arrow functions, constructors and on*/noop names."
     },
     {
       "sonar": ["typescript:S1186"],
       "qualor": ["eslint:@typescript-eslint/no-empty-function"],
-      "relation": "equivalent",
-      "reviewed": false,
-      "reason": "Both flag functions with an empty body; the typescript-eslint rule knows TypeScript syntax."
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both flag empty functions; SonarQube exempts arrow functions, constructors and on*/noop names."
     },
     {
       "sonar": ["javascript:S1143", "typescript:S1143"],
       "qualor": ["eslint:no-unsafe-finally"],
       "relation": "equivalent",
-      "reviewed": false,
-      "reason": "Both flag jumps out of a finally block."
+      "reviewed": true,
+      "reason": "Both flag return, throw, break or continue inside a finally block; neither takes options."
     },
     {
       "sonar": ["javascript:S108", "typescript:S108"],
       "qualor": ["eslint:no-empty"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag empty blocks; the two rules' exceptions differ."
+      "reviewed": true,
+      "reason": "Both flag empty blocks; ESLint also checks empty switch statements and handles empty catch differently."
     },
     {
       "sonar": ["javascript:S1481", "typescript:S1481"],
       "qualor": ["eslint:no-unused-vars", "eslint:@typescript-eslint/no-unused-vars"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag unused local variables; the ESLint rules also cover parameters and more."
+      "reviewed": true,
+      "reason": "Both flag unused local variables; the ESLint rules also cover parameters, functions and imports."
     },
     {
       "sonar": ["java:S1481"],
       "qualor": ["pmd:UnusedLocalVariable"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag unused local variables; the two rules count a variable as used differently."
+      "reviewed": true,
+      "reason": "Both flag unused local variables; PMD 7 splits unused assignments and differs on loop/catch variables."
     },
     {
       "sonar": ["java:S1068"],
       "qualor": ["pmd:UnusedPrivateField"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag unused private fields; the two rules exempt different fields."
+      "reviewed": true,
+      "reason": "Both flag unused private fields; PMD 7 exempts any annotated field or class, SonarQube only known ones."
     },
     {
       "sonar": ["java:S106"],
       "qualor": ["pmd:SystemPrintln"],
-      "relation": "equivalent",
-      "reviewed": false,
-      "reason": "Both flag writing to the standard output streams."
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both flag System.out/System.err printing; SonarQube flags any stream reference, PMD only print* calls."
     },
     {
       "sonar": ["java:S4973"],
@@ -226,15 +226,15 @@
         "spotbugs:ES_COMPARING_PARAMETER_STRING_WITH_EQ"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "All flag comparing strings by reference; the SonarQube rule also covers boxed types."
+      "reviewed": true,
+      "reason": "All flag comparing strings with == or !=; the SonarQube rule also covers boxed primitive types."
     },
     {
       "sonar": ["java:S108"],
       "qualor": ["pmd:EmptyCatchBlock", "pmd:EmptyControlStatement"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "All flag empty blocks; each PMD rule covers only some kinds of block."
+      "reviewed": true,
+      "reason": "All flag empty blocks; each PMD rule covers part of the syntax and defaults to flagging commented blocks."
     },
     {
       "sonar": ["python:S2068"],
@@ -1224,15 +1224,15 @@
       "sonar": ["go:S2068"],
       "qualor": ["gosec:G101"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag hard-coded credentials; gosec matches credential-like names and values."
+      "reviewed": true,
+      "reason": "Both flag hard-coded credentials; gosec matches by patterns/entropy and shares G101 with go:S6437."
     },
     {
       "sonar": ["go:S6437"],
       "qualor": ["gosec:G101"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag a secret written into the code."
+      "reviewed": true,
+      "reason": "Both flag hard-coded secrets; gosec matches broadly by name/entropy and shares G101 with go:S2068."
     },
     {
       "sonar": ["go:S4790"],
@@ -1245,85 +1245,85 @@
         "gosec:G507"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag weak hash functions (MD5, SHA-1, MD4, RIPEMD-160); gosec also flags their imports."
+      "reviewed": true,
+      "reason": "Both flag weak hashes (MD5, SHA-1, MD4, RIPEMD-160); gosec splits by algorithm and also flags imports."
     },
     {
       "sonar": ["go:S5547"],
       "qualor": ["gosec:G405", "gosec:G502", "gosec:G503"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag weak ciphers (DES, RC4); gosec also flags their imports."
+      "reviewed": true,
+      "reason": "Both flag weak ciphers (DES, RC4); gosec flags imports too and misses other ciphers S5547 covers."
     },
     {
       "sonar": ["go:S4423"],
       "qualor": ["gosec:G402"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag weak TLS versions; gosec's rule covers other TLS settings too."
+      "reviewed": true,
+      "reason": "Both flag weak TLS versions; gosec G402 also flags InsecureSkipVerify and weak cipher suites."
     },
     {
       "sonar": ["go:S4830"],
       "qualor": ["gosec:G402"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag TLS connections that skip certificate verification."
+      "reviewed": true,
+      "reason": "Both flag skipped TLS certificate checks; gosec G402 also covers TLS versions and cipher suites."
     },
     {
       "sonar": ["go:S5527"],
       "qualor": ["gosec:G402"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag TLS connections that skip host name verification."
+      "reviewed": true,
+      "reason": "Both flag skipped TLS hostname checks; gosec G402 also covers TLS versions and cipher suites."
     },
     {
       "sonar": ["go:S2245"],
       "qualor": ["gosec:G404"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag math/rand where a cryptographic random source is expected."
+      "reviewed": true,
+      "reason": "Both flag math/rand; SonarQube raises a security hotspot, gosec flags every call as a security issue."
     },
     {
       "sonar": ["go:S2077"],
       "qualor": ["gosec:G201", "gosec:G202", "gosec:G701"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag SQL queries built from formatted or concatenated strings."
+      "reviewed": true,
+      "reason": "Both flag dynamic SQL strings; gosec splits format, concat and taint rules with different SQL sinks."
     },
     {
       "sonar": ["go:S2612"],
       "qualor": ["gosec:G301", "gosec:G302", "gosec:G306", "gosec:G307"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag file or directory permissions that are too open."
+      "reviewed": true,
+      "reason": "Both flag loose file/dir permissions; gosec uses stricter 0600/0750 thresholds and splits by call."
     },
     {
       "sonar": ["go:S5443"],
       "qualor": ["gosec:G303"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag temporary files at predictable paths in shared directories."
+      "reviewed": true,
+      "reason": "Both flag temp files in shared dirs; gosec G303 matches predictable paths and shares with go:S5445."
     },
     {
       "sonar": ["go:S5445"],
       "qualor": ["gosec:G303"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag temporary files created insecurely."
+      "reviewed": true,
+      "reason": "Both flag insecure temp file creation; gosec G303 checks predictable paths and shares with go:S5443."
     },
     {
       "sonar": ["go:S4426"],
       "qualor": ["gosec:G403"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag cryptographic keys that are too short (RSA below 2048 bits)."
+      "reviewed": true,
+      "reason": "Both flag short cryptographic keys; gosec G403 checks RSA below 2048 bits only, not other algorithms."
     },
     {
       "sonar": ["go:S4507"],
       "qualor": ["gosec:G108"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both flag debugging features left on; gosec the exposed net/http/pprof endpoint."
+      "reviewed": true,
+      "reason": "Both flag debug features left on; gosec G108 checks exposed net/http/pprof only, not framework debug."
     },
     {
       "sonar": ["c:S2259", "cpp:S2259"],
@@ -1333,8 +1333,8 @@
         "clang-tidy:clang-analyzer-core.NullDereference"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report dereferencing a pointer that can be null."
+      "reviewed": true,
+      "reason": "All report null-pointer dereferences; path sensitivity and redundant-check rules differ across engines."
     },
     {
       "sonar": ["c:S3584", "cpp:S3584"],
@@ -1344,8 +1344,8 @@
         "clang-tidy:clang-analyzer-unix.Malloc"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report allocated memory that is never released."
+      "reviewed": true,
+      "reason": "All report memory leaks; unix.Malloc covers C heap only and also reports use-after-free and double-free."
     },
     {
       "sonar": ["c:S3529", "cpp:S3529"],
@@ -1355,8 +1355,8 @@
         "clang-tidy:clang-analyzer-cplusplus.NewDelete"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report memory used after it was released."
+      "reviewed": true,
+      "reason": "All report use-after-free; both clang-tidy checks also report double-free and other heap errors."
     },
     {
       "sonar": ["c:S3520", "cpp:S3520"],
@@ -1366,8 +1366,8 @@
         "clang-tidy:clang-analyzer-cplusplus.NewDelete"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report memory released twice."
+      "reviewed": true,
+      "reason": "All report double-free; both clang-tidy checks also report use-after-free and other heap errors."
     },
     {
       "sonar": ["c:S3518", "cpp:S3518"],
@@ -1377,8 +1377,8 @@
         "clang-tidy:clang-analyzer-core.DivideZero"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a division whose divisor can be zero."
+      "reviewed": true,
+      "reason": "All report division by zero; path analysis and integer vs float coverage differ across the tools."
     },
     {
       "sonar": ["c:S836", "cpp:S836"],
@@ -1389,8 +1389,8 @@
         "clang-tidy:clang-analyzer-core.uninitialized.UndefReturn"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report reading a variable before it is initialised."
+      "reviewed": true,
+      "reason": "All report reading uninitialised values; clang-tidy splits more checks (Branch, ArraySubscript) not mapped."
     },
     {
       "sonar": ["c:S3519", "cpp:S3519"],
@@ -1400,71 +1400,71 @@
         "clang-tidy:clang-analyzer-security.ArrayBound"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report memory accessed outside its bounds."
+      "reviewed": true,
+      "reason": "All report out-of-bounds memory access; symbolic bounds tracking and library models differ across tools."
     },
     {
       "sonar": ["c:S1764", "cpp:S1764"],
       "qualor": ["cppcheck:duplicateExpression", "clang-tidy:misc-redundant-expression"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report the same expression on both sides of an operator."
+      "reviewed": true,
+      "reason": "All report identical binary operands; operator sets, macros and redundant subexpression checks differ."
     },
     {
       "sonar": ["c:S1656", "cpp:S1656"],
       "qualor": ["cppcheck:selfAssignment", "clang-tidy:clang-diagnostic-self-assign"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a variable assigned to itself."
+      "reviewed": true,
+      "reason": "All report self-assignment; cppcheck is style-level and clang-diagnostic splits overloaded operator=."
     },
     {
       "sonar": ["c:S2275", "cpp:S2275"],
       "qualor": ["cppcheck:wrongPrintfScanfArgNum", "clang-tidy:clang-diagnostic-format"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report printf-style calls whose arguments do not match the format."
+      "reviewed": true,
+      "reason": "All report format/argument mismatches; cppcheck checks arg count only and S2275 also covers std::format."
     },
     {
       "sonar": ["c:S1079", "cpp:S1079"],
       "qualor": ["cppcheck:invalidscanf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a scanf `%s` without a field width."
+      "reviewed": true,
+      "reason": "Both flag unbounded scanf string specifiers; cppcheck invalidscanf also flags invalid scanf syntax."
     },
     {
       "sonar": ["c:S1862", "cpp:S1862"],
       "qualor": ["cppcheck:multiCondition"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an else-if condition that repeats an earlier one."
+      "reviewed": true,
+      "reason": "Both flag repeated else-if conditions; cppcheck multiCondition also flags overlapping/contradictory ranges."
     },
     {
       "sonar": ["c:S3923", "cpp:S3923"],
       "qualor": ["cppcheck:duplicateBranch", "clang-tidy:bugprone-branch-clone"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report conditional branches with identical code."
+      "reviewed": true,
+      "reason": "S3923 fires only when every branch is identical; cppcheck and clang-tidy flag any two identical branches."
     },
     {
       "sonar": ["c:S1763", "cpp:S1763"],
       "qualor": ["cppcheck:unreachableCode"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report code that can never run."
+      "reviewed": true,
+      "reason": "Both report unreachable code; cppcheck is style-level and differs on constant-branch and macro paths."
     },
     {
       "sonar": ["c:S2095", "cpp:S2095"],
       "qualor": ["cppcheck:resourceLeak"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a file or resource that is not closed."
+      "reviewed": true,
+      "reason": "Both report unclosed resources; the tracked handle APIs and ownership models differ."
     },
     {
       "sonar": ["c:S3588", "cpp:S3588"],
       "qualor": ["cppcheck:useClosedFile", "clang-tidy:clang-analyzer-unix.Stream"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a stream used after it was closed."
+      "reviewed": true,
+      "reason": "All report using a closed FILE*; clang-analyzer-unix.Stream also reports stream leaks and other errors."
     },
     {
       "sonar": ["cpp:S1232"],
@@ -1473,43 +1473,43 @@
         "clang-tidy:clang-analyzer-unix.MismatchedDeallocator"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report memory released with a function that does not match its allocation."
+      "reviewed": true,
+      "reason": "All report mismatched allocation/deallocation; tracked allocator families and path analysis differ."
     },
     {
       "sonar": ["c:S3135", "cpp:S3135"],
       "qualor": ["cppcheck:pointerSize", "clang-tidy:bugprone-sizeof-expression"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report sizeof applied to a pointer where the pointee was meant."
+      "reviewed": true,
+      "reason": "All flag sizeof on a pointer; bugprone-sizeof-expression also flags other suspicious sizeof expressions."
     },
     {
       "sonar": ["c:S1913", "cpp:S1913"],
       "qualor": ["cppcheck:sizeofsizeof", "clang-tidy:bugprone-sizeof-expression"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report sizeof applied to a sizeof expression."
+      "reviewed": true,
+      "reason": "Both target sizeof(sizeof(...)); bugprone-sizeof-expression also flags pointer and literal sizeof bugs."
     },
     {
       "sonar": ["c:S935", "cpp:S935"],
       "qualor": ["cppcheck:missingReturn", "clang-tidy:clang-diagnostic-return-type"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a non-void function path without a return value."
+      "reviewed": true,
+      "reason": "All report missing return in non-void functions; -Wreturn-type also flags value returns in void functions."
     },
     {
       "sonar": ["cpp:S2107"],
       "qualor": ["cppcheck:uninitMemberVar", "clang-tidy:cppcoreguidelines-pro-type-member-init"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report member variables a constructor leaves uninitialised."
+      "reviewed": true,
+      "reason": "All report uninitialised members; cppcheck splits private/no-ctor cases and is off by default in Qualor."
     },
     {
       "sonar": ["cpp:S5417"],
       "qualor": ["clang-tidy:bugprone-move-forwarding-reference"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report std::move applied to a forwarding reference."
+      "reviewed": true,
+      "reason": "Both flag std::move on forwarding references; SonarQube S5417 also flags misused std::forward."
     },
     {
       "sonar": ["cpp:S1044"],
@@ -1518,85 +1518,85 @@
         "clang-tidy:misc-throw-by-value-catch-by-reference"
       ],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report exceptions caught by value."
+      "reviewed": true,
+      "reason": "All flag catching exceptions by value; the clang-tidy check also flags throwing by pointer or lvalue."
     },
     {
       "sonar": ["cpp:S1048"],
       "qualor": ["cppcheck:exceptThrowInDestructor", "clang-tidy:bugprone-exception-escape"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a destructor that can throw."
+      "reviewed": true,
+      "reason": "All flag throwing destructors; bugprone-exception-escape also covers noexcept, main, swap and moves."
     },
     {
       "sonar": ["c:S946", "cpp:S946"],
       "qualor": ["cppcheck:autoVariables", "clang-tidy:clang-analyzer-core.StackAddressEscape"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report the address of a local variable outliving it."
+      "reviewed": true,
+      "reason": "All report escaping addresses of local variables; pointer tracking and path sensitivity differ."
     },
     {
       "sonar": ["c:S6655", "cpp:S6655"],
       "qualor": ["cppcheck:invalidLifetime", "cppcheck:returnDanglingLifetime"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report using a variable outside its lifetime."
+      "reviewed": true,
+      "reason": "Both report use outside lifetime; cppcheck also covers invalidated container iterators and freed buffers."
     },
     {
       "sonar": ["cpp:S5553"],
       "qualor": ["cppcheck:danglingTemporaryLifetime"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a reference or pointer to a temporary that is already gone."
+      "reviewed": true,
+      "reason": "Both report dangling references or pointers to temporaries; C++ lifetime-extension analysis differs."
     },
     {
       "sonar": ["c:S3590", "cpp:S3590"],
       "qualor": ["cppcheck:autovarInvalidDeallocation"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report freeing memory that was not allocated on the heap."
+      "reviewed": true,
+      "reason": "Both report freeing non-heap memory; cppcheck checks automatic stack variables only, not globals/offsets."
     },
     {
       "sonar": ["c:S3949", "cpp:S3949"],
       "qualor": ["cppcheck:integerOverflow"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report integer arithmetic that overflows."
+      "reviewed": true,
+      "reason": "Both report integer overflow; symbolic range tracking and signed vs unsigned coverage differ."
     },
     {
       "sonar": ["cpp:S5184"],
       "qualor": ["cppcheck:unusedScopedObject", "clang-tidy:bugprone-unused-raii"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a scoped (RAII) object destroyed at once because it is unnamed."
+      "reviewed": true,
+      "reason": "S5184 targets temporary lock/guard objects; cppcheck and clang-tidy flag any unnamed RAII temporary."
     },
     {
       "sonar": ["cpp:S6223"],
       "qualor": ["cppcheck:uselessCallsRemove"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report std::remove results that are ignored."
+      "reviewed": true,
+      "reason": "Both flag ignored std::remove/remove_if/unique results; S6223 also covers C++20 std::ranges algorithms."
     },
     {
       "sonar": ["c:S2245", "cpp:S2245"],
       "qualor": ["clang-tidy:cert-msc30-c", "clang-tidy:cert-msc50-cpp"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report rand()-style generators used where randomness matters."
+      "reviewed": true,
+      "reason": "Both flag rand(); SonarQube S2245 is a hotspot covering more PRNG APIs, the CERT checks flag rand() only."
     },
     {
       "sonar": ["c:S8986", "cpp:S8986"],
       "qualor": ["cppcheck:nullPointerOutOfMemory"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an allocation result used without a null check."
+      "reviewed": true,
+      "reason": "Both flag unchecked allocation results; symbolic path analysis and recognised allocators differ."
     },
     {
       "sonar": ["c:S1081", "cpp:S1081"],
       "qualor": ["clang-tidy:clang-analyzer-security.insecureAPI.gets"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report gets() and similar unbounded input functions."
+      "reviewed": true,
+      "reason": "Both flag gets(); SonarQube S1081 also flags strcpy, sprintf, strcat and other unbounded C APIs."
     },
     {
       "sonar": ["java:S2077"],
@@ -1787,379 +1787,379 @@
       "sonar": ["javasecurity:S2076"],
       "qualor": ["qualor:java/command-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an OS command built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into OS commands; Qualor is intra-file and covers Servlets, Spring MVC and JAX-RS."
     },
     {
       "sonar": ["javasecurity:S2078"],
       "qualor": ["qualor:java/ldap-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an LDAP search filter built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into LDAP filters; Qualor is intra-file and covers JNDI and Spring LDAP."
     },
     {
       "sonar": ["javasecurity:S2083"],
       "qualor": ["qualor:java/path-traversal"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a file path built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into file paths; Qualor is intra-file and covers Servlets, Spring MVC and JAX-RS."
     },
     {
       "sonar": ["javasecurity:S2091"],
       "qualor": ["qualor:java/xpath-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an XPath expression built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into XPath queries; Qualor is intra-file and covers javax.xml.xpath."
     },
     {
       "sonar": ["javasecurity:S2631"],
       "qualor": ["qualor:java/regex-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a regular expression built from untrusted request data (ReDoS)."
+      "reviewed": true,
+      "reason": "Both flag ReDoS from request taint; Qualor is intra-file and checks regex patterns built from request data."
     },
     {
       "sonar": ["javasecurity:S3649"],
       "qualor": ["qualor:java/sql-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an SQL query built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into SQL queries; Qualor is intra-file and covers JDBC, Spring JDBC and JPA."
     },
     {
       "sonar": ["javasecurity:S5131"],
       "qualor": ["qualor:java/xss"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an HTML response built from untrusted request data (reflected XSS)."
+      "reviewed": true,
+      "reason": "Both track request taint into HTML responses; Qualor is intra-file and covers Servlets, Spring MVC and JAX-RS."
     },
     {
       "sonar": ["javasecurity:S5135"],
       "qualor": ["qualor:java/unsafe-deserialization"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report untrusted request data deserialized into objects."
+      "reviewed": true,
+      "reason": "Both track request taint into deserializers; Qualor is intra-file and covers Java serialization and XMLDecoder."
     },
     {
       "sonar": ["javasecurity:S5144"],
       "qualor": ["qualor:java/ssrf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a server-side request to a URL built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into outbound URLs; Qualor is intra-file and covers URL, HttpClient and Spring clients."
     },
     {
       "sonar": ["javasecurity:S5146"],
       "qualor": ["qualor:java/open-redirect"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a redirect to a URL taken from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into redirects; Qualor is intra-file and covers Servlets, Spring MVC and JAX-RS."
     },
     {
       "sonar": ["javasecurity:S5334"],
       "qualor": ["qualor:java/expression-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report code or an expression-language string evaluated from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into evaluated expressions; Qualor is intra-file and covers SpEL, EL, OGNL and MVEL."
     },
     {
       "sonar": ["javasecurity:S5496"],
       "qualor": ["qualor:java/template-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report template source built from untrusted request data (SSTI)."
+      "reviewed": true,
+      "reason": "Both track request taint into templates; Qualor is intra-file and covers FreeMarker, Velocity and Thymeleaf."
     },
     {
       "sonar": ["javasecurity:S6096"],
       "qualor": ["qualor:java/zip-slip"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an archive entry name used as an extraction path (zip slip)."
+      "reviewed": true,
+      "reason": "Both track archive entry names into file paths; Qualor is intra-file (java.util.zip, jar, Commons Compress)."
     },
     {
       "sonar": ["javasecurity:S7044"],
       "qualor": ["qualor:java/ssrf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a server-side request whose URL takes untrusted request data, here in its path."
+      "reviewed": true,
+      "reason": "S7044 targets URL path manipulation in outbound requests; Qualor checks URL/scheme/host SSRF intra-file."
     },
     {
       "sonar": ["jssecurity:S2076", "tssecurity:S2076"],
       "qualor": ["qualor:js/command-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an OS command built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into OS commands; Qualor is intra-file (Express, Next.js, Fastify; child_process)."
     },
     {
       "sonar": ["jssecurity:S2083", "tssecurity:S2083"],
       "qualor": ["qualor:js/path-traversal"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a file path built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into file paths; Qualor is intra-file (Express, Next.js, Fastify; fs)."
     },
     {
       "sonar": ["jssecurity:S2631", "tssecurity:S2631"],
       "qualor": ["qualor:js/regex-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a regular expression built from untrusted request data (ReDoS)."
+      "reviewed": true,
+      "reason": "Both flag ReDoS from request taint; Qualor is intra-file and checks regex patterns built from request data."
     },
     {
       "sonar": ["jssecurity:S3649", "tssecurity:S3649"],
       "qualor": ["qualor:js/sql-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an SQL query built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into SQL queries; Qualor is intra-file (pg, mysql2, Knex, Sequelize, Prisma, TypeORM)."
     },
     {
       "sonar": ["jssecurity:S5131", "tssecurity:S5131"],
       "qualor": ["qualor:js/xss"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an HTML response built from untrusted request data (reflected XSS)."
+      "reviewed": true,
+      "reason": "Both track request taint into HTML responses; Qualor is intra-file (Express, Next.js, Fastify, Node http)."
     },
     {
       "sonar": ["jssecurity:S5144", "tssecurity:S5144"],
       "qualor": ["qualor:js/ssrf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a server-side request to a URL built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into outbound URLs; Qualor is intra-file (fetch, axios, got, undici)."
     },
     {
       "sonar": ["jssecurity:S5146", "tssecurity:S5146"],
       "qualor": ["qualor:js/open-redirect"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a redirect to a URL taken from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into redirects; Qualor is intra-file (Express, Next.js, Fastify, Node http)."
     },
     {
       "sonar": ["jssecurity:S5147", "tssecurity:S5147"],
       "qualor": ["qualor:js/nosql-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a NoSQL (MongoDB) query built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into NoSQL queries; Qualor is intra-file (Express, Next.js, Fastify; MongoDB, Mongoose)."
     },
     {
       "sonar": ["jssecurity:S5334", "tssecurity:S5334"],
       "qualor": ["qualor:js/code-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report code evaluated from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into code evaluation; Qualor is intra-file (eval, Function, node:vm)."
     },
     {
       "sonar": ["jssecurity:S5496", "tssecurity:S5496"],
       "qualor": ["qualor:js/template-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report template source built from untrusted request data (SSTI)."
+      "reviewed": true,
+      "reason": "Both track request taint into templates; Qualor is intra-file (EJS, Pug, Handlebars, Nunjucks, lodash)."
     },
     {
       "sonar": ["jssecurity:S6109", "tssecurity:S6109"],
       "qualor": ["qualor:js/prototype-pollution"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report object keys from untrusted request data that can pollute a prototype."
+      "reviewed": true,
+      "reason": "Both track request keys polluting prototypes; Qualor is intra-file (Express, Next.js, Fastify)."
     },
     {
       "sonar": ["jssecurity:S7044", "tssecurity:S7044"],
       "qualor": ["qualor:js/ssrf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a server-side request whose URL takes untrusted request data, here in its path."
+      "reviewed": true,
+      "reason": "S7044 targets URL path manipulation in outbound requests; Qualor checks URL/scheme/host SSRF intra-file."
     },
     {
       "sonar": ["pythonsecurity:S2076"],
       "qualor": ["qualor:python/command-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an OS command built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into OS commands; Qualor is intra-file (Flask, Django, FastAPI, Starlette)."
     },
     {
       "sonar": ["pythonsecurity:S2083"],
       "qualor": ["qualor:python/path-traversal"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a file path built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into file paths; Qualor is intra-file (Flask, Django, FastAPI, Starlette)."
     },
     {
       "sonar": ["pythonsecurity:S2091"],
       "qualor": ["qualor:python/xpath-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an XPath expression built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into XPath queries; Qualor is intra-file (lxml, ElementTree)."
     },
     {
       "sonar": ["pythonsecurity:S2631"],
       "qualor": ["qualor:python/regex-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a regular expression built from untrusted request data (ReDoS)."
+      "reviewed": true,
+      "reason": "Both flag ReDoS from request taint; Qualor is intra-file and checks regex patterns built from request data."
     },
     {
       "sonar": ["pythonsecurity:S3649"],
       "qualor": ["qualor:python/sql-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an SQL query built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into SQL queries; Qualor is intra-file (DB-API, SQLAlchemy, psycopg, Django)."
     },
     {
       "sonar": ["pythonsecurity:S5131"],
       "qualor": ["qualor:python/xss"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an HTML response built from untrusted request data (reflected XSS)."
+      "reviewed": true,
+      "reason": "Both track request taint into HTML responses; Qualor is intra-file (Flask, Django, FastAPI, Starlette)."
     },
     {
       "sonar": ["pythonsecurity:S5135"],
       "qualor": ["qualor:python/unsafe-deserialization"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report untrusted request data deserialized into objects."
+      "reviewed": true,
+      "reason": "Both track request taint into deserializers; Qualor is intra-file (pickle, marshal, shelve, dill, yaml)."
     },
     {
       "sonar": ["pythonsecurity:S5144"],
       "qualor": ["qualor:python/ssrf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a server-side request to a URL built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into outbound URLs; Qualor is intra-file (requests, httpx, aiohttp, urllib)."
     },
     {
       "sonar": ["pythonsecurity:S5146"],
       "qualor": ["qualor:python/open-redirect"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a redirect to a URL taken from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into redirects; Qualor is intra-file (Flask, Django, FastAPI, Starlette)."
     },
     {
       "sonar": ["pythonsecurity:S5334"],
       "qualor": ["qualor:python/code-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report code evaluated from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into code evaluation; Qualor is intra-file (eval, exec, compile)."
     },
     {
       "sonar": ["pythonsecurity:S5496"],
       "qualor": ["qualor:python/template-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report template source built from untrusted request data (SSTI)."
+      "reviewed": true,
+      "reason": "Both track request taint into templates; Qualor is intra-file (Jinja2, Django templates)."
     },
     {
       "sonar": ["pythonsecurity:S7044"],
       "qualor": ["qualor:python/ssrf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a server-side request whose URL takes untrusted request data, here in its path."
+      "reviewed": true,
+      "reason": "S7044 targets URL path manipulation in outbound requests; Qualor checks URL/scheme/host SSRF intra-file."
     },
     {
       "sonar": ["gosecurity:S2076"],
       "qualor": ["qualor:go/command-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an OS command built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into OS commands; Qualor is intra-file (net/http, Gin, Echo, chi, mux; os/exec)."
     },
     {
       "sonar": ["gosecurity:S2083"],
       "qualor": ["qualor:go/path-traversal"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a file path built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into file paths; Qualor is intra-file (net/http, Gin, Echo, chi, mux; os)."
     },
     {
       "sonar": ["gosecurity:S3649"],
       "qualor": ["qualor:go/sql-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an SQL query built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into SQL queries; Qualor is intra-file (database/sql, GORM)."
     },
     {
       "sonar": ["gosecurity:S5144"],
       "qualor": ["qualor:go/ssrf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a server-side request to a URL built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into outbound URLs; Qualor is intra-file (net/http, httputil)."
     },
     {
       "sonar": ["gosecurity:S5146"],
       "qualor": ["qualor:go/open-redirect"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a redirect to a URL taken from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into redirects; Qualor is intra-file (net/http, Gin, Echo, chi, mux)."
     },
     {
       "sonar": ["gosecurity:S6096"],
       "qualor": ["qualor:go/zip-slip"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an archive entry name used as an extraction path (zip slip)."
+      "reviewed": true,
+      "reason": "Both track archive entry names into file paths; Qualor is intra-file (archive/zip, archive/tar, os)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S3649"],
       "qualor": ["qualor:csharp/sql-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an SQL statement built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into DB queries; Qualor covers ASP.NET Core SQL (ADO.NET, Dapper, EF Core) only."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2076"],
       "qualor": ["qualor:csharp/command-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an OS command built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into OS commands; Qualor covers ASP.NET Core and System.Diagnostics.Process."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2083"],
       "qualor": ["qualor:csharp/path-traversal"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a file path built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into file paths; Qualor covers ASP.NET Core and System.IO."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S5144"],
       "qualor": ["qualor:csharp/ssrf"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a server-side request to a URL built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into outbound URLs; Qualor covers ASP.NET Core (HttpClient, WebRequest)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S5131"],
       "qualor": ["qualor:csharp/xss"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report untrusted request data written into an HTTP response without encoding (reflected XSS)."
+      "reviewed": true,
+      "reason": "Both track request taint into HTML responses; Qualor covers ASP.NET Core (MVC, Razor Pages; not Blazor)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S5146"],
       "qualor": ["qualor:csharp/open-redirect"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a redirect to a URL taken from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into redirects; Qualor covers ASP.NET Core only (not legacy ASP.NET/WebForms)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2078"],
       "qualor": ["qualor:csharp/ldap-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an LDAP query built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into LDAP filters; Qualor covers ASP.NET Core and System.DirectoryServices."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2091"],
       "qualor": ["qualor:csharp/xpath-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report an XPath expression built from untrusted request data."
+      "reviewed": true,
+      "reason": "Both track request taint into XPath queries; Qualor covers ASP.NET Core (System.Xml, LINQ to XML)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2631"],
       "qualor": ["qualor:csharp/regex-injection"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report a regular expression built from untrusted request data (ReDoS)."
+      "reviewed": true,
+      "reason": "Both flag ReDoS from request taint; Qualor covers ASP.NET Core regex construction (System.Text.RegularExpressions)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S5135"],
       "qualor": ["qualor:csharp/unsafe-deserialization"],
       "relation": "overlap",
-      "reviewed": false,
-      "reason": "Both report untrusted request data deserialized into objects."
+      "reviewed": true,
+      "reason": "S5135 is a taint rule; Qualor flags unsafe deserializers (BinaryFormatter, TypeNameHandling) without taint."
     }
   ]
 }

@@ -35,22 +35,31 @@ const profile = (over: Partial<SonarProfileData> = {}): SonarProfileData => ({
   complete: true,
   ...over,
 });
-/** The shipped table with every curated entry reviewed, as after the user's review. */
-const reviewed = loadSonarMapping({
+/** The shipped table with one synthetic unreviewed equivalent row for pending-review tests. */
+const withPending = loadSonarMapping({
   ...structuredClone(raw),
-  rules: raw.rules.map((r) => ({ ...r, reviewed: true })),
+  rules: [
+    ...raw.rules,
+    {
+      sonar: ['typescript:S0001'],
+      qualor: ['eslint:no-pending-example'],
+      relation: 'equivalent',
+      reviewed: false,
+      reason: 'Synthetic row for the unreviewed path.',
+    },
+  ],
 });
 
 describe('planProfile (import-sonarqube.md §7)', () => {
   it('turns on reviewed equivalents of active rules and off those the profile leaves off', () => {
     // S3504 and S3776 are also real sonarjs 2.0.4 keys (Phase 8), so each gets a repository row
-    // (always reviewed) alongside, or instead of, its curated table target (§6.2).
+    // (always reviewed) alongside, or instead of, its curated table target (§6.2). S1143 is a
+    // reviewed equivalent curated row (eslint:no-unsafe-finally).
     const plan = planProfile(
       profile({
         active: [rule('typescript:S3504')],
         inactive: ['typescript:S1143', 'typescript:S3776'],
       }),
-      reviewed,
     );
     expect(plan.skip).toBeNull();
     expect(plan.language).toBe('typescript');
@@ -69,11 +78,10 @@ describe('planProfile (import-sonarqube.md §7)', () => {
   });
 
   it('never uses unreviewed entries for profiles, and lists them as pending review', () => {
-    // S1143 is curated-table only (not a real sonarjs key), so it stays pending review here.
-    const plan = planProfile(profile({ active: [rule('typescript:S1143')] }));
+    const plan = planProfile(profile({ active: [rule('typescript:S0001')] }), withPending);
     expect(plan.rows).toEqual([]);
     expect(plan.skip).toBe('no_mapped_rules');
-    expect(plan.stats.pendingReview).toEqual(['typescript:S1143']);
+    expect(plan.stats.pendingReview).toEqual(['typescript:S0001']);
   });
 
   it('keeps overlap targets out of profiles and lists unmapped rules with their names', () => {
@@ -83,7 +91,6 @@ describe('planProfile (import-sonarqube.md §7)', () => {
       profile({
         active: [rule('typescript:S108'), rule('typescript:S1440'), rule('typescript:S9999')],
       }),
-      reviewed,
     );
     expect(plan.rows).toEqual([]);
     expect(plan.stats.statusOnly).toEqual(['typescript:S108', 'typescript:S1440']);
@@ -97,26 +104,23 @@ describe('planProfile (import-sonarqube.md §7)', () => {
     // since Phase 8, also a real sonarjs key (equivalent, repository). usable() (plan.ts) filters
     // to relation === 'equivalent', so only sonarjs:S1481 becomes a row; the curated overlap
     // targets never do, whatever their review state.
-    const js = planProfile(profile({ active: [rule('javascript:S1481')] }), reviewed);
+    const js = planProfile(profile({ active: [rule('javascript:S1481')] }));
     expect(js.rows).toEqual([{ ruleKey: 'sonarjs:S1481', active: true, severityOverride: null }]);
     expect(js.stats).toMatchObject({ mapped: 1, statusOnly: [], pendingReview: [] });
 
-    const ts = planProfile(profile({ active: [rule('typescript:S1481')] }), reviewed);
+    const ts = planProfile(profile({ active: [rule('typescript:S1481')] }));
     expect(ts.rows).toEqual([{ ruleKey: 'sonarjs:S1481', active: true, severityOverride: null }]);
   });
 
-  it('gives a TypeScript profile the typescript-eslint rule of S1186, plus the shared sonarjs rule', () => {
-    // S1186 is also a real sonarjs key (Phase 8), shared by both languages' repository rows.
-    const ts = planProfile(profile({ active: [rule('typescript:S1186')] }), reviewed);
-    expect(ts.rows.map((r) => r.ruleKey)).toEqual([
-      'eslint:@typescript-eslint/no-empty-function',
-      'sonarjs:S1186',
-    ]);
+  it('activates only the equivalent sonarjs rule of S1186, keeping its stricter ESLint targets status-only', () => {
+    // S1186 is a real sonarjs key (equivalent, repository) while the curated ESLint targets are
+    // reviewed overlaps (SonarQube S1186 exempts arrow functions, constructors and on*/noop names).
+    const ts = planProfile(profile({ active: [rule('typescript:S1186')] }));
+    expect(ts.rows.map((r) => r.ruleKey)).toEqual(['sonarjs:S1186']);
     const js = planProfile(
       profile({ language: 'js', active: [rule('javascript:S1186', { language: 'js' })] }),
-      reviewed,
     );
-    expect(js.rows.map((r) => r.ruleKey)).toEqual(['eslint:no-empty-function', 'sonarjs:S1186']);
+    expect(js.rows.map((r) => r.ruleKey)).toEqual(['sonarjs:S1186']);
   });
 
   it('lets an active rule win over one left off with the same target', () => {
@@ -199,7 +203,7 @@ describe('planProfile (import-sonarqube.md §7)', () => {
     expect(planProfile(profile({ name: 'qualor  WAY' })).skip).toBe('name_reserved');
     expect(planProfile(profile({ name: 'x'.repeat(101) })).skip).toBe('name_invalid');
     expect(planProfile(profile({ name: '   ' })).skip).toBe('name_invalid');
-    expect(planProfile(profile({ complete: false }), reviewed).skip).toBe('rules_not_all_read');
+    expect(planProfile(profile({ complete: false })).skip).toBe('rules_not_all_read');
   });
 
   it('gives a C# profile the roslyn row, one to one (§6.1, Phase 8)', () => {
@@ -312,11 +316,11 @@ describe('planProfile (import-sonarqube.md §7)', () => {
   });
 
   it('classifies the active rules of a skipped profile too, so its counts add up', () => {
-    // S1143 (curated only, unreviewed) -> pending review; S1440 (curated only, overlap) ->
+    // S0001 (synthetic unreviewed equivalent) -> pending review; S1440 (curated only, overlap) ->
     // status only; S9999 (neither source) -> unmapped; external_eslint_repo:no-var (repository,
     // always reviewed) -> mapped.
     const active = [
-      rule('typescript:S1143'),
+      rule('typescript:S0001'),
       rule('typescript:S1440'),
       rule('typescript:S9999'),
       rule('external_eslint_repo:no-var'),
@@ -332,19 +336,19 @@ describe('planProfile (import-sonarqube.md §7)', () => {
       { complete: false },
       {},
     ] satisfies Partial<SonarProfileData>[]) {
-      const p = planProfile(profile({ active, ...over }));
+      const p = planProfile(profile({ active, ...over }), withPending);
       expect(p.stats.active, JSON.stringify(over)).toBe(4);
       expect(add(p), JSON.stringify(over)).toBe(4);
       expect(p.stats).toMatchObject({
         mapped: 1,
-        pendingReview: ['typescript:S1143'],
+        pendingReview: ['typescript:S0001'],
         statusOnly: ['typescript:S1440'],
         unmapped: [{ key: 'typescript:S9999', name: 'Rule typescript:S9999' }],
       });
       if (p.skip !== null) expect(p.rows).toEqual([]);
     }
     // A language Qualor does not analyse is not classified: nothing of it is counted.
-    const abap = planProfile(profile({ language: 'abap', active }));
+    const abap = planProfile(profile({ language: 'abap', active }), withPending);
     expect(abap.skip).toBe('language_unsupported');
     expect(add(abap)).toBe(0);
     expect(abap.stats.active).toBe(0);
@@ -353,7 +357,6 @@ describe('planProfile (import-sonarqube.md §7)', () => {
   it('lists customised parameters as not imported', () => {
     const plan = planProfile(
       profile({ active: [rule('typescript:S3504', { paramsCustomised: true })] }),
-      reviewed,
     );
     expect(plan.stats.parametersNotImported).toEqual(['typescript:S3504']);
   });
@@ -363,7 +366,6 @@ describe('planProfile (import-sonarqube.md §7)', () => {
     // is disabled by default in SonarAnalyzer.CSharp; S1481 is enabled.
     const ts = planProfile(
       profile({ active: [rule('typescript:S1192'), rule('typescript:S1871')] }),
-      reviewed,
     );
     expect(ts.stats.mapped).toBe(2);
     expect(ts.stats.mappedNotRun).toEqual(['typescript:S1192']);
@@ -379,10 +381,7 @@ describe('planProfile (import-sonarqube.md §7)', () => {
     );
     expect(cs.stats.mappedNotRun).toEqual(['csharpsquid:S107']);
     // A rule mapped to the project's own ESLint is assumed to run.
-    const eslint = planProfile(
-      profile({ active: [rule('external_eslint_repo:no-console')] }),
-      reviewed,
-    );
+    const eslint = planProfile(profile({ active: [rule('external_eslint_repo:no-console')] }));
     expect(eslint.stats.mapped).toBe(1);
     expect(eslint.stats.mappedNotRun).toEqual([]);
   });
@@ -399,15 +398,13 @@ describe('planProfile (import-sonarqube.md §7)', () => {
           java('java:S1481'),
         ],
       }),
-      reviewed,
     );
     expect(plan.rows.map((r) => r.ruleKey)).toEqual([
-      'pmd:SystemPrintln',
       'pmd:UnusedLocalVariable',
       'spotbugs:NP_NULL_ON_SOME_PATH',
     ]);
-    expect(plan.stats.statusOnly).toEqual(['java:S1481']);
-    const ts = planProfile(profile({ active: [rule('findbugs:NP_NULL_ON_SOME_PATH')] }), reviewed);
+    expect(plan.stats.statusOnly).toEqual(['java:S106', 'java:S1481']);
+    const ts = planProfile(profile({ active: [rule('findbugs:NP_NULL_ON_SOME_PATH')] }));
     expect(ts.stats.statusOnly).toEqual(['findbugs:NP_NULL_ON_SOME_PATH']);
     expect(ts.skip).toBe('no_mapped_rules');
   });
