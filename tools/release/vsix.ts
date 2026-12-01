@@ -84,7 +84,7 @@ export function zipEntries(zip: Buffer): Map<string, Buffer> {
 }
 
 /** The attributes of the manifest's `<Identity …/>`: Id, Publisher, Version (vss-extension.json). */
-function identity(manifest: string): Record<string, string> {
+export function identity(manifest: string): Record<string, string> {
   const element = /<Identity\b([^>]*)>/.exec(manifest)?.[1] ?? '';
   return Object.fromEntries(
     [...element.matchAll(/\s([\w:]+)="([^"]*)"/g)].map((m) => [m[1] ?? '', m[2] ?? '']),
