@@ -25,7 +25,10 @@ the content type.
 
 ## Upload a file
 
-The project must exist. An upload does not create it.
+`qualor upload-sbom` creates a missing project on the first upload when it runs with an
+Organization admin's personal token that has **Create projects** (`projects:create`) and **Upload
+analyses** (`analysis:write`). Otherwise the project must exist first. Direct API calls to
+`PUT /api/v0/projects/sbom` never create a project.
 
 ### With the CLI
 
@@ -37,6 +40,7 @@ qualor upload-sbom sbom.cdx.json --version 1.4.0 --project-key acme/shop-image
 |---|---|
 | `--version LABEL` | the version label. Default: the SBOM's own version |
 | `--project-key KEY` | the Qualor project. Without it: `QUALOR_PROJECT_KEY`, then `project.key` in `qualor.yml`, then the CI project path (GitLab `CI_PROJECT_PATH`, GitHub `GITHUB_REPOSITORY`, Azure Pipelines `<project>/<repository>` from `SYSTEM_TEAMPROJECT` and `BUILD_REPOSITORY_NAME`, with characters a key cannot hold replaced by `-`). For an image, set the image's project |
+| `--organization KEY` | the organisation key when auto-creating a project across multiple organisations. Without it: `QUALOR_ORGANIZATION`, then `project.organization` in `qualor.yml` |
 | `--server-url`, `--token-file`, `--ca-file`, `--config` | as in [`qualor scan`](./cli.md#qualor-scan) |
 
 The CLI gzips the file and prints what the server stored. It tries again while the server is busy
@@ -83,6 +87,9 @@ shows the answer: the counts, what was skipped, the warnings, and whether monito
 | The project's analysis token | nothing more. It cannot upload to another project |
 | A user | `project.analyze` on the project |
 | A personal token | the same, and the `analysis:write` scope |
+
+To let `qualor upload-sbom` create a missing project first, use an Organization admin's personal
+token with **Create projects** (`projects:create`) and **Upload analyses** (`analysis:write`).
 
 A project-token upload is audited with the actor `anonymous` and no token id.
 With `audit-log`, an upload is recorded as `project_version.sbom_uploaded`.

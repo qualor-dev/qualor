@@ -84,6 +84,53 @@ describe('TokensPage', () => {
     );
   });
 
+  it('offers Create projects scope, submits it, and renders its badge in the token list', async () => {
+    const server = setup();
+    server.on('GET', '/api/v0/tokens', {
+      body: page([
+        {
+          ...TOKEN,
+          id: 't-create',
+          name: 'ci-auto',
+          scopes: ['read', 'projects:create', 'analysis:write'],
+        },
+      ]),
+    });
+    server.on('POST', '/api/v0/tokens', {
+      status: 201,
+      body: {
+        ...TOKEN,
+        id: 't2',
+        name: 'ci-auto',
+        scopes: ['read', 'projects:create', 'analysis:write'],
+        token: 'qlr_pat_secret-value',
+      },
+    });
+    const fixture = TestBed.createComponent(TokensPage);
+    await settle(fixture);
+    const root = fixture.nativeElement as HTMLElement;
+    const badges = [...root.querySelectorAll('tbody .badge-tag')].map((b) => b.textContent?.trim());
+    expect(badges).toEqual(['Read', 'Create projects', 'Upload analyses']);
+
+    type(root, '#token-name', 'ci-auto');
+    const createProjects = [...root.querySelectorAll('fieldset label')].find((l) =>
+      l.textContent?.includes('Create projects'),
+    );
+    expect(createProjects).toBeDefined();
+    createProjects!.querySelector('input')!.click();
+    const upload = [...root.querySelectorAll('fieldset label')].find((l) =>
+      l.textContent?.includes('Upload analyses'),
+    );
+    upload!.querySelector('input')!.click();
+    root.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await settle(fixture);
+    expect(server.requestsTo('POST', '/api/v0/tokens')[0]?.body).toEqual({
+      name: 'ci-auto',
+      scopes: ['read', 'projects:create', 'analysis:write'],
+      expiresInDays: 90,
+    });
+  });
+
   it('lists tokens by prefix only, announces a new one, and forgets its secret on Done and on leaving', async () => {
     const server = setup();
     server.on('GET', '/api/v0/tokens', { body: page([TOKEN]) });

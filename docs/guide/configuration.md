@@ -35,6 +35,8 @@ project:
                                     # Pipelines <project>/<repository>, with characters a key
                                     # cannot hold replaced by -
   name: Payments API                # default: last segment of the key
+  organization: acme                # optional: organisation key when auto-creating a project
+                                    # across multiple organisations (--organization)
   version: 2.3.4                    # optional: a tag scan's version (default: the tag) and the
                                     # label previous_version compares on the main branch
 
@@ -174,6 +176,7 @@ The server's variables, such as `QUALOR_PUBLIC_URL`, `QUALOR_SCM_INTERNAL_HOSTS`
 | `QUALOR_TOKEN` | project analysis token or personal token |
 | `QUALOR_TOKEN_FD` | a file descriptor (3 or more) holding the token. The `qualor/scanner` entrypoint sets it from `QUALOR_TOKEN`; you rarely set it yourself. The scanner reads and closes it. Order: `--token-file`, then `QUALOR_TOKEN_FD`, then `QUALOR_TOKEN` |
 | `QUALOR_PROJECT_KEY` | overrides `project.key` |
+| `QUALOR_ORGANIZATION` | overrides `project.organization` (same as `--organization`): organisation key when auto-creating a project |
 | `QUALOR_CONFIG` | path to the config file |
 | `QUALOR_CA_FILE` | a PEM CA bundle for the server's certificate. Keep it outside the checkout |
 | `QUALOR_LOG_LEVEL` | `error`, `warn`, `info` (default) or `debug` |

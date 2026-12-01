@@ -8,10 +8,17 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { and, count, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { analyses, branches, organizations, projectVersions } from '../src/db/schema';
+import {
+  analyses,
+  branches,
+  organizations,
+  projects,
+  projectVersions,
+  users,
+} from '../src/db/schema';
 import { jobHandlers } from '../src/ingest/handlers';
 import { startWorker, type Worker } from '../src/queue/worker';
-import { createProject, createProjectToken } from './app';
+import { addMember, createProject, createProjectToken } from './app';
 import { createIngestHarness, type IngestHarness, type IngestProject } from './ingest';
 
 /**
@@ -139,6 +146,19 @@ function sarif(file: string, line: number): string {
       },
     ],
   });
+}
+
+async function mintOrgAdminPat(scopes: string[]): Promise<string> {
+  const res = await harness.ctx.app.inject({
+    method: 'POST',
+    url: '/api/v0/tokens',
+    headers: harness.orgAdmin.headers,
+    payload: { name: `e2e-${scopes.join('+')}-${Math.random().toString(36).slice(2, 8)}`, scopes },
+  });
+  if (res.statusCode !== 201) {
+    throw new Error(`mintOrgAdminPat failed: ${res.statusCode} ${res.body}`);
+  }
+  return (res.json() as { token: string }).token;
 }
 
 function startAnalysisWorker(): Worker {
@@ -457,6 +477,142 @@ describe('qualor scan against a real server', () => {
       await new Promise<void>((resolve) => hanging.close(() => resolve()));
     }
   }, 120_000);
+
+  it('auto-creates a missing project on scan (branch + MR) with projects:create + analysis:write, and never on --dry-run', async () => {
+    const pat = await mintOrgAdminPat(['projects:create', 'analysis:write']);
+    const env = { QUALOR_TOKEN: pat };
+
+    // 1. Brand-new master repo with project.name: creates project and stores main-branch analysis.
+    const branchRoot = newRepo(
+      'auto-branch',
+      `${QUALOR_YML}project:\n  key: acme/auto-branch\n  name: Auto Branch\n`,
+      'master',
+    );
+    const branchSha = git(branchRoot, 'rev-parse', 'HEAD');
+    git(branchRoot, 'update-ref', 'refs/remotes/origin/master', branchSha);
+    git(branchRoot, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master');
+
+    const branchScan = await runCli(branchRoot, [], env);
+    expect(branchScan.code, branchScan.stderr).toBe(0);
+    expect(branchScan.stderr).toContain('created project acme/auto-branch');
+
+    const [createdBranchProject] = await harness.ctx.db
+      .select()
+      .from(projects)
+      .where(eq(projects.key, 'acme/auto-branch'));
+    expect(createdBranchProject).toMatchObject({
+      key: 'acme/auto-branch',
+      name: 'Auto Branch',
+      mainBranchName: 'master',
+      organizationId: harness.organizationId,
+    });
+    const [masterBranch] = await harness.ctx.db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.projectId, createdBranchProject!.id), eq(branches.name, 'master')));
+    expect(masterBranch).toMatchObject({ kind: 'branch', name: 'master', isMain: true });
+    const [branchAnalysis] = await harness.ctx.db
+      .select()
+      .from(analyses)
+      .where(
+        and(eq(analyses.projectId, createdBranchProject!.id), eq(analyses.revision, branchSha)),
+      );
+    expect(branchAnalysis).toMatchObject({ branchId: masterBranch!.id, status: 'succeeded' });
+
+    // 2. Brand-new MR scan: auto-creates on upload retry and stores MR analysis.
+    const mrRoot = newRepo(
+      'auto-mr',
+      `${QUALOR_YML}project:\n  key: acme/auto-mr\nscm:\n  autoFetch: false\n`,
+    );
+    const mrBaseSha = git(mrRoot, 'rev-parse', 'HEAD');
+    git(mrRoot, 'update-ref', 'refs/remotes/origin/main', mrBaseSha);
+    git(mrRoot, 'checkout', '-q', '-b', 'feature/mr');
+    write(mrRoot, { 'src/mr.ts': 'export const mr = 1;\n' });
+    git(mrRoot, 'add', '-A');
+    git(mrRoot, 'commit', '-q', '-m', 'mr commit');
+    const mrSha = git(mrRoot, 'rev-parse', 'HEAD');
+
+    const mrScan = await runCli(mrRoot, ['--mr', '1', '--mr-target', 'main'], env);
+    expect(mrScan.code, mrScan.stderr).toBe(0);
+    expect(mrScan.stderr).toContain('created project acme/auto-mr');
+
+    const [createdMrProject] = await harness.ctx.db
+      .select()
+      .from(projects)
+      .where(eq(projects.key, 'acme/auto-mr'));
+    expect(createdMrProject).toMatchObject({
+      key: 'acme/auto-mr',
+      mainBranchName: 'main',
+    });
+    const [mrBranch] = await harness.ctx.db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.projectId, createdMrProject!.id), eq(branches.kind, 'merge_request')));
+    expect(mrBranch).toMatchObject({ kind: 'merge_request', name: '1', isMain: false });
+    const [mrAnalysis] = await harness.ctx.db
+      .select()
+      .from(analyses)
+      .where(and(eq(analyses.projectId, createdMrProject!.id), eq(analyses.revision, mrSha)));
+    expect(mrAnalysis).toMatchObject({ branchId: mrBranch!.id, status: 'succeeded' });
+
+    // 3. --dry-run must exit 4 and never create the project.
+    const dryRoot = newRepo('auto-dry', `${QUALOR_YML}project:\n  key: acme/never-created\n`);
+    const dryScan = await runCli(dryRoot, ['--dry-run', '--output', 'report.json.gz'], env);
+    expect(dryScan.code, dryScan.stderr).toBe(4);
+    expect(dryScan.stderr).toContain('PROJECT_NOT_FOUND');
+    const dryProjects = await harness.ctx.db
+      .select()
+      .from(projects)
+      .where(eq(projects.key, 'acme/never-created'));
+    expect(dryProjects).toHaveLength(0);
+  }, 120_000);
+
+  it('requires --organization across multiple orgs and refuses auto-create without projects:create', async () => {
+    const createPat = await mintOrgAdminPat(['projects:create', 'analysis:write']);
+    const [adminUser] = await harness.ctx.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.username, 'ingest-admin'));
+    const [otherOrg] = await harness.ctx.db
+      .insert(organizations)
+      .values({ key: 'other-org', name: 'Other Org' })
+      .returning({ id: organizations.id });
+    await addMember(harness.ctx, otherOrg!.id, adminUser!.id, 'admin');
+
+    try {
+      const multiRoot = newRepo('multi-org', `${QUALOR_YML}project:\n  key: acme/multi-org\n`);
+      const ambiguous = await runCli(multiRoot, [], { QUALOR_TOKEN: createPat });
+      expect(ambiguous.code, ambiguous.stderr).toBe(2);
+      expect(ambiguous.stderr).toContain('--organization');
+      expect(
+        await harness.ctx.db.select().from(projects).where(eq(projects.key, 'acme/multi-org')),
+      ).toHaveLength(0);
+
+      const disambiguated = await runCli(multiRoot, ['--organization', 'other-org'], {
+        QUALOR_TOKEN: createPat,
+      });
+      expect(disambiguated.code, disambiguated.stderr).toBe(0);
+      const [created] = await harness.ctx.db
+        .select()
+        .from(projects)
+        .where(eq(projects.key, 'acme/multi-org'));
+      expect(created).toMatchObject({ key: 'acme/multi-org', organizationId: otherOrg!.id });
+    } finally {
+      await harness.ctx.db.delete(organizations).where(eq(organizations.id, otherOrg!.id));
+    }
+
+    const analysisOnlyPat = await mintOrgAdminPat(['analysis:write']);
+    const deniedRoot = newRepo(
+      'no-create-scope',
+      `${QUALOR_YML}project:\n  key: acme/no-create-scope\n`,
+    );
+    const denied = await runCli(deniedRoot, [], { QUALOR_TOKEN: analysisOnlyPat });
+    expect(denied.code, denied.stderr).toBe(4);
+    expect(denied.stderr).toContain('PROJECT_NOT_FOUND');
+    expect(
+      await harness.ctx.db.select().from(projects).where(eq(projects.key, 'acme/no-create-scope')),
+    ).toHaveLength(0);
+  }, 120_000);
 });
 
 describe('qualor upload-sbom against a real server', () => {
@@ -489,5 +645,39 @@ describe('qualor upload-sbom against a real server', () => {
       'upload-sbom',
     );
     expect(refused.code).toBe(4);
+  }, 120_000);
+
+  it('auto-creates a missing project on upload-sbom with projects:create + analysis:write', async () => {
+    const pat = await mintOrgAdminPat(['projects:create', 'analysis:write']);
+    const root = newRepo('sbom-auto');
+    writeFileSync(
+      path.join(root, 'trivy-debian.cdx.json'),
+      readFileSync(
+        path.join(repoRoot, 'packages', 'shared', 'test', 'sbom-samples', 'trivy-debian.cdx.json'),
+      ),
+    );
+    const res = await runCli(
+      root,
+      ['trivy-debian.cdx.json', '--project-key', 'acme/auto-sbom', '--version', 'auto-1'],
+      { QUALOR_TOKEN: pat },
+      'upload-sbom',
+    );
+    expect(res.code, res.stderr).toBe(0);
+    expect(res.stderr).toContain('created project acme/auto-sbom');
+    expect(res.stdout).toContain('created version auto-1');
+
+    const [created] = await harness.ctx.db
+      .select()
+      .from(projects)
+      .where(eq(projects.key, 'acme/auto-sbom'));
+    expect(created).toMatchObject({
+      key: 'acme/auto-sbom',
+      organizationId: harness.organizationId,
+    });
+    const versions = await harness.ctx.db
+      .select({ label: projectVersions.label, source: projectVersions.source })
+      .from(projectVersions)
+      .where(eq(projectVersions.projectId, created!.id));
+    expect(versions).toEqual([{ label: 'auto-1', source: 'sbom' }]);
   }, 120_000);
 });

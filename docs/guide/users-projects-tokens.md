@@ -194,8 +194,9 @@ each with its own key and its own `sources.include`.
 
 - **Create one** in **Projects → New project**, with a key and a name. To create many at once from
   a GitHub, GitLab or Azure DevOps connection, use **Add repositories**
-  ([Quick start](./quick-start.md#fastest-path-add-repositories)). An upload never creates a
-  project: the project must exist before the first scan.
+  ([Quick start](./quick-start.md#fastest-path-add-repositories)). The first `qualor scan` or
+  `qualor upload-sbom` also creates a missing project when it uses a personal token of an
+  Organization admin with **Create projects** and **Upload analyses**.
 - **The key** is what the scanner reports. It defaults to the CI project path (`CI_PROJECT_PATH`,
   `GITHUB_REPOSITORY`, or in Azure Pipelines `<project>/<repository>`, with characters a key cannot
   hold replaced by `-`). Set it with `project.key` in `qualor.yml`, `QUALOR_PROJECT_KEY` or
@@ -304,10 +305,12 @@ another one.
 |---|---|---|
 | Read | `read` | read the organisations you belong to |
 | Write (triage issues) | `write` | also change issues, profiles and gates, as far as your role allows |
-| Admin | `admin` | also everything your role allows administratively |
+| Admin | `admin` | also everything your role allows administratively (includes **Create projects**) |
+| Create projects | `projects:create` | create missing projects (`POST /api/v0/projects/ensure`), when your role is Organization admin or Instance admin |
 | Upload analyses | `analysis:write` | upload analyses (what CI needs) |
 
-A token has the rights that both its scopes and its user's role allow.
+A token never exceeds its user's role: it has only the rights that both its scopes and the
+user's role allow.
 
 ### Project analysis tokens
 
@@ -344,7 +347,7 @@ works on the REST API only ([Editor extensions](./mcp.md#editor-extensions)).
 | Use | Token |
 |---|---|
 | CI of one repository | a project analysis token |
-| One CI token for many repositories | a personal token (**Upload analyses**) of a dedicated bot user. The projects must exist |
+| One CI token for many repositories | a personal token (**Upload analyses**) of a dedicated bot user. Add **Create projects** (and give the user Organization admin) to create missing projects on the first scan or SBOM upload |
 | Scripts and automation (onboarding, reports) | a personal token with **Read**, **Write** or **Admin**, as needed |
 | `qualor import sonarqube` | a personal token with **Admin**, of an org admin |
 | An AI agent over MCP | no token: the app signs in through the browser ([MCP](./mcp.md)) |

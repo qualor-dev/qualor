@@ -3556,6 +3556,7 @@
     "tokens.scope.read": "Read",
     "tokens.scope.write": "Write (triage issues)",
     "tokens.scope.admin": "Admin",
+    "tokens.scope.projectsCreate": "Create projects",
     "tokens.scope.analysis": "Upload analyses",
     "tokens.createdDone": "Token {$name} created.",
     "tokens.nameRequired": "Enter a name for the token.",

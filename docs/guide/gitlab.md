@@ -31,8 +31,9 @@ The token must not be protected: GitLab gives protected variables only to pipeli
 branches, so merge request pipelines would get no token.
 
 A token on a group has to be a personal token with **Upload analyses**, because a project token
-uploads to its one project only. An upload never creates a project: create each one first, or let
-[Add repositories](#set-up-ci-with-a-merge-request) do it.
+uploads to its one project only. Add **Create projects** (on an Organization admin's token) so
+the first scan creates missing projects automatically, or create them beforehand with
+[Add repositories](#set-up-ci-with-a-merge-request).
 
 ## 2. The CI job
 

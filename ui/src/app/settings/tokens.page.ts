@@ -23,7 +23,7 @@ import { SecretOnce } from './secret-once';
 
 export type Token = ItemOf<'/api/v0/tokens'>;
 type Scope = Token['scopes'][number];
-const SCOPES: Scope[] = ['read', 'write', 'admin', 'analysis:write'];
+const SCOPES: Scope[] = ['read', 'write', 'admin', 'projects:create', 'analysis:write'];
 /** The expiries offered, in days ('' = never); the server accepts 1 to 3 650. */
 const EXPIRY_DAYS = ['30', '90', '365', ''];
 const MAX_EXPIRY_DAYS = 3650;
@@ -36,7 +36,9 @@ function scopeLabel(scope: Scope): string {
       return $localize`:@@tokens.scope.write:Write (triage issues)`;
     case 'admin':
       return $localize`:@@tokens.scope.admin:Admin`;
-    default:
+    case 'projects:create':
+      return $localize`:@@tokens.scope.projectsCreate:Create projects`;
+    case 'analysis:write':
       return $localize`:@@tokens.scope.analysis:Upload analyses`;
   }
 }

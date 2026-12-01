@@ -65,7 +65,7 @@ Syft.
 |---|---|
 | The upload API (`/api/v1/bom`, `X-Api-Key`, the token poll) and tools built on it, such as `gh-upload-sbom` | not offered. Use `qualor upload-sbom` or the Qualor API |
 | A multipart upload (`POST /api/v1/bom` with form fields) | not offered. The Qualor API takes the file as the request body ([With the API](./sbom-upload.md#with-the-api)) |
-| `autoCreate`: a project made by the first upload | not offered. The project must exist, or the upload answers `PROJECT_NOT_FOUND` |
+| `autoCreate`: a project made by the first upload | supported in `qualor scan` and `qualor upload-sbom` with an Organization admin's personal token that has `projects:create` and `analysis:write`. Direct `PUT /api/v0/projects/sbom` calls still require the project to exist (`PROJECT_NOT_FOUND`) |
 | Parent projects, project tags, `isLatest` and `active` | not offered. A rule per project decides which versions are tracked (see above) |
 | CycloneDX 1.0 and 1.1 | refused. Export CycloneDX 1.2 or later |
 | CycloneDX XML | refused. Export CycloneDX JSON |
