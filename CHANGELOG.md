@@ -29,8 +29,7 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - The release carries the extension as six VSIX files (Windows x64, macOS on Apple silicon and Intel,
   Linux x64 and arm64, and a universal one for other platforms), for a closed network. They are
   published to the Visual Studio Marketplace and Open VSX ([Install](docs/guide/vscode.md#install)).
-- `qualor lsp`, the language server the extension runs ([CLI reference](docs/guide/cli.md#qualor-lsp)),
-  and a standalone Windows CLI as a release asset.
+- `qualor lsp`, the language server the extension runs ([CLI reference](docs/guide/cli.md#qualor-lsp)).
 - The Windows programs Qualor ships are signed. Windows shows the publisher as Gurfing Oy
   ([Versions](docs/guide/vscode.md#versions)).
 - Qualor's own code quality rules, on ast-grep, for C#, Java, Python, Go, JavaScript and TypeScript. They run in the scanner and in
