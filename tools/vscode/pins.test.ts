@@ -80,8 +80,8 @@ describe('editor engine pins', () => {
   });
 
   it('names the VSIX files and kinds', () => {
-    expect(vscodeVsixName(parseVersion('0.18.0'), 'linux-arm64')).toBe(
-      'qualor-vscode-0.18.0-linux-arm64.vsix',
+    expect(vscodeVsixName(parseVersion('1.2.3'), 'linux-arm64')).toBe(
+      'qualor-vscode-1.2.3-linux-arm64.vsix',
     );
     expect(parseKinds('all')).toEqual([
       'win32-x64',
