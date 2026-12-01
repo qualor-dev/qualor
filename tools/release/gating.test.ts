@@ -79,10 +79,12 @@ const SIGNED_PROGRAMS = 'signed-programs';
 /** sign-windows's step right after azure/login: the Artifact Signing token into az's cache. */
 const WARM_TOKEN =
   'az account get-access-token --resource https://codesigning.azure.net --output none';
+/** sign-windows's last step: removes az's cached token from the runner once signing is done. */
+const CLEAR_TOKEN = { if: 'always()', run: 'az account clear' };
 /**
  * The Azure CLI or its token cache, in any shell spelling: `$(az …)`, `` `az …` ``, `x;az …`,
- * `~/.azure/…` and a moved cache (`AZURE_CONFIG_DIR`). Only sign-windows's WARM_TOKEN step may
- * match: anything else could print the token or put it in the workflow's environment.
+ * `~/.azure/…` and a moved cache (`AZURE_CONFIG_DIR`). Only sign-windows's WARM_TOKEN step and its
+ * one CLEAR_TOKEN step may match: anything else could print the token or put it in the workflow's environment.
  */
 const AZURE_CLI = /(?:^|[^\w.-])az\s|(?:^|[^\w-])\.azure(?:[/\\\s]|$)|\bAZURE_CONFIG_DIR\b/m;
 /** Every key and string value of a workflow fragment (a step, a job without its steps, …). */
@@ -247,6 +249,8 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
           'retention-days': 1,
         },
       },
+      // After the signing runs and the upload, even when they failed.
+      CLEAR_TOKEN,
     ]);
     // The whole job ends within the cached token's life.
     expect(s?.['timeout-minutes']).toBeGreaterThan(0);
@@ -256,7 +260,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(SECRET_REF.test(JSON.stringify(rest))).toBe(false);
     for (const step of all) expect(SECRET_REF.test(JSON.stringify(step)), step.run).toBe(false);
     // azure/login, the Azure CLI and its token cache appear nowhere else, in any workflow: only
-    // sign-windows's one WARM_TOKEN step matches AZURE_CLI, in any key or value.
+    // sign-windows's WARM_TOKEN step and its one CLEAR_TOKEN step match AZURE_CLI, in any key or value.
     const elsewhere: string[] = [];
     for (const [f, wf] of workflowFiles()) {
       const { jobs, ...top } = wf;
@@ -268,7 +272,8 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
         if (texts(jobRest).some((t) => AZURE_CLI.test(t))) elsewhere.push(`${f}: ${name}: job`);
         for (const step of jobSteps) {
           const warm = signing && step.run === WARM_TOKEN && Object.keys(step).length === 1;
-          if (!warm && texts(step).some((t) => AZURE_CLI.test(t))) {
+          const clear = signing && JSON.stringify(step) === JSON.stringify(CLEAR_TOKEN);
+          if (!warm && !clear && texts(step).some((t) => AZURE_CLI.test(t))) {
             elsewhere.push(`${f}: ${name}: ${step.run ?? step.uses ?? ''}`);
           }
         }

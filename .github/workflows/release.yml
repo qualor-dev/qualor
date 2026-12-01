@@ -142,6 +142,10 @@ jobs:
             .tmp/vscode/out/*.vsix
             .tmp/windows-cli/
           retention-days: 1
+      # Removes az's cached Artifact Signing token from the runner once signing is done; the cache
+      # otherwise lives on until the job ends.
+      - if: always()
+        run: az account clear
 
   # D9: the signed programs on Windows, before anything is published. Each has a Valid Authenticode
   # signature from Artifact Signing's subject with a timestamp, and its version command runs. No
