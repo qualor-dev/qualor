@@ -525,13 +525,59 @@ describe('resolveScm: main branch', () => {
     expect(warnings.list()).toEqual([]);
   });
 
+  it('sanitizes ANSI escapes and control characters from server and CI branch names in warnings', async () => {
+    const { root, base } = featureRepo();
+    const lines: string[] = [];
+    const log = createLogger('warn', (text) => lines.push(text));
+    const ci = { ...detectCi({}), mainBranch: 'master\u001b[31m\nfake' };
+    const { result } = resolve(root, {
+      ci,
+      log,
+      client: client({ revision: base, mainBranchName: 'main\u001b[32m\tspoof' }),
+    });
+    await result;
+    expect(lines).toContain(
+      'warn: project acme/app main branch on server is "main spoof", while CI reports "master fake"; using "main spoof"\n',
+    );
+    for (const line of lines) {
+      expect(line).not.toContain('\u001b');
+      expect(line).not.toContain('\r');
+      expect(line).not.toContain('\t');
+    }
+  });
+
+  it('sanitizes ANSI escapes and control characters when server mainBranchName is not a valid git branch', async () => {
+    const { root, base } = featureRepo();
+    const lines: string[] = [];
+    const log = createLogger('warn', (text) => lines.push(text));
+    const { result, warnings } = resolve(root, {
+      log,
+      client: client({ revision: base, mainBranchName: 'bad\u001b[31m\nbranch\u0007' }),
+    });
+    const { scm } = await result;
+    expect(scm.baseline).toEqual({ revision: null, kind: 'merge_base', status: 'unavailable' });
+    expect(lines).toEqual([
+      'warn: new code unavailable: "bad branch" is not a valid branch name\n',
+    ]);
+    expect(warnings.list()).toEqual([
+      {
+        code: 'BASELINE_UNAVAILABLE',
+        message:
+          'the new-code baseline could not be determined: "bad branch" is not a valid branch name',
+        count: 1,
+      },
+    ]);
+  });
+
   it("falls back to sending branch on 'branch_required' from an older server", async () => {
     const { root: mainRoot, first } = mainRepo();
     const askedMain: unknown[] = [];
+    const mainLines: string[] = [];
     const responses: Array<
       'branch_required' | { revision: string | null; warnings: BaselineWarning[] }
     > = ['branch_required', { revision: first, warnings: [] }];
     const mainRes = resolve(mainRoot, {
+      log: createLogger('debug', (text) => mainLines.push(text)),
       client: {
         fetchBaseline: (q) => {
           askedMain.push(q);
@@ -544,16 +590,24 @@ describe('resolveScm: main branch', () => {
       { projectKey: 'acme/app' },
       { projectKey: 'acme/app', branch: 'main' },
     ]);
+    expect(mainLines).toContain(
+      'debug: the server requires branch on new-code-baseline; using local main branch\n',
+    );
 
     const { root: featRoot, base } = featureRepo();
     const askedFeat: unknown[] = [];
+    const featLines: string[] = [];
     const featRes = resolve(featRoot, {
+      log: createLogger('debug', (text) => featLines.push(text)),
       client: client('branch_required', askedFeat),
     });
     const { scm } = await featRes.result;
     expect(askedFeat).toEqual([{ projectKey: 'acme/app' }]);
     expect(scm.mainBranch).toBe('main');
     expect(scm.baseline).toEqual({ revision: base, kind: 'merge_base', status: 'ok' });
+    expect(featLines).toContain(
+      'debug: the server requires branch on new-code-baseline; using local main branch\n',
+    );
   });
 
   it("uses local main branch without BASELINE_ENDPOINT_UNAVAILABLE on 'unsupported' for a feature branch", async () => {

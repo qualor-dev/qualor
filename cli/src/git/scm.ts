@@ -4,6 +4,7 @@ import type { CiInfo, CiMergeRequest } from '../config/ci';
 import { CliError, EXIT } from '../errors';
 import type { Logger } from '../log';
 import { BASELINE_WARNING_MESSAGES, type NewCodeBaselineClient } from '../server/baseline-client';
+import { clean } from '../server/http';
 import type { Warnings } from '../warnings';
 import {
   DEFAULT_DEEPEN_STEPS,
@@ -344,8 +345,10 @@ async function resolveBranchScan(
     o.settings.ci.mainBranch !== null &&
     o.settings.ci.mainBranch !== mainBranch
   ) {
+    const safeMain = clean(mainBranch);
+    const safeCiMain = clean(o.settings.ci.mainBranch);
     o.log.warn(
-      `project ${projectKey} main branch on server is "${mainBranch}", while CI reports "${o.settings.ci.mainBranch}"; using "${mainBranch}"`,
+      `project ${projectKey} main branch on server is "${safeMain}", while CI reports "${safeCiMain}"; using "${safeMain}"`,
     );
   }
   if (branch === mainBranch) {
