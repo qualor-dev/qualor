@@ -224,11 +224,12 @@ describe('serverCommand', () => {
     }
   });
 
-  it('without a bundled CLI and without qualor.cliPath, says the platform has no analysis', () =>
+  it('without a bundled CLI and without qualor.cliPath, says the extension has no CLI', () =>
     expect(serverCommand(linux({ exists: () => false }))).toEqual({
       ok: false,
       reason: 'no-cli',
-      message: 'Qualor has no build for this platform. Set qualor.cliPath to a Qualor CLI.',
+      message:
+        'This Qualor extension has no CLI. Reinstall it, or set qualor.cliPath to a Qualor CLI.',
     }));
 
   describe('which CLI runs: the test stub, qualor.cliPath, the JavaScript CLI, the binary (F5)', () => {

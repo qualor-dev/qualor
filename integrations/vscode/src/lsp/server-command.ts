@@ -140,7 +140,8 @@ export function serverCommand(input: ServerCommandInput): ServerCommand {
     return {
       ok: false,
       reason: 'no-cli',
-      message: 'Qualor has no build for this platform. Set qualor.cliPath to a Qualor CLI.',
+      message:
+        'This Qualor extension has no CLI. Reinstall it, or set qualor.cliPath to a Qualor CLI.',
     };
   }
 
