@@ -57,7 +57,7 @@ import {
   openInQualorTarget,
 } from './views/connection-model';
 import { IssuesView } from './views/issues-view';
-import { localCheckRows } from './views/local-checks-model';
+import { localCheckRowsFor, type LocalChecksMode } from './views/local-checks-model';
 import { RowsProvider } from './views/tree';
 import { MarkdownPanels } from './webview/panel';
 
@@ -416,12 +416,17 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     lastOpened.settings = query;
     await vscode.commands.executeCommand('workbench.action.openSettings', query);
   };
+  /** Which Local checks rows the view lists; per window, not kept. */
+  const localChecks: { mode: LocalChecksMode } = { mode: 'problems' };
   const renderViews = (): void => {
     const shown = folderView.shown();
     const next = connectionWelcome(shown);
     welcome.connection = next;
     connectionTree.set(connectionRows(shown, (iso) => new Date(iso).toLocaleString()));
-    localChecksTree.set(localCheckRows(shown));
+    const local = localCheckRowsFor(shown, localChecks.mode);
+    localChecksTree.set(local.rows);
+    setContextKey('qualor.localChecks.visible', local.shown);
+    setContextKey('qualor.localChecks.all', localChecks.mode === 'all');
     void vscode.commands.executeCommand('setContext', 'qualor.view.welcome', next ?? '');
     void vscode.commands.executeCommand('setContext', 'qualor.view.bound', isBound(shown));
   };
@@ -692,6 +697,15 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     vscode.commands.registerCommand(COMMANDS.openSettings, () =>
       openSettings('@ext:' + EXTENSION_ID),
     ),
+    vscode.commands.registerCommand(COMMANDS.showLocalChecks, async () => {
+      localChecks.mode = 'all';
+      renderViews();
+      await vscode.commands.executeCommand('qualor.localChecks.focus');
+    }),
+    vscode.commands.registerCommand(COMMANDS.hideLocalChecks, () => {
+      localChecks.mode = 'problems';
+      renderViews();
+    }),
     vscode.commands.registerCommand(COMMANDS.engineOpen, async (engine: string, state: string) => {
       if (state === 'off') await openSettings(`qualor.localAnalysis.${engine}`);
       else output.show(true);

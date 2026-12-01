@@ -69,6 +69,8 @@ const VIEW_COMMANDS: [string, string, string | undefined][] = [
   ['qualor.openInQualor', 'Open in Qualor', '$(link-external)'],
   ['qualor.openSettings', 'Open Settings', '$(gear)'],
   ['qualor.engine.open', 'Open Engine Setting', undefined],
+  ['qualor.showLocalChecks', 'Show Local Checks', undefined],
+  ['qualor.hideLocalChecks', 'Back to Problems Only', '$(close)'],
 ];
 
 /** The Issues view's commands: the row's, then the toggle pairs. */
@@ -302,6 +304,7 @@ describe('the extension manifest', () => {
       { command: 'qualor.openInQualor', when: 'qualor.view.bound' },
       { command: 'qualor.openSettings', when: 'false' },
       { command: 'qualor.engine.open', when: 'false' },
+      { command: 'qualor.hideLocalChecks', when: 'false' },
       ...ISSUE_COMMANDS.map(([command]) => ({ command, when: 'false' })),
     ]);
   });
@@ -322,7 +325,7 @@ describe('the extension manifest', () => {
       qualor: [
         { id: 'qualor.connection', name: 'Connection' },
         { id: 'qualor.issues', name: 'Issues' },
-        { id: 'qualor.localChecks', name: 'Local checks' },
+        { id: 'qualor.localChecks', name: 'Local checks', when: 'qualor.localChecks.visible' },
       ],
     });
   });
@@ -352,7 +355,14 @@ describe('the extension manifest', () => {
     const on = (view: string) =>
       title.filter((m) => m.when.startsWith(`view == ${view}`)).map((m) => m.command);
     expect(on('qualor.connection')).toEqual(['qualor.refresh', 'qualor.openInQualor']);
-    expect(on('qualor.localChecks')).toEqual(['qualor.showOutput', 'qualor.openSettings']);
+    expect(on('qualor.localChecks')).toEqual([
+      'qualor.showOutput',
+      'qualor.openSettings',
+      'qualor.hideLocalChecks',
+    ]);
+    expect(title.find((m) => m.command === 'qualor.hideLocalChecks')?.when).toBe(
+      'view == qualor.localChecks && qualor.localChecks.all',
+    );
     expect(title.find((m) => m.command === 'qualor.openInQualor')?.when).toContain(
       'qualor.view.bound',
     );

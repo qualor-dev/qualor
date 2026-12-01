@@ -20,6 +20,8 @@ export const COMMANDS = {
   openInQualor: 'qualor.openInQualor',
   openSettings: 'qualor.openSettings',
   engineOpen: 'qualor.engine.open',
+  showLocalChecks: 'qualor.showLocalChecks',
+  hideLocalChecks: 'qualor.hideLocalChecks',
   issueOpen: 'qualor.issue.open',
   issueOpenInQualor: 'qualor.issue.openInQualor',
   issueShowRule: 'qualor.issue.showRule',

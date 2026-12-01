@@ -96,3 +96,24 @@ export function localCheckRows(s: { gate: ClientGate; engines: EngineStatus[] | 
   }
   return engineRows(s.engines);
 }
+
+/** Which Local checks rows the view lists: only the problems (the default) or every engine. */
+export type LocalChecksMode = 'problems' | 'all';
+
+/**
+ * The Local checks view's rows for a mode, and whether the view is shown. In `problems` mode that is
+ * the skipped and blocked engines and the "not running" row, and the view is shown only when there are
+ * any; in `all` mode it is `localCheckRows` and the view is always shown.
+ */
+export function localCheckRowsFor(
+  s: { gate: ClientGate; engines: EngineStatus[] | null },
+  mode: LocalChecksMode,
+): { rows: Row[]; shown: boolean } {
+  if (mode === 'all') return { rows: localCheckRows(s), shown: true };
+  let rows: Row[] = [];
+  if (s.gate === 'stopped' || s.gate === 'unavailable') rows = localCheckRows(s);
+  else if (s.gate !== 'starting' && s.engines !== null) {
+    rows = s.engines.filter((e) => e.state === 'skipped' || e.state === 'blocked').map(engineRow);
+  }
+  return { rows, shown: rows.length > 0 };
+}
