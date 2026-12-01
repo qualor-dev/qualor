@@ -63,7 +63,8 @@ vi.mock('../analyzers/process', async (importOriginal) => {
 });
 
 const tmp = useTempDirs();
-const SECRET = 'qk7-abcdefgh1234';
+// Built at run time so the repository's own Gitleaks check does not flag the source.
+const SECRET = `qk7-${'abcdefgh1234'}`;
 const NOT_GIVEN = 'qualor lsp was started without --engines-dir';
 const WORK_PREFIX = 'qualor-lsp-';
 

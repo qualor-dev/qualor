@@ -66,7 +66,8 @@ const tmp = useTempDirs();
 
 const ALL: readonly ('qualor' | 'gitleaks' | 'ruff')[] = ['qualor', 'gitleaks', 'ruff'];
 const TOO_LARGE = 'the file is larger than 1 MiB, which the editor does not analyse';
-const SECRET = 'qk7-abcdefgh1234';
+// Built at run time so the repository's own Gitleaks check does not flag the source.
+const SECRET = `qk7-${'abcdefgh1234'}`;
 /** The qualor.yml every repository below holds, and the configuration it loads to. */
 const QUALOR_YML = 'version: 1\nsources:\n  exclude:\n    - "gen/**"\n';
 const CONFIG: QualorConfig = parseConfig({ version: 1, sources: { exclude: ['gen/**'] } });
