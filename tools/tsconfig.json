@@ -5,7 +5,8 @@
     "**/*.ts",
     "../vitest.config.ts",
     "../ui/e2e/docker-seed.ts",
-    "../ui/src/app/charts/direction.ts"
+    "../ui/src/app/charts/direction.ts",
+    "../integrations/vscode/src/constants.ts"
   ],
   "references": [{ "path": "../packages/shared" }, { "path": "../cli" }, { "path": "../server" }]
 }
