@@ -350,10 +350,10 @@ describe('readVscodeVsixes', () => {
     ]);
     writeFileSync(
       path.join(dir, vscodeVsixName(v, 'linux-x64')),
-      fakeVsix('linux-x64', (f) => f.files.delete(`${E}README.md`)),
+      fakeVsix('linux-x64', (f) => f.files.delete(`${E}readme.md`)),
     );
     expect(() => readVscodeVsixes(v, ['linux-x64'], dir)).toThrow(
-      `${vscodeVsixName(v, 'linux-x64')}: no extension/README.md in it`,
+      `${vscodeVsixName(v, 'linux-x64')}: no extension/readme.md in it`,
     );
   });
 });

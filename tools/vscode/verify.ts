@@ -300,10 +300,11 @@ function identityProblems(z: Vsix, e: VsixExpectation, add: Add): void {
 }
 
 function requiredProblems(z: Vsix, add: Add): void {
+  // vsce packs the README as readme.md and a LICENSE without an extension as LICENSE.txt.
   const required = [
     'package.json',
-    'README.md',
-    'LICENSE',
+    'readme.md',
+    'LICENSE.txt',
     'THIRD-PARTY-NOTICES.txt',
     'cli/qualor.mjs',
     ...wasmFiles().map((f) => `cli/wasm/${f.name}`),

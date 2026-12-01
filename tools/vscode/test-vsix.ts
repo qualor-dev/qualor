@@ -220,8 +220,9 @@ export function fakeVsix(
     }),
   );
   put('extension/dist/extension.js', 'module.exports = {};');
-  put('extension/README.md', '# Qualor');
-  put('extension/LICENSE', 'MIT');
+  // The names vsce gives README.md and LICENSE.
+  put('extension/readme.md', '# Qualor');
+  put('extension/LICENSE.txt', 'MIT');
   put('extension/THIRD-PARTY-NOTICES.txt', 'notices');
   put('extension/cli/qualor.mjs', 'export {};');
   for (const w of wasmFiles()) put(`extension/cli/wasm/${w.name}`, `wasm ${w.name}`);
