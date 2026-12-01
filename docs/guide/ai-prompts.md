@@ -330,8 +330,9 @@ Do this:
      analyzers and the licence inventory see them;
    - produce coverage before the scan;
    - run on a Linux agent with Docker.
-3. Add qualor.yml only if needed. If the default branch is not main,
-   set scm.mainBranch in it.
+3. Add qualor.yml only if needed. Tell me to set mainBranchName on the
+   Qualor project if the default branch is not main (or set it
+   yourself when creating the project in step 4).
 4. Tell me to set the pipeline variables QUALOR_URL and QUALOR_TOKEN
    (a secret), and the exact Qualor project key: <project>/<repository>
    (the Azure DevOps project name, a slash, the repository name), with

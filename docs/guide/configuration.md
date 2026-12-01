@@ -117,7 +117,7 @@ newCode:
 
 scm:
   autoFetch: true                   # fetch missing baseline commits when the clone is shallow; false fetches nothing
-  mainBranch: null                  # default: CI_DEFAULT_BRANCH / the server's setting
+  mainBranch: null                  # default: the server's main branch, else CI, origin/HEAD, or main
 
 gate:
   wait: true                        # wait for the verdict and use it for the exit code
@@ -202,6 +202,9 @@ When present, the scanner reads the revision, the branch, the merge or pull requ
 target, the default branch and the project path: from `CI_*` on GitLab, from `GITHUB_*` and the
 event payload on GitHub, and from `BUILD_*` and `SYSTEM_*` on Azure Pipelines. Outside CI, it uses
 `git rev-parse HEAD` and the current branch, and never assumes a merge request.
+
+When `scm.mainBranch` is not set, branch scans use the project's **Main branch** setting on the
+server before falling back to CI's default branch, `origin/HEAD`, or `main`.
 
 For [AI review](./ai-review.md#what-your-ci-needs) it also reads three values. They go into the AI
 review snapshot only, never into the report.
