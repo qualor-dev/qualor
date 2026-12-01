@@ -15,8 +15,11 @@ export interface ServerCommandInput {
   nodePath: string;
 }
 
-/** The CLI that runs: E11 checks the version of one from qualor.cliPath. */
-export type CliKind = 'stub' | 'cliPath' | 'bundled';
+/**
+ * The CLI that runs: the integration tests' stub, qualor.cliPath (E11 checks its version), the
+ * bundled JavaScript CLI (`cli/qualor.mjs`) or a bundled `bin/` binary (older layouts, fixtures).
+ */
+export type CliKind = 'stub' | 'cliPath' | 'bundledJs' | 'bundled';
 
 export type ServerCommand =
   | {
@@ -75,15 +78,19 @@ export function lspEnv(base: NodeJS.ProcessEnv): Record<string, string> {
  * workspace folders, qualor.enginesPath and qualor.cliPath; 8.3 names and junctions are not
  * resolved here.
  *
- * The CLI (F5): the test stub, else qualor.cliPath on any build, else the bundled `bin/` CLI,
- * else none. The stub and the bundled CLI get the bundled `engines/` and `rules/`; a CLI from
- * qualor.cliPath gets each of them when the build has it, and the empty folder otherwise. In a
- * trusted workspace qualor.enginesPath replaces the engines folder.
+ * The CLI (F5): the test stub, else qualor.cliPath on any build, else the bundled JavaScript CLI
+ * `cli/qualor.mjs`, else a bundled `bin/` binary, else none. The JavaScript CLI is the same file
+ * on every platform and runs, like the stub, on the editor's own runtime (`nodePath` with
+ * ELECTRON_RUN_AS_NODE), so Windows application control has no separate program to block. The stub
+ * and the bundled CLIs get the bundled `engines/` and `rules/`; a CLI from qualor.cliPath gets
+ * each of them when the build has it, and the empty folder otherwise. In a trusted workspace
+ * qualor.enginesPath replaces the engines folder.
  */
 export function serverCommand(input: ServerCommandInput): ServerCommand {
   const win = input.platform === 'win32';
   const ci = win || input.platform === 'darwin';
   const api: PathApi = win ? path.win32 : path.posix;
+  const bundledJs = api.join(input.extensionPath, 'cli', 'qualor.mjs');
   const bundled = api.join(input.extensionPath, 'bin', win ? 'qualor.exe' : 'qualor');
 
   const check = (
@@ -125,6 +132,8 @@ export function serverCommand(input: ServerCommandInput): ServerCommand {
     const bad = check(input.cliPath, 'qualor.cliPath', 'a CLI');
     if (bad) return bad;
     cli = 'cliPath';
+  } else if (input.exists(bundledJs)) {
+    cli = 'bundledJs';
   } else if (input.exists(bundled)) {
     cli = 'bundled';
   } else {
@@ -161,9 +170,10 @@ export function serverCommand(input: ServerCommandInput): ServerCommand {
     input.logFile,
   ];
   const env = lspEnv(input.env);
-  if (input.testStub !== null) {
+  const script = input.testStub ?? (cli === 'bundledJs' ? bundledJs : null);
+  if (script !== null) {
     env.ELECTRON_RUN_AS_NODE = '1';
-    return { ok: true, command: input.nodePath, args: [input.testStub, ...lspArgs], env, cli };
+    return { ok: true, command: input.nodePath, args: [script, ...lspArgs], env, cli };
   }
   return {
     ok: true,

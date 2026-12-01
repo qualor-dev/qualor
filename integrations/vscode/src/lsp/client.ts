@@ -77,7 +77,7 @@ export class QualorClient implements vscode.Disposable {
   private client: LanguageClient | undefined;
   private subscription: vscode.Disposable | undefined;
   private current: ClientState = 'stopped';
-  private cli: CliKind = 'bundled';
+  private cli: CliKind = 'bundledJs';
   private generation = 0;
   private settling: Promise<void> = Promise.resolve();
   private queue: Promise<void> = Promise.resolve();
@@ -175,12 +175,12 @@ export class QualorClient implements vscode.Disposable {
     } catch (error) {
       // The client logged why; its StartFailed state reports it. A program Windows blocks gets a
       // plainer word, shown once per session; the output log keeps it either way.
-      this.reportBlocked(error, command.command);
+      this.reportBlocked(error, command);
     }
     await this.settling;
   }
 
-  private reportBlocked(error: unknown, command: string): void {
+  private reportBlocked(error: unknown, command: Extract<ServerCommand, { ok: true }>): void {
     const message = blockedStartMessage(error, command, process.platform, existsSync);
     if (message === null) return;
     this.deps.output.warn(message);
