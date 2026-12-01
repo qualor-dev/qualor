@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { zipStore } from '../../server/src/support/zip';
 import { parseVersion } from './version';
-import { EXTENSION_DIR, readVsix, vsixName, vsixProblems, zipEntries } from './vsix';
+import { EXTENSION_DIR, readVsix, vsixName, vsixProblems, zipEntries, zipListing } from './vsix';
 
 /** A VSIX as tfx lays one out, with the identity and the task version given. */
 function vsix(o: { id?: string; publisher?: string; version: string; task?: string }): Buffer {
@@ -46,6 +46,33 @@ describe('the Azure DevOps extension in the release (Azure sub-plan 3 ruling 14)
     ]);
     expect(entries.get('[Content_Types].xml')?.toString()).toBe('<Types/>');
     expect(() => zipEntries(Buffer.from('not a zip'))).toThrow(/not a zip file/);
+  });
+
+  it('lists entries with their Unix modes', () => {
+    const zip = vsix({ version: '2.7.1' });
+    const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    const at = zip.readUInt32LE(end + 16);
+    expect(zipListing(zip)[0]?.mode).toBeNull();
+    const unix = Buffer.from(zip);
+    unix.writeUInt16LE(0x0314, at + 4);
+    unix.writeUInt32LE((0o100755 << 16) >>> 0, at + 38);
+    const [first] = zipListing(unix);
+    expect(first?.name).toBe('[Content_Types].xml');
+    expect(first?.mode).toBe(0o755);
+    expect(first?.size).toBe(8);
+    expect(first?.data().toString()).toBe('<Types/>');
+    expect([...zipEntries(unix).keys()]).toEqual([...zipEntries(zip).keys()]);
+  });
+
+  it('refuses ZIP64 end records', () => {
+    const zip = vsix({ version: '2.7.1' });
+    const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    const many = Buffer.from(zip);
+    many.writeUInt16LE(0xffff, end + 10);
+    expect(() => zipListing(many)).toThrow('ZIP64 is not supported');
+    const far = Buffer.from(zip);
+    far.writeUInt32LE(0xffffffff, end + 16);
+    expect(() => zipListing(far)).toThrow('ZIP64 is not supported');
   });
 
   it('accepts the extension qualor.qualor of this version, task included', () => {

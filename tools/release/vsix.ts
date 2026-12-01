@@ -29,33 +29,58 @@ export const vsixName = (v: Version): string => `${PUBLISHER}.${EXTENSION_ID}-${
 const END_OF_DIRECTORY = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
 const DIRECTORY_ENTRY = 0x02014b50;
 
+export interface ZipEntry {
+  name: string;
+  size: number;
+  compressedSize: number;
+  /** The Unix permission bits, or null when the entry was not made on Unix. */
+  mode: number | null;
+  data(): Buffer;
+}
+
+const UNIX = 3;
+
 /**
- * The entries of a zip by name, read through its central directory: stored or deflated, no ZIP64
- * (a VSIX of a few hundred kilobytes). Anything else throws.
+ * The entries of a zip in central-directory order, with their Unix modes: stored or deflated, no
+ * ZIP64 (a VSIX stays far below both limits). A compression method other than those throws from
+ * `data()`.
  */
-export function zipEntries(zip: Buffer): Map<string, Buffer> {
+export function zipListing(zip: Buffer): ZipEntry[] {
   const end = zip.lastIndexOf(END_OF_DIRECTORY);
   if (end < 0 || end + 22 > zip.length) throw new Error('not a zip file');
   const count = zip.readUInt16LE(end + 10);
   let at = zip.readUInt32LE(end + 16);
-  const out = new Map<string, Buffer>();
+  if (count === 0xffff || at === 0xffffffff) throw new Error('ZIP64 is not supported');
+  const out: ZipEntry[] = [];
   for (let i = 0; i < count; i += 1) {
     if (zip.readUInt32LE(at) !== DIRECTORY_ENTRY) throw new Error('not a zip file');
+    const madeBy = zip.readUInt16LE(at + 4);
     const method = zip.readUInt16LE(at + 10);
-    const size = zip.readUInt32LE(at + 20);
+    const compressedSize = zip.readUInt32LE(at + 20);
+    const size = zip.readUInt32LE(at + 24);
     const nameLength = zip.readUInt16LE(at + 28);
     const extra = zip.readUInt16LE(at + 30);
     const comment = zip.readUInt16LE(at + 32);
+    const attributes = zip.readUInt32LE(at + 38);
     const local = zip.readUInt32LE(at + 42);
     const name = zip.toString('utf8', at + 46, at + 46 + nameLength);
-    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
-    const data = zip.subarray(start, start + size);
-    if (method === 8) out.set(name, inflateRawSync(data));
-    else if (method === 0) out.set(name, Buffer.from(data));
-    else throw new Error(`${name}: compression method ${method}, not stored or deflated`);
+    const mode = madeBy >>> 8 === UNIX ? (attributes >>> 16) & 0o7777 : null;
+    const data = (): Buffer => {
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+      const raw = zip.subarray(start, start + compressedSize);
+      if (method === 8) return inflateRawSync(raw);
+      if (method === 0) return Buffer.from(raw);
+      throw new Error(`${name}: compression method ${method}, not stored or deflated`);
+    };
+    out.push({ name, size, compressedSize, mode, data });
     at += 46 + nameLength + extra + comment;
   }
   return out;
+}
+
+/** The entries of a zip by name (see `zipListing`); every entry is unpacked. */
+export function zipEntries(zip: Buffer): Map<string, Buffer> {
+  return new Map(zipListing(zip).map((e) => [e.name, e.data()]));
 }
 
 /** The attributes of the manifest's `<Identity …/>`: Id, Publisher, Version (vss-extension.json). */
