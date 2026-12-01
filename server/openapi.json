@@ -10140,7 +10140,7 @@
     },
     "/api/v0/projects/new-code-baseline": {
       "get": {
-        "summary": "The main branch's new-code baseline; the CLI calls this before a main-branch scan",
+        "summary": "The main branch's new-code baseline; the CLI calls this before a scan (when given, `branch` must match the project's main branch)",
         "tags": [
           "projects"
         ],
@@ -10162,7 +10162,7 @@
             },
             "in": "query",
             "name": "branch",
-            "required": true
+            "required": false
           },
           {
             "schema": {
@@ -10183,6 +10183,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mainBranchName": {
+                      "type": "string"
+                    },
                     "revision": {
                       "type": [
                         "string",
@@ -10286,6 +10289,7 @@
                     }
                   },
                   "required": [
+                    "mainBranchName",
                     "revision",
                     "analysisId",
                     "analysisDate",
@@ -10328,7 +10332,7 @@
             }
           },
           "409": {
-            "description": "NOT_MAIN_BRANCH: `branch` is not the project's main branch",
+            "description": "NOT_MAIN_BRANCH: when given, `branch` must match the project's main branch",
             "content": {
               "application/problem+json": {
                 "schema": {
