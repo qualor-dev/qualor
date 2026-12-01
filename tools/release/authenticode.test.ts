@@ -10,6 +10,7 @@ import {
   jsignArgs,
   jsignUrl,
   peSecurityDirectory,
+  signerContainer,
   signerKindArgument,
   signPe,
 } from './authenticode';
@@ -117,5 +118,47 @@ describe('Authenticode signing', () => {
     expect(() => assertSignerRunsHere('artifact-signing', 'win32')).toThrow(refusal);
     expect(() => assertSignerRunsHere('artifact-signing', 'linux')).not.toThrow();
     expect(() => assertSignerRunsHere('throwaway', 'win32')).not.toThrow();
+  });
+
+  describe('the signing container', () => {
+    const opts = {
+      image: 'eclipse-temurin:21-jre',
+      workDir: '/w',
+      jarDir: '/j',
+      signDir: '/s',
+      user: '1000:1000',
+      files: ['/sign/a.exe'],
+      secret: 's3cret-value-123',
+    };
+    const names = (args: string[]): string[] =>
+      args.flatMap((a, i) => (args[i - 1] === '-e' ? [a] : []));
+    const jsign = (kind: 'artifact-signing' | 'throwaway'): string =>
+      ['java', '-jar', `/jsign/jsign-${JSIGN_VERSION}.jar`, ...jsignArgs(kind, opts.files)].join(
+        ' ',
+      );
+
+    it('passes the Artifact Signing token by name and the value only in the environment', () => {
+      const { args, env } = signerContainer('artifact-signing', opts);
+      expect(args.join(' ')).not.toContain(opts.secret);
+      expect(names(args)).toEqual(['HOME=/tmp', 'QUALOR_ARTIFACT_SIGNING_TOKEN']);
+      expect(env).toEqual({ QUALOR_ARTIFACT_SIGNING_TOKEN: opts.secret, MSYS_NO_PATHCONV: '1' });
+      expect(args).not.toContain('--network');
+      expect(args.at(-1)).toBe(jsign('artifact-signing'));
+      expect(args).toEqual(expect.arrayContaining(['--user', '1000:1000', '/w:/work']));
+    });
+
+    it('keeps the throwaway password out of the arguments and gives only it no network', () => {
+      const { args, env } = signerContainer('throwaway', opts);
+      expect(args.join(' ')).not.toContain(opts.secret);
+      expect(names(args)).toEqual(['HOME=/tmp', 'QUALOR_THROWAWAY_PASSWORD']);
+      expect(env).toEqual({ QUALOR_THROWAWAY_PASSWORD: opts.secret, MSYS_NO_PATHCONV: '1' });
+      const i = args.indexOf('--network');
+      expect(args.slice(i, i + 2)).toEqual(['--network', 'none']);
+      expect(args.at(-1)).toContain(jsign('throwaway'));
+    });
+
+    it('omits --user without one', () => {
+      expect(signerContainer('throwaway', { ...opts, user: null }).args).not.toContain('--user');
+    });
   });
 });

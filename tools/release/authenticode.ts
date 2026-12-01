@@ -161,6 +161,61 @@ export function peSecurityDirectory(b: Uint8Array): { offset: number; size: numb
   return { offset: v.getUint32(at, true), size: v.getUint32(at + 4, true) };
 }
 
+/**
+ * The `docker run` arguments and environment of one signing run. The secret (the throwaway's
+ * password or the Artifact Signing token) goes into `env` only; the arguments name the variable.
+ * Only the throwaway run has no network.
+ */
+export function signerContainer(
+  kind: SignerKind,
+  o: {
+    image: string;
+    workDir: string;
+    jarDir: string;
+    signDir: string;
+    user: string | null;
+    /** The paths of the programs inside the container. */
+    files: readonly string[];
+    secret: string;
+  },
+): { args: string[]; env: Record<string, string> } {
+  const jsign = ['java', '-jar', `/jsign/jsign-${JSIGN_VERSION}.jar`, ...jsignArgs(kind, o.files)];
+  const storepass = `-storepass:env ${PASSWORD_VAR}`;
+  const throwaway = kind === 'throwaway';
+  const secretVar = throwaway ? PASSWORD_VAR : TOKEN_VAR;
+  const script = throwaway
+    ? [
+        `keytool -genkeypair -alias throwaway -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -dname "${THROWAWAY_SUBJECT}" -validity 2 -ext EKU=codeSigning -ext KU=digitalSignature -storetype PKCS12 -keystore /work/throwaway.p12 ${storepass} -keypass:env ${PASSWORD_VAR}`,
+        `keytool -exportcert -rfc -alias throwaway -keystore /work/throwaway.p12 ${storepass} -file /work/throwaway.cer`,
+        jsign.join(' '),
+      ].join(' && ')
+    : jsign.join(' ');
+  const args = [
+    'run',
+    '--rm',
+    ...(throwaway ? ['--network', 'none'] : []),
+    ...(o.user ? ['--user', o.user] : []),
+    '--tmpfs',
+    '/tmp',
+    '-e',
+    'HOME=/tmp',
+    // The name only: docker takes the value from run's environment.
+    '-e',
+    secretVar,
+    '-v',
+    `${o.workDir}:/work`,
+    '-v',
+    `${o.jarDir}:/jsign:ro`,
+    '-v',
+    `${o.signDir}:/sign`,
+    o.image,
+    'sh',
+    '-c',
+    script,
+  ];
+  return { args, env: { [secretVar]: o.secret, MSYS_NO_PATHCONV: '1' } };
+}
+
 /** Signs the programs in place; `files` lie in one directory. */
 export async function signPe(o: {
   kind: SignerKind;
@@ -194,58 +249,21 @@ export async function signPe(o: {
   mkdirSync(jarDir, { recursive: true });
   writeFileSync(path.join(jarDir, `jsign-${JSIGN_VERSION}.jar`), jar);
 
-  const inside = files.map((f) => `/sign/${path.basename(f)}`);
-  const jsign = ['java', '-jar', `/jsign/jsign-${JSIGN_VERSION}.jar`, ...jsignArgs(o.kind, inside)];
-  const storepass = `-storepass:env ${PASSWORD_VAR}`;
   const p12 = path.join(workDir, 'throwaway.p12');
   const cer = path.join(workDir, 'throwaway.cer');
-  const secrets: Record<string, string> = {};
-  let script: string;
-  let network: string[];
-  if (o.kind === 'throwaway') {
-    secrets[PASSWORD_VAR] = randomBytes(32).toString('hex');
-    network = ['--network', 'none'];
-    script = [
-      `keytool -genkeypair -alias throwaway -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -dname "${THROWAWAY_SUBJECT}" -validity 2 -ext EKU=codeSigning -ext KU=digitalSignature -storetype PKCS12 -keystore /work/throwaway.p12 ${storepass} -keypass:env ${PASSWORD_VAR}`,
-      `keytool -exportcert -rfc -alias throwaway -keystore /work/throwaway.p12 ${storepass} -file /work/throwaway.cer`,
-      jsign.join(' '),
-    ].join(' && ');
-  } else {
-    secrets[TOKEN_VAR] = (o.token ?? azAccessToken)();
-    network = [];
-    script = jsign.join(' ');
-  }
-  const user = o.user ?? hostUser();
+  const secret =
+    o.kind === 'throwaway' ? randomBytes(32).toString('hex') : (o.token ?? azAccessToken)();
+  const { args, env } = signerContainer(o.kind, {
+    image,
+    workDir,
+    jarDir,
+    signDir,
+    user: o.user ?? hostUser() ?? null,
+    files: files.map((f) => `/sign/${path.basename(f)}`),
+    secret,
+  });
   try {
-    must(
-      run(
-        'docker',
-        [
-          'run',
-          '--rm',
-          ...network,
-          ...(user ? ['--user', user] : []),
-          '--tmpfs',
-          '/tmp',
-          '-e',
-          'HOME=/tmp',
-          // The names only: docker takes the values from run's environment.
-          ...Object.keys(secrets).flatMap((name) => ['-e', name]),
-          '-v',
-          `${workDir}:/work`,
-          '-v',
-          `${jarDir}:/jsign:ro`,
-          '-v',
-          `${signDir}:/sign`,
-          image,
-          'sh',
-          '-c',
-          script,
-        ],
-        { env: { ...secrets, MSYS_NO_PATHCONV: '1' }, timeoutMs: 10 * 60_000 },
-      ),
-      'docker run (jsign)',
-    );
+    must(run('docker', args, { env, timeoutMs: 10 * 60_000 }), 'docker run (jsign)');
     const certificate = o.kind === 'throwaway' ? readFileSync(cer, 'utf8') : null;
     const signed: Signed[] = [];
     for (const [i, file] of o.files.entries()) {
