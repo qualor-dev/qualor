@@ -54,9 +54,8 @@ export function windowsCliArguments(
 }
 
 /**
- * Builds the Windows binary into `<out>/cli/` with the release's own build (its `version` runs
- * on a Windows host), signs it in place and writes `<out>/signing.json`. A run that fails leaves
- * neither file behind.
+ * Builds the Windows binary into `<out>/cli/` with the release's own build (its header checked),
+ * signs it in place and writes `<out>/signing.json`. A run that fails leaves neither file behind.
  */
 export async function buildWindowsCli(
   v: Version,
@@ -80,7 +79,11 @@ export async function buildWindowsCli(
   rmSync(recordFile, { force: true });
   rmSync(workDir, { recursive: true, force: true });
   try {
-    await buildCliRelease(v, out, ['windows-x64']);
+    // Never run on the build host (ruling R-cli): release.yml builds it on Linux, where it is
+    // never run; the signed program is run by `pnpm vscode:windows-check --cli-dir` in
+    // release.yml's check-windows job on a Windows runner; and Smart App Control on a developer's
+    // Windows machine blocks an unsigned or throwaway-signed fresh build.
+    await buildCliRelease(v, out, ['windows-x64'], { runVersion: false });
     const signed = await signPe({
       kind: o.signer,
       files: [file],

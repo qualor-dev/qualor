@@ -39,11 +39,15 @@ function header(file: string): Uint8Array {
   }
 }
 
-/** release.md §4: compiles every target into <releaseDir>/cli/, checks its header, runs the host's. */
+/**
+ * release.md §4: compiles every target into <releaseDir>/cli/, checks its header, and runs the
+ * host's `version` unless `runVersion` is false (the Windows CLI, which is run once signed).
+ */
 export async function buildCliRelease(
   v: Version,
   releaseDir: string,
   targets: ReleaseTarget[],
+  { runVersion = true }: { runVersion?: boolean } = {},
 ): Promise<string[]> {
   const found = String(bun(['--version'], { encoding: 'utf8' }).stdout ?? '').trim();
   if (found !== BUN_VERSION) {
@@ -65,7 +69,7 @@ export async function buildCliRelease(
       const seen = got ? `${got.format}/${got.arch}` : 'no known header';
       throw new Error(`${rel}: expected ${want.format}/${want.arch}, found ${seen}`);
     }
-    if (target === hostTarget()) {
+    if (runVersion && target === hostTarget()) {
       const version = must(run(out, ['version']), `${rel} version`).stdout;
       if (!version.startsWith(`qualor ${v.text} `)) {
         throw new Error(`${rel} version printed "${version.trim()}", not ${v.text}`);

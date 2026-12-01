@@ -130,8 +130,15 @@ describe('pnpm release:windows-cli [--sign artifact-signing|throwaway]', () => {
     const at = (s: string): number => body.indexOf(s);
     expect(at('assertSignerRunsHere(o.signer)')).toBeGreaterThan(-1);
     expect(at('assertSignerRunsHere(o.signer)')).toBeLessThan(at('buildCliRelease('));
-    expect(body).toContain("buildCliRelease(v, out, ['windows-x64'])");
     expect(at('buildCliRelease(')).toBeLessThan(at('signPe('));
     expect(at('signPe(')).toBeLessThan(at('writeFileSync(recordFile'));
+  });
+
+  it('never runs the program on the build host (ruling R-cli)', () => {
+    // release.yml builds it on Linux; check-windows runs the signed one; Smart App Control blocks
+    // an unsigned or throwaway-signed fresh build on a developer's Windows machine.
+    const source = readFileSync('tools/release/windows-cli.ts', 'utf8');
+    const body = source.slice(source.indexOf('export async function buildWindowsCli('));
+    expect(body).toContain("buildCliRelease(v, out, ['windows-x64'], { runVersion: false })");
   });
 });
