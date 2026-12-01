@@ -5,7 +5,7 @@
   "displayName": "Qualor",
   "description": "Security issues and leaked secrets as you type, and your Qualor server's issues in the files you open.",
   "icon": "media/icon.png",
-  "version": "0.17.0",
+  "version": "0.17.1",
   "license": "MIT",
   "type": "commonjs",
   "main": "./dist/extension.js",

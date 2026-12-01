@@ -51,6 +51,16 @@ const QUALITY: Record<string, QualityRuleSpec> = {
   [CSHARP_RULE]: { text: 'id: csharp.nan-comparison\n', language: 'csharp', cwe: ['CWE-1077'] },
 };
 
+/**
+ * OpenGrep rules of the languages these tests scan, so the quality rules are the OpenGrep run's
+ * part (the security rules run only for the files' languages).
+ */
+const SECURITY = {
+  [SECURITY_RULE]: 'rules: []\n',
+  'rules/java/errors/a.yml': 'rules: []\n',
+  'rules/js/errors/a.yml': 'rules: []\n',
+};
+
 /** A Java file with one Latin-1 byte (0xE9, `é`) in a comment: not UTF-8. */
 const LATIN1_JAVA = Buffer.concat([
   Buffer.from('class L {\n  // caf'),
@@ -474,7 +484,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
   it('warns once when ast-grep is not the version the pack is tested with', async () => {
     const root = tmp();
     writeTree(root, { 'src/A.java': 'class A {}\n' });
-    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const pack = writeQualityPack(tmp(), { security: SECURITY, quality: QUALITY });
     const { ctx, warnings, execs } = context(root, [scopeFile(root, 'src/A.java', 'java')], {
       version: '0.52.0',
     });
@@ -493,6 +503,19 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
     })}\n`;
     const log = partCommand(prep).transform!(lines, '', summary(1, 0)) as SarifLog;
     expect(firstRun(log).tool.driver.version).toBe('0.52.0 + qualor-rules 2026.12.0');
+  });
+
+  it("runs the quality rules alone when no security rule is of the files' languages", async () => {
+    const root = tmp();
+    writeTree(root, { 'src/A.java': 'class A {}\n' });
+    // The pack's only OpenGrep rule is a Python one.
+    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const { ctx, execs } = context(root, [scopeFile(root, 'src/A.java', 'java')]);
+    const prep = await createQualorAnalyzer({ defaultDir: pack }).prepare(ctx);
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(prep.run.command).toBe(AST_GREP);
+    expect(prep.part).toBeUndefined();
+    expect(execs).toEqual([[AST_GREP, '--version']]);
   });
 
   it('an older pack runs exactly as before', async () => {
@@ -552,7 +575,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
   it("a pack whose quality rules fail their check: the problem, as the part or as 'quality'", async () => {
     const root = tmp();
     const files = [scopeFile(root, 'src/A.java', 'java')];
-    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const pack = writeQualityPack(tmp(), { security: SECURITY, quality: QUALITY });
     writeFileSync(path.join(pack, ...JAVA_RULE.split('/')), 'id: changed\n');
     const problem = `the rules pack's code quality rule ${JAVA_RULE} does not match its manifest checksum`;
     const all = await createQualorAnalyzer({ defaultDir: pack }).prepare(context(root, files).ctx);
@@ -567,7 +590,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
     const go = await createQualorAnalyzer({ defaultDir: pack }).prepare(
       context(root, [scopeFile(root, 'main.go', 'go')]).ctx,
     );
-    expect('run' in go && go.part).toBeUndefined();
+    expect('part' in go).toBe(false);
   });
 
   it('scans . and drops results outside the targets when the files do not fit', async () => {
@@ -806,7 +829,10 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
       scopeFile(root, 'src/a.test.ts', 'typescript', 'test'),
     ];
     writeTree(root, Object.fromEntries(files.map((f) => [f.path, 'x\n'])));
-    const tsx = writeQualityPack(tmp(), { quality: { 'quality/js/a/b.yml': rule('tsx') } });
+    const tsx = writeQualityPack(tmp(), {
+      security: SECURITY,
+      quality: { 'quality/js/a/b.yml': rule('tsx') },
+    });
     for (const part of ['quality', 'all'] as const) {
       const { ctx } = context(root, files);
       const prep = await createQualorAnalyzer({ defaultDir: tsx, part }).prepare(ctx);
@@ -841,13 +867,13 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
     ).toEqual({ skip: NO_QUALITY_RULES });
     const all = context(root, files);
     const security = await createQualorAnalyzer({ defaultDir: old }).prepare(all.ctx);
-    expect('run' in security && security.part).toBeUndefined();
+    expect('part' in security).toBe(false);
     expect(all.asked).not.toContain('ast-grep');
   });
 
   it('leaves out the targets that are not UTF-8, saying so once', async () => {
     const root = tmp();
-    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const pack = writeQualityPack(tmp(), { security: SECURITY, quality: QUALITY });
     writeTree(root, {
       'src/A.java': 'class A {}\n',
       // A BOM is UTF-8.
@@ -897,7 +923,7 @@ describe("the qualor analyzer's code quality part (0.18-7)", () => {
 
   it('leaves out the targets ast-grep skips for their size and those it cannot read, saying so once', async () => {
     const root = tmp();
-    const pack = writeQualityPack(tmp(), { quality: QUALITY });
+    const pack = writeQualityPack(tmp(), { security: SECURITY, quality: QUALITY });
     // ast-grep 0.51.3 skips a file of more than 3,000,000 bytes that also has more than 200,000
     // lines, as Rust's `str::lines` counts them: one per `\n`, and a last one without it.
     const lines = (n: number) => `${'x'.repeat(15)}\n`.repeat(n);

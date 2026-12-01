@@ -107,6 +107,10 @@ analyzers:
 
 - When your ESLint and sonarjs report the same problem (a setter without a getter, an empty
   function and a few others), only your ESLint's finding is kept.
+- In monorepos, `sonarjs` discovers nested `tsconfig.json` files and follows TypeScript project
+  `references`, analysing each project separately across worker threads. Untyped files also lint in
+  parallel.
+- Files larger than 1 MiB are skipped, and the scan log says how many.
 - Outside the `qualor/scanner` image, sonarjs is skipped.
 - S2430, the rule for constructors called without `new`, does not report calls to HTTP-verb methods
   such as `client.GET()` or `api.POST()`, the request methods of openapi-fetch style clients.
@@ -1013,8 +1017,8 @@ and `qualor/scanner-dotnet`, which builds on it, include them. There are three k
   cookie without its flags, raw HTML in React, a tar archive extracted without a safe filter.
 
 Qualor's security rules analyse application code and report nothing in test files, the files
-`tests.include` names. The C# taint engine does analyse test projects, and drops what it finds
-there.
+`tests.include` names. Files over 1 MiB are not passed to OpenGrep, and the scan log says how many.
+The C# taint engine does analyse test projects, and drops what it finds there.
 
 Each rule knows the frameworks and libraries in its row. **JavaScript and TypeScript** (the `js`
 rules apply to both):
@@ -1153,8 +1157,8 @@ documentation link opens it: on the issue page, in the rules list, and on the ru
 request and pull request comments.
 
 The engine's version in a scan names the rules release, for example
-`1.30.0 + qualor-rules 2026.10.6`. When the Roslyn taint engine analysed only C# files, it is
-`qualor-taint 2026.10.6 + qualor-rules 2026.10.6`.
+`1.30.0 + qualor-rules 2026.10.7`. When the Roslyn taint engine analysed only C# files, it is
+`qualor-taint 2026.10.7 + qualor-rules 2026.10.7`.
 
 ### Settings
 

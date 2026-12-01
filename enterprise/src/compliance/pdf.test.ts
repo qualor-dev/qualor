@@ -295,7 +295,8 @@ describe('renderPdf (4E-1 §2.5)', () => {
       line: i + 1,
     }));
     report.summary.findings.total = report.findings.length;
-    const text = await textOf(await renderPdf(report));
+    // The render budget is not under test here: under coverage on CI a 2 000-row table can exceed 60 s.
+    const text = await textOf(await renderPdf(report, { deadline: Number.POSITIVE_INFINITY }));
     expect(text).toContain(
       `The first ${PDF_FINDINGS_MAX} of ${PDF_FINDINGS_MAX + 5} open findings`,
     );
@@ -303,7 +304,7 @@ describe('renderPdf (4E-1 §2.5)', () => {
     // Rows 1 to 2 000 are listed; the 2 001st is not.
     expect(text).toContain(`finding-${PDF_FINDINGS_MAX - 1}.ts`);
     expect(text).not.toContain(`finding-${PDF_FINDINGS_MAX}.ts`);
-  }, 60_000);
+  }, 240_000);
 
   it('caps the triage table at the newest decisions and says where the rest is (ruling R8)', async () => {
     const report = sampleReport();
@@ -314,7 +315,7 @@ describe('renderPdf (4E-1 §2.5)', () => {
       path: `decision-${i}.ts`,
     }));
     report.summary.triage.falsePositive = report.triage.length;
-    const text = await textOf(await renderPdf(report));
+    const text = await textOf(await renderPdf(report, { deadline: Number.POSITIVE_INFINITY }));
     const note = 'The full list is in the CSV and JSON exports';
     expect(text).toContain(`decision-${PDF_FINDINGS_MAX - 1}.ts`);
     expect(text).not.toContain(`decision-${PDF_FINDINGS_MAX}.ts`);
@@ -323,7 +324,7 @@ describe('renderPdf (4E-1 §2.5)', () => {
     expect(at).toBeGreaterThan(text.indexOf(`decision-${PDF_FINDINGS_MAX - 1}.ts`));
     expect(at).toBeLessThan(text.indexOf('open findings, by severity'));
     expect(text.indexOf(note, at + 1)).toBe(-1);
-  }, 60_000);
+  }, 240_000);
 
   it('gives the exact totals of a truncated snapshot and says the exports are cut too', async () => {
     const report = sampleReport();

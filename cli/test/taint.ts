@@ -25,15 +25,15 @@ export function writeEnginePack(
 ): string {
   const ids = o.ids ?? ['csharp/sql-injection'];
   const rules = ids.map((id) => {
-    const name = id.split('/')[1] ?? '';
-    const file = `rules/csharp/${name}/${name}.yml`;
+    const [lang = 'csharp', name = ''] = id.split('/');
+    const file = `rules/${lang}/${name}/${name}.yml`;
     const text = `rules: [] # ${id}\n`;
     writeTree(dir, { [file]: text });
     return {
       id,
       path: file,
       sha256: sha256(text),
-      languages: ['csharp'],
+      languages: lang === 'js' ? ['javascript', 'typescript'] : [lang],
       kind: 'issue',
       severity: o.severity ?? 'high',
       cwe: ['CWE-89'],

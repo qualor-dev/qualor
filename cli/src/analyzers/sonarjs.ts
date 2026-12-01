@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { MAX_ANALYZED_BYTES } from '../discovery/discover';
 import type { Logger } from '../log';
 import { isInside } from './binary';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
@@ -14,12 +15,21 @@ export const SONARJS_VERSION = '2.0.4';
 /**
  * The scan's in-scope JavaScript and TypeScript files (discovery already applied
  * `sources.include`, the excludes and .gitignore, config.md §3.1), as absolute paths: what
- * run.mjs lints, and nothing else.
+ * run.mjs lints, and nothing else. Files larger than 1 MiB (`MAX_ANALYZED_BYTES`) are skipped.
  */
-function sourceFiles(ctx: AnalyzerContext): string[] {
-  return ctx.files
-    .filter((f) => f.language === 'javascript' || f.language === 'typescript')
-    .map((f) => f.absPath);
+function sourceFiles(ctx: AnalyzerContext): {
+  files: string[];
+  total: number;
+  skippedLarge: number;
+} {
+  const jsTs = ctx.files.filter((f) => f.language === 'javascript' || f.language === 'typescript');
+  const files: string[] = [];
+  let skippedLarge = 0;
+  for (const f of jsTs) {
+    if (f.size > MAX_ANALYZED_BYTES) skippedLarge += 1;
+    else files.push(f.absPath);
+  }
+  return { files, total: jsTs.length, skippedLarge };
 }
 
 const summarySchema = z.object({
@@ -77,8 +87,16 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   }
   const node = ctx.resolveBinary('node');
   if (node === null) return { unavailable: 'the sonarjs pass needs node on PATH' };
-  const files = sourceFiles(ctx);
-  if (files.length === 0) return { skip: 'no JavaScript or TypeScript files in scope' };
+  const { files, total, skippedLarge } = sourceFiles(ctx);
+  if (skippedLarge > 0) {
+    ctx.log.warn(
+      `sonarjs: ${skippedLarge} JavaScript/TypeScript file(s) larger than 1 MiB were not analysed`,
+    );
+  }
+  if (total === 0) return { skip: 'no JavaScript or TypeScript files in scope' };
+  if (files.length === 0) {
+    return { skip: 'no JavaScript or TypeScript files in scope (all are larger than 1 MiB)' };
+  }
   // A JSON list in the private work directory (any path, any repo size): run.mjs lints exactly
   // these, after checking each again (a regular file inside the root, no link, no node_modules).
   const list = path.join(ctx.workDir, 'sonarjs-files.json');

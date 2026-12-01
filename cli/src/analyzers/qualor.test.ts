@@ -22,9 +22,11 @@ import { deadProxyEnv } from './offline';
 import {
   createQualorAnalyzer,
   loadQualorPack,
+  opengrepJobs,
   QUALOR_LANGUAGES,
   QUALOR_RULES_NOT_INSTALLED,
   qualorAnalyzer,
+  qualorRuleConfigs,
   withQualorRules,
 } from './qualor';
 import {
@@ -38,6 +40,7 @@ import type { AnalyzerContext, TaintRun } from './types';
 const tmp = useTempDirs();
 const OPENGREP = '/opt/qualor/bin/opengrep';
 const RULE = 'rules/python/sql/sql-injection.yml';
+const JS_RULE = 'rules/js/xss/xss.yml';
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 /**
@@ -59,7 +62,7 @@ function writePack(
       id: `${lang}/${base!.replace(/\.yml$/, '')}`,
       path: p,
       sha256: sha256(text),
-      languages: ['python'],
+      languages: lang === 'js' ? ['javascript', 'typescript'] : [lang ?? 'python'],
       kind: 'issue',
       severity: 'high',
       cwe: ['CWE-89'],
@@ -456,6 +459,8 @@ describe('qualorAnalyzer.prepare (config.md §6, plan 6B-1)', () => {
         'scan',
         '--config',
         path.join(pack, 'rules'),
+        '-j',
+        String(opengrepJobs()),
         '--sarif',
         '--output',
         out,
@@ -494,7 +499,7 @@ describe('qualorAnalyzer.prepare (config.md §6, plan 6B-1)', () => {
 
   it('analyses main files only', async () => {
     const root = tmp();
-    const pack = writePack(tmp());
+    const pack = writePack(tmp(), { [JS_RULE]: 'rules: []\n' });
     const test = (rel: string, language: ScopeFile['language']): ScopeFile => ({
       ...scopeFile(root, rel, language),
       kind: 'test',
@@ -514,7 +519,9 @@ describe('qualorAnalyzer.prepare (config.md §6, plan 6B-1)', () => {
 
   it('analyses every file when tests.include matches nothing', async () => {
     const root = tmp();
-    const prep = await createQualorAnalyzer({ defaultDir: writePack(tmp()) }).prepare(
+    const prep = await createQualorAnalyzer({
+      defaultDir: writePack(tmp(), { [JS_RULE]: 'rules: []\n' }),
+    }).prepare(
       context(root, {
         files: [
           scopeFile(root, 'src/app.ts', 'typescript'),
@@ -542,7 +549,7 @@ describe('qualorAnalyzer.prepare (config.md §6, plan 6B-1)', () => {
   it('drops OpenGrep results on test files when it selects the files itself', async () => {
     const root = tmp();
     const prep = await createQualorAnalyzer({
-      defaultDir: writePack(tmp()),
+      defaultDir: writePack(tmp(), { [JS_RULE]: 'rules: []\n' }),
       maxTargetArgBytes: 1,
     }).prepare(
       context(root, {
@@ -591,7 +598,7 @@ describe('qualorAnalyzer.prepare (config.md §6, plan 6B-1)', () => {
     async () => {
       const root = tmp();
       const prep = await createQualorAnalyzer({
-        defaultDir: writePack(tmp()),
+        defaultDir: writePack(tmp(), { [JS_RULE]: 'rules: []\n' }),
         maxTargetArgBytes: 1,
       }).prepare(
         context(root, {
@@ -772,6 +779,90 @@ describe('qualorAnalyzer.prepare (config.md §6, plan 6B-1)', () => {
     ]);
     // A warning only: the results are still used, with the pack named in the version.
     expect(out.runs[0]?.tool.driver).toMatchObject({ version: '1.31.0 + qualor-rules 2026.10.0' });
+  });
+
+  it('passes only rule files matching the languages in scope, and collapses to rules/ when all match', async () => {
+    const root = tmp();
+    const packDir = writePack(tmp(), {
+      [RULE]: 'rules: [] # py\n',
+      [JS_RULE]: 'rules: [] # js\n',
+    });
+    const pack = loadQualorPack(packDir);
+    if ('problem' in pack) throw new Error(pack.problem);
+
+    expect(qualorRuleConfigs(pack, new Set(['typescript']))).toEqual([
+      path.join(packDir, ...JS_RULE.split('/')),
+    ]);
+    expect(qualorRuleConfigs(pack, new Set(['go']))).toEqual([]);
+
+    const tsOnly = await createQualorAnalyzer({ defaultDir: packDir }).prepare(
+      context(root, { files: [scopeFile(root, 'src/app.ts', 'typescript')] }),
+    );
+    if (!('run' in tsOnly)) throw new Error(JSON.stringify(tsOnly));
+    const configsOf = (args: readonly string[]) =>
+      args.flatMap((a, i) => (args[i - 1] === '--config' ? [a] : []));
+    expect(configsOf(tsOnly.run.args)).toEqual([path.join(packDir, ...JS_RULE.split('/'))]);
+
+    // When every rule in the pack matches, collapse to the single rules/ directory.
+    const both = await createQualorAnalyzer({ defaultDir: packDir }).prepare(
+      context(root, {
+        files: [scopeFile(root, 'src/app.ts', 'typescript'), scopeFile(root, 'app.py', 'python')],
+      }),
+    );
+    if (!('run' in both)) throw new Error(JSON.stringify(both));
+    expect(configsOf(both.run.args)).toEqual([path.join(packDir, 'rules')]);
+  });
+
+  it('skips when the rules pack has no rules for the in-scope languages', async () => {
+    const root = tmp();
+    const packDir = writePack(tmp()); // python only
+    const prep = await createQualorAnalyzer({ defaultDir: packDir }).prepare(
+      context(root, { files: [scopeFile(root, 'src/app.ts', 'typescript')] }),
+    );
+    expect(prep).toEqual({ skip: 'the rules pack has no rules for this language' });
+  });
+
+  it('skips files larger than 1 MiB with a warning, and skips the run when all files exceed 1 MiB', async () => {
+    const root = tmp();
+    const packDir = writePack(tmp(), { [JS_RULE]: 'rules: []\n' });
+    const warnings: string[] = [];
+    const big: ScopeFile = {
+      ...scopeFile(root, 'src/bundle.ts', 'typescript'),
+      size: MAX_ANALYZED_BYTES + 1,
+    };
+    const exact: ScopeFile = {
+      ...scopeFile(root, 'src/exact.ts', 'typescript'),
+      size: MAX_ANALYZED_BYTES,
+    };
+    const prep = await createQualorAnalyzer({ defaultDir: packDir }).prepare({
+      ...context(root, { files: [exact, big] }),
+      log: { ...silentLogger, warn: (m: string) => warnings.push(m) },
+    });
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    expect(prep.run.args.slice(prep.run.args.indexOf('--') + 1)).toEqual(['src/exact.ts']);
+    expect(warnings).toEqual(['qualor: 1 file(s) larger than 1 MiB were not analysed']);
+
+    warnings.length = 0;
+    const allBig = await createQualorAnalyzer({ defaultDir: packDir }).prepare({
+      ...context(root, { files: [big] }),
+      log: { ...silentLogger, warn: (m: string) => warnings.push(m) },
+    });
+    expect(allBig).toEqual({ skip: 'no main files in scope (all are larger than 1 MiB)' });
+    expect(warnings).toEqual(['qualor: 1 file(s) larger than 1 MiB were not analysed']);
+  });
+
+  it('passes -j to OpenGrep using jobs option or availableParallelism', async () => {
+    const root = tmp();
+    const packDir = writePack(tmp());
+    expect(opengrepJobs()).toBeGreaterThanOrEqual(1);
+    expect(opengrepJobs()).toBeLessThanOrEqual(8);
+    const prep = await createQualorAnalyzer({ defaultDir: packDir, jobs: 4 }).prepare(
+      context(root),
+    );
+    if (!('run' in prep)) throw new Error(JSON.stringify(prep));
+    const idx = prep.run.args.indexOf('-j');
+    expect(idx).toBeGreaterThan(-1);
+    expect(prep.run.args[idx + 1]).toBe('4');
   });
 });
 
@@ -1029,7 +1120,11 @@ describe("qualor with Qualor's Roslyn taint engine under qualor dotnet end (6B-C
       scopeFile(root, 'src/B.cs', 'csharp'),
     ];
     const pack = writeEnginePack(tmp(), {
-      ids: ['csharp/sql-injection', 'csharp/tls-verification-disabled'],
+      ids: [
+        'csharp/sql-injection',
+        'csharp/tls-verification-disabled',
+        ...(o.python === false ? [] : ['python/sql-injection']),
+      ],
       severity: 'blocker',
     });
     return { root, files, pack };
@@ -1515,5 +1610,81 @@ describe("qualor with Qualor's Roslyn taint engine under qualor dotnet end (6B-C
     if (!('run' in prep)) throw new Error(JSON.stringify(prep));
     expect(prep.run.args).toContain('src/A.cs');
     expect(prep.run.warnings).toBeUndefined();
+  });
+
+  it('does not warn about >1 MiB .cs files already analysed by Roslyn, and returns engineOnly when remaining files are skipped', async () => {
+    const root = tmp();
+    writeTree(root, { 'src/A.cs': C_SHARP, 'src/B.cs': C_SHARP, 'app.py': 'print(1)\n' });
+    const pack = writeEnginePack(tmp(), {
+      ids: ['csharp/sql-injection', 'python/sql-injection'],
+      severity: 'blocker',
+    });
+    const warnings: string[] = [];
+    // Oversized .cs analysed by Roslyn: no 1 MiB warning, returns engineOnly.
+    const bigCs: ScopeFile = {
+      ...scopeFile(root, 'src/A.cs', 'csharp'),
+      size: MAX_ANALYZED_BYTES + 1,
+    };
+    const onlyEngine = await createQualorAnalyzer({ defaultDir: pack }).prepare({
+      ...withTaint(root, [bigCs], ok(root, ['src/A.cs'])),
+      log: { ...silentLogger, warn: (m: string) => warnings.push(m) },
+    });
+    expect('collected' in onlyEngine).toBe(true);
+    expect(warnings).toEqual([]);
+
+    // Oversized app.py alongside Roslyn-analysed .cs: warns for app.py, still returns engineOnly.
+    const bigPy: ScopeFile = {
+      ...scopeFile(root, 'app.py', 'python'),
+      size: MAX_ANALYZED_BYTES + 1,
+    };
+    const engineWithBigPy = await createQualorAnalyzer({ defaultDir: pack }).prepare({
+      ...withTaint(root, [scopeFile(root, 'src/A.cs', 'csharp'), bigPy], ok(root, ['src/A.cs'])),
+      log: { ...silentLogger, warn: (m: string) => warnings.push(m) },
+    });
+    expect('collected' in engineWithBigPy).toBe(true);
+    expect(warnings).toEqual(['qualor: 1 file(s) larger than 1 MiB were not analysed']);
+
+    // Unmatched language alongside Roslyn-analysed .cs: returns engineOnly.
+    const engineWithUnmatched = await createQualorAnalyzer({ defaultDir: pack }).prepare(
+      withTaint(
+        root,
+        [scopeFile(root, 'src/A.cs', 'csharp'), scopeFile(root, 'web/app.ts', 'typescript')],
+        ok(root, ['src/A.cs']),
+      ),
+    );
+    expect('collected' in engineWithUnmatched).toBe(true);
+
+    // Fallback on C#-only with a pack lacking C# rules: skips with TAINT_ENGINE_FALLBACK warning preserved.
+    const pyOnlyPack = writePack(tmp());
+    const csFallbackSkip = await createQualorAnalyzer({ defaultDir: pyOnlyPack }).prepare(
+      withTaint(root, [scopeFile(root, 'src/A.cs', 'csharp')], {
+        kind: 'fallback',
+        reason: 'crash',
+        detail: 'boom',
+      }),
+    );
+    expect(csFallbackSkip).toMatchObject({
+      skip: 'the rules pack has no rules for this language',
+      warnings: [{ code: 'TAINT_ENGINE_FALLBACK' }],
+    });
+
+    // Fallback when all C# files exceed 1 MiB: warning says C# security rules did not run.
+    const csFallbackBig = await createQualorAnalyzer({ defaultDir: pack }).prepare(
+      withTaint(root, [bigCs], {
+        kind: 'fallback',
+        reason: 'crash',
+        detail: 'boom',
+      }),
+    );
+    expect(csFallbackBig).toMatchObject({
+      skip: 'no main files in scope (all are larger than 1 MiB)',
+      warnings: [
+        {
+          code: 'TAINT_ENGINE_FALLBACK',
+          message:
+            "Qualor's Roslyn taint engine did not run (crash: the engine failed); all C# files are larger than 1 MiB, so Qualor's C# security rules did not run",
+        },
+      ],
+    });
   });
 });
