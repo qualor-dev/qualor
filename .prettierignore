@@ -39,3 +39,4 @@ enterprise/src/compliance/standards/*.json
 # Byte-for-byte copies of the official CycloneDX, SPDX and OpenVEX schemas (see its README).
 server/test/export-schemas/*.json
 dist-ext
+dist-node

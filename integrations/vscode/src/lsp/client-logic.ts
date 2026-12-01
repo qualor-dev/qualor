@@ -96,14 +96,17 @@ export function launchChanged(
 /**
  * What to tell the person when `qualor lsp` itself cannot start because Windows (Smart App
  * Control or an application control policy) refuses the program: a spawn that fails with UNKNOWN
- * although the file exists. Null for any other failure.
+ * although the file exists. Null for any other failure, and for the bundled JavaScript CLI and the
+ * test stub, whose program is the editor's own runtime.
  */
 export function blockedStartMessage(
   error: unknown,
-  command: string,
+  launch: { command: string; cli: CliKind },
   platform: NodeJS.Platform,
   exists: (p: string) => boolean,
 ): string | null {
+  const { command, cli } = launch;
+  if (cli === 'bundledJs' || cli === 'stub') return null;
   if (platform !== 'win32' || !exists(command)) return null;
   const code = (error as { code?: unknown } | null | undefined)?.code;
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';

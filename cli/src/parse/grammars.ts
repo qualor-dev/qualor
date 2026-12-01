@@ -52,7 +52,10 @@ export const DEFAULT_PARSE_TIMEOUT_MS = 10_000;
 
 let embedded: Readonly<Record<WasmAsset, string>> | null = null;
 
-/** Called by entry.bun.ts with the `$bunfs` paths of the embedded files (null resets). */
+/**
+ * Called by entry.bun.ts with the `$bunfs` paths of the embedded files, and by entry.node.ts with
+ * the files in wasm/ next to the Node bundle (null resets).
+ */
 export function registerEmbeddedAssets(paths: Record<WasmAsset, string> | null): void {
   embedded = paths === null ? null : { ...paths };
 }

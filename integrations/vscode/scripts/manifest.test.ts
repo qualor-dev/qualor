@@ -244,8 +244,7 @@ const SETTINGS: [string, Record<string, unknown>][] = [
       type: 'string',
       default: '',
       scope: 'machine',
-      markdownDescription:
-        'A Qualor CLI to run instead of the bundled one. Needed where this extension has no build for your platform.',
+      markdownDescription: 'A Qualor CLI to run instead of the bundled one.',
     },
   ],
   [

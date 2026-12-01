@@ -60,8 +60,8 @@ describe('versionRefusal (E11)', () => {
     ).toBeNull();
   });
 
-  it('does not check the bundled CLI or the test stub', () => {
-    for (const cli of ['bundled', 'stub'] as const) {
+  it('does not check the bundled CLIs or the test stub', () => {
+    for (const cli of ['bundledJs', 'bundled', 'stub'] as const) {
       expect(versionRefusal({ cli, expectVersion: '1.2.0', serverVersion: '1.1.4' })).toBeNull();
       expect(versionRefusal({ cli, expectVersion: '1.2.0', serverVersion: undefined })).toBeNull();
     }
@@ -173,13 +173,15 @@ describe('launchChanged', () => {
 });
 
 describe('blockedStartMessage', () => {
-  const exe = 'C:\\ext\\bin\\qualor.exe';
+  const exe = { command: 'C:\\ext\\bin\\qualor.exe', cli: 'bundled' } as const;
   const message =
     'Windows blocked qualor.exe (Smart App Control or an application control policy), so Qualor does not run in this editor.';
 
   it('names the program when spawn failed with UNKNOWN for an existing file on Windows', () => {
     const error = Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' });
     expect(blockedStartMessage(error, exe, 'win32', () => true)).toBe(message);
+    const own = { command: 'D:\\tools\\qualor.exe', cli: 'cliPath' } as const;
+    expect(blockedStartMessage(error, own, 'win32', () => true)).toBe(message);
   });
 
   it('also reads the message when there is no code', () => {
@@ -195,5 +197,13 @@ describe('blockedStartMessage', () => {
     expect(blockedStartMessage(missing, exe, 'win32', () => true)).toBeNull();
     expect(blockedStartMessage(blocked, exe, 'linux', () => true)).toBeNull();
     expect(blockedStartMessage(blocked, exe, 'win32', () => false)).toBeNull();
+  });
+
+  it("is null for the JavaScript CLI and the test stub: their program is the editor's runtime", () => {
+    const blocked = Object.assign(new Error('spawn UNKNOWN'), { code: 'UNKNOWN' });
+    for (const cli of ['bundledJs', 'stub'] as const) {
+      const editor = { command: 'C:\\vscode\\Code.exe', cli };
+      expect(blockedStartMessage(blocked, editor, 'win32', () => true)).toBeNull();
+    }
   });
 });

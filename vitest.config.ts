@@ -112,6 +112,7 @@ export default defineConfig({
         '**/*.test.ts',
         '**/*.d.ts',
         'cli/src/entry.bun.ts',
+        'cli/src/entry.node.ts',
         'cli/src/cli.ts',
         'cli/scripts/**',
       ],

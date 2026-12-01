@@ -3,6 +3,7 @@
 # local secret (.env) and the layer cache only changes when sources do.
 **/node_modules
 **/dist
+**/dist-node
 **/.angular
 **/.tmp
 /coverage

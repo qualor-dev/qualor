@@ -9,13 +9,15 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
+import { buildNodeCli } from '../../../cli/scripts/build-node';
 import { stagedManifest } from './stage';
 
 /**
  * Builds the extension into dist-ext/: dist/extension.js (src/extension.ts with every dependency
- * bundled in, only `vscode` left external, minified) and its dist/extension.js.map, the staged
- * package.json, the licence and, when they exist, media/ and README.md. dist-ext/ is what
- * `vsce package` is pointed at.
+ * bundled in, only `vscode` left external, minified) and its dist/extension.js.map; cli/ with
+ * Qualor's CLI as JavaScript (cli/scripts/build-node.ts: qualor.mjs, its map and wasm/), which the
+ * extension runs with the editor's own runtime; the staged package.json, the licence and, when they
+ * exist, media/ and README.md. dist-ext/ is what `vsce package` is pointed at.
  */
 const root = path.resolve(__dirname, '..');
 const out = path.join(root, 'dist-ext');
@@ -41,6 +43,8 @@ async function main(): Promise<void> {
   });
   mkdirSync(path.dirname(metafile), { recursive: true });
   writeFileSync(metafile, JSON.stringify(result.metafile));
+  const { bundle } = await buildNodeCli();
+  cpSync(path.dirname(bundle), path.join(out, 'cli'), { recursive: true });
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as Record<
     string,
     unknown

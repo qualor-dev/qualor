@@ -13,7 +13,7 @@ function linux(over: Partial<ServerCommandInput> = {}): ServerCommandInput {
     storageDir: '/storage',
     logFile: '/logs/lsp.log',
     env: { PATH: '/bin' },
-    exists: (p) => p === '/ext/bin/qualor',
+    exists: (p) => p === '/ext/cli/qualor.mjs',
     testStub: null,
     nodePath: '/node',
     ...over,
@@ -27,7 +27,8 @@ function windows(over: Partial<ServerCommandInput> = {}): ServerCommandInput {
     workspaceFolders: ['e:\\repo'],
     storageDir: 'C:\\storage',
     logFile: 'C:\\logs\\lsp.log',
-    exists: (p) => p === 'C:\\ext\\bin\\qualor.exe',
+    exists: (p) => p === 'C:\\ext\\cli\\qualor.mjs',
+    nodePath: 'C:\\vscode\\Code.exe',
     ...over,
   });
 }
@@ -45,24 +46,28 @@ const tail = (engines: string, rules: string, log: string, node: string | null =
   log,
 ];
 
+/** The bundled JavaScript CLI's arguments on Linux: the bundle, then the LSP arguments. */
+const js = (engines: string, rules: string, log: string, node: string | null = '/node') => [
+  '/ext/cli/qualor.mjs',
+  ...tail(engines, rules, log, node),
+];
+
 describe('serverCommand', () => {
-  it('starts the bundled CLI with the bundled engines and rules', () =>
+  it("runs the bundled JavaScript CLI on the editor's runtime with the bundled engines and rules", () =>
     expect(serverCommand(linux())).toEqual({
       ok: true,
-      command: '/ext/bin/qualor',
-      cli: 'bundled',
-      env: expect.any(Object),
-      args: tail('/ext/engines', '/ext/rules', '/logs/lsp.log'),
+      command: '/node',
+      cli: 'bundledJs',
+      env: { PATH: '/bin', QUALOR_TELEMETRY: 'false', ELECTRON_RUN_AS_NODE: '1' },
+      args: js('/ext/engines', '/ext/rules', '/logs/lsp.log'),
     }));
 
   it("passes --node, the editor's Node, only in a trusted workspace", () => {
     const trusted = serverCommand(linux({ nodePath: '/editor/node' }));
     const untrusted = serverCommand(linux({ nodePath: '/editor/node', trusted: false }));
     if (!trusted.ok || !untrusted.ok) throw new Error('no command');
-    expect(trusted.args).toEqual(
-      tail('/ext/engines', '/ext/rules', '/logs/lsp.log', '/editor/node'),
-    );
-    expect(untrusted.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log', null));
+    expect(trusted.args).toEqual(js('/ext/engines', '/ext/rules', '/logs/lsp.log', '/editor/node'));
+    expect(untrusted.args).toEqual(js('/ext/engines', '/ext/rules', '/logs/lsp.log', null));
     expect(untrusted.args).not.toContain('--node');
   });
 
@@ -75,24 +80,39 @@ describe('serverCommand', () => {
     );
   });
 
-  it('uses qualor.exe on Windows', () => {
+  it('runs the JavaScript CLI on Windows with the editor, so no other program can be blocked', () => {
     const r = serverCommand(windows());
+    expect(r).toMatchObject({ ok: true, command: 'C:\\vscode\\Code.exe', cli: 'bundledJs' });
+    if (r.ok) {
+      const node = 'C:\\vscode\\Code.exe';
+      expect(r.args).toEqual([
+        'C:\\ext\\cli\\qualor.mjs',
+        ...tail('C:\\ext\\engines', 'C:\\ext\\rules', 'C:\\logs\\lsp.log', node),
+      ]);
+      expect(r.env.ELECTRON_RUN_AS_NODE).toBe('1');
+    }
+  });
+
+  it('uses bin\\qualor.exe on Windows when the extension bundles only the binary', () => {
+    const r = serverCommand(windows({ exists: (p) => p === 'C:\\ext\\bin\\qualor.exe' }));
     expect(r).toMatchObject({ ok: true, command: 'C:\\ext\\bin\\qualor.exe', cli: 'bundled' });
     if (r.ok) {
-      expect(r.args).toEqual(tail('C:\\ext\\engines', 'C:\\ext\\rules', 'C:\\logs\\lsp.log'));
+      const node = 'C:\\vscode\\Code.exe';
+      expect(r.args).toEqual(tail('C:\\ext\\engines', 'C:\\ext\\rules', 'C:\\logs\\lsp.log', node));
+      expect(r.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
     }
   });
 
   it('uses qualor.enginesPath for the engines in a trusted workspace', () => {
     const r = serverCommand(linux({ enginesPath: '/opt/engines' }));
     expect(r).toMatchObject({ ok: true });
-    if (r.ok) expect(r.args).toEqual(tail('/opt/engines', '/ext/rules', '/logs/lsp.log'));
+    if (r.ok) expect(r.args).toEqual(js('/opt/engines', '/ext/rules', '/logs/lsp.log'));
   });
 
   it('keeps the bundled engines in an untrusted workspace', () => {
     const r = serverCommand(linux({ enginesPath: '/work/repo/evil', trusted: false }));
     expect(r).toMatchObject({ ok: true });
-    if (r.ok) expect(r.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log', null));
+    if (r.ok) expect(r.args).toEqual(js('/ext/engines', '/ext/rules', '/logs/lsp.log', null));
   });
 
   it('refuses an engines or CLI path inside a workspace folder, ignoring case on Windows', () => {
@@ -166,9 +186,7 @@ describe('serverCommand', () => {
   });
 
   it('honours qualor.cliPath in an untrusted workspace on the universal build', () => {
-    const r = serverCommand(
-      linux({ exists: () => false, trusted: false, cliPath: '/usr/local/bin/qualor' }),
-    );
+    const r = serverCommand(linux({ trusted: false, cliPath: '/usr/local/bin/qualor' }));
     expect(r).toMatchObject({ ok: true, command: '/usr/local/bin/qualor', cli: 'cliPath' });
   });
 
@@ -190,26 +208,36 @@ describe('serverCommand', () => {
   });
 
   it('on the universal build, starts the CLI named by qualor.cliPath with empty engine and rule folders', () => {
-    const r = serverCommand(linux({ exists: () => false, cliPath: '/usr/local/bin/qualor' }));
+    const r = serverCommand(linux({ cliPath: '/usr/local/bin/qualor' }));
     expect(r).toMatchObject({ ok: true, command: '/usr/local/bin/qualor', cli: 'cliPath' });
     if (r.ok) {
       expect(r.args).toEqual(tail('/storage/no-engines', '/storage/no-rules', '/logs/lsp.log'));
+      expect(r.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
     }
   });
 
-  it('on the universal build without qualor.cliPath, says the platform has no analysis', () =>
+  it('on the universal build without qualor.cliPath, runs the JavaScript CLI on any platform', () => {
+    for (const platform of ['linux', 'darwin', 'freebsd', 'aix'] as const) {
+      const r = serverCommand(linux({ platform }));
+      expect(r).toMatchObject({ ok: true, command: '/node', cli: 'bundledJs' });
+      if (r.ok) expect(r.args).toEqual(js('/ext/engines', '/ext/rules', '/logs/lsp.log'));
+    }
+  });
+
+  it('without a bundled CLI and without qualor.cliPath, says the extension has no CLI', () =>
     expect(serverCommand(linux({ exists: () => false }))).toEqual({
       ok: false,
       reason: 'no-cli',
-      message: 'Qualor has no build for this platform. Set qualor.cliPath to a Qualor CLI.',
+      message:
+        'This Qualor extension has no CLI. Reinstall it, or set qualor.cliPath to a Qualor CLI.',
     }));
 
-  describe('which CLI runs: the test stub, then qualor.cliPath, then the bundled CLI (F5)', () => {
-    const bundle = ['/ext/bin/qualor', '/ext/engines', '/ext/rules'];
+  describe('which CLI runs: the test stub, qualor.cliPath, the JavaScript CLI, the binary (F5)', () => {
+    const bundle = ['/ext/cli/qualor.mjs', '/ext/bin/qualor', '/ext/engines', '/ext/rules'];
     const platform = (over: Partial<ServerCommandInput> = {}) =>
       linux({ exists: (p) => bundle.includes(p), ...over });
 
-    it('runs the test stub before qualor.cliPath and the bundled CLI', () => {
+    it('runs the test stub before qualor.cliPath and the bundled CLIs', () => {
       const r = serverCommand(platform({ testStub: '/stub.js', cliPath: '/opt/qualor' }));
       expect(r).toMatchObject({ ok: true, command: '/node', cli: 'stub' });
       if (r.ok) {
@@ -220,10 +248,13 @@ describe('serverCommand', () => {
       }
     });
 
-    it('runs qualor.cliPath instead of the bundled CLI, with the bundled engines and rules', () => {
+    it('runs qualor.cliPath instead of the bundled CLIs, with the bundled engines and rules', () => {
       const r = serverCommand(platform({ cliPath: '/opt/qualor' }));
       expect(r).toMatchObject({ ok: true, command: '/opt/qualor', cli: 'cliPath' });
-      if (r.ok) expect(r.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log'));
+      if (r.ok) {
+        expect(r.args).toEqual(tail('/ext/engines', '/ext/rules', '/logs/lsp.log'));
+        expect(r.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+      }
     });
 
     it('gives qualor.cliPath the empty folder for a bundled folder that is missing', () => {
@@ -258,11 +289,24 @@ describe('serverCommand', () => {
       });
     });
 
-    it('runs the bundled CLI without qualor.cliPath, and refuses with neither', () => {
-      expect(serverCommand(platform())).toMatchObject({
+    it('runs the JavaScript CLI without qualor.cliPath, before a bundled binary', () => {
+      expect(serverCommand(platform())).toEqual({
+        ok: true,
+        command: '/node',
+        cli: 'bundledJs',
+        env: { PATH: '/bin', QUALOR_TELEMETRY: 'false', ELECTRON_RUN_AS_NODE: '1' },
+        args: js('/ext/engines', '/ext/rules', '/logs/lsp.log'),
+      });
+    });
+
+    it('runs the bundled binary when only bin/ exists, and refuses with neither', () => {
+      const binary = (p: string) => p !== '/ext/cli/qualor.mjs' && bundle.includes(p);
+      expect(serverCommand(linux({ exists: binary }))).toEqual({
         ok: true,
         command: '/ext/bin/qualor',
         cli: 'bundled',
+        env: { PATH: '/bin', QUALOR_TELEMETRY: 'false' },
+        args: tail('/ext/engines', '/ext/rules', '/logs/lsp.log'),
       });
       expect(serverCommand(linux({ exists: () => false }))).toMatchObject({
         ok: false,
