@@ -58,6 +58,8 @@ const ALLOWED_ACTIONS = [
   'actions/setup-node',
   'oven-sh/setup-bun',
   'actions/setup-java',
+  // 0.18: Go for the editor smoke's staticcheck and go vet cases.
+  'actions/setup-go',
   'actions/cache',
   'actions/upload-artifact',
   'actions/download-artifact',
