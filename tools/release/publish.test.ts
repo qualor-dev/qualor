@@ -27,6 +27,7 @@ import {
 } from './publish';
 import { toWork, TOOLBOX_IMAGE } from './toolbox';
 import { imageTags, parseVersion, type Version } from './version';
+import { VSCODE_DIR, VSIX_KINDS, vscodeVsixName, type VsixKind } from '../vscode/targets';
 
 const v = parseVersion('0.1.0');
 const TOKEN = 'dckr_pat_not-a-real-token';
@@ -52,6 +53,10 @@ const DIGEST = `sha256:${'0'.repeat(64)}`;
 const CHART_DIGEST = `sha256:${'c'.repeat(64)}`;
 const PUBLIC_KEY = '-----BEGIN PUBLIC KEY-----\nnot a real public key\n-----END PUBLIC KEY-----\n';
 const HEAD = 'a'.repeat(40);
+
+/** A VS Code VSIX in the release directory (release.md §3). */
+const vscodeFile = (version: Version, kind: VsixKind): string =>
+  `${VSCODE_DIR}/${vscodeVsixName(version, kind)}`;
 
 let root = '';
 let dir = '';
@@ -80,6 +85,7 @@ async function writeRelease(
     'release-notes.md': 'notes',
     'cosign.pub': 'the throwaway key of the dry run',
   };
+  for (const kind of VSIX_KINDS) files[vscodeFile(version, kind)] = `the ${kind} VSIX`;
   for (const [f, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     writeFileSync(path.join(dir, f), text);
@@ -99,6 +105,12 @@ async function writeRelease(
     cliSources: true,
     images,
     chart: { file: `helm/qualor-${t}.tgz`, digest: `sha256:${'1'.repeat(64)}` },
+    vscode: {
+      version: t,
+      rules: '2030.1.0',
+      files: VSIX_KINDS.map((kind) => ({ kind, file: vscodeFile(version, kind) })),
+    },
+    windowsSigning: 'artifact-signing',
     files: releaseFiles(dir),
   };
   change(m);
@@ -332,6 +344,52 @@ describe('release:publish (release.md §11)', () => {
     expect(calls).toEqual([]);
   });
 
+  it('refuses a dry run without all six VS Code VSIX files', async () => {
+    const missing =
+      'the dry run has no VS Code VSIX universal: run pnpm vscode:package --targets all before the dry run';
+    await writeRelease(v, [], (m) => {
+      const vscode = m['vscode'] as { files: { kind: string }[] };
+      vscode.files = vscode.files.filter((f) => f.kind !== 'universal');
+    });
+    const a = recorder();
+    await expect(run(a.exec)).rejects.toThrow(missing);
+    expect(a.calls).toEqual([]);
+    // A manifest of a dry run before 0.18 names none of them.
+    await writeRelease(v, [], (m) => delete m['vscode']);
+    const b = recorder();
+    await expect(run(b.exec)).rejects.toThrow(/has no VS Code VSIX win32-x64:[\s\S]*universal:/);
+    expect(b.calls).toEqual([]);
+    // Each one a regular file in the release directory.
+    await writeRelease(v, [], (m) => {
+      const vscode = m['vscode'] as { files: { kind: string; file: string }[] };
+      for (const f of vscode.files) if (f.kind === 'linux-arm64') f.file = '../outside.vsix';
+    });
+    const c = recorder();
+    await expect(run(c.exec)).rejects.toThrow(
+      'vscode linux-arm64: "../outside.vsix" leaves the release directory',
+    );
+    expect(c.calls).toEqual([]);
+    // With all six as regular files, no such problem.
+    await writeRelease(v, []);
+    const d = recorder();
+    await run(d.exec);
+    expect(d.calls.some((x) => x.command === 'gh')).toBe(true);
+  });
+
+  it('refuses Windows programs not signed by Artifact Signing', async () => {
+    for (const [signing, by] of [
+      ['throwaway', 'throwaway'],
+      [null, 'nothing'],
+    ] as const) {
+      await writeRelease(v, [], (m) => (m['windowsSigning'] = signing));
+      const { exec, calls } = recorder();
+      await expect(run(exec)).rejects.toThrow(
+        `the Windows programs are signed by ${by}, not by Artifact Signing: publish from release.yml, whose sign-windows job signs them`,
+      );
+      expect(calls).toEqual([]);
+    }
+  });
+
   it('refuses an untracked cosign.pub and a HEAD on no release branch; accepts release/<M>.<m>', async () => {
     repo = { ...repo, tracks: () => false };
     const a = recorder();
@@ -529,6 +587,7 @@ describe('the order of publishing (ruling R-ORDER)', () => {
       'qualor-0.1.0.tgz',
       'qualor-0.1.0-server.spdx.json',
       'qualor.qualor-0.1.0.vsix',
+      ...VSIX_KINDS.map((kind) => vscodeVsixName(v, kind)),
     ]) {
       expect(names, n).toContain(n);
     }

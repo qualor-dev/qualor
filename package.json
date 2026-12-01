@@ -110,6 +110,7 @@
     "release:test": "tsx tools/release/test-tools.ts",
     "release:verify": "tsx tools/release/verify-cli.ts",
     "release:dry-run": "tsx tools/release/dry-run.ts",
+    "release:windows-cli": "tsx tools/release/windows-cli.ts",
     "release:publish": "tsx tools/release/publish.ts",
     "license:keygen": "tsx tools/license/cli.ts keygen",
     "license:sign": "tsx tools/license/cli.ts sign",

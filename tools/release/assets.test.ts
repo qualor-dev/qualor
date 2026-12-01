@@ -5,6 +5,7 @@ import { REPO_ROOT } from '../deploy/stack';
 import { assetName, assetPlan, writeAssets } from './assets';
 import { parseSums, sha256sums, SUMS, SUMS_BUNDLE } from './checksums';
 import { verifyRelease } from './verify';
+import { VSIX_KINDS } from '../vscode/targets';
 
 let root = '';
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -21,6 +22,7 @@ function release(): { dir: string; sources: string; out: string } {
     'cli-sources/bun-1.3.13.tar.gz': 'bun',
     'helm/qualor-0.1.0.tgz': 'chart',
     'azure-devops/qualor.qualor-0.1.0.vsix': 'vsix',
+    'vscode/qualor-vscode-0.1.0-universal.vsix': 'vscode vsix',
     'sbom/cli.spdx.json': '{}',
     'sbom/server.spdx.json': '{}',
     'images.json': '[]',
@@ -58,6 +60,20 @@ describe('release assets (release.md §3, final review I-2)', () => {
     }
   });
 
+  it('gives each VS Code VSIX its own name, next to the Azure DevOps one', () => {
+    // A fixture version: version.test.ts finds the current one in every tracked file.
+    expect(assetName('vscode/qualor-vscode-7.8.9-linux-arm64.vsix', '7.8.9')).toBe(
+      'qualor-vscode-7.8.9-linux-arm64.vsix',
+    );
+    const vsixes = VSIX_KINDS.map((kind) => `vscode/qualor-vscode-7.8.9-${kind}.vsix`);
+    const plan = assetPlan([...vsixes, 'azure-devops/qualor.qualor-7.8.9.vsix'], '7.8.9');
+    expect(plan.map((a) => a.name)).toEqual([
+      ...VSIX_KINDS.map((kind) => `qualor-vscode-7.8.9-${kind}.vsix`),
+      'qualor.qualor-7.8.9.vsix',
+    ]);
+    expect(() => assetName('vscode/a/b.vsix', '7.8.9')).toThrow(/no release asset name/);
+  });
+
   it('refuses two files with one asset name, and a file named like a reserved asset', () => {
     expect(() => assetPlan(['cli/qualor-0.1.0.tgz', 'helm/qualor-0.1.0.tgz'], '0.1.0')).toThrow(
       /would both be the release asset qualor-0\.1\.0\.tgz/,
@@ -92,6 +108,7 @@ describe('release assets (release.md §3, final review I-2)', () => {
       'qualor-0.1.0-server.spdx.json',
       'qualor-0.1.0-windows-x64.exe',
       'qualor-0.1.0.tgz',
+      'qualor-vscode-0.1.0-universal.vsix',
       'qualor.qualor-0.1.0.vsix',
       'release-manifest.json',
       'release-notes.md',

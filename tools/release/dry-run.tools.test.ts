@@ -1,16 +1,21 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { releaseBinaryName } from '../../cli/scripts/targets';
 import { must, REPO_ROOT, run } from '../deploy/stack';
+import { packageVsixes, VSCODE_CACHE } from '../vscode/package';
+import { VSCODE_DIR, vscodeVsixName, type VsixKind } from '../vscode/targets';
 import { hostTarget } from './binary';
+import { parseSums, SUMS } from './checksums';
 import { dryRun, packageChart, parseDryRunArgs, workDir } from './dry-run';
 import { readManifest } from './manifest';
 import { runTool, toWork } from './toolbox';
 import { cosignVerifier, verifyRelease } from './verify';
-import { currentVersion } from './version';
+import { currentVersion, type Version } from './version';
 import { EXTENSION_DIR, vsixName } from './vsix';
+import { buildWindowsCli, readWindowsCli } from './windows-cli';
 
 const scratch = path.join(REPO_ROOT, '.tmp', 'release-test', randomBytes(4).toString('hex'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -33,16 +38,48 @@ const packagedDigest = (tgz: string): unknown =>
     }
   ).image.digest;
 
+/**
+ * What release.yml runs before the dry run for the editor (release.md §10): `pnpm vscode:build`,
+ * then `pnpm vscode:package` of `kinds` into `out`, signed with the throwaway certificate.
+ */
+async function packVscode(v: Version, kinds: VsixKind[], out: string): Promise<string> {
+  // `pnpm vscode:build`, without a shell (pnpm is a .cmd on Windows).
+  must(
+    run(process.execPath, ['--import', 'tsx', 'scripts/build.ts'], {
+      cwd: path.join(REPO_ROOT, 'integrations', 'vscode'),
+    }),
+    'pnpm vscode:build',
+  );
+  await packageVsixes({
+    version: v,
+    kinds,
+    signer: 'throwaway',
+    outDir: out,
+    workDir: path.join(scratch, 'vscode-work'),
+    cacheDir: VSCODE_CACHE,
+  });
+  return out;
+}
+
 describe('pnpm release:dry-run --skip-images (release.md §15 item 6)', () => {
   it('produces a signed, verifiable release directory and leaves no key and no registry', async () => {
     const v = currentVersion();
     const target = hostTarget() ?? 'linux-x64';
     // A scratch output root: the test never touches .tmp/release/ (release.md §10).
     const root = path.join(scratch, 'dry-run');
+    const extensionFrom = packExtension(path.join(scratch, 'azure'));
+    const vscodeFrom = await packVscode(v, ['universal'], path.join(scratch, 'vscode'));
+    // The dry run builds every target but windows-x64, which pnpm release:windows-cli signed.
+    const windowsCliFrom = path.join(scratch, 'windows-cli');
+    const windows = target === 'windows-x64';
+    if (windows) await buildWindowsCli(v, { signer: 'throwaway', out: windowsCliFrom });
     const dir = await dryRun(
-      parseDryRunArgs(['--skip-images', '--skip-cli-sources', '--targets', target], v),
+      parseDryRunArgs(
+        ['--skip-images', '--skip-cli-sources', '--targets', target, '--vscode-kinds', 'universal'],
+        v,
+      ),
       root,
-      packExtension(path.join(scratch, 'azure')),
+      { extensionFrom, vscodeFrom, windowsCliFrom },
     );
     expect(dir).toBe(path.join(root, 'release', v.text));
     const files = readdirSync(dir).sort();
@@ -56,7 +93,19 @@ describe('pnpm release:dry-run --skip-images (release.md §15 item 6)', () => {
       'release-manifest.json',
       'release-notes.md',
       'sbom',
+      'vscode',
     ]);
+    const vscode = `${VSCODE_DIR}/${vscodeVsixName(v, 'universal')}`;
+    const packed = readFileSync(path.join(vscodeFrom, vscodeVsixName(v, 'universal')));
+    expect(readFileSync(path.join(dir, vscode)).equals(packed)).toBe(true);
+    const cli = `cli/${releaseBinaryName(v.text, target)}`;
+    expect(existsSync(path.join(dir, cli))).toBe(true);
+    if (windows) {
+      // The bytes release:windows-cli signed, not a build of the dry run's own.
+      expect(readFileSync(path.join(dir, cli)).equals(readWindowsCli(v, windowsCliFrom).data)).toBe(
+        true,
+      );
+    }
     expect(existsSync(path.join(dir, 'helm', `qualor-${v.text}.tgz`))).toBe(true);
     expect(existsSync(path.join(dir, 'sbom', 'cli.spdx.json'))).toBe(true);
     const extension = `${EXTENSION_DIR}/${vsixName(v)}`;
@@ -69,8 +118,19 @@ describe('pnpm release:dry-run --skip-images (release.md §15 item 6)', () => {
       images: [],
       targets: [target],
       extension: { file: extension, version: `${v.major}.${v.minor}.${v.patch}` },
+      vscode: {
+        version: `${v.major}.${v.minor}.${v.patch}`,
+        rules: null,
+        files: [{ kind: 'universal', file: vscode }],
+      },
+      windowsSigning: windows ? 'throwaway' : null,
     });
     expect(m.files).toContain(extension);
+    expect(m.files).toContain(vscode);
+    expect(m.files).toContain(cli);
+    const sums = parseSums(readFileSync(path.join(dir, SUMS), 'utf8')).map((l) => l.file);
+    expect(sums).toContain(vscode);
+    expect(sums).toContain(cli);
     expect(m.files).not.toContain('SHA256SUMS');
     expect(m.files.some((f) => f.includes('cli-deps'))).toBe(false);
     // Without images there is no digest to pin: the package keeps the tag (ruling RE6).
