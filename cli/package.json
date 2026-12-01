@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "tsx src/cli.ts",
     "build": "tsx scripts/build.ts",
+    "build:node": "tsx scripts/build-node.ts",
     "smoke": "tsx scripts/smoke.ts",
     "smoke:process": "tsx scripts/process-smoke.ts",
     "smoke:upload": "tsx scripts/upload-smoke.ts",
@@ -44,6 +45,7 @@
   },
   "devDependencies": {
     "@types/picomatch": "^4.0.3",
+    "esbuild": "0.28.2",
     "marked": "18.0.14"
   }
 }

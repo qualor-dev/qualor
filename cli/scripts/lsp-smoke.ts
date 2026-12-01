@@ -48,7 +48,7 @@ export function framingVerdict(stdout: Buffer): string | null {
   return frames > 0 ? null : 'the server wrote nothing';
 }
 
-interface Run {
+export interface Run {
   code: number | null;
   stdout: Buffer;
   serverName: string | undefined;
@@ -56,13 +56,18 @@ interface Run {
   diagnostics: DocumentDiagnosticReport;
 }
 
-async function drive(
-  binary: string,
+/**
+ * One conversation with `<command> <prefix…> lsp --stdio --log-file <logFile>`: the compiled
+ * binary has no prefix, the Node build is `node qualor.mjs` (build-node.test.ts).
+ */
+export async function drive(
+  command: string,
+  prefix: readonly string[],
   cwd: string,
   workspace: string,
   logFile: string,
 ): Promise<Run> {
-  const child = spawn(binary, ['lsp', '--stdio', '--log-file', logFile], {
+  const child = spawn(command, [...prefix, 'lsp', '--stdio', '--log-file', logFile], {
     cwd,
     stdio: ['pipe', 'pipe', 'inherit'],
   });
@@ -128,7 +133,7 @@ async function drive(
 }
 
 /** Null when the run is what the smoke requires, else why not. */
-function verdict(run: Run): string | null {
+export function verdict(run: Run): string | null {
   if (run.code !== 0) return `the server exited ${String(run.code)}, expected 0`;
   if (run.serverName !== 'qualor' || run.serverVersion !== VERSION) {
     return `serverInfo is ${run.serverName ?? '?'} ${run.serverVersion ?? '?'}, expected qualor ${VERSION}`;
@@ -161,7 +166,7 @@ async function lspSmoke(): Promise<number> {
     writeFileSync(path.join(workspace, 'smoke.py'), 'import os\n');
     let run: Run;
     try {
-      run = await drive(out, dir, workspace, path.join(dir, 'lsp.log'));
+      run = await drive(out, [], dir, workspace, path.join(dir, 'lsp.log'));
     } catch (e) {
       console.error(`✗ lsp smoke: ${e instanceof Error ? e.message : String(e)}`);
       return 1;

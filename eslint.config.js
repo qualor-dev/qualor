@@ -163,6 +163,7 @@ export default defineConfig(
       '**/node_modules/**',
       '**/dist/**',
       '**/dist-ext/**',
+      '**/dist-node/**',
       '**/.vscode-test/**',
       '**/.tmp/**',
       '**/.angular/**',
