@@ -666,14 +666,14 @@
       "name": "Homebrew build recipe of GMP 6.3.0 (macOS opengrep-core)",
       "component": "opengrep",
       "componentVersion": "1.30.0",
-      "ref": "a69e3084b8552a079e740b9a8f4c8db179620a77",
+      "ref": "55b11523ab13f1a4cf46b1654de2cd3c183cfe78",
       "licence": "BSD-2-Clause (Homebrew/homebrew-core)",
       "fetch": {
         "type": "https",
-        "url": "https://github.com/Homebrew/homebrew-core/raw/a69e3084b8552a079e740b9a8f4c8db179620a77/Formula/g/gmp.rb"
+        "url": "https://github.com/Homebrew/homebrew-core/raw/55b11523ab13f1a4cf46b1654de2cd3c183cfe78/Formula/g/gmp.rb"
       },
-      "sha256": "798927b4b00f2c1da21d52ef12875a857537b046bc94782d6bff38a59ff27275",
-      "pinnedAt": "the homebrew-core commit whose bottle block names the gmp 6.3.0 bottles current from 2025-09-10 to 2026-09-02 (arm64_sonoma 78e4f40c, sonoma e8410d92); OpenGrep v1.30.0's release run (2026-09-07) built opengrep-core on the runner images macos-14-arm64 20260831.0302 and macos-14 20260629.0276, where brew reported gmp 6.3.0 already installed, and linked its libgmp.a (src/main/flags.sh)",
+      "sha256": "80ae3d5511388a761689e1a81272b187b100908f51271efb16aa8159f808f400",
+      "pinnedAt": "the homebrew-core commit that added the arm64_sonoma 78e4f40c and sonoma e8410d92 bottles (2023-10-19, built from 36fb7de6 \"gmp 6.3.0\"), the bottles still installed on runner images macos-14-arm64 20260831.0302 and macos-14 20260629.0276 (unchanged in the formula until 2026-09-02), where OpenGrep v1.30.0's release run (2026-09-07) found gmp 6.3.0 already installed and linked its libgmp.a (src/main/flags.sh)",
       "why": "What OpenGrep's macOS release binaries (opengrep_osx_arm64, opengrep_osx_x86) bundle, for the VS Code extension: their opengrep-core links GMP statically (its strings include \"GNU MP: Cannot allocate memory\"; its only dylibs are libc++ and libSystem). Homebrew builds the upstream gmp-6.3.0.tar.xz (the formula's sha256 is that of the pinned tarball) without patches; this formula is how it configured and built it."
     },
     {
