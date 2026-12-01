@@ -79,6 +79,19 @@ const SIGNED_PROGRAMS = 'signed-programs';
 /** sign-windows's step right after azure/login: the Artifact Signing token into az's cache. */
 const WARM_TOKEN =
   'az account get-access-token --resource https://codesigning.azure.net --output none';
+/**
+ * The Azure CLI or its token cache, in any shell spelling: `$(az …)`, `` `az …` ``, `x;az …`,
+ * `~/.azure/…` and a moved cache (`AZURE_CONFIG_DIR`). Only sign-windows's WARM_TOKEN step may
+ * match: anything else could print the token or put it in the workflow's environment.
+ */
+const AZURE_CLI = /(?:^|[^\w.-])az\s|(?:^|[^\w-])\.azure(?:[/\\\s]|$)|\bAZURE_CONFIG_DIR\b/m;
+/** Every key and string value of a workflow fragment (a step, a job without its steps, …). */
+const texts = (v: unknown): string[] =>
+  typeof v === 'string'
+    ? [v]
+    : typeof v === 'object' && v !== null
+      ? Object.entries(v).flatMap(([k, x]) => [k, ...texts(x)])
+      : [];
 /** Actions that publish, log in or release; refused everywhere but PUBLISH_JOB_ACTIONS. */
 const PUBLISHING_ACTION =
   /^(?:docker\/(?:login|build-push|setup-buildx|metadata)-action|softprops\/action-gh-release|ncipollo\/release-action|actions\/(?:create-release|upload-release-asset|github-script)|sigstore\/cosign-installer|goreleaser\/|helm\/chart-releaser-action|JS-DevTools\/npm-publish|pypa\/gh-action-pypi-publish|aws-actions\/amazon-ecr-login|azure\/docker-login|google-github-actions\/)/;
@@ -106,6 +119,16 @@ const artifactPaths = (step: Step | undefined): string[] =>
     .split('\n')
     .map((l) => l.trim())
     .filter((l) => l !== '');
+/** A step as the tests compare it whole: the action without its pin, a `path:` as its lines. */
+function stepShape(step: Step): Record<string, unknown> {
+  const { uses, ...rest } = step;
+  const shape: Record<string, unknown> =
+    uses === undefined ? { ...rest } : { uses: actionName(uses), ...rest };
+  if (typeof step.with?.['path'] === 'string') {
+    shape['with'] = { ...step.with, path: artifactPaths(step) };
+  }
+  return shape;
+}
 
 describe('the publish gate (release.md §11, §15 item 7)', () => {
   it('starts release.yml only by hand: workflow_dispatch and nothing else', () => {
@@ -187,58 +210,102 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     const login = steps[logins[0] ?? -1];
     expect(login?.uses).toBe(AZURE_LOGIN);
     expect(read('.github/workflows/release.yml')).toContain(`uses: ${AZURE_LOGIN} # v3.1.0`);
-    // Variables of the environment windows-signing, not secrets: neither is a credential. No
-    // subscription: the app's only role is on the certificate profile, and the Artifact Signing
-    // token needs none.
-    expect(login?.with).toEqual({
-      'client-id': '${{ vars.QUALOR_WINDOWS_SIGNING_CLIENT_ID }}',
-      'tenant-id': '${{ vars.QUALOR_WINDOWS_SIGNING_TENANT_ID }}',
-      'allow-no-subscriptions': true,
-    });
-    const at = (cmd: string): number => steps.findIndex((x) => x.run === cmd);
-    const pack = at('pnpm vscode:package --targets all --sign artifact-signing');
-    const cli = at('pnpm release:windows-cli --sign artifact-signing');
-    const uploads = usesAt(s, 'actions/upload-artifact');
-    expect(uploads).toHaveLength(1);
-    const upload = uploads[0] ?? -1;
-    expect(at('pnpm install --frozen-lockfile')).toBeGreaterThan(-1);
-    expect(at('pnpm install --frozen-lockfile')).toBeLessThan(at('pnpm vscode:build'));
-    expect(at('pnpm vscode:build')).toBeLessThan(logins[0] ?? -1);
-    // GitHub's OIDC assertion lives about 5 minutes and az cannot renew it: the step directly
-    // after the login puts the Artifact Signing token in az's cache (about 60-90 minutes), where
-    // azAccessToken() finds it before each jsign run. It prints nothing and has no env.
-    const warm = (logins[0] ?? -1) + 1;
-    expect(steps[warm]).toEqual({ run: WARM_TOKEN });
-    expect(steps.filter((x) => /(?:^|\s)az\s/.test(x.run ?? ''))).toEqual([{ run: WARM_TOKEN }]);
-    expect(warm).toBeLessThan(pack);
-    expect(warm).toBeLessThan(cli);
-    expect(pack).toBeLessThan(upload);
-    expect(cli).toBeLessThan(upload);
+    // The whole job, step by step: nothing may print the token, put it in an environment, cache
+    // ~/.azure or run between the login and the signing runs. No step and not the job has an env.
+    expect(Object.keys(s ?? {}).sort()).toEqual(
+      ['environment', 'if', 'permissions', 'runs-on', 'steps', 'timeout-minutes'].sort(),
+    );
+    expect(steps.map(stepShape)).toEqual([
+      { uses: 'actions/checkout', with: { 'fetch-depth': 0, 'persist-credentials': false } },
+      { uses: 'pnpm/action-setup' },
+      { uses: 'actions/setup-node', with: { 'node-version': 22, cache: 'pnpm' } },
+      { uses: 'oven-sh/setup-bun', with: { 'bun-version': '1.3.13' } },
+      { run: 'pnpm install --frozen-lockfile' },
+      { run: 'pnpm vscode:build' },
+      // Variables of the environment windows-signing, not secrets: neither is a credential. No
+      // subscription: the app's only role is on the certificate profile, and the Artifact
+      // Signing token needs none.
+      {
+        uses: 'azure/login',
+        with: {
+          'client-id': '${{ vars.QUALOR_WINDOWS_SIGNING_CLIENT_ID }}',
+          'tenant-id': '${{ vars.QUALOR_WINDOWS_SIGNING_TENANT_ID }}',
+          'allow-no-subscriptions': true,
+        },
+      },
+      // GitHub's OIDC assertion lives about 5 minutes and az cannot renew it: directly after the
+      // login, the Artifact Signing token goes into az's cache (about 60-90 minutes), where
+      // azAccessToken() finds it before each jsign run. It prints nothing.
+      { run: WARM_TOKEN },
+      { run: 'pnpm vscode:package --targets all --sign artifact-signing' },
+      { run: 'pnpm release:windows-cli --sign artifact-signing' },
+      {
+        uses: 'actions/upload-artifact',
+        with: {
+          name: SIGNED_PROGRAMS,
+          path: ['.tmp/vscode/out/*.vsix', '.tmp/windows-cli/'],
+          'retention-days': 1,
+        },
+      },
+    ]);
     // The whole job ends within the cached token's life.
     expect(s?.['timeout-minutes']).toBeGreaterThan(0);
     expect(s?.['timeout-minutes']).toBeLessThanOrEqual(90);
-    // The token reaches jsign only through the tools: no step and not the job carries an env.
-    expect(steps[pack]?.env).toBeUndefined();
-    expect(steps[cli]?.env).toBeUndefined();
-    expect(s).not.toHaveProperty('env');
-    expect(steps[upload]?.with).toMatchObject({ name: SIGNED_PROGRAMS, 'retention-days': 1 });
-    expect(artifactPaths(steps[upload])).toEqual(['.tmp/vscode/out/*.vsix', '.tmp/windows-cli/']);
     // No secret in the job: the OIDC token comes from the environment's federated credential.
     const { steps: all, ...rest } = s ?? { steps: [] };
     expect(SECRET_REF.test(JSON.stringify(rest))).toBe(false);
     for (const step of all) expect(SECRET_REF.test(JSON.stringify(step)), step.run).toBe(false);
-    // azure/login and the Azure CLI run nowhere else, in any workflow.
+    // azure/login, the Azure CLI and its token cache appear nowhere else, in any workflow: only
+    // sign-windows's one WARM_TOKEN step matches AZURE_CLI, in any key or value.
     const elsewhere: string[] = [];
     for (const [f, wf] of workflowFiles()) {
-      for (const [name, job] of Object.entries(wf.jobs)) {
-        if (f === 'release.yml' && name === 'sign-windows') continue;
-        if (usesAt(job, 'azure/login').length > 0) elsewhere.push(`${f}: ${name}`);
-        if (job.steps.some((x) => /(?:^|\s)az\s/.test(x.run ?? ''))) {
-          elsewhere.push(`${f}: ${name}: az`);
+      const { jobs, ...top } = wf;
+      if (texts(top).some((t) => AZURE_CLI.test(t))) elsewhere.push(`${f}: top level`);
+      for (const [name, job] of Object.entries(jobs)) {
+        const signing = f === 'release.yml' && name === 'sign-windows';
+        if (!signing && usesAt(job, 'azure/login').length > 0) elsewhere.push(`${f}: ${name}`);
+        const { steps: jobSteps, ...jobRest } = job;
+        if (texts(jobRest).some((t) => AZURE_CLI.test(t))) elsewhere.push(`${f}: ${name}: job`);
+        for (const step of jobSteps) {
+          const warm = signing && step.run === WARM_TOKEN && Object.keys(step).length === 1;
+          if (!warm && texts(step).some((t) => AZURE_CLI.test(t))) {
+            elsewhere.push(`${f}: ${name}: ${step.run ?? step.uses ?? ''}`);
+          }
         }
       }
     }
     expect(elsewhere).toEqual([]);
+  });
+
+  it('recognises the Azure CLI and its token cache in any shell spelling', () => {
+    for (const sample of [
+      WARM_TOKEN,
+      'T=$(az account get-access-token -o tsv) >> $GITHUB_ENV',
+      'echo "T=$(az account get-access-token --query accessToken -o tsv)" >> "$GITHUB_ENV"',
+      'echo `az account get-access-token`',
+      'x;az account show',
+      'true && az login',
+      'line one\naz account get-access-token',
+      'cat ~/.azure/msal_token_cache.json',
+      'tar cf t.tar .azure/',
+      '~/.azure',
+      'C:\\Users\\runner\\.azure\\msal_token_cache.json',
+      'AZURE_CONFIG_DIR',
+    ]) {
+      expect(AZURE_CLI.test(sample), sample).toBe(true);
+    }
+    for (const sample of [
+      'baz x',
+      'pnpm vscode:package',
+      'pnpm vscode:package --targets all --sign artifact-signing',
+      'https://codesigning.azure.net',
+      'eus.codesigning.azure.net',
+      'my-az run',
+      'a.az b',
+      'azure/login',
+    ]) {
+      expect(AZURE_CLI.test(sample), sample).toBe(false);
+    }
   });
 
   it('checks the signed programs on Windows before anything is published', () => {
