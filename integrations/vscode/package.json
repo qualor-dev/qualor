@@ -138,6 +138,17 @@
         "category": "Qualor"
       },
       {
+        "command": "qualor.showLocalChecks",
+        "title": "Show Local Checks",
+        "category": "Qualor"
+      },
+      {
+        "command": "qualor.hideLocalChecks",
+        "title": "Back to Problems Only",
+        "category": "Qualor",
+        "icon": "$(close)"
+      },
+      {
         "command": "qualor.issue.open",
         "title": "Open Issue",
         "category": "Qualor"
@@ -227,6 +238,10 @@
           "when": "false"
         },
         {
+          "command": "qualor.hideLocalChecks",
+          "when": "false"
+        },
+        {
           "command": "qualor.issue.open",
           "when": "false"
         },
@@ -287,6 +302,11 @@
           "command": "qualor.openSettings",
           "when": "view == qualor.localChecks",
           "group": "navigation@2"
+        },
+        {
+          "command": "qualor.hideLocalChecks",
+          "when": "view == qualor.localChecks && qualor.localChecks.all",
+          "group": "navigation@3"
         },
         {
           "command": "qualor.issues.groupBySeverity",
@@ -473,7 +493,8 @@
         },
         {
           "id": "qualor.localChecks",
-          "name": "Local checks"
+          "name": "Local checks",
+          "when": "qualor.localChecks.visible"
         }
       ]
     },
