@@ -17,6 +17,8 @@ interface Job {
   needs?: string | string[];
   environment?: string | { name: string };
   permissions?: Record<string, string>;
+  env?: Record<string, string>;
+  'timeout-minutes'?: number;
   steps: Step[];
 }
 interface Workflow {
@@ -68,12 +70,39 @@ const ALLOWED_ACTIONS = [
 ];
 /** Actions release.yml's publish job may use besides those; none today (publish.ts does it all). */
 const PUBLISH_JOB_ACTIONS: string[] = [];
+/** Actions release.yml's sign-windows job may use besides those: the OIDC sign-in to Azure (D9). */
+const SIGN_JOB_ACTIONS = ['azure/login'];
+/** azure/login v3.1.0 (global constraints): the only action that gets an OIDC token. */
+const AZURE_LOGIN = 'azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906';
+/** The release's signed Windows programs (D9): uploaded once, checked and published as uploaded. */
+const SIGNED_PROGRAMS = 'signed-programs';
 /** Actions that publish, log in or release; refused everywhere but PUBLISH_JOB_ACTIONS. */
 const PUBLISHING_ACTION =
   /^(?:docker\/(?:login|build-push|setup-buildx|metadata)-action|softprops\/action-gh-release|ncipollo\/release-action|actions\/(?:create-release|upload-release-asset|github-script)|sigstore\/cosign-installer|goreleaser\/|helm\/chart-releaser-action|JS-DevTools\/npm-publish|pypa\/gh-action-pypi-publish|aws-actions\/amazon-ecr-login|azure\/docker-login|google-github-actions\/)/;
 const actionName = (uses: string): string => uses.replace(/@.*$/, '');
 const workflowFiles = (): [string, Workflow][] =>
   WORKFLOWS.map((f) => [f, parse(read(`.github/workflows/${f}`)) as Workflow]);
+const needsOf = (job: Job | undefined): string[] =>
+  job?.needs === undefined ? [] : [job.needs].flat();
+const environmentOf = (job: Job): string | undefined =>
+  typeof job.environment === 'object' ? job.environment.name : job.environment;
+/** Whether a `permissions:` value grants an OIDC token (`write-all` does too). */
+const holdsIdToken = (permissions: unknown): boolean =>
+  permissions === 'write-all' ||
+  (typeof permissions === 'object' && permissions !== null && 'id-token' in permissions);
+/** The index of the first step that runs `cmd` exactly or with arguments; -1 when none does. */
+const stepAt = (job: Job | undefined, cmd: string): number =>
+  (job?.steps ?? []).findIndex((s) => s.run === cmd || (s.run ?? '').startsWith(`${cmd} `));
+const usesAt = (job: Job | undefined, action: string): number[] =>
+  (job?.steps ?? []).flatMap((s, i) =>
+    s.uses !== undefined && actionName(s.uses) === action ? [i] : [],
+  );
+/** The `path:` lines of an artifact step. */
+const artifactPaths = (step: Step | undefined): string[] =>
+  String(step?.with?.['path'] ?? '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l !== '');
 
 describe('the publish gate (release.md §11, §15 item 7)', () => {
   it('starts release.yml only by hand: workflow_dispatch and nothing else', () => {
@@ -85,13 +114,33 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(release.permissions).toEqual({ contents: 'read' });
   });
 
-  it('publishes only from the gated job', () => {
-    expect(Object.keys(release.jobs)).toEqual(['dry-run', 'publish']);
+  it('publishes only from the gated jobs', () => {
+    expect(Object.keys(release.jobs)).toEqual([
+      'dry-run',
+      'sign-windows',
+      'check-windows',
+      'publish',
+    ]);
+    // sign-windows: Artifact Signing over OIDC in its own environment (no reviewers, tags v* only).
+    const s = release.jobs['sign-windows'];
+    expect(s?.['runs-on']).toBe('ubuntu-24.04');
+    expect(s?.environment).toBe('windows-signing');
+    expect(s?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
+    expect(s?.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    expect(needsOf(s)).toEqual([]);
+    // check-windows: the signed programs on Windows, with no environment and no token beyond read.
+    const c = release.jobs['check-windows'];
+    expect(c?.['runs-on']).toBe('windows-2025');
+    expect(needsOf(c)).toEqual(['sign-windows']);
+    expect(c?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
+    expect(c).not.toHaveProperty('environment');
+    expect(c).not.toHaveProperty('permissions');
     const p = release.jobs['publish'];
     expect(p?.environment).toBe('release');
-    // One build per run: the dry-run job runs only without publish, and the publish job runs the
-    // same checks itself, deploy:sources and release:dry-run, before release:publish.
-    expect(p?.needs).toBeUndefined();
+    // One build of the images per run: the dry-run job runs only without publish, and the publish
+    // job runs the same checks itself, deploy:sources and release:dry-run, before release:publish.
+    // It starts only after the signed Windows programs passed the check on Windows.
+    expect(needsOf(p)).toEqual(['check-windows']);
     expect(release.jobs['dry-run']?.if).toBe('${{ !inputs.publish }}');
     const order = (p?.steps ?? []).map((s) => s.run ?? '');
     const at = (cmd: string): number => order.findIndex((r) => r.startsWith(cmd));
@@ -101,8 +150,18 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     // The whole condition, exactly: nothing added (no "||", no "|| true") and nothing dropped.
     expect(p?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
     expect(p?.permissions).toEqual({ contents: 'write' });
-    // No OIDC token: no keyless signing and no Rekor identity.
-    expect(read('.github/workflows/release.yml')).not.toContain('id-token');
+    // Only sign-windows gets an OIDC token, which azure/login exchanges for Artifact Signing: no
+    // keyless cosign, no Rekor identity. No workflow grants one at its top level.
+    const tokens: string[] = [];
+    for (const [f, wf] of workflowFiles()) {
+      if (holdsIdToken(wf.permissions)) tokens.push(`${f}: top level`);
+      for (const [name, job] of Object.entries(wf.jobs)) {
+        if (holdsIdToken(job.permissions)) tokens.push(`${f}: ${name}`);
+      }
+    }
+    expect(tokens).toEqual(['release.yml: sign-windows']);
+    expect(holdsIdToken('write-all')).toBe(true);
+    expect(holdsIdToken({ contents: 'read' })).toBe(false);
     const steps = p?.steps.map((s) => s.run ?? '') ?? [];
     expect(steps.filter((s) => PUBLISHING.test(s))).toEqual(['pnpm release:publish']);
     const publishStep = p?.steps.find((s) => s.run === 'pnpm release:publish');
@@ -112,13 +171,123 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(publishStep?.env?.['QUALOR_RELEASE_CONFIRM']).toBe('${{ inputs.confirm }}');
     expect(publishStep?.env?.['GH_TOKEN']).toBe('${{ github.token }}');
     for (const s of REQUIRED_SECRETS) expect(publishStep?.env?.[s]).toBe(`\${{ secrets.${s} }}`);
-    // Only the publish job has an environment or write permission.
+    // The dry run has no environment and no permission beyond the workflow's read.
     expect(release.jobs['dry-run']?.environment).toBeUndefined();
     expect(release.jobs['dry-run']?.permissions).toBeUndefined();
   });
 
-  it('builds the Azure DevOps extension in each job, before the dry run that checks it (Azure sub-plan 9)', () => {
+  it('signs in to Azure only to sign the Windows programs', () => {
+    const s = release.jobs['sign-windows'];
+    const steps = s?.steps ?? [];
+    const logins = usesAt(s, 'azure/login');
+    expect(logins).toHaveLength(1);
+    const login = steps[logins[0] ?? -1];
+    expect(login?.uses).toBe(AZURE_LOGIN);
+    expect(read('.github/workflows/release.yml')).toContain(`uses: ${AZURE_LOGIN} # v3.1.0`);
+    // Variables of the environment windows-signing, not secrets: none of them is a credential.
+    expect(login?.with).toEqual({
+      'client-id': '${{ vars.QUALOR_WINDOWS_SIGNING_CLIENT_ID }}',
+      'tenant-id': '${{ vars.QUALOR_WINDOWS_SIGNING_TENANT_ID }}',
+      'subscription-id': '${{ vars.QUALOR_WINDOWS_SIGNING_SUBSCRIPTION_ID }}',
+    });
+    const at = (cmd: string): number => steps.findIndex((x) => x.run === cmd);
+    const pack = at('pnpm vscode:package --targets all --sign artifact-signing');
+    const cli = at('pnpm release:windows-cli --sign artifact-signing');
+    const uploads = usesAt(s, 'actions/upload-artifact');
+    expect(uploads).toHaveLength(1);
+    const upload = uploads[0] ?? -1;
+    expect(at('pnpm install --frozen-lockfile')).toBeGreaterThan(-1);
+    expect(at('pnpm install --frozen-lockfile')).toBeLessThan(at('pnpm vscode:build'));
+    expect(at('pnpm vscode:build')).toBeLessThan(logins[0] ?? -1);
+    expect(logins[0]).toBeLessThan(pack);
+    expect(logins[0]).toBeLessThan(cli);
+    expect(pack).toBeLessThan(upload);
+    expect(cli).toBeLessThan(upload);
+    // The token reaches jsign only through the tools: no step and not the job carries an env.
+    expect(steps[pack]?.env).toBeUndefined();
+    expect(steps[cli]?.env).toBeUndefined();
+    expect(s).not.toHaveProperty('env');
+    expect(steps[upload]?.with).toMatchObject({ name: SIGNED_PROGRAMS, 'retention-days': 1 });
+    expect(artifactPaths(steps[upload])).toEqual(['.tmp/vscode/out/*.vsix', '.tmp/windows-cli/']);
+    // No secret in the job: the OIDC token comes from the environment's federated credential.
+    const { steps: all, ...rest } = s ?? { steps: [] };
+    expect(SECRET_REF.test(JSON.stringify(rest))).toBe(false);
+    for (const step of all) expect(SECRET_REF.test(JSON.stringify(step)), step.run).toBe(false);
+    // azure/login runs nowhere else, in any workflow.
+    const elsewhere: string[] = [];
+    for (const [f, wf] of workflowFiles()) {
+      for (const [name, job] of Object.entries(wf.jobs)) {
+        if (f === 'release.yml' && name === 'sign-windows') continue;
+        if (usesAt(job, 'azure/login').length > 0) elsewhere.push(`${f}: ${name}`);
+      }
+    }
+    expect(elsewhere).toEqual([]);
+  });
+
+  it('checks the signed programs on Windows before anything is published', () => {
+    const c = release.jobs['check-windows'];
+    const downloads = usesAt(c, 'actions/download-artifact');
+    expect(downloads).toHaveLength(1);
+    expect(c?.steps[downloads[0] ?? -1]?.with).toEqual({ name: SIGNED_PROGRAMS, path: '.tmp' });
+    // Without --throwaway: every program must carry Artifact Signing's subject and a timestamp.
+    const check = 'pnpm vscode:windows-check --vsix-dir .tmp/vscode/out --cli-dir .tmp/windows-cli';
+    const checks = (c?.steps ?? []).flatMap((s, i) => (s.run === check ? [i] : []));
+    expect(checks).toHaveLength(1);
+    expect(downloads[0]).toBeLessThan(checks[0] ?? -1);
+    expect(stepAt(c, 'pnpm install')).toBeLessThan(checks[0] ?? -1);
+    // The publish job releases exactly the bytes check-windows checked: the same artifact, and it
+    // builds neither the VS Code VSIX files nor the Windows CLI itself.
+    const p = release.jobs['publish'];
+    const publishDownloads = usesAt(p, 'actions/download-artifact');
+    expect(publishDownloads).toHaveLength(1);
+    expect(p?.steps[publishDownloads[0] ?? -1]?.with).toEqual({
+      name: SIGNED_PROGRAMS,
+      path: '.tmp',
+    });
+    expect(publishDownloads[0]).toBeLessThan(stepAt(p, 'pnpm release:dry-run'));
+    for (const cmd of ['pnpm vscode:build', 'pnpm vscode:package', 'pnpm release:windows-cli']) {
+      expect(stepAt(p, cmd), cmd).toBe(-1);
+    }
+    // Only sign-windows uploads the artifact; only check-windows and publish download it.
+    const uploads: string[] = [];
+    const downloadsOf: string[] = [];
     for (const [name, job] of Object.entries(release.jobs)) {
+      for (const step of job.steps) {
+        if (step.with?.['name'] !== SIGNED_PROGRAMS) continue;
+        const action = actionName(step.uses ?? '');
+        if (action === 'actions/upload-artifact') uploads.push(name);
+        else if (action === 'actions/download-artifact') downloadsOf.push(name);
+        else uploads.push(`${name}: ${step.uses ?? step.run ?? ''}`);
+      }
+    }
+    expect(uploads).toEqual(['sign-windows']);
+    expect(downloadsOf).toEqual(['check-windows', 'publish']);
+  });
+
+  it('builds the VS Code VSIX files and the Windows CLI before the dry run that takes them (0.18)', () => {
+    const d = release.jobs['dry-run'];
+    const steps = d?.steps ?? [];
+    const containerd = steps.findIndex((s) => (s.run ?? '').includes('containerd-snapshotter'));
+    expect(containerd).toBeGreaterThan(-1);
+    const at = (cmd: string): number => steps.findIndex((s) => s.run === cmd);
+    const build = at('pnpm vscode:build');
+    const pack = at('pnpm vscode:package --targets all');
+    const cli = at('pnpm release:windows-cli');
+    const dry = stepAt(d, 'pnpm release:dry-run');
+    expect(containerd).toBeLessThan(build);
+    expect(build).toBeLessThan(pack);
+    expect(pack).toBeLessThan(dry);
+    expect(containerd).toBeLessThan(cli);
+    expect(cli).toBeLessThan(dry);
+    // A throwaway certificate: the dry run signs nothing for real and needs no Azure sign-in.
+    for (const i of [build, pack, cli]) expect(steps[i]?.env, steps[i]?.run).toBeUndefined();
+    expect(steps.filter((s) => (s.run ?? '').includes('--sign'))).toEqual([]);
+    expect(usesAt(d, 'azure/login')).toEqual([]);
+  });
+
+  it('builds the Azure DevOps extension in the dry-run and publish jobs, before the dry run that checks it (Azure sub-plan 9)', () => {
+    for (const name of ['dry-run', 'publish']) {
+      const job = release.jobs[name] ?? { steps: [] };
       const runs = job.steps.map((s) => s.run ?? '');
       const at = (cmd: string): number =>
         runs.findIndex((r) => r === cmd || r.startsWith(`${cmd} `));
@@ -144,9 +313,9 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     );
   });
 
-  it('runs every job of release.yml on ubuntu-24.04', () => {
+  it('runs every job of release.yml on ubuntu-24.04, and check-windows on windows-2025', () => {
     for (const [name, job] of Object.entries(release.jobs)) {
-      expect(job['runs-on'], name).toBe('ubuntu-24.04');
+      expect(job['runs-on'], name).toBe(name === 'check-windows' ? 'windows-2025' : 'ubuntu-24.04');
     }
   });
 
@@ -248,6 +417,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
         const allowed = [
           ...ALLOWED_ACTIONS,
           ...(f === 'release.yml' && name === 'publish' ? PUBLISH_JOB_ACTIONS : []),
+          ...(f === 'release.yml' && name === 'sign-windows' ? SIGN_JOB_ACTIONS : []),
         ];
         for (const s of job.steps) {
           if (s.uses !== undefined && !allowed.includes(actionName(s.uses))) {
@@ -273,24 +443,31 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
       expect(ALLOWED_ACTIONS, a).not.toContain(a);
     }
     for (const a of PUBLISH_JOB_ACTIONS) expect(a).not.toMatch(PUBLISHING_ACTION);
+    for (const a of SIGN_JOB_ACTIONS) expect(a).not.toMatch(PUBLISHING_ACTION);
   });
 
-  it('gives an environment to the publish job only, and "release" nowhere else', () => {
+  it('gives "release" to the publish job and "windows-signing" to sign-windows, and no other environment', () => {
     const found: string[] = [];
     for (const [f, wf] of workflowFiles()) {
       for (const [name, job] of Object.entries(wf.jobs)) {
-        if (job.environment !== undefined) found.push(`${f}: ${name}`);
+        if (job.environment !== undefined) found.push(`${f}: ${name}: ${environmentOf(job)}`);
       }
     }
-    expect(found).toEqual(['release.yml: publish']);
+    expect(found).toEqual([
+      'release.yml: sign-windows: windows-signing',
+      'release.yml: publish: release',
+    ]);
   });
 
-  it('publishes nowhere else: no other workflow, no dry-run step, no GitLab job', () => {
+  it('publishes nowhere else: no other workflow, no other release.yml job, no GitLab job', () => {
     for (const f of WORKFLOWS.filter((w) => w !== 'release.yml')) {
       expect(read(`.github/workflows/${f}`), f).not.toMatch(PUBLISHING);
     }
-    for (const s of release.jobs['dry-run']?.steps ?? [])
-      expect(s.run ?? '').not.toMatch(PUBLISHING);
+    for (const name of ['dry-run', 'sign-windows', 'check-windows']) {
+      const steps = release.jobs[name]?.steps ?? [];
+      expect(steps.length, name).toBeGreaterThan(0);
+      for (const s of steps) expect(s.run ?? '', name).not.toMatch(PUBLISHING);
+    }
     expect(read('.gitlab-ci.yml')).not.toMatch(PUBLISHING);
   });
 
@@ -395,6 +572,12 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       new RegExp(
         `\\btfx\\s+extension\\s+(?:publish|share|install)\\b|${Q}extension${Q},\\s*${Q}(?:publish|share|install)${Q}`,
       ),
+    ],
+    // The VS Code Marketplace and Open VSX (0.18): vsce and ovsx only pack; publishing is the
+    // maintainer's (release.md §11).
+    [
+      'vsce or ovsx publish',
+      /\b(?:vsce|ovsx)\s+(?:publish|unpublish|login|create-namespace)\b|\[\s*[\w.]+,\s*[`'"](?:publish|unpublish|login)[`'"]/,
     ],
     [
       'a push or login argv',
@@ -511,6 +694,10 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       'tfx extension publish --vsix qualor.qualor-1.0.0.vsix',
       "spawnSync(node, [tfx, 'extension', 'publish', '--vsix', file])",
       "spawnSync(node, [tfx, 'extension', 'share', '--share-with', org])",
+      'vsce publish --packagePath a.vsix',
+      'npx @vscode/vsce publish',
+      'ovsx publish -t linux-x64 a.vsix',
+      "spawnSync(node, [vsce, 'publish', '--packagePath', f])",
     ]) {
       expect(
         UPLOADS.some(([, p]) => p.test(sample)),
@@ -530,6 +717,8 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       'a crane of paper',
       "[tfx, 'extension', 'create', '--root', stage]",
       'pnpm extension:package',
+      "spawnSync(node, [vsce, 'package', '--target', t])",
+      'pnpm vscode:package',
     ]) {
       expect(
         UPLOADS.some(([, p]) => p.test(sample)),
