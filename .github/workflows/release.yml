@@ -97,9 +97,10 @@ jobs:
   # D9: every Windows program of the release (the five engines of the win32 VSIX and the
   # standalone CLI) is signed with Artifact Signing. azure/login signs in over OIDC through the
   # environment's federated credential (subject repo:qualor-dev/qualor:environment:windows-signing).
-  # The token for https://codesigning.azure.net is fetched by the tools right before each jsign run
-  # and never enters the workflow's environment. The three variables name the app registration,
-  # the tenant and the subscription; none of them is a credential.
+  # The two variables name the app registration and the tenant; neither is a credential. No
+  # subscription: the app's only role is on the certificate profile, so az may list none, and the
+  # Artifact Signing token needs none. The token for https://codesigning.azure.net never enters the
+  # workflow's environment: az keeps it in its own cache, and the tools take it from there.
   sign-windows:
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.publish &&
@@ -125,7 +126,12 @@ jobs:
         with:
           client-id: '${{ vars.QUALOR_WINDOWS_SIGNING_CLIENT_ID }}'
           tenant-id: '${{ vars.QUALOR_WINDOWS_SIGNING_TENANT_ID }}'
-          subscription-id: '${{ vars.QUALOR_WINDOWS_SIGNING_SUBSCRIPTION_ID }}'
+          allow-no-subscriptions: true
+      # GitHub's OIDC assertion that azure/login hands to az is valid for about 5 minutes, and az
+      # cannot renew it. Fetching the Artifact Signing token right after the login puts it in az's
+      # cache (about 60-90 minutes); the jsign runs later in the packaging and Windows CLI steps take
+      # it from there (azAccessToken in tools/release/authenticode.ts). It prints nothing.
+      - run: az account get-access-token --resource https://codesigning.azure.net --output none
       - run: pnpm vscode:package --targets all --sign artifact-signing
       - run: pnpm release:windows-cli --sign artifact-signing
       # Restored under .tmp by check-windows and publish: the bytes checked are the bytes released.

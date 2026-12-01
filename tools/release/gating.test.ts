@@ -76,6 +76,9 @@ const SIGN_JOB_ACTIONS = ['azure/login'];
 const AZURE_LOGIN = 'azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906';
 /** The release's signed Windows programs (D9): uploaded once, checked and published as uploaded. */
 const SIGNED_PROGRAMS = 'signed-programs';
+/** sign-windows's step right after azure/login: the Artifact Signing token into az's cache. */
+const WARM_TOKEN =
+  'az account get-access-token --resource https://codesigning.azure.net --output none';
 /** Actions that publish, log in or release; refused everywhere but PUBLISH_JOB_ACTIONS. */
 const PUBLISHING_ACTION =
   /^(?:docker\/(?:login|build-push|setup-buildx|metadata)-action|softprops\/action-gh-release|ncipollo\/release-action|actions\/(?:create-release|upload-release-asset|github-script)|sigstore\/cosign-installer|goreleaser\/|helm\/chart-releaser-action|JS-DevTools\/npm-publish|pypa\/gh-action-pypi-publish|aws-actions\/amazon-ecr-login|azure\/docker-login|google-github-actions\/)/;
@@ -184,11 +187,13 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     const login = steps[logins[0] ?? -1];
     expect(login?.uses).toBe(AZURE_LOGIN);
     expect(read('.github/workflows/release.yml')).toContain(`uses: ${AZURE_LOGIN} # v3.1.0`);
-    // Variables of the environment windows-signing, not secrets: none of them is a credential.
+    // Variables of the environment windows-signing, not secrets: neither is a credential. No
+    // subscription: the app's only role is on the certificate profile, and the Artifact Signing
+    // token needs none.
     expect(login?.with).toEqual({
       'client-id': '${{ vars.QUALOR_WINDOWS_SIGNING_CLIENT_ID }}',
       'tenant-id': '${{ vars.QUALOR_WINDOWS_SIGNING_TENANT_ID }}',
-      'subscription-id': '${{ vars.QUALOR_WINDOWS_SIGNING_SUBSCRIPTION_ID }}',
+      'allow-no-subscriptions': true,
     });
     const at = (cmd: string): number => steps.findIndex((x) => x.run === cmd);
     const pack = at('pnpm vscode:package --targets all --sign artifact-signing');
@@ -199,10 +204,19 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(at('pnpm install --frozen-lockfile')).toBeGreaterThan(-1);
     expect(at('pnpm install --frozen-lockfile')).toBeLessThan(at('pnpm vscode:build'));
     expect(at('pnpm vscode:build')).toBeLessThan(logins[0] ?? -1);
-    expect(logins[0]).toBeLessThan(pack);
-    expect(logins[0]).toBeLessThan(cli);
+    // GitHub's OIDC assertion lives about 5 minutes and az cannot renew it: the step directly
+    // after the login puts the Artifact Signing token in az's cache (about 60-90 minutes), where
+    // azAccessToken() finds it before each jsign run. It prints nothing and has no env.
+    const warm = (logins[0] ?? -1) + 1;
+    expect(steps[warm]).toEqual({ run: WARM_TOKEN });
+    expect(steps.filter((x) => /(?:^|\s)az\s/.test(x.run ?? ''))).toEqual([{ run: WARM_TOKEN }]);
+    expect(warm).toBeLessThan(pack);
+    expect(warm).toBeLessThan(cli);
     expect(pack).toBeLessThan(upload);
     expect(cli).toBeLessThan(upload);
+    // The whole job ends within the cached token's life.
+    expect(s?.['timeout-minutes']).toBeGreaterThan(0);
+    expect(s?.['timeout-minutes']).toBeLessThanOrEqual(90);
     // The token reaches jsign only through the tools: no step and not the job carries an env.
     expect(steps[pack]?.env).toBeUndefined();
     expect(steps[cli]?.env).toBeUndefined();
@@ -213,12 +227,15 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     const { steps: all, ...rest } = s ?? { steps: [] };
     expect(SECRET_REF.test(JSON.stringify(rest))).toBe(false);
     for (const step of all) expect(SECRET_REF.test(JSON.stringify(step)), step.run).toBe(false);
-    // azure/login runs nowhere else, in any workflow.
+    // azure/login and the Azure CLI run nowhere else, in any workflow.
     const elsewhere: string[] = [];
     for (const [f, wf] of workflowFiles()) {
       for (const [name, job] of Object.entries(wf.jobs)) {
         if (f === 'release.yml' && name === 'sign-windows') continue;
         if (usesAt(job, 'azure/login').length > 0) elsewhere.push(`${f}: ${name}`);
+        if (job.steps.some((x) => /(?:^|\s)az\s/.test(x.run ?? ''))) {
+          elsewhere.push(`${f}: ${name}: az`);
+        }
       }
     }
     expect(elsewhere).toEqual([]);
