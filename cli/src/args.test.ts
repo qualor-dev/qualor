@@ -56,6 +56,8 @@ describe('parseCommandLine', () => {
         'q.yml',
         '--project-key',
         'acme/app',
+        '--organization',
+        'acme',
         '--sarif',
         'a.sarif',
         '--sarif=b.sarif',
@@ -100,6 +102,7 @@ describe('parseCommandLine', () => {
         tokenFile: '/run/secrets/qualor',
         serverUrl: 'https://qualor.acme.test',
         caFile: '/etc/ssl/acme-ca.pem',
+        organization: 'acme',
         gitlabCodeQuality: 'gl-code-quality-report.json',
         gitlabSast: 'gl-sast-report.json',
         gitlabDependencyScanning: 'gl-dependency-scanning-report.json',
@@ -134,6 +137,10 @@ describe('parseCommandLine', () => {
     );
     expect(usageError(['scan', '--sarif', '']).message).toContain(
       '--sarif needs a non-empty value',
+    );
+    expect(usageError(['scan', '--organization', '']).exitCode).toBe(2);
+    expect(usageError(['scan', '--organization', '  ']).message).toContain(
+      '--organization needs a non-empty value',
     );
   });
 
@@ -182,8 +189,19 @@ describe('parseCommandLine', () => {
       name: 'dotnet-begin',
       config: 'q.yml',
     });
-    const end = parseCommandLine(['dotnet', 'end', '--dry-run', '--output', 'r.json.gz']);
-    expect(end).toMatchObject({ name: 'dotnet-end', flags: { dryRun: true, output: 'r.json.gz' } });
+    const end = parseCommandLine([
+      'dotnet',
+      'end',
+      '--organization',
+      'acme',
+      '--dry-run',
+      '--output',
+      'r.json.gz',
+    ]);
+    expect(end).toMatchObject({
+      name: 'dotnet-end',
+      flags: { organization: 'acme', dryRun: true, output: 'r.json.gz' },
+    });
     expect(() => parseCommandLine(['dotnet'])).toThrow(/begin, end or abort/);
     expect(() => parseCommandLine(['dotnet', 'build'])).toThrow(/begin, end or abort/);
     expect(() => parseCommandLine(['dotnet', 'begin', '--dry-run'])).toThrow();
@@ -366,10 +384,12 @@ describe('parseCommandLine upload-sbom', () => {
         '1.4.0',
         '--project-key',
         'acme/shop',
+        '--organization',
+        'acme',
       ]),
     ).toEqual({
       name: 'upload-sbom',
-      flags: { file: 'bom.json', version: '1.4.0', projectKey: 'acme/shop' },
+      flags: { file: 'bom.json', version: '1.4.0', projectKey: 'acme/shop', organization: 'acme' },
     });
     expect(
       parseCommandLine([
@@ -401,6 +421,7 @@ describe('parseCommandLine upload-sbom', () => {
       ['upload-sbom'],
       ['upload-sbom', 'a.json', 'b.json'],
       ['upload-sbom', 'a.json', '--version', ''],
+      ['upload-sbom', 'a.json', '--organization', ''],
       ['upload-sbom', 'a.json', '--bogus'],
     ]) {
       expect(usageError(argv).exitCode).toBe(EXIT.USAGE);

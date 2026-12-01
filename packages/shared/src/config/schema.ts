@@ -428,6 +428,10 @@ export const configSchema = z
           .optional(),
         name: z.string().min(1).max(255).optional(),
         version: z.string().max(100).optional(),
+        organization: z
+          .string()
+          .regex(/^[a-z0-9][a-z0-9-]{1,63}$/)
+          .optional(),
       })
       .prefault({}),
     server: z

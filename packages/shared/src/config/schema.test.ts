@@ -93,6 +93,17 @@ describe('parseConfig', () => {
     );
   });
 
+  it('accepts valid project.organization and rejects invalid keys', () => {
+    expect(
+      parseConfig({ version: 1, project: { organization: 'acme-corp' } }).project.organization,
+    ).toBe('acme-corp');
+    for (const bad of ['Bad Org', 'a', '-acme', 'acme_corp', 'x'.repeat(65), '']) {
+      expect(errorPaths({ version: 1, project: { organization: bad } }), bad).toEqual([
+        'project.organization',
+      ]);
+    }
+  });
+
   it('accepts only http and https server URLs', () => {
     for (const url of ['https://qualor.example.com', 'http://localhost:8080/base']) {
       expect(errorPaths({ version: 1, server: { url } })).toEqual([]);

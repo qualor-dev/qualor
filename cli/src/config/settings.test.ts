@@ -91,6 +91,32 @@ describe('loadSettings', () => {
     expect(key({}, {})).toBe('acme/from-ci');
   });
 
+  it('resolves project.organization by precedence: flag > env > file, and rejects invalid org keys with exit 2', () => {
+    const root = tmp();
+    writeTree(root, { 'qualor.yml': 'version: 1\nproject:\n  organization: from-file\n' });
+    const org = (flags: { organization?: string }, env: Record<string, string>) =>
+      loadSettings({ cwd: root, env, flags, log: silentLogger }).config.project.organization;
+    expect(org({ organization: 'from-flag' }, { QUALOR_ORGANIZATION: 'from-env' })).toBe(
+      'from-flag',
+    );
+    expect(org({}, { QUALOR_ORGANIZATION: 'from-env' })).toBe('from-env');
+    expect(org({}, { QUALOR_ORGANIZATION: '   ' })).toBe('from-file');
+    expect(org({}, {})).toBe('from-file');
+
+    const badFlag = failure(() => org({ organization: 'Bad Org' }, {}));
+    expect(badFlag.exitCode).toBe(2);
+    expect(badFlag.message).toContain('project.organization');
+
+    const badEnv = failure(() => org({}, { QUALOR_ORGANIZATION: 'Bad Org' }));
+    expect(badEnv.exitCode).toBe(2);
+    expect(badEnv.message).toContain('project.organization');
+
+    writeTree(root, { 'qualor.yml': 'version: 1\nproject:\n  organization: Bad Org\n' });
+    const badFile = failure(() => org({}, {}));
+    expect(badFile.exitCode).toBe(2);
+    expect(badFile.message).toContain('project.organization');
+  });
+
   it('resolves server.url by precedence: env > file', () => {
     const root = tmp();
     writeTree(root, { 'qualor.yml': 'version: 1\nserver:\n  url: https://file.test\n' });

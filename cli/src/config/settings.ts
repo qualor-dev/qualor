@@ -12,6 +12,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 export interface ConfigFlags {
   config?: string;
   projectKey?: string;
+  organization?: string;
   sarif?: readonly string[];
   coverage?: readonly string[];
   wait?: boolean;
@@ -131,7 +132,10 @@ function readToken(flags: ConfigFlags, env: Env, cwd: string): string | null {
   return token;
 }
 
-/** `project.key`: `--project-key`, else `QUALOR_PROJECT_KEY`, else the file's, else CI's path. */
+/**
+ * `project.key`: `--project-key`, else `QUALOR_PROJECT_KEY`, else the file's, else CI's path.
+ * `project.organization`: `--organization`, else `QUALOR_ORGANIZATION`, else the file's.
+ */
 function overrideProject(
   out: Record<string, unknown>,
   raw: Record<string, unknown>,
@@ -146,7 +150,13 @@ function overrideProject(
     flags.projectKey ??
     nonEmpty(env['QUALOR_PROJECT_KEY']) ??
     (fileKey === undefined || fileKey === '' ? (ci.projectPath ?? undefined) : fileKey);
-  out['project'] = key === undefined ? project : { ...project, key };
+  const organization =
+    flags.organization ?? nonEmpty(env['QUALOR_ORGANIZATION']) ?? project['organization'];
+  out['project'] = {
+    ...project,
+    ...(key !== undefined && { key }),
+    ...(organization !== undefined && { organization }),
+  };
 }
 
 /** `server.url` and `server.caFile`: the flag, else the environment variable, else the file's. */

@@ -6,6 +6,7 @@ import { CliError, EXIT } from './errors';
 export interface ScanFlags {
   config?: string;
   projectKey?: string;
+  organization?: string;
   sarif: string[];
   coverage: string[];
   branch?: string;
@@ -32,6 +33,7 @@ export interface UploadSbomFlags {
   file: string;
   version?: string;
   projectKey?: string;
+  organization?: string;
   config?: string;
   tokenFile?: string;
   serverUrl?: string;
@@ -105,7 +107,7 @@ export type Command =
   | { name: 'dotnet-abort' };
 
 export const USAGE = `Usage:
-  qualor scan [--config PATH] [--project-key KEY] [--sarif PATH]... [--coverage PATH]...
+  qualor scan [--config PATH] [--project-key KEY] [--organization KEY] [--sarif PATH]... [--coverage PATH]...
               [--branch NAME] [--mr ID --mr-target BRANCH] [--tag NAME] [--no-wait] [--token-file PATH]
               [--server-url URL] [--ca-file PATH] [--dry-run --output report.json.gz]
               [--gitlab-code-quality FILE] [--gitlab-sast FILE]
@@ -117,7 +119,7 @@ export const USAGE = `Usage:
               [--dry-run] [--output FILE] [--server-url URL] [--qualor-token-file PATH]
               [--ca-file PATH] [--sonar-ca-file PATH] [--sonar-auth auto|bearer|basic]
               [--timeout SECONDS] [--max-issues N] [--allow-insecure-http]
-  qualor upload-sbom FILE [--version LABEL] [--project-key KEY] [--config PATH] [--token-file PATH] [--server-url URL] [--ca-file PATH]
+  qualor upload-sbom FILE [--version LABEL] [--project-key KEY] [--organization KEY] [--config PATH] [--token-file PATH] [--server-url URL] [--ca-file PATH]
   qualor fix [--project-key KEY] [--max N] [--timeout 30m] [--config PATH] [--token-file PATH]
              [--server-url URL] [--ca-file PATH]
   qualor dotnet begin [--config PATH]
@@ -189,6 +191,7 @@ function parseScan(args: string[]): Command {
       options: {
         config: { type: 'string' },
         'project-key': { type: 'string' },
+        organization: { type: 'string' },
         sarif: { type: 'string', multiple: true },
         coverage: { type: 'string', multiple: true },
         branch: { type: 'string' },
@@ -216,6 +219,7 @@ function parseScan(args: string[]): Command {
   const optional = {
     config: value('config', v.config),
     projectKey: value('project-key', v['project-key']),
+    organization: value('organization', v.organization),
     branch: branchName('branch', value('branch', v.branch)),
     mr: mrId(value('mr', v.mr)),
     mrTarget: branchName('mr-target', value('mr-target', v['mr-target'])),
@@ -410,6 +414,7 @@ function parseUploadSbom(args: string[]): Command {
       options: {
         version: { type: 'string' },
         'project-key': { type: 'string' },
+        organization: { type: 'string' },
         config: { type: 'string' },
         'token-file': { type: 'string' },
         'server-url': { type: 'string' },
@@ -426,6 +431,7 @@ function parseUploadSbom(args: string[]): Command {
   const optional = {
     version: value('version', v.version),
     projectKey: value('project-key', v['project-key']),
+    organization: value('organization', v.organization),
     config: value('config', v.config),
     tokenFile: value('token-file', v['token-file']),
     serverUrl: value('server-url', v['server-url']),
