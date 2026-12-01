@@ -7,6 +7,8 @@
     "../ui/e2e/docker-seed.ts",
     "../ui/src/app/charts/direction.ts",
     "../integrations/vscode/src/constants.ts",
+    "../integrations/vscode/src/protocol.ts",
+    "../integrations/vscode/src/lsp/server-command.ts",
     "../integrations/azure-devops/extension/scripts/notices.ts"
   ],
   "references": [{ "path": "../packages/shared" }, { "path": "../cli" }, { "path": "../server" }]

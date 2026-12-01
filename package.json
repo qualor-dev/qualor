@@ -62,6 +62,8 @@
     "vscode:test": "pnpm --filter @qualor/vscode-extension test:integration",
     "vscode:package": "tsx tools/vscode/package.ts",
     "vscode:windows-check": "tsx tools/vscode/windows-check.ts",
+    "vscode:smoke": "tsx tools/vscode/lsp-smoke.ts",
+    "vscode:editor-smoke": "tsx tools/vscode/editor-smoke.ts",
     "azure:probe": "tsx tools/azure/probe.ts",
     "lint": "eslint .",
     "typecheck": "tsc -b && pnpm --filter @qualor/ui typecheck",
