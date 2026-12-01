@@ -6,8 +6,54 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Qualor for VS Code: the server's open issues on the files you open, local checks while you type and
+  when you save, the quality gate, and actions on an issue (rule description, false positive, won't
+  fix, AI explanation). It works without a server too, and also in VSCodium, Cursor and Windsurf
+  ([VS Code](docs/guide/vscode.md)).
+- Sign in to the extension from the browser or with a personal token, and bind each folder to a
+  project and branch by the git remote, `qualor.yml` or a picker
+  ([Sign in](docs/guide/vscode.md#sign-in),
+  [Bind a folder to a project](docs/guide/vscode.md#bind-a-folder-to-a-project)).
+- The Qualor view in the Activity Bar: the connection and its quality gate, the branch's open issues
+  by file or severity, and the local checks that were skipped or blocked
+  ([The Qualor view](docs/guide/vscode.md#the-qualor-view)).
+- Local checks in the editor: Qualor's code quality and security rules, Gitleaks, Ruff and sonarjs
+  while you type, and PMD, staticcheck and go vet when you open or save a file
+  ([What runs where](docs/guide/vscode.md#what-runs-where)).
+- Suggest a fix with AI in the editor: review it as a diff and apply it with one click
+  ([Actions](docs/guide/vscode.md#actions)).
+- **Open in VS Code** on an issue's page opens the file at its line in the folder bound to the
+  project ([Actions](docs/guide/vscode.md#actions)).
+- The release carries the extension as six VSIX files (Windows x64, macOS on Apple silicon and Intel,
+  Linux x64 and arm64, and a universal one for other platforms), for a closed network. They are
+  published to the Visual Studio Marketplace and Open VSX ([Install](docs/guide/vscode.md#install)).
+- `qualor lsp`, the language server the extension runs ([CLI reference](docs/guide/cli.md#qualor-lsp)),
+  and a standalone Windows CLI as a release asset.
+- The Windows programs Qualor ships are signed. Windows shows the publisher as Gurfing Oy
+  ([Versions](docs/guide/vscode.md#versions)).
+- Qualor's own code quality rules, on ast-grep, for C# and Java first. They run in the scanner and in
+  the editor
+  ([Code quality rules](docs/guide/languages-and-analyzers.md#code-quality-rules-qualor)).
+- The OAuth scopes `api:read` and `api:write` for editor apps. An editor app's login works on the
+  REST API only and an MCP app's on `/mcp` only, so each refuses the other's tokens
+  ([Editor extensions](docs/guide/mcp.md#editor-extensions)).
+- `GET /api/v0/projects/by-repository?remote=` finds the projects mapped to a git remote, including
+  projects mapped by a GitLab numeric id or an Azure DevOps repository GUID.
+  `GET /api/v0/projects/:id/branches?name=` finds a branch by name
+  ([API](docs/guide/webhooks-and-api.md)).
+
 ### Changed
 
+- A refresh token that was just replaced stays valid for 30 seconds for the same app, so processes
+  that renew a login at the same moment are not signed out
+  ([Troubleshooting](docs/guide/mcp.md#troubleshooting)).
+- `GET /api/v0/issues` items carry `fingerprint`, `lineHash`, `contextHash` and the rule's `cwe`, and
+  branch items carry `lastScannerVersion` ([API](docs/guide/webhooks-and-api.md)).
+- When `scm.mainBranch` is not set, a branch scan uses the project's **Main branch** setting on the
+  server before CI's default branch, `origin/HEAD` or `main`
+  ([Configuration](docs/guide/configuration.md)).
 - Files matching `tests.py`, `tests/**/*.py`, `test/**/*.cs` and `tests/**/*.cs` count as test code by
   default, so a Django app's `tests.py`, a Python `tests/` package and a .NET repository's `test/` or
   `tests/` projects are no longer scanned as main code
