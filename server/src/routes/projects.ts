@@ -55,11 +55,12 @@ import {
 import { readLlmSettings } from '../llm/settings';
 import { headlineMeasures } from '../measures/read';
 import { containsPattern } from '../issues/query';
-import { PROJECT_KEY_PATTERN } from '../patterns';
+import { ORGANIZATION_KEY_PATTERN, PROJECT_KEY_PATTERN } from '../patterns';
 import { projectForUser, type ProjectRow } from '../projects/access';
 import { mergeMatches, parseRemote, projectsForRemote } from '../projects/by-repository';
 import { projectsByScmId, RepositoryIdCache } from '../projects/by-repository-scm';
 import { createProject } from '../projects/create';
+import { ensureProjectInOrganization, resolveEnsureOrganizationId } from '../projects/ensure';
 import { createProjectToken } from '../projects/tokens';
 import { queueRemapPurgeIfCopies, queueSnapshotPurge } from '../review/jobs';
 import { projectAiReview } from '../review/settings';
@@ -147,6 +148,14 @@ export const projectSchema = z.object({
 export type ProjectDto = z.infer<typeof projectSchema>;
 
 const projectKey = z.string().regex(PROJECT_KEY_PATTERN);
+const ensureProjectResponseSchema = z.object({
+  id: z.uuid(),
+  organizationId: z.uuid(),
+  key: z.string(),
+  name: z.string(),
+  mainBranchName: z.string(),
+  created: z.boolean(),
+});
 const projectTokenParams = z.strictObject({ id: z.uuid(), tokenId: z.uuid() });
 
 /** Who reads the DTOs: its permissions go into each one. */
@@ -624,6 +633,72 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
         throw err;
       }
       return reply.code(201).send(await one(project, { access, user: principal.user }));
+    },
+  );
+
+  app.post(
+    '/projects/ensure',
+    {
+      config: {
+        openapi: {
+          problems: [404, 409],
+          problemDescriptions: {
+            404: 'ORGANIZATION_NOT_FOUND (the named organizationKey does not exist or is not visible to the caller)',
+            409: 'ORGANIZATION_REQUIRED (organizationKey omitted and the caller can create projects in multiple organizations); PROJECT_KEY_TAKEN (key already belongs to a project in another organization)',
+          },
+        },
+      },
+      schema: {
+        tags: ['projects'],
+        summary: 'Ensure a project and its main branch exist',
+        body: z.strictObject({
+          key: projectKey,
+          name: text(255).optional(),
+          mainBranchName: text(255).optional(),
+          organizationKey: z.string().regex(ORGANIZATION_KEY_PATTERN).optional(),
+        }),
+        response: {
+          200: ensureProjectResponseSchema,
+          201: ensureProjectResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const principal = requireUser(request, null);
+      const body = request.body;
+      const access = accessOf(deps);
+      const organizationId = await resolveEnsureOrganizationId(
+        access,
+        principal,
+        body.organizationKey,
+      );
+      try {
+        await requireOrganizationAccess(access, principal, organizationId, 'org.projects.create');
+      } catch (err) {
+        if (
+          body.organizationKey !== undefined &&
+          err instanceof ProblemError &&
+          err.status === 404
+        ) {
+          throw new ProblemError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found');
+        }
+        throw err;
+      }
+      const { project, created } = await ensureProjectInOrganization(deps.db, {
+        organizationId,
+        key: body.key,
+        name: body.name ?? body.key,
+        mainBranchName: body.mainBranchName ?? 'main',
+        createdBy: { audit: deps.audit, actor: actorOf(request) },
+      });
+      return reply.code(created ? 201 : 200).send({
+        id: project.id,
+        organizationId: project.organizationId,
+        key: project.key,
+        name: project.name,
+        mainBranchName: project.mainBranchName,
+        created,
+      });
     },
   );
 

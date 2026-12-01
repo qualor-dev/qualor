@@ -123,6 +123,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RouteRule>> = Object.fre
   'PUT /organizations/:id/license-policy': 'org.licenses.manage',
   'GET /projects': 'list:project.read',
   'POST /projects': 'org.projects.create',
+  'POST /projects/ensure': 'org.projects.create',
   'GET /projects/by-key': 'project.read',
   'GET /projects/by-repository': 'list:project.read',
   'GET /projects/:id': 'project.read',

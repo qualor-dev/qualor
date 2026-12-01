@@ -1628,7 +1628,7 @@ export interface paths {
                                 id: string;
                                 name: string;
                                 prefix: string;
-                                scopes: ("read" | "write" | "admin" | "analysis:write")[];
+                                scopes: ("read" | "write" | "admin" | "projects:create" | "analysis:write")[];
                                 expiresAt: string | null;
                                 lastUsedAt: string | null;
                                 /** Format: date-time */
@@ -1680,7 +1680,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         name: string;
-                        scopes: ("read" | "write" | "admin" | "analysis:write")[];
+                        scopes: ("read" | "write" | "admin" | "projects:create" | "analysis:write")[];
                         expiresInDays?: number;
                     };
                 };
@@ -1697,7 +1697,7 @@ export interface paths {
                             id: string;
                             name: string;
                             prefix: string;
-                            scopes: ("read" | "write" | "admin" | "analysis:write")[];
+                            scopes: ("read" | "write" | "admin" | "projects:create" | "analysis:write")[];
                             expiresAt: string | null;
                             lastUsedAt: string | null;
                             /** Format: date-time */
@@ -3221,6 +3221,123 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v0/projects/ensure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ensure a project and its main branch exist */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        key: string;
+                        name?: string;
+                        mainBranchName?: string;
+                        organizationKey?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            key: string;
+                            name: string;
+                            mainBranchName: string;
+                            created: boolean;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            organizationId: string;
+                            key: string;
+                            name: string;
+                            mainBranchName: string;
+                            created: boolean;
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description ORGANIZATION_NOT_FOUND (the named organizationKey does not exist or is not visible to the caller) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description ORGANIZATION_REQUIRED (organizationKey omitted and the caller can create projects in multiple organizations); PROJECT_KEY_TAKEN (key already belongs to a project in another organization); AUDIT_CHAIN_ANCHOR_MALFORMED: the audit-chain instance setting is malformed while no audit event is stored; an administrator must restore it (a retry does not help) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Validation failed (VALIDATION_FAILED; errors[] names each field) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v0/projects/by-key": {
         parameters: {
             query?: never;
@@ -3832,7 +3949,7 @@ export interface paths {
                                 id: string;
                                 name: string;
                                 prefix: string;
-                                scopes: ("read" | "write" | "admin" | "analysis:write")[];
+                                scopes: ("read" | "write" | "admin" | "projects:create" | "analysis:write")[];
                                 expiresAt: string | null;
                                 lastUsedAt: string | null;
                                 /** Format: date-time */
@@ -3911,7 +4028,7 @@ export interface paths {
                             id: string;
                             name: string;
                             prefix: string;
-                            scopes: ("read" | "write" | "admin" | "analysis:write")[];
+                            scopes: ("read" | "write" | "admin" | "projects:create" | "analysis:write")[];
                             expiresAt: string | null;
                             lastUsedAt: string | null;
                             /** Format: date-time */
