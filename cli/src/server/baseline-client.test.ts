@@ -186,6 +186,52 @@ describe('httpBaselineClient', () => {
     });
     expect((await failure(chunked.url)).message).toContain('larger than');
   });
+
+  it('omits branch when not passed and returns mainBranchName from the 200 body', async () => {
+    const { url, requests } = await serve((_req, res) =>
+      json(res, 200, {
+        mainBranchName: 'master',
+        revision: 'a'.repeat(40),
+        warnings: [],
+      }),
+    );
+    expect(await client(url).fetchBaseline({ projectKey: 'acme/app' })).toEqual({
+      revision: 'a'.repeat(40),
+      warnings: [],
+      mainBranchName: 'master',
+    });
+    expect(requests[0]?.url).toBe('/api/v0/projects/new-code-baseline?projectKey=acme%2Fapp');
+  });
+
+  it('treats empty, non-string, or omitted mainBranchName as undefined', async () => {
+    for (const extra of [
+      {},
+      { mainBranchName: '' },
+      { mainBranchName: 42 },
+      { mainBranchName: null },
+    ]) {
+      const { url } = await serve((_req, res) =>
+        json(res, 200, { revision: null, warnings: [], ...extra }),
+      );
+      const answer = await client(url).fetchBaseline({ projectKey: 'acme/app' });
+      expect(answer).toEqual({ revision: null, warnings: [] });
+      expect(answer).not.toHaveProperty('mainBranchName');
+    }
+  });
+
+  it("returns 'branch_required' on 422 query.branch only when branch was omitted", async () => {
+    const handler = (res: Parameters<typeof json>[0]) =>
+      json(res, 422, {
+        code: 'VALIDATION_FAILED',
+        errors: [{ path: 'query.branch', message: 'Required' }],
+      });
+    const { url } = await serve((_req, res) => handler(res));
+    expect(await client(url).fetchBaseline({ projectKey: 'acme/app' })).toBe('branch_required');
+
+    const err = await failure(url);
+    expect(err.exitCode).toBe(4);
+    expect(err.message).toContain('422 VALIDATION_FAILED');
+  });
 });
 
 describe('baseline response helpers', () => {
