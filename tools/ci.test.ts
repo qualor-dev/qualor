@@ -1662,7 +1662,7 @@ describe('the VS Code extension in CI (0.18)', () => {
   it('builds, tests on the oldest supported VS Code, packs and smoke-tests the extension on Linux', () => {
     const job = wf.jobs['vscode'];
     expect(job?.['runs-on']).toBe('ubuntu-24.04');
-    expect(job?.['timeout-minutes']).toBe(60);
+    expect(job?.['timeout-minutes']).toBe(90);
     const uses = steps('vscode').flatMap((s) => (s.uses === undefined ? [] : [s.uses]));
     const java = steps('vscode').find((s) => s.uses?.startsWith(JAVA));
     expect(java?.with).toMatchObject({ 'java-version': '17.0.20+8' });
@@ -1673,6 +1673,8 @@ describe('the VS Code extension in CI (0.18)', () => {
     expect(runs('vscode').map((s) => [s.run, s.env])).toEqual([
       ['pnpm install --frozen-lockfile', undefined],
       ['pnpm vscode:build', undefined],
+      // authenticode.tools.test.ts is covered by the helm job's tools/release filter.
+      ['pnpm release:test tools/vscode', undefined],
       // VS Code 1.91.1 runs Node 20.9, the Node floor of the JS CLI: this run guards cli/src and
       // packages/shared/src against newer APIs.
       ['xvfb-run -a pnpm vscode:test', undefined],
