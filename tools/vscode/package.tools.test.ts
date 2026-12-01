@@ -11,7 +11,7 @@ import { currentVersion } from '../release/version';
 import { zipListing } from '../release/vsix';
 import { zipFiles } from './archive';
 import { packageVsixes, THROWAWAY_CERT_FILE, VSCODE_CACHE, type PackagedVsix } from './package';
-import { exe, hostKinds, type VsixTarget } from './targets';
+import { exe, hostKinds, VSIX_TARGETS, type VsixTarget } from './targets';
 import {
   ENGINE_PROGRAMS,
   readPins,
@@ -52,10 +52,21 @@ function parts(zip: Buffer): string {
     .join(', ');
 }
 
-/** The first platform VSIX built. */
-function platform(): PackagedVsix & { kind: VsixTarget } {
-  const found = built.find((b): b is PackagedVsix & { kind: VsixTarget } => b.kind !== 'universal');
-  if (!found) throw new Error('no platform VSIX was built');
+/**
+ * The platform VSIX of this host's platform and architecture (win32-x64 on Windows x64, linux-x64
+ * on an x64 Linux runner, darwin-arm64 on Apple silicon): its programs are the ones the CLI can
+ * resolve here, by name and, outside Windows, by the executable bit.
+ */
+function hostVsix(): PackagedVsix & { kind: VsixTarget } {
+  const host = `${process.platform}-${process.arch}`;
+  const kind = VSIX_TARGETS.find((t) => t === host);
+  if (kind === undefined) {
+    throw new Error(
+      `no platform VSIX is made for ${host}; the targets are ${VSIX_TARGETS.join(', ')}`,
+    );
+  }
+  const found = built.find((b): b is PackagedVsix & { kind: VsixTarget } => b.kind === kind);
+  if (!found) throw new Error(`the ${kind} VSIX of this host was not built`);
   return found;
 }
 
@@ -112,7 +123,7 @@ describe('pnpm vscode:package, for real', () => {
   });
 
   it('stages every engine the CLI looks for', () => {
-    const vsix = platform();
+    const vsix = hostVsix();
     const into = path.join(dir, 'unpacked', vsix.kind);
     for (const f of zipFiles(readFileSync(vsix.file))) {
       const file = path.join(into, ...f.name.split('/'));
