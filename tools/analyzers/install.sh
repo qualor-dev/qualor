@@ -19,6 +19,11 @@ SPOTBUGS_SHA256=72bc0d4edd686e462c0f71f42a049b27bf4da6708797ff7b2b56dd202714b4e5
 OPENGREP_VERSION=1.30.0
 OPENGREP_SHA256_X64=35779bdd72e92129c8df2a77f0c55e8c08356801ea92591ef32108d6b28d564c
 OPENGREP_SHA256_ARM64=a5d5a4a58ba5d46ff51e921663da1c2bba38f4b03987f4aeec87f16c6ad3ecae
+# The VS Code extension's platform VSIX files (tools/vscode/pins.ts) bundle these release assets for
+# Windows x64 and macOS; this script never installs them.
+OPENGREP_SHA256_DARWIN_ARM64=0f5bc3dec09d995c61331a4017b856ede508f90d95b018d95f1dc6166be89fdd
+OPENGREP_SHA256_DARWIN_X64=650772a849a2986880982b7dea0371f96a75d354de95f94e8c1a2e6f8f6262d1
+OPENGREP_SHA256_WINDOWS_X64=b5cf4f8fe9f44e030aab2d579d96bd395c139db1f1ba66633676ff4d5ebc7c39
 GITLEAKS_VERSION=8.30.1
 GITLEAKS_SHA256_X64=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 GITLEAKS_SHA256_ARM64=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
@@ -48,6 +53,11 @@ TRIVY_CHECKS_DIGEST=sha256:4bf8ba41d342b378e63707561806d7784373ddd6cc04fdaf085ec
 RUFF_VERSION=0.16.9
 RUFF_SHA256_X64=1bfbb819b5d4f9af501748862276b60e412d336034d99387691a4d4bce7a6f13
 RUFF_SHA256_ARM64=a13061e8f471b49c9d2aa284c32dd54a0e5534d702d1a44e1d7f4c875569586d
+# The VS Code extension's platform VSIX files (tools/vscode/pins.ts) bundle these release assets for
+# Windows x64 and macOS; this script never installs them.
+RUFF_SHA256_DARWIN_ARM64=33d35394499094cf6eb90f730dc82f11c0fab05d176378ae4f67de985ecc4146
+RUFF_SHA256_DARWIN_X64=e98ea259a021c87d3a1f8bf18639d2e32dcd45cb2ef1afcb41b13e295de1e2b3
+RUFF_SHA256_WINDOWS_X64=fe5eb06b2f185b0d8035e17df9df0c831e59b3c98f11170206500650218a0b76
 RUFF_SOURCE_SHA256=87df064eb5582c59e2575959b8b43ab6550c727d6a9875cc515d0299b826c067
 # detekt (plan 8E), the Kotlin analyzer: its CLI as one shaded jar from Maven Central, run by the
 # CLI with `java -jar` on the image's JRE (config.md §6). Maven Central's build, not the GitHub
@@ -73,6 +83,11 @@ FINDSECBUGS_SHA256=6fa340344fa433ff46c2985dab1010e8bc739f9395c983594a5240095e92a
 AST_GREP_VERSION=0.51.3
 AST_GREP_SHA256_X64=22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47
 AST_GREP_SHA256_ARM64=5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08
+# The VS Code extension's platform VSIX files (tools/vscode/pins.ts) bundle these release assets for
+# Windows x64 and macOS; this script never installs them.
+AST_GREP_SHA256_DARWIN_ARM64=7954eab1e2803d1485f263377be7f359db6d3915312b5d773cd575eb009330b1
+AST_GREP_SHA256_DARWIN_X64=af04ed50179e51316a0139b8bb39502a3841d6c8e9fd9a4bac40987a8c7c3acd
+AST_GREP_SHA256_WINDOWS_X64=1f27ff60ee033bdfe5d7ea781a869e410b2d882d6c84a6afea8280fc4bbf0716
 AST_GREP_SOURCE_SHA256=2a40a15fe439f24e24a88d2dd0bd3433a47bbd5032d43f6a4aa2522e397e8def
 # Qualor's own security rules (plan 6B-1, config.md §6): the qualor-rules pack, a separate,
 # source-available repository (PolyForm Shield 1.0.0, not MIT), installed into

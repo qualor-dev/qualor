@@ -228,6 +228,19 @@ describe('analyzer toolchain (plan 1D)', () => {
     expect(script).not.toMatch(/latest/);
   });
 
+  it("pins OpenGrep, Ruff and ast-grep for the VS Code extension's Windows and macOS VSIX files (0.18)", () => {
+    for (const tool of ['OPENGREP', 'RUFF', 'AST_GREP']) {
+      for (const target of ['DARWIN_ARM64', 'DARWIN_X64', 'WINDOWS_X64']) {
+        expect(script, `${tool}_SHA256_${target}`).toMatch(
+          new RegExp(`^${tool}_SHA256_${target}=[0-9a-f]{64}$`, 'm'),
+        );
+      }
+    }
+    const fetchLines = script.split('\n').filter((l) => l.startsWith('fetch '));
+    expect(fetchLines.length).toBeGreaterThan(0);
+    for (const l of fetchLines) expect(l).not.toMatch(/_DARWIN_|_WINDOWS_/);
+  });
+
   it('pins detekt by version and SHA-256 and installs its jar only after the check (plan 8E)', () => {
     expect(script).toMatch(/^DETEKT_VERSION=\d+\.\d+\.\d+$/m);
     expect(script).toMatch(/^DETEKT_SHA256=[0-9a-f]{64}$/m);
