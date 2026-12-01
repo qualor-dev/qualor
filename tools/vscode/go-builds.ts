@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { must, REPO_ROOT, run } from '../deploy/stack';
-import { binaryFormat } from '../release/binary';
+import { binaryFormat, type BinaryFormat } from '../release/binary';
 import { hostUser } from '../release/toolbox';
 import { fetchPinned } from './fetch';
 import { exe, TARGET_FORMAT, type VsixTarget } from './targets';
@@ -134,13 +134,13 @@ export function goBuildScript(
   s: StaticcheckRecipe,
   targets: readonly VsixTarget[],
 ): string {
-  const lines = ['set -eu', `cd /src/gitleaks && go get ${g.goUpgrades.join(' ')}`];
+  const lines = ['set -eu', `cd /tmp/gitleaks && go get ${g.goUpgrades.join(' ')}`];
   for (const t of targets) {
     const { goos, goarch } = GO_PLATFORM[t];
     const plat = `GOOS=${goos} GOARCH=${goarch}`;
     lines.push(
       `mkdir -p /out/${t}`,
-      `(cd /src/gitleaks && GOFLAGS='${g.env.GOFLAGS ?? ''}' ${plat} go build -tags ${g.tags} -ldflags "${g.ldflags}" -o /out/${t}/${exe('gitleaks', t)} .)`,
+      `(cd /tmp/gitleaks && GOFLAGS='${g.env.GOFLAGS ?? ''}' ${plat} go build -tags ${g.tags} -ldflags "${g.ldflags}" -o /out/${t}/${exe('gitleaks', t)} .)`,
       `(cd /src/staticcheck && GOFLAGS='${s.env.GOFLAGS ?? ''}' ${plat} go build -ldflags "${s.ldflags}" -o /out/${t}/${exe('staticcheck', t)} ${s.pkg})`,
     );
   }
@@ -157,12 +157,22 @@ const read = (root: string, rel: string): string => readFileSync(path.join(root,
 const formatName = (f: { format: string; arch: string } | null): string =>
   f === null ? 'not a known program format' : `${f.format} ${f.arch}`;
 
+/** Throws `<file> is <found>, not <expected>` when the program's header is not `want`. */
+export function checkProgramFormat(file: string, bytes: Uint8Array, want: BinaryFormat): void {
+  const found = binaryFormat(bytes);
+  if (found?.format !== want.format || found.arch !== want.arch) {
+    throw new Error(`${file} is ${formatName(found)}, not ${formatName(want)}`);
+  }
+}
+
 /** Builds both programs for each target; the paths are absolute, under `<workDir>/go-out`. */
 export async function buildGoPrograms(o: {
   targets: readonly VsixTarget[];
   workDir: string;
   cacheDir: string;
   root?: string;
+  /** uid:gid for the container; default hostUser(). */
+  user?: string;
 }): Promise<Record<VsixTarget, GoPrograms>> {
   const root = o.root ?? REPO_ROOT;
   const workDir = path.resolve(o.workDir);
@@ -196,8 +206,8 @@ export async function buildGoPrograms(o: {
   const check = versions
     ? '\n/out/linux-x64/gitleaks version\n/out/linux-x64/staticcheck -version'
     : '';
-  const script = `mkdir -p /src/gitleaks && tar -xzf /in/gitleaks.tar.gz --strip-components=1 -C /src/gitleaks\n${goBuildScript(g, s, o.targets)}${check}`;
-  const user = hostUser();
+  const script = `mkdir -p /tmp/gitleaks && tar -xzf /in/gitleaks.tar.gz --strip-components=1 -C /tmp/gitleaks\n${goBuildScript(g, s, o.targets)}${check}`;
+  const user = o.user ?? hostUser();
   const result = must(
     run(
       'docker',
@@ -235,11 +245,7 @@ export async function buildGoPrograms(o: {
       staticcheck: path.join(outDir, t, exe('staticcheck', t)),
     };
     for (const file of [paths.gitleaks, paths.staticcheck]) {
-      const found = binaryFormat(readFileSync(file));
-      const want = TARGET_FORMAT[t];
-      if (found?.format !== want.format || found.arch !== want.arch) {
-        throw new Error(`${file} is ${formatName(found)}, not ${formatName(want)}`);
-      }
+      checkProgramFormat(file, readFileSync(file), TARGET_FORMAT[t]);
     }
     programs[t] = paths;
   }

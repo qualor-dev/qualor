@@ -6,6 +6,7 @@ import { installShText } from '../../cli/test/install-pins';
 import { REPO_ROOT } from '../deploy/stack';
 import {
   GO_PLATFORM,
+  checkProgramFormat,
   goBuildScript,
   gitleaksRecipe,
   staticcheckRecipe,
@@ -86,7 +87,7 @@ describe('goBuildScript', () => {
     const gets = script.split('\n').filter((l) => l.includes('go get'));
     expect(gets).toHaveLength(1);
     expect(gets[0]).toContain(g.goUpgrades.join(' '));
-    expect(gets[0]).toContain('/src/gitleaks');
+    expect(gets[0]).toContain('/tmp/gitleaks');
     const builds = script.split('\n').filter((l) => l.includes('go build'));
     expect(builds).toHaveLength(VSIX_TARGETS.length * 2);
     expect(script).toContain(
@@ -107,5 +108,14 @@ describe('goBuildScript', () => {
   it('maps every target to a Go platform', () => {
     expect(GO_PLATFORM['linux-arm64']).toEqual({ goos: 'linux', goarch: 'arm64' });
     expect(GO_PLATFORM['darwin-x64']).toEqual({ goos: 'darwin', goarch: 'amd64' });
+  });
+});
+
+describe('checkProgramFormat', () => {
+  it('names the file, what it is and what it should be', () => {
+    const elf = Buffer.alloc(64);
+    expect(() => checkProgramFormat('x/gitleaks', elf, { format: 'pe', arch: 'x64' })).toThrow(
+      'x/gitleaks is not a known program format, not pe x64',
+    );
   });
 });
