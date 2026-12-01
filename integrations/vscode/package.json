@@ -3,7 +3,7 @@
   "private": true,
   "publisher": "qualor",
   "displayName": "Qualor",
-  "description": "Security issues and leaked secrets as you type, and your Qualor server's issues in the files you open.",
+  "description": "Code quality issues and leaked secrets as you type, security issues when you save, and your Qualor server's issues in the files you open.",
   "icon": "media/icon.png",
   "homepage": "https://qualor.dev/docs/vscode",
   "bugs": {

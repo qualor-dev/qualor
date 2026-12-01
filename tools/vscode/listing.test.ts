@@ -8,6 +8,7 @@ const EXTENSION_DIR = path.join(REPO_ROOT, 'integrations', 'vscode');
 describe('the Marketplace listing', () => {
   it('describes the extension for the Marketplace', () => {
     const manifest = JSON.parse(readFileSync(path.join(EXTENSION_DIR, 'package.json'), 'utf8')) as {
+      description?: string;
       icon?: string;
       homepage?: string;
       bugs?: { url?: string };
@@ -21,6 +22,7 @@ describe('the Marketplace listing', () => {
     expect(png.readUInt32BE(20)).toBe(128);
     expect(manifest.homepage).toBe('https://qualor.dev/docs/vscode');
     expect(manifest.bugs?.url).toBe('https://github.com/qualor-dev/qualor/issues');
+    expect(manifest.description).not.toMatch(/security issues[^,]*as you type/i);
     expect(manifest.preview).toBe(true);
     expect(manifest.pricing).toBe('Free');
     expect(Array.isArray(manifest.keywords)).toBe(true);
