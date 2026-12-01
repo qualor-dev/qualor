@@ -71,19 +71,23 @@ describe('the Qualor view', () => {
   it('lists the local engines in the order received, once the full list is asked for', async () => {
     const qualor = await api();
     await vscode.commands.executeCommand(COMMANDS.showLocalChecks);
-    qualor.notifyLsp('stub/engines', {
-      folderUri: workspaceFolder().uri.toString(),
-      engines: [
-        status({ engine: 'ruff', state: 'ran', lastFile: 'a.py', durationMs: 30 }),
-        status({ engine: 'pmd', state: 'off' }),
-      ],
-    });
-    await waitFor(() => qualor.views().localChecks.length === 2, 10_000, 'the Local checks rows');
-    assert.deepEqual(
-      qualor.views().localChecks.map((r) => r.label),
-      ['Ruff (Python)', 'PMD (Java, on save)'],
-    );
-    await vscode.commands.executeCommand(COMMANDS.hideLocalChecks);
+    try {
+      qualor.notifyLsp('stub/engines', {
+        folderUri: workspaceFolder().uri.toString(),
+        engines: [
+          status({ engine: 'ruff', state: 'ran', lastFile: 'a.py', durationMs: 30 }),
+          status({ engine: 'pmd', state: 'off' }),
+        ],
+      });
+      await waitFor(() => qualor.views().localChecks.length === 2, 10_000, 'the Local checks rows');
+      assert.deepEqual(
+        qualor.views().localChecks.map((r) => r.label),
+        ['Ruff (Python)', 'PMD (Java, on save)'],
+      );
+    } finally {
+      // Back to problems only, so a failure here does not leave the full list for later tests.
+      await vscode.commands.executeCommand(COMMANDS.hideLocalChecks);
+    }
   });
 
   it('shows the Local checks view only for a problem, or when the full list is asked for', async () => {
@@ -95,9 +99,12 @@ describe('the Qualor view', () => {
       'the view hidden',
     );
     await vscode.commands.executeCommand(COMMANDS.showLocalChecks);
-    assert.equal(qualor.contextKey('qualor.localChecks.visible'), true);
-    assert.equal(qualor.contextKey('qualor.localChecks.all'), true);
-    await vscode.commands.executeCommand(COMMANDS.hideLocalChecks);
+    try {
+      assert.equal(qualor.contextKey('qualor.localChecks.visible'), true);
+      assert.equal(qualor.contextKey('qualor.localChecks.all'), true);
+    } finally {
+      await vscode.commands.executeCommand(COMMANDS.hideLocalChecks);
+    }
     assert.equal(qualor.contextKey('qualor.localChecks.visible'), false);
     assert.equal(qualor.contextKey('qualor.localChecks.all'), false);
     qualor.notifyLsp('stub/engines', {
