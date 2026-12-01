@@ -33,7 +33,7 @@ All notable changes to Qualor are listed here, newest first. The format follows
   and a standalone Windows CLI as a release asset.
 - The Windows programs Qualor ships are signed. Windows shows the publisher as Gurfing Oy
   ([Versions](docs/guide/vscode.md#versions)).
-- Qualor's own code quality rules, on ast-grep, for C# and Java first. They run in the scanner and in
+- Qualor's own code quality rules, on ast-grep, for C#, Java, Python, Go, JavaScript and TypeScript. They run in the scanner and in
   the editor
   ([Code quality rules](docs/guide/languages-and-analyzers.md#code-quality-rules-qualor)).
 - The OAuth scopes `api:read` and `api:write` for editor apps. An editor app's login works on the

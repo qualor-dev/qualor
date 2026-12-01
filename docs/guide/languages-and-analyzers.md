@@ -25,7 +25,7 @@ C#.
 | [C](#c-and-c-cppcheck-clang-tidy) | **cppcheck** 2.22.0 (GPL-3.0-or-later); **clang-tidy** (yours, LLVM 14+, with a compile database) | `.c` or `.h` files exist |
 | [C++](#c-and-c-cppcheck-clang-tidy) | the same | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.h` … files exist |
 | [Security rules](#security-rules-qualor) | **Qualor's own rules** on OpenGrep, for JavaScript, TypeScript, Python, Java, Go and C# (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
-| [Code quality rules](#code-quality-rules-qualor) | **Qualor's own rules** on ast-grep 0.51.3, for C# and Java (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
+| [Code quality rules](#code-quality-rules-qualor) | **Qualor's own rules** on ast-grep 0.51.3, for C#, Java, Python, Go, JavaScript and TypeScript (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
 | [Security patterns (SAST)](#sast-patterns-opengrep-semgrep) | **OpenGrep** (or Semgrep), with rule files you keep in the repository; none are bundled | you name rule files in `qualor.yml` |
 | [Secrets](#secrets-gitleaks) | **Gitleaks** | always (`enabled: true` by default) |
 | [Vulnerable dependencies](#dependencies-trivy) | **Trivy** | lockfiles or manifests exist |
@@ -1194,11 +1194,11 @@ images pin their own pack, so they are not affected.
 
 ## Code quality rules (Qualor)
 
-Qualor has its own code quality rules, for C# and Java first. They find code that is likely to fail
+Qualor has its own code quality rules, for C#, Java, Python, Go, JavaScript and TypeScript. They find code that is likely to fail
 or hard to maintain, and they run in every edition. The same `qualor` engine that runs the
 [security rules](#security-rules-qualor) runs them, on ast-grep 0.51.3 instead of OpenGrep. The
 `qualor/scanner` image, and `qualor/scanner-dotnet`, which builds on it, include ast-grep and the
-rules. More languages follow in the same rules release.
+rules.
 
 | | Security rules | Code quality rules |
 |---|---|---|
