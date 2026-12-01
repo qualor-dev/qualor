@@ -22,10 +22,12 @@ import { stagedManifest } from './stage';
 const root = path.resolve(__dirname, '..');
 const out = path.join(root, 'dist-ext');
 const metafile = path.join(root, 'dist', 'extension.metafile.json');
+const cliMetafile = path.join(root, 'dist', 'cli.metafile.json');
 
 async function main(): Promise<void> {
   rmSync(out, { recursive: true, force: true });
   rmSync(metafile, { force: true });
+  rmSync(cliMetafile, { force: true });
   const result = await build({
     absWorkingDir: root,
     entryPoints: ['src/extension.ts'],
@@ -43,7 +45,9 @@ async function main(): Promise<void> {
   });
   mkdirSync(path.dirname(metafile), { recursive: true });
   writeFileSync(metafile, JSON.stringify(result.metafile));
-  const { bundle } = await buildNodeCli();
+  const cli = await buildNodeCli();
+  writeFileSync(cliMetafile, JSON.stringify(cli.metafile));
+  const { bundle } = cli;
   cpSync(path.dirname(bundle), path.join(out, 'cli'), { recursive: true });
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as Record<
     string,

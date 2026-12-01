@@ -1,7 +1,7 @@
 import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { build, type Metafile } from 'esbuild';
 import { GRAMMARS, wasmPath, type WasmAsset } from '../src/parse/grammars';
 
 /**
@@ -48,11 +48,16 @@ export function wasmFiles(): WasmFile[] {
   return files;
 }
 
-/** Builds the bundle and copies the WASM files into `outDir` (emptied first). */
-export async function buildNodeCli(outDir: string = DIST_NODE): Promise<{ bundle: string }> {
+/**
+ * Builds the bundle and copies the WASM files into `outDir` (emptied first). The esbuild metafile
+ * comes back instead of being written, so `outDir` holds only the bundle, its map and wasm/.
+ */
+export async function buildNodeCli(
+  outDir: string = DIST_NODE,
+): Promise<{ bundle: string; metafile: Metafile }> {
   rmSync(outDir, { recursive: true, force: true });
   const bundle = path.join(outDir, 'qualor.mjs');
-  await build({
+  const result = await build({
     absWorkingDir: CLI_DIR,
     entryPoints: [path.join(CLI_DIR, 'src', 'entry.node.ts')],
     outfile: bundle,
@@ -61,13 +66,14 @@ export async function buildNodeCli(outDir: string = DIST_NODE): Promise<{ bundle
     format: 'esm',
     target: 'node20',
     sourcemap: true,
+    metafile: true,
     banner: { js: BANNER },
     logLevel: 'warning',
   });
   const wasmDir = path.join(outDir, 'wasm');
   mkdirSync(wasmDir, { recursive: true });
   for (const file of wasmFiles()) copyFileSync(file.source, path.join(wasmDir, file.name));
-  return { bundle };
+  return { bundle, metafile: result.metafile };
 }
 
 if (process.argv[1]?.endsWith('build-node.ts')) {

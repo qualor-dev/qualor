@@ -30,6 +30,14 @@ describe('bundled package notices', () => {
     for (const t of ['text of a', 'text of b', 'text of c', 'text of d']) expect(text).toContain(t);
   });
 
+  it('takes a licence text for a package that ships none', () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'qualor-notices-'));
+    const inputs = [pkg('nolicence', { 'README.md': 'x' })];
+    const [only] = bundledPackages(inputs, dir, (name) => (name === 'nolicence' ? 'TEXT' : null));
+    expect(only?.text).toBe('TEXT');
+    expect(() => bundledPackages(inputs, dir, () => null)).toThrow(/nolicence .*no licence file/);
+  });
+
   it('fails the build for a package without a licence file', () => {
     dir = mkdtempSync(path.join(tmpdir(), 'qualor-notices-'));
     const inputs = [pkg('nolicence', { 'README.md': 'x' })];
