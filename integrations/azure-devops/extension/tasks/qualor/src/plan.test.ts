@@ -143,8 +143,12 @@ describe('planRun: qualor scan', () => {
     });
   });
 
-  it('passes QUALOR_PROJECT_KEY by name when the pipeline sets it', () => {
-    const env = { ...context().env, QUALOR_PROJECT_KEY: 'acme/app' };
+  it('passes QUALOR_PROJECT_KEY and non-empty QUALOR_ORGANIZATION by name when the pipeline sets them', () => {
+    const env = {
+      ...context().env,
+      QUALOR_PROJECT_KEY: 'acme/app',
+      QUALOR_ORGANIZATION: 'acme',
+    };
     const [scan] = stepsOf(planRun(SCAN, context({ env })));
     expect(scan!.args).toEqual([
       ...COMMON,
@@ -154,11 +158,22 @@ describe('planRun: qualor scan', () => {
       ...SERVER,
       '-e',
       'QUALOR_PROJECT_KEY',
+      '-e',
+      'QUALOR_ORGANIZATION',
       'qualor/scanner:0.16.0',
       'scan',
       '--no-wait',
     ]);
     expect(scan!.env['QUALOR_PROJECT_KEY']).toBe('acme/app');
+    expect(scan!.env['QUALOR_ORGANIZATION']).toBe('acme');
+
+    for (const blank of ['', '  ']) {
+      const [omitted] = stepsOf(
+        planRun(SCAN, context({ env: { ...context().env, QUALOR_ORGANIZATION: blank } })),
+      );
+      expect(omitted!.args).not.toContain('QUALOR_ORGANIZATION');
+      expect('QUALOR_ORGANIZATION' in omitted!.env).toBe(false);
+    }
   });
 
   it('takes the uid and gid from the context (an agent that is not 1000 or 1001)', () => {
@@ -275,12 +290,18 @@ describe('planRun: .NET', () => {
   });
 
   it('gives the build neither QUALOR_URL nor QUALOR_TOKEN nor any other QUALOR_ variable', () => {
-    const env = { ...context().env, QUALOR_PROJECT_KEY: 'acme/app', QUALOR_TOKEN: TOKEN };
+    const env = {
+      ...context().env,
+      QUALOR_PROJECT_KEY: 'acme/app',
+      QUALOR_ORGANIZATION: 'acme',
+      QUALOR_TOKEN: TOKEN,
+    };
     const build = stepsOf(planRun(DOTNET, context({ env }))).find((s) => s.name === 'build')!;
     expect(Object.keys(build.env).filter((k) => k.startsWith('QUALOR_'))).toEqual([]);
     expect(build.args.filter((a) => a.startsWith('QUALOR_'))).toEqual([]);
     expect(build.args.join(' ')).not.toContain('-e QUALOR_URL');
     expect(build.args.join(' ')).not.toContain('-e QUALOR_TOKEN');
+    expect(build.args.join(' ')).not.toContain('-e QUALOR_ORGANIZATION');
   });
 
   it('mounts .git read-only for the build, after the /src mount, and only for the build', () => {
@@ -308,11 +329,19 @@ describe('planRun: .NET', () => {
   });
 
   it('passes the server variables to end only, and the token never as an argument', () => {
-    const env = { ...context().env, QUALOR_PROJECT_KEY: 'acme/app' };
+    const env = {
+      ...context().env,
+      QUALOR_PROJECT_KEY: 'acme/app',
+      QUALOR_ORGANIZATION: 'acme',
+    };
     const steps = stepsOf(planRun(DOTNET, context({ env })));
     const withServer = steps.filter((s) => s.args.includes('QUALOR_TOKEN')).map((s) => s.name);
     expect(withServer).toEqual(['end']);
     expect(steps.find((s) => s.name === 'end')!.env['QUALOR_PROJECT_KEY']).toBe('acme/app');
+    expect(steps.find((s) => s.name === 'end')!.env['QUALOR_ORGANIZATION']).toBe('acme');
+    expect(steps.filter((s) => s.args.includes('QUALOR_ORGANIZATION')).map((s) => s.name)).toEqual([
+      'end',
+    ]);
     expect(steps.flatMap((s) => s.args).some((a) => a.includes(TOKEN))).toBe(false);
   });
 });

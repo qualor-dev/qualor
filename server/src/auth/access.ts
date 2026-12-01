@@ -37,6 +37,12 @@ export function requirePrincipal(request: FastifyRequest): Principal {
   return request.principal;
 }
 
+/**
+ * Ensures the request has an authenticated user principal (session, personal token, or OAuth
+ * grant — rejecting project analysis tokens with `403 TOKEN_NOT_ALLOWED`). Passing `scope = null`
+ * skips the entry scope check and must be followed by `requirePermission` or
+ * `requireOrganizationAccess` to enforce the effective scope.
+ */
 export function requireUser(
   request: FastifyRequest,
   scope: TokenScope | null = 'read',

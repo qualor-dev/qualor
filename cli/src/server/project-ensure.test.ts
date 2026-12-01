@@ -155,6 +155,22 @@ describe('ensureProject', () => {
     expect(msg).not.toContain(TOKEN);
   });
 
+  it('uses the default reason on 409 ORGANIZATION_REQUIRED when title has only control characters', async () => {
+    const { url } = await serve((_req, res) =>
+      json(res, 409, {
+        code: 'ORGANIZATION_REQUIRED',
+        title: '\u001b[31m\n\t',
+      }),
+    );
+    const err = await ensureProject(endpoint(url), { key: 'acme/app' }, silentLogger).catch(
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(CliError);
+    expect((err as CliError).exitCode).toBe(EXIT.USAGE);
+    const msg = (err as CliError).message;
+    expect(msg).toMatch(/^multiple organizations allow creating projects; specify --organization/);
+  });
+
   it('throws CliError(EXIT.SERVER) on 409 PROJECT_KEY_TAKEN without echoing token', async () => {
     const { url } = await serve((_req, res) =>
       json(res, 409, {

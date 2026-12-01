@@ -306,7 +306,7 @@ another one.
 | Read | `read` | read the organisations you belong to |
 | Write (triage issues) | `write` | also change issues, profiles and gates, as far as your role allows |
 | Admin | `admin` | also everything your role allows administratively (includes **Create projects**) |
-| Create projects | `projects:create` | create missing projects (`POST /api/v0/projects/ensure`), when your role is Organization admin or Instance admin |
+| Create projects | `projects:create` | create projects (`POST /api/v0/projects`) and auto-create missing projects (`POST /api/v0/projects/ensure`), when your role is Organization admin or Instance admin |
 | Upload analyses | `analysis:write` | upload analyses (what CI needs) |
 
 A token never exceeds its user's role: it has only the rights that both its scopes and the

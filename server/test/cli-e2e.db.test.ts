@@ -577,9 +577,9 @@ describe('qualor scan against a real server', () => {
       .insert(organizations)
       .values({ key: 'other-org', name: 'Other Org' })
       .returning({ id: organizations.id });
-    await addMember(harness.ctx, otherOrg!.id, adminUser!.id, 'admin');
 
     try {
+      await addMember(harness.ctx, otherOrg!.id, adminUser!.id, 'admin');
       const multiRoot = newRepo('multi-org', `${QUALOR_YML}project:\n  key: acme/multi-org\n`);
       const ambiguous = await runCli(multiRoot, [], { QUALOR_TOKEN: createPat });
       expect(ambiguous.code, ambiguous.stderr).toBe(2);

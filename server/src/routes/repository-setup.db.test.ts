@@ -337,8 +337,8 @@ describe('Listing a connection’s repositories and its CI-setup status', () => 
 
       const adminProjectsCreateRead = await mintPat(h.orgAdmin, ['projects:create', 'read']);
       const adminProjectsCreateOnly = await mintPat(h.orgAdmin, ['projects:create']);
-      const memberToken = await mintPat(member, ['projects:create', 'read']);
-      const outsiderToken = await mintPat(outsider, ['projects:create', 'read']);
+      const memberToken = await mintPat(member, ['projects:create']);
+      const outsiderToken = await mintPat(outsider, ['projects:create']);
 
       for (const token of [adminProjectsCreateRead, adminProjectsCreateOnly]) {
         const listRes = await h.ctx.app.inject({

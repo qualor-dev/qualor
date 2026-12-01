@@ -100,8 +100,8 @@ const TRIVY_CACHE = '/src/.qualor/trivy';
  *
  * `C` = `-e QUALOR_TRIVY_CACHE_DIR=/src/.qualor/trivy`; `H` = `-e GIT_CONFIG_GLOBAL=/dev/null
  * -e PYTHONNOUSERSITE=1`; `F` = `-e NAME` for each `TASK_FORWARDED_ENV` variable that is set;
- * `S` = `-e QUALOR_URL -e QUALOR_TOKEN` (and `-e QUALOR_PROJECT_KEY` when set). `<tag>` is
- * `imageTag`, or the task's version when that input is empty.
+ * `S` = `-e QUALOR_URL -e QUALOR_TOKEN` (and `-e QUALOR_PROJECT_KEY`, `-e QUALOR_ORGANIZATION`
+ * when set). `<tag>` is `imageTag`, or the task's version when that input is empty.
  *
  * The build runs the project's code (NuGet props and targets, analyzers, source generators), so
  * it gets no `QUALOR_` variable and sees the repository's git directory read-only: its args add
@@ -131,10 +131,12 @@ export function planRun(
     if (value !== undefined) forwardedEnv[name] = value;
   }
   const projectKey = ctx.env['QUALOR_PROJECT_KEY'] ?? '';
+  const organization = ctx.env['QUALOR_ORGANIZATION'] ?? '';
   const server: Record<string, string> = {
     QUALOR_URL: url,
     QUALOR_TOKEN: token,
     ...(projectKey.trim() === '' ? {} : { QUALOR_PROJECT_KEY: projectKey }),
+    ...(organization.trim() === '' ? {} : { QUALOR_ORGANIZATION: organization }),
   };
   const tag = inputs.imageTag.trim() === '' ? ctx.taskVersion : inputs.imageTag.trim();
 

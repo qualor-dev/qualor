@@ -34,7 +34,8 @@ project:
   key: acme/payments-api            # default: CI_PROJECT_PATH / GITHUB_REPOSITORY; in Azure
                                     # Pipelines <project>/<repository>, with characters a key
                                     # cannot hold replaced by -
-  name: Payments API                # default: last segment of the key
+  name: Payments API                # default: last segment of the key (auto-created projects
+                                    # without project.name use the full project key)
   organization: acme                # optional: organisation key when auto-creating a project
                                     # across multiple organisations (--organization)
   version: 2.3.4                    # optional: a tag scan's version (default: the tag) and the

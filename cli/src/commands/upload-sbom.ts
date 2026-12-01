@@ -41,6 +41,8 @@ async function gzipTo(src: string, dest: string): Promise<number> {
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const nonEmpty = (v: string | null | undefined): string | undefined =>
+  v !== null && v !== undefined && v.trim() !== '' ? v : undefined;
 
 /** The last line: whether the server watches the uploaded version for vulnerabilities. */
 function monitoringLine(m: SbomUploadAnswer['monitoring']): string {
@@ -130,7 +132,8 @@ export async function runUploadSbom(
             {
               key: projectKey,
               name: settings.config.project.name,
-              mainBranchName: settings.config.scm.mainBranch ?? settings.ci.mainBranch ?? undefined,
+              mainBranchName:
+                nonEmpty(settings.config.scm.mainBranch) ?? nonEmpty(settings.ci.mainBranch),
               organizationKey: settings.config.project.organization,
             },
             log,

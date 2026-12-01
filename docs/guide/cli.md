@@ -7,11 +7,11 @@ and call `qualor` in `script`. `qualor help` (or `--help`) prints the usage.
 ## `qualor scan`
 
 ```text
-qualor scan [--config PATH] [--project-key KEY] [--sarif PATH]... [--coverage PATH]...
-            [--branch NAME] [--mr ID --mr-target BRANCH] [--tag NAME] [--no-wait]
-            [--token-file PATH] [--server-url URL] [--ca-file PATH]
-            [--dry-run --output report.json.gz]
-            [--gitlab-code-quality FILE] [--gitlab-sast FILE] [--gitlab-dependency-scanning FILE]
+qualor scan [--config PATH] [--project-key KEY] [--organization KEY] [--sarif PATH]...
+            [--coverage PATH]... [--branch NAME] [--mr ID --mr-target BRANCH] [--tag NAME]
+            [--no-wait] [--token-file PATH] [--server-url URL] [--ca-file PATH]
+            [--dry-run --output report.json.gz] [--gitlab-code-quality FILE]
+            [--gitlab-sast FILE] [--gitlab-dependency-scanning FILE]
 ```
 
 It runs the analyzers, computes metrics, duplication, coverage and the diff against the baseline,
@@ -23,6 +23,7 @@ as a [version](./releases.md) instead.
 | --- | --- |
 | `--config PATH` | config file (default `qualor.yml` at the repository root) |
 | `--project-key KEY` | the Qualor project key (default: the CI project path) |
+| `--organization KEY` | organisation key when auto-creating a project across multiple organisations (overrides `QUALOR_ORGANIZATION`) |
 | `--sarif PATH` | an extra SARIF 2.1.0 file, added to `qualor.yml`'s list. Repeatable |
 | `--coverage PATH` | an extra coverage report. Repeatable |
 | `--branch NAME` | the branch name, when CI detection does not give it |
@@ -63,20 +64,20 @@ exits 3 sends no snapshot.
 ## `qualor upload-sbom`
 
 ```text
-qualor upload-sbom FILE [--version LABEL] [--project-key KEY] [--config PATH]
-                   [--token-file PATH] [--server-url URL] [--ca-file PATH]
+qualor upload-sbom FILE [--version LABEL] [--project-key KEY] [--organization KEY]
+                   [--config PATH] [--token-file PATH] [--server-url URL] [--ca-file PATH]
 ```
 
-It uploads a CycloneDX or SPDX JSON file as a [version](./sbom-upload.md). The server, token and
-project key come from the same flags, environment and `qualor.yml` as `qualor scan`. The CLI
-gzips the file, prints what the server stored, and retries for up to 300 seconds while the server
-is busy (503 `UPLOADS_BUSY`).
+It uploads a CycloneDX or SPDX JSON file as a [version](./sbom-upload.md). The server, token,
+project key and organisation (`--organization` / `QUALOR_ORGANIZATION`) come from the same
+flags, environment and `qualor.yml` as `qualor scan`. The CLI gzips the file, prints what the
+server stored, and retries for up to 300 seconds while the server is busy (503 `UPLOADS_BUSY`).
 
 | Code | When |
 |---|---|
 | 0 | the server stored the version |
 | 2 | the file cannot be read, a flag is wrong, or there is no server, token or project key |
-| 4 | the server refused the upload (the CLI prints its code, title and detail, such as `VERSION_LABEL_TAKEN`), is unreachable, or stayed busy |
+| 4 | the server refused the upload (the CLI prints its code, title and detail, such as `VERSION_LABEL_TAKEN` or `PROJECT_NOT_FOUND` when the project is missing and the token cannot create it), is unreachable, or stayed busy |
 | 5 | 401 or 403: the token is wrong, or lacks the permission |
 
 ## `qualor fix`
@@ -170,9 +171,13 @@ It exits 0 after the editor's `shutdown` and `exit`, 1 when the editor goes away
 | 1 | the **gate failed**, or ended in `error` (for example, no baseline) | fix the new issues, or read the printed conditions |
 | 2 | usage or configuration error: invalid `qualor.yml`, no URL or token, not a git work tree, no project key | read the message; run `qualor validate` |
 | 3 | a required analyzer (`enabled: true`) failed or is missing | install it, use the scanner image, or set `enabled: auto` |
-| 4 | server unreachable, upload rejected, gate wait timed out, or an internal error | check `QUALOR_URL`, the proxy and TLS setup, and the server logs |
+| 4 | server unreachable, upload rejected (including `PROJECT_NOT_FOUND` when the token cannot create a missing project), gate wait timed out, or an internal error | check `QUALOR_URL`, the proxy and TLS setup, and the server logs |
 | 5 | authentication or authorisation failure (401/403) | check the token, its scope and its project |
 | 130 / 143 / 129 | interrupted (SIGINT / SIGTERM / SIGHUP) | — |
+
+An unknown project exits `4` (`PROJECT_NOT_FOUND`) rather than `5` when the token cannot create
+projects (`projects:create` missing, wrong role, or project token): the CLI keeps the original
+`404 PROJECT_NOT_FOUND` answer from the upload.
 
 A tag scan has exit codes of its own ([Releases and versions](./releases.md#exit-codes)).
 

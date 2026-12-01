@@ -105,12 +105,12 @@ export async function ensureProject(
   }
 
   if (res.status === 409 && problem?.code === 'ORGANIZATION_REQUIRED') {
-    const title = clean(
-      problem.title ?? problem.detail ?? 'multiple organizations allow creating projects',
-    );
+    const reason =
+      clean(problem.title ?? problem.detail ?? '') ||
+      'multiple organizations allow creating projects';
     throw new CliError(
       EXIT.USAGE,
-      `${title}; specify --organization, QUALOR_ORGANIZATION, or project.organization in qualor.yml`,
+      `${reason}; specify --organization, QUALOR_ORGANIZATION, or project.organization in qualor.yml`,
     );
   }
 

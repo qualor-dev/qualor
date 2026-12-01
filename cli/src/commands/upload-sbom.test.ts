@@ -239,4 +239,34 @@ describe('runUploadSbom', () => {
     expect(r.code).toBe(2);
     expect(r.err).toContain('--organization');
   });
+
+  it('omits mainBranchName from ensure when CI reports a blank default branch and scm.mainBranch is unset', async () => {
+    let sbomCalls = 0;
+    const ensureBodies: Record<string, unknown>[] = [];
+    const { url } = await serve((req, res, recorded) => {
+      const u = new URL(req.url ?? '/', 'http://x');
+      if (u.pathname === '/api/v0/projects/sbom') {
+        sbomCalls += 1;
+        if (sbomCalls === 1) problem(res, 404, 'PROJECT_NOT_FOUND');
+        else json(res, 201, answer);
+      } else if (u.pathname === '/api/v0/projects/ensure') {
+        ensureBodies.push(JSON.parse(recorded.body.toString('utf8')) as Record<string, unknown>);
+        json(res, 201, {
+          id: '11111111-1111-1111-1111-111111111111',
+          organizationId: '22222222-2222-2222-2222-222222222222',
+          key: 'acme/shop',
+          name: 'acme/shop',
+          mainBranchName: 'main',
+          created: true,
+        });
+      }
+    });
+    const r = await run(
+      { projectKey: 'acme/shop' },
+      { QUALOR_URL: url, QUALOR_TOKEN: TOKEN, GITLAB_CI: 'true', CI_DEFAULT_BRANCH: '' },
+    );
+    expect(r.code, r.err).toBe(0);
+    expect(ensureBodies).toEqual([{ key: 'acme/shop' }]);
+    expect('mainBranchName' in ensureBodies[0]!).toBe(false);
+  });
 });

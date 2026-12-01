@@ -364,6 +364,29 @@ describe('POST /api/v0/projects/ensure', () => {
     }
   });
 
+  it('with explicit organizationKey and read-only PAT, returns 403 INSUFFICIENT_SCOPE on a visible org where caller is admin and 404 ORGANIZATION_NOT_FOUND on an invisible org', async () => {
+    const readPat = await mintPat(ctx, singleOrgAdmin, ['read']);
+
+    const visibleDenied = await call(ctx, bearer(readPat), {
+      key: 'ensure/explicit-read-visible',
+      organizationKey: 'alpha',
+    });
+    expect([visibleDenied.statusCode, visibleDenied.json().code]).toEqual([
+      403,
+      'INSUFFICIENT_SCOPE',
+    ]);
+    expect(visibleDenied.json().title).toContain('"projects:create"');
+
+    const invisibleRes = await call(ctx, bearer(readPat), {
+      key: 'ensure/explicit-read-invisible',
+      organizationKey: 'default',
+    });
+    expect([invisibleRes.statusCode, invisibleRes.json().code]).toEqual([
+      404,
+      'ORGANIZATION_NOT_FOUND',
+    ]);
+  });
+
   it('returns 403 FORBIDDEN when organizationKey is omitted and caller holds org.projects.create in 0 orgs', async () => {
     const noOrgUser = await createUser(ctx, { username: 'ensure-no-org' });
     const noOrgSession = await login(ctx, noOrgUser.username, noOrgUser.password);
