@@ -33,16 +33,21 @@ export interface BaselineAnswer {
   revision: string | null;
   /** The known codes from the response `warnings` (report-format §4). */
   warnings: BaselineWarning[];
+  /** The project's main branch on the server (present on newer servers). */
+  mainBranchName?: string;
 }
 
 /** Ruling C6 and its N3 follow-ups: the main-branch baseline comes from the server (gates.md §5). */
 export interface NewCodeBaselineClient {
-  /** `'unsupported'` when the server does not offer the endpoint. */
+  /**
+   * `'unsupported'` when the server does not offer the endpoint; `'branch_required'` when
+   * `branch` was omitted and an older server requires it.
+   */
   fetchBaseline(q: {
     projectKey: string;
-    branch: string;
+    branch?: string | undefined;
     version?: string | undefined;
-  }): Promise<BaselineAnswer | 'unsupported'>;
+  }): Promise<BaselineAnswer | 'unsupported' | 'branch_required'>;
 }
 
 const response = z.looseObject({
@@ -50,6 +55,7 @@ const response = z.looseObject({
     .string()
     .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/)
     .nullable(),
+  mainBranchName: z.unknown().optional(),
   // Ruling V7: entries are read leniently; only known string codes are kept (below), so a newer
   // server's code of any shape never fails an older CLI.
   warnings: z.array(z.unknown()).optional(),
@@ -77,6 +83,17 @@ export function isMissingEndpoint(res: HttpResponse): boolean {
     return (problem.errors ?? []).some((e) => e.path.startsWith('params.'));
   }
   return false;
+}
+
+/**
+ * Older servers require `branch` on `GET /api/v0/projects/new-code-baseline` and answer 422
+ * `VALIDATION_FAILED` on `query.branch` when it is omitted.
+ */
+function isBranchRequired(branch: string | undefined, res: HttpResponse): boolean {
+  if (branch !== undefined || res.status !== 422) return false;
+  const problem = parseProblem(res.body);
+  if (problem?.code !== 'VALIDATION_FAILED') return false;
+  return (problem.errors ?? []).some((e) => e.path === 'query.branch');
 }
 
 /**
@@ -120,9 +137,18 @@ export function httpBaselineClient(
             `ignoring new-code baseline warnings this CLI does not know: ${shown.join(', ')}`,
           );
         }
-        return { revision: body.revision, warnings: known };
+        const mainBranchName =
+          typeof body.mainBranchName === 'string' && body.mainBranchName !== ''
+            ? body.mainBranchName
+            : undefined;
+        return {
+          revision: body.revision,
+          warnings: known,
+          ...(mainBranchName === undefined ? {} : { mainBranchName }),
+        };
       }
       if (isMissingEndpoint(res)) return 'unsupported';
+      if (isBranchRequired(branch, res)) return 'branch_required';
       if (res.status === 401 || res.status === 403) {
         throw new CliError(
           EXIT.AUTH,
@@ -140,7 +166,7 @@ export function httpBaselineClient(
         const serverMain = serverMainBranch(res) ?? "the project's main branch";
         throw new CliError(
           EXIT.USAGE,
-          `this scan treats "${branch}" as the main branch, but the server's main branch for ${projectKey} is ${serverMain}; ` +
+          `this scan treats "${branch ?? ''}" as the main branch, but the server's main branch for ${projectKey} is ${serverMain}; ` +
             'set scm.mainBranch (or fix the default branch in CI), or change the main branch of the project on the server',
         );
       }

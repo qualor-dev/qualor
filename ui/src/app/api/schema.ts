@@ -5177,12 +5177,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The main branch's new-code baseline; the CLI calls this before a main-branch scan */
+        /** The main branch's new-code baseline; the CLI calls this before a scan (when given, `branch` must match the project's main branch) */
         get: {
             parameters: {
                 query: {
                     projectKey: string;
-                    branch: string;
+                    branch?: string;
                     version?: string;
                 };
                 header?: never;
@@ -5198,6 +5198,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            mainBranchName: string;
                             revision: string | null;
                             analysisId: string | null;
                             analysisDate: string | null;
@@ -5245,7 +5246,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
-                /** @description NOT_MAIN_BRANCH: `branch` is not the project's main branch */
+                /** @description NOT_MAIN_BRANCH: when given, `branch` must match the project's main branch */
                 409: {
                     headers: {
                         [name: string]: unknown;

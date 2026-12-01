@@ -1447,7 +1447,12 @@ describe('qualor scan: the AI review snapshot of a merge request (6I-2)', () => 
       },
     );
     expect(code, stderr).toBe(0);
-    expect(server.paths).toEqual([...UNTIL_REPORT, GATE]);
+    expect(server.paths).toEqual([
+      'GET /api/v0/system/version',
+      'GET /api/v0/projects/new-code-baseline',
+      'POST /api/v0/analyses',
+      GATE,
+    ]);
   });
 
   it(

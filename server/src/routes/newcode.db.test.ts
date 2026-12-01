@@ -12,8 +12,8 @@ describe('GET /projects/new-code-baseline (gates.md §5, server step 9)', () => 
   let dbNow: number;
   let n = 0;
   const revision = () => (++n).toString(16).padStart(40, 'a');
-  /** Ingests a main-branch analysis dated `daysAgo` before the database's now(). */
-  const analyse = (p: IngestProject, daysAgo: number, version?: string) => {
+  /** Ingests a branch analysis dated `daysAgo` before the database's now(). */
+  const analyse = (p: IngestProject, daysAgo: number, version?: string, branch?: string) => {
     const rev = revision();
     return p
       .ingestOk(
@@ -22,6 +22,7 @@ describe('GET /projects/new-code-baseline (gates.md §5, server step 9)', () => 
           revision: rev,
           analysisDate: new Date(dbNow - daysAgo * DAY).toISOString(),
           ...(version === undefined ? {} : { version }),
+          ...(branch === undefined ? {} : { branch }),
         }),
       )
       .then((id) => ({ id, revision: rev }));
@@ -58,6 +59,7 @@ describe('GET /projects/new-code-baseline (gates.md §5, server step 9)', () => 
   it('returns no revision before the first analysis, with the default definition', async () => {
     const p = await h.project('baseline/first');
     expect(await baseline(p)).toEqual({
+      mainBranchName: 'main',
       revision: null,
       analysisId: null,
       analysisDate: null,
@@ -261,6 +263,40 @@ describe('GET /projects/new-code-baseline (gates.md §5, server step 9)', () => 
   it('refuses a branch other than the main branch with 409 NOT_MAIN_BRANCH', async () => {
     const p = await h.project('baseline/branch');
     const res = await get(p, `projectKey=${encodeURIComponent(p.key)}&branch=develop`);
+    expect([res.statusCode, res.json().code]).toEqual([409, 'NOT_MAIN_BRANCH']);
+  });
+
+  it('omitting branch returns mainBranchName and the main branch baseline', async () => {
+    const p = await h.project('baseline/master');
+    const patch = await h.ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v0/projects/${p.id}`,
+      headers: h.orgAdmin.headers,
+      payload: { mainBranchName: 'master' },
+    });
+    expect(patch.statusCode).toBe(200);
+    const expected = await analyse(p, 5, undefined, 'master');
+    const res = await get(p, `projectKey=${encodeURIComponent(p.key)}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      mainBranchName: 'master',
+      revision: expected.revision,
+      analysisId: expected.id,
+      definition: { type: 'days', value: 30 },
+      warnings: [],
+    });
+  });
+
+  it('passing a non-main branch still answers 409 NOT_MAIN_BRANCH', async () => {
+    const p = await h.project('baseline/master-mismatch');
+    const patch = await h.ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v0/projects/${p.id}`,
+      headers: h.orgAdmin.headers,
+      payload: { mainBranchName: 'master' },
+    });
+    expect(patch.statusCode).toBe(200);
+    const res = await get(p, `projectKey=${encodeURIComponent(p.key)}&branch=main`);
     expect([res.statusCode, res.json().code]).toEqual([409, 'NOT_MAIN_BRANCH']);
   });
 

@@ -6,11 +6,12 @@ import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { count, eq, inArray } from 'drizzle-orm';
+import { and, count, eq, inArray } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { analyses, organizations, projectVersions } from '../src/db/schema';
+import { analyses, branches, organizations, projectVersions } from '../src/db/schema';
 import { jobHandlers } from '../src/ingest/handlers';
 import { startWorker, type Worker } from '../src/queue/worker';
+import { createProject, createProjectToken } from './app';
 import { createIngestHarness, type IngestHarness, type IngestProject } from './ingest';
 
 /**
@@ -75,10 +76,10 @@ function write(root: string, files: Record<string, string>): void {
 const QUALOR_YML =
   'version: 1\nanalyzers:\n  gitleaks:\n    enabled: false\n  qualor:\n    enabled: false\n';
 
-function newRepo(name: string, qualorYml = QUALOR_YML): string {
+function newRepo(name: string, qualorYml = QUALOR_YML, branch = 'main'): string {
   const root = path.join(work, name);
   mkdirSync(root);
-  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'init', '-q', '-b', branch);
   write(root, { 'qualor.yml': qualorYml, 'src/a.ts': 'export const a = 1;\n' });
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'first');
@@ -198,6 +199,89 @@ describe('qualor scan against a real server', () => {
     expect(second.stderr).not.toContain(flow.token);
   }, 120_000);
 
+  it('resolves a non-default main branch from the server when scm.mainBranch is unset', async () => {
+    const created = await createProject(harness.ctx, harness.orgAdmin, {
+      organizationId: harness.organizationId,
+      key: 'acme/e2e-master',
+      mainBranchName: 'master',
+    });
+    const token = await createProjectToken(harness.ctx, harness.orgAdmin, created.id);
+    const env = { QUALOR_TOKEN: token };
+
+    const root = newRepo('master-flow', QUALOR_YML, 'master');
+    const firstSha = git(root, 'rev-parse', 'HEAD');
+
+    const first = await runCli(root, ['--project-key', 'acme/e2e-master'], env);
+    expect(first.code, first.stderr).toBe(0);
+
+    const [masterBranch] = await harness.ctx.db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.projectId, created.id), eq(branches.name, 'master')));
+    expect(masterBranch).toMatchObject({ kind: 'branch', name: 'master', isMain: true });
+
+    const [firstAnalysis] = await harness.ctx.db
+      .select()
+      .from(analyses)
+      .where(and(eq(analyses.projectId, created.id), eq(analyses.revision, firstSha)));
+    expect(firstAnalysis).toMatchObject({
+      branchId: masterBranch!.id,
+      baselineStatus: 'first_analysis',
+      baselineRevision: null,
+    });
+
+    // Second scan on master: uses server_baseline (firstSha), not unavailable.
+    write(root, { 'src/b.ts': 'export const b = 2;\n' });
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'second');
+    const secondSha = git(root, 'rev-parse', 'HEAD');
+
+    const second = await runCli(root, ['--project-key', 'acme/e2e-master'], env);
+    expect(second.code, second.stderr).toBe(0);
+    expect(second.stderr).toContain('new code ok');
+    expect(second.stderr).not.toContain('new code unavailable');
+
+    const [secondAnalysis] = await harness.ctx.db
+      .select()
+      .from(analyses)
+      .where(and(eq(analyses.projectId, created.id), eq(analyses.revision, secondSha)));
+    expect(secondAnalysis).toMatchObject({
+      branchId: masterBranch!.id,
+      baselineStatus: 'ok',
+      baselineRevision: firstSha,
+    });
+
+    // Feature branch off master (origin/master present, no origin/main, no origin/HEAD,
+    // no scm.mainBranch): resolves merge_base against master (secondSha), not firstSha.
+    git(root, 'update-ref', 'refs/remotes/origin/master', secondSha);
+    git(root, 'checkout', '-q', '-b', 'feature/x');
+    write(root, { 'src/c.ts': 'export const c = 3;\n' });
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'feature');
+    const featureSha = git(root, 'rev-parse', 'HEAD');
+
+    const feature = await runCli(root, ['--project-key', 'acme/e2e-master'], env);
+    expect(feature.code, feature.stderr).toBe(0);
+    expect(feature.stderr).toContain('new code ok');
+    expect(feature.stderr).not.toContain('new code unavailable');
+
+    const [featureBranch] = await harness.ctx.db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.projectId, created.id), eq(branches.name, 'feature/x')));
+    expect(featureBranch).toMatchObject({ kind: 'branch', name: 'feature/x', isMain: false });
+
+    const [featureAnalysis] = await harness.ctx.db
+      .select()
+      .from(analyses)
+      .where(and(eq(analyses.projectId, created.id), eq(analyses.revision, featureSha)));
+    expect(featureAnalysis).toMatchObject({
+      branchId: featureBranch!.id,
+      baselineStatus: 'ok',
+      baselineRevision: secondSha,
+    });
+  }, 120_000);
+
   it('exits 0 at once with --no-wait', async () => {
     const root = newRepo('no-wait');
     const r = await runCli(root, ['--project-key', 'acme/e2e', '--no-wait']);
@@ -294,7 +378,10 @@ describe('qualor scan against a real server', () => {
       // The same words under Node and in the Bun binary, well before anything is a hang.
       expect(baseline.stderr).toContain('cannot reach');
       expect(baseline.stderr).toContain('no response within 2 s');
-      // A branch scan asks for nothing before the upload: the upload times out.
+      // A branch scan with scm.mainBranch set asks for nothing before the upload: the upload times out.
+      write(root, {
+        'qualor.yml': `${QUALOR_YML}server:\n  timeoutSeconds: 2\nscm:\n  mainBranch: main\n`,
+      });
       git(root, 'checkout', '-q', '-b', 'feature/hung');
       const upload = await runCli(root, ['--project-key', 'acme/e2e', '--branch', 'feature/hung'], {
         QUALOR_URL: hungUrl,

@@ -4,6 +4,7 @@ import type { CiInfo, CiMergeRequest } from '../config/ci';
 import { CliError, EXIT } from '../errors';
 import type { Logger } from '../log';
 import { BASELINE_WARNING_MESSAGES, type NewCodeBaselineClient } from '../server/baseline-client';
+import { clean } from '../server/http';
 import type { Warnings } from '../warnings';
 import {
   DEFAULT_DEEPEN_STEPS,
@@ -141,6 +142,43 @@ async function originHead(git: Git): Promise<string | null> {
   return r.code === 0 && name.startsWith('origin/') ? name.slice('origin/'.length) : null;
 }
 
+function normalizedVersion(settings: Settings): string | undefined {
+  const version = settings.config.project.version;
+  return version === undefined || version === '' ? undefined : version;
+}
+
+function addBaselineWarnings(
+  warnings: Warnings,
+  codes: readonly (keyof typeof BASELINE_WARNING_MESSAGES)[],
+): void {
+  // report-format §4: the server's warnings reach the report, and so the gate result.
+  for (const code of codes) {
+    warnings.add(code, BASELINE_WARNING_MESSAGES[code]);
+  }
+}
+
+function mergeBaseAgainstTarget(
+  o: ResolveScmOptions,
+  targetBranch: string,
+  policy: FetchPolicy,
+  ctx: BaselineContext,
+): Promise<Baseline> {
+  return mergeBaseBaseline(
+    o.git,
+    o.settings.config.newCode.referenceBranch ?? targetBranch,
+    policy,
+    ctx,
+  );
+}
+
+function unavailableEndpointBaseline(warnings: Warnings): Baseline {
+  warnings.add(
+    'BASELINE_ENDPOINT_UNAVAILABLE',
+    'the server does not provide GET /api/v0/projects/new-code-baseline yet; new code is unavailable',
+  );
+  return { revision: null, kind: 'server_baseline', status: 'unavailable' };
+}
+
 async function mainBranchBaseline(
   o: ResolveScmOptions,
   branch: string,
@@ -155,31 +193,24 @@ async function mainBranchBaseline(
     );
     return { revision: null, kind: 'server_baseline', status: 'unavailable' };
   }
-  if (projectKey === undefined) {
+  if (projectKey === undefined || projectKey === '') {
     o.warnings.add(
       'BASELINE_PROJECT_KEY_MISSING',
       'project.key is not set, so the main-branch new-code baseline cannot be requested',
     );
     return { revision: null, kind: 'server_baseline', status: 'unavailable' };
   }
-  const version = o.settings.config.project.version;
+  // Ruling U8: the version this scan reports, for a `previous_version` new-code definition.
+  const version = normalizedVersion(o.settings);
   const answer = await o.baselineClient.fetchBaseline({
     projectKey,
     branch,
-    // Ruling U8: the version this scan reports, for a `previous_version` new-code definition.
-    version: version === undefined || version === '' ? undefined : version,
+    ...(version === undefined ? {} : { version }),
   });
-  if (answer === 'unsupported') {
-    o.warnings.add(
-      'BASELINE_ENDPOINT_UNAVAILABLE',
-      'the server does not provide GET /api/v0/projects/new-code-baseline yet; new code is unavailable',
-    );
-    return { revision: null, kind: 'server_baseline', status: 'unavailable' };
+  if (answer === 'unsupported' || answer === 'branch_required') {
+    return unavailableEndpointBaseline(o.warnings);
   }
-  // report-format §4: the server's warnings reach the report, and so the gate result.
-  for (const code of answer.warnings) {
-    o.warnings.add(code, BASELINE_WARNING_MESSAGES[code]);
-  }
+  addBaselineWarnings(o.warnings, answer.warnings);
   return serverBaselineCommit(o.git, answer.revision, policy, ctx);
 }
 
@@ -250,7 +281,87 @@ interface ScanRefs {
   tag: string | null;
   mergeRequest: { targetBranch: string } | null;
   branch: string | null;
-  mainBranch: string;
+  localMainBranch: string;
+}
+
+/**
+ * Branch scan baseline and effective main branch: when `scm.mainBranch` is unset and a server
+ * client is configured with `project.key`, ask the server first (without `branch`) so the server's
+ * configured main branch wins over `localMainBranch`.
+ */
+async function resolveBranchScan(
+  o: ResolveScmOptions,
+  refs: { branch: string; localMainBranch: string },
+  policy: FetchPolicy,
+  ctx: BaselineContext,
+): Promise<{ mainBranch: string; baseline: Baseline }> {
+  const { branch, localMainBranch } = refs;
+  const projectKey = o.settings.config.project.key;
+  if (
+    o.settings.config.scm.mainBranch !== null ||
+    o.baselineClient === null ||
+    projectKey === undefined ||
+    projectKey === ''
+  ) {
+    return {
+      mainBranch: localMainBranch,
+      baseline:
+        branch !== localMainBranch
+          ? await mergeBaseAgainstTarget(o, localMainBranch, policy, ctx)
+          : await mainBranchBaseline(o, branch, policy, ctx),
+    };
+  }
+  // Ruling U8: the version this scan reports, for a `previous_version` new-code definition.
+  const version = normalizedVersion(o.settings);
+  const answer = await o.baselineClient.fetchBaseline({
+    projectKey,
+    ...(version === undefined ? {} : { version }),
+  });
+  if (answer === 'unsupported') {
+    return branch !== localMainBranch
+      ? {
+          mainBranch: localMainBranch,
+          baseline: await mergeBaseAgainstTarget(o, localMainBranch, policy, ctx),
+        }
+      : { mainBranch: localMainBranch, baseline: unavailableEndpointBaseline(o.warnings) };
+  }
+  if (answer === 'branch_required') {
+    o.log.debug('the server requires branch on new-code-baseline; using local main branch');
+    return {
+      mainBranch: localMainBranch,
+      baseline:
+        branch !== localMainBranch
+          ? await mergeBaseAgainstTarget(o, localMainBranch, policy, ctx)
+          : await mainBranchBaseline(o, branch, policy, ctx),
+    };
+  }
+  const serverMain =
+    answer.mainBranchName !== undefined && answer.mainBranchName !== ''
+      ? answer.mainBranchName
+      : undefined;
+  const mainBranch = serverMain ?? localMainBranch;
+  if (
+    serverMain !== undefined &&
+    o.settings.ci.mainBranch !== null &&
+    o.settings.ci.mainBranch !== mainBranch
+  ) {
+    const safeMain = clean(mainBranch);
+    const safeCiMain = clean(o.settings.ci.mainBranch);
+    o.log.warn(
+      `project ${projectKey} main branch on server is "${safeMain}", while CI reports "${safeCiMain}"; using "${safeMain}"`,
+    );
+  }
+  if (branch === mainBranch) {
+    addBaselineWarnings(o.warnings, answer.warnings);
+    return {
+      mainBranch,
+      baseline: await serverBaselineCommit(o.git, answer.revision, policy, ctx),
+    };
+  }
+  return {
+    mainBranch,
+    baseline: await mergeBaseAgainstTarget(o, mainBranch, policy, ctx),
+  };
 }
 
 /**
@@ -263,29 +374,32 @@ async function chooseBaseline(
   refs: ScanRefs,
   policy: FetchPolicy,
   ctx: BaselineContext,
-): Promise<Baseline> {
-  const { git, settings, warnings } = o;
-  const { tag, mergeRequest, branch, mainBranch } = refs;
-  if (tag !== null) return { revision: null, kind: 'none', status: 'unavailable' };
+): Promise<{ mainBranch: string; baseline: Baseline }> {
+  const { git, warnings } = o;
+  const { tag, mergeRequest, branch, localMainBranch } = refs;
+  if (tag !== null) {
+    return {
+      mainBranch: localMainBranch,
+      baseline: { revision: null, kind: 'none', status: 'unavailable' },
+    };
+  }
   if (mergeRequest !== null) {
-    return mergeBaseBaseline(git, mergeRequest.targetBranch, policy, ctx);
+    return {
+      mainBranch: localMainBranch,
+      baseline: await mergeBaseBaseline(git, mergeRequest.targetBranch, policy, ctx),
+    };
   }
   if (branch === null) {
     warnings.add(
       'BASELINE_DETACHED_HEAD',
       'HEAD is detached and no --branch was given; new code is unavailable',
     );
-    return { revision: null, kind: 'none', status: 'unavailable' };
+    return {
+      mainBranch: localMainBranch,
+      baseline: { revision: null, kind: 'none', status: 'unavailable' },
+    };
   }
-  if (branch !== mainBranch) {
-    return mergeBaseBaseline(
-      git,
-      settings.config.newCode.referenceBranch ?? mainBranch,
-      policy,
-      ctx,
-    );
-  }
-  return mainBranchBaseline(o, branch, policy, ctx);
+  return resolveBranchScan(o, { branch, localMainBranch }, policy, ctx);
 }
 
 /** `scm.gitlab` (scm.md §3): only in GitLab CI, and only with at least one well-formed value. */
@@ -302,7 +416,7 @@ export async function resolveScm(o: ResolveScmOptions): Promise<ScmResolution> {
   const tag = scanTag(flags, settings.ci);
   const branch =
     tag !== null ? null : (flags.branch ?? settings.ci.branch ?? (await currentBranch(git)));
-  const mainBranch =
+  const localMainBranch =
     settings.config.scm.mainBranch ?? settings.ci.mainBranch ?? (await originHead(git)) ?? 'main';
   const mr = scanMergeRequest(tag, flags, settings.ci);
   // Field by field: what CI says of the merge request beyond these (its title and description,
@@ -313,7 +427,12 @@ export async function resolveScm(o: ResolveScmOptions): Promise<ScmResolution> {
       : { id: mr.id, targetBranch: mr.targetBranch, sourceBranch: branch ?? 'HEAD' };
   const policy = fetchPolicy(settings, o.deepenSteps);
   const ctx: BaselineContext = { log, warnings };
-  const baseline = await chooseBaseline(o, { tag, mergeRequest, branch, mainBranch }, policy, ctx);
+  const { mainBranch, baseline } = await chooseBaseline(
+    o,
+    { tag, mergeRequest, branch, localMainBranch },
+    policy,
+    ctx,
+  );
 
   const diff =
     baseline.status === 'ok' && baseline.revision !== null

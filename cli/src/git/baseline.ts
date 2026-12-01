@@ -1,5 +1,6 @@
 import type { Report } from '@qualor/shared';
 import type { Logger } from '../log';
+import { clean } from '../server/http';
 import type { Warnings } from '../warnings';
 import { GIT_FETCH_TIMEOUT_MS, type Git } from './git';
 
@@ -142,7 +143,7 @@ export async function mergeBaseBaseline(
   revision = 'HEAD',
 ): Promise<Baseline> {
   if (!(await validBranch(git, target))) {
-    return unavailable('merge_base', `"${target}" is not a valid branch name`, ctx);
+    return unavailable('merge_base', `"${clean(target)}" is not a valid branch name`, ctx);
   }
   const ref = `refs/remotes/origin/${target}`;
   const refspec = `+refs/heads/${target}:${ref}`;

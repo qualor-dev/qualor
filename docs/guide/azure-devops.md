@@ -395,8 +395,9 @@ checkout still uploads, but Qualor then posts no inline threads
 
 ### The default branch
 
-Qualor does not detect the default branch on Azure Pipelines. When it is not `main`, set it in
-`qualor.yml`:
+Azure Pipelines does not expose the repository's default branch, so the scanner reads the project's
+**Main branch** setting from the Qualor server. Set `scm.mainBranch` in `qualor.yml` only to
+override that setting or for `--dry-run` scans without a server:
 
 ```yaml
 scm:
