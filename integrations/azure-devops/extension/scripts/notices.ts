@@ -36,8 +36,15 @@ function licenseField(pkg: { license?: unknown; licenses?: unknown }): string {
   return 'UNKNOWN';
 }
 
-/** The packages esbuild bundled (from its metafile `inputs`), with licence name and LICENSE text. */
-export function bundledPackages(inputs: readonly string[], workingDir: string): Bundled[] {
+/**
+ * The packages esbuild bundled (from its metafile `inputs`), with licence name and LICENSE text.
+ * `licenceFile` gives the text of a package that ships no licence file, or null.
+ */
+export function bundledPackages(
+  inputs: readonly string[],
+  workingDir: string,
+  licenceFile?: (name: string) => string | null,
+): Bundled[] {
   // Keyed by directory: pnpm gives every installed version of a package its own directory, so two
   // bundled versions of one name both get their notice.
   const dirs = new Map<string, string>();
@@ -55,10 +62,14 @@ export function bundledPackages(inputs: readonly string[], workingDir: string): 
       licenses?: unknown;
     };
     const file = readdirSync(dir).find((f) => /^(licen[cs]e|copying)\b/i.test(f));
-    if (file === undefined) {
+    const supplied = file === undefined ? (licenceFile?.(name) ?? null) : null;
+    if (file === undefined && supplied === null) {
       throw new Error(`${name} is bundled into the task but ships no licence file (${dir})`);
     }
-    const text = readFileSync(path.join(dir, file), 'utf8').trim();
+    const text =
+      file === undefined
+        ? (supplied ?? '').trim()
+        : readFileSync(path.join(dir, file), 'utf8').trim();
     out.push({ name, version: pkg.version ?? '', license: licenseField(pkg), text });
   }
   return out;

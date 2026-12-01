@@ -418,6 +418,12 @@ const NOT_WRITTEN = [
   'tools/deploy/sources.test.ts',
   'tools/release/publish.ts',
   'ui/src/app/project/dependencies/dependencies.page.spec.ts',
+  // The editor's fixtures quote a server's and a CI scanner's release (plans 0.18-4, 0.18-11).
+  'cli/src/lsp/connected/mode.test.ts',
+  'integrations/vscode/src/views/connection-model.test.ts',
+  'integrations/vscode/src/views/issues-view.test.ts',
+  'integrations/vscode/test/integration/views.itest.ts',
+  'server/src/routes/branches.db.test.ts',
 ];
 // Recorded Azure DevOps answers quote the version a bench run had: data, not version files.
 const NOT_SCANNED =

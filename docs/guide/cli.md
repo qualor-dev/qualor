@@ -145,8 +145,8 @@ It prints the CLI version, its platform and the bundled grammars.
 qualor lsp --stdio [--engines-dir DIR] [--rules-dir DIR] [--node FILE] [--log-file FILE]
 ```
 
-The language server the Qualor extension for VS Code starts. You do not run it by hand; the
-extension is not released yet.
+The language server that the [Qualor extension for VS Code](./vscode.md) runs. You do not run it by
+hand.
 
 | Flag | Meaning |
 | --- | --- |

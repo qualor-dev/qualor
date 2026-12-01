@@ -7,7 +7,8 @@ import { REPO_ROOT } from './stack';
 /**
  * The complete corresponding source of the copyleft components of the images (rulings
  * L1 and L2). For qualor/scanner: OpenGrep (with its submodules and what its release binary
- * links: GMP, GNU Readline, certifi), SpotBugs, the JavaScriptCore/WebKit and TinyCC that Bun
+ * links: GMP, GNU Readline, certifi; and for the VS Code extension the build recipes of the GMP
+ * in its macOS and Windows binaries, plan 0.18-6), SpotBugs, the JavaScriptCore/WebKit and TinyCC that Bun
  * links into the `qualor` binary, the Temurin JRE, the MPL-2.0 Go modules compiled into Trivy
  * (plan 2B) and into Gitleaks, the MPL-2.0 crates compiled into Ruff (plan 8C) and ast-grep
  * (plan 0.18-7), and the FindSecBugs plugin of SpotBugs (plan 6A); for both images, every Debian source package
@@ -95,7 +96,13 @@ export interface SourceEntry {
 
 export type Pins = Record<Component, string>;
 
-const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(tar|tar\.gz|tar\.xz|zip|jar|crate|src\.rpm|APKBUILD)$/;
+/**
+ * Plain archive names, and the build recipes of the GMP inside OpenGrep's release binaries:
+ * Alpine's APKBUILD (Linux), Homebrew's formula (.rb, macOS) and Cygwin's source package
+ * (.tar.zst, Windows; plan 0.18-6).
+ */
+const FILE =
+  /^[A-Za-z0-9][A-Za-z0-9._-]*\.(tar|tar\.gz|tar\.xz|tar\.zst|zip|jar|crate|src\.rpm|APKBUILD|rb)$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
 const GITHUB_REPO = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\.git$/;
@@ -112,7 +119,7 @@ function entryProblems(e: Record<string, unknown>, where: string): string[] {
   }
   if (!text(e['file']) || !FILE.test(e['file'])) {
     problems.push(
-      `${where}: file must be a plain .tar(.gz|.xz), .zip, .jar, .crate, .src.rpm or .APKBUILD name`,
+      `${where}: file must be a plain .tar(.gz|.xz|.zst), .zip, .jar, .crate, .src.rpm, .APKBUILD or .rb name`,
     );
   }
   if (!text(e['sha256']) || !SHA256.test(e['sha256'])) {

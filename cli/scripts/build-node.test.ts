@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
+import type { Metafile } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { builtinAnalyzers } from '../src/analyzers/registry';
 import { VERSION } from '../src/index';
@@ -24,10 +25,11 @@ describe('the Node build of the CLI (build-node.ts)', () => {
   const temp = useTempDirs();
   let out = '';
   let bundle = '';
+  let metafile: Metafile | undefined;
 
   beforeAll(async () => {
     out = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'qualor-node-cli-')));
-    ({ bundle } = await buildNodeCli(path.join(out, 'dist-node')));
+    ({ bundle, metafile } = await buildNodeCli(path.join(out, 'dist-node')));
   }, 120_000);
 
   afterAll(() => {
@@ -47,6 +49,17 @@ describe('the Node build of the CLI (build-node.ts)', () => {
     );
     const entry = readFileSync(path.join(CLI_DIR, 'src', 'entry.node.ts'), 'utf8');
     for (const f of files) expect(entry).toContain(`  ${f.asset}: wasm('${f.name}'),\n`);
+  });
+
+  it("returns the bundle's metafile and writes nothing else into the output folder", () => {
+    const inputs = Object.keys(metafile?.inputs ?? {});
+    expect(inputs.some((i) => i.endsWith('src/entry.node.ts'))).toBe(true);
+    expect(inputs.some((i) => i.includes('node_modules/'))).toBe(true);
+    expect(readdirSync(path.dirname(bundle)).sort()).toEqual([
+      'qualor.mjs',
+      'qualor.mjs.map',
+      'wasm',
+    ]);
   });
 
   it('prints the version and loads the runtime and every grammar from wasm/', () => {

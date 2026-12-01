@@ -81,3 +81,16 @@ describe('cli-sources (release.md §4, ruling L1)', () => {
     );
   });
 });
+
+describe('the host binary’s version run (release.md §4, ruling R-cli)', () => {
+  const source = readFileSync('tools/release/cli.ts', 'utf8');
+  const body = source.slice(source.indexOf('export async function buildCliRelease('));
+
+  it('runs the host target’s version unless the caller says runVersion: false', () => {
+    expect(body).toMatch(/runVersion = true/);
+    const run = body.indexOf("run(out, ['version'])");
+    const guard = body.lastIndexOf('if (runVersion && target === hostTarget())', run);
+    expect(run).toBeGreaterThan(-1);
+    expect(guard).toBeGreaterThan(-1);
+  });
+});

@@ -662,6 +662,36 @@
       "why": "The opengrep launcher bundles certifi, the one weak-copyleft (MPL-2.0) Python package it contains. This is its source distribution on PyPI."
     },
     {
+      "file": "gmp-6.3.0-homebrew.rb",
+      "name": "Homebrew build recipe of GMP 6.3.0 (macOS opengrep-core)",
+      "component": "opengrep",
+      "componentVersion": "1.30.0",
+      "ref": "55b11523ab13f1a4cf46b1654de2cd3c183cfe78",
+      "licence": "BSD-2-Clause (Homebrew/homebrew-core)",
+      "fetch": {
+        "type": "https",
+        "url": "https://github.com/Homebrew/homebrew-core/raw/55b11523ab13f1a4cf46b1654de2cd3c183cfe78/Formula/g/gmp.rb"
+      },
+      "sha256": "80ae3d5511388a761689e1a81272b187b100908f51271efb16aa8159f808f400",
+      "pinnedAt": "the homebrew-core commit that added the arm64_sonoma 78e4f40c and sonoma e8410d92 bottles (2023-10-19, built from 36fb7de6 \"gmp 6.3.0\"), the bottles still installed on runner images macos-14-arm64 20260831.0302 and macos-14 20260629.0276 (unchanged in the formula until 2026-09-02), where OpenGrep v1.30.0's release run (2026-09-07) found gmp 6.3.0 already installed and linked its libgmp.a (src/main/flags.sh)",
+      "why": "What OpenGrep's macOS release binaries (opengrep_osx_arm64, opengrep_osx_x86) bundle, for the VS Code extension: their opengrep-core links GMP statically (its strings include \"GNU MP: Cannot allocate memory\"; its only dylibs are libc++ and libSystem). Homebrew builds the upstream gmp-6.3.0.tar.xz (the formula's sha256 is that of the pinned tarball) without patches; this formula is how it configured and built it."
+    },
+    {
+      "file": "mingw64-x86_64-gmp-6.3.0-1-src.tar.zst",
+      "name": "Cygwin source package of GMP 6.3.0-1 (Windows libgmp-10.dll)",
+      "component": "opengrep",
+      "componentVersion": "1.30.0",
+      "ref": "6.3.0-1",
+      "licence": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+      "fetch": {
+        "type": "https",
+        "url": "https://mirrors.kernel.org/sourceware/cygwin/noarch/release/mingw64-x86_64-gmp/mingw64-x86_64-gmp-6.3.0-1-src.tar.zst"
+      },
+      "sha256": "875a4991ade5075c5c9b87a3a5540e3e98370d44743de84d9905c4a539a0ac85",
+      "pinnedAt": "the libgmp-10.dll inside opengrep_windows_x86.exe is byte-identical to the one of Cygwin's mingw64-x86_64-gmp-6.3.0-1.tar.zst, the version OpenGrep v1.30.0's Windows release run (2026-09-07) installed; Cygwin's sha512.sum lists this source package",
+      "why": "What OpenGrep's Windows release binary (opengrep_windows_x86.exe) bundles, for the VS Code extension: it unpacks libgmp-10.dll beside opengrep-core.exe, which imports it. This is Cygwin's source package of that DLL: the upstream gmp-6.3.0.tar.xz (the same SHA-256 as the pinned tarball), its signature and the build recipe mingw64-x86_64-gmp.mingwport, which patches only the gmp.h it installs, after the build."
+    },
+    {
       "file": "spotbugs-4.10.4-source.zip",
       "name": "SpotBugs",
       "component": "spotbugs",

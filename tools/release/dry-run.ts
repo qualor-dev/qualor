@@ -12,7 +12,10 @@ import { parse, parseDocument } from 'yaml';
 import { BUN_VERSION, RELEASE_TARGETS, type ReleaseTarget } from '../../cli/scripts/targets';
 import { VENDORED_GRAMMARS } from '../../cli/src/parse/vendored';
 import type { Flavour } from '../deploy/release';
-import { freePort, must, REPO_ROOT, run } from '../deploy/stack';
+import { freePort, must, REPO_ROOT, run, type RunResult } from '../deploy/stack';
+import { parseKinds, VSCODE_DIR, VSCODE_OUT, VSIX_KINDS, type VsixKind } from '../vscode/targets';
+import { readVscodeVsixes } from '../vscode/verify';
+import type { SignerKind } from './authenticode';
 import { releaseNotes } from './changelog';
 import { releaseFiles, sha256sums, SUMS, SUMS_BUNDLE } from './checksums';
 import { buildCliRelease, copyCliSources } from './cli';
@@ -47,20 +50,31 @@ import { buildToolbox, runTool, toWork } from './toolbox';
 import { cosignVerifier, resolveVerifyKey, verifyRelease } from './verify';
 import { currentVersion, imageTags, releasedVersions, type Version } from './version';
 import { EXTENSION_DIR, EXTENSION_OUT, readVsix } from './vsix';
+import { readWindowsCli, WINDOWS_CLI_OUT } from './windows-cli';
 
 /**
- * `pnpm release:dry-run [--version <v>] [--skip-images] [--skip-cli-sources] [--targets a,b]`
- * (release.md §10). Everything lands in .tmp/release/<version>/; nothing leaves this machine: the
- * images go to a registry on 127.0.0.1 (removed afterwards), and the signatures are made with a
- * throwaway key (deleted afterwards). No git tag is created: the version is the checkout's.
- * The Azure DevOps extension is packed beforehand by `pnpm extension:package` (release.yml runs
- * it first); the dry run refuses to start without that VSIX of this version.
+ * `pnpm release:dry-run [--version <v>] [--skip-images] [--skip-cli-sources] [--targets a,b]
+ * [--vscode-kinds <list>|all]` (release.md §10). Everything lands in .tmp/release/<version>/;
+ * nothing leaves this machine: the images go to a registry on 127.0.0.1 (removed afterwards), and
+ * the signatures are made with a throwaway key (deleted afterwards). No git tag is created: the
+ * version is the checkout's. The Azure DevOps extension is packed beforehand by
+ * `pnpm extension:package`, the VS Code VSIX files by `pnpm vscode:package`, and the Windows CLI
+ * built and signed by `pnpm release:windows-cli` (release.yml runs them first); the dry run refuses
+ * to start without each of them of this version.
  */
 export interface DryRunOptions {
   version: Version;
   skipImages: boolean;
   skipCliSources: boolean;
   targets: ReleaseTarget[];
+  vscodeKinds: VsixKind[];
+}
+
+/** Where the dry run takes what was built before it; the tools test passes scratch folders. */
+export interface DryRunInputs {
+  extensionFrom: string;
+  vscodeFrom: string;
+  windowsCliFrom: string;
 }
 
 export function parseDryRunArgs(argv: readonly string[], current: Version): DryRunOptions {
@@ -86,12 +100,81 @@ export function parseDryRunArgs(argv: readonly string[], current: Version): DryR
           }
           return t as ReleaseTarget;
         });
+  const kinds = value('--vscode-kinds');
   return {
     version: current,
     skipImages: args.includes('--skip-images'),
     skipCliSources: args.includes('--skip-cli-sources'),
     targets,
+    vscodeKinds: kinds === undefined ? [...VSIX_KINDS] : [...new Set(parseKinds(kinds))],
   };
+}
+
+const WINDOWS: ReleaseTarget = 'windows-x64';
+
+/** The targets the dry run compiles: windows-x64 is built and signed by release:windows-cli. */
+export function cliBuildTargets(targets: readonly ReleaseTarget[]): ReleaseTarget[] {
+  return targets.filter((t) => t !== WINDOWS);
+}
+
+/**
+ * The one signer of the release's Windows programs (D9): the win32 VSIX's and the Windows CLI's.
+ * null is a program the dry run does not take (no win32 kind, or no windows-x64 target).
+ */
+export function windowsSigningOf(
+  win32: SignerKind | null,
+  cli: SignerKind | null,
+): SignerKind | null {
+  if (win32 !== null && cli !== null && win32 !== cli) {
+    throw new Error(
+      `the win32 VSIX is signed by ${win32}, the Windows CLI by ${cli}: sign both with the same --sign`,
+    );
+  }
+  return win32 ?? cli;
+}
+
+const SCANNER_RULES_MANIFEST = '/opt/qualor/rules/qualor/manifest.json';
+
+/** The version of the rules pack in a scanner image, read offline from its manifest. */
+export function scannerRulesVersion(
+  ref: string,
+  runner: (command: string, args: string[]) => RunResult = run,
+): string {
+  const r = must(
+    runner('docker', [
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '--entrypoint',
+      'cat',
+      ref,
+      SCANNER_RULES_MANIFEST,
+    ]),
+    `${ref}: cat ${SCANNER_RULES_MANIFEST}`,
+  );
+  let version: unknown;
+  try {
+    version = (JSON.parse(r.stdout) as { version?: unknown }).version;
+  } catch {
+    version = undefined;
+  }
+  if (typeof version !== 'string' || version === '') {
+    throw new Error(`${ref}: ${SCANNER_RULES_MANIFEST} names no rules pack version`);
+  }
+  return version;
+}
+
+/** The rules pack the platform VSIX files carry, one for all; null with the universal one alone. */
+function vsixRulesVersion(
+  vsixes: readonly { kind: VsixKind; rules: string | null }[],
+): string | null {
+  const packs = new Set(vsixes.filter((x) => x.kind !== 'universal').map((x) => x.rules));
+  const [pack, ...other] = [...packs];
+  if (other.length > 0) {
+    throw new Error(`the VS Code VSIX files carry different rules packs: ${[...packs].join(', ')}`);
+  }
+  return pack ?? null;
 }
 
 /** Where a dry run writes by default (release.md §10); the tools test passes a scratch root. */
@@ -298,12 +381,21 @@ function imageSbom(
 export async function dryRun(
   o: DryRunOptions,
   root = DEFAULT_OUTPUT_ROOT,
-  extensionFrom = EXTENSION_OUT,
+  inputs: Partial<DryRunInputs> = {},
 ): Promise<string> {
   const v = o.version;
   // Before anything is built (Azure sub-plan 3 ruling 14): the VSIX of `pnpm extension:package`
   // is this version's extension. Its bytes, as checked, are what goes into the release.
-  const vsix = readVsix(v, extensionFrom);
+  const vsix = readVsix(v, inputs.extensionFrom ?? EXTENSION_OUT);
+  // The same for the VS Code VSIX files (every check of tools/vscode/verify.ts and the size limit)
+  // and the Windows CLI that pnpm release:windows-cli built and signed (D9).
+  const vscodeVsixes = readVscodeVsixes(v, o.vscodeKinds, inputs.vscodeFrom ?? VSCODE_OUT);
+  const windowsCli = o.targets.includes(WINDOWS)
+    ? readWindowsCli(v, inputs.windowsCliFrom ?? WINDOWS_CLI_OUT)
+    : null;
+  const win32Vsix = vscodeVsixes.find((x) => x.kind === 'win32-x64');
+  const windowsSigning = windowsSigningOf(win32Vsix?.signing ?? null, windowsCli?.signer ?? null);
+  const vscodeRules = vsixRulesVersion(vscodeVsixes);
   const dir = releaseDir(v, root);
   const work = workDir(v, root);
   rmSync(dir, { recursive: true, force: true });
@@ -339,8 +431,9 @@ export async function dryRun(
     );
     buildToolbox();
 
-    // 3. CLI binaries and their sources.
-    await buildCliRelease(v, dir, o.targets);
+    // 3. CLI binaries and their sources; the Windows binary as release:windows-cli signed it.
+    await buildCliRelease(v, dir, cliBuildTargets(o.targets));
+    if (windowsCli !== null) writeFileSync(path.join(dir, 'cli', windowsCli.name), windowsCli.data);
     if (!o.skipCliSources) await copyCliSources(dir);
     else {
       process.stderr.write('warning: --skip-cli-sources: this directory can never be published\n');
@@ -350,6 +443,14 @@ export async function dryRun(
     const extensionFile = `${EXTENSION_DIR}/${vsix.name}`;
     mkdirSync(path.join(dir, EXTENSION_DIR), { recursive: true });
     writeFileSync(path.join(dir, extensionFile), vsix.data);
+
+    // 3a. The VS Code VSIX files, likewise: the bytes readVscodeVsixes checked.
+    mkdirSync(path.join(dir, VSCODE_DIR), { recursive: true });
+    const vscodeFiles = vscodeVsixes.map((checked) => {
+      const file = `${VSCODE_DIR}/${checked.name}`;
+      writeFileSync(path.join(dir, file), checked.data);
+      return { kind: checked.kind, file };
+    });
 
     // 6. The CLI's SBOM, from a production install in the work directory (release.md §8).
     const sbomDir = path.join(dir, 'sbom');
@@ -383,6 +484,16 @@ export async function dryRun(
       await waitForRegistry(registry.port);
       for (const { image, refs } of releaseRefs('qualor', v, released)) {
         images.push(releaseImage(registry, k, dir, image, refs));
+      }
+      // The editor and CI run the same rules: the scanner's pack is the platform VSIX files'.
+      const scanner = images.find((i) => i.image === 'scanner')?.refs[0];
+      if (scanner !== undefined && vscodeRules !== null) {
+        const pack = scannerRulesVersion(scanner);
+        if (pack !== vscodeRules) {
+          throw new Error(
+            `the scanner image carries the rules pack ${pack}, the VS Code VSIX files ${vscodeRules}`,
+          );
+        }
       }
     }
 
@@ -424,6 +535,12 @@ export async function dryRun(
         images,
         chart: { file: chartFile, digest: chartDigest },
         extension: { file: extensionFile, version: vsix.version },
+        vscode: {
+          version: `${v.major}.${v.minor}.${v.patch}`,
+          rules: vscodeRules,
+          files: vscodeFiles,
+        },
+        windowsSigning,
       },
       releaseFiles(dir),
     );

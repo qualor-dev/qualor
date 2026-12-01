@@ -109,6 +109,12 @@ Every message and error code of the AI assistant, and automatic fix suggestions,
 | no AI assistant panel in the issue view | an instance admin connects a provider and allows the organisation to use AI in **Settings → AI provider** |
 | an action is missing from the panel | its feature is off for the organisation, or the issue cannot be sent: a secret rule, a credentials file, an excluded path or project. Triage and fix need an open issue |
 
+## The VS Code extension
+
+| Message or symptom | Cause | Fix |
+| --- | --- | --- |
+| sign-in, Windows, Java, Go, engine and server version messages of the Qualor extension | see the causes in the extension's page | [VS Code: Troubleshooting](./vscode.md#troubleshooting) |
+
 ## The server
 
 To send us the state of a server, download a [support bundle](./support-bundle.md) (Business and

@@ -228,6 +228,19 @@ describe('analyzer toolchain (plan 1D)', () => {
     expect(script).not.toMatch(/latest/);
   });
 
+  it("pins OpenGrep, Ruff and ast-grep for the VS Code extension's Windows and macOS VSIX files (0.18)", () => {
+    for (const tool of ['OPENGREP', 'RUFF', 'AST_GREP']) {
+      for (const target of ['DARWIN_ARM64', 'DARWIN_X64', 'WINDOWS_X64']) {
+        expect(script, `${tool}_SHA256_${target}`).toMatch(
+          new RegExp(`^${tool}_SHA256_${target}=[0-9a-f]{64}$`, 'm'),
+        );
+      }
+    }
+    const fetchLines = script.split('\n').filter((l) => l.startsWith('fetch '));
+    expect(fetchLines.length).toBeGreaterThan(0);
+    for (const l of fetchLines) expect(l).not.toMatch(/_DARWIN_|_WINDOWS_/);
+  });
+
   it('pins detekt by version and SHA-256 and installs its jar only after the check (plan 8E)', () => {
     expect(script).toMatch(/^DETEKT_VERSION=\d+\.\d+\.\d+$/m);
     expect(script).toMatch(/^DETEKT_SHA256=[0-9a-f]{64}$/m);
@@ -1594,7 +1607,9 @@ describe('release engineering jobs (plan 4A)', () => {
   it('runs the chart and release tool tests in both CIs, through Docker on GitHub and directly on GitLab', () => {
     const wf = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as Workflow;
     const gh = wf.jobs['helm']?.steps.map((s) => s.run ?? '') ?? [];
-    expect(gh).toContain('pnpm release:test');
+    // 0.18: the VS Code packaging tests belong to the `vscode` job, not to this one.
+    expect(gh).toContain('pnpm release:test tools/release tools/helm');
+    expect(gh).not.toContain('pnpm release:test');
     expect(wf.jobs['helm']?.steps.some((s) => s.uses?.startsWith('oven-sh/setup-bun@'))).toBe(true);
     const gl = (
       parse(readFileSync('.gitlab-ci.yml', 'utf8')) as Record<
@@ -1626,6 +1641,102 @@ describe('release engineering jobs (plan 4A)', () => {
       expect(wf.jobs[job]?.['timeout-minutes'], job).toBeGreaterThan(0);
       expect(JSON.stringify(wf.jobs[job]), job).not.toMatch(/secrets\./);
     }
+  });
+});
+
+describe('the VS Code extension in CI (0.18)', () => {
+  const wf = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as Workflow & {
+    jobs: Record<string, { 'runs-on'?: string; needs?: string[] }>;
+  };
+  const JAVA = 'actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3';
+  const GO = 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5';
+  const steps = (job: string) => wf.jobs[job]?.steps ?? [];
+  const runs = (job: string) => steps(job).filter((s) => s.run !== undefined);
+
+  it('runs every ci.yml job on a pinned runner image', () => {
+    for (const [name, job] of Object.entries(wf.jobs)) {
+      expect(['ubuntu-24.04', 'windows-2025'], name).toContain(job['runs-on']);
+    }
+  });
+
+  it('builds, tests on the oldest supported VS Code, packs and smoke-tests the extension on Linux', () => {
+    const job = wf.jobs['vscode'];
+    expect(job?.['runs-on']).toBe('ubuntu-24.04');
+    expect(job?.['timeout-minutes']).toBe(90);
+    const uses = steps('vscode').flatMap((s) => (s.uses === undefined ? [] : [s.uses]));
+    const java = steps('vscode').find((s) => s.uses?.startsWith(JAVA));
+    expect(java?.with).toMatchObject({ 'java-version': '17.0.20+8' });
+    const go = steps('vscode').find((s) => s.uses?.startsWith(GO));
+    expect(go?.with).toMatchObject({ 'go-version': '1.27.1', cache: false });
+    expect(steps('vscode')[0]?.with).toMatchObject({ 'persist-credentials': false });
+    expect(uses.some((u) => u.startsWith('pnpm/action-setup@'))).toBe(true);
+    expect(runs('vscode').map((s) => [s.run, s.env])).toEqual([
+      ['pnpm install --frozen-lockfile', undefined],
+      ['pnpm vscode:build', undefined],
+      // authenticode.tools.test.ts is covered by the helm job's tools/release filter.
+      ['pnpm release:test tools/vscode', undefined],
+      // VS Code 1.91.1 runs Node 20.9, the Node floor of the JS CLI: this run guards cli/src and
+      // packages/shared/src against newer APIs.
+      ['xvfb-run -a pnpm vscode:test', undefined],
+      ['xvfb-run -a pnpm vscode:test', { QUALOR_VSCODE_VERSION: 'stable' }],
+      ['pnpm vscode:package --targets all', undefined],
+      ['pnpm vscode:smoke .tmp/vscode/out linux-x64', { QUALOR_SMOKE_REQUIRE_TOOLCHAINS: '1' }],
+      ['xvfb-run -a pnpm vscode:editor-smoke .tmp/vscode/out linux-x64', undefined],
+      ['xvfb-run -a pnpm vscode:editor-smoke .tmp/vscode/out universal', undefined],
+    ]);
+    const upload = steps('vscode').at(-1);
+    expect(upload?.uses).toMatch(/^actions\/upload-artifact@[0-9a-f]{40}$/);
+    expect(upload?.with).toMatchObject({ name: 'vscode-vsix-win32-x64' });
+    const paths = String((upload?.with as { path: string }).path)
+      .split('\n')
+      .map((l) => l.trim());
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        '.tmp/vscode/out/*-win32-x64.vsix',
+        '.tmp/vscode/out/throwaway-signing.cer',
+      ]),
+    );
+  });
+
+  it('checks and smoke-tests the win32-x64 VSIX on Windows, with no secret and no environment', () => {
+    const job = wf.jobs['windows-lsp'] as Record<string, unknown> | undefined;
+    expect(job?.['runs-on']).toBe('windows-2025');
+    expect(job?.['needs']).toEqual(['vscode']);
+    expect(job?.['timeout-minutes']).toBe(40);
+    expect(job).not.toHaveProperty('environment');
+    expect(JSON.stringify(job)).not.toMatch(/secrets\.|azure\/login|id-token/);
+    const all = steps('windows-lsp');
+    expect(all.find((s) => s.uses?.startsWith('oven-sh/setup-bun@'))?.with).toMatchObject({
+      'bun-version': '1.3.13',
+    });
+    expect(all.find((s) => s.uses?.startsWith(JAVA))?.with).toMatchObject({
+      'java-version': '17.0.20+8',
+    });
+    expect(all.find((s) => s.uses?.startsWith(GO))?.with).toMatchObject({
+      'go-version': '1.27.1',
+      cache: false,
+    });
+    const download = all.find((s) => s.uses?.startsWith('actions/download-artifact@'));
+    expect(download?.with).toMatchObject({
+      name: 'vscode-vsix-win32-x64',
+      path: '.tmp/vscode/out',
+    });
+    expect(all.indexOf(download!)).toBeLessThan(
+      all.findIndex((s) => s.run?.includes('windows-check')),
+    );
+    expect(all[0]?.with).toMatchObject({ 'persist-credentials': false });
+    const rs = runs('windows-lsp');
+    const tail = rs.slice(-5).map((s) => [s.run, s.env]);
+    expect(tail).toEqual([
+      ['pnpm install --frozen-lockfile', undefined],
+      [
+        'pnpm vscode:windows-check --vsix-dir .tmp/vscode/out --throwaway .tmp/vscode/out/throwaway-signing.cer',
+        undefined,
+      ],
+      ['pnpm vscode:smoke .tmp/vscode/out win32-x64', { QUALOR_SMOKE_REQUIRE_TOOLCHAINS: '1' }],
+      ['pnpm test:lsp', undefined],
+      ['pnpm --filter @qualor/cli smoke:lsp', undefined],
+    ]);
   });
 });
 

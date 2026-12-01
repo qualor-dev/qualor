@@ -362,7 +362,10 @@ files attached to the Qualor release page of the same tag:
 - OpenGrep 1.30.0 (LGPL-2.1): its tag's source tree and each of its git submodules at the commit
   the tag records; and what its release binary links or bundles: GMP 6.3.0 (the upstream tarball
   and Alpine's build recipe), GNU Readline (the AlmaLinux source RPM `readline-7.0-10.el8`) and
-  certifi 2026.7.22 (its PyPI sdist);
+  certifi 2026.7.22 (its PyPI sdist); what its macOS release binaries bundle, for the VS Code
+  extension: Homebrew's build recipe of their GMP 6.3.0 (`gmp-6.3.0-homebrew.rb`); and what its
+  Windows release binary bundles, for the VS Code extension: Cygwin's source package of its GMP
+  6.3.0 DLL (`mingw64-x86_64-gmp-6.3.0-1-src.tar.zst`);
 - SpotBugs 4.10.4 (LGPL-2.1): the source archive of its release;
 - FindSecBugs 1.14.0 (LGPL-3.0): its source jar from Maven Central;
 - eslint-plugin-sonarjs 2.0.4 (LGPL-3.0), Qualor's own sonarjs pass: the source tree of the commit

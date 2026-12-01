@@ -380,6 +380,13 @@ describe('manifest validation', () => {
     expect(reject({ sha256: 'abc' })).toThrow(/sha256/);
   });
 
+  it('accepts the build recipes of the editor OpenGrep binaries: a Homebrew formula and a Cygwin source package (plan 0.18-6)', () => {
+    expect(reject({ file: 'gmp-6.3.0-homebrew.rb' })).not.toThrow();
+    expect(reject({ file: 'mingw64-x86_64-gmp-6.3.0-1-src.tar.zst' })).not.toThrow();
+    expect(reject({ file: 'gmp.rb.sh' })).toThrow(/file/);
+    expect(reject({ file: 'gmp.zst' })).toThrow(/file/);
+  });
+
   it('rejects duplicate files and a git archive of anything but a full commit', () => {
     expect(() => parseManifest(JSON.stringify({ sources: [good, good] }))).toThrow(/duplicate/);
     const webkit = byName('WebKit (JavaScriptCore), oven-sh fork');

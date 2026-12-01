@@ -12,7 +12,9 @@ import {
 import path from 'node:path';
 import { must, REPO_ROOT, run, type RunResult } from '../deploy/stack';
 import { NEVER_PUBLISHED } from '../deploy/release';
+import { VSIX_KINDS } from '../vscode/targets';
 import { assetPlan, IMAGE_SOURCES, writeAssets } from './assets';
+import type { SignerKind } from './authenticode';
 import { releaseFiles, SUMS, SUMS_BUNDLE, sumsProblems } from './checksums';
 import {
   attestArgs,
@@ -178,6 +180,8 @@ async function publishableProblems(
   else problems.push(...(await sumsProblems(dir, readFileSync(sums, 'utf8'))));
   problems.push(...tagProblems(m, v, released));
   problems.push(...assetProblems(dir, v));
+  problems.push(...vscodeProblems(m, dir));
+  problems.push(...windowsSigningProblems(m));
   for (const image of IMAGE_SOURCES) {
     if (!existsSync(path.join(root, '.tmp', `${image}-sources`))) {
       problems.push(`.tmp/${image}-sources is missing: run pnpm deploy:sources`);
@@ -203,6 +207,32 @@ function assetProblems(dir: string, v: Version): string[] {
   } catch (e) {
     return [e instanceof Error ? e.message : String(e)];
   }
+}
+
+/** All six VS Code VSIX files (D8: one release), each a file in the release directory. */
+function vscodeProblems(m: ReleaseManifest, dir: string): string[] {
+  // A manifest of a dry run before 0.18 has no `vscode`.
+  const vscode = m.vscode as Partial<ReleaseManifest['vscode']> | undefined;
+  const files = Array.isArray(vscode?.files) ? vscode.files : [];
+  const problems: string[] = [];
+  for (const kind of VSIX_KINDS) {
+    const entry = files.find((f) => f.kind === kind);
+    if (entry === undefined) {
+      problems.push(
+        `the dry run has no VS Code VSIX ${kind}: run pnpm vscode:package --targets all before the dry run`,
+      );
+    } else problems.push(...insideProblems(dir, `vscode ${kind}:`, entry.file));
+  }
+  return problems;
+}
+
+/** D9: a published Windows program is signed by Artifact Signing, never by the throwaway. */
+function windowsSigningProblems(m: ReleaseManifest): string[] {
+  const signing = (m.windowsSigning as SignerKind | null | undefined) ?? null;
+  if (signing === 'artifact-signing') return [];
+  return [
+    `the Windows programs are signed by ${signing ?? 'nothing'}, not by Artifact Signing: publish from release.yml, whose sign-windows job signs them`,
+  ];
 }
 
 /** The manifest's files, its chart and the images' SBOMs: each a file in the release directory. */

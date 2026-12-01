@@ -275,7 +275,7 @@ describe('the extension manifest', () => {
       categories: ['Linters'],
       repository: { type: 'git', url: 'https://github.com/qualor-dev/qualor' },
       description:
-        "Security issues and leaked secrets as you type, and your Qualor server's issues in the files you open.",
+        "Code quality issues and leaked secrets as you type, security issues when you save, and your Qualor server's issues in the files you open.",
     });
     expect(pkg.devDependencies['@types/vscode']).toBe('1.91.0'); // never above the engines floor
   });
