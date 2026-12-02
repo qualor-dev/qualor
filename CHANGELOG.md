@@ -11,6 +11,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - `qualor/scanner` and the VS Code extension: the `sonarjs` engine uses cross-spawn 7.1.2 (was
   7.0.6), which fixes CVE-2026-137199, and the HTML and CSS linters use glob 14.0.6 (was 14.0.3),
   which fixes CVE-2026-137196.
+- Both engines use minimatch 11.0.10 (was 11.0.7), which fixes CVE-2026-140006 and
+  CVE-2026-140007.
 
 ## [0.18.0] - 2026-12-02
 
