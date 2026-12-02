@@ -13,7 +13,7 @@ export const NAMESPACE = 'qualor';
  * nothing documents pushing it, so a failed check leaves nothing a release push would pick up.
  */
 export const STAGING = 'qualor-release-staging';
-export const TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+export const TAG = /^\w[\w.-]{0,127}$/;
 /** A Docker Hub namespace: lower-case letters, digits and single separators. */
 export const NAMESPACE_PATTERN =
   /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/;

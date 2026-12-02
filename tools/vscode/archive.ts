@@ -33,12 +33,27 @@ function paxPath(data: Buffer): string | undefined {
     const space = data.indexOf(0x20, at);
     if (space < 0) break;
     const length = Number(data.toString('utf8', at, space));
-    if (!(length > 0)) break;
+    // NaN (not a number) ends the walk too, which `length <= 0` alone would not.
+    if (Number.isNaN(length) || length <= 0) break;
     const record = data.toString('utf8', space + 1, at + length - 1);
     if (record.startsWith('path=')) found = record.slice(5);
     at += length;
   }
   return found;
+}
+
+/** The name in a ustar header: the prefix field, then the name field. */
+function ustarName(tar: Buffer, head: number): string {
+  const prefix = text(tar, head + 345, 155);
+  const own = text(tar, head, 100);
+  return prefix === '' ? own : `${prefix}/${own}`;
+}
+
+/** A regular file as an archive entry; null for a directory, and a link throws. */
+function regularFile(name: string, type: string, mode: number, body: Buffer): ArchiveFile | null {
+  if (type === '5') return null;
+  if (type !== '0' && type !== '\0') throw new Error(`${name}: a link, not a regular file`);
+  return { name: safeName(name), mode, data: Buffer.from(body) };
 }
 
 /**
@@ -63,15 +78,12 @@ export function tarGzFiles(archive: Buffer): ArchiveFile[] {
     else if (type === 'x') pax = paxPath(body);
     else if (type === 'g') continue;
     else {
-      const prefix = text(tar, head + 345, 155);
-      const own = text(tar, head, 100);
-      const name = pax ?? longName ?? (prefix === '' ? own : `${prefix}/${own}`);
+      const name = pax ?? longName ?? ustarName(tar, head);
       const mode = octal(tar, head + 100, 8) & 0o7777;
       longName = undefined;
       pax = undefined;
-      if (type === '5') continue;
-      if (type !== '0' && type !== '\0') throw new Error(`${name}: a link, not a regular file`);
-      out.push({ name: safeName(name), mode, data: Buffer.from(body) });
+      const file = regularFile(name, type, mode, body);
+      if (file !== null) out.push(file);
     }
   }
   return out;

@@ -206,7 +206,7 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 /** As documented (enterprise.md §15, the usage text): whole seconds, no milliseconds. */
 const FULL_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 /** Test key ids; any other kid must be one of the compiled production keys (Task 10 review I-2). */
-const TEST_KID = /^test-/;
+const isTestKid = (kid: string): boolean => kid.startsWith('test-');
 
 /**
  * `YYYY-MM-DD` is 00:00 UTC; a full UTC timestamp is kept as written. Nothing is rolled over:
@@ -238,7 +238,7 @@ export function signKey(options: {
 }): string {
   const productionKeys = options.productionKeys ?? PRODUCTION_KEYS;
   // Task 10 review I-2: a real licence is signed only with a key a release accepts.
-  if (!TEST_KID.test(options.kid) && !Object.hasOwn(productionKeys, options.kid)) {
+  if (!isTestKid(options.kid) && !Object.hasOwn(productionKeys, options.kid)) {
     throw new Error(
       `kid "${options.kid}" is not in PRODUCTION_KEYS (server/src/license/public-keys.ts): ` +
         'release its public key first, or use a test- kid for a test key',
@@ -259,7 +259,7 @@ export function signKey(options: {
   }
   const x = publicX(privateKey);
   const known =
-    options.knownKeys ?? (TEST_KID.test(options.kid) ? LICENSE_PUBLIC_KEYS : productionKeys);
+    options.knownKeys ?? (isTestKid(options.kid) ? LICENSE_PUBLIC_KEYS : productionKeys);
   if (Object.hasOwn(known, options.kid) && known[options.kid] !== x) {
     throw new Error(
       `this is not the private key of kid "${options.kid}" in the compiled public keys`,

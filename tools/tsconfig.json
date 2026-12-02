@@ -9,6 +9,7 @@
     "../integrations/vscode/src/constants.ts",
     "../integrations/vscode/src/protocol.ts",
     "../integrations/vscode/src/lsp/server-command.ts",
+    "../integrations/vscode/src/trim-slashes.ts",
     "../integrations/azure-devops/extension/scripts/notices.ts"
   ],
   "references": [{ "path": "../packages/shared" }, { "path": "../cli" }, { "path": "../server" }]

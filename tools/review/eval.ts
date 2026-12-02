@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAX_SNAPSHOT_PATCH_BYTES } from '@qualor/shared';
+import { compareCodeUnits, MAX_SNAPSHOT_PATCH_BYTES } from '@qualor/shared';
 import { diffHeaderLine, DiffSplitter } from '../../cli/src/git/diff';
 import { AI_CATEGORIES, type AiCategory } from '../../server/src/db/schema';
 import { costOf } from '../../server/src/llm/job';
@@ -180,7 +180,7 @@ function readTree(dir: string): Map<string, string> {
   const files = readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => path.join(entry.parentPath, entry.name))
-    .sort();
+    .sort(compareCodeUnits);
   for (const file of files) {
     const relative = path.relative(dir, file).split(path.sep).join('/');
     tree.set(relative, readFileSync(file, 'utf8').replaceAll('\r\n', '\n'));
@@ -195,7 +195,7 @@ interface Changed {
 }
 
 function changedFiles(base: ReadonlyMap<string, string>, head: ReadonlyMap<string, string>) {
-  const paths = [...new Set([...base.keys(), ...head.keys()])].sort();
+  const paths = [...new Set([...base.keys(), ...head.keys()])].sort(compareCodeUnits);
   return paths.flatMap((p): Changed[] => {
     const before = base.get(p);
     const after = head.get(p);
@@ -375,7 +375,7 @@ export function loadCases(dir: string): EvalCase[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
-    .sort()
+    .sort(compareCodeUnits)
     .map((id) => readCase(path.join(dir, id), id));
 }
 
@@ -1002,7 +1002,7 @@ export function formatReport(report: EvalReport): string {
   const rows: string[][] = [
     ['', ...COLUMNS],
     ...Object.keys(report.languages)
-      .sort()
+      .sort(compareCodeUnits)
       .map((language) => [language, ...cellsOf(report.languages[language] ?? emptyTally())]),
     ['total', ...cellsOf(report.total)],
   ];

@@ -59,6 +59,7 @@ import {
   type ProbeResult,
   type Repo,
 } from './common.js';
+import { compareCodeUnits } from '../../../packages/shared/src/rules/dedupe';
 
 /**
  * Ruling: the third repository of the bench project, made by the item when missing and kept
@@ -152,7 +153,7 @@ export function treeFiles(json: unknown): string[] {
   return shape(TreeSchema, json, 'tree listing')
     .value.filter((e) => e.isFolder !== true && e.gitObjectType !== 'tree')
     .map((e) => e.path)
-    .toSorted();
+    .toSorted(compareCodeUnits);
 }
 
 /** Whether main is as each run starts it: the hello file alone, with its text. */

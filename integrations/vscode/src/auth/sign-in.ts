@@ -6,7 +6,7 @@ import { authorizeUrl, type PendingSignIns, type SignInAnswer } from './authoriz
 import { chooseClient, readStoredDcr, writeStoredDcr } from './client-choice';
 import { registerClient } from './dcr';
 import { installId } from './install-id';
-import { fetchMetadata, type AuthServerMetadata } from './metadata';
+import { fetchMetadata, type AuthServerMetadata, type MetadataResult } from './metadata';
 import { fetchAccount, patFormatProblem, validatePersonalToken } from './pat';
 import { challengeS256, createState, createVerifier } from './pkce';
 import type { SecretStore } from './secret-store';
@@ -52,23 +52,32 @@ export class SignIn {
   }
 
   private async flow(serverUrl: string): Promise<StoredSession | null> {
-    const { prompts, http } = this.deps;
     if (this.deps.webUi) {
       return this.tokenSignIn(
         serverUrl,
         `${this.deps.appName} runs in a browser and cannot receive the sign-in answer.`,
       );
     }
-    let found;
+    const found = await this.discover(serverUrl);
+    if (found instanceof HttpError || !found.ok) return this.tokenSignIn(serverUrl, found.message);
+    return this.negotiate(serverUrl, found.metadata);
+  }
+
+  /** The server's sign-in metadata, or the transport error that kept it from answering. */
+  private async discover(serverUrl: string): Promise<MetadataResult | HttpError> {
     try {
-      found = await fetchMetadata(serverUrl, http(serverUrl));
+      return await fetchMetadata(serverUrl, this.deps.http(serverUrl));
     } catch (err) {
-      if (err instanceof HttpError) return this.tokenSignIn(serverUrl, err.message);
+      if (err instanceof HttpError) return err;
       throw err;
     }
-    if (!found.ok) return this.tokenSignIn(serverUrl, found.message);
-    const metadata = found.metadata;
+  }
 
+  /** Browser sign-in with the client the server allows, registering or asking when it must. */
+  private async negotiate(
+    serverUrl: string,
+    metadata: AuthServerMetadata,
+  ): Promise<StoredSession | null> {
     const redirectUri = await this.deps.redirectUri();
     let choice = chooseClient({
       metadata,
@@ -78,26 +87,21 @@ export class SignIn {
       preferDcr: false,
       appName: this.deps.appName,
     });
+    // Only the first choice can be a token: after that, the loop sets a registration or a client.
+    if (choice.kind === 'token') return this.tokenSignIn(serverUrl, choice.reason);
     let registeredNow = false;
     for (;;) {
-      if (choice.kind === 'token') return this.tokenSignIn(serverUrl, choice.reason);
       if (choice.kind === 'register') {
-        const reg = await registerClient(metadata, redirectUri, http(serverUrl));
-        if (!reg.ok) return this.tokenSignIn(serverUrl, reg.message);
-        await writeStoredDcr(this.deps.secrets, serverUrl, reg.client);
+        const reg = await this.register(serverUrl, metadata, redirectUri);
+        if (typeof reg === 'string') return this.tokenSignIn(serverUrl, reg);
         registeredNow = true;
-        choice = { kind: 'dcr', clientId: reg.client.clientId };
+        choice = reg;
       }
       const attempt = await this.browserSignIn(serverUrl, metadata, choice.clientId, redirectUri);
       if (attempt === 'failed') return null;
       if (attempt !== 'unfinished') return attempt.session;
 
-      const canRegister = metadata.registrationEndpoint !== null && !registeredNow;
-      const actions = canRegister ? ([REGISTER, USE_TOKEN] as const) : ([USE_TOKEN] as const);
-      const picked = await prompts.choose(
-        `Sign-in to ${serverHost(serverUrl)} did not finish.`,
-        actions,
-      );
+      const picked = await this.askHow(serverUrl, metadata, registeredNow);
       if (picked === undefined) return null;
       if (picked === REGISTER) {
         choice = { kind: 'register' };
@@ -105,6 +109,29 @@ export class SignIn {
       }
       return this.tokenSignIn(serverUrl, null);
     }
+  }
+
+  /** Registers this editor with the server: the client to use, or why it could not be. */
+  private async register(
+    serverUrl: string,
+    metadata: AuthServerMetadata,
+    redirectUri: string,
+  ): Promise<{ kind: 'dcr'; clientId: string } | string> {
+    const reg = await registerClient(metadata, redirectUri, this.deps.http(serverUrl));
+    if (!reg.ok) return reg.message;
+    await writeStoredDcr(this.deps.secrets, serverUrl, reg.client);
+    return { kind: 'dcr', clientId: reg.client.clientId };
+  }
+
+  /** What to do about a browser sign-in that did not finish. */
+  private askHow(
+    serverUrl: string,
+    metadata: AuthServerMetadata,
+    registeredNow: boolean,
+  ): Promise<string | undefined> {
+    const canRegister = metadata.registrationEndpoint !== null && !registeredNow;
+    const actions = canRegister ? ([REGISTER, USE_TOKEN] as const) : ([USE_TOKEN] as const);
+    return this.deps.prompts.choose(`Sign-in to ${serverHost(serverUrl)} did not finish.`, actions);
   }
 
   private async browserSignIn(

@@ -15,6 +15,7 @@ import {
   type RubocopTable,
   rubocopTableSchema,
 } from '../../packages/shared/src/rules/rubocop-default';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 export type { RubocopTable };
 
@@ -28,7 +29,7 @@ const COMMENT =
 export function tableFrom(json: unknown): RubocopTable {
   const j = rubocopTableSchema.omit({ $comment: true }).parse(json);
   // The default sort: by UTF-16 code units, not by locale.
-  const names = Object.keys(j.cops).sort();
+  const names = Object.keys(j.cops).sort(compareCodeUnits);
   return rubocopTableSchema.parse({
     $comment: COMMENT,
     version: j.version,

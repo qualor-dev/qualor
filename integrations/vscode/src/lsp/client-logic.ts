@@ -109,7 +109,9 @@ export function blockedStartMessage(
   if (cli === 'bundledJs' || cli === 'stub') return null;
   if (platform !== 'win32' || !exists(command)) return null;
   const code = (error as { code?: unknown } | null | undefined)?.code;
-  const text = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  let text = '';
+  if (error instanceof Error) text = error.message;
+  else if (typeof error === 'string') text = error;
   const unknown = code === 'UNKNOWN' || code === 'EUNKNOWN' || /spawn E?UNKNOWN/.test(text);
   if (!unknown) return null;
   return `Windows blocked ${path.win32.basename(command)} (Smart App Control or an application control policy), so Qualor does not run in this editor.`;

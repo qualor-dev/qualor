@@ -1,3 +1,5 @@
+import { trimTrailingSlashes } from './trim-slashes';
+
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost']);
 
 /** The server's own rule for addresses it talks to: https anywhere, plain http only to loopback. */
@@ -21,14 +23,14 @@ export function normalizeServerUrl(input: string): string | null {
   if (url.protocol !== 'https:' && !isLoopbackHttp(url)) return null;
   if (url.username !== '' || url.password !== '' || url.hostname === '') return null;
   if (url.search !== '' || url.hash !== '') return null;
-  const path = url.pathname.replace(/\/+$/, '');
+  const path = trimTrailingSlashes(url.pathname);
   return `${url.origin}${path}`;
 }
 
 /** RFC 8414 §3.1: the sign-in metadata address, the well-known path before the server's path. */
 export function authServerMetadataUrl(serverUrl: string): string {
   const url = new URL(serverUrl);
-  const path = url.pathname.replace(/\/+$/, '');
+  const path = trimTrailingSlashes(url.pathname);
   return `${url.origin}/.well-known/oauth-authorization-server${path}`;
 }
 

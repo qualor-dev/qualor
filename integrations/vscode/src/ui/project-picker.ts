@@ -5,6 +5,16 @@ import type { Memento } from '../settings/confirmations';
 
 type Candidates = SelectProjectParams['candidates'];
 
+/** The candidates' ids in code-unit order (not the locale's), the form a dismissal is stored in. */
+function sortedIds(candidates: Candidates): string[] {
+  return candidates
+    .map((c) => c.id)
+    .sort((a, b) => {
+      if (a < b) return -1;
+      return a > b ? 1 : 0;
+    });
+}
+
 /** Answers qualor/selectProject: from the folder's remembered choice (E7), else by asking. */
 export class ProjectPicker {
   private queue: Promise<unknown> = Promise.resolve();
@@ -73,14 +83,14 @@ export class ProjectPicker {
 
   /** A dismissal is an answer too: remembered with the candidate set it was given for. */
   private async dismiss(folderUri: string, candidates: Candidates): Promise<void> {
-    const ids = candidates.map((c) => c.id).sort();
+    const ids = sortedIds(candidates);
     await this.deps.memory.update(STATE_KEYS.dismissed(this.key(folderUri)), ids);
   }
 
   private dismissedFor(key: string, candidates: Candidates): boolean {
     const stored = this.deps.memory.get<unknown>(STATE_KEYS.dismissed(key));
     if (!Array.isArray(stored)) return false;
-    const ids = candidates.map((c) => c.id).sort();
+    const ids = sortedIds(candidates);
     return stored.length === ids.length && ids.every((id, i) => stored[i] === id);
   }
 

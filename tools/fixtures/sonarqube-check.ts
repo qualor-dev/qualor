@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import {
+  compareCodeUnits,
   mappedConditions,
   matchStatuses,
   planGate,
@@ -82,7 +83,7 @@ export function compareSonarImport(expected: SonarExpected, actual: SonarExpecte
   for (const section of ['profiles', 'gates', 'statuses'] as const) {
     const e = expected[section] as Record<string, unknown>;
     const a = actual[section] as Record<string, unknown>;
-    for (const key of [...new Set([...Object.keys(e), ...Object.keys(a)])].sort()) {
+    for (const key of [...new Set([...Object.keys(e), ...Object.keys(a)])].sort(compareCodeUnits)) {
       if (canonical(e[key] ?? null) === canonical(a[key] ?? null)) continue;
       const show = (v: unknown) => (v === undefined ? 'nothing' : JSON.stringify(v));
       out.push(`${labels[section]} ${key}: expected ${show(e[key])}, got ${show(a[key])}`);

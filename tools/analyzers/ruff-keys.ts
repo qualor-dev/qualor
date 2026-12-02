@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUFF_DEFAULT_IGNORE, RUFF_DEFAULT_SELECT } from '../../packages/shared/src/rules/ruff';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 export interface RuffRule {
   code: string;
@@ -24,7 +25,7 @@ export function rulesFrom(json: unknown): RuffRule[] {
   if (!Array.isArray(json)) throw new Error('ruff rule --all did not print a JSON array');
   return json
     .filter(
-      (r): r is { code: string; category: string; preview: boolean; status: object } =>
+      (r): r is { code: string; category: string; preview: boolean; status: object | null } =>
         typeof (r as { code?: unknown }).code === 'string',
     )
     .map((r) => ({
@@ -38,7 +39,7 @@ export function rulesFrom(json: unknown): RuffRule[] {
 /** The codes inside `linter.rules.enabled = [ … ]` of `ruff check --show-settings`, sorted. */
 export function enabledCodes(showSettings: string): string[] {
   const block = /^linter\.rules\.enabled = \[\n([\s\S]*?)^\]/m.exec(showSettings)?.[1] ?? '';
-  return [...block.matchAll(/\(([A-Z]+[0-9]+)\)/g)].map((m) => m[1] as string).sort();
+  return [...block.matchAll(/\(([A-Z]+\d+)\)/g)].map((m) => m[1] as string).sort(compareCodeUnits);
 }
 
 function run(ruff: string, args: string[]): string {

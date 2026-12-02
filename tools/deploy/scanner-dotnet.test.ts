@@ -66,8 +66,8 @@ describe('the qualor/scanner-dotnet content check (deploy/README.md)', () => {
   it('reads the SDK versions from install-dotnet.sh, not from a second copy', () => {
     const expected = expectedContent(INSTALL);
     expect(expected.sdks).toEqual([
-      INSTALL.match(/^DOTNET8_VERSION=(\S+)$/m)?.[1],
-      INSTALL.match(/^DOTNET10_VERSION=(\S+)$/m)?.[1],
+      /^DOTNET8_VERSION=(\S+)$/m.exec(INSTALL)?.[1],
+      /^DOTNET10_VERSION=(\S+)$/m.exec(INSTALL)?.[1],
     ]);
     expect(expected.licenses).toEqual([
       'DOTNET-LICENSE.txt',

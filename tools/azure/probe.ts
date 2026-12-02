@@ -77,7 +77,7 @@ interface ResultSection {
   stamp: string;
   cleanupFailures: string[];
   manual: ManualPr | undefined;
-  identity?: WeakerIdentity | undefined;
+  identity?: WeakerIdentity;
 }
 
 async function appendResult(section: ResultSection): Promise<void> {

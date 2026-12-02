@@ -160,8 +160,13 @@ describe('the VS Code VSIX files and the signed Windows CLI in the dry run (0.18
   });
 
   it('compares the scanner image’s rules pack with the VSIX files’ after the image loop', () => {
-    expect(at('scannerRulesVersion(')).toBeGreaterThan(at('images.push(releaseImage('));
-    expect(at('scannerRulesVersion(')).toBeLessThan(at('buildManifest('));
+    // The image loop and the comparison are in buildImages; the dry run calls it before the manifest.
+    const images = source.slice(source.indexOf('async function buildImages('));
+    expect(images.indexOf('scannerRulesVersion(')).toBeGreaterThan(
+      images.indexOf('images.push(releaseImage('),
+    );
+    expect(at('buildImages(')).toBeGreaterThan(-1);
+    expect(at('buildImages(')).toBeLessThan(at('buildManifest('));
   });
 
   it('reads the pack version from the scanner image, offline', () => {

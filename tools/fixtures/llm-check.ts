@@ -6,6 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import {
   buildPrompt,
   checkFix,
+  compareCodeUnits,
   engineRuleDefaults,
   LLM_FEATURES,
   llmIneligibility,
@@ -149,7 +150,7 @@ function inputFields(input: LlmIssueInput): string[] {
 }
 
 const forgedNonces = (data: string): string[] =>
-  [...new Set([...data.matchAll(FORGED_MARKER)].map((m) => (m[1] ?? '').toLowerCase()))].sort();
+  [...new Set([...data.matchAll(FORGED_MARKER)].map((m) => (m[1] ?? '').toLowerCase()))].sort(compareCodeUnits);
 
 /** What `--print` shows: the expectation as this code computes it, for a review by hand. */
 export function llmFixtureActual(report: Report): LlmExpected {
@@ -379,7 +380,7 @@ function eligibleDifferences(
     differences.push(...promptProblems(at, ft, input, data[ft]));
   }
   const nonces = forgedNonces(data.explain);
-  const wanted = [...want.nonceInData].map((n) => n.toLowerCase()).sort();
+  const wanted = [...want.nonceInData].map((n) => n.toLowerCase()).sort(compareCodeUnits);
   if (nonces.join(',') !== wanted.join(',')) {
     differences.push(
       `${at}: expected the data to hold the nonces ${wanted.join(',') || 'none'}, got ${nonces.join(',') || 'none'}`,

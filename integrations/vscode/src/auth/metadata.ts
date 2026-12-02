@@ -1,6 +1,7 @@
 import { API_SCOPES } from '../constants';
 import type { HttpFn } from '../http';
 import { authServerMetadataUrl, normalizeServerUrl, serverHost } from '../server-url';
+import { trimTrailingSlashes } from '../trim-slashes';
 
 export interface AuthServerMetadata {
   issuer: string;
@@ -34,7 +35,7 @@ export function metadataUrl(serverUrl: string): string {
 
 /** E6: the `resource` of the REST API, `${issuer}/api`. */
 export function apiResource(issuer: string): string {
-  return `${issuer.replace(/\/+$/, '')}/api`;
+  return `${trimTrailingSlashes(issuer)}/api`;
 }
 
 function originOf(value: string): string | null {

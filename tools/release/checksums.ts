@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { sha256File } from '../deploy/sources';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 /** release.md §3, §12: SHA256SUMS lists every file of the release directory but itself and its bundle. */
 export const SUMS = 'SHA256SUMS';
@@ -20,7 +21,7 @@ export function releaseFiles(dir: string): string[] {
     }
   };
   walk('');
-  return out.sort();
+  return out.sort(compareCodeUnits);
 }
 
 export async function sha256sums(dir: string): Promise<string> {
@@ -63,5 +64,5 @@ export async function sumsProblems(dir: string, text: string): Promise<string[]>
   for (const f of releaseFiles(dir)) {
     if (!names.has(f)) problems.push(`${f}: not listed in SHA256SUMS`);
   }
-  return problems.sort();
+  return problems.sort(compareCodeUnits);
 }

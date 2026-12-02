@@ -363,7 +363,9 @@ describe('the Issues view', () => {
       1_500,
     );
     await connect({ branch: { id: 'b-1', name: 'one', source: 'branch' } });
-    await waitFor(() => branchRequests().length === 1, 10_000, 'the first request');
+    // At least one, not exactly one: a request the previous test's afterEach (the toggle commands)
+    // sent late is recorded after this test's mark, and would make an exact count never come true.
+    await waitFor(() => branchRequests().length >= 1, 10_000, 'the first request');
     answer(
       qualor,
       null,

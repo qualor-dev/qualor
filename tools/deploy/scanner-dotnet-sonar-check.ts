@@ -159,8 +159,7 @@ function storeInvocations(lines: string[]): string[][] {
     const end = cscStarts[i + 1] ?? lines.length;
     const block = lines.slice(start, end);
     const project = block.find((l) => /Task Parameter:ProjectName=/.test(l))?.trim();
-    if (project === undefined || !project.startsWith('Task Parameter:ProjectName=Acme.Store ('))
-      continue;
+    if (!project?.startsWith('Task Parameter:ProjectName=Acme.Store (')) continue;
     invocations.push(blockAnalyzers(block, project));
   }
   return invocations;

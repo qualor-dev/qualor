@@ -409,7 +409,7 @@ describe('stepFailure', () => {
     expect(EXIT.USAGE).toBe(2);
     for (const name of ['scan', 'begin', 'end', 'abort'] as const) {
       expect(stepFailure(name, runner(EXIT.USAGE))).toMatch(
-        /^qualor .* failed: the scanner rejected its arguments or its configuration [(]exit code 2[)][.]/,
+        /^qualor .* failed: the scanner rejected its arguments or its configuration \(exit code 2\)[.]/,
       );
     }
   });
