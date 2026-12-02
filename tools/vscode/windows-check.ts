@@ -114,9 +114,24 @@ const query = (file: string): string =>
   "Select-Object @{n='Status';e={$_.Status.ToString()}},@{n='Subject';e={$_.SignerCertificate.Subject}}," +
   "@{n='TimeStamper';e={$_.TimeStamperCertificate.Subject}} | ConvertTo-Json";
 
+/**
+ * Windows PowerShell's own module directories. Started from pwsh 7 (a GitHub Actions `pwsh` step),
+ * powershell.exe inherits pwsh 7's PSModulePath, loads no Microsoft.PowerShell.Security and has no
+ * Cert: drive, so the check gives it this path instead.
+ */
+export function windowsPowerShellModulePath(env: NodeJS.ProcessEnv): string {
+  const programFiles = env['ProgramFiles'] ?? 'C:\\Program Files';
+  const systemRoot = env['SystemRoot'] ?? 'C:\\Windows';
+  return [
+    path.win32.join(programFiles, 'WindowsPowerShell', 'Modules'),
+    path.win32.join(systemRoot, 'system32', 'WindowsPowerShell', 'v1.0', 'Modules'),
+  ].join(';');
+}
+
 function powershell(command: string): string {
   const r = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
     timeoutMs: 120_000,
+    env: { PSModulePath: windowsPowerShellModulePath(process.env) },
   });
   if (r.code !== 0) throw new Error(`powershell failed (exit ${r.code}): ${r.stderr.trim()}`);
   return r.stdout;

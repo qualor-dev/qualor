@@ -10,6 +10,7 @@ import {
   signatureProblems,
   VERSION_ARGS,
   windowsCheck,
+  windowsPowerShellModulePath,
   windowsPrograms,
 } from './windows-check';
 
@@ -26,6 +27,19 @@ function withTemp<T>(body: (dir: string) => T): T {
 }
 
 describe('windows-check', () => {
+  it("gives Windows PowerShell its own module path, never pwsh 7's (the Cert: drive)", () => {
+    const expected =
+      'C:\\Program Files\\WindowsPowerShell\\Modules;C:\\Windows\\system32\\WindowsPowerShell\\v1.0\\Modules';
+    expect(
+      windowsPowerShellModulePath({
+        ProgramFiles: 'C:\\Program Files',
+        SystemRoot: 'C:\\Windows',
+        PSModulePath: 'C:\\Program Files\\PowerShell\\7\\Modules',
+      }),
+    ).toBe(expected);
+    expect(windowsPowerShellModulePath({})).toBe(expected);
+  });
+
   it('checks each Windows program by its version command', () => {
     withTemp((into) => {
       let manifest: EnginesManifest | undefined;
