@@ -6,6 +6,7 @@ import { VERSION } from '../index';
 import { JIRA_ISSUE_KEY_PATTERN } from '../patterns';
 import { retryAfterSeconds } from '../scm/retry-after';
 import { scmRefusedAddress } from '../scm/url';
+import { trimEndChar } from '../trim';
 
 /** spec §6.7: every request has 10 s in all (3 s of it to connect, http/outbound.ts) ... */
 export const JIRA_TIMEOUT_MS = 10_000;
@@ -482,7 +483,7 @@ export class JiraClient {
     private readonly options: JiraClientOptions = {},
   ) {
     this.#deployment = connection.deployment;
-    this.#apiBase = connection.apiBase.replace(/\/+$/, '');
+    this.#apiBase = trimEndChar(connection.apiBase, '/');
     this.#allowInternalHosts = connection.allowInternalHosts;
     const { auth } = connection;
     if (auth.kind === 'basic') {

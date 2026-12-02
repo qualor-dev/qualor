@@ -400,6 +400,18 @@ describe('the OCI client', () => {
       );
     });
 
+    it('reads the parameters after a long word without an equals sign', async () => {
+      // Under Node's header size cap; each letter of the word was once tried as a key.
+      const word = 'a'.repeat(12_000);
+      behaviour.challenge = `Bearer ${word}, realm="http://${registry.host}/token",service="fake-registry"`;
+      const started = performance.now();
+      expect(await fetchLayerDescriptor(ref, {}, opts)).toEqual({
+        digest: LAYER_DIGEST,
+        size: BLOB.length,
+      });
+      expect(performance.now() - started).toBeLessThan(5_000);
+    });
+
     it('sends basic credentials to a registry that asks for them', async () => {
       behaviour.challenge = 'Basic realm="fake-registry"';
       behaviour.basicAtRegistry = true;

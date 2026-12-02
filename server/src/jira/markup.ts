@@ -4,6 +4,8 @@
  * into `{noformat}` blocks, short identifiers are backslash-escaped, URLs are built or encoded here.
  */
 
+import { trimEndChar } from '../trim';
+
 const ZWSP = '\u200B';
 const MARKUP = /[\\*_?\-+^~{}[\]|!#()]/g;
 const LINE_BREAKS = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/g;
@@ -29,7 +31,7 @@ export function escapeIdentifier(text: string, max = 255): string {
   if (cut === escaped) return cut;
   // A cut inside an escape pair must not leave a backslash that would escape the `…`.
   const body = cut.slice(0, -1);
-  const slashes = body.length - body.replace(/\\+$/, '').length;
+  const slashes = body.length - trimEndChar(body, '\\').length;
   return slashes % 2 === 1 ? `${body.slice(0, -1)}…` : cut;
 }
 

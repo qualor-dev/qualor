@@ -6,7 +6,9 @@ export const USERNAME_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
  * (namespace and project, `/`-separated segments of GitLab's path characters, none of them `.` or
  * `..`).
  */
-export const SCM_PROJECT_REF_PATTERN =
-  /^(?!(?:.*\/)?\.{1,2}(?:\/|$))(?:[0-9]{1,20}|[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.][A-Za-z0-9_.-]*)+)$/;
+const REF_SEGMENT = String.raw`[A-Za-z0-9_.][A-Za-z0-9_.-]*`;
+export const SCM_PROJECT_REF_PATTERN = new RegExp(
+  String.raw`^(?!(?:.*\/)?\.{1,2}(?:\/|$))(?:\d{1,20}|${REF_SEGMENT}(?:\/${REF_SEGMENT})+)$`,
+);
 /** A Jira issue key: the Jira project's key, a dash and the issue's number (`QUAL-1`). */
-export const JIRA_ISSUE_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]*-[0-9]+$/;
+export const JIRA_ISSUE_KEY_PATTERN = /^[A-Za-z]\w*-\d+$/;

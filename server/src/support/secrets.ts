@@ -202,7 +202,7 @@ const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@"']+@/gi;
  * An HTTP credential written out: `Bearer`, `Basic` or `token` (GitHub's `Authorization: token`)
  * and a run of at least 16 token characters.
  */
-const AUTH_SCHEME = /\b(bearer|basic|token)\s+[A-Za-z0-9._~+/-]{16,}=*/gi;
+const AUTH_SCHEME = /\b(bearer|basic|token)\s+[a-z0-9._~+/-]{16,}=*/gi;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
 

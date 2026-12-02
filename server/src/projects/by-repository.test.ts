@@ -42,6 +42,27 @@ describe('parseRemote', () => {
   });
 });
 
+describe('long adversarial remotes', () => {
+  it('are refused or matched in linear time', () => {
+    const started = performance.now();
+    const slashes = '/'.repeat(50_000);
+    expect(parseRemote(`https://gitlab.example.com/a${slashes}b`)).toBeNull();
+    expect(parseRemote(`https://gitlab.example.com/g/p${slashes}`)).toEqual({
+      host: 'gitlab.example.com',
+      path: 'g/p',
+    });
+    expect(parseRemote(`https://${'a'.repeat(50_000)}`)).toBeNull();
+    expect(parseRemote(`git@${'a'.repeat(50_000)}`)).toBeNull();
+    expect(
+      remoteMatches(
+        { host: 'gitlab.example.com', path: 'g/p' },
+        { provider: 'gitlab', baseUrl: `https://gitlab.example.com/a${slashes}b`, ref: 'g/p' },
+      ),
+    ).toBe(true);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
+
 describe('remoteMatches', () => {
   const remote = (value: string) => {
     const ref = parseRemote(value);

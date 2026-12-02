@@ -19,7 +19,7 @@ export type VulndbIntervalHours = (typeof VULNDB_INTERVAL_HOURS)[number];
 
 /** A registry host (with an optional port), a path, and a tag or a sha256 digest. */
 export const VULNDB_REPOSITORY_PATTERN =
-  /^[a-z0-9.-]+(:[0-9]+)?(\/[a-z0-9._-]+)+(:[A-Za-z0-9._-]{1,128}|@sha256:[0-9a-f]{64})$/;
+  /^[a-z0-9.-]+(:\d+)?(\/[a-z0-9._-]+)+(:[A-Za-z0-9._-]{1,128}|@sha256:[0-9a-f]{64})$/;
 
 const encrypted = z.object({ v: z.literal(1), iv: z.string(), ct: z.string(), tag: z.string() });
 

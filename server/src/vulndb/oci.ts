@@ -380,7 +380,10 @@ function parseChallenge(header: HeaderValue): Challenge | null {
       const lower = scheme.toLowerCase();
       if (lower !== 'bearer' && lower !== 'basic') continue;
       const params: Record<string, string> = {};
-      const pairs = /([a-z][a-z0-9_-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]*))/gi;
+      // A key starts where a run of name characters starts (after any leading digits, dashes or
+      // underscores), so a long run without `=` is read once, not from each of its letters.
+      const pairs =
+        /(?<![a-z0-9_-])[0-9_-]*([a-z][a-z0-9_-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]*))/gi;
       for (const [, key = '', quoted, bare = ''] of text.matchAll(pairs)) {
         params[key.toLowerCase()] = quoted === undefined ? bare : quoted.replace(/\\(.)/g, '$1');
       }
@@ -522,7 +525,7 @@ function layerOf(
       return problem('BAD_ANSWER', 'The manifest does not match the digest of the reference');
     }
   }
-  let manifest: { mediaType?: unknown; layers?: unknown };
+  let manifest: { mediaType?: unknown; layers?: unknown } | null;
   try {
     manifest = JSON.parse(body.toString('utf8')) as typeof manifest;
   } catch {
