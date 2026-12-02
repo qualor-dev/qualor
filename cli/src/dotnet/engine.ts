@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sarifLogSchema, type SarifLog } from '@qualor/shared';
+import { compareCodeUnits, sarifLogSchema, type SarifLog } from '@qualor/shared';
 import { resolveBinary } from '../analyzers/binary';
 import { runProcess, type ProcessResult, type ProcessSpec } from '../analyzers/process';
 import type { QualorPack } from '../analyzers/qualor';
@@ -273,7 +273,7 @@ export function verifyTaintEngine(pack: QualorPack): string | null {
   const found = engineEntries(pack.dir);
   if ('problem' in found) return found.problem;
   const listed = new Set(engine.files.map((f) => f.path));
-  const extra = found.files.sort().find((f) => !listed.has(f));
+  const extra = found.files.toSorted(compareCodeUnits).find((f) => !listed.has(f));
   return extra === undefined ? null : `the engine holds ${extra}, which its manifest does not list`;
 }
 
@@ -444,7 +444,7 @@ function recordedSources(inputs: string, root: string): string[] {
       if (rel !== null) found.add(rel);
     }
   }
-  return [...found].sort();
+  return [...found].sort(compareCodeUnits);
 }
 
 /** The `source=` paths of one compilation input file, resolved; none when it is not format v1. */

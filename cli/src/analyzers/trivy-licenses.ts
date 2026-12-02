@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
+  compareCodeUnits,
   normalizeLicense,
   normalizeRepoPath,
   REPORT_BOUNDS,
@@ -183,7 +184,9 @@ export function licensesSkippedWarning(count: number): NormalizeWarning {
  */
 function licenseList(raw: readonly string[], stats: LicenseStats): string[] {
   const normalised = new Set(raw.map((l) => normalizeLicense(l)).filter((l) => l !== ''));
-  const fitting = [...normalised].filter((l) => l.length <= MAX_LICENSE_CHARS).sort();
+  const fitting = [...normalised]
+    .filter((l) => l.length <= MAX_LICENSE_CHARS)
+    .sort(compareCodeUnits);
   stats.licensesDropped += normalised.size - Math.min(fitting.length, MAX_LICENSES);
   return fitting.slice(0, MAX_LICENSES);
 }
@@ -386,7 +389,7 @@ export function mergeDuplicates(
       merged.set(key, { ...e, licenses: [...e.licenses] });
       continue;
     }
-    const union = [...new Set([...seen.licenses, ...e.licenses])].sort();
+    const union = [...new Set([...seen.licenses, ...e.licenses])].sort(compareCodeUnits);
     stats.licensesDropped += Math.max(0, union.length - MAX_LICENSES);
     seen.licenses = union.slice(0, MAX_LICENSES);
     if (e.line !== undefined && (seen.line === undefined || e.line < seen.line)) seen.line = e.line;

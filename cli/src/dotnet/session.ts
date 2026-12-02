@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { compareCodeUnits } from '@qualor/shared';
 import { z } from 'zod';
 import { CliError, EXIT } from '../errors';
 import type { Logger } from '../log';
@@ -108,7 +109,7 @@ function regularFiles(dir: string, suffix: string): string[] {
   }
   return names
     .filter((n) => n.endsWith(suffix))
-    .sort()
+    .sort(compareCodeUnits)
     .map((n) => path.join(dir, n))
     .filter((p) => {
       try {

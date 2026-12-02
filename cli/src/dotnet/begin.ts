@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import type { QualorConfig } from '@qualor/shared';
+import { compareCodeUnits, type QualorConfig } from '@qualor/shared';
 import { isInside } from '../analyzers/binary';
 import { loadSettings } from '../config/settings';
 import { CliError, EXIT, type ExitCode } from '../errors';
@@ -35,7 +35,7 @@ function bundledDlls(dir: string): string[] {
   }
   return names
     .filter((n) => n.toLowerCase().endsWith('.dll'))
-    .sort()
+    .sort(compareCodeUnits)
     .map((n) => path.join(dir, n))
     .filter((p) => {
       try {

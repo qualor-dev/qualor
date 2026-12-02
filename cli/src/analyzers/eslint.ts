@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { compareCodeUnits } from '@qualor/shared';
 import { z } from 'zod';
 import type { Logger } from '../log';
 import { staysInside } from './binary';
@@ -203,7 +204,7 @@ export function eslintJsonToSarif(
   if (dropped > 0) {
     log?.debug(`eslint: dropped ${dropped} message(s) without a rule id (fatal parse errors)`);
   }
-  const rules = [...ruleIds].sort().map((id) => ruleOf(id, meta));
+  const rules = [...ruleIds].sort(compareCodeUnits).map((id) => ruleOf(id, meta));
   return {
     version: '2.1.0',
     runs: [

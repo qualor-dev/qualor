@@ -1,5 +1,6 @@
 import { readdirSync, realpathSync, statSync, type Dirent } from 'node:fs';
 import path from 'node:path';
+import { compareCodeUnits } from '@qualor/shared';
 import type { ScopeFile } from '../discovery/discover';
 import { isInside, staysInside, within } from './binary';
 import { compareGoVersions, parseGoMod, type GoModReplace } from './go-mod';
@@ -214,7 +215,7 @@ export function planGoModules(
   }
   const modules: GoModule[] = [];
   const skipped: { rel: string; reason: string }[] = [];
-  for (const rel of [...counts.keys()].sort()) {
+  for (const rel of [...counts.keys()].sort(compareCodeUnits)) {
     const checked = checkModule(root, rel, goVersion);
     if (typeof checked === 'string') skipped.push({ rel, reason: checked });
     else modules.push({ ...checked, files: counts.get(rel) as number });

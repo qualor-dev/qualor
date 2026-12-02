@@ -10,7 +10,13 @@ import {
   type Stats,
 } from 'node:fs';
 import path from 'node:path';
-import { BUILTIN_EXCLUDES, isUrl, type NormalizeWarning, type QualorConfig } from '@qualor/shared';
+import {
+  BUILTIN_EXCLUDES,
+  compareCodeUnits,
+  isUrl,
+  type NormalizeWarning,
+  type QualorConfig,
+} from '@qualor/shared';
 import { parseAllDocuments } from 'yaml';
 import { MAX_ANALYZED_BYTES } from '../discovery/discover';
 import { real, staysInside, within } from './binary';
@@ -304,7 +310,7 @@ function ruleFiles(root: string, top: string): { files: string[] } | { error: st
       handle.closeSync();
     }
   }
-  return { files: walk.files.sort() };
+  return { files: walk.files.toSorted(compareCodeUnits) };
 }
 
 /** The walk below one config directory: the rule files found, and the directories still to read. */

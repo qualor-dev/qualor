@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  compareCodeUnits,
   engineMapping,
   goVersionSupported,
   gosecVersionSupported,
@@ -322,7 +323,7 @@ export function normalizeRecorded(
 type FindingLike = {
   engineId: string;
   ruleId: string;
-  severity?: string | undefined;
+  severity?: string;
   location: { path: string; startLine: number } | null;
 };
 
@@ -333,7 +334,7 @@ export function findingKeys(findings: readonly FindingLike[]): string[] {
       (f) =>
         `${f.engineId}:${f.ruleId} ${f.location?.path ?? '(project)'}:${f.location?.startLine ?? 1} [${f.severity}]`,
     )
-    .sort();
+    .sort(compareCodeUnits);
 }
 
 /** The fixture's `expected.json` findings of one engine, in `findingKeys` form. */
@@ -341,7 +342,7 @@ export function expectedKeys(fixture: string, engineId: string): string[] {
   return loadFixture(fixture)
     .expected.findings.filter((f) => f.ruleKey.startsWith(`${engineId}:`))
     .map((f) => `${f.ruleKey} ${f.path}:${f.startLine} [${f.severity}]`)
-    .sort();
+    .sort(compareCodeUnits);
 }
 
 /** `javac` of every `src/main/java` file into `target/classes`, as a Maven build would. */
