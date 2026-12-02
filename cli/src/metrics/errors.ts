@@ -43,7 +43,8 @@ export function hasRealParseErrors(root: Node, benignMissing?: ReadonlySet<strin
 /** Pushes the visible children of `node` that report an error; true when there was one. */
 function pushErrorChildren(node: Node, stack: Node[]): boolean {
   let visible = false;
-  for (const child of node.children) {
+  // The grammar bindings can hand back null children although their types say otherwise.
+  for (const child of node.children as readonly (Node | null)[]) {
     if (child !== null && (child.hasError || child.isMissing)) {
       stack.push(child);
       visible = true;

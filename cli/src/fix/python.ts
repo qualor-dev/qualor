@@ -45,6 +45,7 @@ import {
   writeText,
 } from './files';
 import { toolFailure, type ToolResult } from './runner';
+import { compareCodeUnits } from '@qualor/shared';
 
 /**
  * The Python family (spec §6.5, B3, B7, R25, R27): uv and Poetry. The folder of each `uv.lock` or
@@ -675,7 +676,7 @@ function dependentsOf(entries: readonly LockEntry[], pkg: string): string[] {
   const names = entries.filter((e) => e.name === pkg).flatMap((e) => e.dependents);
   return [...new Set(names)]
     .filter((n) => n !== pkg)
-    .toSorted()
+    .toSorted(compareCodeUnits)
     .slice(0, FIX_MAX_DEPENDENTS);
 }
 
@@ -714,7 +715,7 @@ function projectOf(
 function projectsOf(ws: FixWorkspace, plan: FixPlan): Project[] | FixStop {
   const tracked = new Set(ws.files);
   const projects: Project[] = [];
-  for (const lockfile of [...groupByLockfile(plan.targets).keys()].toSorted()) {
+  for (const lockfile of [...groupByLockfile(plan.targets).keys()].toSorted(compareCodeUnits)) {
     const project = projectOf(ws, tracked, lockfile);
     if (isStop(project)) return project;
     projects.push(project);
@@ -744,7 +745,7 @@ function memberManifests(ws: FixWorkspace, root: Doc, project: Project): string[
       const rel = dirOf(p).slice(project.dir.length, -1);
       return rel !== '' && isIn(rel) && !isOut(rel);
     })
-    .toSorted();
+    .toSorted(compareCodeUnits);
 }
 
 /** The manifests of a project, loaded: its own, and for uv its workspace members'. */
@@ -1070,7 +1071,7 @@ function installed(ws: FixWorkspace, packageName: string): Promise<InstalledAt[]
   const pkg = normalizePythonName(packageName);
   const found = ws.files
     .filter((p) => isPythonLockfile(p) && isRegularFile(ws, p))
-    .toSorted()
+    .toSorted(compareCodeUnits)
     .map((lockfile) => ({ lockfile, versions: installedIn(ws, lockfile, pkg) }))
     .filter((at) => at.versions.length > 0);
   return Promise.resolve(found);

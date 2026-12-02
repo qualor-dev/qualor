@@ -1,4 +1,5 @@
 import {
+  compareCodeUnits,
   mappedConditions,
   type PlannedGate,
   type PlannedProfile,
@@ -130,8 +131,8 @@ export function cutName(text: string, max: number): string {
 const rowKey = (r: PlannedRow) =>
   `${r.ruleKey}\u0000${String(r.active)}\u0000${r.severityOverride ?? ''}`;
 function sameRows(a: readonly PlannedRow[], b: readonly PlannedRow[]): boolean {
-  const x = a.map(rowKey).sort();
-  const y = b.map(rowKey).sort();
+  const x = a.map(rowKey).sort(compareCodeUnits);
+  const y = b.map(rowKey).sort(compareCodeUnits);
   return x.length === y.length && x.every((k, n) => k === y[n]);
 }
 
@@ -609,8 +610,8 @@ async function assignProfiles(
   let current: ProjectProfiles | null = null;
   for (const a of sp.profiles.filter((x) => !x.isDefault)) {
     const pr = profiles.find((r) => r.planned.sonarKey === a.profileKey);
-    if (pr === undefined || pr.planned.language === null) continue;
-    const language = pr.planned.language;
+    const language = pr?.planned.language ?? null;
+    if (pr === undefined || language === null) continue;
     const entry = { language, profile: pr.planned.name };
     const blocked = unassignable('profile', pr);
     if (blocked !== null) {

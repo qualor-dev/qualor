@@ -1,4 +1,5 @@
 import {
+  compareCodeUnits,
   importCommentHeader,
   SONAR_LINE_HASH,
   SONAR_MAPPING,
@@ -23,6 +24,7 @@ import {
   reprobeResolvedIssues,
   type UnreadResolved,
 } from './sonarqube/fetch';
+import { trimTrailing } from '../trim';
 
 /** Spec §11.2: the bounds of one item, as the endpoint checks them. */
 const MAX_COMMENT = 2000;
@@ -127,11 +129,11 @@ export function sonarPath(
   projectKey: string,
   component: string,
   prefix: string | null,
-): string | null | 'invalid' {
+): string | null {
   if (component === projectKey) return null;
   if (!component.startsWith(`${projectKey}:`)) return 'invalid';
   const rel = component.slice(projectKey.length + 1);
-  const dir = (prefix ?? '').replace(/\/+$/, '');
+  const dir = trimTrailing(prefix ?? '', '/');
   const full = dir === '' ? rel : `${dir}/${rel}`;
   return validPath(full) ? full : 'invalid';
 }
@@ -421,7 +423,7 @@ function markUnreadComponents(b: Building, unreadComponents: readonly string[]):
     item.competitorsUnknown = true;
     for (const r of rules ?? []) culprits.add(r);
   }
-  out.competitorsUnknownRules = [...culprits].sort();
+  out.competitorsUnknownRules = [...culprits].sort(compareCodeUnits);
 }
 
 /**
@@ -488,7 +490,9 @@ export async function buildWithCompetitors(
     pathPrefix: o.pathPrefix,
     mapping,
     open: open.issues,
-    unreadRules: [...new Set([...unreadResolved, ...open.unreadRules, ...changed.rules])].sort(),
+    unreadRules: [...new Set([...unreadResolved, ...open.unreadRules, ...changed.rules])].sort(
+      compareCodeUnits,
+    ),
     unreadComponents: changed.total ? components : [...tooLarge, ...unseen],
   });
 }
@@ -518,7 +522,7 @@ export function chunkItems(
   const unsent: StatusImportItem[] = [];
   let current: StatusImportRequestItem[] = [];
   let bytes = 0;
-  for (const k of [...byPath.keys()].sort()) {
+  for (const k of [...byPath.keys()].sort(compareCodeUnits)) {
     const group = byPath.get(k) ?? { resolved: [], open: [] };
     if (group.resolved.length === 0) continue;
     const unit = pathUnit(group, fits);
@@ -701,7 +705,7 @@ function splitTooLarge(
   chunk: readonly StatusImportRequestItem[],
   queue: StatusImportRequestItem[][],
 ): void {
-  const paths = [...new Set(chunk.map((i) => pathKey(i.path)))].sort();
+  const paths = [...new Set(chunk.map((i) => pathKey(i.path)))].sort(compareCodeUnits);
   if (paths.length > 1) {
     const half = new Set(paths.slice(0, Math.ceil(paths.length / 2)));
     queue.unshift(

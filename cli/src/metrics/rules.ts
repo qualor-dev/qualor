@@ -397,7 +397,7 @@ const STYLESHEET = linesOnly(
 /** The node after the `else` keyword of a Kotlin if_expression (its alternative), or null. */
 function kotlinElse(ifNode: Node): Node | null {
   let seenElse = false;
-  for (const c of ifNode.children) {
+  for (const c of ifNode.children as readonly (Node | null)[]) {
     if (c === null) continue;
     if (seenElse && c.isNamed) return c;
     if (c.type === 'else') seenElse = true;
@@ -653,9 +653,10 @@ const RUBY_NOT_STATEMENTS = new Set([
 function rubyElse(ifNode: Node): Node | null {
   let current = ifNode;
   for (;;) {
-    const elsif = current.namedChildren.find((c) => c?.type === 'elsif');
+    const children = current.namedChildren as readonly (Node | null)[];
+    const elsif = children.find((c) => c?.type === 'elsif');
     if (elsif === undefined || elsif === null) {
-      return current.namedChildren.find((c) => c?.type === 'else') ?? null;
+      return children.find((c) => c?.type === 'else') ?? null;
     }
     current = elsif;
   }

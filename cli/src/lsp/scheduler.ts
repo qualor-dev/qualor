@@ -548,12 +548,8 @@ export class AnalysisScheduler {
     }
     const running: Running = { controller: new AbortController(), doc: job.doc };
     state.running = running;
-    let run: Promise<Result>;
-    try {
-      run = this.o.run(job.doc, engines, running.controller.signal);
-    } catch (e) {
-      run = Promise.reject(e);
-    }
+    // A run that throws at once counts as one that fails.
+    const run = (async () => this.o.run(job.doc, engines, running.controller.signal))();
     const tracked: Promise<void> = run
       .then(
         (result) => this.finished(state, running, engines, enabled, result),

@@ -461,10 +461,10 @@ const isJavaGo = (id: LocalEngine): id is JavaGoEngine => id === 'pmd' || DISK_E
 
 /**
  * Why PMD or a Go engine does not run in a workspace the editor does not trust (no `--node`), or
- * null. Checked first, before anything reads the folder for it (a repository ruleset).
+ * null; only asked of an untrusted editor. Checked first, before anything reads the folder for it (a repository ruleset).
  */
-function trustProblem(id: LocalEngine, trusted: boolean): string | null {
-  return isJavaGo(id) && !trusted ? untrusted(id) : null;
+function untrustedProblem(id: LocalEngine): string | null {
+  return isJavaGo(id) ? untrusted(id) : null;
 }
 
 /** Why PMD or a Go engine cannot run in this trusted editor, once `preflight` passed, or null. */
@@ -749,6 +749,85 @@ async function runPasses(
   }
 }
 
+/** The problems of the engines and rules directories (the rules one only when a rule engine applies). */
+function directoryProblems(
+  applicable: readonly LocalEngine[],
+  engines: AnalyzeFileInput['engines'],
+  root: string,
+): DirectoryProblems {
+  return {
+    engines: directoryProblem(engines.enginesDir, root, 'engines'),
+    rules:
+      applicable.includes('qualor') || applicable.includes('quality')
+        ? directoryProblem(engines.rulesDir, root, 'rules')
+        : null,
+  };
+}
+
+/** Which analyzers run on the private copy, which on the saved file, and why the others do not. */
+interface EnginePlan {
+  onCopy: Analyzer[];
+  onDisk: Analyzer[];
+  skipped: Skip[];
+  warnings: EngineWarnings;
+}
+
+function planEngines(
+  applicable: readonly LocalEngine[],
+  c: {
+    input: AnalyzeFileInput;
+    deps: AnalyzeFileDeps;
+    env: NodeJS.ProcessEnv;
+    local: ReturnType<typeof localAnalyzers>;
+    directories: DirectoryProblems;
+    editor: Parameters<typeof javaGoProblem>[1] & { trusted: boolean };
+  },
+): EnginePlan {
+  const { input, deps, env, local, directories, editor } = c;
+  const plan: EnginePlan = { onCopy: [], onDisk: [], skipped: [], warnings: new EngineWarnings() };
+  for (const id of applicable) {
+    const replaced = deps.analyzers?.[id];
+    const analyzer = replaced ?? (id === 'sonarjs' ? warmSonarjs(input, deps) : local[id]);
+    const reason =
+      (editor.trusted ? null : untrustedProblem(id)) ??
+      preflight(id, analyzer, input, env, directories) ??
+      (id === 'sonarjs' && replaced === undefined
+        ? sonarjsProblem(analyzer, input.engines)
+        : null) ??
+      editorProblem(id, editor);
+    if (reason !== null || analyzer === undefined) {
+      plan.skipped.push({ engine: id, reason: reason ?? SONARJS_UNTRUSTED });
+    } else if (DISK_ENGINES.has(id)) {
+      plan.onDisk.push(keepingWarnings(analyzer, id, plan.warnings));
+    } else {
+      plan.onCopy.push(analyzer);
+    }
+  }
+  return plan;
+}
+
+/**
+ * What the run reports per engine: its timing and the quality rules it ran; an engine that did
+ * not finish ok is added to `skipped` with its reason.
+ */
+function collectOutcomes(
+  ran: Awaited<ReturnType<typeof runPasses>>,
+  skipped: Skip[],
+): { timingsMs: AnalyzeFileResult['timingsMs']; qualityRules: Set<string> } {
+  const timingsMs: AnalyzeFileResult['timingsMs'] = {};
+  const qualityRules = new Set<string>();
+  ran.engines.forEach((e, i) => {
+    const id = ran.ids[i] ?? e.id;
+    if (!isLocalEngine(id)) return;
+    if (id === 'quality') e.rules.forEach((rule) => qualityRules.add(rule.id));
+    timingsMs[id] = e.durationMs;
+    if (e.status === 'ok') return;
+    const reason = e.reason ?? e.status;
+    skipped.push({ engine: id, reason: LSP_REASONS.get(reason) ?? reason });
+  });
+  return { timingsMs, qualityRules };
+}
+
 /**
  * Contracts §C4: one buffer through the scan's own scope rules, adapters, normaliser and
  * fingerprints, so its findings are those `qualor scan` would report for the saved file. Engines
@@ -778,45 +857,28 @@ export async function analyzeFile(
     return inScopeResult(scope.file, [], skipped, {});
   }
   // One lookup of each toolchain per analysis: what the preflight approves is what runs.
-  const tools = toolchains(env, deps.trusted?.folders ?? []);
+  const folders = deps.trusted?.folders ?? [];
+  const tools = toolchains(env, folders);
   const local = localAnalyzers(engines, { root, workDir, env, trusted: deps.trusted, tools });
-  const directories: DirectoryProblems = {
-    engines: directoryProblem(engines.enginesDir, root, 'engines'),
-    rules:
-      applicable.includes('qualor') || applicable.includes('quality')
-        ? directoryProblem(engines.rulesDir, root, 'rules')
-        : null,
-  };
   const editor = {
     trusted: deps.trusted !== undefined,
     enginesDir: engines.enginesDir,
     tools,
     unsaved: disk === null || Buffer.compare(disk, bytes) !== 0,
   };
-  const skipped: Skip[] = [];
-  const onCopy: Analyzer[] = [];
-  const onDisk: Analyzer[] = [];
-  const warnings = new EngineWarnings();
-  for (const id of applicable) {
-    const replaced = deps.analyzers?.[id];
-    const analyzer = replaced ?? (id === 'sonarjs' ? warmSonarjs(input, deps) : local[id]);
-    const reason =
-      trustProblem(id, editor.trusted) ??
-      preflight(id, analyzer, input, env, directories) ??
-      (id === 'sonarjs' && replaced === undefined ? sonarjsProblem(analyzer, engines) : null) ??
-      editorProblem(id, editor);
-    if (reason === null && analyzer !== undefined) {
-      if (DISK_ENGINES.has(id)) onDisk.push(keepingWarnings(analyzer, id, warnings));
-      else onCopy.push(analyzer);
-    } else {
-      skipped.push({ engine: id, reason: reason ?? SONARJS_UNTRUSTED });
-    }
-  }
+  const { onCopy, onDisk, skipped, warnings } = planEngines(applicable, {
+    input,
+    deps,
+    env,
+    local,
+    directories: directoryProblems(applicable, engines, root),
+    editor,
+  });
   if (onCopy.length === 0 && onDisk.length === 0) {
     return inScopeResult(scope.file, [], skipped, {});
   }
 
-  const confineRoots = [...new Set([root, ...(deps.trusted?.folders ?? []).map((f) => f.root)])];
+  const confineRoots = [...new Set([root, ...folders.map((f) => f.root)])];
   const run = { input, file: scope.file, env, log, probes: deps.probes, confineRoots };
   const on = { file: scope.file, size: bytes.length, env, tools, node: deps.trusted?.node, log };
   const ran = await runPasses(
@@ -835,17 +897,7 @@ export async function analyzeFile(
     deps.onSecrets,
     warnings,
   );
-  const timingsMs: AnalyzeFileResult['timingsMs'] = {};
-  const qualityRules = new Set<string>();
-  ran.engines.forEach((e, i) => {
-    const id = ran.ids[i] ?? e.id;
-    if (!isLocalEngine(id)) return;
-    if (id === 'quality') e.rules.forEach((rule) => qualityRules.add(rule.id));
-    timingsMs[id] = e.durationMs;
-    if (e.status === 'ok') return;
-    const reason = e.reason ?? e.status;
-    skipped.push({ engine: id, reason: LSP_REASONS.get(reason) ?? reason });
-  });
+  const { timingsMs, qualityRules } = collectOutcomes(ran, skipped);
   // Ruling F12: a finding without a location has no place in the file, so it is no diagnostic.
   const unplaced = ran.findings.filter((f) => f.location === null).length;
   if (unplaced > 0) log.debug(`${unplaced} finding(s) without a location dropped`);

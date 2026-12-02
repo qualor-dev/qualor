@@ -1,6 +1,6 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { normalizeRepoPath } from '@qualor/shared';
+import { compareCodeUnits, normalizeRepoPath } from '@qualor/shared';
 import picomatch from 'picomatch';
 import type { Logger } from '../log';
 import type { Warnings } from '../warnings';
@@ -54,7 +54,7 @@ export function expandReportPaths(root: string, pattern: string): string[] {
   for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
     searchReportDir(dir, match, pending, out);
   }
-  return out.sort();
+  return out.sort(compareCodeUnits);
 }
 
 interface ReportDir {

@@ -7,6 +7,7 @@ import {
   parseJson,
   parseProblem,
   request,
+  type HttpResponse,
   type ServerEndpoint,
 } from './http';
 
@@ -20,9 +21,9 @@ export class ProjectNotFoundError extends CliError {
 
 export interface EnsureProjectInput {
   key: string;
-  name?: string | undefined;
-  mainBranchName?: string | undefined;
-  organizationKey?: string | undefined;
+  name?: string;
+  mainBranchName?: string;
+  organizationKey?: string;
 }
 
 export interface EnsuredProject {
@@ -91,6 +92,11 @@ export async function ensureProject(
     return { status: 'not_allowed' };
   }
 
+  return ensureFailure(res, input);
+}
+
+/** An answer that is no success and no 403: `unsupported` on an older server's 404, else it throws. */
+function ensureFailure(res: HttpResponse, input: EnsureProjectInput): EnsureProjectOutcome {
   const problem = parseProblem(res.body);
 
   if (res.status === 404) {

@@ -144,13 +144,8 @@ export class SonarjsWorker {
     if (this.disposed) return { stopped: 'the sonarjs worker was shut down' };
     if (this.gaveUp) return { stopped: SONARJS_STOPPING };
     if (this.live === undefined) {
-      await this.last?.done; // a killed worker has exited before the next one starts
-      await this.backoff();
-      if (signal?.aborted) return abortedOutcome();
-      if (this.disposed) return { stopped: 'the sonarjs worker was shut down' };
-      const started = await this.start(req.root);
-      if (started !== null) return started;
-      if (signal?.aborted) return abortedOutcome();
+      const notStarted = await this.startWorker(req.root, signal);
+      if (notStarted !== null) return notStarted;
     }
     const live = this.live;
     if (live === undefined)
@@ -159,6 +154,20 @@ export class SonarjsWorker {
     const outcome = await this.send(live, { ...sent, id: this.nextId++ });
     if ('stopped' in outcome && sent.typeChecking && !this.disposed) this.dropTypes(req.root);
     return outcome;
+  }
+
+  /** Starts a worker after the backoff; null when it is up, else the outcome that ends the exchange. */
+  private async startWorker(
+    root: string,
+    signal: AbortSignal | undefined,
+  ): Promise<WorkerOutcome | null> {
+    await this.last?.done; // a killed worker has exited before the next one starts
+    await this.backoff();
+    if (signal?.aborted) return abortedOutcome();
+    if (this.disposed) return { stopped: 'the sonarjs worker was shut down' };
+    const started = await this.start(root);
+    if (started !== null) return started;
+    return signal?.aborted ? abortedOutcome() : null;
   }
 
   /** A typed lint killed or lost the worker: the folder is checked untyped from now on. */

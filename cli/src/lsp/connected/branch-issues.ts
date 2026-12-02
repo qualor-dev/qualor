@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { SEVERITIES, type Severity } from '@qualor/shared';
+import { compareCodeUnits, SEVERITIES, type Severity } from '@qualor/shared';
 import { staysInside } from '../../analyzers/binary';
 import type { ConnectedApi, ServerIssue } from './api';
 import type { BranchIssue, BranchIssuesParams, BranchIssuesResult } from './protocol';
@@ -20,12 +20,12 @@ export interface BranchIssuesContext {
 }
 
 /** `startLine` ascending, issues without a line last; the sort is stable. */
-const byLine = (a: ServerIssue, b: ServerIssue): number =>
-  (a.startLine ?? Infinity) === (b.startLine ?? Infinity)
-    ? 0
-    : (a.startLine ?? Infinity) < (b.startLine ?? Infinity)
-      ? -1
-      : 1;
+const byLine = (a: ServerIssue, b: ServerIssue): number => {
+  const x = a.startLine ?? Infinity;
+  const y = b.startLine ?? Infinity;
+  if (x === y) return 0;
+  return x < y ? -1 : 1;
+};
 
 /**
  * The open issues of the bound branch: its groups (`group` null) or one group's issues, one page.
@@ -60,7 +60,7 @@ async function groups(
   }
   const list = s.paths
     .filter((g) => g.count > 0)
-    .sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    .sort((a, b) => b.count - a.count || compareCodeUnits(a.key, b.key));
   const listed = list.reduce((n, g) => n + g.count, 0);
   return {
     ok: true,

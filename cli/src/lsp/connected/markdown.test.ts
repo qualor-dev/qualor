@@ -674,7 +674,9 @@ describe('sanitizeMarkdown', () => {
   }
 
   it('is safe on random markdown-like strings', () => {
-    for (const s of fuzzSample(11, 4000)) safe(s);
+    const samples = fuzzSample(11, 4000);
+    // `safe` checks each output (expectClean) as it goes
+    expect(samples.map((s) => safe(s))).toHaveLength(samples.length);
   });
 
   it('is idempotent on random markdown-like strings', () => {

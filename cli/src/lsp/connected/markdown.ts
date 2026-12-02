@@ -67,13 +67,15 @@ function isPunctuation(c: string): boolean {
  */
 function escapeText(text: string): string {
   let out = '';
-  for (let i = 0; i < text.length; i++) {
+  let i = 0;
+  while (i < text.length) {
     const c = text.charAt(i);
     if (c === '\\' && isPunctuation(text.charAt(i + 1))) {
       out += c + text.charAt(i + 1);
-      i++;
+      i += 2;
     } else {
       out += isPunctuation(c) ? `\\${c}` : c;
+      i += 1;
     }
   }
   return out;
@@ -93,11 +95,13 @@ function linkTarget(raw: string): string | null {
 
 /** Index of the first `]` at or after `from` that no backslash escapes, or -1 (`[` before it: -2). */
 function closingBracket(text: string, from: number): number {
-  for (let i = from; i < text.length; i++) {
+  let i = from;
+  while (i < text.length) {
     const c = text.charAt(i);
-    if (c === '\\') i++;
-    else if (c === '[') return -2;
-    else if (c === ']') return i;
+    if (c === '[') return -2;
+    if (c === ']') return i;
+    // a backslash skips the character it escapes
+    i += c === '\\' ? 2 : 1;
   }
   return -1;
 }
@@ -135,6 +139,47 @@ function linkAt(text: string, i: number): { end: number; out: string } | null {
   };
 }
 
+/** What `inline` writes for the text from `i` to `end` (exclusive). */
+interface Piece {
+  end: number;
+  out: string;
+}
+
+/**
+ * The code span (or the escaped backticks of an unclosed run) that starts at the backtick run at
+ * `i`. An escaped backtick never gets here: the plain text takes it with its backslash. The span
+ * closes at the next run of the same length; `passed` counts, per run length, the runs that start
+ * before the scan (the scan only moves forward).
+ */
+function codeSpanAt(
+  text: string,
+  i: number,
+  runs: Map<number, number[]>,
+  passed: Map<number, number>,
+): Piece {
+  let end = i;
+  while (text.charAt(end) === '`') end++;
+  const length = end - i;
+  const starts = runs.get(length) ?? [];
+  let k = passed.get(length) ?? 0;
+  while (k < starts.length && (starts[k] ?? 0) < end) k++;
+  passed.set(length, k);
+  const close = starts[k];
+  if (close === undefined) return { out: '\\`'.repeat(length), end };
+  let content = text.slice(end, close);
+  if (/^ .* $/.test(content) && content.trim() !== '') content = content.slice(1, -1);
+  return { out: safeCodeSpan(content, MAX_MARKDOWN_CHARS), end: close + length };
+}
+
+/** The end of the run of plain text from `i`: up to the next backtick or `[` that is not escaped. */
+function plainEnd(text: string, i: number): number {
+  const width = (at: number): number =>
+    text.charAt(at) === '\\' && isPunctuation(text.charAt(at + 1)) ? 2 : 1;
+  let j = i + width(i);
+  while (j < text.length && text.charAt(j) !== '`' && text.charAt(j) !== '[') j += width(j);
+  return j;
+}
+
 /** One line of text: code spans and http(s) links are kept in canonical form, the rest is escaped. */
 function inline(text: string): string {
   const runs = backtickRuns(text);
@@ -144,43 +189,15 @@ function inline(text: string): string {
   let i = 0;
   while (i < text.length) {
     const c = text.charAt(i);
-    if (c === '`') {
-      // an opening run: an escaped backtick never gets here, the plain text below takes it with its
-      // backslash; the span closes at the next run of the same length
-      let end = i;
-      while (text.charAt(end) === '`') end++;
-      const length = end - i;
-      const starts = runs.get(length) ?? [];
-      let k = passed.get(length) ?? 0;
-      while (k < starts.length && (starts[k] ?? 0) < end) k++;
-      passed.set(length, k);
-      const close = starts[k];
-      if (close === undefined) {
-        out += '\\`'.repeat(length);
-        i = end;
-        continue;
-      }
-      let content = text.slice(end, close);
-      if (/^ .* $/.test(content) && content.trim() !== '') content = content.slice(1, -1);
-      out += safeCodeSpan(content, MAX_MARKDOWN_CHARS);
-      i = close + length;
-      continue;
+    let piece: Piece | null = null;
+    if (c === '`') piece = codeSpanAt(text, i, runs, passed);
+    else if (c === '[') piece = linkAt(text, i);
+    if (piece === null) {
+      const end = plainEnd(text, i);
+      piece = { out: escapeText(text.slice(i, end)), end };
     }
-    if (c === '[') {
-      const link = linkAt(text, i);
-      if (link !== null) {
-        out += link.out;
-        i = link.end;
-        continue;
-      }
-    }
-    // a run of plain text up to the next character this loop treats specially
-    let j = i + (c === '\\' && isPunctuation(text.charAt(i + 1)) ? 2 : 1);
-    while (j < text.length && text.charAt(j) !== '`' && text.charAt(j) !== '[') {
-      j += text.charAt(j) === '\\' && isPunctuation(text.charAt(j + 1)) ? 2 : 1;
-    }
-    out += escapeText(text.slice(i, j));
-    i = j;
+    out += piece.out;
+    i = piece.end;
   }
   return out;
 }
@@ -269,106 +286,149 @@ export function sanitizeMarkdown(
  * answer is never null.
  */
 function emit(lines: readonly string[], maxQuoteLines: number): string | null {
-  const quotes = maxQuoteLines > 0;
-  const out: string[] = [];
-  const items: OpenItem[] = [];
+  const s: EmitState = {
+    out: [],
+    items: [],
+    quote: 0,
+    empty: 0,
+    quoteLines: 0,
+    maxQuoteLines,
+    quotes: maxQuoteLines > 0,
+  };
+  let n = 0;
+  while (n < lines.length) {
+    const afterFence = fencedBlock(lines, n, s);
+    if (afterFence !== null) {
+      n = afterFence;
+      continue;
+    }
+    if (!writeLine(lines[n] ?? '', s)) return null;
+    n += 1;
+  }
+  return s.out.join('\n');
+}
+
+/** What the line writer carries from line to line. */
+interface EmitState {
+  out: string[];
+  items: OpenItem[];
   /**
    * The depth of the quote whose paragraph the next line may continue, or 0. A plain line there is a
    * lazy line, and a quote line with text but fewer `>` is one too (CommonMark): marked reads a quote
    * with lazy lines in quadratic time, so such a line is written with this depth's marker, which
    * keeps it in the same paragraph.
    */
-  let quote = 0;
+  quote: number;
   /** The depth of the empty quote line just written, or 0. */
-  let empty = 0;
+  empty: number;
   /** The lines written with a quote marker (fenced lines are code, not quotes). */
-  let quoteLines = 0;
-  /**
-   * Before a line written at quote depth `depth`: after an empty quote line two or more levels
-   * deeper, an empty line at `depth` (a blank line at 0). marked strips one `>` per level and then
-   * reads the empty `> > ` as paragraph text, so without it the next line is lazy text of a quote
-   * that holds none, and marked lexes the rest of the document again for each such pair. In
-   * markdown the empty quote ends there anyway: it holds no paragraph for the line to continue.
-   */
-  const separate = (depth: number): void => {
-    if (empty - depth >= 2) {
-      out.push('> '.repeat(depth));
-      if (depth > 0) quoteLines += 1;
-    }
-    empty = 0;
-  };
-  for (let n = 0; n < lines.length; n++) {
-    const line = lines[n] ?? '';
-    const open = OPEN_FENCE.exec(line);
-    const fence = open?.[1];
-    if (fence !== undefined && !(fence.startsWith('`') && (open?.[2] ?? '').includes('`'))) {
-      const content: string[] = [];
-      for (n++; n < lines.length; n++) {
-        const l = lines[n] ?? '';
-        const close = CLOSE_FENCE.exec(l)?.[1];
-        if (
-          close !== undefined &&
-          close.startsWith(fence.charAt(0)) &&
-          close.length >= fence.length
-        ) {
-          break;
-        }
-        content.push(l);
-      }
-      const longest = Math.max(
-        0,
-        ...content.flatMap((l) => (l.match(/`+/g) ?? []).map((r) => r.length)),
-      );
-      const ticks = '`'.repeat(Math.max(3, longest + 1));
-      const word = (open?.[2] ?? '').trim().split(/\s/)[0] ?? '';
-      separate(0);
-      out.push([`${ticks}${LANGUAGE.test(word) ? word : ''}`, ...content, ticks].join('\n'));
-      items.length = 0;
-      quote = 0;
-      continue;
-    }
-    if (line.trim() === '') {
-      out.push('');
-      quote = 0;
-      empty = 0;
-      continue;
-    }
-    const heading = HEADING.exec(line);
-    if (heading !== null) {
-      separate(0);
-      out.push(`${heading[1] ?? '#'} ${inline((heading[2] ?? '').trim())}`);
-      items.length = 0;
-      quote = 0;
-      continue;
-    }
-    const item = LIST_ITEM.exec(line);
-    if (item !== null) {
-      separate(0);
-      out.push(listItem(item, items));
-      quote = 0;
-      continue;
-    }
-    const quoted = quotes ? QUOTE.exec(line) : null;
-    if (quoted !== null) {
-      const own = Math.min((quoted[1] ?? '').split('>').length - 1, MAX_QUOTE_DEPTH);
-      const text = inline((quoted[2] ?? '').trim());
-      const depth = text === '' ? own : Math.max(own, quote);
-      // an empty quote line is itself the line that ends the deeper quotes
-      if (text !== '') separate(depth);
-      out.push(`${'> '.repeat(depth)}${text}`);
-      quoteLines += 1;
-      if (quoteLines > maxQuoteLines) return null;
-      items.length = 0;
-      // an empty quote line holds no paragraph, so the next line does not continue one
-      quote = text === '' ? 0 : depth;
-      empty = text === '' ? depth : 0;
-      continue;
-    }
-    separate(quote);
-    out.push(`${'> '.repeat(quote)}${inline(line.trim())}`);
-    if (quote > 0) quoteLines += 1;
-    if (quoteLines > maxQuoteLines) return null;
-    items.length = 0;
+  quoteLines: number;
+  maxQuoteLines: number;
+  /** False: no line is read as a quote. */
+  quotes: boolean;
+}
+
+/**
+ * Before a line written at quote depth `depth`: after an empty quote line two or more levels
+ * deeper, an empty line at `depth` (a blank line at 0). marked strips one `>` per level and then
+ * reads the empty `> > ` as paragraph text, so without it the next line is lazy text of a quote
+ * that holds none, and marked lexes the rest of the document again for each such pair. In
+ * markdown the empty quote ends there anyway: it holds no paragraph for the line to continue.
+ */
+function separate(s: EmitState, depth: number): void {
+  if (s.empty - depth >= 2) {
+    s.out.push('> '.repeat(depth));
+    if (depth > 0) s.quoteLines += 1;
   }
-  return out.join('\n');
+  s.empty = 0;
+}
+
+/** Whether `line` closes a fence opened with `fence`. */
+function closesFence(line: string, fence: string): boolean {
+  const close = CLOSE_FENCE.exec(line)?.[1];
+  return close !== undefined && close.startsWith(fence.charAt(0)) && close.length >= fence.length;
+}
+
+/**
+ * The fenced block that starts at `lines[start]`, written; the index of the line after it (the
+ * block runs to the end without a closing fence). Null when that line opens no block.
+ */
+function fencedBlock(lines: readonly string[], start: number, s: EmitState): number | null {
+  const open = OPEN_FENCE.exec(lines[start] ?? '');
+  const fence = open?.[1];
+  if (open === null || fence === undefined) return null;
+  const info = open[2] ?? '';
+  // a backtick fence has no backtick in its info string
+  if (fence.startsWith('`') && info.includes('`')) return null;
+  const content: string[] = [];
+  let n = start + 1;
+  while (n < lines.length && !closesFence(lines[n] ?? '', fence)) {
+    content.push(lines[n] ?? '');
+    n += 1;
+  }
+  const longest = Math.max(
+    0,
+    ...content.flatMap((l) => (l.match(/`+/g) ?? []).map((r) => r.length)),
+  );
+  const ticks = '`'.repeat(Math.max(3, longest + 1));
+  const word = info.trim().split(/\s/)[0] ?? '';
+  separate(s, 0);
+  s.out.push([`${ticks}${LANGUAGE.test(word) ? word : ''}`, ...content, ticks].join('\n'));
+  s.items.length = 0;
+  s.quote = 0;
+  return n + 1;
+}
+
+/** Writes one line that is not part of a fenced block; false when the quote lines exceed the cap. */
+function writeLine(line: string, s: EmitState): boolean {
+  if (line.trim() === '') {
+    s.out.push('');
+    s.quote = 0;
+    s.empty = 0;
+    return true;
+  }
+  const heading = HEADING.exec(line);
+  if (heading !== null) {
+    separate(s, 0);
+    s.out.push(`${heading[1] ?? '#'} ${inline((heading[2] ?? '').trim())}`);
+    s.items.length = 0;
+    s.quote = 0;
+    return true;
+  }
+  const item = LIST_ITEM.exec(line);
+  if (item !== null) {
+    separate(s, 0);
+    s.out.push(listItem(item, s.items));
+    s.quote = 0;
+    return true;
+  }
+  const quoted = s.quotes ? QUOTE.exec(line) : null;
+  return quoted === null ? writePlain(line, s) : writeQuote(quoted, s);
+}
+
+/** A line with a quote marker; false when the quote lines exceed the cap. */
+function writeQuote(quoted: RegExpExecArray, s: EmitState): boolean {
+  const own = Math.min((quoted[1] ?? '').split('>').length - 1, MAX_QUOTE_DEPTH);
+  const text = inline((quoted[2] ?? '').trim());
+  const depth = text === '' ? own : Math.max(own, s.quote);
+  // an empty quote line is itself the line that ends the deeper quotes
+  if (text !== '') separate(s, depth);
+  s.out.push(`${'> '.repeat(depth)}${text}`);
+  s.quoteLines += 1;
+  if (s.quoteLines > s.maxQuoteLines) return false;
+  s.items.length = 0;
+  // an empty quote line holds no paragraph, so the next line does not continue one
+  s.quote = text === '' ? 0 : depth;
+  s.empty = text === '' ? depth : 0;
+  return true;
+}
+
+/** A line of text: a lazy line of the open quote, if there is one; false past the quote-line cap. */
+function writePlain(line: string, s: EmitState): boolean {
+  separate(s, s.quote);
+  s.out.push(`${'> '.repeat(s.quote)}${inline(line.trim())}`);
+  if (s.quote > 0) s.quoteLines += 1;
+  if (s.quoteLines > s.maxQuoteLines) return false;
+  s.items.length = 0;
+  return true;
 }

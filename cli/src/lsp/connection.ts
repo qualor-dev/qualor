@@ -76,10 +76,12 @@ export function createLspConnection(o: {
 }): LspConnection {
   const isAlive = o.isAlive ?? processAlive;
   const parentCheckMs = o.parentCheckMs ?? 3000;
-  let resolveExit: (code: 0 | 1) => void = () => undefined;
+  // The promise's resolver, kept on an object: a bare `let` is narrowed to its no-op initialiser.
+  const exitSignal: { resolve: (code: 0 | 1) => void } = { resolve: () => undefined };
   const exited = new Promise<0 | 1>((resolve) => {
-    resolveExit = resolve;
+    exitSignal.resolve = resolve;
   });
+  const resolveExit = (code: 0 | 1): void => exitSignal.resolve(code);
   let timer: NodeJS.Timeout | undefined;
   const stopTimer = (): void => {
     if (timer !== undefined) clearInterval(timer);

@@ -1,5 +1,6 @@
 import { createGit } from '../../git/git';
 import { BRANCH_CHECK_MS } from './limits';
+import { compareCodeUnits } from '@qualor/shared';
 
 export interface GitProbe {
   branch(root: string): Promise<string | null>;
@@ -29,7 +30,7 @@ export function gitProbe(env: Readonly<Record<string, string | undefined>>): Git
         .split(/\r?\n/)
         .map((n) => n.trim())
         .filter((n) => n !== '')
-        .sort();
+        .sort(compareCodeUnits);
       const name = names.includes('origin') ? 'origin' : names[0];
       return name === undefined ? null : run(root, ['config', '--get', `remote.${name}.url`]);
     },

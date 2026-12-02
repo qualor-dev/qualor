@@ -2,6 +2,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { FIX_LIMITS } from '@qualor/shared/fix';
 import { CliError, EXIT } from './errors';
+import { trimTrailing } from './trim';
 
 export interface ScanFlags {
   config?: string;
@@ -255,8 +256,8 @@ const PROJECT_KEY = /^[^\u0000-\u001f\u007f]{1,400}$/;
 const MAX_PROJECTS = 1000;
 /** data-model.md `organizations.key`: a slug (no control character, safe anywhere in a URL). */
 const QUALOR_ORG = /^[a-z0-9][a-z0-9-]{1,63}$/;
-// eslint-disable-next-line no-control-regex -- control characters are what is refused
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+/** The C0 and C1 control characters (Unicode `Cc`), which are refused. */
+const CONTROL = /\p{Cc}/u;
 
 function oneOf<T extends string>(
   name: string,
@@ -289,7 +290,7 @@ function integer(
 function relativeDir(name: string, v: string | undefined): string | undefined {
   if (v === undefined) return v;
   if (CONTROL.test(v)) throw usageError(`--${name} must not contain control characters`);
-  const parts = v.replace(/\/+$/, '').split('/');
+  const parts = trimTrailing(v, '/').split('/');
   if (
     v.startsWith('/') ||
     v.includes('\\') ||

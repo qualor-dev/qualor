@@ -1,4 +1,5 @@
 import {
+  compareCodeUnits,
   branchesSchema,
   componentShowSchema,
   componentsPageSchema,
@@ -523,8 +524,11 @@ export async function fetchResolvedIssues(
   const read = await readIssues(c, resolvedQuery(conn, projectKey), null, maxIssues, bounds);
   const { issues, total, complete } = read;
   const unread: UnreadResolved = read.othersComplete
-    ? { kind: 'rules', rules: read.listedRules.filter((r) => !read.completeRules.has(r)).sort() }
-    : { kind: 'all_but', complete: [...read.completeRules].sort() };
+    ? {
+        kind: 'rules',
+        rules: read.listedRules.filter((r) => !read.completeRules.has(r)).sort(compareCodeUnits),
+      }
+    : { kind: 'all_but', complete: [...read.completeRules].sort(compareCodeUnits) };
   // Ruling S10: a read that is not complete may have skipped issues even when the count read
   // reaches the total (items moved between pages); at least one is then counted as not read.
   const notRead = complete ? 0 : Math.max(1, total - issues.length);
@@ -618,8 +622,10 @@ export async function reprobeResolvedIssues(
     sum(Object.values(before.counts)) < before.total || sum(after.values()) < now.total;
   return {
     total: now.total !== before.total,
-    rules: [...changed].sort(),
-    listed: capped ? [...new Set([...Object.keys(before.counts), ...after.keys()])].sort() : null,
+    rules: [...changed].sort(compareCodeUnits),
+    listed: capped
+      ? [...new Set([...Object.keys(before.counts), ...after.keys()])].sort(compareCodeUnits)
+      : null,
   };
 }
 
@@ -716,7 +722,12 @@ export async function fetchOpenIssues(
   maxIssues: number,
   bounds: ReadBounds = {},
 ): Promise<{ issues: SonarIssue[]; total: number; unreadRules: string[] }> {
-  const onServer = await rulesOnServer(c, conn, [...new Set(ruleKeys)].sort(), bounds);
+  const onServer = await rulesOnServer(
+    c,
+    conn,
+    [...new Set(ruleKeys)].sort(compareCodeUnits),
+    bounds,
+  );
   const rules = onServer.known;
   const acc: OpenRead = {
     issues: [],

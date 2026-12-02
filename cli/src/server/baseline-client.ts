@@ -46,8 +46,8 @@ export interface NewCodeBaselineClient {
    */
   fetchBaseline(q: {
     projectKey: string;
-    branch?: string | undefined;
-    version?: string | undefined;
+    branch?: string;
+    version?: string;
   }): Promise<BaselineAnswer | 'unsupported' | 'branch_required'>;
 }
 

@@ -41,6 +41,7 @@ import {
   writeText,
 } from './files';
 import { toolFailure, type ToolResult } from './runner';
+import { compareCodeUnits } from '@qualor/shared';
 
 /**
  * The JS family (spec §6.5, B3, B7, R22, R23): npm, pnpm, Yarn classic and Yarn Berry. One edit
@@ -209,7 +210,7 @@ function membersOf(tracked: readonly string[], dir: string, patterns: readonly s
       const rel = p.slice(dir.length, -'/package.json'.length);
       return rel !== '' && p !== `${dir}package.json` && isIn(rel) && !isOut(rel);
     })
-    .toSorted();
+    .toSorted(compareCodeUnits);
 }
 
 function readWorkspaceYaml(ws: FixWorkspace, file: string | null): unknown {
@@ -259,7 +260,7 @@ function projectAt(ws: FixWorkspace, tracked: ReadonlySet<string>, dir: string):
 /** The projects of the folders whose lockfiles hold a vulnerable version (the plan's targets). */
 function projectsOf(ws: FixWorkspace, plan: FixPlan): Project[] | FixStop {
   const tracked = new Set(ws.files);
-  const dirs = [...new Set(plan.targets.map((t) => dirOf(t.lockfile)))].toSorted();
+  const dirs = [...new Set(plan.targets.map((t) => dirOf(t.lockfile)))].toSorted(compareCodeUnits);
   const projects: Project[] = [];
   for (const dir of dirs) {
     const project = projectAt(ws, tracked, dir);
@@ -985,7 +986,7 @@ function dependentsOf(entries: readonly LockEntry[], packageName: string): strin
   const names = entries.filter((e) => e.name === packageName).flatMap((e) => e.dependents);
   return [...new Set(names)]
     .filter((n) => n !== packageName)
-    .toSorted()
+    .toSorted(compareCodeUnits)
     .slice(0, FIX_MAX_DEPENDENTS);
 }
 
@@ -1089,7 +1090,7 @@ function installedIn(ws: FixWorkspace, lockfile: string, packageName: string): s
 function installed(ws: FixWorkspace, packageName: string): Promise<InstalledAt[]> {
   const found = ws.files
     .filter((p) => isJsLockfile(p) && isRegularFile(ws, p))
-    .toSorted()
+    .toSorted(compareCodeUnits)
     .map((lockfile) => ({ lockfile, versions: installedIn(ws, lockfile, packageName) }))
     .filter((at) => at.versions.length > 0);
   return Promise.resolve(found);

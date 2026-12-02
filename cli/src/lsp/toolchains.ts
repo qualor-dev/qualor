@@ -54,17 +54,38 @@ function find(
     reason: `${homeVar} lies inside the workspace folder ${folder.uri}; the editor never runs a ${kind} from a repository`,
   });
   if (home !== undefined && path.isAbsolute(home)) {
-    const folder = insideFolder(folders, home);
-    if (folder !== null) return refused(folder);
-    for (const name of names) {
-      const candidate = path.join(home, 'bin', name);
-      if (!isFile(candidate)) continue;
-      // A home outside the folders whose bin/<tool> (or bin) links into one.
-      const linked = insideFolder(folders, candidate);
-      return linked === null ? { path: candidate } : refused(linked);
-    }
+    const underHome = findUnderHome(home, names, folders, refused);
+    if (underHome !== null) return underHome;
   }
-  for (const dir of pathEntries(env, platform)) {
+  return findOnPath(pathEntries(env, platform), names, folders) ?? { reason: missing };
+}
+
+/** The tool under `home`: the first one found, or a refusal; null when it is not there. */
+function findUnderHome(
+  home: string,
+  names: readonly string[],
+  folders: readonly ToolchainFolder[],
+  refused: (folder: ToolchainFolder) => Found,
+): Found | null {
+  const folder = insideFolder(folders, home);
+  if (folder !== null) return refused(folder);
+  for (const name of names) {
+    const candidate = path.join(home, 'bin', name);
+    if (!isFile(candidate)) continue;
+    // A home outside the folders whose bin/<tool> (or bin) links into one.
+    const linked = insideFolder(folders, candidate);
+    return linked === null ? { path: candidate } : refused(linked);
+  }
+  return null;
+}
+
+/** The first tool on the `PATH` entries that lies outside the workspace folders. */
+function findOnPath(
+  dirs: readonly string[],
+  names: readonly string[],
+  folders: readonly ToolchainFolder[],
+): Found | null {
+  for (const dir of dirs) {
     for (const name of names) {
       const candidate = path.join(dir, name);
       if (isFile(candidate) && insideFolder(folders, candidate) === null) {
@@ -72,7 +93,7 @@ function find(
       }
     }
   }
-  return { reason: missing };
+  return null;
 }
 
 /** `JAVA_HOME/bin/java`, else `java` on `PATH`; never one inside a workspace folder. */

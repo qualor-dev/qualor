@@ -190,12 +190,13 @@ function installConsoleRoute(): () => void {
     saved.push({ name, own: Object.hasOwn(target, name), value: target[name] });
     const level = CONSOLE_LEVELS[name];
     const formatted = sink[name];
-    target[name] =
-      level !== undefined
-        ? (...args: unknown[]) => newest()?.[level](format(...args))
-        : typeof formatted === 'function'
-          ? (formatted as (...args: unknown[]) => unknown).bind(sink)
-          : (...args: unknown[]) => newest()?.info(format(...args));
+    if (level !== undefined) {
+      target[name] = (...args: unknown[]) => newest()?.[level](format(...args));
+    } else if (typeof formatted === 'function') {
+      target[name] = (formatted as (...args: unknown[]) => unknown).bind(sink);
+    } else {
+      target[name] = (...args: unknown[]) => newest()?.info(format(...args));
+    }
   }
   return () => {
     for (const { name, own, value } of saved) {
@@ -917,7 +918,8 @@ class Session {
 
   /** Shutdown, or the end of the session without one: once. */
   private tearDown(): Promise<void> {
-    return (this.teardown ??= this.release());
+    this.teardown ??= this.release();
+    return this.teardown;
   }
 
   private async release(): Promise<void> {

@@ -53,13 +53,14 @@ export function javaGoAnalyzers(
   const tools = editor.tools ?? toolchains(editor.env, folders);
   const pmdDir = path.join(enginesDir, 'pmd');
   let extraEnv: Readonly<Record<string, string>> | undefined;
-  const goOptions = () => ({
-    extraEnv: (extraEnv ??= {
+  const goOptions = () => {
+    extraEnv ??= {
       // The editor's Node is Electron's binary.
       ELECTRON_RUN_AS_NODE: '1',
       ...goCaches(editor.env, folders, editor.workDir),
-    }),
-  });
+    };
+    return { extraEnv };
+  };
   const goAnalyzer = (tool: 'staticcheck' | 'govet'): Analyzer => ({
     ...createGoAnalyzer(tool),
     prepare: (ctx) => createGoAnalyzer(tool, goOptions()).prepare(ctx),

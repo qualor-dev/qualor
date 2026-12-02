@@ -3,6 +3,7 @@ import path from 'node:path';
 import { within } from '../analyzers/binary';
 import { gitleaksExtends, MAX_GITLEAKS_CONFIG_BYTES } from '../analyzers/gitleaks-config';
 import type { AnalyzerCommand } from '../analyzers/types';
+import { compareCodeUnits } from '@qualor/shared';
 
 /*
  * The scan's Gitleaks command (analyzers/gitleaks.ts) made to scan the merge base's files as the
@@ -46,7 +47,7 @@ function envValue(env: Env, name: string): string | undefined {
   const key =
     process.platform === 'win32'
       ? Object.keys(env)
-          .sort()
+          .sort(compareCodeUnits)
           .find((k) => k.toUpperCase() === name)
       : name;
   const value = key === undefined ? undefined : env[key];

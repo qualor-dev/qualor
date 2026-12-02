@@ -748,7 +748,8 @@ function usable(attempts: Attempts, digest: string): boolean {
 
 /** `server.json` dates the cached archive less than 24 h ago (and at most an hour ahead). */
 function fetchedRecently(hint: Hint | null, now: number): boolean {
-  const age = hint === null || hint.fetchedAt === null ? null : now - hint.fetchedAt;
+  const fetchedAt = hint?.fetchedAt ?? null;
+  const age = fetchedAt === null ? null : now - fetchedAt;
   return age !== null && age < DAY_MS && age > -HOUR_MS;
 }
 
