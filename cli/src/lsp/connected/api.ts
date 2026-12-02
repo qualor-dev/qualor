@@ -108,6 +108,11 @@ export interface AiRequestView {
     { kind: 'explain'; summary: string; explanation: string; howToFix: string } | FixAnswer | null;
 }
 
+function apiErrorMessage(status: number, code: string | null, title: string): string {
+  const codeText = code === null ? '' : ` ${code}`;
+  return `${status}${codeText}: ${title}`;
+}
+
 /** A non-2xx answer (a redirect included), or no token to send (`status` 401, `NOT_SIGNED_IN`). */
 export class ApiError extends Error {
   override name = 'ApiError';
@@ -120,7 +125,7 @@ export class ApiError extends Error {
     /** The problem's detail, cleaned like the title. */
     readonly detail: string | null = null,
   ) {
-    super(`${status}${code === null ? '' : ` ${code}`}: ${title}`);
+    super(apiErrorMessage(status, code, title));
   }
 }
 

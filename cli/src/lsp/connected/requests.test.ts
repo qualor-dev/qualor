@@ -683,7 +683,9 @@ describe('params', () => {
       () => parseRuleDescriptionParams({ folderUri: 'f', ruleKey: 'r'.repeat(554) }),
       () => parseRuleDescriptionParams({ folderUri: 'f', ruleKey: 'a\u0000b' }),
     ];
-    for (const fn of bad) invalid(fn);
+    const messages = bad.map((fn) => invalid(fn));
+    expect(messages).toHaveLength(bad.length);
+    for (const message of messages) expect(message).not.toBe('');
   });
 
   it('rejects bad params with a short message that echoes nothing', () => {

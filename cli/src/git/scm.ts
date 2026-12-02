@@ -292,6 +292,38 @@ interface ScanRefs {
   localMainBranch: string;
 }
 
+/** The baseline from the local main branch alone: the merge base, or the main branch's own. */
+async function localBranchScan(
+  o: ResolveScmOptions,
+  refs: { branch: string; localMainBranch: string },
+  policy: FetchPolicy,
+  ctx: BaselineContext,
+): Promise<{ mainBranch: string; baseline: Baseline }> {
+  const { branch, localMainBranch } = refs;
+  return {
+    mainBranch: localMainBranch,
+    baseline:
+      branch !== localMainBranch
+        ? await mergeBaseAgainstTarget(o, localMainBranch, policy, ctx)
+        : await mainBranchBaseline(o, branch, policy, ctx),
+  };
+}
+
+/** A warning when the main branch the server names is not the one the CI reports. */
+function warnMainBranchMismatch(
+  o: ResolveScmOptions,
+  projectKey: string,
+  mainBranch: string,
+): void {
+  const ciMain = o.settings.ci.mainBranch;
+  if (ciMain === null || ciMain === mainBranch) return;
+  const safeMain = clean(mainBranch);
+  const safeCiMain = clean(ciMain);
+  o.log.warn(
+    `project ${projectKey} main branch on server is "${safeMain}", while CI reports "${safeCiMain}"; using "${safeMain}"`,
+  );
+}
+
 /**
  * Branch scan baseline and effective main branch: when `scm.mainBranch` is unset and a server
  * client is configured with `project.key`, ask the server first (without `branch`) so the server's
@@ -312,13 +344,7 @@ async function resolveBranchScan(
     projectKey === undefined ||
     projectKey === ''
   ) {
-    return {
-      mainBranch: localMainBranch,
-      baseline:
-        branch !== localMainBranch
-          ? await mergeBaseAgainstTarget(o, localMainBranch, policy, ctx)
-          : await mainBranchBaseline(o, branch, policy, ctx),
-    };
+    return localBranchScan(o, refs, policy, ctx);
   }
   // Ruling U8: the version this scan reports, for a `previous_version` new-code definition.
   const version = normalizedVersion(o.settings);
@@ -331,40 +357,17 @@ async function resolveBranchScan(
       }),
     ensureProject ? () => ensureProject(localMainBranch) : undefined,
   );
-  if (answer === 'unsupported') {
-    return branch !== localMainBranch
-      ? {
-          mainBranch: localMainBranch,
-          baseline: await mergeBaseAgainstTarget(o, localMainBranch, policy, ctx),
-        }
-      : { mainBranch: localMainBranch, baseline: unavailableEndpointBaseline(o.warnings) };
+  if (answer === 'unsupported' && branch === localMainBranch) {
+    return { mainBranch: localMainBranch, baseline: unavailableEndpointBaseline(o.warnings) };
   }
+  if (answer === 'unsupported') return localBranchScan(o, refs, policy, ctx);
   if (answer === 'branch_required') {
     o.log.debug('the server requires branch on new-code-baseline; using local main branch');
-    return {
-      mainBranch: localMainBranch,
-      baseline:
-        branch !== localMainBranch
-          ? await mergeBaseAgainstTarget(o, localMainBranch, policy, ctx)
-          : await mainBranchBaseline(o, branch, policy, ctx),
-    };
+    return localBranchScan(o, refs, policy, ctx);
   }
-  const serverMain =
-    answer.mainBranchName !== undefined && answer.mainBranchName !== ''
-      ? answer.mainBranchName
-      : undefined;
+  const serverMain = answer.mainBranchName === '' ? undefined : answer.mainBranchName;
   const mainBranch = serverMain ?? localMainBranch;
-  if (
-    serverMain !== undefined &&
-    o.settings.ci.mainBranch !== null &&
-    o.settings.ci.mainBranch !== mainBranch
-  ) {
-    const safeMain = clean(mainBranch);
-    const safeCiMain = clean(o.settings.ci.mainBranch);
-    o.log.warn(
-      `project ${projectKey} main branch on server is "${safeMain}", while CI reports "${safeCiMain}"; using "${safeMain}"`,
-    );
-  }
+  if (serverMain !== undefined) warnMainBranchMismatch(o, projectKey, mainBranch);
   if (branch === mainBranch) {
     addBaselineWarnings(o.warnings, answer.warnings);
     return {

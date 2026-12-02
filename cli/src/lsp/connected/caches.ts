@@ -373,12 +373,7 @@ export class ProfileCache {
     const wanted = this.o.profiles.filter(
       (p) => p.profile !== null && (p.language === '*' || p.language === fileLanguage),
     );
-    const pending: ProfileLoad[] = [];
-    for (const p of wanted) {
-      if (p.profile === null) continue;
-      const load = this.loads.get(p.profile.id) ?? this.start(p.language, p.profile);
-      if (load !== undefined && load.view === null) pending.push(load);
-    }
+    const pending = this.pendingLoads(wanted);
     if (pending.length > 0) {
       const done = await this.waiters.wait(
         Promise.all(pending.map((l) => l.done)).then(() => undefined),
@@ -393,6 +388,17 @@ export class ProfileCache {
     }
     if (views.size === 0) return null;
     return (language: ProfileLanguage) => views.get(language) ?? null;
+  }
+
+  /** The loads of `wanted` that have no view yet; one that is not running is started. */
+  private pendingLoads(wanted: readonly ProjectProfile[]): ProfileLoad[] {
+    const pending: ProfileLoad[] = [];
+    for (const p of wanted) {
+      if (p.profile === null) continue;
+      const load = this.loads.get(p.profile.id) ?? this.start(p.language, p.profile);
+      if (load !== undefined && load.view === null) pending.push(load);
+    }
+    return pending;
   }
 
   /** What a cache that replaces this one uses until its own loads land: the views by language. */

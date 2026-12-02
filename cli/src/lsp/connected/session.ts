@@ -230,10 +230,14 @@ function scoped(
 }
 
 /** The server data of a binding. */
+type Tier = 'full' | 'limited';
+/** What a bind knows when it adopts a binding: a Bound without the caches and bookkeeping. */
+type Adoption = Omit<Bound, 'key' | 'issues' | 'profiles' | 'profilesAt' | 'published'>;
+
 interface Bound {
   api: ConnectedApi;
   origin: string;
-  tier: 'full' | 'limited';
+  tier: Tier;
   version: string;
   resolved: ResolvedBinding;
   /** The branch's quality gate as the binding shows it; null when the server sent no status. */
@@ -562,17 +566,11 @@ export class FolderSession {
     const generation = this.generation;
     const stale = () => this.disposed || generation !== this.generation;
     const inputs = this.inputs;
-    const { serverUrl } = inputs;
-    if (!inputs.serverSet) return this.finish(localBinding(this.uri));
-    if (serverUrl === null) return this.finish(this.state('error', INVALID_URL));
-    const origin = new URL(serverUrl).origin;
-    const ca = this.readCa(inputs);
-    if (ca.error !== null) return this.finish(this.state('error', ca.error));
-    const entry = this.deps.tokens.get(serverUrl);
-    if (entry === null) return this.finish(this.state('signedOut', notSignedIn(origin)));
-    if (entry.token === this.refused) return this.finish(this.state('signedOut', refused(origin)));
+    const target = this.bindTarget(inputs);
+    if (target === null) return;
+    const { serverUrl, origin } = target;
 
-    const api = this.clientFor(serverUrl, ca.pem);
+    const api = this.clientFor(serverUrl, target.ca);
     const signal = this.controller.signal;
     const gate = this.gate;
     const started = gate.begin();
@@ -581,7 +579,7 @@ export class FolderSession {
       if (err instanceof UnreachableError) sawUnreachable = true;
     });
     let version: string | null = null;
-    let tier: 'full' | 'limited' | null = null;
+    let tier: Tier | null = null;
     const answered = () => {
       gate.succeed(started);
       this.retry = false;
@@ -621,9 +619,7 @@ export class FolderSession {
       const reuse = this.reusable(r, tier);
       const profiles = reuse?.fresh === true ? null : await this.profileList(bindApi, r);
       if (stale()) return;
-      // The analysis that answered 404 is found again: not a recovery yet, the backoff goes on.
-      if (analysisKey(r) === this.lostKey) this.retry = false;
-      else answered();
+      this.answeredUnlessLost(r, answered);
       const branchGate = await this.readGate(bindApi, r);
       if (stale()) return;
       this.refused = null;
@@ -638,6 +634,35 @@ export class FolderSession {
     }
   }
 
+  /** The server, its origin and CA file when the folder can bind at all; else the state is set. */
+  private bindTarget(
+    inputs: FolderInputs,
+  ): { serverUrl: string; origin: string; ca: string | undefined } | null {
+    const { serverUrl } = inputs;
+    if (!inputs.serverSet) return this.finishWith(localBinding(this.uri));
+    if (serverUrl === null) return this.finishWith(this.state('error', INVALID_URL));
+    const origin = new URL(serverUrl).origin;
+    const ca = this.readCa(inputs);
+    if (ca.error !== null) return this.finishWith(this.state('error', ca.error));
+    const entry = this.deps.tokens.get(serverUrl);
+    if (entry === null) return this.finishWith(this.state('signedOut', notSignedIn(origin)));
+    if (entry.token === this.refused) {
+      return this.finishWith(this.state('signedOut', refused(origin)));
+    }
+    return { serverUrl, origin, ca: ca.pem };
+  }
+
+  private finishWith(binding: QualorBinding): null {
+    this.finish(binding);
+    return null;
+  }
+
+  /** The analysis that answered 404 found again is not a recovery yet: the backoff goes on. */
+  private answeredUnlessLost(r: ResolvedBinding, answered: () => void): void {
+    if (analysisKey(r) === this.lostKey) this.retry = false;
+    else answered();
+  }
+
   private bindFailed(
     err: unknown,
     o: {
@@ -646,36 +671,14 @@ export class FolderSession {
       origin: string;
       version: string | null;
       /** Null until the version probe answered. */
-      tier: 'full' | 'limited' | null;
+      tier: Tier | null;
       answered: () => void;
     },
   ): void {
     const { origin, version } = o;
     if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
       o.answered();
-      if (err.status === 401 && err.code === 'NOT_SIGNED_IN') {
-        return this.finish(this.state('signedOut', notSignedIn(origin), version));
-      }
-      if (err.status === 401) {
-        // The extension had its chance to send a new token (qualor/tokenExpired) and sent none.
-        this.refused =
-          this.inputs.serverUrl === null
-            ? null
-            : (this.deps.tokens.get(this.inputs.serverUrl)?.token ?? null);
-        return this.finish(this.state('signedOut', refused(origin), version));
-      }
-      // Servers before 0.18 refuse any token but a personal one (M1); on 0.18 a 403 is a scope.
-      if (err.status === 403 && o.tier === 'limited') {
-        return this.finish(this.state('error', refused(origin), version));
-      }
-      const key =
-        keyOf(this.inputs.projectKey) ??
-        keyOf(this.inputs.configKey) ??
-        this.bound?.resolved.project.key ??
-        null;
-      let message = key === null ? noProjectMessage(origin) : notVisible(key, origin);
-      if (err.status === 403 && key === null) message = noProjectList(origin);
-      return this.finish(this.state('error', message, version));
+      return this.finish(this.refusal(err, o.tier, origin, version));
     }
     let why = 'an answer the editor cannot read';
     if (err instanceof ApiError) why = whyFailed(err);
@@ -687,8 +690,43 @@ export class FolderSession {
     this.transient(o.gate, o.started, unreachable(origin, why), version);
   }
 
+  /** The state for a 401, 403 or 404 on the way to the binding. */
+  private refusal(
+    err: ApiError,
+    tier: Tier | null,
+    origin: string,
+    version: string | null,
+  ): QualorBinding {
+    if (err.status === 401 && err.code === 'NOT_SIGNED_IN') {
+      return this.state('signedOut', notSignedIn(origin), version);
+    }
+    if (err.status === 401) {
+      // The extension had its chance to send a new token (qualor/tokenExpired) and sent none.
+      const { serverUrl } = this.inputs;
+      this.refused = serverUrl === null ? null : (this.deps.tokens.get(serverUrl)?.token ?? null);
+      return this.state('signedOut', refused(origin), version);
+    }
+    // Servers before 0.18 refuse any token but a personal one (M1); on 0.18 a 403 is a scope.
+    if (err.status === 403 && tier === 'limited') {
+      return this.state('error', refused(origin), version);
+    }
+    const key =
+      keyOf(this.inputs.projectKey) ??
+      keyOf(this.inputs.configKey) ??
+      this.bound?.resolved.project.key ??
+      null;
+    if (key === null) {
+      return this.state(
+        'error',
+        err.status === 403 ? noProjectList(origin) : noProjectMessage(origin),
+        version,
+      );
+    }
+    return this.state('error', notVisible(key, origin), version);
+  }
+
   /** The caches of the current data, when the analysis is the same (and whether its profile list is fresh). */
-  private reusable(r: ResolvedBinding, tier: 'full' | 'limited'): { fresh: boolean } | null {
+  private reusable(r: ResolvedBinding, tier: Tier): { fresh: boolean } | null {
     const b = this.bound;
     if (b === null || this.renew || b.tier !== tier || b.key !== analysisKey(r)) return null;
     return { fresh: this.deps.now() - b.profilesAt < PROFILE_MAX_AGE_MS };
@@ -741,7 +779,7 @@ export class FolderSession {
 
   /** A bind that reached its project and branch: caches kept or new, the binding sent. */
   private adopt(
-    o: Omit<Bound, 'key' | 'issues' | 'profiles' | 'profilesAt' | 'published'>,
+    o: Adoption,
     reuse: { fresh: boolean } | null,
     profiles: ProjectProfile[] | null,
   ): void {
@@ -758,25 +796,14 @@ export class FolderSession {
       branch !== null &&
       prev.resolved.branch?.id === branch.id &&
       prev.resolved.source === r.source;
-    const issues =
-      reuse !== null && prev !== null
-        ? prev.issues
-        : branch === null
-          ? null
-          : this.issueCache(
-              o.api,
-              branch.id,
-              analysisKey(r),
-              sameIssues ? prev.issues?.snapshot() : undefined,
-            );
-    // Profiles that could not be read again keep the rows already loaded.
-    const keepProfiles = reuse !== null && prev !== null && (reuse.fresh || profiles === null);
-    const profileCache = keepProfiles
-      ? prev.profiles
-      : profiles === null
-        ? null
-        : this.profileCache(o.api, profiles, same ? prev.profiles?.views() : undefined);
-    const profilesAt = keepProfiles ? prev.profilesAt : profiles === null ? 0 : this.deps.now();
+    const issues = this.issuesFor(o, reuse, prev, sameIssues);
+    const { cache: profileCache, at: profilesAt } = this.profilesFor(
+      o,
+      reuse,
+      prev,
+      profiles,
+      same,
+    );
     if (prev !== null && prev.issues !== issues) prev.issues?.dispose();
     if (prev !== null && prev.profiles !== profileCache) prev.profiles?.dispose();
     this.renew = false;
@@ -808,6 +835,41 @@ export class FolderSession {
     });
     if (branch?.lastScannerVersion) this.deps.scannerNotice(this.uri, branch.lastScannerVersion);
     if (reuse === null) this.deps.port.refreshDiagnostics();
+  }
+
+  /** The issue cache of a new binding: the old one when reused, else a new one (or none). */
+  private issuesFor(
+    o: Adoption,
+    reuse: { fresh: boolean } | null,
+    prev: Bound | null,
+    sameIssues: boolean,
+  ): IssueCache | null {
+    if (reuse !== null && prev !== null) return prev.issues;
+    const branch = o.resolved.branch;
+    if (branch === null) return null;
+    return this.issueCache(
+      o.api,
+      branch.id,
+      analysisKey(o.resolved),
+      sameIssues ? prev?.issues?.snapshot() : undefined,
+    );
+  }
+
+  /** The profile cache of a new binding and when its list was read (0: none read). */
+  private profilesFor(
+    o: Adoption,
+    reuse: { fresh: boolean } | null,
+    prev: Bound | null,
+    profiles: ProjectProfile[] | null,
+    same: boolean,
+  ): { cache: ProfileCache | null; at: number } {
+    // Profiles that could not be read again keep the rows already loaded.
+    if (reuse !== null && prev !== null && (reuse.fresh || profiles === null)) {
+      return { cache: prev.profiles, at: prev.profilesAt };
+    }
+    if (profiles === null) return { cache: null, at: 0 };
+    const views = same ? prev?.profiles?.views() : undefined;
+    return { cache: this.profileCache(o.api, profiles, views), at: this.deps.now() };
   }
 
   /** A failure that may pass: no request before the backoff ends; the last good data stays. */
@@ -917,17 +979,16 @@ export class FolderSession {
       return parsed.success ? parsed.data.projectId : null;
     };
     this.asked = true;
-    let answer: Promise<string | null>;
-    try {
-      answer = this.deps.port.selectProject(params, signal).then(read, () => {
+    const ask = async (): Promise<string | null> => {
+      try {
+        return read(await this.deps.port.selectProject(params, signal));
+      } catch {
         this.deps.port.log.debug('qualor/selectProject failed');
         return null;
-      });
-    } catch {
-      answer = Promise.resolve(null);
-    }
+      }
+    };
     // A late answer (after an abort) is ignored.
-    return untilAborted(answer, signal);
+    return untilAborted(ask(), signal);
   }
 
   private issueCache(
