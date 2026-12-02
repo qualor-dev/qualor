@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 import { openApiDocument, serializeOpenApi } from '../../server/src/http/openapi-doc';
 import { VERSION } from '../../server/src/index';
 import {
@@ -126,7 +127,7 @@ describe('setVersion', () => {
   it('sets every location, keeping the rest of each file', () => {
     copy();
     const changed = setVersion(dir, parseVersion('1.4.0'));
-    expect(changed.sort()).toEqual([...ALL_FILES].sort());
+    expect(changed.toSorted(compareCodeUnits)).toEqual(ALL_FILES.toSorted(compareCodeUnits));
     expect(new Set(Object.values(readVersions(dir)))).toEqual(new Set(['1.4.0']));
     expect(versionProblems(readVersions(dir))).toEqual([]);
   });
@@ -292,7 +293,7 @@ describe('the Azure Pipelines examples pin the minor tag of VERSION', () => {
       const p = path.join(dir, file);
       writeFileSync(
         p,
-        text(file).replace(/(scanner(?:-dotnet)?:|imageTag: ')[0-9]+[.][0-9]+/, '$19.9'),
+        text(file).replace(/(?<head>scanner(?:-dotnet)?:|imageTag: ')\d+[.]\d+/, '$<head>9.9'),
       );
       expect(versionProblems(readVersions(dir))[0]).toContain(`${file} 9.9`);
     }
@@ -304,7 +305,7 @@ describe('the Azure Pipelines examples pin the minor tag of VERSION', () => {
     writeFileSync(path.join(dir, file), text(file).replace("imageTag: '", "imageTagX: '"));
     const before = ALL_FILES.map((f) => text(f));
     expect(() => setVersion(dir, parseVersion('0.1.0'))).toThrow(
-      /azure-devops[/]qualor[.]yml: no version found/,
+      /azure-devops\/qualor[.]yml: no version found/,
     );
     expect(ALL_FILES.map((f) => text(f))).toEqual(before);
   });
@@ -330,7 +331,7 @@ describe('the Azure Pipelines examples pin the minor tag of VERSION', () => {
     copy();
     setVersion(dir, parseVersion('1.5.0-rc.1'));
     for (const { file } of AZURE_EXAMPLES) {
-      expect(text(file), file).toMatch(/(?:scanner(?:-dotnet)?:|imageTag: ')1[.]5(?:'|\n)/);
+      expect(text(file), file).toMatch(/(?:scanner(?:-dotnet)?:|imageTag: ')1[.]5['\n]/);
       expect(text(file), file).not.toContain('rc.1');
     }
     expect(versionProblems(readVersions(dir))).toEqual([]);

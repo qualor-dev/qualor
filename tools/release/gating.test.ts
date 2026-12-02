@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { PLAIN_HTTP, signImageArgs } from './cosign';
 import { PUBLISH_OPTIONS, REKOR_FOR_REAL_RELEASES, REQUIRED_SECRETS } from './publish';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 interface Step {
   uses?: string;
@@ -34,8 +35,23 @@ const read = (f: string): string => readFileSync(f, 'utf8');
 const release = parse(read('.github/workflows/release.yml')) as Workflow;
 const WORKFLOWS = readdirSync('.github/workflows').filter((f) => /\.ya?ml$/.test(f));
 /** Anything that publishes, logs in to a registry or signs for real. */
-const PUBLISHING =
-  /docker\s+(login|push)|helm\s+(push|registry\s+login)|buildx[^\n]*(--push|type=registry|push=true)|imagetools\s+create|cosign\s+(sign|attest|upload|attach|copy)|gh\s+release|(npm|pnpm|yarn)\s+publish|release:publish|skopeo|crane\s+(push|copy|cp|tag)|oras\s+(push|login|attach|cp|copy|tag)/;
+const PUBLISHING = new RegExp(
+  [
+    /docker\s+(login|push)/,
+    /helm\s+(push|registry\s+login)/,
+    /buildx[^\n]*(--push|type=registry|push=true)/,
+    /imagetools\s+create/,
+    /cosign\s+(sign|attest|upload|attach|copy)/,
+    /gh\s+release/,
+    /(npm|pnpm|yarn)\s+publish/,
+    /release:publish/,
+    /skopeo/,
+    /crane\s+(push|copy|cp|tag)/,
+    /oras\s+(push|login|attach|cp|copy|tag)/,
+  ]
+    .map((part) => part.source)
+    .join('|'),
+);
 const PINNED = /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/;
 /** release.md §11: the exact condition of the publish job, compared as a whole. */
 const PUBLISH_IF =
@@ -43,7 +59,7 @@ const PUBLISH_IF =
   "github.ref_name == format('v{0}', inputs.version) && " +
   "inputs.confirm == format('publish v{0}', inputs.version)";
 /** Any reference to a secret or to the job token, in any spelling. */
-const SECRET_REF = /\bsecrets\s*(?:\.|\[)|\btoJSON\(\s*secrets\s*\)|\bgithub\.token\b/;
+const SECRET_REF = /\bsecrets\s*[.[]|\btoJSON\(\s*secrets\s*\)|\bgithub\.token\b/;
 /**
  * The one exception outside the publish step (release.md §11): ci.yml's `review` job uploads the
  * analysis to our own server with a project analysis token, which can only upload reports of that
@@ -88,12 +104,11 @@ const CLEAR_TOKEN = { if: 'always()', run: 'az account clear' };
  */
 const AZURE_CLI = /(?:^|[^\w.-])az\s|(?:^|[^\w-])\.azure(?:[/\\\s]|$)|\bAZURE_CONFIG_DIR\b/m;
 /** Every key and string value of a workflow fragment (a step, a job without its steps, …). */
-const texts = (v: unknown): string[] =>
-  typeof v === 'string'
-    ? [v]
-    : typeof v === 'object' && v !== null
-      ? Object.entries(v).flatMap(([k, x]) => [k, ...texts(x)])
-      : [];
+const texts = (v: unknown): string[] => {
+  if (typeof v === 'string') return [v];
+  if (typeof v !== 'object' || v === null) return [];
+  return Object.entries(v).flatMap(([k, x]) => [k, ...texts(x)]);
+};
 /** Actions that publish, log in or release; refused everywhere but PUBLISH_JOB_ACTIONS. */
 const PUBLISHING_ACTION =
   /^(?:docker\/(?:login|build-push|setup-buildx|metadata)-action|softprops\/action-gh-release|ncipollo\/release-action|actions\/(?:create-release|upload-release-asset|github-script)|sigstore\/cosign-installer|goreleaser\/|helm\/chart-releaser-action|JS-DevTools\/npm-publish|pypa\/gh-action-pypi-publish|aws-actions\/amazon-ecr-login|azure\/docker-login|google-github-actions\/)/;
@@ -193,8 +208,8 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     const steps = p?.steps.map((s) => s.run ?? '') ?? [];
     expect(steps.filter((s) => PUBLISHING.test(s))).toEqual(['pnpm release:publish']);
     const publishStep = p?.steps.find((s) => s.run === 'pnpm release:publish');
-    expect(Object.keys(publishStep?.env ?? {}).sort()).toEqual(
-      ['GH_TOKEN', 'QUALOR_RELEASE_CONFIRM', ...REQUIRED_SECRETS].sort(),
+    expect(Object.keys(publishStep?.env ?? {}).sort(compareCodeUnits)).toEqual(
+      ['GH_TOKEN', 'QUALOR_RELEASE_CONFIRM', ...REQUIRED_SECRETS].sort(compareCodeUnits),
     );
     expect(publishStep?.env?.['QUALOR_RELEASE_CONFIRM']).toBe('${{ inputs.confirm }}');
     expect(publishStep?.env?.['GH_TOKEN']).toBe('${{ github.token }}');
@@ -214,8 +229,10 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(read('.github/workflows/release.yml')).toContain(`uses: ${AZURE_LOGIN} # v3.1.0`);
     // The whole job, step by step: nothing may print the token, put it in an environment, cache
     // ~/.azure or run between the login and the signing runs. No step and not the job has an env.
-    expect(Object.keys(s ?? {}).sort()).toEqual(
-      ['environment', 'if', 'permissions', 'runs-on', 'steps', 'timeout-minutes'].sort(),
+    expect(Object.keys(s ?? {}).sort(compareCodeUnits)).toEqual(
+      ['environment', 'if', 'permissions', 'runs-on', 'steps', 'timeout-minutes'].sort(
+        compareCodeUnits,
+      ),
     );
     expect(steps.map(stepShape)).toEqual([
       { uses: 'actions/checkout', with: { 'fetch-depth': 0, 'persist-credentials': false } },
@@ -463,13 +480,12 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
   });
 
   it('never interpolates an expression into a script, nor into a github-script script', () => {
+    const stepScripts = (s: Step): string[] => {
+      const script = typeof s.with?.['script'] === 'string' ? s.with['script'] : '';
+      return [s.run ?? '', script].filter((t) => t.includes('${{'));
+    };
     const scriptProblems = (wf: Workflow): string[] =>
-      Object.values(wf.jobs).flatMap((job) =>
-        job.steps.flatMap((s) => {
-          const script = typeof s.with?.['script'] === 'string' ? s.with['script'] : '';
-          return [s.run ?? '', script].filter((t) => t.includes('${{'));
-        }),
-      );
+      Object.values(wf.jobs).flatMap((job) => job.steps.flatMap(stepScripts));
     for (const [f, wf] of workflowFiles()) expect(scriptProblems(wf), f).toEqual([]);
     // The check reaches actions/github-script's `script:` input.
     const sample = {
@@ -666,7 +682,14 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     // maintainer's (release.md §11).
     [
       'vsce or ovsx publish',
-      /\b(?:vsce|ovsx)\s+(?:publish|unpublish|login|create-namespace)\b|\[\s*[\w.]+,\s*[`'"](?:publish|unpublish|login)[`'"]/,
+      new RegExp(
+        [
+          /\b(?:vsce|ovsx)\s+(?:publish|unpublish|login|create-namespace)\b/,
+          /\[\s*[\w.]+,\s*[`'"](?:publish|unpublish|login)[`'"]/,
+        ]
+          .map((part) => part.source)
+          .join('|'),
+      ),
     ],
     [
       'a push or login argv',
@@ -704,14 +727,18 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     'tools/release/publish.test.ts': [],
     'tools/release/gating.test.ts': UPLOADS.map(([what]) => what),
   };
-  const SCANNED = /\.(?:[cm]?[jt]sx?|sh|bash|py|ya?ml|json|toml)$|(?:^|\/)Dockerfile[^/]*$/;
+  const SCANNED = new RegExp(
+    [/\.(?:[cm]?[jt]sx?|sh|bash|py|ya?ml|json|toml)$/, /(?:^|\/)Dockerfile[^/]*$/]
+      .map((part) => part.source)
+      .join('|'),
+  );
 
   /** Comments may name the commands; code may not. */
   function code(file: string, text: string): string {
     if (/\.[cm]?[jt]sx?$/.test(file)) {
       return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
     }
-    if (/\.json$/.test(file)) return text;
+    if (file.endsWith('.json')) return text;
     return text.replace(/(^|\s)#.*$/gm, '$1');
   }
 

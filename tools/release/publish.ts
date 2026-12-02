@@ -31,6 +31,7 @@ import { parsePushDigest } from './registry';
 import { runTool, toWork, TOOLBOX_IMAGE } from './toolbox';
 import { gitTracks, verifyRelease } from './verify';
 import { currentVersion, gitTag, releasedVersions, type Version } from './version';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 /**
  * `pnpm release:publish` (release.md §11, ruling RE7). Runs only in the `publish` job of
@@ -473,7 +474,7 @@ export async function publish(
 
     // 8. A draft release with exactly those files; download it, verify it, then publish it.
     const files = readdirSync(assets)
-      .sort()
+      .sort(compareCodeUnits)
       .map((f) => path.join(assets, f));
     const tag = gitTag(v);
     must(

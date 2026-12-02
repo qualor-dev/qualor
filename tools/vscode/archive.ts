@@ -33,7 +33,8 @@ function paxPath(data: Buffer): string | undefined {
     const space = data.indexOf(0x20, at);
     if (space < 0) break;
     const length = Number(data.toString('utf8', at, space));
-    if (!(length > 0)) break;
+    // NaN (not a number) ends the walk too, which `length <= 0` alone would not.
+    if (Number.isNaN(length) || length <= 0) break;
     const record = data.toString('utf8', space + 1, at + length - 1);
     if (record.startsWith('path=')) found = record.slice(5);
     at += length;

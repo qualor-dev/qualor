@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { must, REPO_ROOT, run } from './stack';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 /**
  * The Debian source packages of an image (ruling L2): every binary package installed in the
@@ -108,7 +109,7 @@ export function installedSources(
     if (status !== undefined && !status.endsWith(' installed')) continue;
     const m = /^(\S+)(?:\s+\(([^)]+)\))?$/.exec(s['Source'] ?? pkg);
     const key = `${m?.[1] ?? pkg} ${m?.[2] ?? version}`;
-    out.set(key, [...(out.get(key) ?? []), pkg].sort());
+    out.set(key, [...(out.get(key) ?? []), pkg].sort(compareCodeUnits));
   }
   return new Map([...out.entries()].sort(([a], [b]) => compareText(a, b)));
 }
@@ -127,7 +128,7 @@ export function finalStage(dockerfile: string): { base: string; aptPackages: str
   const apt = /apt-get install[^\n]*?--no-install-recommends ((?:[a-z0-9][a-z0-9+.-]* ?)+)/.exec(
     last,
   );
-  const aptPackages = (apt?.[1] ?? '').trim().split(/\s+/).filter(Boolean).sort();
+  const aptPackages = (apt?.[1] ?? '').trim().split(/\s+/).filter(Boolean).sort(compareCodeUnits);
   return { base, aptPackages };
 }
 
@@ -276,7 +277,7 @@ export function imageSources(image: string, dir: string): Map<string, string[]> 
   if (existsSync(statusD)) {
     for (const f of readdirSync(statusD)
       .filter((n) => !n.endsWith('.md5sums'))
-      .sort()) {
+      .sort(compareCodeUnits)) {
       text += `\n\n${readFileSync(path.join(statusD, f), 'utf8')}`;
     }
   }

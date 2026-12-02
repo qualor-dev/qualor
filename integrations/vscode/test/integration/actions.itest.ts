@@ -148,7 +148,7 @@ describe('rule descriptions, transitions and explanations', () => {
     await vscode.commands.executeCommand(COMMANDS.explain, data());
     assert.deepEqual(prompts.progressTitles, ['Asking the AI assistant about ruff:S101…']);
     const html = (await api()).lastPanelHtml('explain');
-    assert.ok(html !== null && html.includes('<code>python -O</code>'));
+    assert.ok(html?.includes('<code>python -O</code>') === true);
     assert.deepEqual(prompts.errors, []);
     assert.deepEqual(last(records(), 'request', AI).params, {
       folderUri: workspaceFolder().uri.toString(),

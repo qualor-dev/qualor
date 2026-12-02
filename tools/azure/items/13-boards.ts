@@ -51,7 +51,7 @@ const FieldInstancesSchema = z.array(
   z.object({ referenceName: z.string(), alwaysRequired: z.boolean().optional() }).loose(),
 );
 
-const used = (f: { referenceName: string; alwaysRequired?: boolean | undefined }): boolean =>
+const used = (f: { referenceName: string; alwaysRequired?: boolean }): boolean =>
   f.alwaysRequired === true || USED_FIELDS.includes(f.referenceName);
 
 /** The used entries of a `fieldInstances` answer, each as it came. */

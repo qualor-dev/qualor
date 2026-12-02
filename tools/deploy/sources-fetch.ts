@@ -35,6 +35,7 @@ import {
   versionProblems,
   type SourceEntry,
 } from './sources';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 /**
  * `pnpm deploy:sources [scanner|server] [--index]`: downloads the pinned corresponding source
@@ -229,8 +230,8 @@ async function fetchImage(image: ImageName): Promise<void> {
   copyFileSync(path.join(REPO_ROOT, readmePath(image)), path.join(out, 'README.md'));
   writeFileSync(path.join(out, 'SHA256SUMS'), sha256sums(entries, debian));
   writeFileSync(path.join(out, 'SOURCES.md'), sourcesIndex(image, entries, debian));
-  const names = readdirSync(out).sort();
-  const expected = [...wanted, ...sideFiles(image)].sort();
+  const names = readdirSync(out).sort(compareCodeUnits);
+  const expected = [...wanted, ...sideFiles(image)].sort(compareCodeUnits);
   if (names.join('\n') !== expected.join('\n')) throw new Error(`unexpected files in ${out}`);
   log(`verified qualor/${image} sources: ${mib(bytes)} in total`);
 }

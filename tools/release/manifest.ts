@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Flavour } from '../deploy/release';
 import type { VsixKind } from '../vscode/targets';
 import type { SignerKind } from './authenticode';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 /** release.md §3: what a release directory holds, written before SHA256SUMS so it is signed too. */
 export interface ImageRecord {
@@ -39,7 +40,7 @@ export function buildManifest(
   input: Omit<ReleaseManifest, 'files'>,
   files: string[],
 ): ReleaseManifest {
-  return { ...input, files: [...files].sort() };
+  return { ...input, files: [...files].sort(compareCodeUnits) };
 }
 
 export function readManifest(dir: string): ReleaseManifest {

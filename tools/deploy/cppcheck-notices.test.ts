@@ -41,7 +41,7 @@ describe('cppcheck licence and source (plan 9D, decision 1)', () => {
 
   it('NOTICE.md names cppcheck, its licence file and its source', () => {
     const notice = readFileSync('deploy/scanner/NOTICE.md', 'utf8');
-    const row = notice.split('\n').find((l) => /^\| cppcheck/.test(l)) ?? '';
+    const row = notice.split('\n').find((l) => l.startsWith('| cppcheck')) ?? '';
     expect(row.split('|').map((c) => c.trim())[2]).toBe(version);
     expect(notice).toContain('GPL-3.0-or-later');
     expect(notice).toContain('CPPCHECK-LICENSE.txt');

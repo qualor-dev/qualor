@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { format, resolveConfig } from 'prettier';
 import { withSyntheticIds } from './record.js';
 import { loadEnvFiles } from './targets.js';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const DEFAULT_DIRS = ['server', 'services'].map((t) =>
@@ -38,7 +39,7 @@ async function main(): Promise<void> {
   if (!salt) throw new Error('AZURE_PROBE_ID_SALT is not set (the salt of the recordings)');
   const dirs = process.argv.length > 2 ? process.argv.slice(2) : DEFAULT_DIRS;
   for (const dir of dirs) {
-    const files = (await readdir(dir)).filter((f) => f.endsWith('.json')).sort();
+    const files = (await readdir(dir)).filter((f) => f.endsWith('.json')).sort(compareCodeUnits);
     let changed = 0;
     for (const f of files) if (await sanitizeFile(path.join(dir, f), salt)) changed++;
     console.log(

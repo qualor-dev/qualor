@@ -13,6 +13,7 @@ import { PMD_EDITOR_JARS } from '../../cli/src/lsp/pmd-launcher';
 import { must, REPO_ROOT, run } from '../deploy/stack';
 import { hostUser } from '../release/toolbox';
 import { zipListing } from '../release/vsix';
+import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 /** What install-sonarjs.sh leaves in its folder besides node_modules. */
 export const SONARJS_FILES = [
@@ -95,7 +96,7 @@ export function linkProblems(dir: string): string[] {
     }
   };
   walk(dir, '');
-  return out.sort();
+  return out.sort(compareCodeUnits);
 }
 
 export interface TreeFile {

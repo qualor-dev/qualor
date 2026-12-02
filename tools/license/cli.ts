@@ -93,10 +93,7 @@ function main(): void {
 }
 
 /** The --features of `sign`, refusing what is no longer signed before any key file is read. */
-function signFeatures(values: {
-  organizations?: string | undefined;
-  features?: string | undefined;
-}): string[] {
+function signFeatures(values: { organizations?: string; features?: string }): string[] {
   // enterprise.md §3.1, §15: keys no longer carry an organisation limit. Refused before any
   // key file is read, so a leftover --organizations never silently signs a key without it.
   if (values.organizations !== undefined) {

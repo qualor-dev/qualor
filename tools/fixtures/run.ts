@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import {
+  compareCodeUnits,
   compareFixture,
   cppcheckVersionSupported,
   DEPENDENCY_ENGINES,
@@ -306,13 +307,13 @@ export function requireAnalyzers(value: string | undefined, warn: (message: stri
 const PENDABLE: readonly Mismatch['kind'][] = ['engine', 'missing-finding'];
 
 export function parsePending(raw: unknown): Record<string, PendingEntry> {
-  const fail = (why: string): never => {
+  const fail: (why: string) => never = (why) => {
     throw new Error(`tools/fixtures/known-pending.json: ${why}`);
   };
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) fail('expected an object');
   const out: Record<string, PendingEntry> = {};
   for (const [name, entry] of Object.entries(raw as Record<string, unknown>)) {
-    const e = entry as { reason?: unknown; kinds?: unknown };
+    const e = entry as { reason?: unknown; kinds?: unknown } | null;
     if (typeof e !== 'object' || e === null || typeof e.reason !== 'string' || e.reason === '') {
       fail(`${name}: needs a non-empty "reason"`);
     }
@@ -430,7 +431,7 @@ export function prepareDotnet(repo: string, env: Record<string, string | undefin
   }
   const solution = readdirSync(repo)
     .filter((n) => n.endsWith('.slnx') || n.endsWith('.sln'))
-    .sort()[0];
+    .sort(compareCodeUnits)[0];
   if (solution === undefined) return 'no .slnx or .sln at the root to build';
   const dotnet = findTool('dotnet', env) ?? 'dotnet';
   const build = spawnSync(dotnet, ['build', '--no-incremental', '-nologo', solution], {
@@ -452,7 +453,7 @@ export function prepareDotnet(repo: string, env: Record<string, string | undefin
  * tool is not installed here; with QUALOR_REQUIRE_ANALYZERS=1 it never is.
  */
 export function exit3Acceptable(
-  engines: readonly { id: string; status: string; reason?: string | null | undefined }[],
+  engines: readonly { id: string; status: string; reason?: string | null }[],
   o: { requireAnalyzers?: boolean; has?: (tool: string) => boolean } = {},
 ): boolean {
   if (o.requireAnalyzers ?? REQUIRE_ANALYZERS) return false;
@@ -471,7 +472,7 @@ const SOURCE_LINE_PROBE_CHARS = 16;
  * cannot run here (the adapters' `unavailable` reasons: "… is not installed", "… needs java",
  * "… needs node"). Every other skip did what the configuration asked.
  */
-function incompleteEngine(e: { id: string; status: string; reason?: string | null | undefined }): boolean {
+function incompleteEngine(e: { id: string; status: string; reason?: string | null }): boolean {
   // 6M: the licence pass puts nothing in GitLab's files, so it never makes them incomplete.
   if (e.id === 'trivy-licenses') return false;
   return (
@@ -585,7 +586,7 @@ function codeQualityEntryProblems(report: Report, fingerprints: readonly string[
   const written = Array.isArray(entries)
     ? entries.map((e) => String((e as { fingerprint?: unknown }).fingerprint))
     : [];
-  if (JSON.stringify([...written].sort()) !== JSON.stringify([...located].sort())) {
+  if (JSON.stringify([...written].sort(compareCodeUnits)) !== JSON.stringify([...located].sort(compareCodeUnits))) {
     problems.push(`Code Quality has ${written.length} entries, the report ${located.length} located findings`);
   }
   return problems;

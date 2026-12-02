@@ -344,9 +344,9 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     const issue = issueOf(arg);
     if (issue === undefined) return;
     // The server and project of the folder that listed the row.
-    const b = this.scope?.binding ?? null;
-    if (b === null || b.serverUrl === null || b.project === null) return;
-    await this.deps.openLink(issueUrl(b.serverUrl, b.project.id, issue.id));
+    const { serverUrl, project } = this.scope?.binding ?? { serverUrl: null, project: null };
+    if (serverUrl === null || project === null) return;
+    await this.deps.openLink(issueUrl(serverUrl, project.id, issue.id));
   }
 
   private async open(arg: unknown): Promise<void> {

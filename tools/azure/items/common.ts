@@ -11,6 +11,7 @@ import { z } from 'zod';
 import type { AzureAuth, AzureClient, AzureResponse } from '../client.js';
 import { LISTED_KINDS, redact, type RedactionTable } from '../record.js';
 import type { QualorIdentity } from '../targets.js';
+import { compareCodeUnits } from '../../../packages/shared/src/rules/dedupe';
 
 /** The policy type id of a Build validation branch policy. */
 export const BUILD_POLICY = '0609b952-1397-4640-95ec-e00a01b2c241';
@@ -1196,7 +1197,7 @@ export function permissionsKey(
   const list = (perms.pipelines ?? [])
     .filter((p) => p.id !== ignoreId)
     .map((p) => `${p.id}:${String(p.authorized)}`)
-    .sort();
+    .sort(compareCodeUnits);
   const all = perms.allPipelines ? String(perms.allPipelines.authorized) : 'none';
   return `allPipelines ${all}; pipelines [${list.join(', ')}]`;
 }

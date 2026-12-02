@@ -196,7 +196,7 @@ export function hyperlinkTo(
  * current one; else the first that is not current, Completed or Removed. Undefined when none is left.
  */
 export function targetState(
-  states: readonly { name: string; category?: string | undefined }[],
+  states: readonly { name: string; category?: string }[],
   current: string,
 ): string | undefined {
   const other = states.filter((s) => s.name.toLowerCase() !== current.toLowerCase());

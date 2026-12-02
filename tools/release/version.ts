@@ -109,8 +109,8 @@ export const VSCODE_EXTENSION_FILE = 'integrations/vscode/package.json';
  * ruling 19, accepted: a pre-release image has only its full tag, so until x.y.0 is out the pin
  * names a tag that does not exist yet).
  */
-const DOCKER_PIN = /^( *QUALOR_SCANNER_IMAGE: qualor[/]scanner(?:-dotnet)?:)([0-9]+[.][0-9]+)()$/m;
-const TASK_PIN = /^( *imageTag: ')([0-9]+[.][0-9]+)(')$/m;
+const DOCKER_PIN = /^( *QUALOR_SCANNER_IMAGE: qualor\/scanner(?:-dotnet)?:)(\d+[.]\d+)$/m;
+const TASK_PIN = /^( *imageTag: ')(\d+[.]\d+)(')$/m;
 export const AZURE_EXAMPLES: readonly { file: string; pin: RegExp }[] = [
   { file: 'integrations/azure-devops/qualor-docker.yml', pin: DOCKER_PIN },
   { file: 'integrations/azure-devops/qualor-dotnet-docker.yml', pin: DOCKER_PIN },
@@ -127,7 +127,7 @@ export const ENTERPRISE_OPENAPI_FILE = 'enterprise/openapi.json';
 
 const PACKAGE_VERSION = /^(\s*"version":\s*")([^"]*)(")/m;
 const CONSTANT = /^(export const VERSION = ')([^']*)(';)$/m;
-const CHART_VERSION = /^(version: )(\S+)()$/m;
+const CHART_VERSION = /^(version: )(\S+)$/m;
 /**
  * Prettier writes the chart's appVersion single-quoted (singleQuote); either quote is accepted, as
  * long as it closes with the quote it opened with (the lookahead).
@@ -197,7 +197,11 @@ function replaced(root: string, file: string, patterns: RegExp[], v: Version): s
   let text = read(root, file);
   for (const p of patterns) {
     if (!p.test(text)) throw new Error(`${file}: no version found (${p.source})`);
-    text = text.replace(p, (_m, a: string, _old: string, b: string) => `${a}${v.text}${b}`);
+    // What follows the old version in the match is kept as it is (a closing quote, or nothing).
+    text = text.replace(
+      p,
+      (m: string, a: string, old: string) => `${a}${v.text}${m.slice(a.length + old.length)}`,
+    );
   }
   return text;
 }
