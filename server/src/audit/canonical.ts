@@ -1,3 +1,5 @@
+import { compareCodeUnits } from '@qualor/shared';
+
 export type AuditJson =
   string | number | boolean | null | AuditJson[] | { [key: string]: AuditJson };
 
@@ -77,8 +79,8 @@ export function canonicalJson(value: AuditJson): string {
   if (proto !== Object.prototype && proto !== null) {
     throw new TypeError('audit values may hold plain objects only');
   }
-  // Array.prototype.sort without a comparator compares UTF-16 code units.
-  const keys = Object.keys(value).sort();
+  // UTF-16 code-unit order, which is what Array.prototype.sort without a comparator gives.
+  const keys = Object.keys(value).sort(compareCodeUnits);
   const parts: string[] = [];
   for (const key of keys) {
     const item = value[key];

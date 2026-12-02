@@ -72,8 +72,11 @@ const LONE_SURROGATES = new RegExp(LONE_SURROGATE_SOURCE, 'g');
  * before it and closing marks after it. The other kinds of number (①, ², ½, Ⅷ) are no digits to a
  * provider, and a commit hash beside one is still a hash it links: they are no plain core.
  */
-const PROSE_WORD =
-  /^[("“‘]?((?:\p{L}\p{M}*|\p{Nd})+(?:['’-](?:\p{L}\p{M}*|\p{Nd})+)*)([.,;:!?)"”’…。।]*)$/u;
+const PROSE_UNIT = String.raw`(?:\p{L}\p{M}*|\p{Nd})`;
+const PROSE_WORD = new RegExp(
+  String.raw`^[("“‘]?(${PROSE_UNIT}+(?:['’-]${PROSE_UNIT}+)*)([.,;:!?)"”’…。।]*)$`,
+  'u',
+);
 /** The mark a plain word may open with, and the ones it may end in. */
 const PROSE_OPENERS = '("“‘';
 /** ... with the full stops of CJK (。) and of Devanagari (।), which close a sentence as `.` does. */

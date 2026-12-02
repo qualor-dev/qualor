@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from '../../http/trailing-slash';
 /**
  * Azure DevOps address rules: which deployment a base URL is, whether its shape is right, and the
  * web URLs. Pure helpers, no I/O.
@@ -31,7 +32,7 @@ export function azureDeployment(normalisedBaseUrl: string): AzureDeployment {
 export function azureBaseUrlProblem(normalised: string): string | null {
   const url = new URL(normalised);
   const host = url.hostname.toLowerCase();
-  const path = url.pathname.replace(/\/+$/, '');
+  const path = trimTrailingSlashes(url.pathname);
   const segments = path === '' ? [] : path.slice(1).split('/');
   const emptySegment = segments.includes('');
   if (!isServicesHost(host)) return segments.length > 0 && !emptySegment ? null : SERVER_HINT;
@@ -79,12 +80,12 @@ export function azureIdentitiesBase(
   const url = new URL(normalisedBaseUrl);
   const host = url.hostname.toLowerCase();
   if (host === 'dev.azure.com')
-    return `https://vssps.dev.azure.com${url.pathname.replace(/\/+$/, '')}`;
+    return `https://vssps.dev.azure.com${trimTrailingSlashes(url.pathname)}`;
   const label = host.slice(0, -'.visualstudio.com'.length);
   return `https://${label}.vssps.visualstudio.com`;
 }
 
 /** Where Azure DevOps posts service hooks for a connection: Qualor's public URL plus the route. */
 export function azureWebhookUrl(publicUrl: string, connectionId: string): string {
-  return `${publicUrl.replace(/\/+$/, '')}/api/v0/azure-devops/webhooks/${connectionId}`;
+  return `${trimTrailingSlashes(publicUrl)}/api/v0/azure-devops/webhooks/${connectionId}`;
 }

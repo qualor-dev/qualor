@@ -422,7 +422,7 @@ function afterFailure(
   if (first && refusedForTools(err, input.tools)) return failed('provider_no_tools');
   if (err.failure === 'timeout' || err.failure === 'bad_answer') charge(guessedInput(sent));
   const wait = retryWait(err, retried);
-  return wait === null ? failed('provider_error') : wait;
+  return wait ?? failed('provider_error');
 }
 
 /** How the review's time stands for a conversation (`limits.deadline`): what `Talk` answers. */
@@ -758,8 +758,8 @@ class Talk {
     if (!allowance || this.cap === undefined) return base;
     const room = Math.min(allowance, Math.max(0, this.cap - windowGuessedInput(base)));
     if (room > 0) return { ...base, reasoningAllowance: room };
-    const { reasoningAllowance: _none, ...rest } = base;
-    void _none;
+    const rest = { ...base };
+    delete rest.reasoningAllowance;
     return rest;
   };
 

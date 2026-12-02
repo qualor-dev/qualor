@@ -94,7 +94,10 @@ export function projectHookState(
     if (!found) return 'missing';
     states.push(hookState(found.status));
   }
-  return states.reduce((worst, s) => (SEVERITY[s] > SEVERITY[worst] ? s : worst));
+  return states.reduce<ProjectHookState>(
+    (worst, s) => (SEVERITY[s] > SEVERITY[worst] ? s : worst),
+    'enabled',
+  );
 }
 
 /** Azure DevOps' own HTTP 400 or 403 (no right to edit subscriptions, a rejected input), not a transport refusal. */

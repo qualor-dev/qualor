@@ -419,7 +419,7 @@ async function planAiCreations(
   const creations: ThreadCreation[] = [];
   for (const issue of ai.create) {
     const place = added.get(issue.path);
-    if (place === undefined || !place.has(issue.anchorLine)) continue;
+    if (!place?.has(issue.anchorLine)) continue;
     const suggestion = await liveSuggestion(ctx.db, ctx.branchId, ai.head, issue, place);
     const note = aiFindingNote('github', issue, suggestion, ctx.issueUrl(issue.id));
     if (!postsAiThread(issue, note)) continue;

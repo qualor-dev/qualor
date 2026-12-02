@@ -7,9 +7,9 @@ import { AzureDevOpsClient } from './client';
 import { azureMayTriage, azureRightsReadable, azureTriageRight } from './rights';
 
 const MARKER = 'azure-answer-marker-91c2';
-const ACL = /[/]_apis[/]accesscontrollists[/]/;
-const IDENTITIES = /[/]_apis[/]identities$/;
-const REPOSITORY = /[/]_apis[/]git[/]repositories[/][^/]+$/;
+const ACL = /\/_apis\/accesscontrollists\//;
+const IDENTITIES = /\/_apis\/identities$/;
+const REPOSITORY = /\/_apis\/git\/repositories\/[^/]+$/;
 
 let fake: FakeAzureDevOps;
 let untrust: () => void;
@@ -230,7 +230,9 @@ describe('azureRightsReadable', () => {
   it('is true when the identity and the repository’s permissions can be read', async () => {
     fake.clearRequests();
     expect(await azureRightsReadable(clientOf(), repository(), fake.patUser.id)).toBe(true);
-    expect(fake.requests.map((r) => r.path).filter((p) => IDENTITIES.test(p))).toHaveLength(1);
+    expect(
+      fake.requests.map((r) => r.path).filter((p) => p.endsWith('/_apis/identities')),
+    ).toHaveLength(1);
     expect(fake.requests.map((r) => r.path).filter((p) => ACL.test(p))).toHaveLength(1);
   });
 

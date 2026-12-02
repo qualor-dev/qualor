@@ -579,8 +579,9 @@ export async function renderPortfolioPdf(
     fontsDir: options.fontsDir,
   });
   const layout = new Layout(doc, deadline);
+  due();
+  cover(layout, overview, options);
   const sections = [
-    () => cover(layout, overview, options),
     () => totals(layout, overview),
     () => trend(layout, overview),
     () => organizations(layout, overview),

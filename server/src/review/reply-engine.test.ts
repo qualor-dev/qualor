@@ -177,20 +177,12 @@ function dataOf(conversation: LlmConversation | undefined) {
 
 describe('allowedVerdicts', () => {
   it('is every verdict for an open AI finding the people may change, and keep alone for any other', () => {
-    expect(allowedVerdicts(aiIssue(), true)).toEqual(ALL);
+    expect(allowedVerdicts(aiIssue())).toEqual(ALL);
     // An analyzer's finding is explained, never closed; so is a finding that is no longer open.
-    expect(allowedVerdicts(analyzerIssue(), true)).toEqual(['keep']);
+    expect(allowedVerdicts(analyzerIssue())).toEqual(['keep']);
     for (const status of ['resolved', 'wont_fix', 'false_positive', 'closed'] as const) {
-      expect(allowedVerdicts(aiIssue({ status }), true), status).toEqual(['keep']);
-      expect(allowedVerdicts(analyzerIssue({ status }), true), status).toEqual(['keep']);
-    }
-  });
-
-  it('is keep alone when the people who replied may not change the status, whatever the finding', () => {
-    expect(allowedVerdicts(aiIssue(), false)).toEqual(['keep']);
-    expect(allowedVerdicts(analyzerIssue(), false)).toEqual(['keep']);
-    for (const status of ['resolved', 'wont_fix', 'false_positive', 'closed'] as const) {
-      expect(allowedVerdicts(aiIssue({ status }), false), status).toEqual(['keep']);
+      expect(allowedVerdicts(aiIssue({ status })), status).toEqual(['keep']);
+      expect(allowedVerdicts(analyzerIssue({ status })), status).toEqual(['keep']);
     }
   });
 });

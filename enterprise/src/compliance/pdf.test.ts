@@ -166,7 +166,7 @@ describe('renderPdf (4E-1 §2.5)', () => {
         .map((c) => c.replace(/[.*+?^${}()|[\]\\-]/g, (m) => `\\${m}`))
         .join('\\s*'),
     );
-    const found = text.match(spaced)?.[0];
+    const found = spaced.exec(text)?.[0];
     expect(found).toBeDefined();
     expect(found!.match(/\s+/g)?.length ?? 0).toBeLessThanOrEqual(1);
     expect(text).toContain('CVE-2021-44228');

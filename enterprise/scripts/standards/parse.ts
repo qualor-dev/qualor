@@ -25,7 +25,7 @@ export function parseOwaspTop10Markdown(md: string, id: string): ParsedCategory 
   const start = lines.findIndex((l) => /^#{1,6}\s+List of Mapped CWEs\s*$/.test(l));
   if (start === -1) throw new Error(`${id}: no "List of Mapped CWEs" section`);
   const next = lines.findIndex((l, i) => i > start && /^#{1,6}\s/.test(l));
-  const section = lines.slice(start + 1, next === -1 ? undefined : next).join('\n');
+  const section = lines.slice(start + 1, next === -1 ? lines.length : next).join('\n');
   const cwe = uniqueSorted([...section.matchAll(/CWE-(\d+)/g)].map((m) => Number(m[1])));
   if (cwe.length === 0) throw new Error(`${id}: "List of Mapped CWEs" lists no CWE`);
   return { id, title, cwe };

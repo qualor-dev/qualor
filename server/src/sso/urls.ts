@@ -1,4 +1,5 @@
 import { baseUrlProblem } from '../scm/url';
+import { trimTrailingSlashes } from '../http/trailing-slash';
 
 export interface SsoUrls {
   /** OIDC: the redirect URI registered at the IdP. */
@@ -14,7 +15,7 @@ export interface SsoUrls {
 
 /** spec §4.1: every URL an IdP needs, from QUALOR_PUBLIC_URL (never from a Host header). */
 export function ssoUrls(publicUrl: string, connectionId: string): SsoUrls {
-  const base = publicUrl.replace(/\/+$/, '');
+  const base = trimTrailingSlashes(publicUrl);
   const metadata = `${base}/api/v0/ee/sso/saml/${connectionId}/metadata`;
   return {
     redirectUri: `${base}/api/v0/ee/sso/oidc/${connectionId}/callback`,

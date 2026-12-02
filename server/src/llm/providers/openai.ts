@@ -6,9 +6,10 @@ import type { SseEvent } from './sse';
 import {
   answerAsker,
   cutShort,
-  errorInStream,
   eventOf,
+  failedInStream,
   notUnderstood,
+  refusedInStream,
   serverFailed,
   withinAnswerCap,
   type StreamWire,
@@ -270,7 +271,7 @@ function foldChunk(state: ChatState, event: SseEvent): void {
   const { data } = eventOf(event);
   const error = event.event === 'error' ? (data?.error ?? data) : data?.error;
   if (event.event === 'error' || (error !== undefined && error !== null)) {
-    throw errorInStream(serverFailed(error));
+    throw serverFailed(error) ? failedInStream() : refusedInStream();
   }
   const parsed = chunkSchema.safeParse(data);
   if (!parsed.success) throw notUnderstood();

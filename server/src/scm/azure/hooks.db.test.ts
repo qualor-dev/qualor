@@ -843,7 +843,7 @@ describe('Azure DevOps service hook subscriptions (sub-plan 5, task 7)', () => {
       await mapRepository(h, 'hooks/fw4', id, api);
       fake.clearRequests();
       expect(await testOf()).toMatchObject({ ok: true, missingAccess: [] });
-      expect(fake.requests.filter((r) => IDENTITIES.test(r.path))).toHaveLength(1);
+      expect(fake.requests.filter((r) => r.path.endsWith('/_apis/identities'))).toHaveLength(1);
       expect(fake.requests.filter((r) => ACL.test(r.path))).toHaveLength(1);
       for (const [path, status] of [
         [IDENTITIES, 403],

@@ -163,7 +163,7 @@ export async function decorateRun(db: Executor, run: RunRef, logger: Logger): Pr
     .innerJoin(projects, eq(projects.id, analyses.projectId))
     .innerJoin(scmConnections, eq(scmConnections.id, projects.scmConnectionId))
     .where(eq(analyses.id, run.analysisId));
-  if (found === undefined || found.ref === null) return;
+  if (!found?.ref) return;
   const where = { runId: run.id, analysisId: run.analysisId };
   const stored = readScmContext(found.scmContext);
   if (stored.kind !== 'ok') {

@@ -96,7 +96,7 @@ export class MaskedText {
   /** The line `index` (from 0), with a carriage return it ends in; the empty line past the end. */
   line(index: number): string {
     if (index < 0 || index >= this.lineCount) return '';
-    return this.text.slice(this.starts[index], (this.starts[index + 1] ?? 0) - 1);
+    return this.text.slice(this.starts[index] ?? 0, (this.starts[index + 1] ?? 0) - 1);
   }
 
   /** The length of the line `index`, in characters. */

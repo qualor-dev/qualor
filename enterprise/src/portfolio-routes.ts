@@ -9,6 +9,7 @@ import type {
   PortfolioScopeInput,
 } from '@qualor/server/plugin-contract';
 import { RenderTimeoutError } from './pdf/layout';
+import { fileNamePart } from './file-key';
 import { portfolioCsv } from './portfolio/csv';
 import { PDF_PROJECTS_MAX, renderPortfolioPdf } from './portfolio/pdf';
 
@@ -36,7 +37,7 @@ const scopeShape = {
   scope: z.enum(['organization', 'all']),
   organizationId: z.uuid().optional(),
 };
-type ScopeQuery = { scope: 'organization' | 'all'; organizationId?: string | undefined };
+type ScopeQuery = { scope: 'organization' | 'all'; organizationId?: string };
 const oneScope = (q: ScopeQuery): boolean =>
   (q.scope === 'organization') === (q.organizationId !== undefined);
 const ONE_SCOPE = {
@@ -157,10 +158,7 @@ function inputOf(q: ScopeQuery): PortfolioScopeInput {
 /** The organisation key for a file name, in [a-z0-9-], or `all`. */
 function fileKey(organizationKey: string | null): string {
   if (organizationKey === null) return 'all';
-  const key = organizationKey
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+  const key = fileNamePart(organizationKey);
   return key === '' ? 'organization' : key;
 }
 

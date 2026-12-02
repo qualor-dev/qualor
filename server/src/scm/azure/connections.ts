@@ -1,4 +1,4 @@
-import { assertNever } from '@qualor/shared';
+import { assertNever, compareCodeUnits } from '@qualor/shared';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { decryptSecret, encryptionKey } from '../../crypto/secrets';
 import type { Executor } from '../../db/client';
@@ -35,6 +35,7 @@ import {
   azureIdentitiesBase,
   type AzureDeployment,
 } from './url';
+import { trimTrailingSlashes } from '../../http/trailing-slash';
 
 /**
  * Azure DevOps connections (design §7.1, §7.2): what the connection API checks and stores for
@@ -406,7 +407,7 @@ function credentialOf(
 function targetOf(baseUrl: string, deps: ScmDeps): string {
   const origin = deps.azureTestOrigin;
   if (origin === null || azureDeployment(baseUrl) !== 'services') return baseUrl;
-  return `${origin}${new URL(baseUrl).pathname}`.replace(/\/+$/, '');
+  return trimTrailingSlashes(`${origin}${new URL(baseUrl).pathname}`);
 }
 
 /** Tests only: the path the fake serves the identities host (`vssps.…`) under, on the test origin. */
@@ -422,7 +423,7 @@ function identitiesTargetOf(baseUrl: string, deps: ScmDeps): string {
   const origin = deps.azureTestOrigin;
   if (origin !== null && deployment === 'services') {
     const path = new URL(baseUrl).pathname;
-    return `${origin}${AZURE_TEST_IDENTITIES_PREFIX}${path}`.replace(/\/+$/, '');
+    return trimTrailingSlashes(`${origin}${AZURE_TEST_IDENTITIES_PREFIX}${path}`);
   }
   return azureIdentitiesBase(baseUrl, deployment);
 }
@@ -740,7 +741,7 @@ export function mappedAzureProjects(
   const projectIds = repositories
     .filter((r) => wanted.has(r.id.toLowerCase()))
     .map((r) => r.projectId.toLowerCase());
-  return [...new Set(projectIds)].sort();
+  return [...new Set(projectIds)].sort(compareCodeUnits);
 }
 
 /** Qualor's hook state per mapped Azure project; null when the subscriptions cannot be read. */

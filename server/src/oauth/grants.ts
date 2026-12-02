@@ -649,16 +649,8 @@ export async function refresh(
     // Contract C1, design §7.2: a client whose response was lost, or that raced itself, presents
     // the token again. For REFRESH_REUSE_GRACE_SECONDS after the rotation that is not theft: the
     // presentation gets a pair of its own, and the window stays where the first rotation put it.
-    if (token.replacedBy !== null && !(await replacedWithinGrace(tx, token.replacedBy, now))) {
-      if (await revokeGrant(tx, token.grantId, null, now)) {
-        await onRevoked?.(tx, { id: token.grantId, clientId, reason: 'refresh_reuse' });
-        return {
-          ...INVALID,
-          revokedGrant: { id: token.grantId, clientId, reason: 'refresh_reuse' },
-        };
-      }
-      return INVALID;
-    }
+    const reused = await refusedReuse(tx, token, clientId, now, onRevoked);
+    if (reused) return reused;
     if (token.revokedAt || token.expiresAt.getTime() <= now.getTime()) return INVALID;
     const grant = await liveGrant(tx, token.grantId, now);
     if (!grant) return INVALID;
@@ -668,12 +660,8 @@ export async function refresh(
       return INVALID;
     }
     const granted = grant.scopes as OAuthScope[];
-    if (input.resource !== null && !resourceAllowed(input.resource, granted, input.resources)) {
-      return { ok: false, error: 'invalid_target' };
-    }
-    if (input.scopes && !input.scopes.every((s) => granted.includes(s))) {
-      return { ok: false, error: 'invalid_scope' };
-    }
+    const narrower = refusedBeyondGrant(input, granted);
+    if (narrower) return narrower;
     const pair = await issuePair(tx, grant, now);
     if (token.replacedBy === null) {
       await tx
@@ -696,6 +684,48 @@ export async function refresh(
       grantId: grant.id,
     };
   });
+}
+
+/**
+ * The refusal of a refresh token that was already rotated away, outside the grace window: that is
+ * reuse, so the grant is revoked (contract C1, design §7.2). Null when the token is not a reuse.
+ */
+async function refusedReuse(
+  tx: Executor,
+  token: { replacedBy: string | null; grantId: string },
+  clientId: string,
+  now: Date,
+  onRevoked: OnGrantRevoked | undefined,
+): Promise<TokenResult | null> {
+  if (token.replacedBy === null || (await replacedWithinGrace(tx, token.replacedBy, now))) {
+    return null;
+  }
+  if (await revokeGrant(tx, token.grantId, null, now)) {
+    await onRevoked?.(tx, { id: token.grantId, clientId, reason: 'refresh_reuse' });
+    return {
+      ...INVALID,
+      revokedGrant: { id: token.grantId, clientId, reason: 'refresh_reuse' },
+    };
+  }
+  return INVALID;
+}
+
+/** The refusal of a refresh that asks for a resource or a scope the grant does not cover, or null. */
+function refusedBeyondGrant(
+  input: {
+    scopes: OAuthScope[] | null;
+    resource: string | null;
+    resources: Pick<McpUrls, 'resource' | 'apiResource'>;
+  },
+  granted: OAuthScope[],
+): TokenResult | null {
+  if (input.resource !== null && !resourceAllowed(input.resource, granted, input.resources)) {
+    return { ok: false, error: 'invalid_target' };
+  }
+  if (input.scopes && !input.scopes.every((s) => granted.includes(s))) {
+    return { ok: false, error: 'invalid_scope' };
+  }
+  return null;
 }
 
 /**

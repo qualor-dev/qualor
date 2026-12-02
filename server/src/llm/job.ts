@@ -127,7 +127,7 @@ export interface LlmJobDeps {
   secretKey: string;
   internalHosts: ReadonlySet<string>;
   runtime: LlmRuntime;
-  logger?: WorkerLogger | undefined;
+  logger?: WorkerLogger;
   version: string;
   /**
    * The edition's limits, read on every job (enterprise.md §7): an automatic request is sent
@@ -195,12 +195,14 @@ export function scrub(text: string, key: string | null): string {
  * the key with JSON escapes (`\u0073k-…`), which the scrub of the raw text cannot see.
  */
 function scrubStrings<T>(value: T, key: string | null): T {
-  if (typeof value === 'string') return scrub(value, key) as T;
-  if (Array.isArray(value)) return value.map((v: unknown) => scrubStrings(v, key)) as T;
+  return scrubValue(value, key) as T;
+}
+
+function scrubValue(value: unknown, key: string | null): unknown {
+  if (typeof value === 'string') return scrub(value, key);
+  if (Array.isArray(value)) return value.map((v: unknown) => scrubValue(v, key));
   if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, scrubStrings(v, key)]),
-    ) as T;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubValue(v, key)]));
   }
   return value;
 }

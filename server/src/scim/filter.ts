@@ -27,7 +27,7 @@ export const MAX_FILTER_VALUE_LENGTH = 512;
  * nested quantifiers.
  */
 const SHAPE =
-  /^[ \t]*(emails\[type eq "work"\]\.value|[A-Za-z][A-Za-z0-9.]*)[ \t]+eq[ \t]+("(?:[^"\\]|\\.)*")[ \t]*$/i;
+  /^[ \t]*(emails\[type eq "work"\]\.value|[a-z][a-z0-9.]*)[ \t]+eq[ \t]+("(?:[^"\\]|\\.)*")[ \t]*$/i;
 const BLANK = /^[ \t]*$/;
 
 /**

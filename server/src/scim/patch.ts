@@ -157,8 +157,12 @@ interface Path {
 /** A well-formed path outside the core schema (an extension attribute): ignored. */
 const URN_PATH = /^urn:[A-Za-z0-9:.-]+:[A-Za-z][A-Za-z0-9.]*$/;
 /** RFC 7644 §3.5.2's path, with at most one comparison in a value filter. Linear. */
-const PLAIN_PATH =
-  /^([A-Za-z][\w-]*)(?:\[[ \t]*([A-Za-z][\w-]*)[ \t]+([A-Za-z]{2})[ \t]+("(?:[^"\\]|\\.)*"|true|false|null|-?\d{1,20}(?:\.\d{1,20})?)[ \t]*\])?(?:\.([A-Za-z][\w-]*))?$/i;
+const NAME = String.raw`[a-z][\w-]*`;
+const JSON_STRING = String.raw`"(?:[^"\\]|\\.)*"`;
+const FILTER_VALUE = String.raw`${JSON_STRING}|true|false|null|-?\d{1,20}(?:\.\d{1,20})?`;
+const VALUE_FILTER = String.raw`\[[ \t]*(${NAME})[ \t]+([a-z]{2})[ \t]+(${FILTER_VALUE})[ \t]*\]`;
+// Groups: 1 the attribute, 2 to 4 the filter's attribute, operator and value, 5 the sub-attribute.
+const PLAIN_PATH = new RegExp(String.raw`^(${NAME})(?:${VALUE_FILTER})?(?:\.(${NAME}))?$`, 'i');
 /** Names of `Object.prototype` members: never an attribute name, in any segment, in any case. */
 const FORBIDDEN_NAMES: ReadonlySet<string> = new Set([
   'constructor',

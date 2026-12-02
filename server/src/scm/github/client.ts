@@ -40,7 +40,7 @@ const NODE_ID = /^[\x21-\x7e]{1,255}$/;
 export const SECONDARY_LIMIT_SECONDS = 60;
 export const GITHUB_API_VERSION = '2022-11-28';
 /** A pull request number, 1–10 digits (the only form sent in a path). */
-export const GITHUB_PR_NUMBER = /^[0-9]{1,10}$/;
+export const GITHUB_PR_NUMBER = /^\d{1,10}$/;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /**
  * github.md §4: what an installation token may do, and nothing more. Every token asks for these;
@@ -567,7 +567,7 @@ function githubMessage(body: Buffer, secrets: readonly string[]): string | null 
  * (`providerMessage`).
  */
 function graphqlFailure(
-  error: { type?: string | undefined; message?: unknown },
+  error: { type?: string; message?: unknown },
   secrets: readonly string[],
   headers: IncomingHttpHeaders,
   nowMs: number,
@@ -1246,7 +1246,7 @@ export class GitHubClient {
   }
 
   private secretName(name: string): string {
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(name)) throw this.invalid(GITHUB_TEXT.secretName);
+    if (!/^[A-Za-z_]\w{0,99}$/.test(name)) throw this.invalid(GITHUB_TEXT.secretName);
     return name;
   }
 

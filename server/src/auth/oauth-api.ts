@@ -43,7 +43,7 @@ export function apiBearerScopes(
   request: { method: string; url: string | undefined; params: unknown },
 ): TokenScope[] {
   const { method, url, params } = request;
-  if (apiScopes.length === 0 || url === undefined || !url.startsWith(API_PREFIX)) {
+  if (apiScopes.length === 0 || !url?.startsWith(API_PREFIX)) {
     throw unauthenticated();
   }
   if (READS.has(method)) return ['read'];

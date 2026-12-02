@@ -76,7 +76,7 @@ export async function resolveClient(deps: ClientDeps, clientId: string): Promise
     return { ok: true, client: row };
   }
   if (!deps.policy.cimd) return { ok: false, error: 'cimd_disabled' };
-  if (row && row.expiresAt && row.expiresAt.getTime() > now.getTime()) {
+  if (row?.expiresAt && row.expiresAt.getTime() > now.getTime()) {
     return { ok: true, client: row };
   }
   if (deps.allowFetch && !deps.allowFetch()) return { ok: false, error: 'cimd_rate_limited' };

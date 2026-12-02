@@ -12,6 +12,7 @@ import { assembleReport, DETAIL_LIMIT, parseCanonical } from './compliance/assem
 import { csvRows } from './compliance/csv';
 import { renderPdf } from './compliance/pdf';
 import { RenderTimeoutError } from './pdf/layout';
+import { fileNamePart } from './file-key';
 import { standardRefs } from './compliance/standard';
 
 const BUILD_QUEUE = 'ee.compliance.build';
@@ -133,10 +134,7 @@ const AUDIT_ANCHOR =
 
 /** The scope's key for a file name: the project key, or the organisation key, in [a-z0-9-]. */
 function scopeKey(view: ComplianceReportView): string {
-  const key = (view.project?.key ?? view.organization.key)
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+  const key = fileNamePart(view.project?.key ?? view.organization.key);
   return key === '' ? 'report' : key;
 }
 

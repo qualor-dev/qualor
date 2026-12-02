@@ -125,7 +125,7 @@ export async function maskedHead(
   deps: ReviewPrepareDeps,
 ): Promise<MaskedText | null> {
   const known = change?.text ?? deps.files.keptText(path);
-  if (known !== null && known !== undefined) return known;
+  if (known !== null) return known;
   if (deps.masker.exhausted) return null;
   try {
     const file = await deps.files.file(path, deps.budget);

@@ -13,7 +13,7 @@ import {
 } from './url';
 
 /** The id of an Azure DevOps pull request, as an Azure analysis names its branch (digits only). */
-export const AZURE_PR_ID = /^[0-9]{1,10}$/;
+export const AZURE_PR_ID = /^\d{1,10}$/;
 
 /** Azure DevOps design §7.4, as for GitLab: every request has 10 s in all ... */
 export const AZURE_TIMEOUT_MS = 10_000;
@@ -721,7 +721,7 @@ const workItemTypeCategoryList = z.looseObject({
 });
 interface ClassificationNodeAnswer {
   path: string;
-  children?: ClassificationNodeAnswer[] | null | undefined;
+  children?: ClassificationNodeAnswer[] | null;
 }
 /** `children` only when the node has some (probe item 30a). */
 const classificationNode: z.ZodType<ClassificationNodeAnswer> = z.lazy(() =>

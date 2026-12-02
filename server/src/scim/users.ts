@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@qualor/shared';
 import { and, asc, count, eq, inArray, isNotNull, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import type { AuditEventInput } from '../audit/recorder';
 import { SYSTEM_ACTOR } from '../audit/recorder';
@@ -127,7 +128,7 @@ const notFoundUser = () => new ScimError(404, null, 'User not found');
  * (LOCKS.projectGrants); LOCKS.instanceAdmins, when taken, comes first of all.
  */
 export async function lockPeople(tx: Executor, identityIds: Iterable<string>): Promise<void> {
-  for (const id of [...new Set(identityIds)].sort()) {
+  for (const id of [...new Set(identityIds)].sort(compareCodeUnits)) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCKS.scimSync}, hashtext(${id}))`);
   }
 }
@@ -175,14 +176,14 @@ export async function lockSyncTargets(
       );
     for (const m of managedProjects) projectIds.add(m.projectId);
   }
-  for (const id of [...orgs].sort()) {
+  for (const id of [...orgs].sort(compareCodeUnits)) {
     await tx
       .select({ id: organizations.id })
       .from(organizations)
       .where(eq(organizations.id, id))
       .for('no key update');
   }
-  for (const id of [...projectIds].sort()) {
+  for (const id of [...projectIds].sort(compareCodeUnits)) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCKS.projectGrants}, hashtext(${id}))`);
   }
 }

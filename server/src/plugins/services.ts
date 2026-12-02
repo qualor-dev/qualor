@@ -60,9 +60,9 @@ export interface SupportServiceInputs {
   /** The server's migrations folder, for the pending count. */
   migrationsDir: string | null;
   /** This replica's log tail (main.ts's buffer). */
-  logBuffer?: LogBuffer | undefined;
+  logBuffer?: LogBuffer;
   /** The SCM worker's runtime in this process, for the circuits. */
-  scmRuntime?: Pick<ScmRuntime, 'circuit' | 'health'> | undefined;
+  scmRuntime?: Pick<ScmRuntime, 'circuit' | 'health'>;
   /** Tests inject a small cap. */
   maxBytes?: number;
 }
@@ -80,7 +80,7 @@ type SsoServiceInputs =
       /** The flows' and SCIM's logger (fixed fields only; never a token, claim or assertion). */
       logger: FastifyBaseLogger;
     }
-  | { config?: undefined; edition?: undefined; logger?: undefined };
+  | { config?: never; edition?: never; logger?: never };
 
 const SCOPES: readonly AccessScope[] = ['read', 'write', 'admin'];
 const PROBLEM_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;

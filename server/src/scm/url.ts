@@ -1,5 +1,6 @@
 import { BlockList, isIP } from 'node:net';
 import { hostOf, isNonPublicAddress, MAX_WEBHOOK_URL_LENGTH } from '../webhooks/url';
+import { trimTrailingSlashes } from '../http/trailing-slash';
 
 /** scm.md §2.1: at most this many entries in `QUALOR_SCM_INTERNAL_HOSTS`. */
 export const MAX_INTERNAL_HOSTS = 50;
@@ -52,7 +53,7 @@ function hostKey(host: string, port: string | null): string {
  * bare IPv6 literal, `host` or `host:port`. Null when it has none of those forms.
  */
 function splitEntry(text: string): { host: string; port: string | null } | null {
-  const bracketed = /^\[([^\]]*)\](?::([0-9]{1,5}))?$/.exec(text);
+  const bracketed = /^\[([^\]]*)\](?::(\d{1,5}))?$/.exec(text);
   if (bracketed) {
     const host = bracketed[1] ?? '';
     if (isIP(host) !== 6) return null;
@@ -61,7 +62,7 @@ function splitEntry(text: string): { host: string; port: string | null } | null 
   if ((text.match(/:/g) ?? []).length >= 2) {
     return isIP(text) === 6 ? { host: text, port: null } : null;
   }
-  const withPort = /^([^:]*):([0-9]{1,5})$/.exec(text);
+  const withPort = /^([^:]*):(\d{1,5})$/.exec(text);
   if (withPort) return { host: withPort[1] ?? '', port: withPort[2] ?? null };
   return text.includes(':') ? null : { host: text, port: null };
 }
@@ -260,5 +261,5 @@ export function scmBaseUrlProblem(raw: string, internalHosts: ReadonlySet<string
 
 /** The stored form of a base URL: normalised, without a trailing slash. */
 export function normalBaseUrl(raw: string): string {
-  return new URL(raw).href.replace(/\/+$/, '');
+  return trimTrailingSlashes(new URL(raw).href);
 }

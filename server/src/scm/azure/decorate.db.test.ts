@@ -190,9 +190,8 @@ describe('Azure DevOps decoration: status and summary (Azure sub-plan 4)', () =>
     await s.ingest({ findings: 1 });
     await decorate();
     expect(writesOf().filter((w) => w.includes('/statuses'))).toHaveLength(1);
-    const newest = iterationStatus(s.repository.id, 1).reduce((a, b) =>
-      (b.id ?? 0) > (a.id ?? 0) ? b : a,
-    );
+    const statuses = iterationStatus(s.repository.id, 1);
+    const newest = statuses.reduce((a, b) => ((b.id ?? 0) > (a.id ?? 0) ? b : a), statuses[0]!);
     expect(newest).toMatchObject({
       state: 'failed',
       description: 'Quality gate failed: new_issues 1 > 0',

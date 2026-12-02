@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@qualor/shared';
 import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { AuditActorContext, AuditEventInput, AuditRecorder } from '../audit/recorder';
@@ -77,7 +78,7 @@ export function isMappableGroup(value: unknown): value is string {
  */
 async function lockOrganizations(tx: Executor, ids: Iterable<string>): Promise<void> {
   // One order everywhere, so two syncs that touch the same organisations never deadlock.
-  for (const id of [...new Set(ids)].sort()) {
+  for (const id of [...new Set(ids)].sort(compareCodeUnits)) {
     await tx
       .select({ id: organizations.id })
       .from(organizations)
@@ -88,7 +89,7 @@ async function lockOrganizations(tx: Executor, ids: Iterable<string>): Promise<v
 
 /** rbac/grants.ts takes the same lock: one writer of a project's grants at a time (§7.2). */
 async function lockProjects(tx: Executor, ids: Iterable<string>): Promise<void> {
-  for (const id of [...new Set(ids)].sort()) {
+  for (const id of [...new Set(ids)].sort(compareCodeUnits)) {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCKS.projectGrants}, hashtext(${id}))`);
   }
 }

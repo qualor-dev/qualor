@@ -111,7 +111,7 @@ export function storedPrompt(
       bytes += size;
     }
     if (kept.length > 0 || all.length === 0) {
-      return { [name]: id, system, omitted: all.length - kept.length, messages: kept.reverse() };
+      return { [name]: id, system, omitted: all.length - kept.length, messages: kept.toReversed() };
     }
   }
   return { [name]: id, system, omitted: all.length, messages: [] };

@@ -133,17 +133,20 @@ export interface ReplyInput {
 const changeable = (issue: Pick<ReplyIssue, 'engine' | 'status'>): boolean =>
   issue.engine === AI_ENGINE && issue.status === 'open';
 
+/** What Qualor may only do with a thread: answer it, and leave its finding as it is. */
+const KEEP_ONLY: readonly ReplyVerdict[] = ['keep'];
+
 /**
- * The verdicts a thread allows: every one for an open finding of the AI review whose people may
- * change its status (`mayChangeStatus`), which Qualor may then close after a person's reply; `keep`
- * alone for any other, a finding an analyzer reported, one that is no longer open, or one whose
- * people may not change it, which Qualor only answers.
+ * The verdicts a thread allows when its people may change the finding's status: every one for an
+ * open finding of the AI review, which Qualor may then close after a person's reply; `keep` alone
+ * for any other, a finding an analyzer reported or one that is no longer open, which Qualor only
+ * answers. For people who may not change the status the verdicts are `KEEP_ONLY`, whatever the
+ * finding.
  */
 export function allowedVerdicts(
   issue: Pick<ReplyIssue, 'engine' | 'status'>,
-  mayChangeStatus: boolean,
 ): readonly ReplyVerdict[] {
-  return changeable(issue) && mayChangeStatus ? REPLY_VERDICTS : ['keep'];
+  return changeable(issue) ? REPLY_VERDICTS : KEEP_ONLY;
 }
 
 /**
@@ -344,6 +347,33 @@ async function sameCode(
 const firstCallTokens = (system: string, user: string): number =>
   Math.ceil((system.length + user.length) / CHARS_PER_TOKEN) + REVIEW_OUTPUT_TOKENS.reply;
 
+/**
+ * What the model may choose: what the thread allows, and of that only what it has the means for.
+ * A finding's lines are those of the head it was made for, and the snapshot may be of a newer one:
+ * a claim that the finding is wrong is offered only for code that is still its code. The tools
+ * stay, so the model can still read and explain.
+ */
+async function offeredVerdicts(
+  input: ReplyInput,
+  files: MaskedFiles | null,
+  policy: { budget: MaskBudget } | null,
+  io: ReplyConversationIo,
+): Promise<readonly ReplyVerdict[]> {
+  const allowed = input.mayChangeStatus ? allowedVerdicts(input.issue) : KEEP_ONLY;
+  const offered = allowed.filter(
+    (verdict) => verdict !== 'false_positive' || input.snapshot !== null,
+  );
+  if (
+    files !== null &&
+    policy !== null &&
+    offered.includes('false_positive') &&
+    !(await sameCode(input, files, policy.budget, io))
+  ) {
+    return offered.filter((verdict) => verdict !== 'false_positive');
+  }
+  return offered;
+}
+
 /** The conversation and its checks; `runReplyConversation` turns a stop into its result. */
 async function decide(input: ReplyInput, io: ReplyConversationIo): Promise<DecidedReply> {
   const { issue, snapshot } = input;
@@ -354,21 +384,7 @@ async function decide(input: ReplyInput, io: ReplyConversationIo): Promise<Decid
     files === null
       ? null
       : newToolPolicy({ excludePaths: io.excludePaths, masked: files, masker: io.masker });
-  // What the model may choose: what the thread allows, and of that only what it has the means for.
-  let offered = allowedVerdicts(issue, input.mayChangeStatus).filter(
-    (verdict) => verdict !== 'false_positive' || snapshot !== null,
-  );
-  // A finding's lines are those of the head it was made for, and the snapshot may be of a newer one:
-  // a claim that the finding is wrong is offered only for code that is still its code. The tools
-  // stay, so the model can still read and explain.
-  if (
-    files !== null &&
-    policy !== null &&
-    offered.includes('false_positive') &&
-    !(await sameCode(input, files, policy.budget, io))
-  ) {
-    offered = offered.filter((verdict) => verdict !== 'false_positive');
-  }
+  const offered = await offeredVerdicts(input, files, policy, io);
   // An open finding of the AI review whose people may not change its status: the prompt says why.
   const membersOnly = changeable(issue) && !input.mayChangeStatus;
   const system = replySystemPrompt({ verdicts: offered, tools: snapshot !== null, membersOnly });

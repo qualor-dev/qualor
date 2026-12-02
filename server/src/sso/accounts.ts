@@ -51,8 +51,8 @@ export type LinkResult =
 const MAX_SUFFIX = 20;
 const DISPLAY_NAME_MAX = 255;
 const EMAIL = z.email().max(320);
-// eslint-disable-next-line no-control-regex -- removing control characters is the point
-const CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
+/** The control characters (C0, DEL and C1), which are removed from a name. */
+const CONTROL = /\p{Cc}/gu;
 
 /** Control characters removed, at most `max` code points, trimmed; empty becomes null. */
 function clean(text: string | null, max: number): string | null {

@@ -94,9 +94,9 @@ async function storedDecision(tx: Tx, id: string): Promise<CommandDecision | nul
     .select({ answer: reviewReplies.answer, outcome: reviewReplies.outcome })
     .from(reviewReplies)
     .where(eq(reviewReplies.id, id));
-  return found === undefined || found.answer === null || found.outcome === null
-    ? null
-    : { outcome: found.outcome, text: found.answer };
+  const answer = found?.answer ?? null;
+  const outcome = found?.outcome ?? null;
+  return answer === null || outcome === null ? null : { outcome, text: answer };
 }
 
 /**

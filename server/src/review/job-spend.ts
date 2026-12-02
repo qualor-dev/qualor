@@ -152,7 +152,7 @@ export class RunLedger {
       toolCalls: this.toolCalls,
       inputTokens: this.inputTokens,
       outputTokens: this.outputTokens,
-      costMicroUsd: this.provider === null || this.provider.pricing === null ? null : this.cost,
+      costMicroUsd: (this.provider?.pricing ?? null) === null ? null : this.cost,
     };
   }
 

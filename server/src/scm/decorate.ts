@@ -56,14 +56,14 @@ export interface DecorationDeps {
   runtime: ScmRuntime;
   /** `QUALOR_PUBLIC_URL`, for links (scm.md §2.3). */
   publicUrl: string | null;
-  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'> | undefined;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
   /** Threads one job resolves or reopens (scm.md §5.4); tests set a smaller bound. */
   maxThreadUpdates?: number;
   /**
    * The edition's limits, read by an automatic fix post (4E-3a §3); without them, the community
    * limits, so an automatic post fails closed.
    */
-  limits?: (() => Limits) | undefined;
+  limits?: () => Limits;
 }
 
 export type DecorationOutcome =
