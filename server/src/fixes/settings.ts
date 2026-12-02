@@ -93,7 +93,7 @@ export async function requireFixesEnabled(
   project: ProjectRow,
 ): Promise<FixSettingsRow> {
   const settings = await fixSettingsOf(db, project.id);
-  if (settings === null || !settings.enabled) {
+  if (!settings?.enabled) {
     throw conflict('FIXES_DISABLED', 'Fix merge requests are switched off for this project');
   }
   return settings;

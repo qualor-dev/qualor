@@ -98,9 +98,9 @@ export interface ProcessDeps {
   upload: UploadLimits;
   stages: readonly IngestionStage[];
   logger?: ProcessLogger;
-  notify?: NotifyDeps | undefined;
+  notify?: NotifyDeps;
   /** The edition's limits (main.ts: `edition.limits`); the community limits without it. */
-  limits?: (() => Limits) | undefined;
+  limits?: () => Limits;
 }
 
 type BranchTarget =

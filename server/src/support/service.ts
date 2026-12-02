@@ -19,7 +19,7 @@ export function createSupportService(deps: {
   collect: () => SupportCollectDeps;
   isFeatureActive: (feature: string) => boolean;
   recorder: AuditRecorder;
-  logBuffer?: LogBuffer | undefined;
+  logBuffer?: LogBuffer;
   /** Tests inject a small cap; the default is SUPPORT_BUNDLE_MAX_BYTES. */
   maxBytes?: number;
 }): PluginSupport {

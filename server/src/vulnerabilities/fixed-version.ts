@@ -19,7 +19,7 @@
 const EPOCH = /^(\d+)[:!]/;
 const V_PREFIX = /^[vV](?=\d)/;
 /** ASCII runs only (`\d` and `[A-Za-z]`), so a token's first code unit tells a number apart. */
-const TOKEN = /[0-9]+|[A-Za-z]+/g;
+const TOKEN = /\d+|[A-Za-z]+/g;
 
 /** 0 for equal strings, else -1 or 1 by their code units. */
 function compareStrings(a: string, b: string): number {

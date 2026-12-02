@@ -51,7 +51,7 @@ export function licenseAlertBucket(state: LicenseState, now: Date): LicenseAlert
 export interface LicenseAlertDeps extends MailDeps {
   db: Db;
   edition: Pick<Edition, 'state' | 'now'>;
-  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'> | undefined;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
 }
 
 /**

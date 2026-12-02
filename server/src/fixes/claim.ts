@@ -51,7 +51,7 @@ async function claimReason(
   project: ProjectRow,
   settings: FixSettingsRow | null,
 ): Promise<FixClaimReason | null> {
-  if (settings === null || !settings.enabled) return 'disabled';
+  if (!settings?.enabled) return 'disabled';
   const pre = await fixPreconditions(tx, project);
   if (!pre.scmBound) return 'not_bound';
   if (!pre.fixMrsAllowed) return 'not_allowed';

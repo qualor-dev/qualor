@@ -1,5 +1,6 @@
 import {
   allMetricKeys,
+  compareCodeUnits,
   type DependencyEntry,
   type Quality,
   type Report,
@@ -379,7 +380,7 @@ export function mergeDependencyEntries(
       continue;
     }
     seen.licenses = [...new Set([...seen.licenses, ...row.licenses])]
-      .sort()
+      .sort(compareCodeUnits)
       .slice(0, MAX_DEPENDENCY_LICENSES);
     if (row.direct === true) seen.direct = true;
     else if (row.direct === false && seen.direct === null) seen.direct = false;

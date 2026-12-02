@@ -14,19 +14,38 @@ const ENTITIES: Readonly<Record<string, string>> = {
  * password now", E3's "New issues"); a table's cells are joined with ` · `, one line per row.
  */
 export function htmlToText(markup: SafeHtml): string {
-  return markup
+  const withBreaks = markup
     .toString()
     .replace(/<a\s[^>]*href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, '$2 ($1)')
     .replace(/<\/t[dh]>\s*(?=<t[dh][\s>])/gi, ' · ')
     .replace(/<\/tr>/gi, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|table|li|h[1-6])>/gi, '\n\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&(amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity)
-    .replace(/[ \t]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/<\/(p|div|table|li|h[1-6])>/gi, '\n\n');
+  return (
+    stripTags(withBreaks)
+      .replace(/&(amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity)
+      .replace(/[ \t]+/g, ' ')
+      // Runs of spaces are single by now, so this scan is linear.
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
+}
+
+/**
+ * Drops every `<...>` tag, up to the first `>`. A `<` with no `>` after it stays, as it did with
+ * `/<[^>]*>/g`, whose scan restarts at each such `<` and so takes quadratic time on many of them.
+ */
+function stripTags(markup: string): string {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const open = markup.indexOf('<', at);
+    const close = open === -1 ? -1 : markup.indexOf('>', open + 1);
+    if (close === -1) return out + markup.slice(at);
+    out += markup.slice(at, open);
+    at = close + 1;
+  }
 }
 
 /** Wraps each line at `width` columns between words; a longer word (a URL) keeps a line of its own. */

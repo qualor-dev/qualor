@@ -544,7 +544,7 @@ export async function transitionIssuesIn(
   const rows = [...changes].map(([id, from]) => ({ id, from_status: from }));
   const applied = await writeStatus(tx, rows, to, user.id);
   const log = applied
-    .sort((a, b) => {
+    .toSorted((a, b) => {
       if (a.id === b.id) return 0;
       return a.id < b.id ? -1 : 1;
     })

@@ -521,7 +521,7 @@ export const boardsProjectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
       );
       const client = clientOf(await connectionOf(project, request.query.connection));
       const types = await visibleTypes(client, request.query.azureProject.toLowerCase());
-      const items = types.sort(byName).map((t) => {
+      const items = types.toSorted(byName).map((t) => {
         const { supported, missingFields } = analyzeWorkItemType(t);
         return { referenceName: t.referenceName, name: t.name, supported, missingFields };
       });

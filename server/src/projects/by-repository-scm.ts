@@ -51,10 +51,7 @@ export class RepositoryIdCache {
 }
 
 function segmentsOf(path: string): string[] {
-  return path
-    .replace(/^\/+|\/+$/g, '')
-    .split('/')
-    .filter(Boolean);
+  return path.split('/').filter(Boolean);
 }
 
 // eslint-disable-next-line no-control-regex
@@ -201,11 +198,11 @@ function withTimeout<T>(work: Promise<T>): Promise<T> {
 
 export interface ScmLookupOptions {
   scm: ScmDeps;
-  runtime?: Pick<ScmRuntime, 'azureTokens'> | undefined;
+  runtime?: Pick<ScmRuntime, 'azureTokens'>;
   cache: RepositoryIdCache;
   log: Pick<FastifyBaseLogger, 'warn'>;
   /** Tests give fakes; default: the real clients of `scm`. */
-  clients?: LookupClients | undefined;
+  clients?: LookupClients;
 }
 
 interface Lookup {

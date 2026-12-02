@@ -17,7 +17,7 @@ type AnalysisRow = typeof analyses.$inferSelect;
 export interface VersionIngestDeps {
   db: Db;
   /** Mails the watchers of a failed analysis (mail E3); none without it. */
-  notify?: NotifyDeps | undefined;
+  notify?: NotifyDeps;
 }
 
 /** The longest version label (`project_versions_label_check`). */

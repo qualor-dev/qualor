@@ -66,7 +66,7 @@ export interface EpssFile {
   skipped: number;
 }
 
-const CVE_ID = /^CVE-[0-9]{4}-[0-9]{4,19}$/;
+const CVE_ID = /^CVE-\d{4}-\d{4,19}$/;
 
 function invalid(message: string): PriorityProblem {
   return { problem: { code: 'INVALID_DATA', message } };
@@ -85,14 +85,18 @@ function isCalendarDate(value: string): boolean {
   return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
 }
 
+const CALENDAR_DAY = String.raw`\d{4}-\d{2}-\d{2}`;
+const CLOCK = String.raw`\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?`;
+const OFFSET = String.raw`Z|([+-]\d{2}):?(\d{2})`;
+// Groups: 1 the local date-time, 2 its day, 3 the offset, 4 its hours, 5 its minutes.
+const DATE_TIME = new RegExp(String.raw`^((${CALENDAR_DAY})T${CLOCK})(${OFFSET})$`);
+
 /**
  * A date-time with a real calendar day and an offset of `Z`, `±HH:MM` or `±HHMM` (older EPSS
  * files), as a Date; null if it is not one.
  */
 function parseDateTime(value: string): Date | null {
-  const m = /^((\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|([+-]\d{2}):?(\d{2}))$/.exec(
-    value,
-  );
+  const m = DATE_TIME.exec(value);
   if (m === null || !isCalendarDate(m[2] as string)) return null;
   const offset = m[3] === 'Z' ? 'Z' : `${m[4] as string}:${m[5] as string}`;
   const time = Date.parse(`${m[1] as string}${offset}`);
@@ -178,7 +182,7 @@ export async function parseKev(
 function unit(value: string | undefined): number | null {
   // A long cell is refused before the regex runs, so a long digit run cannot backtrack.
   if (value === undefined || value.length > 32) return null;
-  if (!/^[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?$/.test(value)) return null;
+  if (!/^\d*\.?\d+([eE][-+]?\d+)?$/.test(value)) return null;
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0 || n > 1) return null;
   return n !== 0 && n < REAL_MIN ? null : n;

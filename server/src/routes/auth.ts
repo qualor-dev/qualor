@@ -1,6 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { compareCodeUnits } from '@qualor/shared';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf, anonymousActor, userActor } from '../audit/recorder';
@@ -388,7 +389,9 @@ export const authRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (app
           organizationKey: row.organizationKey,
           organizationName: row.organizationName,
           role: row.organizationRole,
-          permissions: [...organizationPermissions(organizationFacts(user, row))].sort(),
+          permissions: [...organizationPermissions(organizationFacts(user, row))].sort(
+            compareCodeUnits,
+          ),
         })),
         projectGrants: grants,
         csrfToken:

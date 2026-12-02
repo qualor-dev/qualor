@@ -52,7 +52,7 @@ export interface SupportCollectDeps {
   /** The server's migrations folder (`drizzle/`), for the pending count; null when unknown. */
   migrationsDir: string | null;
   /** The SCM worker's runtime in this process, for the circuits; none in the command. */
-  scmRuntime?: Pick<ScmRuntime, 'circuit' | 'health'> | undefined;
+  scmRuntime?: Pick<ScmRuntime, 'circuit' | 'health'>;
 }
 
 export interface SupportBundleOptions {

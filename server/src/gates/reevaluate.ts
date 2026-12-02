@@ -354,9 +354,9 @@ export async function reevaluateBranch(
   db: Db,
   branchId: string,
   options: {
-    logger?: Logger | undefined;
+    logger?: Logger;
     redecorate?: boolean;
-    notify?: NotifyDeps | undefined;
+    notify?: NotifyDeps;
   } = {},
 ): Promise<ReevaluationResult> {
   const { logger } = options;
@@ -403,11 +403,7 @@ export async function reevaluateBranch(
 }
 
 /** The `gate` queue's handler (scm.md §7); main.ts runs it in the analysis worker. */
-export function gateHandlers(deps: {
-  db: Db;
-  logger?: Logger | undefined;
-  notify?: NotifyDeps | undefined;
-}): JobHandlers {
+export function gateHandlers(deps: { db: Db; logger?: Logger; notify?: NotifyDeps }): JobHandlers {
   return {
     [GATE_QUEUE]: async (job) => {
       const parsed = payloadSchema.safeParse(job.payload);

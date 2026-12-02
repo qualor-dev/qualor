@@ -108,7 +108,7 @@ export async function measureHistory(
   db: Executor,
   branchId: string,
   keys: readonly string[],
-  range: { from?: Date | undefined; to?: Date | undefined },
+  range: { from?: Date; to?: Date },
   maxPoints: number = MAX_HISTORY_POINTS,
 ): Promise<{ metric: string; points: HistoryPoint[] }[]> {
   const max = Math.max(1, Math.floor(maxPoints));

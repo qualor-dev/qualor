@@ -565,7 +565,7 @@ describe('GitHub comment webhooks (6I-4)', () => {
     fake.clearRequests();
     await scan(acmeBranch);
     // The scan read the pull request's comments from GitHub, and found none of the payload's.
-    expect(fake.requests.some((r) => /^\/repos\/acme\/api\/issues\/7\/comments/.test(r.path))).toBe(
+    expect(fake.requests.some((r) => r.path.startsWith('/repos/acme/api/issues/7/comments'))).toBe(
       true,
     );
     expect((await queuedAnswers(h.ctx.db, acmeBranch)).rows).toEqual([]);

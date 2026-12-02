@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@qualor/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { Executor } from '../../db/client';
 import { uuidv7 } from '../../db/ids';
@@ -165,7 +166,7 @@ export async function observeAlerts(
     targetsSeeded: seededNow.size,
     itemsAdded,
     targetsRemoved,
-    recheckProjectIds: [...new Set(addedProjectIds)].sort(),
+    recheckProjectIds: [...new Set(addedProjectIds)].sort(compareCodeUnits),
   };
 }
 

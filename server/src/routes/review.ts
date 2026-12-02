@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import {
+  compareCodeUnits,
   MAX_SNAPSHOT_FILE_BYTES,
   MAX_SNAPSHOT_FILES,
   REVIEW_SNAPSHOT_CONTENT_TYPE,
@@ -261,7 +262,7 @@ function ownProjectIds(
   owners: ReadonlyMap<string, string>,
   organizationId: string,
 ): string[] {
-  return [...new Set(ids)].filter((id) => owners.get(id) === organizationId).sort();
+  return [...new Set(ids)].filter((id) => owners.get(id) === organizationId).sort(compareCodeUnits);
 }
 
 /** Why AI review cannot run for the organisation, or null when it can. */
@@ -529,7 +530,7 @@ export const reviewRoutes: FastifyPluginAsyncZod<{
         querystring: z.strictObject({
           projectKey: z.string().regex(PROJECT_KEY_PATTERN),
           // The merge request's number: `lastReviewedCommit` is that merge request's.
-          mergeRequest: z.string().regex(/^[0-9]{1,10}$/),
+          mergeRequest: z.string().regex(/^\d{1,10}$/),
         }),
         response: { 200: reviewContextSchema },
       },

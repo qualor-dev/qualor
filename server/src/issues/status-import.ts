@@ -178,7 +178,7 @@ export async function importIssueStatuses(
     .select({ id: branches.id, lastAnalysisId: branches.lastAnalysisId })
     .from(branches)
     .where(and(eq(branches.projectId, projectId), eq(branches.isMain, true)));
-  if (main === undefined || main.lastAnalysisId === null) {
+  if (!main?.lastAnalysisId) {
     throw new ProblemError(
       409,
       'PROJECT_NOT_ANALYSED',

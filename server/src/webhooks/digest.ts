@@ -30,7 +30,7 @@ export interface DigestDeps {
   now?: () => Date;
   /** Read once per run: the vulnerability section needs `vuln.alerts` (and `vuln.priority`). */
   limits: () => Pick<Limits, 'vulnerabilities'>;
-  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'> | undefined;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
 }
 
 const isFailing = (r: DigestRow): boolean => r.gate === 'failed' || r.gate === 'error';

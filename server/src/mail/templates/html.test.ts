@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeHtml, html, SafeHtml } from './html';
+import { escapeHtml, html, raw, SafeHtml } from './html';
 import { adminAlertReason, htmlToText, instanceHost, publicLink, wrapText } from './text';
 
 describe('the html tag (E1 spec, M7)', () => {
@@ -25,6 +25,14 @@ describe('the html tag (E1 spec, M7)', () => {
 });
 
 describe('text helpers (E1 spec)', () => {
+  it('drops tags, keeps a < that opens none, and stays fast on many of them', () => {
+    expect(htmlToText(raw('<b>a</b> <i x="1>2">b</i> 1 < 2'))).toBe('a 2">b 1 < 2');
+    const started = performance.now();
+    const text = htmlToText(raw(`<p>${'<'.repeat(50_000)}</p>`));
+    expect(text).toBe('<'.repeat(50_000));
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('turns markup into text: paragraphs and line breaks kept, entities decoded once', () => {
     // "&amp;" typed by someone comes out as typed, not as "&": entities are decoded once.
     expect(htmlToText(html`<p>One ${'&amp;'} ${'<two>'}</p><p>Three<br>four</p>`)).toBe(

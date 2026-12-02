@@ -197,7 +197,7 @@ function isDisabledDefault(o: OrgBody): boolean {
  */
 const budgetsBody = budgetsSchema.extend({
   reviewTokensPerOrganizationPerDay: budgetsSchema.shape.reviewTokensPerOrganizationPerDay
-    .removeDefault()
+    .unwrap()
     .optional()
     .meta({ description: 'Absent keeps the stored ceiling, null removes it' }),
 });
@@ -711,7 +711,7 @@ function dto(
  */
 function nextKey(
   current: StoredProvider | null,
-  incoming: { baseUrl: string; apiKey?: string | null | undefined },
+  incoming: { baseUrl: string; apiKey?: string | null },
   key: Buffer,
 ): EncryptedValue | null | 'needs_key' {
   const moved = current === null || incoming.baseUrl !== current.baseUrl;

@@ -530,6 +530,65 @@ function addFieldChanges(
 }
 
 /**
+ * The error of a conditional write that matched no row although the connection still exists:
+ * another request changed it. GitLab and GitHub: the stored address is no longer the one this
+ * request named, a change of address. A change without the credential that names no address (the
+ * GitHub App id or either provider's secret alone) did not ask for a move, so it is told the
+ * address changed, not that a move needs the credential. A GitHub change is told so whatever it
+ * names. Azure DevOps: the address, the kind or the ids changed.
+ */
+function lostRaceProblem(
+  provider: ScmProvider,
+  body: ConnectionPatch,
+  bringsCredential: boolean,
+  needsCredential: FieldError,
+): ProblemError {
+  const lost = LOST_RACE[provider];
+  if (lost !== 'connection' && !bringsCredential) {
+    if (lost === 'address' || body.baseUrl === undefined) {
+      return new ProblemError(
+        503,
+        'CONCURRENCY_CONFLICT',
+        "The connection's address changed while this request was handled; reload it and check the address before trying again",
+        { headers: { 'retry-after': '1' } },
+      );
+    }
+    return validationFailed([needsCredential]);
+  }
+  return new ProblemError(
+    503,
+    'CONCURRENCY_CONFLICT',
+    'The connection changed while this request was handled; reload it and try again',
+    { headers: { 'retry-after': '1' } },
+  );
+}
+
+/** The names of the fields a change really changed, for the audit entry (never a value). */
+function changedConnectionFields(
+  written: ScmConnectionRow,
+  row: ScmConnectionRow,
+  body: ConnectionPatch,
+  azureMove: boolean,
+): (typeof SCM_CONNECTION_CHANGED_FIELDS)[number][] {
+  return SCM_CONNECTION_CHANGED_FIELDS.filter((field) => {
+    if (field === 'baseUrl') return written.baseUrl !== row.baseUrl;
+    if (field === 'appId') return written.appId !== row.appId;
+    if (field === 'azureAuth') return written.azureAuth !== row.azureAuth;
+    if (field === 'tenantId') return written.azureTenantId !== row.azureTenantId;
+    if (field === 'clientId') return written.azureClientId !== row.azureClientId;
+    if (field === 'webhookSecret') {
+      // Azure DevOps: a move drops Qualor's own hook password.
+      if (azureMove) return row.webhookSecretEnc !== null;
+      return (
+        body.webhookSecret !== undefined &&
+        (body.webhookSecret !== null || row.webhookSecretEnc !== null)
+      );
+    }
+    return body[field] !== undefined;
+  });
+}
+
+/**
  * The connection named in the path. Every route is 🛡 (scm.md §2.1), like webhooks: a missing
  * connection and one of an organisation the caller does not belong to are the same 404; a member
  * who is not an admin gets 403.
@@ -910,33 +969,7 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
             .from(scmConnections)
             .where(eq(scmConnections.id, row.id));
           if (!now) throw notFound('SCM connection');
-          // GitLab and GitHub: the stored address is no longer the one this request named, a
-          // change of address. A change without the credential that names no address (the GitHub
-          // App id or either provider's secret alone) did not ask for a move, so it is told the
-          // address changed, not that a move needs the credential. A GitHub change is told so
-          // whatever it names. Azure DevOps: the address, the kind or the ids changed.
-          const lost = LOST_RACE[row.provider];
-          if (
-            lost !== 'connection' &&
-            !bringsCredential &&
-            (lost === 'address' || body.baseUrl === undefined)
-          ) {
-            throw new ProblemError(
-              503,
-              'CONCURRENCY_CONFLICT',
-              "The connection's address changed while this request was handled; reload it and check the address before trying again",
-              { headers: { 'retry-after': '1' } },
-            );
-          }
-          if (lost !== 'connection' && !bringsCredential) {
-            throw validationFailed([needsCredential]);
-          }
-          throw new ProblemError(
-            503,
-            'CONCURRENCY_CONFLICT',
-            'The connection changed while this request was handled; reload it and try again',
-            { headers: { 'retry-after': '1' } },
-          );
+          throw lostRaceProblem(row.provider, body, bringsCredential, needsCredential);
         }
         if (written.baseUrl !== row.baseUrl) {
           await forgetForeignMergeRequestUrls(tx, { connectionId: written.id });
@@ -951,22 +984,7 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
           await tx.delete(boardsLinks).where(eq(boardsLinks.connectionId, written.id));
         }
         // Names only (rbac-audit.md §8): a credential sent is a change, its value never recorded.
-        const changed = SCM_CONNECTION_CHANGED_FIELDS.filter((field) => {
-          if (field === 'baseUrl') return written.baseUrl !== row.baseUrl;
-          if (field === 'appId') return written.appId !== row.appId;
-          if (field === 'azureAuth') return written.azureAuth !== row.azureAuth;
-          if (field === 'tenantId') return written.azureTenantId !== row.azureTenantId;
-          if (field === 'clientId') return written.azureClientId !== row.azureClientId;
-          if (field === 'webhookSecret') {
-            // Azure DevOps: a move drops Qualor's own hook password (above).
-            if (azureMove) return row.webhookSecretEnc !== null;
-            return (
-              body.webhookSecret !== undefined &&
-              (body.webhookSecret !== null || row.webhookSecretEnc !== null)
-            );
-          }
-          return body[field] !== undefined;
-        });
+        const changed = changedConnectionFields(written, row, body, azureMove);
         if (changed.length > 0) {
           await audit(tx, request, written, 'scm_connection.updated', { changed });
         }
@@ -1041,7 +1059,7 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
     },
     async (request) => {
       const first = await azureConnectionFor(request);
-      if (publicUrl === null || !publicUrl.startsWith('https://')) {
+      if (!publicUrl?.startsWith('https://')) {
         throw conflict(
           'PUBLIC_URL_NOT_HTTPS',
           'Azure DevOps sends the hooks with a password only to an https address: set QUALOR_PUBLIC_URL to one',

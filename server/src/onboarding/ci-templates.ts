@@ -31,7 +31,7 @@ export function yamlScalar(value: string): string {
   // Plain only when it starts with a letter (never a number) and is no boolean/null word in
   // YAML 1.2 core or 1.1 (GitLab parses 1.1: yes/no/on/off/y/n).
   const special = /^(true|false|yes|no|on|off|y|n|null)$/i;
-  return /^[A-Za-z][A-Za-z0-9_./@:+-]*$/.test(value) && !/:$/.test(value) && !special.test(value)
+  return /^[A-Za-z][A-Za-z0-9_./@:+-]*$/.test(value) && !value.endsWith(':') && !special.test(value)
     ? value
     : `'${value.replace(/'/g, "''")}'`;
 }

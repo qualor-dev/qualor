@@ -25,14 +25,14 @@ export const FACET_CONCURRENCY = 2;
 export interface IssueFilters {
   branchId: string;
   statuses: readonly IssueStatus[];
-  severities?: readonly Severity[] | undefined;
-  qualities?: readonly Quality[] | undefined;
-  kinds?: readonly IssueKind[] | undefined;
-  ruleKeys?: readonly string[] | undefined;
-  engines?: readonly string[] | undefined;
-  pathPrefixes?: readonly string[] | undefined;
-  inNewCode?: boolean | undefined;
-  q?: string | undefined;
+  severities?: readonly Severity[];
+  qualities?: readonly Quality[];
+  kinds?: readonly IssueKind[];
+  ruleKeys?: readonly string[];
+  engines?: readonly string[];
+  pathPrefixes?: readonly string[];
+  inNewCode?: boolean;
+  q?: string;
   includeDuplicates: boolean;
 }
 

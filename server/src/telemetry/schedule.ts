@@ -20,7 +20,7 @@ export interface TelemetryDeps {
   url: string;
   database: 'embedded' | 'external';
   smtpConfigured: boolean;
-  logger?: { debug: (obj: object, msg: string) => void } | undefined;
+  logger?: { debug: (obj: object, msg: string) => void };
 }
 
 /** Where the vulnerability database comes from while its instance switch is on; null: off. */

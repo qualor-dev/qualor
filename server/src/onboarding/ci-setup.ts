@@ -129,7 +129,7 @@ function parseGitlab(text: string): Parsed {
 function hasQualorEntry(root: YAMLMap | null): boolean {
   if (!root) return false;
   if (root.has('qualor')) return true;
-  const include = root.get('include', true);
+  const include: unknown = root.get('include', true);
   if (include === undefined || include === null) return false;
   const json = JSON.stringify((include as { toJSON?: () => unknown }).toJSON?.() ?? include);
   return /qualor\/qualor/.test(json);
@@ -184,7 +184,7 @@ function flowEntry(o: ComponentOptions): string {
 }
 
 function includeCount(root: YAMLMap | null): number {
-  const v = root?.get('include', true);
+  const v: unknown = root?.get('include', true);
   if (v === undefined || v === null) return 0;
   return isSeq(v) ? v.items.length : 1;
 }

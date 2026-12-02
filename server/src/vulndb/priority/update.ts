@@ -29,7 +29,7 @@ export interface PriorityUpdateDeps extends MailDeps {
   /** Tests substitute the file client. */
   fetchHttpsFile?: typeof realFetchHttpsFile;
   now?: () => Date;
-  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'> | undefined;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
   /** The server is stopping: a download is cut, and the check ends without a verdict. */
   shutdown?: AbortSignal;
 }

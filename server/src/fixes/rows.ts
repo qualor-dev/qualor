@@ -15,9 +15,11 @@ export type DependencyFixRow = Omit<DependencyFixRowWithFiles, 'prepared'>;
  * pass select these; only the commit job (`fixOfJob`) reads the files.
  */
 export const fixColumns = (() => {
-  const { prepared: _files, ...columns } = getTableColumns(dependencyFixes);
-  void _files;
-  return columns;
+  const all = getTableColumns(dependencyFixes);
+  return Object.fromEntries(Object.entries(all).filter(([name]) => name !== 'prepared')) as Omit<
+    typeof all,
+    'prepared'
+  >;
 })();
 
 /**

@@ -1,8 +1,9 @@
-import type { ScmProvider } from '@qualor/shared';
+import { compareCodeUnits, type ScmProvider } from '@qualor/shared';
 import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Executor } from '../db/client';
 import { projects, scmConnections } from '../db/schema';
 import { githubWebBase } from '../scm/github/url';
+import { trimChar, trimEndChar } from '../trim';
 
 /** Both parts lower-cased; the path has no leading or trailing `/` and no `.git`. */
 export interface RemoteRef {
@@ -22,18 +23,14 @@ const MAX_CANDIDATES = 100;
 /** Each segment adds a suffix to the lookup query; GitLab nests at most 20 levels. */
 const MAX_SEGMENTS = 32;
 // eslint-disable-next-line no-control-regex
-const FORBIDDEN = /[\s\u0000-\u001f\u007f?#\\]/;
+const FORBIDDEN = /[\s\u0000-\u0008\u000e-\u001f\u007f?#\\]/;
 const HOST = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
 const URL_REMOTE = /^(?:https|ssh):\/\/(?:[^/@]*@)?([^/@:]+)(?::\d+)?\/(.+)$/i;
 const SCP_REMOTE = /^[^/@:\s]+@([^/@:]+):(?!\/)(.+)$/;
 
 function cleanPath(raw: string): string | null {
-  const segments = raw
-    .replace(/\/+$/, '')
-    .replace(/\.git$/i, '')
-    .replace(/\/+$/, '')
-    .toLowerCase()
-    .split('/');
+  const withoutGit = trimEndChar(raw, '/').replace(/\.git$/i, '');
+  const segments = trimEndChar(withoutGit, '/').toLowerCase().split('/');
   if (segments.length < 2 || segments.length > MAX_SEGMENTS) return null;
   if (segments.some((s) => s === '' || s === '.' || s === '..')) return null;
   return segments.join('/');
@@ -66,7 +63,7 @@ export function remoteMatches(
     return false;
   }
   if (base.hostname.toLowerCase() !== remote.host) return false;
-  const basePath = base.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  const basePath = trimChar(base.pathname, '/').toLowerCase();
   const ref = mapping.ref.toLowerCase();
   // A single-segment ref (a GitLab numeric id, an Azure GUID) never names a remote path.
   if (!ref.includes('/')) return false;
@@ -89,7 +86,7 @@ export function mergeMatches(
   if (byScmId.length === 0) return byPath;
   const seen = new Set<string>();
   const merged = [...byPath, ...byScmId].filter((m) => !seen.has(m.id) && seen.add(m.id));
-  return merged.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_ITEMS);
+  return merged.toSorted((a, b) => compareCodeUnits(a.key, b.key)).slice(0, MAX_ITEMS);
 }
 
 export async function projectsForRemote(

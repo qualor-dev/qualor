@@ -14,7 +14,7 @@ export interface AlertDeps extends NotifyDeps {
   db: Db;
   limits: () => Pick<Limits, 'vulnerabilities'>;
   now?: () => Date;
-  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'> | undefined;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
 }
 
 /** On the vulndb worker (main.ts), after the re-checks. An error reaches the queue: the transaction rolled back, so the retry starts clean. */

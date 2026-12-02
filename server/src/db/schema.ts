@@ -3036,7 +3036,7 @@ export type ReplyReason = (typeof REPLY_REASONS)[number];
  * from this pattern): a GitLab discussion's lower-case hexadecimal id, or the digits of a GitHub
  * comment's id. The same shapes a reply can be posted to.
  */
-export const THREAD_ID = /^[0-9a-f]{1,64}$|^[0-9]{1,20}$/;
+export const THREAD_ID = /^[0-9a-f]{1,64}$|^\d{1,20}$/;
 /** That pattern as a quoted SQL literal for the CHECK. */
 const THREAD_ID_SQL = `'${THREAD_ID.source}'`;
 

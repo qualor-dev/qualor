@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { BUILTIN_ENGINES } from '@qualor/shared';
+import { BUILTIN_ENGINES, compareCodeUnits } from '@qualor/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { VERSION } from '../index';
@@ -83,7 +83,7 @@ export interface CollectDeps {
   dockerEnvExists?: boolean;
   /** Whether `QUALOR_SMTP_*` configures a mail server (the stored one is read from the database). */
   smtpConfigured?: boolean;
-  logger?: { debug: (obj: object, msg: string) => void } | undefined;
+  logger?: { debug: (obj: object, msg: string) => void };
 }
 
 /** What the server logs, at debug, when it sends schema 1 because it could not count its AI use. */
@@ -100,7 +100,7 @@ export function cleanList(values: Iterable<string | null | undefined>): string[]
     const s = v.trim().toLowerCase();
     if (LIST_ITEM.test(s)) out.add(s);
   }
-  return [...out].sort().slice(0, MAX_LIST);
+  return [...out].sort(compareCodeUnits).slice(0, MAX_LIST);
 }
 
 /** The official image sets QUALOR_UI_DIR=/app/ui; Fargate and containerd have no /.dockerenv. */

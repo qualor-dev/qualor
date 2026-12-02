@@ -154,7 +154,7 @@ describe('server bundle boot (main.ts)', () => {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     try {
-      await waitForLine(early, /Server listening at http:[/][/]127[.]0[.]0[.]1:[0-9]+/);
+      await waitForLine(early, /Server listening at http:\/\/127[.]0[.]0[.]1:\d+/);
       if (process.platform === 'win32') early.send('shutdown');
       else early.kill('SIGTERM');
       const code = await Promise.race([

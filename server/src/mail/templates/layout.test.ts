@@ -63,7 +63,7 @@ describe('renderLayout (E1 spec, direction A)', () => {
     expect(page).toContain(
       'border-top:12px solid #1f5fbf;border-bottom:12px solid #1f5fbf;border-left:22px solid #1f5fbf;border-right:22px solid #1f5fbf',
     );
-    expect(page.match(new RegExp(`href="${url}"`, 'g'))).toHaveLength(2);
+    expect([...page.matchAll(new RegExp(`href="${url}"`, 'g'))]).toHaveLength(2);
     expect(page).toContain('Or open: ');
     expect(page).not.toContain('Open Settings → Licence in Qualor.');
   });

@@ -377,7 +377,7 @@ async function openConnection(
       onLost: () => {
         held.lost =
           'another server took the data directory over while the bundle was collected; the embedded PostgreSQL was stopped and no bundle was written';
-        void held.starting?.then((embedded) => embedded.stop()).catch(() => undefined);
+        held.starting?.then((embedded) => embedded.stop()).catch(() => undefined);
       },
     },
   });

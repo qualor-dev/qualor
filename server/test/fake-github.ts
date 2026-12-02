@@ -1435,7 +1435,7 @@ export async function createFakeGitHub(
     }
     if (method === 'GET' && rest === '/installation') {
       if (auth !== 'jwt') return deny(res, 401, 'A JSON web token could not be decoded');
-      if (!repo || repo.installationId === null) return deny(res, 404, 'Not Found');
+      if (!repo?.installationId) return deny(res, 404, 'Not Found');
       const { permissions: granted, events } = installationOf(repo.installationId);
       return send(res, 200, {
         ...githubShape('installation'),

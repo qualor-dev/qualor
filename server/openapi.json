@@ -33029,7 +33029,7 @@
                           "repository": {
                             "type": "string",
                             "maxLength": 512,
-                            "pattern": "^[a-z0-9.-]+(:[0-9]+)?(\\/[a-z0-9._-]+)+(:[A-Za-z0-9._-]{1,128}|@sha256:[0-9a-f]{64})$",
+                            "pattern": "^[a-z0-9.-]+(:\\d+)?(\\/[a-z0-9._-]+)+(:[A-Za-z0-9._-]{1,128}|@sha256:[0-9a-f]{64})$",
                             "description": "host[:port]/path:tag or host[:port]/path@sha256:digest"
                           },
                           "username": {
@@ -42213,7 +42213,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^[0-9]{1,10}$"
+              "pattern": "^\\d{1,10}$"
             },
             "in": "query",
             "name": "mergeRequest",

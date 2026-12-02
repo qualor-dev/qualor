@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@qualor/shared';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { uuidList } from '../db/bulk';
 import type { Executor } from '../db/client';
@@ -238,7 +239,7 @@ export async function listVulnerabilities(
       severity: SEVERITIES[row.sev_rank] ?? 'unknown',
       title: row.title,
       primaryUrl: row.primary_url,
-      installedVersions: [...row.installed].sort(),
+      installedVersions: [...row.installed].sort(compareCodeUnits),
       fixedVersion: highestFixedVersion(row.fixed_versions ?? []),
       in: scope.filter((t) => present.has(`${t.kind}:${t.id}`)),
       notIn: q.target ? [] : scope.filter((t) => !present.has(`${t.kind}:${t.id}`)),

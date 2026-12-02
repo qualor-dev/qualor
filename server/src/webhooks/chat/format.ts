@@ -1,3 +1,4 @@
+import { trimEndChar } from '../../trim';
 import type { ChatKind } from './kinds';
 import type { ChatMessage } from './messages';
 import { formatSlack } from './format-slack';
@@ -9,7 +10,7 @@ export interface ChatLinks {
 }
 
 export function chatLinks(publicUrl: string | null): ChatLinks {
-  return { publicUrl: publicUrl === null ? null : publicUrl.replace(/\/+$/, '') };
+  return { publicUrl: publicUrl === null ? null : trimEndChar(publicUrl, '/') };
 }
 
 export function projectsUrl(links: ChatLinks): string | null {
