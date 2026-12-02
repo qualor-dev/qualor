@@ -3037,8 +3037,11 @@ export type ReplyReason = (typeof REPLY_REASONS)[number];
  * comment's id. The same shapes a reply can be posted to.
  */
 export const THREAD_ID = /^[0-9a-f]{1,64}$|^\d{1,20}$/;
-/** That pattern as a quoted SQL literal for the CHECK. */
-const THREAD_ID_SQL = `'${THREAD_ID.source}'`;
+/**
+ * That pattern as a quoted SQL literal for the CHECK, with `[0-9]` for `\d`: PostgreSQL reads `\d`
+ * by the database's locale, and the CHECK must stay the one migration 0017 created.
+ */
+const THREAD_ID_SQL = `'${THREAD_ID.source.replaceAll(String.raw`\d`, '[0-9]')}'`;
 
 /**
  * What Qualor does with people's notes in a merge request: one row for each note it handles, a
