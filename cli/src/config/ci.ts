@@ -88,8 +88,8 @@ function fullSha(value: string | null | undefined): string | null {
 }
 
 const AZURE_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const AZURE_BUILD_ID = /^[0-9]{1,20}$/;
-const DIGITS = /^[0-9]+$/;
+const AZURE_BUILD_ID = /^\d{1,20}$/;
+const DIGITS = /^\d+$/;
 
 /**
  * Every variable the Azure Pipelines arm reads. The Azure Pipelines task forwards exactly these
@@ -263,68 +263,74 @@ function gitlabHead(env: Env, eventType: GitLabMergeRequestEventType | undefined
   return fullSha(get(env, merged ? 'CI_MERGE_REQUEST_SOURCE_BRANCH_SHA' : 'CI_COMMIT_SHA'));
 }
 
+/** The CI facts of a GitLab CI job. */
+function detectGitlab(env: Env): CiInfo {
+  const iid = get(env, 'CI_MERGE_REQUEST_IID');
+  const target = get(env, 'CI_MERGE_REQUEST_TARGET_BRANCH_NAME');
+  const gitlab = gitlabCi(env);
+  return {
+    provider: 'gitlab',
+    revision: get(env, 'CI_COMMIT_SHA'),
+    branch: get(env, 'CI_COMMIT_TAG') !== null ? null : get(env, 'CI_COMMIT_REF_NAME'),
+    tag: get(env, 'CI_COMMIT_TAG'),
+    mergeRequest:
+      iid !== null && target !== null
+        ? {
+            id: iid,
+            targetBranch: target,
+            headSha: gitlabHead(env, gitlab.mergeRequestEventType),
+            title: text(env['CI_MERGE_REQUEST_TITLE']),
+            description: text(env['CI_MERGE_REQUEST_DESCRIPTION']),
+          }
+        : null,
+    mainBranch: get(env, 'CI_DEFAULT_BRANCH'),
+    projectPath: get(env, 'CI_PROJECT_PATH'),
+    gitlab,
+    github: null,
+    azure: null,
+    pullRequestHead: null,
+  };
+}
+
+/** The CI facts of a GitHub Actions job (its event file is read through `readFile`). */
+function detectGithub(env: Env, readFile: (path: string) => string): CiInfo {
+  const event = readEvent(get(env, 'GITHUB_EVENT_PATH'), readFile);
+  const pr = event.pull_request;
+  const target = get(env, 'GITHUB_BASE_REF') ?? pr?.base?.ref ?? null;
+  const head = fullSha(pr?.head?.sha);
+  return {
+    provider: 'github',
+    revision: pr?.head?.sha ?? get(env, 'GITHUB_SHA'),
+    branch:
+      get(env, 'GITHUB_REF_TYPE') === 'tag'
+        ? null
+        : (get(env, 'GITHUB_HEAD_REF') ?? get(env, 'GITHUB_REF_NAME')),
+    tag: get(env, 'GITHUB_REF_TYPE') === 'tag' ? get(env, 'GITHUB_REF_NAME') : null,
+    mergeRequest:
+      pr !== undefined && target !== null
+        ? {
+            id: String(pr.number),
+            targetBranch: target,
+            headSha: head,
+            title: text(pr.title),
+            description: text(pr.body),
+          }
+        : null,
+    mainBranch: event.repository?.default_branch ?? null,
+    projectPath: get(env, 'GITHUB_REPOSITORY'),
+    gitlab: null,
+    github: githubCi(env),
+    azure: null,
+    pullRequestHead: head,
+  };
+}
+
 export function detectCi(
   env: Env,
   readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
 ): CiInfo {
-  if (get(env, 'GITLAB_CI') === 'true') {
-    const iid = get(env, 'CI_MERGE_REQUEST_IID');
-    const target = get(env, 'CI_MERGE_REQUEST_TARGET_BRANCH_NAME');
-    const gitlab = gitlabCi(env);
-    return {
-      provider: 'gitlab',
-      revision: get(env, 'CI_COMMIT_SHA'),
-      branch: get(env, 'CI_COMMIT_TAG') !== null ? null : get(env, 'CI_COMMIT_REF_NAME'),
-      tag: get(env, 'CI_COMMIT_TAG'),
-      mergeRequest:
-        iid !== null && target !== null
-          ? {
-              id: iid,
-              targetBranch: target,
-              headSha: gitlabHead(env, gitlab.mergeRequestEventType),
-              title: text(env['CI_MERGE_REQUEST_TITLE']),
-              description: text(env['CI_MERGE_REQUEST_DESCRIPTION']),
-            }
-          : null,
-      mainBranch: get(env, 'CI_DEFAULT_BRANCH'),
-      projectPath: get(env, 'CI_PROJECT_PATH'),
-      gitlab,
-      github: null,
-      azure: null,
-      pullRequestHead: null,
-    };
-  }
-  if (get(env, 'GITHUB_ACTIONS') === 'true') {
-    const event = readEvent(get(env, 'GITHUB_EVENT_PATH'), readFile);
-    const pr = event.pull_request;
-    const target = get(env, 'GITHUB_BASE_REF') ?? pr?.base?.ref ?? null;
-    const head = fullSha(pr?.head?.sha);
-    return {
-      provider: 'github',
-      revision: pr?.head?.sha ?? get(env, 'GITHUB_SHA'),
-      branch:
-        get(env, 'GITHUB_REF_TYPE') === 'tag'
-          ? null
-          : (get(env, 'GITHUB_HEAD_REF') ?? get(env, 'GITHUB_REF_NAME')),
-      tag: get(env, 'GITHUB_REF_TYPE') === 'tag' ? get(env, 'GITHUB_REF_NAME') : null,
-      mergeRequest:
-        pr !== undefined && target !== null
-          ? {
-              id: String(pr.number),
-              targetBranch: target,
-              headSha: head,
-              title: text(pr.title),
-              description: text(pr.body),
-            }
-          : null,
-      mainBranch: event.repository?.default_branch ?? null,
-      projectPath: get(env, 'GITHUB_REPOSITORY'),
-      gitlab: null,
-      github: githubCi(env),
-      azure: null,
-      pullRequestHead: head,
-    };
-  }
+  if (get(env, 'GITLAB_CI') === 'true') return detectGitlab(env);
+  if (get(env, 'GITHUB_ACTIONS') === 'true') return detectGithub(env, readFile);
   if (
     get(env, 'TF_BUILD')?.toLowerCase() === 'true' &&
     get(env, 'BUILD_REPOSITORY_PROVIDER') === 'TfsGit'

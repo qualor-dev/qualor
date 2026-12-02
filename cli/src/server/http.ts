@@ -8,6 +8,7 @@ import { REDACTED_VALUE } from '../config/render';
 import { CliError, EXIT } from '../errors';
 import { VERSION } from '../index';
 import { rawRequestWithBody, type RawRequest } from './raw-http';
+import { trimTrailing } from '../trim';
 
 /** Where and how the CLI talks to the Qualor server (config.md §3 `server`). */
 export interface ServerEndpoint {
@@ -17,16 +18,16 @@ export interface ServerEndpoint {
   /** No progress on the connection for this long fails the request (`server.timeoutSeconds`). */
   timeoutMs: number;
   /** `server.caFile`: extra CA certificates (PEM), trusted on top of the default store. */
-  ca?: string | undefined;
+  ca?: string;
   /** Where the upload reads `HTTP(S)_PROXY`/`NO_PROXY` (ruling V9); `process.env` by default. */
-  env?: Readonly<Record<string, string | undefined>> | undefined;
+  env?: Readonly<Record<string, string | undefined>>;
   /** `bearer` (default), `basic` (`<token>:`, SonarQube before 10.0), or `none` (public requests). */
-  auth?: 'bearer' | 'basic' | 'none' | undefined;
+  auth?: 'bearer' | 'basic' | 'none';
   /**
    * Reuse connections between requests without a body (the SonarQube reads: many small `GET`s,
    * each retried when a reused connection fails). Off by default: every request connects anew.
    */
-  keepAlive?: boolean | undefined;
+  keepAlive?: boolean;
 }
 
 const MAX_CA_FILE_BYTES = 1024 * 1024;
@@ -231,7 +232,7 @@ const TIMER_SLACK_MS = 20;
  */
 function masker(token: string): (text: string) => string {
   const basic = basicCredential(token);
-  const unpadded = basic.replace(/=+$/, '');
+  const unpadded = trimTrailing(basic, '=');
   const maskToken = token.length >= MIN_MASKED_TOKEN_LENGTH;
   return (text) => {
     const masked = text.replaceAll(basic, REDACTED_VALUE).replaceAll(unpadded, REDACTED_VALUE);
@@ -298,6 +299,22 @@ function uploadRequest(
   };
 }
 
+/** The JSON body of a request as bytes (its headers are set), or why the request is refused. */
+function jsonBody(
+  o: RequestOptions,
+  headers: Record<string, string>,
+): { payload: Buffer | undefined; refusal: string | null } {
+  if (o.json === undefined) return { payload: undefined, refusal: null };
+  if (o.body !== undefined) {
+    return { payload: undefined, refusal: 'a request has either a body or JSON' };
+  }
+  const json = jsonPayload(o.json);
+  if (typeof json === 'string') return { payload: undefined, refusal: json };
+  headers['content-type'] = 'application/json';
+  headers['content-length'] = String(json.length);
+  return { payload: json, refusal: null };
+}
+
 /**
  * One HTTP request (ruling E1). Never follows redirects (a 3xx is returned like any other status,
  * so `Authorization` never reaches another URL), never retries, always verifies the TLS
@@ -344,15 +361,8 @@ export function request(ep: ServerEndpoint, o: RequestOptions): Promise<HttpResp
   if (ep.auth === 'basic' && ep.token.includes(':')) {
     return refuse('a token for basic authentication cannot contain ":"');
   }
-  let payload: Buffer | undefined;
-  if (o.json !== undefined) {
-    if (o.body !== undefined) return refuse('a request has either a body or JSON');
-    const json = jsonPayload(o.json);
-    if (typeof json === 'string') return refuse(json);
-    payload = json;
-    headers['content-type'] = 'application/json';
-    headers['content-length'] = String(payload.length);
-  }
+  const { payload, refusal } = jsonBody(o, headers);
+  if (refusal !== null) return refuse(refusal);
   if (o.body !== undefined) {
     if (o.method !== 'POST' && o.method !== 'PUT')
       return refuse('a request body needs POST or PUT');
@@ -492,7 +502,7 @@ const CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g;
 const OTHER_ESCAPE = /\u001b[ -/]*[0-~]?/g;
 /** Bidi embeddings, overrides and isolates, and zero-width characters: they reorder or hide text. */
 const INVISIBLE = /[\u202a-\u202e\u2066-\u2069\u200b-\u200d\ufeff]/g;
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]+/g;
+const CONTROL = /\p{Cc}+/gu;
 /* eslint-enable no-control-regex */
 const PROBLEM_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const MAX_PROBLEM_TEXT = 500;

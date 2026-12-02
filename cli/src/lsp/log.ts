@@ -15,7 +15,7 @@ const BEARER = /(bearer\s+)[^\s"',;]+/gi;
 /* eslint-disable no-control-regex */
 const CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g;
 const WHITESPACE_CONTROL = /[\t\r\n]/g;
-const DROPPED = /[\u0000-\u001f\u007f-\u009f]|\p{Cf}/gu;
+const DROPPED = /[\p{Cc}\p{Cf}]/gu;
 /* eslint-enable no-control-regex */
 
 /** ANSI sequences and control and invisible characters removed, tab and line ends as spaces: done before masking so no control character can split a secret. */
@@ -138,7 +138,8 @@ export class LspLog implements Logger {
   }
 
   private preparedSecrets(): string[] {
-    return (this.prepared ??= prepareSecrets([...this.pinned, ...this.secrets].map(normalise)));
+    this.prepared ??= prepareSecrets([...this.pinned, ...this.secrets].map(normalise));
+    return this.prepared;
   }
 
   private wanted(level: LogLevel): boolean {

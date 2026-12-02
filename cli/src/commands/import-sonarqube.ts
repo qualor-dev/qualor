@@ -33,6 +33,7 @@ import {
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
 import { clean, UnreachableError } from '../server/http';
+import { trimTrailing } from '../trim';
 
 type Warning = ImportReport['warnings'][number];
 type ItemOutcome = Issues['items'][number]['outcome'];
@@ -486,7 +487,7 @@ function importReport(
     source: {
       kind: 'sonarqube',
       edition: conn.kind,
-      origin: `${origin.origin}${origin.pathname.replace(/\/+$/, '')}`,
+      origin: `${origin.origin}${trimTrailing(origin.pathname, '/')}`,
       organization: setup.sonar.organization,
       version: conn.version?.text ?? null,
     },

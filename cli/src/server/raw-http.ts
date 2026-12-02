@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import net from 'node:net';
 import type { Readable } from 'node:stream';
 import tls from 'node:tls';
+import { trimBlanks } from '../trim';
 
 /**
  * A request with a body over one plain socket (`node:net` / `node:tls`), HTTP/1.1 written and
@@ -25,7 +26,7 @@ export interface RawRequest {
   headers: Readonly<Record<string, string>>;
   body: { stream: () => Readable; contentLength: number };
   /** TLS trust (`caBundle`); the default store when undefined. */
-  ca?: string[] | undefined;
+  ca?: string[];
   /**
    * No progress in either direction for this long fails the upload. Connecting (through a proxy
    * included), and the rest of the answer once its head has arrived or the whole body has been
@@ -36,7 +37,7 @@ export interface RawRequest {
   continueWaitMs: number;
   maxResponseBytes: number;
   /** Where the proxy variables are read (default `process.env`). */
-  env?: Readonly<Record<string, string | undefined>> | undefined;
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 export interface RawResponse {
@@ -67,7 +68,7 @@ function validFieldValue(value: string): boolean {
 
 /** Only optional whitespace (SP / HTAB) is trimmed (RFC 9110 §5.5). */
 function trimOws(value: string): string {
-  return value.replace(/^[ \t]+|[ \t]+$/g, '');
+  return trimBlanks(value);
 }
 
 function hostOf(url: URL): string {

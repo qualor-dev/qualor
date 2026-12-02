@@ -157,7 +157,7 @@ export function baseSecretScan(o: BaseSecretScanOptions): BaseSecretScan | null 
 const MAX_BASE_FILE_BYTES = 16 * 1024 * 1024;
 /** On Windows, names a file system takes for a device, a stream or nothing like the name. */
 const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/i;
-const WINDOWS_FORBIDDEN = /[<>:"|?*]|[. ]$/;
+const WINDOWS_FORBIDDEN = /(?:[<>:"|?*]|[. ]$)/;
 
 /**
  * A file Gitleaks reads as its own at the root of the directory it scans: `.gitleaksignore` or
