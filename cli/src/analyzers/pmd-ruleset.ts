@@ -20,7 +20,39 @@ export function isClasspathRuleset(name: string): boolean {
 const ENCODINGS = /^(utf-?8|us-ascii|ascii|iso-8859-1|latin1)$/i;
 
 /** Comments, CDATA sections and processing instructions: nothing in them is an element. */
-const NON_MARKUP = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g;
+const NON_MARKUP: readonly { open: string; close: string }[] = [
+  { open: '<!--', close: '-->' },
+  { open: '<![CDATA[', close: ']]>' },
+  { open: '<?', close: '?>' },
+];
+
+/**
+ * `text` with every comment, CDATA section and processing instruction replaced by spaces of the
+ * same length. A scanner, not `/<!--[\s\S]*?-->/g`: that regex rescans to the end of the text
+ * from every unterminated `<!--` (quadratic). A closer missing once is missing for every later
+ * opener of its kind, so it is searched for once.
+ */
+export function blankNonMarkup(text: string): string {
+  const noCloser = new Set<string>();
+  const parts: string[] = [];
+  let copied = 0;
+  let at = text.indexOf('<');
+  while (at !== -1) {
+    const kind = NON_MARKUP.find((k) => text.startsWith(k.open, at) && !noCloser.has(k.open));
+    const close = kind === undefined ? -1 : text.indexOf(kind.close, at + kind.open.length);
+    if (kind !== undefined && close === -1) noCloser.add(kind.open);
+    if (kind === undefined || close === -1) {
+      at = text.indexOf('<', at + 1);
+      continue;
+    }
+    const end = close + kind.close.length;
+    parts.push(text.slice(copied, at), ' '.repeat(end - at));
+    copied = end;
+    at = text.indexOf('<', end);
+  }
+  parts.push(text.slice(copied));
+  return parts.join('');
+}
 /** An element name; the part before a `:` is its namespace prefix. */
 const XML_NAME = String.raw`[A-Za-z_][\w.-]*`;
 /** The start of a `rule` element, with or without a namespace prefix. */
@@ -67,7 +99,7 @@ function decodeAttribute(raw: string): string | null {
 export function rulesetRefs(bytes: Buffer): { refs: string[] } | { error: string } {
   const decoded = rulesetText(bytes);
   if ('error' in decoded) return decoded;
-  const markup = decoded.text.replace(NON_MARKUP, (m) => ' '.repeat(m.length));
+  const markup = blankNonMarkup(decoded.text);
   if (/<!DOCTYPE|<!ENTITY/i.test(markup)) return { error: 'declares a DOCTYPE' };
   const refs: string[] = [];
   for (const m of markup.matchAll(RULE_START)) {
