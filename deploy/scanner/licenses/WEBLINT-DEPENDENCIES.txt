@@ -2802,7 +2802,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-minimatch 11.0.3 (BlueOak-1.0.0)
+minimatch 11.0.7 (BlueOak-1.0.0)
 node_modules/minimatch
 
 --- LICENSE.md
