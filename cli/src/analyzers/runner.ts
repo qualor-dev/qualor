@@ -8,6 +8,7 @@ import { findRepoBinary, resolveBinary } from './binary';
 import { confineAnalyzerEnv, mergeAnalyzerEnv, sanitizeAnalyzerEnv } from './env';
 import {
   blockedByPolicy,
+  blockedChildOutput,
   blockedReason,
   killActiveProcesses,
   MAX_STDOUT_FILE_BYTES,
@@ -767,6 +768,7 @@ async function runCapture(
   if (result.exitCode === null || !run.okExitCodes.includes(result.exitCode)) {
     const detail = run.failureDetail?.(result.exitCode, result.stderr) ?? null;
     if (detail !== null) state.log.warn(`${id}: ${detail}`);
+    if (blockedChildOutput(result.stderr)) return done('failed', blockedReason(run.command));
     return done('failed', `exited with code ${result.exitCode ?? 'null'}`);
   }
   if (result.stdoutFileIncomplete === true) return done('failed', STDOUT_FILE_REASON);

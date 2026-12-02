@@ -336,6 +336,21 @@ export function isBlockedReason(reason: string): boolean {
 }
 
 /**
+ * The output of a launcher that started but whose own program Windows refused: OpenGrep's
+ * opengrep.exe unpacks its core and starts it, and Python reports the refusal as WinError 4551.
+ */
+export function blockedChildOutput(
+  stderr: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return (
+    platform === 'win32' &&
+    (stderr.includes('[WinError 4551]') ||
+      stderr.includes('An Application Control policy has blocked this file'))
+  );
+}
+
+/**
  * A spawn failure that means Windows (Smart App Control or an application control policy) refused
  * an existing program: libuv reports it as UNKNOWN (Node) or EUNKNOWN (Bun), not as ENOENT.
  */

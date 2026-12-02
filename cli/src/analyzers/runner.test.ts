@@ -74,6 +74,7 @@ if (mode === 'span') {
 }
 else if (mode === 'ok') writeFileSync(out, JSON.stringify(${JSON.stringify(SARIF)}));
 else if (mode === 'crash') { process.stderr.write('boom\\n'); process.exit(2); }
+else if (mode === 'blockedchild') { process.stderr.write('OSError: [WinError 4551] An Application Control policy has blocked this file\\n'); process.exit(1); }
 else if (mode === 'okwarn') { process.stderr.write('warning: setting ignored\\n'); writeFileSync(out, JSON.stringify(${JSON.stringify(SARIF)})); }
 else if (mode === 'garbage') writeFileSync(out, '{"runs": ${FAKE_SECRET}');
 else if (mode === 'hang') setInterval(() => {}, 1000);
@@ -216,6 +217,22 @@ describe('runAnalyzers', () => {
     expect(seen).toEqual(['warning: setting ignored\n']);
     expect(warnings).toContain('eslint: a setting was ignored');
   });
+
+  it.runIf(process.platform === 'win32')(
+    'names a program whose own child Windows refused as blocked, not by its exit code',
+    async () => {
+      const { root, files, toolPath } = setup();
+      const captures = await runAnalyzers([fake('eslint', toolPath, 'blockedchild')], {
+        root,
+        files,
+        config: config({ eslint: { enabled: true } }),
+        log: silentLogger,
+      });
+      expect(captures[0]?.status).toBe('failed');
+      // The fake tool runs under node: the launcher that Windows let start is the one named.
+      expect(captures[0]?.reason).toBe(blockedReason(process.execPath));
+    },
+  );
 
   it('records failures: exit code, missing output, invalid JSON', async () => {
     const { root, files, toolPath } = setup();

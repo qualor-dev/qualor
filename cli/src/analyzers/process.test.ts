@@ -9,6 +9,7 @@ import { silentLogger } from '../log';
 import { sanitizeAnalyzerEnv } from './env';
 import {
   blockedByPolicy,
+  blockedChildOutput,
   blockedReason,
   descendantsOf,
   isBlockedReason,
@@ -428,6 +429,18 @@ describe('a program Windows blocks', () => {
     expect(blockedByPolicy('ENOENT', exe, 'win32', () => true)).toBe(false);
     expect(blockedByPolicy('UNKNOWN', exe, 'linux', () => true)).toBe(false);
     expect(blockedByPolicy('UNKNOWN', exe, 'win32', () => false)).toBe(false);
+  });
+
+  it('blockedChildOutput reads WinError 4551 on Windows only', () => {
+    const stderr =
+      'Traceback (most recent call last):\n  File "entrypoint.py", line 177\nOSError: [WinError 4551] An Application Control policy has blocked this file\n';
+    expect(blockedChildOutput(stderr, 'win32')).toBe(true);
+    expect(blockedChildOutput('An Application Control policy has blocked this file', 'win32')).toBe(
+      true,
+    );
+    expect(blockedChildOutput(stderr, 'linux')).toBe(false);
+    expect(blockedChildOutput('error: no such rule\n', 'win32')).toBe(false);
+    expect(blockedChildOutput('', 'win32')).toBe(false);
   });
 
   it('names the program in blockedReason', () => {
