@@ -89,10 +89,8 @@ COPY tools/analyzers/go-tools/ /src/go-tools/
 # real pin is the gosec build module's go.mod (github.com/securego/gosec/v2 v${GOSEC_VERSION}),
 # which tools/deploy/images.test.ts checks; the staticcheck check reads the version the module built.
 RUN mkdir -p /out \
-  && cd /src/go-tools/staticcheck \
-  && go build -ldflags "-s -w" -o /out/staticcheck honnef.co/go/tools/cmd/staticcheck \
-  && cd /src/go-tools/gosec \
-  && go build -ldflags "-s -w -X main.Version=${GOSEC_VERSION} -X main.GitTag=v${GOSEC_VERSION}" \
+  && go build -C /src/go-tools/staticcheck -ldflags "-s -w" -o /out/staticcheck honnef.co/go/tools/cmd/staticcheck \
+  && go build -C /src/go-tools/gosec -ldflags "-s -w -X main.Version=${GOSEC_VERSION} -X main.GitTag=v${GOSEC_VERSION}" \
     -o /out/gosec github.com/securego/gosec/v2/cmd/gosec \
   && /out/staticcheck -version | grep -F "staticcheck ${STATICCHECK_VERSION} " \
   && /out/gosec -version | grep -Fx "Version: ${GOSEC_VERSION}"
@@ -185,6 +183,8 @@ ENV JAVA_HOME=/opt/java/openjdk \
 # Plan 9C (ruling G9-11), defence in depth: any go command in the image runs the bundled Go and
 # never downloads the toolchain a go.mod asks for (Qualor's Go runner sets this itself too).
 ENV GOTOOLCHAIN=local
+# A scan is a job that exits, not a service: there is nothing for a health check to probe.
+HEALTHCHECK NONE
 USER node
 WORKDIR /src
 ENTRYPOINT ["/usr/local/bin/qualor-entrypoint"]

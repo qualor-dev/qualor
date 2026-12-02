@@ -10,5 +10,8 @@
 # Get the files out: docker create --name s qualor/scanner-sources:<tag> none && docker cp s:/sources . && docker rm s
 FROM scratch
 COPY . /sources/
+# Nothing runs here; should something try, it runs as nobody and has no health check.
+USER 65534:65534
+HEALTHCHECK NONE
 LABEL org.opencontainers.image.title="Qualor corresponding source" \
       org.opencontainers.image.description="Corresponding source of the copyleft components of a Qualor image (see /sources/README.md)"

@@ -21,4 +21,6 @@ ENV DOTNET_ROOT=/opt/qualor/share/dotnet \
     DOTNET_NOLOGO=1 \
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
     QUALOR_DOTNET_ANALYZERS=/opt/qualor/dotnet/analyzers
+# As in qualor/scanner: a scan is a job that exits, so there is no health check.
+HEALTHCHECK NONE
 USER node

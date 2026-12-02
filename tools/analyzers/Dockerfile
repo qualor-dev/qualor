@@ -62,3 +62,7 @@ ENV DOTNET_ROOT=/opt/qualor/share/dotnet \
     DOTNET_NOLOGO=1 \
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 RUN corepack enable && npm install -g bun@1.3.13
+# Commands run as node (uid 1000), not root, and the toolbox runs one-off commands, not a
+# service. Copying sources into a fresh named volume needs root: pass `--user root` for that step.
+HEALTHCHECK NONE
+USER node

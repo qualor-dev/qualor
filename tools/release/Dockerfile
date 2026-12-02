@@ -14,5 +14,7 @@ ENV PATH=/opt/qualor-release/bin:$PATH \
     HELM_DATA_HOME=/tmp/helm/data \
     SYFT_CHECK_FOR_APP_UPDATE=false \
     DOCKER_CONFIG=/tmp/.docker
+# The tools run as one-off commands, not a service.
+HEALTHCHECK NONE
 USER node
 WORKDIR /work
