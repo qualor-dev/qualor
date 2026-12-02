@@ -34,6 +34,7 @@ import type {
 import { listed } from './files';
 import { MissingToolError, ToolTimeoutError } from './runner';
 import { changedPaths, committedForm, inScratch } from './workspace';
+import { compareCodeUnits } from '@qualor/shared';
 
 /**
  * One fix, prepared in its scratch copy (spec §6.5 steps 1–6, B1, B3, B4): where the package is
@@ -285,11 +286,11 @@ async function changedFiles(
   git: Git,
 ): Promise<FixFileChange[] | FixOutcome> {
   const { changed, added } = await changedPaths(git, ws);
-  if (added.length > 0) return local('new_file', added.toSorted());
+  if (added.length > 0) return local('new_file', added.toSorted(compareCodeUnits));
   if (changed.length === 0) {
     return failure('verify_failed', 'The package manager changed no manifest or lockfile.');
   }
-  const paths = changed.toSorted();
+  const paths = changed.toSorted(compareCodeUnits);
   if (paths.length > FIX_LIMITS.maxFiles) return local('too_many_files', []);
   const outside = paths.filter((p) => fixPathProblem(family, p) !== null);
   if (outside.length > 0) return local('path_not_allowed', outside);

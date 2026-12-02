@@ -15,7 +15,7 @@ import { ruleSetting, type ProfileLookup } from './profile';
 /** The engines that ran on this text: inScope, a timing recorded, not skipped. A null result: none. */
 export function enginesRun(r: AnalyzeFileResult | null): ReadonlySet<LocalEngine> {
   const out = new Set<LocalEngine>();
-  if (r === null || !r.inScope) return out;
+  if (!r?.inScope) return out;
   const skipped = new Set<string>(r.skipped.map((s) => s.engine));
   for (const e of Object.keys(r.timingsMs) as LocalEngine[]) {
     if (!skipped.has(e)) out.add(e);

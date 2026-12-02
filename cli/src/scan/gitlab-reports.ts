@@ -206,10 +206,7 @@ export function sastReport(
 ): SastReport {
   const { scrub, leaks } = redactor(o.redaction ?? NO_REDACTION);
   const fingerprints = reportFingerprints(report.findings);
-  const rules = new Map<
-    string,
-    { name?: string | undefined; quality?: string | undefined; cwe: readonly number[] }
-  >();
+  const rules = new Map<string, { name?: string; quality?: string; cwe: readonly number[] }>();
   for (const engine of report.engines) {
     for (const rule of engine.rules) {
       rules.set(`${engine.id}:${rule.id}`, {

@@ -244,7 +244,7 @@ export function detectDuplications(
   }
 
   return dropContainedGroups(groupBlocks(m.groups))
-    .map((blocks) => ({ blocks: blocks.sort(byPosition).slice(0, MAX_BLOCKS) }))
+    .map((blocks) => ({ blocks: blocks.toSorted(byPosition).slice(0, MAX_BLOCKS) }))
     .sort((g, h) => {
       const x = g.blocks[0];
       const y = h.blocks[0];

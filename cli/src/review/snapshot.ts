@@ -2,6 +2,7 @@ import { closeSync, lstatSync, mkdtempSync, openSync, rmSync, writeSync } from '
 import os from 'node:os';
 import path from 'node:path';
 import {
+  compareCodeUnits,
   BUILTIN_EXCLUDES,
   encodeSnapshotLine,
   isCredentialsFile,
@@ -817,7 +818,7 @@ async function unseenByScan(
       [...showing].filter((p) => !unseen.has(p)),
     ),
   );
-  return [...unseen].sort();
+  return [...unseen].sort(compareCodeUnits);
 }
 
 /**

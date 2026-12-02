@@ -121,7 +121,7 @@ export function discoverFiles(o: DiscoverOptions): ScopeFile[] {
     const entries = readEntries(dir, warnings, log);
     if (entries === null) continue;
     const layers = layersBelow(walk, dir);
-    for (const entry of entries.sort(byName)) visitEntry(walk, dir, layers, entry);
+    for (const entry of entries.toSorted(byName)) visitEntry(walk, dir, layers, entry);
   }
   return resolveCHeaders(withoutDuplicates(walk.files, warnings), config.languages);
 }

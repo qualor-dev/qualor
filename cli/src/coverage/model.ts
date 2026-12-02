@@ -1,4 +1,5 @@
 import type { LineRange, ReportFile } from '@qualor/shared';
+import { compareCodeUnits } from '@qualor/shared';
 
 export type FileCoverage = NonNullable<ReportFile['coverage']>;
 
@@ -61,7 +62,7 @@ export class CoverageAccumulator {
   }
 
   paths(): string[] {
-    return [...this.files.keys()].sort();
+    return [...this.files.keys()].sort(compareCodeUnits);
   }
 
   /** Lines past the end of the file (a stale report) are dropped and counted. */

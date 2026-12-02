@@ -56,10 +56,10 @@ export interface SonarClientOptions {
   endpoint: ServerEndpoint;
   kind: SonarKind;
   organization: string | null;
-  transport?: Transport | undefined;
-  sleep?: ((ms: number) => Promise<void>) | undefined;
+  transport?: Transport;
+  sleep?: (ms: number) => Promise<void>;
   /** Where each warning is logged once, when it is recorded. */
-  log?: Logger | undefined;
+  log?: Logger;
 }
 
 const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
@@ -304,10 +304,10 @@ export interface ConnectOptions {
   organization: string | null;
   auth: 'auto' | 'bearer' | 'basic';
   timeoutMs: number;
-  ca?: string | undefined;
+  ca?: string;
   log: Logger;
-  transport?: Transport | undefined;
-  sleep?: ((ms: number) => Promise<void>) | undefined;
+  transport?: Transport;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface SonarConnection {
