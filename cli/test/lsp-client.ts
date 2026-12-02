@@ -34,9 +34,6 @@ import { createLogger, parseLogLevel } from '../src/log';
 import { runLsp, type LspDeps } from '../src/lsp/run';
 import { captureIO } from './io';
 
-/** `settings` of `initialize`: one qualor section for every folder, or a function of the folder URI. */
-type Settings = unknown;
-
 export interface TestLsp {
   /**
    * Sends initialize, then initialized. `settings`: one qualor section for every folder, or one per
@@ -47,11 +44,11 @@ export interface TestLsp {
   initialize(o?: {
     folders?: string[];
     processId?: number | null;
-    settings?: Settings | ((folderUri: string) => unknown);
+    settings?: unknown;
     refreshSupport?: boolean;
     initializationOptions?: unknown;
   }): Promise<InitializeResult>;
-  setSettings(settings: Settings | ((folderUri: string) => unknown)): void;
+  setSettings(settings: unknown): void;
   /** didOpen at version 1. */
   open(uri: string, languageId: string, text: string): Promise<void>;
   /** didChange with the whole new text. */
@@ -286,7 +283,7 @@ function clientOn(wire: Wire): TestLsp {
     return c;
   });
 
-  let settings: Settings = undefined;
+  let settings: unknown = undefined;
   let refreshes = 0;
   const serverRequests: Array<{ method: string; params: unknown }> = [];
   const logMessages: LogMessageParams[] = [];

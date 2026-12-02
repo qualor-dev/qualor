@@ -284,7 +284,7 @@ function dependencyOf(
 function trivyResult(
   v: TrivyVulnerability,
   p: TrivyPackage | undefined,
-  target: { Target: string; Type?: string | undefined },
+  target: { Target: string; Type?: string },
   region: Region | undefined,
   severity: string,
 ): unknown {

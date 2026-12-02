@@ -64,7 +64,7 @@ function parseDiagnostics(text: string): Diagnostic[] {
   if (text.trim() === '') return diagnostics;
   for (const d of parseAllDocuments(text, { prettyErrors: false })) {
     if (d.errors.length > 0) throw new Error('clang-tidy export is not YAML');
-    const value = d.toJS({ maxAliasCount: 100 }) as { Diagnostics?: unknown } | null;
+    const value = d.toJS({ maxAliasCount: 100 }) as { Diagnostics?: unknown } | null | undefined;
     if (value === null || value === undefined) continue;
     if (typeof value !== 'object') throw new Error('clang-tidy export is not a YAML mapping');
     const list = value.Diagnostics ?? [];

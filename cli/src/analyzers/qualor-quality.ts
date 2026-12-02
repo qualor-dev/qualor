@@ -337,7 +337,8 @@ function sgconfig(packDir: string, rules: readonly QualorAstGrepRule[]): string 
   const globs = languages.map((l) => {
     const grammars = RULE_LANGUAGES.get(l)?.grammars ?? [];
     const patterns = grammars.flatMap((g) => grammarExtensions(g)).map(anyCase);
-    return `  ${quoted(l)}:\n${patterns.map((p) => `    - ${quoted(p)}\n`).join('')}`;
+    const entries = patterns.map((p) => `    - ${quoted(p)}\n`);
+    return `  ${quoted(l)}:\n${entries.join('')}`;
   });
   return `ruleDirs:\n${ruleDirs.join('')}languageGlobs:\n${globs.join('')}`;
 }
