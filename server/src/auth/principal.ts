@@ -56,9 +56,7 @@ function tokenPrincipal(
   if (row.kind === 'project') {
     return row.projectId ? { kind: 'project', tokenId: row.id, projectId: row.projectId } : null;
   }
-  return user && user.active
-    ? { kind: 'personal', user, tokenId: row.id, scopes: row.scopes }
-    : null;
+  return user?.active ? { kind: 'personal', user, tokenId: row.id, scopes: row.scopes } : null;
 }
 
 /**

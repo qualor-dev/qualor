@@ -97,14 +97,17 @@ export function notUnderstood(): LlmError {
 }
 
 /**
- * What a provider's error in its stream, after the 200, is: the provider failing when `serverSide`
- * (unavailable, which is tried again as an unreachable provider is), else its refusal of the
- * request; in a fixed text, never the provider's own words.
+ * What a provider's error in its stream, after the 200, is when the provider is failing:
+ * unavailable, which is tried again as an unreachable provider is. A fixed text, never the
+ * provider's own words.
  */
-export function errorInStream(serverSide: boolean): LlmError {
-  return serverSide
-    ? new LlmError('unavailable', NOT_COMPLETED)
-    : new LlmError('rejected', REFUSED_IN_STREAM);
+export function failedInStream(): LlmError {
+  return new LlmError('unavailable', NOT_COMPLETED);
+}
+
+/** What a provider's error in its stream is when it refuses the request; a fixed text too. */
+export function refusedInStream(): LlmError {
+  return new LlmError('rejected', REFUSED_IN_STREAM);
 }
 
 /** What a stream that ended before its terminator is: an answer the provider did not complete. */
@@ -125,7 +128,7 @@ export function eventOf(event: SseEvent): {
   try {
     data = JSON.parse(event.data);
   } catch {
-    if (event.event === 'error') throw errorInStream(false);
+    if (event.event === 'error') throw refusedInStream();
     throw notUnderstood();
   }
   const record = asRecord(data);

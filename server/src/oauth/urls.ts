@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from '../http/trailing-slash';
 /** Every URL the authorization server and the MCP endpoint publish (spec §3). */
 export interface McpUrls {
   issuer: string;
@@ -17,7 +18,7 @@ export interface McpUrls {
 /** Null without QUALOR_PUBLIC_URL: OAuth and MCP are then off (spec §3). */
 export function mcpUrls(publicUrl: string | null): McpUrls | null {
   if (publicUrl === null) return null;
-  const issuer = publicUrl.replace(/\/+$/, '');
+  const issuer = trimTrailingSlashes(publicUrl);
   const { origin, pathname } = new URL(issuer);
   const path = pathname === '/' ? '' : pathname;
   return {

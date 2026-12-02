@@ -11,7 +11,7 @@ export const PROVENANCE_COMMENT_MAX = 1_700;
 /** data-model.md §6 (issue_changes_comment_length): the whole changelog comment. */
 const CHANGE_COMMENT_MAX = 2_000;
 const SEPARATOR = '\n\n';
-const PROMPT_VERSION_PATTERN = /^[a-z]+\.v[0-9]{1,4}$/;
+const PROMPT_VERSION_PATTERN = /^[a-z]+\.v\d{1,4}$/;
 
 /**
  * The succeeded triage answer `suggestionId` names, when it is one of this issue in the issue's

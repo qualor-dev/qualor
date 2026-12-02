@@ -322,7 +322,7 @@ export interface ComplianceReportView {
   sha256: string | null;
   sizeBytes: number | null;
   error: string | null;
-  summary: unknown | null;
+  summary: unknown;
   /** The SHA-256 of the SBOM the report attaches (plan 5, V13); null when it has none. */
   sbom: { sha256: string } | null;
   /** The caller may delete it (org.compliance.manage on its organisation). */

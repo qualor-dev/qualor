@@ -53,7 +53,7 @@ const PAGE_SIZE = 500;
 export async function branchOf(
   call: McpCaller,
   project: ProjectRef,
-  target: { branch?: string | undefined; mergeRequest?: string | undefined },
+  target: { branch?: string; mergeRequest?: string },
 ): Promise<BranchRef> {
   if (target.branch && target.mergeRequest) {
     throw new ToolError('Give either branch or mergeRequest, not both.', 'VALIDATION_FAILED');

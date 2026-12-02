@@ -360,7 +360,7 @@ export const MISSING_COMPLIANCE: PluginCompliance = Object.freeze({
  * `ee.` name, so a plugin can never hold back a core queue's key.
  */
 function validateEnqueueOptions(
-  options: PluginEnqueueOptions | undefined,
+  options: PluginEnqueueOptions | null | undefined,
 ): Pick<EnqueueOptions, 'concurrencyKey' | 'maxAttempts'> {
   if (options === undefined) return {};
   if (typeof options !== 'object' || options === null) {

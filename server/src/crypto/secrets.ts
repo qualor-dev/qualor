@@ -34,7 +34,11 @@ export function encryptSecret(key: Buffer, plaintext: string, aad: string): Encr
  * The plaintext, or null when the envelope is malformed, was encrypted under another key or for
  * another column, or was tampered with. Never throws, and never says which of these it was.
  */
-export function decryptSecret(key: Buffer, value: EncryptedValue, aad: string): string | null {
+export function decryptSecret(
+  key: Buffer,
+  value: EncryptedValue | null,
+  aad: string,
+): string | null {
   try {
     if (typeof value !== 'object' || value === null || value.v !== 1) return null;
     if (typeof value.iv !== 'string' || typeof value.ct !== 'string') return null;

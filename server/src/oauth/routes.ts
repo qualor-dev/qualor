@@ -28,6 +28,7 @@ import { redirectUriAllowed, redirectUriMatches } from './redirect';
 import { authorizationScopes, parseScopes } from './scopes';
 import { isCodeChallenge, MCP_SCOPES, OAUTH_SCOPES } from './tokens';
 import type { McpUrls } from './urls';
+import { trimTrailingSlashes } from '../http/trailing-slash';
 
 /** `/mcp` has its own CORS in the MCP plugin (mcp/endpoint.ts). */
 const CORS_PATHS = new Set(['/oauth/register', '/oauth/token', '/oauth/revoke']);
@@ -212,7 +213,7 @@ export const oauthRoutes: FastifyPluginAsync<{ deps: RouteDeps; urls: McpUrls }>
         resource: asked.resource,
       });
       // The UI lives next to the API under the public URL's path (the proxy strips it before us).
-      const basePath = new URL(urls.issuer).pathname.replace(/\/+$/, '');
+      const basePath = trimTrailingSlashes(new URL(urls.issuer).pathname);
       return reply
         .header('cache-control', 'no-store')
         .redirect(`${basePath}/oauth/consent?request=${pending.id}`, 302);

@@ -8,9 +8,10 @@ import type { SseEvent } from './sse';
 import {
   answerAsker,
   cutShort,
-  errorInStream,
   eventOf,
+  failedInStream,
   notUnderstood,
+  refusedInStream,
   withinAnswerCap,
   type StreamWire,
 } from './streamed';
@@ -223,7 +224,7 @@ async function assembleMessage(events: AsyncIterable<SseEvent>): Promise<unknown
   for await (const event of events) {
     const { type, data } = eventOf(event);
     if (type === 'error' || event.event === 'error') {
-      throw errorInStream(SERVER_FAILURES.has(asRecord(data?.error)?.type));
+      throw SERVER_FAILURES.has(asRecord(data?.error)?.type) ? failedInStream() : refusedInStream();
     }
     if (type === 'message_stop') {
       done = true;

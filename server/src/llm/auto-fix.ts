@@ -33,8 +33,8 @@ export interface AutoFixDeps {
   /** The edition's limits, read on every job (enterprise.md §7). */
   limits: () => Limits;
   /** Records `ai.requested` for each automatic request, as the system actor. */
-  audit?: AuditRecorder | undefined;
-  logger?: WorkerLogger | undefined;
+  audit?: AuditRecorder;
+  logger?: WorkerLogger;
 }
 
 /**

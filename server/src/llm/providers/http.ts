@@ -22,6 +22,7 @@ import {
   type ProviderHttpOptions,
   type StreamLimits,
 } from './types';
+import { trimTrailingSlashes } from '../../http/trailing-slash';
 
 export const NOT_UNDERSTOOD = "The provider's answer was not understood";
 const UNREACHABLE = 'The model provider could not be reached';
@@ -56,7 +57,7 @@ function callUrl(config: ProviderConfig, path: string, http: ProviderHttpOptions
   const problem = llmBaseUrlProblem(config.baseUrl, http.internalHosts);
   if (problem) throw new LlmError('url_not_allowed', problem);
   // A base URL pasted with a trailing slash is the same address (plan 3B review focus 1).
-  return new URL(`${config.baseUrl.replace(/\/+$/, '')}${path}`);
+  return new URL(`${trimTrailingSlashes(config.baseUrl)}${path}`);
 }
 
 /** The POST of a call: `body` as JSON, and `accept` says what answer the call reads. */
@@ -555,8 +556,13 @@ const TOOL_WORDS = /\b(?:tools?|functions?|tool_choice|function_call)\b/i;
  * tool and says none of them (a name that does not match, an empty list, a role) is some other
  * refusal.
  */
-const NOT_SUPPORTED =
-  /\bunsupported\b|\bunrecognized\b|(?:\bnot|n't|\bcannot)\s+(?:currently\s+)?(?:support|enabled|available|allowed|permitted|implemented)|\bthat\s+supports?\s+(?:tools?|functions?)\b|\brequires?\s+--/i;
+const NOT_SUPPORTED_PATTERNS: readonly RegExp[] = [
+  /\bunsupported\b|\bunrecognized\b/i,
+  /(?:\bnot|n't|\bcannot)\s+(?:currently\s+)?(?:support|enabled|available|allowed|permitted|implemented)/i,
+  /\bthat\s+supports?\s+(?:tools?|functions?)\b|\brequires?\s+--/i,
+];
+const saysNotSupported = (message: string): boolean =>
+  NOT_SUPPORTED_PATTERNS.some((pattern) => pattern.test(message));
 /**
  * The refusal of a tool's schema is Qualor's own schema refused, not a server without tools; it
  * names the tools and the functions all the same, and may say "not permitted" of one of its keywords.
@@ -613,7 +619,7 @@ const STREAM_WORDS = /\bstream(?:_options|ing|ed)?\b/i;
 function refusesStream({ detail, message }: ErrorBody): boolean {
   const param = detail?.param;
   if (typeof param === 'string' && STREAM_PARAMS.has(param)) return true;
-  return STREAM_WORDS.test(message) && NOT_SUPPORTED.test(message);
+  return STREAM_WORDS.test(message) && saysNotSupported(message);
 }
 
 /** The key of a prompt-cache marker (Anthropic's), as a refusal names it. */
@@ -651,7 +657,7 @@ function refusesCacheControl({ detail, message }: ErrorBody): boolean {
 function doesNotTakeCacheControl({ detail, message }: ErrorBody): boolean {
   const code = detail?.code;
   return (
-    NOT_SUPPORTED.test(message) ||
+    saysNotSupported(message) ||
     /\bunknown\b/i.test(message) ||
     (typeof code === 'string' && code.startsWith('unsupported'))
   );
@@ -694,7 +700,7 @@ function refusesTools({ detail, message: asked }: ErrorBody, model: string): boo
   const aboutTools =
     (typeof param === 'string' && TOOL_PARAMS.has(param)) || TOOL_WORDS.test(message);
   const unsupported =
-    NOT_SUPPORTED.test(message) || (typeof code === 'string' && code.startsWith('unsupported'));
+    saysNotSupported(message) || (typeof code === 'string' && code.startsWith('unsupported'));
   return aboutTools && unsupported;
 }
 

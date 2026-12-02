@@ -213,21 +213,27 @@ async function postRefusal(
   if (stored.kind !== 'ok' || stored.context.provider !== connection.provider) {
     return { refusal: 'no_scm_context' };
   }
-  switch (connection.provider) {
-    case 'github':
-      // The suggestion lands on the pull request's head, so the analysis must have checked it out.
-      if (stored.context.github?.checkout !== 'head') return { refusal: 'no_scm_context' };
-      break;
-    case 'azure':
-      // As on GitHub: the thread lands on the pull request's head.
-      if (stored.context.azure?.checkout !== 'head') return { refusal: 'no_scm_context' };
-      break;
-    case 'gitlab':
-      break;
-    default:
-      return assertNever(connection.provider, 'provider');
-  }
+  if (!analysedHead(connection.provider, stored.context)) return { refusal: 'no_scm_context' };
   return { ok: true };
+}
+
+type StoredScmContext = Extract<ReturnType<typeof readScmContext>, { kind: 'ok' }>['context'];
+
+/**
+ * Whether the analysis checked out the head the post lands on: on GitHub the suggestion, on Azure
+ * DevOps the thread, lands on the pull request's head; GitLab asks nothing of the checkout.
+ */
+function analysedHead(provider: ScmProvider, context: StoredScmContext): boolean {
+  switch (provider) {
+    case 'github':
+      return context.github?.checkout === 'head';
+    case 'azure':
+      return context.azure?.checkout === 'head';
+    case 'gitlab':
+      return true;
+    default:
+      return assertNever(provider, 'provider');
+  }
 }
 
 /**

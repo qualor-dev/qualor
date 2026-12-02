@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@qualor/shared';
 import { communityLimits, licensedLimits, type Limits, type PluginLimitOverride } from '../limits';
 import type { PluginReport, UiExtension } from '../plugins/contract';
 import type { BootLicense, LicenseSource } from './source';
@@ -91,7 +92,7 @@ export function createEdition(options: {
         const needs = prerequisiteOf(f);
         return needs === undefined || on.has(needs);
       })
-      .sort();
+      .sort(compareCodeUnits);
   };
   return {
     state,

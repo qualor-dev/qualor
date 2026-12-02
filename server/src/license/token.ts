@@ -55,9 +55,10 @@ export const licensePayloadSchema = z
     path: ['expires'],
   })
   .transform((p) => {
-    const { organizations, ...licence } = p;
-    void organizations;
-    return licence;
+    // The retired `organizations` was read to accept old keys; it is not part of the licence.
+    const licence: Omit<typeof p, 'organizations'> & { organizations?: unknown } = { ...p };
+    delete licence.organizations;
+    return licence as Omit<typeof p, 'organizations'>;
   });
 
 export type LicensePayload = z.output<typeof licensePayloadSchema>;
