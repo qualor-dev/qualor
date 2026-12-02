@@ -1,6 +1,6 @@
 import { BlockList, isIP } from 'node:net';
 import { hostOf, isNonPublicAddress, MAX_WEBHOOK_URL_LENGTH } from '../webhooks/url';
-import { trimTrailingSlashes } from '../http/trailing-slash';
+import { trimTrailingSlashes } from '@qualor/shared';
 
 /** scm.md §2.1: at most this many entries in `QUALOR_SCM_INTERNAL_HOSTS`. */
 export const MAX_INTERNAL_HOSTS = 50;

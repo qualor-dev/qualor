@@ -1,4 +1,4 @@
-import { assertNever, compareCodeUnits } from '@qualor/shared';
+import { assertNever, compareCodeUnits, trimTrailingSlashes } from '@qualor/shared';
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { decryptSecret, encryptionKey } from '../../crypto/secrets';
 import type { Executor } from '../../db/client';
@@ -35,7 +35,6 @@ import {
   azureIdentitiesBase,
   type AzureDeployment,
 } from './url';
-import { trimTrailingSlashes } from '../../http/trailing-slash';
 
 /**
  * Azure DevOps connections (design §7.1, §7.2): what the connection API checks and stores for

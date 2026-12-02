@@ -1,4 +1,4 @@
-import { trimTrailingSlashes } from '../http/trailing-slash';
+import { trimTrailingSlashes } from '@qualor/shared';
 /** Every URL the authorization server and the MCP endpoint publish (spec §3). */
 export interface McpUrls {
   issuer: string;

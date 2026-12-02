@@ -1,4 +1,4 @@
-import { trimTrailingSlashes } from '../../http/trailing-slash';
+import { trimTrailingSlashes } from '@qualor/shared';
 /**
  * Azure DevOps address rules: which deployment a base URL is, whether its shape is right, and the
  * web URLs. Pure helpers, no I/O.

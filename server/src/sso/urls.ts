@@ -1,5 +1,5 @@
 import { baseUrlProblem } from '../scm/url';
-import { trimTrailingSlashes } from '../http/trailing-slash';
+import { trimTrailingSlashes } from '@qualor/shared';
 
 export interface SsoUrls {
   /** OIDC: the redirect URI registered at the IdP. */

@@ -1,3 +1,5 @@
+import { trimEndChars } from './trim';
+
 export const MAX_PATH_BYTES = 1024;
 
 export type PathProblem =
@@ -42,14 +44,9 @@ export function validateRepoPath(p: string): PathProblem | null {
   return null;
 }
 
-/**
- * `s` without its trailing slashes. A loop, not `/\/+$/`: that regex backtracks quadratically on a
- * long run of slashes.
- */
+/** `s` without its trailing slashes (see ./trim for why not `/\/+$/`). */
 export function trimTrailingSlashes(s: string): string {
-  let end = s.length;
-  while (end > 0 && s[end - 1] === '/') end--;
-  return s.slice(0, end);
+  return trimEndChars(s, '/');
 }
 
 function toSlashes(p: string): string {

@@ -5,7 +5,7 @@ import { LOG_LEVELS, type LogLevel } from './http/logger';
 import { isEmailAddress, isHostName, isOneLine, parseMailbox } from './mail/address';
 import { USERNAME_PATTERN } from './patterns';
 import { parseInternalHosts } from './scm/url';
-import { trimEndChar } from './trim';
+import { trimEndChars } from '@qualor/shared';
 
 const MiB = 1024 * 1024;
 
@@ -81,7 +81,7 @@ const publicUrlSchema = z
       });
       return z.NEVER;
     }
-    return trimEndChar(url.href, '/');
+    return trimEndChars(url.href, '/');
   });
 
 /** scm.md §2.1: SCM hosts the operator allows on an internal network. */

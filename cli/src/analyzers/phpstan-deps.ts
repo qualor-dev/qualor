@@ -10,7 +10,7 @@ import {
 import path from 'node:path';
 import { staysInside } from './binary';
 import { readPlainFile } from './checked-copy';
-import { trimEndChars } from './trim';
+import { trimEndChars } from '@qualor/shared';
 import { readRepoConfigBytes, repoEntryExists, WeblintConfigError } from './weblint';
 
 /** config.md §6 "Dependencies" (plan 9A decision 2). */

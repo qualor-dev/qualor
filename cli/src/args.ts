@@ -2,7 +2,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { FIX_LIMITS } from '@qualor/shared/fix';
 import { CliError, EXIT } from './errors';
-import { trimTrailing } from './trim';
+import { trimEndChars } from '@qualor/shared';
 
 export interface ScanFlags {
   config?: string;
@@ -290,7 +290,7 @@ function integer(
 function relativeDir(name: string, v: string | undefined): string | undefined {
   if (v === undefined) return v;
   if (CONTROL.test(v)) throw usageError(`--${name} must not contain control characters`);
-  const parts = trimTrailing(v, '/').split('/');
+  const parts = trimEndChars(v, '/').split('/');
   if (
     v.startsWith('/') ||
     v.includes('\\') ||

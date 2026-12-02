@@ -28,7 +28,7 @@ import { redirectUriAllowed, redirectUriMatches } from './redirect';
 import { authorizationScopes, parseScopes } from './scopes';
 import { isCodeChallenge, MCP_SCOPES, OAUTH_SCOPES } from './tokens';
 import type { McpUrls } from './urls';
-import { trimTrailingSlashes } from '../http/trailing-slash';
+import { trimTrailingSlashes } from '@qualor/shared';
 
 /** `/mcp` has its own CORS in the MCP plugin (mcp/endpoint.ts). */
 const CORS_PATHS = new Set(['/oauth/register', '/oauth/token', '/oauth/revoke']);

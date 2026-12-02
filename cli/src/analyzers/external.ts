@@ -1,9 +1,15 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { BUILTIN_ENGINES, engineMapping, sarifLogSchema, type EngineMapping } from '@qualor/shared';
+import {
+  BUILTIN_ENGINES,
+  engineMapping,
+  sarifLogSchema,
+  type EngineMapping,
+  trimEndChars,
+  trimStartChars,
+} from '@qualor/shared';
 import { CliError, EXIT } from '../errors';
 import type { Warnings } from '../warnings';
-import { trimEndChars, trimStartChars } from './trim';
 import type { SarifCapture } from './types';
 
 const MAX_EXTERNAL_SARIF_BYTES = 256 * 1024 * 1024;

@@ -1,5 +1,5 @@
 import type { ProviderConfig } from './types';
-import { trimTrailingSlashes } from '../../http/trailing-slash';
+import { trimTrailingSlashes } from '@qualor/shared';
 
 /** How many pairs of a base URL and a model a process remembers of each thing it learns of them. */
 export const MAX_REMEMBERED_PAIRS = 1_000;

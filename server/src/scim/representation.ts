@@ -1,6 +1,6 @@
 import type { ScimName } from '../db/schema';
 import { ScimError } from './errors';
-import { trimTrailingSlashes } from '../http/trailing-slash';
+import { trimTrailingSlashes } from '@qualor/shared';
 
 /** The JSON of sso-scim.md §12.1, §12.4 and §12.7 (RFC 7643, RFC 7644). */
 

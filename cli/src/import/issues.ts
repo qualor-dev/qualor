@@ -12,6 +12,7 @@ import {
   type StatusImportItem,
   type StatusImportRequestItem,
   type StatusImportResult,
+  trimEndChars,
 } from '@qualor/shared';
 import { CliError, EXIT } from '../errors';
 import { MAX_JSON_BODY_BYTES, UnreachableError } from '../server/http';
@@ -24,7 +25,6 @@ import {
   reprobeResolvedIssues,
   type UnreadResolved,
 } from './sonarqube/fetch';
-import { trimTrailing } from '../trim';
 
 /** Spec §11.2: the bounds of one item, as the endpoint checks them. */
 const MAX_COMMENT = 2000;
@@ -133,7 +133,7 @@ export function sonarPath(
   if (component === projectKey) return null;
   if (!component.startsWith(`${projectKey}:`)) return 'invalid';
   const rel = component.slice(projectKey.length + 1);
-  const dir = trimTrailing(prefix ?? '', '/');
+  const dir = trimEndChars(prefix ?? '', '/');
   const full = dir === '' ? rel : `${dir}/${rel}`;
   return validPath(full) ? full : 'invalid';
 }

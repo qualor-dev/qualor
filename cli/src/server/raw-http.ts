@@ -2,7 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import net from 'node:net';
 import type { Readable } from 'node:stream';
 import tls from 'node:tls';
-import { trimBlanks } from '../trim';
+import { trimChars } from '@qualor/shared';
 
 /**
  * A request with a body over one plain socket (`node:net` / `node:tls`), HTTP/1.1 written and
@@ -68,7 +68,7 @@ function validFieldValue(value: string): boolean {
 
 /** Only optional whitespace (SP / HTAB) is trimmed (RFC 9110 §5.5). */
 function trimOws(value: string): string {
-  return trimBlanks(value);
+  return trimChars(value, ' \t');
 }
 
 function hostOf(url: URL): string {

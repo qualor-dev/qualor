@@ -22,7 +22,7 @@ import {
   type ProviderHttpOptions,
   type StreamLimits,
 } from './types';
-import { trimTrailingSlashes } from '../../http/trailing-slash';
+import { trimTrailingSlashes } from '@qualor/shared';
 
 export const NOT_UNDERSTOOD = "The provider's answer was not understood";
 const UNREACHABLE = 'The model provider could not be reached';

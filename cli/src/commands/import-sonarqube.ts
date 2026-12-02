@@ -1,5 +1,11 @@
 import path from 'node:path';
-import { planGate, planProfile, type ImportReport, type SonarProjectData } from '@qualor/shared';
+import {
+  planGate,
+  planProfile,
+  type ImportReport,
+  type SonarProjectData,
+  trimEndChars,
+} from '@qualor/shared';
 import type { ImportFlags, ImportStep } from '../args';
 import { CliError, EXIT, type ExitCode } from '../errors';
 import {
@@ -33,7 +39,6 @@ import {
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
 import { clean, UnreachableError } from '../server/http';
-import { trimTrailing } from '../trim';
 
 type Warning = ImportReport['warnings'][number];
 type ItemOutcome = Issues['items'][number]['outcome'];
@@ -487,7 +492,7 @@ function importReport(
     source: {
       kind: 'sonarqube',
       edition: conn.kind,
-      origin: `${origin.origin}${trimTrailing(origin.pathname, '/')}`,
+      origin: `${origin.origin}${trimEndChars(origin.pathname, '/')}`,
       organization: setup.sonar.organization,
       version: conn.version?.text ?? null,
     },

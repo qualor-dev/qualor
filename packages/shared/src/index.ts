@@ -1,5 +1,6 @@
 export const VERSION = '0.18.0';
 export * from './paths';
+export * from './trim';
 export * from './hash';
 export * from './report/taxonomy';
 export * from './report/schema';

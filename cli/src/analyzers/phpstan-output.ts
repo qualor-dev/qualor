@@ -5,10 +5,10 @@ import {
   phpstanNotFinding,
   sarifLogSchema,
   type SarifLog,
+  trimEndChars,
 } from '@qualor/shared';
 import { z } from 'zod';
 import type { Logger } from '../log';
-import { trimEndChars } from './trim';
 
 const messageSchema = z.looseObject({
   message: z.string(),

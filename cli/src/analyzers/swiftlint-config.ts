@@ -1,10 +1,9 @@
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
-import { isUrl, SWIFTLINT_RULES, type QualorConfig } from '@qualor/shared';
+import { isUrl, SWIFTLINT_RULES, type QualorConfig, trimEndChars } from '@qualor/shared';
 import { parseDocument, visit, type ScalarTag, type Tags } from 'yaml';
 import { within } from './binary';
 import { shown } from './reason';
-import { trimEndChars } from './trim';
 import { readRepoConfigBytes, WeblintConfigError } from './weblint';
 
 /** config.md §6: a SwiftLint configuration larger than this is not read. */

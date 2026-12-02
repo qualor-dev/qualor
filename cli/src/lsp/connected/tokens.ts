@@ -1,5 +1,5 @@
 import type { SetTokenParams } from './protocol';
-import { trimTrailing } from '../../trim';
+import { trimEndChars } from '@qualor/shared';
 
 /** `https://Q.test:443/x/` gives `https://q.test/x`; null unless http(s) without user info, query or fragment. */
 export function normalizeServerUrl(raw: string): string | null {
@@ -14,7 +14,7 @@ export function normalizeServerUrl(raw: string): string | null {
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
   if (url.username !== '' || url.password !== '' || url.hostname === '') return null;
   if (url.search !== '' || url.hash !== '') return null;
-  return `${url.origin}${trimTrailing(url.pathname, '/')}`;
+  return `${url.origin}${trimEndChars(url.pathname, '/')}`;
 }
 
 interface Entry {

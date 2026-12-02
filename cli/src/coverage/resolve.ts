@@ -1,6 +1,5 @@
 import path from 'node:path';
-import { normalizeRepoPath } from '@qualor/shared';
-import { trimTrailing } from '../trim';
+import { normalizeRepoPath, trimEndChars } from '@qualor/shared';
 
 export type Resolution = { path: string } | { unresolved: 'not-found' | 'ambiguous' };
 
@@ -59,7 +58,7 @@ export class PathResolver {
       if (list === undefined) this.byBasename.set(base, [p]);
       else list.push(p);
     }
-    this.prefixes = pathPrefixes.map((p) => trimTrailing(tidy(p), '/')).filter((p) => p !== '');
+    this.prefixes = pathPrefixes.map((p) => trimEndChars(tidy(p), '/')).filter((p) => p !== '');
   }
 
   resolve(reportPath: string, baseDirs: readonly string[]): Resolution {

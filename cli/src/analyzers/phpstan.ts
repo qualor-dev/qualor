@@ -1,6 +1,11 @@
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { PHPSTAN_PHP_VERSION, PHPSTAN_VERSION, phpstanVersionSupported } from '@qualor/shared';
+import {
+  PHPSTAN_PHP_VERSION,
+  PHPSTAN_VERSION,
+  phpstanVersionSupported,
+  trimEndChars,
+} from '@qualor/shared';
 import { isInside } from './binary';
 import { copyCheckedFiles } from './checked-copy';
 import { isFile } from './detekt';
@@ -16,7 +21,6 @@ import {
 import type { Logger } from '../log';
 import { phpstanSarif } from './phpstan-output';
 import { detailLine, shown, stderrLines } from './reason';
-import { trimEndChars } from './trim';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 /** Where tools/analyzers/install.sh puts PHPStan's phar (config.md §4). */

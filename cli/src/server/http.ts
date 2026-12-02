@@ -8,7 +8,7 @@ import { REDACTED_VALUE } from '../config/render';
 import { CliError, EXIT } from '../errors';
 import { VERSION } from '../index';
 import { rawRequestWithBody, type RawRequest } from './raw-http';
-import { trimTrailing } from '../trim';
+import { trimEndChars } from '@qualor/shared';
 
 /** Where and how the CLI talks to the Qualor server (config.md §3 `server`). */
 export interface ServerEndpoint {
@@ -232,7 +232,7 @@ const TIMER_SLACK_MS = 20;
  */
 function masker(token: string): (text: string) => string {
   const basic = basicCredential(token);
-  const unpadded = trimTrailing(basic, '=');
+  const unpadded = trimEndChars(basic, '=');
   const maskToken = token.length >= MIN_MASKED_TOKEN_LENGTH;
   return (text) => {
     const masked = text.replaceAll(basic, REDACTED_VALUE).replaceAll(unpadded, REDACTED_VALUE);

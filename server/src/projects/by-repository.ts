@@ -1,9 +1,8 @@
-import { compareCodeUnits, type ScmProvider } from '@qualor/shared';
+import { compareCodeUnits, type ScmProvider, trimChars, trimEndChars } from '@qualor/shared';
 import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Executor } from '../db/client';
 import { projects, scmConnections } from '../db/schema';
 import { githubWebBase } from '../scm/github/url';
-import { trimChar, trimEndChar } from '../trim';
 
 /** Both parts lower-cased; the path has no leading or trailing `/` and no `.git`. */
 export interface RemoteRef {
@@ -29,8 +28,8 @@ const URL_REMOTE = /^(?:https|ssh):\/\/(?:[^/@]*@)?([^/@:]+)(?::\d+)?\/(.+)$/i;
 const SCP_REMOTE = /^[^/@:\s]+@([^/@:]+):(?!\/)(.+)$/;
 
 function cleanPath(raw: string): string | null {
-  const withoutGit = trimEndChar(raw, '/').replace(/\.git$/i, '');
-  const segments = trimEndChar(withoutGit, '/').toLowerCase().split('/');
+  const withoutGit = trimEndChars(raw, '/').replace(/\.git$/i, '');
+  const segments = trimEndChars(withoutGit, '/').toLowerCase().split('/');
   if (segments.length < 2 || segments.length > MAX_SEGMENTS) return null;
   if (segments.some((s) => s === '' || s === '.' || s === '..')) return null;
   return segments.join('/');
@@ -63,7 +62,7 @@ export function remoteMatches(
     return false;
   }
   if (base.hostname.toLowerCase() !== remote.host) return false;
-  const basePath = trimChar(base.pathname, '/').toLowerCase();
+  const basePath = trimChars(base.pathname, '/').toLowerCase();
   const ref = mapping.ref.toLowerCase();
   // A single-segment ref (a GitLab numeric id, an Azure GUID) never names a remote path.
   if (!ref.includes('/')) return false;

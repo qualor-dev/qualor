@@ -1,4 +1,4 @@
-import { trimEndChar } from '../../trim';
+import { trimEndChars } from '@qualor/shared';
 import type { ChatKind } from './kinds';
 import type { ChatMessage } from './messages';
 import { formatSlack } from './format-slack';
@@ -10,7 +10,7 @@ export interface ChatLinks {
 }
 
 export function chatLinks(publicUrl: string | null): ChatLinks {
-  return { publicUrl: publicUrl === null ? null : trimEndChar(publicUrl, '/') };
+  return { publicUrl: publicUrl === null ? null : trimEndChars(publicUrl, '/') };
 }
 
 export function projectsUrl(links: ChatLinks): string | null {
