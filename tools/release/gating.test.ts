@@ -378,19 +378,23 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(downloadsOf).toEqual(['check-windows', 'publish']);
   });
 
-  it('publishes the Marketplace extensions after publish, over OIDC, with no secret', () => {
+  it('publishes the extensions to the Marketplace and Open VSX after publish, over OIDC, with no secret', () => {
     const e = release.jobs['extensions'];
     // The whole job, key by key and step by step: nothing else runs while it holds an OIDC token.
-    expect(Object.keys(e ?? {}).sort()).toEqual(
-      ['environment', 'if', 'needs', 'permissions', 'runs-on', 'steps', 'timeout-minutes'].sort(),
+    expect(Object.keys(e ?? {}).sort(compareCodeUnits)).toEqual(
+      ['environment', 'if', 'needs', 'permissions', 'runs-on', 'steps', 'timeout-minutes'].sort(
+        compareCodeUnits,
+      ),
     );
     // Only after publish made the GitHub release public, from which it downloads the files.
     expect(needsOf(e)).toEqual(['publish']);
     expect(e?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
-    // Trusted Publishing on the Marketplace names this environment (no reviewers, tags v* only).
+    // The trusted publishers of the Marketplace and Open VSX may name this environment (no
+    // reviewers, tags v* only).
     expect(e?.environment).toBe('marketplace');
     expect(e?.['runs-on']).toBe('ubuntu-24.04');
-    expect(e?.['timeout-minutes']).toBe(30);
+    // Three uploads to two registries, and tfx waiting for the Marketplace's validation.
+    expect(e?.['timeout-minutes']).toBe(45);
     expect(e?.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
     expect((e?.steps ?? []).map(stepShape)).toEqual([
       { uses: 'actions/checkout', with: { 'fetch-depth': 0, 'persist-credentials': false } },
@@ -419,7 +423,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
       }
     }
     expect(elsewhere).toEqual([]);
-    // The script checks the gate before it asks the Marketplace, downloads or runs anything.
+    // The script checks the gate before it asks a registry, downloads or runs anything.
     const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> })
       .scripts;
     expect(scripts['release:extensions']).toBe('tsx tools/release/extensions.ts');
@@ -427,9 +431,19 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     const body = source.slice(source.indexOf('export async function releaseExtensions('));
     const gate = body.indexOf('extensionsGateProblems(');
     expect(gate).toBeGreaterThan(-1);
-    for (const call of ['listing(', 'downloadVerified(', 'publishVscode(', 'publishAzure(']) {
+    for (const call of [
+      'marketplaceVscodePlan(',
+      'openVsxPlan(',
+      'azurePlan(',
+      'verifiedOrRefused(',
+      'publishVscode(',
+      'publishOpenVsx(',
+      'publishAzure(',
+    ]) {
       expect(body.indexOf(call), call).toBeGreaterThan(gate);
     }
+    // Every file is verified before the first publish.
+    expect(body.indexOf('verifiedOrRefused(')).toBeLessThan(body.indexOf('publishVscode('));
   });
 
   it('builds the VS Code VSIX files and the Windows CLI before the dry run that takes them (0.18)', () => {
@@ -735,9 +749,10 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     ['crane', /\bcrane\s+(?:push|copy|cp|tag|append|mutate|delete|auth|rebase|flatten|index)\b/],
     ['oras', /\boras\s+(?:push|login|attach|cp|copy|tag|manifest|blob|repo)\b/],
     ['cosign upload', /\bcosign\s+(?:sign|attest|upload|attach|copy)\b(?!-)/],
-    // The Visual Studio Marketplace (release.md §11): only release:extensions (extensions.ts)
-    // publishes, from the GitHub release; everywhere else tfx and vsce only pack. Sharing,
-    // installing, unpublishing and logging in: nowhere.
+    // The Visual Studio Marketplace and Open VSX (release.md §11): only release:extensions
+    // (extensions.ts) publishes, from the GitHub release; everywhere else tfx and vsce only pack,
+    // and ovsx runs nowhere else. Sharing, installing, unpublishing, logging in and creating a
+    // namespace: nowhere.
     [
       'tfx extension publish',
       new RegExp(`\\btfx\\s+extension\\s+publish\\b|${Q}extension${Q},\\s*${Q}publish${Q}`),
@@ -755,11 +770,11 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
         `\\bvsce\\s+(?:unpublish|login|logout|delete-publisher)\\b|${Q}vsce${Q},\\s*\\[\\s*${Q}(?:unpublish|login|logout|delete-publisher)${Q}`,
       ),
     ],
-    // Open VSX (0.18): ovsx only packs; publishing stays the maintainer's (release.md §11).
+    ['ovsx publish', new RegExp(`\\bovsx\\s+publish\\b|${Q}ovsx${Q},\\s*\\[\\s*${Q}publish${Q}`)],
     [
-      'ovsx publish',
+      'ovsx unpublish, login or create-namespace',
       new RegExp(
-        `\\bovsx\\s+(?:publish|unpublish|login|create-namespace)\\b|${Q}ovsx${Q},\\s*\\[\\s*${Q}(?:publish|unpublish|login|create-namespace)${Q}`,
+        `\\bovsx\\s+(?:unpublish|login|logout|create-namespace|verify-pat)\\b|${Q}ovsx${Q},\\s*\\[\\s*${Q}(?:unpublish|login|logout|create-namespace|verify-pat)${Q}`,
       ),
     ],
     // A publish argv after a resolved tool path: [vsce, 'publish', …], [ovsx, 'publish', …].
@@ -798,16 +813,24 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     'tools/release/cosign.test.ts': ['a cosign upload builder', 'a Rekor upload'],
     'tools/release/registry.test.ts': ['a cosign upload builder', 'docker push'],
     'tools/release/publish.test.ts': [],
-    'tools/release/extensions.test.ts': ['vsce publish', 'tfx extension publish'],
+    'tools/release/extensions.test.ts': ['vsce publish', 'tfx extension publish', 'ovsx publish'],
     'tools/release/gating.test.ts': UPLOADS.map(([what]) => what),
   };
   /**
-   * The one module that publishes to the Visual Studio Marketplace (release.md §11), in the
-   * extensions job: vsce publish --oidc and tfx extension publish, and nothing else (no ovsx).
+   * The one module that publishes extensions (release.md §11), in the extensions job: vsce
+   * publish --oidc and tfx extension publish to the Visual Studio Marketplace, ovsx publish
+   * --trusted-publishing to Open VSX, and nothing else.
    */
-  const MARKETPLACE_PUBLISHERS: Record<string, string[]> = {
-    'tools/release/extensions.ts': ['vsce publish', 'tfx extension publish'],
+  const EXTENSION_PUBLISHERS: Record<string, string[]> = {
+    'tools/release/extensions.ts': ['vsce publish', 'tfx extension publish', 'ovsx publish'],
   };
+  /** Refused in every file but gating.test.ts, the publishers included. */
+  const NEVER_EXEMPT = [
+    'tfx extension share, install or unpublish',
+    'vsce unpublish or login',
+    'ovsx unpublish, login or create-namespace',
+    'a publish argv',
+  ];
   const patternOf = (what: string): RegExp => {
     const found = UPLOADS.find(([w]) => w === what);
     if (found === undefined) throw new Error(`no upload pattern ${what}`);
@@ -828,7 +851,7 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     return text.replace(/(^|\s)#.*$/gm, '$1');
   }
 
-  it('pushes, logs in and uploads only in registry.ts and publish.ts, and publishes to the Marketplace only in extensions.ts', () => {
+  it('pushes, logs in and uploads only in registry.ts and publish.ts, and publishes extensions only in extensions.ts', () => {
     const files = spawnSync('git', ['ls-files'], { encoding: 'utf8' })
       .stdout.split('\n')
       .filter((f) => SCANNED.test(f) && !f.startsWith('docs/') && f !== 'pnpm-lock.yaml')
@@ -838,7 +861,7 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     const found: string[] = [];
     for (const f of files) {
       if (UPLOADERS.includes(f)) continue;
-      const exempt = ARGV_ONLY_TESTS[f] ?? MARKETPLACE_PUBLISHERS[f] ?? [];
+      const exempt = ARGV_ONLY_TESTS[f] ?? EXTENSION_PUBLISHERS[f] ?? [];
       const text = code(f, read(f));
       for (const [what, pattern] of UPLOADS) {
         if (!exempt.includes(what) && pattern.test(text)) found.push(`${f}: ${what}`);
@@ -856,14 +879,25 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     // The two uploaders really are where the uploads are.
     expect(UPLOADS.some(([, p]) => p.test(code(UPLOADERS[0]!, read(UPLOADERS[0]!))))).toBe(true);
     expect(UPLOADS.some(([, p]) => p.test(code(UPLOADERS[1]!, read(UPLOADERS[1]!))))).toBe(true);
-    // The Marketplace publisher really publishes with both tools, and nothing else is exempt there.
-    for (const [f, whats] of Object.entries(MARKETPLACE_PUBLISHERS)) {
-      for (const what of whats)
-        expect(patternOf(what).test(code(f, read(f))), `${f}: ${what}`).toBe(true);
-    }
-    // Open VSX stays the maintainer's: no module and no test but this one is exempt from it.
-    for (const [f, whats] of Object.entries({ ...ARGV_ONLY_TESTS, ...MARKETPLACE_PUBLISHERS })) {
-      if (f !== 'tools/release/gating.test.ts') expect(whats, f).not.toContain('ovsx publish');
+  });
+
+  it('lets extensions.ts publish with vsce, ovsx and tfx, and nothing unpublish anywhere', () => {
+    // The extension publisher really publishes with all three tools.
+    const text = code('tools/release/extensions.ts', read('tools/release/extensions.ts'));
+    const exempt = EXTENSION_PUBLISHERS['tools/release/extensions.ts'] ?? [];
+    expect(exempt).toEqual(['vsce publish', 'tfx extension publish', 'ovsx publish']);
+    for (const what of exempt) expect(patternOf(what).test(text), what).toBe(true);
+    expect(Object.keys(EXTENSION_PUBLISHERS)).toEqual(['tools/release/extensions.ts']);
+    // Unpublishing, sharing, logging in, a namespace: no module and no test but this one is exempt.
+    for (const what of NEVER_EXEMPT) expect(patternOf(what), what).toBeInstanceOf(RegExp);
+    const others = Object.entries({ ...ARGV_ONLY_TESTS, ...EXTENSION_PUBLISHERS }).filter(
+      ([f]) => f !== 'tools/release/gating.test.ts',
+    );
+    for (const [f, whats] of others) {
+      expect(
+        whats.filter((w) => NEVER_EXEMPT.includes(w)),
+        f,
+      ).toEqual([]);
     }
   });
 
@@ -919,11 +953,30 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       'npx ovsx create-namespace qualor',
       "run('ovsx', ['publish', f])",
       "spawnSync(node, [ovsx, 'publish', f])",
+      "invoke(d, 'ovsx', [\n 'publish', file, '--target', kind, '--trusted-publishing'])",
+      "run('ovsx', ['unpublish', 'qualor.qualor-vscode'])",
+      'ovsx login qualor',
+      'tfx extension unpublish --extension-id qualor',
     ]) {
       expect(
         UPLOADS.some(([, p]) => p.test(sample)),
         sample,
       ).toBe(true);
+    }
+    // The publishers' exemptions are narrow: unpublishing, sharing, installing, logging in and
+    // creating a namespace match patterns of their own, which nothing is exempt from.
+    const published = EXTENSION_PUBLISHERS['tools/release/extensions.ts'] ?? [];
+    for (const [what, sample] of [
+      ['ovsx unpublish, login or create-namespace', 'npx ovsx create-namespace qualor'],
+      ['ovsx unpublish, login or create-namespace', "run('ovsx', ['unpublish', 'qualor.x'])"],
+      ['ovsx unpublish, login or create-namespace', 'ovsx login qualor'],
+      ['vsce unpublish or login', 'vsce unpublish qualor.qualor-vscode'],
+      ['vsce unpublish or login', "run('vsce', ['login', 'qualor'])"],
+      ['tfx extension share, install or unpublish', 'tfx extension unpublish --extension-id q'],
+      ['tfx extension share, install or unpublish', 'tfx extension share --share-with org'],
+    ] as const) {
+      expect(patternOf(what).test(sample), `${what}: ${sample}`).toBe(true);
+      for (const p of published) expect(patternOf(p).test(sample), `${p}: ${sample}`).toBe(false);
     }
     for (const sample of [
       'cosign sign-blob --key k f',
@@ -942,6 +995,7 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       "invoke(d, 'vsce', ['package', '--target', t])",
       'pnpm vscode:package',
       'pnpm release:extensions --version 1.0.0',
+      "toolScript('ovsx')",
     ]) {
       expect(
         UPLOADS.some(([, p]) => p.test(sample)),

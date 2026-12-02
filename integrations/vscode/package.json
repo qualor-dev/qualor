@@ -585,6 +585,7 @@
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
     "mocha": "11.8.0",
+    "ovsx": "1.4.0",
     "vscode-languageserver": "11.0.1"
   }
 }

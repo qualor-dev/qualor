@@ -6,8 +6,8 @@ name: release
 # environment "release" per publish, for the publish job, which holds its reviewers and secrets and
 # runs the full dry run itself before it pushes. sign-windows runs in the environment
 # "windows-signing" and extensions in "marketplace"; both have no reviewers and admit only tags v*,
-# and they are the only jobs that get an OIDC token (Artifact Signing and Marketplace Trusted
-# Publishing, release.md §11). pnpm release:publish and pnpm release:extensions check all of it
+# and they are the only jobs that get an OIDC token (Artifact Signing, and trusted publishing on
+# the Visual Studio Marketplace and Open VSX, release.md §11). pnpm release:publish and pnpm release:extensions check all of it
 # again before they run any command. Nothing goes to the Rekor transparency log (default off:
 # REKOR_FOR_REAL_RELEASES in tools/release/publish.ts). tools/release/gating.test.ts keeps all of
 # this in place.
@@ -244,13 +244,14 @@ jobs:
           df -h /
           sudo journalctl -u docker --no-pager --since '-4h' | grep -iE 'push|mount|scope|unauthori|denied|error' | tail -n 120 || true
 
-  # The two Visual Studio Marketplace extensions, from the GitHub release that publish made public:
-  # the VS Code extension (qualor.qualor-vscode, six VSIX files) and the Azure DevOps extension
-  # (qualor.qualor). No stored token: Marketplace Trusted Publishing takes this job's OIDC token,
-  # whose subject names the environment "marketplace" (no reviewers, tags v* only), and gives a
-  # credential of the publisher for 15 minutes. pnpm release:extensions verifies every file against
-  # the signed SHA256SUMS first, skips what the Marketplace lists already (a rerun is safe), and
-  # fails at the end if either extension failed (release.md §11).
+  # The extensions, from the GitHub release that publish made public: the VS Code extension (six
+  # VSIX files) on the Visual Studio Marketplace (qualor.qualor-vscode) and on Open VSX
+  # (qualor/qualor-vscode), and the Azure DevOps extension (qualor.qualor) on the Marketplace. No
+  # stored token: each registry's trusted publishing takes this job's OIDC token, issued in the
+  # environment "marketplace" (no reviewers, tags v* only), and gives a short-lived credential.
+  # pnpm release:extensions verifies every file against the signed SHA256SUMS first, skips what a
+  # registry has already (a rerun is safe), and fails at the end if any of the three failed
+  # (release.md §11).
   extensions:
     needs: publish
     if: >-
@@ -258,7 +259,7 @@ jobs:
       github.ref_type == 'tag' && github.ref_name == format('v{0}', inputs.version) &&
       inputs.confirm == format('publish v{0}', inputs.version)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment: marketplace
     permissions:
       contents: read

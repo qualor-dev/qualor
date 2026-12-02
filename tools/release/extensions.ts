@@ -13,20 +13,22 @@ import { vsixName } from './vsix';
 
 /**
  * `pnpm release:extensions --version <x.y.z>` (release.md §11): the `extensions` job of
- * release.yml, after `publish`. It publishes the release's two Visual Studio Marketplace
- * extensions from the GitHub release with no stored token. Marketplace Trusted Publishing
- * exchanges the job's GitHub OIDC token (environment `marketplace`) for a credential of the
- * publisher that lives 15 minutes.
+ * release.yml, after `publish`. It publishes the release's extensions from the GitHub release with
+ * no stored token: each registry's trusted publishing takes the job's GitHub OIDC token
+ * (environment `marketplace`) and gives a short-lived credential for it.
  *
- * - The VS Code extension (qualor.qualor-vscode, six VSIX files): vsce's own OIDC publish.
- * - The Azure DevOps extension (qualor.qualor, one VSIX): the same exchange, done here, and tfx
- *   with that credential as its token. That tfx is accepted with it is not documented: the first
- *   real release tells, and a refusal says how to publish by hand.
+ * - The VS Code extension (qualor.qualor-vscode, six VSIX files) on the Visual Studio Marketplace:
+ *   vsce's own OIDC publish.
+ * - The same six files on Open VSX (qualor/qualor-vscode): ovsx's own trusted publishing, one
+ *   file at a time, the five platform files first and the universal one last.
+ * - The Azure DevOps extension (qualor.qualor, one VSIX) on the Marketplace: the Marketplace's
+ *   exchange, done here, and tfx with that credential as its token, which the Marketplace takes
+ *   (undocumented; a refusal says how to publish by hand).
  *
- * Every file is checked against the signed SHA256SUMS before anything is published. A version the
- * Marketplace already lists is skipped, so a rerun is safe. VS Code goes first; the Azure DevOps
- * extension is tried whatever VS Code did, and the run fails at the end if either failed.
- * Anywhere but that job it refuses before it downloads, asks or runs anything.
+ * Every file is checked against the signed SHA256SUMS before anything is published. What a
+ * registry lists already is skipped, so a rerun is safe. Each of the three is tried whatever the
+ * others did, and the run fails at the end if any failed. Anywhere but that job it refuses before
+ * it downloads, asks or runs anything.
  */
 
 export const RELEASE_REPOSITORY = 'qualor-dev/qualor';
@@ -45,10 +47,29 @@ export const AZURE_EXTENSION_ID = 'qualor.qualor';
 const INCLUDE_VERSIONS = 1;
 /** ExtensionQueryFilterType.Name: the full `publisher.extension` name. */
 const FILTER_BY_NAME = 7;
+export const OPEN_VSX_URL = 'https://open-vsx.org';
+/** Where a namespace owner registers the workflows that may publish without a token. */
+export const OPEN_VSX_TRUSTED_PUBLISHERS = `${OPEN_VSX_URL}/user-settings/trusted-publishers`;
 /** vsce uploads six files; tfx then waits for the Marketplace's validation (up to 20 minutes). */
 const VSCE_TIMEOUT_MS = 10 * 60_000;
 const TFX_TIMEOUT_MS = 15 * 60_000;
+/** One ovsx run uploads one file. */
+const OVSX_TIMEOUT_MS = 5 * 60_000;
 const ATTEMPTS = 3;
+/**
+ * ovsx takes the job's OIDC token itself (ACTIONS_ID_TOKEN_REQUEST_*, kept). Nothing may turn its
+ * trusted publishing into a token, a user or another registry or audience of the environment's.
+ */
+const OVSX_ENV: Record<string, undefined> = {
+  OVSX_PAT: undefined,
+  OVSX_USERNAME: undefined,
+  OVSX_PASSWORD: undefined,
+  OVSX_REGISTRY_URL: undefined,
+  OVSX_ID_TOKEN: undefined,
+  OVSX_OIDC_AUDIENCE: undefined,
+  OVSX_REGISTRATION_CODE: undefined,
+  OVSX_TRUSTED_PUBLISHING: undefined,
+};
 
 export interface HttpResponse {
   status: number;
@@ -58,10 +79,10 @@ export type Request = (
   url: string,
   init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string },
 ) => Promise<HttpResponse>;
-export type MarketplaceTool = 'vsce' | 'tfx';
-/** Runs a pinned Marketplace tool; `env` goes over the process environment (undefined removes). */
+export type PublishTool = 'vsce' | 'tfx' | 'ovsx';
+/** Runs a pinned publishing tool; `env` goes over the process environment (undefined removes). */
 export type ToolRunner = (
-  tool: MarketplaceTool,
+  tool: PublishTool,
   args: string[],
   o: { cwd: string; env: Record<string, string | undefined>; timeoutMs: number },
 ) => RunResult;
@@ -85,11 +106,24 @@ export interface ExtensionsDeps {
 }
 
 export type Status = 'published' | 'skipped' | 'failed';
+export type Registry = 'Marketplace' | 'Open VSX';
 export interface Outcome {
+  registry: Registry;
   extension: string;
   status: Status;
   detail: string;
 }
+const outcome = (
+  registry: Registry,
+  extension: string,
+  status: Status,
+  detail: string,
+): Outcome => ({
+  registry,
+  extension,
+  status,
+  detail,
+});
 
 export const EXTENSIONS_USAGE = 'usage: pnpm release:extensions --version <x.y.z>';
 
@@ -183,8 +217,20 @@ export function parseListing(body: string, id: string): ListedVersion[] {
 export const missingKinds = (listed: readonly ListedVersion[], version: string): VsixKind[] =>
   VSIX_KINDS.filter((k) => !listed.some((l) => l.version === version && l.target === k));
 
+/** `ask()`, tried 3 times; the last failure is thrown as `what: <its message>`. */
+async function withRetries<T>(what: string, ask: () => Promise<T>, d: ExtensionsDeps): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (attempt >= ATTEMPTS) throw new Error(`${what}: ${messageOf(e)}`, { cause: e });
+      await sleep((d.retryDelayMs ?? 5000) * attempt);
+    }
+  }
+}
+
 /** Anonymous: the public gallery query, tried 3 times. */
-async function listing(id: string, d: ExtensionsDeps): Promise<ListedVersion[]> {
+function listing(id: string, d: ExtensionsDeps): Promise<ListedVersion[]> {
   const body = JSON.stringify({
     filters: [
       { criteria: [{ filterType: FILTER_BY_NAME, value: id }], pageNumber: 1, pageSize: 1 },
@@ -192,8 +238,9 @@ async function listing(id: string, d: ExtensionsDeps): Promise<ListedVersion[]> 
     assetTypes: [],
     flags: INCLUDE_VERSIONS,
   });
-  for (let attempt = 1; ; attempt += 1) {
-    try {
+  return withRetries(
+    `the Marketplace listing of ${id} could not be read`,
+    async () => {
       const res = await d.request(GALLERY_QUERY_URL, {
         method: 'POST',
         headers: {
@@ -204,15 +251,31 @@ async function listing(id: string, d: ExtensionsDeps): Promise<ListedVersion[]> 
       });
       if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
       return parseListing(res.body, id);
-    } catch (e) {
-      if (attempt >= ATTEMPTS) {
-        throw new Error(`the Marketplace listing of ${id} could not be read: ${messageOf(e)}`, {
-          cause: e,
-        });
-      }
-      await sleep((d.retryDelayMs ?? 5000) * attempt);
-    }
-  }
+    },
+    d,
+  );
+}
+
+/** Open VSX's namespace and name of the VS Code extension: qualor/qualor-vscode. */
+const [OPEN_VSX_NAMESPACE, OPEN_VSX_NAME] = VSCODE_EXTENSION_ID.split('.');
+
+/** Open VSX's API for one target of one version: 200 when it has it, 404 when not. */
+export const openVsxVersionUrl = (kind: VsixKind, version: string): string =>
+  `${OPEN_VSX_URL}/api/${OPEN_VSX_NAMESPACE}/${OPEN_VSX_NAME}/${kind}/${version}`;
+
+/** Anonymous: whether Open VSX has `kind` of `version`, tried 3 times. */
+function openVsxLists(kind: VsixKind, version: string, d: ExtensionsDeps): Promise<boolean> {
+  const url = openVsxVersionUrl(kind, version);
+  return withRetries(
+    `Open VSX could not say whether it has ${kind} of ${version}`,
+    async () => {
+      const res = await d.request(url, { method: 'GET', headers: { Accept: 'application/json' } });
+      if (res.status === 200) return true;
+      if (res.status === 404) return false;
+      throw new Error(`HTTP ${res.status}`);
+    },
+    d,
+  );
 }
 
 /** Each of `files` (name to SHA-256) must have its line in SHA256SUMS, with that SHA-256. */
@@ -265,7 +328,7 @@ const tail = (r: RunResult): string => `${r.stdout}\n${r.stderr}`.trim().slice(-
 /** `d.tool`, with a tool that cannot start reported like a failed run (exit 127). */
 function invoke(
   d: ExtensionsDeps,
-  tool: MarketplaceTool,
+  tool: PublishTool,
   args: string[],
   o: Parameters<ToolRunner>[2],
 ): RunResult {
@@ -294,17 +357,68 @@ function publishVscode(v: Version, kinds: readonly VsixKind[], d: ExtensionsDeps
   );
   d.log(`${r.stdout}${r.stderr}`.trimEnd());
   if (r.code !== 0) {
-    return {
-      extension: VSCODE_EXTENSION_ID,
-      status: 'failed',
-      detail: `vsce publish --oidc failed (exit ${r.code}): ${tail(r)}`,
-    };
+    const detail = `vsce publish --oidc failed (exit ${r.code}): ${tail(r)}`;
+    return outcome('Marketplace', VSCODE_EXTENSION_ID, 'failed', detail);
   }
-  return {
-    extension: VSCODE_EXTENSION_ID,
-    status: 'published',
-    detail: `${v.text}: ${kinds.join(', ')}`,
-  };
+  return outcome('Marketplace', VSCODE_EXTENSION_ID, 'published', `${v.text}: ${kinds.join(', ')}`);
+}
+
+/** An answer of Open VSX that refuses the workflow's token, as ovsx prints it. */
+const OPEN_VSX_REFUSED = /trusted publisher|\b40[13]\b|unauthori[sz]ed|forbidden|not authorized/i;
+
+/** Why the Open VSX publish stopped at `kind`, what went up before it, and the way out. */
+function openVsxFailure(
+  r: RunResult,
+  kind: VsixKind,
+  done: readonly VsixKind[],
+  rest: readonly VsixKind[],
+): Outcome {
+  const output = tail(r);
+  const parts = [
+    OPEN_VSX_REFUSED.test(output)
+      ? `Open VSX refused the workflow's token for ${kind}: check the trusted publisher of ${OPEN_VSX_NAMESPACE}.${OPEN_VSX_NAME} on ${OPEN_VSX_TRUSTED_PUBLISHERS} (GitHub, qualor-dev/qualor, workflow release.yml, environment empty or marketplace)`
+      : `ovsx publish failed for ${kind}`,
+    `ovsx (exit ${r.code}): ${output}`,
+  ];
+  if (done.length > 0) parts.push(`published before it: ${done.join(', ')}`);
+  if (rest.length > 0) parts.push(`not tried: ${rest.join(', ')}`);
+  parts.push(
+    'Rerun the workflow (it skips what Open VSX has), or publish by hand (release.md §11): ovsx publish <file> --target <kind> -p <token> for each platform file, then the universal file without --target',
+  );
+  return outcome('Open VSX', VSCODE_EXTENSION_ID, 'failed', parts.join('. '));
+}
+
+/**
+ * Open VSX: ovsx exchanges the job's OIDC token itself, once per run. One file per run: the five
+ * platform files first, each named with its target, and the universal file last and without one.
+ * A platform file that went up as universal could not be unpublished (openvsx issue 461). ovsx
+ * 1.4.0 reads a file's target from its manifest and only warns that it ignores --target for a
+ * prepackaged file; the target is named anyway, for an ovsx that does take it. The first failure
+ * stops the run, so the universal file never goes up before all five platform files are there.
+ */
+function publishOpenVsx(v: Version, kinds: readonly VsixKind[], d: ExtensionsDeps): Outcome {
+  const order = [
+    ...kinds.filter((k) => k !== 'universal'),
+    ...kinds.filter((k) => k === 'universal'),
+  ];
+  const done: VsixKind[] = [];
+  for (const [i, kind] of order.entries()) {
+    const file = path.join(d.dir, vscodeVsixName(v, kind));
+    const target = kind === 'universal' ? [] : ['--target', kind];
+    d.log(`[extensions] Open VSX ${VSCODE_EXTENSION_ID}: publishing ${kind}`);
+    // --trusted-publishing fails without an OIDC token instead of asking for a token; and
+    // --skip-duplicate: a file another run published meanwhile is not an error.
+    const r = invoke(
+      d,
+      'ovsx',
+      ['publish', file, ...target, '--trusted-publishing', '--skip-duplicate'],
+      { cwd: d.dir, env: OVSX_ENV, timeoutMs: OVSX_TIMEOUT_MS },
+    );
+    d.log(`${r.stdout}${r.stderr}`.trimEnd());
+    if (r.code !== 0) return openVsxFailure(r, kind, done, order.slice(i + 1));
+    done.push(kind);
+  }
+  return outcome('Open VSX', VSCODE_EXTENSION_ID, 'published', `${v.text}: ${done.join(', ')}`);
 }
 
 /** The `field` of a JSON answer, a non-empty string; anything else throws naming `what`. */
@@ -381,11 +495,8 @@ async function publishAzure(v: Version, d: ExtensionsDeps): Promise<Outcome> {
   const name = vsixName(v);
   const upload = `upload ${name} from the GitHub release on ${MANAGE_URL}`;
   const byHand = `publish ${name} by hand or add a PAT (release.md §11): ${upload}`;
-  const failed = (detail: string): Outcome => ({
-    extension: AZURE_EXTENSION_ID,
-    status: 'failed',
-    detail,
-  });
+  const failed = (detail: string): Outcome =>
+    outcome('Marketplace', AZURE_EXTENSION_ID, 'failed', detail);
   d.log(`[extensions] ${AZURE_EXTENSION_ID}: publishing ${name}`);
   let credential: string;
   try {
@@ -426,7 +537,7 @@ async function publishAzure(v: Version, d: ExtensionsDeps): Promise<Outcome> {
   );
   d.log(scrub(`${r.stdout}${r.stderr}`.trimEnd()));
   if (r.code === 0) {
-    return { extension: AZURE_EXTENSION_ID, status: 'published', detail: `${v.text}: ${name}` };
+    return outcome('Marketplace', AZURE_EXTENSION_ID, 'published', `${v.text}: ${name}`);
   }
   const output = scrub(tail(r));
   if (r.code === 124) {
@@ -442,10 +553,72 @@ async function publishAzure(v: Version, d: ExtensionsDeps): Promise<Outcome> {
   return failed(`tfx extension publish failed (exit ${r.code}): ${output}. ${byHand}`);
 }
 
+/** What one registry still needs: the files to publish, or its outcome when there are none. */
+interface Plan<T> {
+  todo: T[];
+  done?: Outcome;
+}
+
+/** The Marketplace's VS Code targets of `v` still missing (anonymous gallery query). */
+async function marketplaceVscodePlan(v: Version, d: ExtensionsDeps): Promise<Plan<VsixKind>> {
+  try {
+    const todo = missingKinds(await listing(VSCODE_EXTENSION_ID, d), v.text);
+    if (todo.length > 0) return { todo };
+    const detail = `the Marketplace lists ${v.text} for every target already`;
+    return { todo, done: outcome('Marketplace', VSCODE_EXTENSION_ID, 'skipped', detail) };
+  } catch (e) {
+    return { todo: [], done: outcome('Marketplace', VSCODE_EXTENSION_ID, 'failed', messageOf(e)) };
+  }
+}
+
+/** Open VSX's VS Code targets of `v` still missing (one anonymous API call per target). */
+async function openVsxPlan(v: Version, d: ExtensionsDeps): Promise<Plan<VsixKind>> {
+  try {
+    const todo: VsixKind[] = [];
+    for (const kind of VSIX_KINDS) {
+      if (!(await openVsxLists(kind, v.text, d))) todo.push(kind);
+    }
+    if (todo.length > 0) return { todo };
+    const detail = `Open VSX has ${v.text} for every target already`;
+    return { todo, done: outcome('Open VSX', VSCODE_EXTENSION_ID, 'skipped', detail) };
+  } catch (e) {
+    return { todo: [], done: outcome('Open VSX', VSCODE_EXTENSION_ID, 'failed', messageOf(e)) };
+  }
+}
+
+/** The Azure DevOps extension's VSIX, unless the Marketplace lists `v` already. */
+async function azurePlan(v: Version, d: ExtensionsDeps): Promise<Plan<string>> {
+  try {
+    if (!(await listing(AZURE_EXTENSION_ID, d)).some((l) => l.version === v.text)) {
+      return { todo: [vsixName(v)] };
+    }
+    const detail = `the Marketplace lists ${v.text} already`;
+    return { todo: [], done: outcome('Marketplace', AZURE_EXTENSION_ID, 'skipped', detail) };
+  } catch (e) {
+    return { todo: [], done: outcome('Marketplace', AZURE_EXTENSION_ID, 'failed', messageOf(e)) };
+  }
+}
+
+/** Downloads and verifies `names`; throws, naming every problem, unless all of them verify. */
+async function verifiedOrRefused(v: Version, names: readonly string[], d: ExtensionsDeps) {
+  let notVerified: string[];
+  try {
+    notVerified = await downloadVerified(v, names, d);
+  } catch (e) {
+    notVerified = [messageOf(e)];
+  }
+  if (notVerified.length > 0) {
+    throw new Error(
+      `release:extensions refused; nothing was published:\n  ${notVerified.join('\n  ')}`,
+    );
+  }
+}
+
 /**
- * Publishes what the Marketplace does not list yet, after the gate and after every file it
- * publishes verified. Returns one outcome per extension, VS Code first; throws when it refuses
- * before publishing anything.
+ * Publishes what the registries do not have yet, after the gate and after every file it publishes
+ * verified. Returns one outcome per registry and extension: the Marketplace's VS Code extension,
+ * Open VSX's, then the Marketplace's Azure DevOps extension. Throws when it refuses before
+ * publishing anything.
  */
 export async function releaseExtensions(v: Version, d: ExtensionsDeps): Promise<Outcome[]> {
   const problems = extensionsGateProblems(d.env, v, d.checkout);
@@ -456,65 +629,29 @@ export async function releaseExtensions(v: Version, d: ExtensionsDeps): Promise<
   if (v.prerelease !== null) {
     const detail = `${v.text} is a pre-release: its extensions carry ${v.major}.${v.minor}.${v.patch}, the version of the release to come`;
     return [
-      { extension: VSCODE_EXTENSION_ID, status: 'skipped', detail },
-      { extension: AZURE_EXTENSION_ID, status: 'skipped', detail },
+      outcome('Marketplace', VSCODE_EXTENSION_ID, 'skipped', detail),
+      outcome('Open VSX', VSCODE_EXTENSION_ID, 'skipped', detail),
+      outcome('Marketplace', AZURE_EXTENSION_ID, 'skipped', detail),
     ];
   }
 
-  // 1. What the Marketplace lists already (anonymously): a rerun publishes only what is missing.
-  let vscode: Outcome | undefined;
-  let azure: Outcome | undefined;
-  let kinds: VsixKind[] = [];
+  // 1. What each registry has already (anonymously): a rerun publishes only what is missing.
+  const marketplace = await marketplaceVscodePlan(v, d);
+  const openVsx = await openVsxPlan(v, d);
+  const azure = await azurePlan(v, d);
   try {
-    kinds = missingKinds(await listing(VSCODE_EXTENSION_ID, d), v.text);
-    if (kinds.length === 0) {
-      vscode = {
-        extension: VSCODE_EXTENSION_ID,
-        status: 'skipped',
-        detail: `the Marketplace lists ${v.text} for every target already`,
-      };
-    } else if (kinds.length < VSIX_KINDS.length) {
-      d.log(`[extensions] ${VSCODE_EXTENSION_ID} ${v.text} is listed already for some targets`);
-    }
-  } catch (e) {
-    vscode = { extension: VSCODE_EXTENSION_ID, status: 'failed', detail: messageOf(e) };
-  }
-  try {
-    if ((await listing(AZURE_EXTENSION_ID, d)).some((l) => l.version === v.text)) {
-      azure = {
-        extension: AZURE_EXTENSION_ID,
-        status: 'skipped',
-        detail: `the Marketplace lists ${v.text} already`,
-      };
-    }
-  } catch (e) {
-    azure = { extension: AZURE_EXTENSION_ID, status: 'failed', detail: messageOf(e) };
-  }
-  if (vscode !== undefined) kinds = [];
-
-  try {
-    // 2. Every file to publish, verified before anything is published.
-    const names = [
-      ...kinds.map((k) => vscodeVsixName(v, k)),
-      ...(azure === undefined ? [vsixName(v)] : []),
-    ];
-    if (names.length > 0) {
-      let notVerified: string[];
-      try {
-        notVerified = await downloadVerified(v, names, d);
-      } catch (e) {
-        notVerified = [messageOf(e)];
-      }
-      if (notVerified.length > 0) {
-        throw new Error(
-          `release:extensions refused; nothing was published:\n  ${notVerified.join('\n  ')}`,
-        );
-      }
-    }
-    // 3. VS Code first; 4. the Azure DevOps extension whatever VS Code did.
-    vscode ??= publishVscode(v, kinds, d);
-    azure ??= await publishAzure(v, d);
-    return [vscode, azure];
+    // 2. Every file to publish, downloaded once and verified before anything is published.
+    const kinds = VSIX_KINDS.filter(
+      (k) => marketplace.todo.includes(k) || openVsx.todo.includes(k),
+    );
+    const names = [...kinds.map((k) => vscodeVsixName(v, k)), ...azure.todo];
+    if (names.length > 0) await verifiedOrRefused(v, names, d);
+    // 3. The VS Code extension on the Marketplace, 4. on Open VSX, 5. the Azure DevOps extension:
+    // each whatever the others did.
+    const results = [marketplace.done ?? publishVscode(v, marketplace.todo, d)];
+    results.push(openVsx.done ?? publishOpenVsx(v, openVsx.todo, d));
+    results.push(azure.done ?? (await publishAzure(v, d)));
+    return results;
   } finally {
     rmSync(d.dir, { recursive: true, force: true });
   }
@@ -526,25 +663,28 @@ const escapeCommand = (text: string): string =>
 
 /** The summary, and an annotation per skipped or failed extension. */
 export function reportLines(outcomes: readonly Outcome[]): string[] {
-  const lines = ['Marketplace:'];
-  for (const o of outcomes) lines.push(`  ${o.extension}: ${o.status}: ${o.detail}`);
+  const lines = ['Extensions:'];
+  for (const o of outcomes) lines.push(`  ${o.registry} ${o.extension}: ${o.status}: ${o.detail}`);
   for (const o of outcomes) {
-    const said = escapeCommand(`${o.extension}: ${o.detail}`);
+    const said = escapeCommand(`${o.registry} ${o.extension}: ${o.detail}`);
     if (o.status === 'failed') lines.push(`::error::${said}`);
     if (o.status === 'skipped') lines.push(`::notice::${said}`);
   }
   return lines;
 }
 
-/** The repository's pinned vsce and tfx, resolved as tools/vscode/package.ts and the extension's packaging do. */
-export function toolScript(tool: MarketplaceTool, root = REPO_ROOT): string {
-  return tool === 'vsce'
-    ? createRequire(path.join(root, 'integrations', 'vscode', 'package.json')).resolve(
-        '@vscode/vsce/vsce',
-      )
-    : createRequire(
-        path.join(root, 'integrations', 'azure-devops', 'extension', 'package.json'),
-      ).resolve('tfx-cli/_build/tfx-cli.js');
+/**
+ * The repository's pinned vsce, ovsx and tfx, resolved from the packages that pin them, as
+ * tools/vscode/package.ts and the extension's packaging do; never a download (npx).
+ */
+export function toolScript(tool: PublishTool, root = REPO_ROOT): string {
+  const pinnedIn = (pkg: string[]): NodeJS.Require =>
+    createRequire(path.join(root, ...pkg, 'package.json'));
+  if (tool === 'vsce') return pinnedIn(['integrations', 'vscode']).resolve('@vscode/vsce/vsce');
+  if (tool === 'ovsx') return pinnedIn(['integrations', 'vscode']).resolve('ovsx/bin/ovsx');
+  return pinnedIn(['integrations', 'azure-devops', 'extension']).resolve(
+    'tfx-cli/_build/tfx-cli.js',
+  );
 }
 
 const realTool: ToolRunner = (tool, args, o) =>
