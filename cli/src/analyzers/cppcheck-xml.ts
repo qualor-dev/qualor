@@ -192,7 +192,7 @@ function resultOf(
  */
 export function cppcheckXmlToSarif(
   xml: string,
-  o: { version: string; base: string; projectGroups?: ReadonlySet<string> | undefined },
+  o: { version: string; base: string; projectGroups?: ReadonlySet<string> },
 ): CppcheckConversion {
   const base = path.resolve(o.base);
   const rules = new Map<string, SarifRule>();

@@ -1,4 +1,5 @@
 import {
+  compareCodeUnits,
   PHPSTAN_NO_DEPENDENCY_IDS,
   PHPSTAN_UNKNOWN_SYMBOL_IDS,
   phpstanNotFinding,
@@ -7,6 +8,7 @@ import {
 } from '@qualor/shared';
 import { z } from 'zod';
 import type { Logger } from '../log';
+import { trimEndChars } from './trim';
 
 const messageSchema = z.looseObject({
   message: z.string(),
@@ -31,7 +33,7 @@ const slashes = (p: string) => p.replaceAll('\\', '/');
 function workPathScrubber(input: string, workDir: string): (text: string) => string {
   // Messages hold PHP names with backslashes (`Shop\Cart::clear()`): only the work paths, as
   // written or with forward slashes, are replaced, never any other backslash.
-  const bases = [...new Set([input, slashes(input)])].map((p) => p.replace(/[\\/]+$/, ''));
+  const bases = [...new Set([input, slashes(input)])].map((p) => trimEndChars(p, '\\/'));
   const works = [...new Set([workDir, slashes(workDir)])];
   return (text: string) => {
     let t = text;
@@ -84,7 +86,7 @@ export function phpstanSarif(
 ): SarifLog {
   const report = reportSchema.parse(output);
   const files = Array.isArray(report.files) ? {} : report.files;
-  const prefix = `${slashes(o.input).replace(/\/+$/, '')}/`;
+  const prefix = `${trimEndChars(slashes(o.input), '/')}/`;
   const shown = workPathScrubber(o.input, o.workDir);
   const seen = new Set<string>();
   const rules = new Set<string>();
@@ -125,7 +127,7 @@ export function phpstanSarif(
             name: 'PHPStan',
             ...(o.version !== null && { version: o.version }),
             informationUri: 'https://phpstan.org',
-            rules: [...rules].sort().map((id) => ({
+            rules: [...rules].sort(compareCodeUnits).map((id) => ({
               id,
               name: id,
               helpUri: `https://phpstan.org/error-identifiers/${id}`,

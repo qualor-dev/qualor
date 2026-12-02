@@ -23,7 +23,7 @@ class TomlError extends Error {}
 
 const BARE_KEY = /[A-Za-z0-9_-]+/y;
 /** Numbers, booleans, dates and times (a space may separate a date from its time). */
-const SCALAR = /[A-Za-z0-9_:+.-]+(?: [0-9][0-9:.+Z-]*)?/y;
+const SCALAR = /[A-Za-z0-9_:+.-]+(?: \d[\d:.+Z-]*)?/y;
 const ESCAPES: Readonly<Record<string, string>> = {
   b: '\b',
   t: '\t',
@@ -160,7 +160,7 @@ class Reader {
       return c;
     }
     // A backslash at the end of a line trims the line break and the whitespace after it.
-    const rest = /\\[ \t]*\r?\n[\s]*/y;
+    const rest = /\\[ \t]*\r?\n\s*/y;
     rest.lastIndex = this.pos;
     if (!rest.test(this.text)) return this.escape();
     this.pos = rest.lastIndex;

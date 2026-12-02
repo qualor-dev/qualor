@@ -3,20 +3,20 @@ import path from 'node:path';
 import { BUILTIN_ENGINES, engineMapping, sarifLogSchema, type EngineMapping } from '@qualor/shared';
 import { CliError, EXIT } from '../errors';
 import type { Warnings } from '../warnings';
+import { trimEndChars, trimStartChars } from './trim';
 import type { SarifCapture } from './types';
 
 const MAX_EXTERNAL_SARIF_BYTES = 256 * 1024 * 1024;
 
 /** report-format §7.2: `^[a-z0-9][a-z0-9-]{0,39}$`. */
 export function slugifyEngineId(name: string): string {
-  const slug = name
+  const dashed = name
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40)
-    .replace(/-+$/, '');
+    .replace(/[^a-z0-9]+/g, '-');
+  // Trimmed by loops (see `trimEndChars`); the end again after the cut, which may leave a dash.
+  const slug = trimEndChars(trimEndChars(trimStartChars(dashed, '-'), '-').slice(0, 40), '-');
   return slug === '' ? 'external' : slug;
 }
 

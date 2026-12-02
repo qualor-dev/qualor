@@ -4,6 +4,7 @@ import { availableParallelism, totalmem } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  compareCodeUnits,
   QUALOR_KIND_PROPERTY,
   QUALOR_QUALITY_PROPERTY,
   QUALOR_SEVERITY_PROPERTY,
@@ -143,7 +144,7 @@ function packFiles(dir: string, top: PackTop): { files: string[] } | { problem: 
     const problem = walkPackDir(dir, walk.stack.pop() as string, walk);
     if (problem !== null) return { problem };
   }
-  return { files: walk.files.sort() };
+  return { files: walk.files.toSorted(compareCodeUnits) };
 }
 
 /**
@@ -684,7 +685,7 @@ export function qualorRuleConfigs(pack: QualorPack, languages: ReadonlySet<Langu
       pack.manifest.rules.filter((r) => r.languages.some((l) => names.has(l))).map((r) => r.path),
     ),
   ]
-    .sort()
+    .sort(compareCodeUnits)
     .map((rel) => path.join(pack.dir, ...rel.split('/')));
 }
 
@@ -931,6 +932,40 @@ function qualityAlone(
   return { run: { ...part, ...(warnings.length > 0 && { warnings }) } };
 }
 
+type QualityPart = Awaited<ReturnType<typeof qualityCommand>>;
+
+/** The quality rules as the whole run (`part: 'quality'`). */
+function qualityOnly(run: QualityPart): Preparation {
+  // ast-grep reads no target (logged): the rules ran on no file.
+  if ('empty' in run) return { collected: { sarif: run.empty, version: null } };
+  return 'unavailable' in run ? run : { run };
+}
+
+/**
+ * The security rules' preparation with the quality rules joined to it, as far as both ran. The
+ * quality command is built only when something can use it.
+ */
+async function securityWithQuality(
+  security: Preparation,
+  quality: () => Promise<QualityPart>,
+): Promise<Preparation> {
+  if ('skip' in security) return qualityAlone(await quality(), security);
+  if (!('collected' in security) && !('run' in security)) return security;
+  const part = await quality();
+  // ast-grep reads no target (logged): the security rules' run, as without a quality rule.
+  if ('empty' in part) return security;
+  if ('collected' in security) return collectedWithQuality(security.collected, part);
+  return {
+    run: security.run,
+    part: {
+      name: 'ast-grep',
+      run: part,
+      mainKeptNote: MAIN_KEPT_NOTE,
+      partKeptNote: PART_KEPT_NOTE,
+    },
+  };
+}
+
 export function createQualorAnalyzer(
   o: {
     defaultDir?: string;
@@ -976,11 +1011,7 @@ export function createQualorAnalyzer(
         fits: (targets) => fitsCommandLine(targets, budget, ctx, 'ast-grep'),
       });
     if (mode === 'quality') {
-      if (plan === null) return { skip: NO_QUALITY_RULES };
-      const run = await quality(plan);
-      // ast-grep reads no target (logged): the rules ran on no file.
-      if ('empty' in run) return { collected: { sarif: run.empty, version: null } };
-      return 'unavailable' in run ? run : { run };
+      return plan === null ? { skip: NO_QUALITY_RULES } : qualityOnly(await quality(plan));
     }
     const security = securityPreparation(
       ctx,
@@ -990,21 +1021,7 @@ export function createQualorAnalyzer(
     );
     // No quality rule applies (a pack older than 0.18-7 has none): exactly as before.
     if (plan === null) return security;
-    if ('skip' in security) return qualityAlone(await quality(plan), security);
-    if (!('collected' in security) && !('run' in security)) return security;
-    const part = await quality(plan);
-    // ast-grep reads no target (logged): the security rules' run, as without a quality rule.
-    if ('empty' in part) return security;
-    if ('collected' in security) return collectedWithQuality(security.collected, part);
-    return {
-      run: security.run,
-      part: {
-        name: 'ast-grep',
-        run: part,
-        mainKeptNote: MAIN_KEPT_NOTE,
-        partKeptNote: PART_KEPT_NOTE,
-      },
-    };
+    return securityWithQuality(security, () => quality(plan));
   };
   return {
     id: 'qualor',

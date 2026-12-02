@@ -10,6 +10,7 @@ import {
 import path from 'node:path';
 import { staysInside } from './binary';
 import { readPlainFile } from './checked-copy';
+import { trimEndChars } from './trim';
 import { readRepoConfigBytes, repoEntryExists, WeblintConfigError } from './weblint';
 
 /** config.md §6 "Dependencies" (plan 9A decision 2). */
@@ -66,7 +67,7 @@ function vendorDirOf(json: Record<string, unknown>): string | null {
       : undefined;
   if (raw === undefined) return 'vendor';
   if (typeof raw !== 'string') return null;
-  const dir = raw.replace(/\/+$/, '');
+  const dir = trimEndChars(raw, '/');
   const segments = dir.split('/');
   if (
     dir === '' ||

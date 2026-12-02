@@ -181,6 +181,14 @@ describe('gitleaksAnalyzer.prepare', () => {
     expect(parseGitleaksVersion('dev')).toBeNull();
   });
 
+  it('reads the version of a long digit run fast (no backtracking on the unanchored match)', () => {
+    const start = performance.now();
+    expect(parseGitleaksVersion('1'.repeat(50_000))).toBeNull();
+    expect(parseGitleaksVersion(`${'1'.repeat(50_000)}.${'2'.repeat(50_000)}`)).toBeNull();
+    expect(parseGitleaksVersion(`${'1'.repeat(50_000)}.2.3`)).toBe(`${'1'.repeat(50_000)}.2.3`);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it('never runs a configuration checkConfig refuses (for callers other than qualor scan)', async () => {
     const root = tmp();
     writeTree(root, { '.gitleaks.toml': '[extend]\npath = "/etc/gitleaks.toml"\n' });

@@ -349,6 +349,30 @@ interface CaptureState {
 /** A capture's result for a run that ended with `status` (and a fixed `reason`, or null). */
 type FinishRun = (status: SarifCapture['status'], reason: string | null) => SarifCapture;
 
+/** The capture of an analyzer that is off, or has no file of its languages in scope; else null. */
+function notApplicableCapture(
+  analyzer: Analyzer,
+  enabled: boolean | 'auto',
+  base: CaptureBase,
+  log: Logger,
+  languages: ReadonlySet<Language>,
+): SarifCapture | null {
+  if (enabled === false) return skippedCapture(base, log, DISABLED_REASON, false);
+  if (
+    enabled === 'auto' &&
+    analyzer.languages.length > 0 &&
+    !analyzer.languages.some((l) => languages.has(l))
+  ) {
+    return skippedCapture(
+      base,
+      log,
+      `no ${analyzer.languages.join('/')} files in scope`,
+      base.required,
+    );
+  }
+  return null;
+}
+
 async function capture(
   analyzer: Analyzer,
   o: RunAnalyzersOptions,
@@ -370,21 +394,8 @@ async function capture(
     ...(analyzer.ruleLanguages !== undefined && { ruleLanguages: analyzer.ruleLanguages }),
     ...(analyzer.variant !== undefined && { variant: analyzer.variant }),
   };
-  if (settings.enabled === false) {
-    return skippedCapture(base, o.log, DISABLED_REASON, false);
-  }
-  if (
-    settings.enabled === 'auto' &&
-    analyzer.languages.length > 0 &&
-    !analyzer.languages.some((l) => languages.has(l))
-  ) {
-    return skippedCapture(
-      base,
-      o.log,
-      `no ${analyzer.languages.join('/')} files in scope`,
-      required,
-    );
-  }
+  const notApplicable = notApplicableCapture(analyzer, settings.enabled, base, o.log, languages);
+  if (notApplicable !== null) return notApplicable;
 
   const state: CaptureState = { analyzer, log: o.log, base, started: performance.now() };
   if (isAborted(o.signal)) return cancelledCapture(state);

@@ -1,5 +1,6 @@
 import { lstatSync, opendirSync, readdirSync, realpathSync, statSync, type Dir } from 'node:fs';
 import path from 'node:path';
+import { compareCodeUnits } from '@qualor/shared';
 import type { ScopeFile } from '../discovery/discover';
 import { staysInside } from './binary';
 import { DEAD_PROXY_PROPERTIES, javaBinary } from './jvm';
@@ -108,7 +109,7 @@ export function javaSourceRoots(files: readonly ScopeFile[]): string[] {
     const m = SOURCE_ROOT.exec(f.path);
     if (m?.[1] !== undefined) roots.add(m[1]);
   }
-  return [...roots].sort();
+  return [...roots].sort(compareCodeUnits);
 }
 
 /** `-sourcepath` longer than this is cut to the roots that fit (it only helps name paths). */
@@ -164,7 +165,7 @@ const FINDSECBUGS_JAR = /^findsecbugs-plugin-(\d+\.\d+\.\d+)\.jar$/;
 export function findsecbugsPlugin(home: string): { jar: string; version: string } | null {
   let names: string[];
   try {
-    names = readdirSync(path.join(home, 'plugin')).sort();
+    names = readdirSync(path.join(home, 'plugin')).sort(compareCodeUnits);
   } catch {
     return null;
   }

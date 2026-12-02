@@ -4,6 +4,7 @@ import { isUrl, SWIFTLINT_RULES, type QualorConfig } from '@qualor/shared';
 import { parseDocument, visit, type ScalarTag, type Tags } from 'yaml';
 import { within } from './binary';
 import { shown } from './reason';
+import { trimEndChars } from './trim';
 import { readRepoConfigBytes, WeblintConfigError } from './weblint';
 
 /** config.md §6: a SwiftLint configuration larger than this is not read. */
@@ -67,7 +68,7 @@ const YAMS_BOOLS: ScalarTag[] = [
 }));
 
 /** Yams's decimal float with a point: `1.5`, `5.`, `.5`, never a bare `.`. */
-const YAMS_DECIMAL = /^(?:[-+]?[0-9][0-9_]*\.[0-9_]*|\.[0-9_]+)$/;
+const YAMS_DECIMAL = /^(?:[-+]?\d[\d_]*\.[0-9_]*|\.[0-9_]+)$/;
 
 /**
  * The yaml package's 1.1 float reads a bare `.` as NaN; Yams's float needs a digit, so
@@ -303,6 +304,16 @@ export function parseSwiftlintYaml(
   }
 }
 
+/** `text` without leading `./` pairs (`./`, `.//`, `././`), as a loop: see `trimEndChars`. */
+function withoutLeadingDotSlashes(text: string): string {
+  let start = 0;
+  while (text.startsWith('./', start)) {
+    start += 2;
+    while (text.charAt(start) === '/') start++;
+  }
+  return text.slice(start);
+}
+
 /** `included`/`excluded` (relative to the configuration's directory) as picomatch globs. */
 function pathGlobs(
   key: string,
@@ -315,7 +326,7 @@ function pathGlobs(
   const globs: string[] = [];
   for (const raw of entries) {
     // `./`, `.//` and `././` all name the configuration's directory.
-    const entry = raw.replace(/^(\.\/+)+/, '').replace(/\/+$/, '');
+    const entry = trimEndChars(withoutLeadingDotSlashes(raw), '/');
     const escapes =
       raw === '' ||
       raw.startsWith('!') ||

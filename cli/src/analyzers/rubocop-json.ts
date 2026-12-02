@@ -1,4 +1,10 @@
-import { departmentOf, RUBOCOP_COPS, RUBOCOP_SYNTAX_COP, rubocopHelpUri } from '@qualor/shared';
+import {
+  compareCodeUnits,
+  departmentOf,
+  RUBOCOP_COPS,
+  RUBOCOP_SYNTAX_COP,
+  rubocopHelpUri,
+} from '@qualor/shared';
 import { z } from 'zod';
 import type { Logger } from '../log';
 import { detailLine, shown, stderrLines } from './reason';
@@ -104,7 +110,7 @@ export function rubocopJsonToSarif(
     }
   }
   logDropped(o.log, { unlisted, unparsable, outside });
-  const rules = [...used].sort().map((id) => {
+  const rules = [...used].sort(compareCodeUnits).map((id) => {
     const helpUri = rubocopHelpUri(id);
     return {
       id,
