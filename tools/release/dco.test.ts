@@ -32,6 +32,29 @@ describe('the DCO check (release.md §13)', () => {
     ).toHaveLength(1);
   });
 
+  it('reads the sign-off line whatever the spacing, and an address that holds a "<"', () => {
+    const ok = (line: string, o: Partial<Commit> = {}): boolean =>
+      dcoProblems([commit(`feat: x\n\n${line}\n`, o)]).length === 0;
+    expect(ok('Signed-off-by:Ada Lovelace<ada@example.com>')).toBe(true);
+    expect(ok('Signed-off-by:   Ada Lovelace \t <ada@example.com>  ')).toBe(true);
+    expect(ok('Signed-off-by: Ada Lovelace <ada@example.com>\r')).toBe(true);
+    expect(ok('Signed-off-by: A <b> <c@d>', { author: 'A <b>', email: 'c@d' })).toBe(true);
+    expect(ok('Signed-off-by: Ada Lovelace <ada@example.com> trailing')).toBe(false);
+    expect(ok('Signed-off-by: Ada Lovelace <>')).toBe(false);
+    expect(ok('Signed-off-by: <ada@example.com>')).toBe(false);
+  });
+
+  it('reads a very long line fast, as a commit message is the contributor’s', () => {
+    const spaces = ' '.repeat(50_000);
+    const started = Date.now();
+    const problems = dcoProblems([
+      commit(`feat: x\n\nSigned-off-by:${spaces}x${spaces}\n`),
+      commit(`feat: y\n\nSigned-off-by:${spaces}Ada Lovelace${spaces}<${spaces}\n`),
+    ]);
+    expect(problems).toHaveLength(2);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
   it('skips merge commits', () => {
     expect(dcoProblems([commit('Merge branch x\n', { parents: 2 })])).toEqual([]);
   });

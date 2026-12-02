@@ -13,15 +13,39 @@ export interface Commit {
   message: string;
 }
 
-const SIGN_OFF = /^Signed-off-by:\s*(.+?)\s*<([^>]+)>\s*$/gm;
+const TRAILER = 'Signed-off-by:';
+
+/**
+ * The name and e-mail of a `Signed-off-by: Name <email>` line, or null for any other line. Read
+ * with string searches, not one regex: a commit message comes from the pull request, and a line of
+ * thousands of spaces would make `\s*(.+?)\s*<` backtrack for minutes.
+ */
+function signOff(line: string): { name: string; email: string } | null {
+  if (!line.startsWith(TRAILER)) return null;
+  const rest = line.slice(TRAILER.length).trimEnd();
+  if (!rest.endsWith('>')) return null;
+  const close = rest.length - 1;
+  // The address holds no '>': it starts after the last one before the closing '>'.
+  let open = rest.indexOf('<', rest.lastIndexOf('>', close - 1) + 1);
+  while (open !== -1 && open < close) {
+    const name = rest.slice(0, open).trim();
+    if (name !== '' && open + 1 < close) return { name, email: rest.slice(open + 1, close) };
+    open = rest.indexOf('<', open + 1);
+  }
+  return null;
+}
 
 export function dcoProblems(commits: readonly Commit[]): string[] {
   const problems: string[] = [];
   for (const c of commits) {
     if (c.parents > 1) continue;
-    const signed = [...c.message.matchAll(SIGN_OFF)].some(
-      (m) => m[1] === c.author && m[2]?.toLowerCase() === c.email.toLowerCase(),
-    );
+    const signed = c.message
+      .replaceAll('\r', '\n')
+      .split('\n')
+      .some((line) => {
+        const s = signOff(line);
+        return s !== null && s.name === c.author && s.email.toLowerCase() === c.email.toLowerCase();
+      });
     if (!signed) {
       const subject = c.message.split('\n')[0] ?? '';
       problems.push(
