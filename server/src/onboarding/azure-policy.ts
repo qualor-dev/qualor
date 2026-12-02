@@ -123,7 +123,7 @@ async function run(deps: DecorationDeps, payload: Payload): Promise<void> {
     .from(projects)
     .innerJoin(scmConnections, eq(scmConnections.id, projects.scmConnectionId))
     .where(eq(projects.id, payload.projectId));
-  if (!project || project.ref === null || project.connection.provider !== 'azure') return;
+  if (!project?.ref || project.connection.provider !== 'azure') return;
   const repositoryId = project.ref.toLowerCase();
   // Newest first: the newest item's pipeline is the one the policy runs.
   const pending = await deps.db

@@ -51,8 +51,8 @@ const HTTP_URL = /^https?:\/\/[^\s"<>]+$/;
  * and inline styles only, 560 px, light only. The text part says the same in plain text.
  */
 export function renderLayout(input: LayoutInput): { html: string; text: string } {
-  const url =
-    input.cta && input.cta.url !== null && HTTP_URL.test(input.cta.url) ? input.cta.url : null;
+  const ctaUrl = input.cta?.url ?? null;
+  const url = ctaUrl !== null && HTTP_URL.test(ctaUrl) ? ctaUrl : null;
   const badge = input.badge
     ? html`<tr><td style="padding:0 0 12px"><span style="display:inline-block;padding:3px 10px;border-radius:999px;background:${BADGE[input.badge.tone].background};color:${BADGE[input.badge.tone].color};font-family:${FONT};font-size:12px;font-weight:600;line-height:18px">${input.badge.text}</span></td></tr>`
     : null;

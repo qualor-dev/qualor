@@ -441,7 +441,7 @@ describe('fixBody: a bounded body (ruling T10d)', () => {
     expect(body).toContain(
       '**Versions:** ` 1.0.29 ` → ` 1.1.29 ` in ` p29/package-lock.json `\\\nand 10 more',
     );
-    expect(lines.filter((l) => / `: direct$/.test(l))).toHaveLength(30);
+    expect(lines.filter((l) => l.endsWith(' `: direct'))).toHaveLength(30);
     expect(body).toContain('- ` p29/package-lock.json `: direct\n- and 10 more');
     expectInert(body);
     expect(html(body)).toMatch(/<code>p29\/package-lock\.json<\/code><br>\s*and 10 more/);

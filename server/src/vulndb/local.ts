@@ -173,8 +173,9 @@ async function extract(
   signal?: AbortSignal,
   limits: LocalLimits = {},
 ): Promise<LocalResult> {
+  // The column is NOT NULL with a format check, so only a malformed value can get here.
   const digest = dataset.digest;
-  if (digest === null || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) {
     return { problem: { code: 'MISSING', message: 'The vulnerability dataset has no digest.' } };
   }
   const name = dirName(dataset);
@@ -266,7 +267,7 @@ export function withLocalDatabase<T>(
   dataset: DatasetRow,
   fn: (cacheDir: string) => Promise<T>,
   options: {
-    signal?: AbortSignal | undefined;
+    signal?: AbortSignal;
     limits?: LocalLimits;
     /** Tests only: other than {@link LOCAL_LOCK_WAIT_MS}. */
     lockWaitMs?: number;

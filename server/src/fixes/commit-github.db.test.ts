@@ -95,7 +95,7 @@ describe('the fix commit job on GitHub (0.16 fix MRs §6.7, B10, R14; Git Data A
   /** What the job asked GitHub to change (an installation token is no change). */
   const writes = () =>
     fake.requests
-      .filter((r) => r.method !== 'GET' && !/access_tokens$/.test(r.path))
+      .filter((r) => r.method !== 'GET' && !r.path.endsWith('access_tokens'))
       .map((r) => `${r.method} ${r.path.replace(/^\/repos\/acme\/[^/]+/, '')}`);
   const bodyOf = (method: string, suffix: string) =>
     JSON.parse(

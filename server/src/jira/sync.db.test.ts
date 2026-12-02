@@ -220,7 +220,7 @@ describe('the Jira sync pass (spec §6.5, §11.2, §11.6–11.9)', () => {
     });
     expect(stored.statusCheckedAt).not.toBeNull();
     expect(fake.issues()).toHaveLength(before);
-    expect(sent().filter((r) => ISSUE.test(r))).toEqual([]);
+    expect(sent().filter((r) => r.endsWith('/rest/api/2/issue'))).toEqual([]);
     expect(outcome).toMatchObject({ reconciled: 1, stop: null });
     // The answered search cleared the timeout the lost answer recorded.
     expect((await connection())?.problem).toBeNull();
@@ -272,7 +272,7 @@ describe('the Jira sync pass (spec §6.5, §11.2, §11.6–11.9)', () => {
     expect(sent()).toEqual([]);
     await runPass();
     expect((await row(linkId)).state).toBe('failed');
-    expect(sent().filter((r) => ISSUE.test(r))).toEqual([]);
+    expect(sent().filter((r) => r.endsWith('/rest/api/2/issue'))).toEqual([]);
 
     // A project without a mapping: still searched by its label; not found after 10 minutes, failed.
     const res = await h.ctx.app.inject({
@@ -355,7 +355,9 @@ describe('the Jira sync pass (spec §6.5, §11.2, §11.6–11.9)', () => {
              CASE WHEN g > 5090 THEN NULL ELSE now() - make_interval(secs => g) END, now()
         FROM generate_series(1, 5100) AS g`);
     const outcome = await runPass();
-    expect(sent().filter((r) => SEARCH.test(r))).toHaveLength(STATUS_PER_PASS / 100);
+    expect(sent().filter((r) => r.endsWith('/rest/api/2/search'))).toHaveLength(
+      STATUS_PER_PASS / 100,
+    );
     const read = await db().execute<{ g: number; missed: number }>(sql`
       SELECT substr(package_name, 9)::int AS g, missed_passes AS missed
         FROM jira_links WHERE connection_id = ${connectionId}`);

@@ -41,7 +41,7 @@ const columns = {
 type Row = { id: string; revision: string | null; analysisDate: Date | null };
 
 function toBaseline(row: Row | undefined): BaselineAnalysis | null {
-  if (!row || row.revision === null || row.analysisDate === null) return null;
+  if (!row?.revision || row.analysisDate === null) return null;
   return { id: row.id, revision: row.revision, analysisDate: row.analysisDate };
 }
 

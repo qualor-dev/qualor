@@ -135,7 +135,7 @@ describe('the Boards create job (design §7.8, plan Task 6)', () => {
     return runBoardsJobs(h, { ...deps, ...over }, 'create');
   };
   const creates = () =>
-    fake.requests.filter((r) => r.method === 'POST' && CREATE_PATH.test(r.path));
+    fake.requests.filter((r) => r.method === 'POST' && r.path.includes('/_apis/wit/workitems/$'));
   const opsOf = (i: number): AzureJsonPatch[] => JSON.parse(creates()[i]!.body) as AzureJsonPatch[];
   const keyOf = (linkId: string, generation = 1) =>
     `qualor-${linkId.replaceAll('-', '')}-${generation}`;

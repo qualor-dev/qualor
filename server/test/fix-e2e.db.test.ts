@@ -309,7 +309,7 @@ describe.runIf(toolInstalled('npm'))(
       };
       expect(lock.packages?.['node_modules/qf-a']?.version).toBe('1.2.6');
       const commits = fake.requests.filter(
-        (r) => r.method === 'POST' && /\/repository\/commits$/.test(r.path),
+        (r) => r.method === 'POST' && r.path.endsWith('/repository/commits'),
       );
       expect(commits).toHaveLength(1);
       const sent = JSON.parse(commits[0]!.body) as {

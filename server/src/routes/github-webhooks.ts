@@ -90,7 +90,7 @@ export const githubWebhookRoutes: FastifyPluginAsync<{ deps: RouteDeps }> = asyn
         .where(eq(scmConnections.id, connectionId));
       const secret =
         row?.provider === 'github' ? decryptWebhookSecret(key, row.webhookSecretEnc) : null; // provider-guard: this route serves only its own provider
-      if (!row || row.appId === null || secret === null) throw missing();
+      if (!row?.appId || secret === null) throw missing();
       // Never the signature of an empty body in place of one that was not read as bytes.
       if (!Buffer.isBuffer(request.body)) {
         throw new ProblemError(415, 'UNSUPPORTED_MEDIA_TYPE', 'The body must be JSON');

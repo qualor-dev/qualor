@@ -559,7 +559,7 @@ function readyOrUnsupported(
   for (const c of list) {
     const type = types.find((t) => t.referenceName === c.mapping.workItemTypeRef);
     const support = type === undefined ? null : analyzeWorkItemType(type);
-    if (type === undefined || support === null || !support.supported) {
+    if (type === undefined || !support?.supported) {
       prepared.failed.push({ row: c.row, ...fixed('type_unsupported') });
       continue;
     }

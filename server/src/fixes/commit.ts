@@ -296,7 +296,7 @@ async function currentChange(
 ): Promise<ChangeRequest | 'deleted' | null> {
   if (row.mrNumber !== null) return readOwnChange(repo, row.mrNumber);
   const found = await repo.findChange(row.branch);
-  const ours = found !== null && found.headSha !== null && found.headSha === row.headSha;
+  const ours = found !== null && row.headSha !== null && found.headSha === row.headSha;
   return ours ? found : null;
 }
 
@@ -475,7 +475,7 @@ async function againstRepository(
  */
 export async function runFixCommit(deps: FixJobDeps, job: FixJob): Promise<void> {
   const loaded = await fixOfJob(deps.db, job, 'committing');
-  if (loaded === null || loaded.row.prepared === null) return;
+  if (!loaded?.row.prepared) return;
   const committing = {
     row: { ...loaded.row, prepared: loaded.row.prepared },
     project: loaded.project,

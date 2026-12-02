@@ -1528,7 +1528,7 @@ async function setUpCi(
     );
   };
   if (!run.ciSetup) return snippet('skipped', null);
-  if (status === null || !status.available) {
+  if (!status?.available) {
     return snippet('snippet', status?.reason ?? 'not_allowed');
   }
   if (!repo.mayChange) return snippet('snippet', 'missing_permissions');

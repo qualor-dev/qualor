@@ -88,7 +88,7 @@ describe('the Boards pass (design §7.8, plan Task 7)', () => {
   const runPass = async (over: Partial<BoardsJobDeps> = {}): Promise<BoardsPassOutcome> =>
     runBoardsPass(await context(over));
   const creates = () =>
-    fake.requests.filter((r) => r.method === 'POST' && CREATE_PATH.test(r.path));
+    fake.requests.filter((r) => r.method === 'POST' && r.path.includes('/_apis/wit/workitems/$'));
   const keyOf = (linkId: string, generation = 1) =>
     `qualor-${linkId.replaceAll('-', '')}-${generation}`;
   /** The send `minutes` ago, stamped to the millisecond as a create run stamps it. */
@@ -269,13 +269,13 @@ describe('the Boards pass (design §7.8, plan Task 7)', () => {
 
     // Part B f: the WIQL by tag, identity and time (ms, UTC, a minute before the send) on the
     // link's project, then one batch read with the descriptions.
-    const [wiql] = fake.requests.filter((r) => WIQL_PATH.test(r.path));
+    const [wiql] = fake.requests.filter((r) => r.path.endsWith('/_apis/wit/wiql'));
     expect(wiql!.path).toBe(`/${payments.id}/_apis/wit/wiql`);
     const since = new Date(sent.getTime() - 60_000).toISOString();
     expect((JSON.parse(wiql!.body) as { query: string }).query).toBe(
       `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.Tags] CONTAINS 'qualor' AND [System.CreatedBy] = @Me AND [System.CreatedDate] >= '${since}' ORDER BY [System.Id] DESC`,
     );
-    const [batch] = fake.requests.filter((r) => BATCH_PATH.test(r.path));
+    const [batch] = fake.requests.filter((r) => r.path.endsWith('/_apis/wit/workitemsbatch'));
     expect((JSON.parse(batch!.body) as { fields: string[] }).fields).toContain(
       'System.Description',
     );
@@ -374,7 +374,7 @@ describe('the Boards pass (design §7.8, plan Task 7)', () => {
     fake.clearRequests();
     expect(await runPass()).toMatchObject({ states: 201, missing: 0, notes: 0, stop: null });
 
-    const batches = fake.requests.filter((r) => BATCH_PATH.test(r.path));
+    const batches = fake.requests.filter((r) => r.path.endsWith('/_apis/wit/workitemsbatch'));
     const bodies = batches.map((b) => JSON.parse(b.body) as { ids: number[]; fields: string[] });
     expect(bodies.map((b) => b.ids.length)).toEqual([200, 1]);
     expect(bodies.every((b) => JSON.stringify(b.fields) === JSON.stringify(STATE_FIELDS))).toBe(
@@ -450,9 +450,9 @@ describe('the Boards pass (design §7.8, plan Task 7)', () => {
     });
     // The project is named only: one project list, then the type list of the project it is in.
     expect(fake.countRequests('GET', PROJECTS_PATH)).toBe(1);
-    expect(fake.requests.filter((r) => TYPES_PATH.test(r.path)).map((r) => r.path)).toEqual([
-      `/${basic.id}/_apis/wit/workitemtypes`,
-    ]);
+    expect(
+      fake.requests.filter((r) => r.path.endsWith('/_apis/wit/workitemtypes')).map((r) => r.path),
+    ).toEqual([`/${basic.id}/_apis/wit/workitemtypes`]);
   });
 
   it('the fixed note, then the found-again note, on the link’s project', async () => {

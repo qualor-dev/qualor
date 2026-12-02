@@ -85,7 +85,7 @@ describe('the fix result against GitHub (0.16 fix MRs §6.7, B1; ancestry by com
       .from(jobs)
       .where(and(eq(jobs.queue, FIX_QUEUE), sql`${jobs.concurrencyKey} LIKE 'fix:%'`));
   const writes = () =>
-    fake.requests.filter((r) => r.method !== 'GET' && !/access_tokens$/.test(r.path));
+    fake.requests.filter((r) => r.method !== 'GET' && !r.path.endsWith('access_tokens'));
 
   beforeAll(async () => {
     fake = await createFakeGitHub();

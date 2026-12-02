@@ -604,7 +604,7 @@ async function mappingOf(db: Db, projectId: string): Promise<Mapping | null> {
     .from(projects)
     .innerJoin(scmConnections, eq(scmConnections.id, projects.scmConnectionId))
     .where(eq(projects.id, projectId));
-  if (!row || row.ref === null) return null;
+  if (!row?.ref) return null;
   return { ref: row.ref, mainBranch: row.mainBranch, connection: row.connection };
 }
 

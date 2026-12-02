@@ -474,7 +474,10 @@ async function main(): Promise<void> {
    */
   const serverUrl = adminUrl;
   const cleanUp = async (): Promise<void> => {
-    if (container) return void (await container.stop());
+    if (container) {
+      await container.stop();
+      return;
+    }
     const client = new pg.Client({ connectionString: serverUrl });
     await client.connect();
     try {
@@ -569,7 +572,9 @@ function lazyServer(port: number, launch: () => ChildProcess): Promise<LazyServe
     proxy.listen(port, '127.0.0.1', () =>
       resolve({
         stop: stopProxy,
-        onExit: (listener) => void exitListeners.push(listener),
+        onExit: (listener) => {
+          exitListeners.push(listener);
+        },
       }),
     );
   });
