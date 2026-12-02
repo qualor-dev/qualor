@@ -1621,7 +1621,7 @@ else if (mode === 'stdout-huge') {
 }
 else if (mode === 'crash') process.exit(2);
 else if (mode === 'grandchild') {
-  spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit', detached: true }).unref();
+  spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1800)'], { stdio: 'inherit', detached: true }).unref();
   process.stdout.write('x');
 }
 else if (mode === 'hang') { writeFileSync(path.join(process.cwd(), name + '.up'), ''); setInterval(() => {}, 1000); }
@@ -1929,6 +1929,9 @@ describe('stdoutToFile and analyzer parts', () => {
         salvaged: true,
       });
       expect(names(c)).toEqual(['Main']);
+      // The grandchild (1.8 s, past the 1 s close grace) holds the stdout file: let it exit, so
+      // Windows can remove the temporary directory after the test.
+      if (mode === 'grandchild') await new Promise((resolve) => setTimeout(resolve, 2_000));
     },
   );
 
