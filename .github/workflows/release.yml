@@ -96,7 +96,8 @@ jobs:
 
   # D9: every Windows program of the release (the five engines of the win32 VSIX and the
   # standalone CLI) is signed with Artifact Signing. azure/login signs in over OIDC through the
-  # environment's federated credential (subject repo:qualor-dev/qualor:environment:windows-signing).
+  # environment's federated credential. The repository's OIDC subject uses immutable ids, so its
+  # subject is repo:qualor-dev@333576291/qualor@1386534620:environment:windows-signing.
   # The two variables name the app registration and the tenant; neither is a credential. No
   # subscription: the app's only role is on the certificate profile, so az may list none, and the
   # Artifact Signing token needs none. The token for https://codesigning.azure.net never enters the
