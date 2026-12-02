@@ -108,7 +108,7 @@ export function staticcheckRecipe(
 ): StaticcheckRecipe {
   const { text, image } = stage(dockerfile, 'gotools');
   const build =
-    /go build -ldflags "([^"]*)" -o \/out\/staticcheck honnef\.co\/go\/tools\/cmd\/staticcheck/.exec(
+    /go build (?:-C \S+ )?-ldflags "([^"]*)" -o \/out\/staticcheck honnef\.co\/go\/tools\/cmd\/staticcheck/.exec(
       text,
     );
   if (!build) throw new Error(`${DOCKERFILE}: the gotools stage has no staticcheck go build`);
