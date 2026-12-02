@@ -379,6 +379,9 @@ describe('the Go analyzers prepare a runner spec (config.md §6, plan 9C)', () =
     expect(parseGoVersion('go version devel +abc linux/amd64')).toBeNull();
     expect(parseStaticcheckVersion('staticcheck 2026.2.1 (0.8.1)\n')).toBe('2026.2.1');
     expect(parseStaticcheckVersion('staticcheck (devel)')).toBeNull();
+    // staticcheck prints the name it was started by: on Windows, staticcheck.exe.
+    expect(parseStaticcheckVersion('staticcheck.exe 2026.2.1 (0.8.1)\r\n')).toBe('2026.2.1');
+    expect(parseStaticcheckVersion('STATICCHECK.EXE 2026.2.1 (0.8.1)')).toBe('2026.2.1');
     expect(parseGosecVersion('Version: 2.29.0\nGit tag: v2.29.0\nBuild date: \n')).toBe('2.29.0');
     expect(parseGosecVersion('Version: dev')).toBeNull();
   });

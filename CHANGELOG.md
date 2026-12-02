@@ -62,6 +62,11 @@ All notable changes to Qualor are listed here, newest first. The format follows
   `tests/` projects are no longer scanned as main code
   ([Languages and analyzers](docs/guide/languages-and-analyzers.md#what-is-scanned)).
 
+### Fixed
+
+- On Windows, `staticcheck` runs: Qualor read its version line, which begins `staticcheck.exe`, as
+  no version and skipped it.
+
 ### Security
 
 - `qualor/scanner` and the VS Code extension: the `sonarjs` engine and the HTML and CSS linters use

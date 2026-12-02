@@ -54,9 +54,12 @@ export function parseGoVersion(stdout: string): string | null {
   );
 }
 
-/** `staticcheck 2026.2.1 (0.8.1)` → `2026.2.1`. */
+/**
+ * `staticcheck 2026.2.1 (0.8.1)` → `2026.2.1`. staticcheck prints the name it was started by, so
+ * on Windows the line begins `staticcheck.exe`.
+ */
 export function parseStaticcheckVersion(stdout: string): string | null {
-  return /^staticcheck (\d+\.\d+\.\d+)\b/.exec(stdout.trim())?.[1] ?? null;
+  return /^staticcheck(?:\.exe)? (\d+\.\d+\.\d+)\b/i.exec(stdout.trim())?.[1] ?? null;
 }
 
 /** gosec's `Version: 2.29.0` line. */
