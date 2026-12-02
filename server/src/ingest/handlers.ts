@@ -14,11 +14,11 @@ const analysisPayload = z.object({ analysisId: z.uuid() });
 export interface JobDeps {
   db: Db;
   upload: UploadLimits;
-  stages?: readonly IngestionStage[] | undefined;
-  logger?: ProcessLogger | undefined;
-  notify?: NotifyDeps | undefined;
+  stages?: readonly IngestionStage[];
+  logger?: ProcessLogger;
+  notify?: NotifyDeps;
   /** The edition's limits, read for each analysis (the auto-fix stage's licence seam). */
-  limits?: (() => Limits) | undefined;
+  limits?: () => Limits;
 }
 
 export function jobHandlers(deps: JobDeps): JobHandlers {

@@ -132,13 +132,13 @@ async function circuitOpenUntil(tx: Executor, webhookId: string): Promise<Date |
 export interface DeliveryDeps {
   db: Db;
   secretKey: string;
-  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'> | undefined;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
   /** Tests shorten the timeouts and substitute DNS. */
   timeoutMs?: number;
   connectTimeoutMs?: number;
   resolve?: Resolver;
   /** E1 spec: alerts instance administrators when a delivery gives up; absent, nothing is sent. */
-  mail?: MailDeps | undefined;
+  mail?: MailDeps;
   /** 6G: links in chat messages; null or absent, messages carry none (spec D6). */
   publicUrl?: string | null;
   /** 6G R7: QUALOR_CHAT_TEST_HOSTS. */

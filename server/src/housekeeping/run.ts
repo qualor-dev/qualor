@@ -519,10 +519,7 @@ export function ensureHousekeepingScheduled(db: Db): Promise<boolean> {
   return scheduleHousekeeping(db, 0, true);
 }
 
-export function housekeepingHandlers(deps: {
-  db: Db;
-  logger?: HousekeepingLogger | undefined;
-}): JobHandlers {
+export function housekeepingHandlers(deps: { db: Db; logger?: HousekeepingLogger }): JobHandlers {
   return {
     [HOUSEKEEPING_QUEUE]: async () => {
       const result = await runHousekeeping(deps.db, deps.logger);

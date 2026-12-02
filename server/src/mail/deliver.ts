@@ -34,7 +34,7 @@ export function mailRetryDelaySeconds(failedAttempts: number): number {
 
 export interface MailDeliveryDeps extends MailDeps {
   db: Db;
-  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'> | undefined;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
 }
 
 export type MailDeliveryResult = 'gone' | 'settled' | 'sent' | 'retrying' | 'failed';

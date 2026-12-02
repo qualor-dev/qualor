@@ -39,7 +39,7 @@ export interface WorkerOptions {
 interface LeaseOptions {
   leaseMs: number;
   heartbeatMs: number;
-  onHeartbeat?: ((job: Job, outcome: HeartbeatOutcome) => void) | undefined;
+  onHeartbeat?: (job: Job, outcome: HeartbeatOutcome) => void;
 }
 
 function defaultLease(): LeaseOptions {
