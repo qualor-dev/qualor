@@ -159,7 +159,7 @@ export class VulnerabilitiesPage {
    */
   protected readonly fixLine = computed(() => {
     const state = this.fixes.of(this.projectId())();
-    if (state === null || !state.enabled) return null;
+    if (!state?.enabled) return null;
     const inProgress = Object.values(state.counts).reduce((sum, n) => sum + n, 0);
     return { inProgress, max: state.maxOpen };
   });

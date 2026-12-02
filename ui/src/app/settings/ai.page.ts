@@ -210,7 +210,10 @@ export class AiSettingsPage implements LeaveGuarded {
   protected onAct(id: string): void {
     switch (id) {
       case 'test':
-        void this.providerSection()?.test();
+        // test() reports its own failures in the section, so nothing is left to catch here.
+        this.providerSection()
+          ?.test()
+          .catch(() => undefined);
         return;
       case 'manage':
         this.reveal('organizations');

@@ -1,5 +1,6 @@
 import type { Organization } from '../../api/types';
 import type { LlmSettings } from './llm-body';
+import { compareCodeUnits, trimTrailingSlashes } from '../../shared/text';
 
 /** The provider's fields an organisation's AI review confirmation names: its address and models. */
 export interface ConsentInput {
@@ -22,10 +23,10 @@ export function consentFields(p: ConsentInput): {
   models: string[];
 } {
   const parsed = new URL(p.baseUrl.trim());
-  const url = parsed.href.replace(/\/+$/, '');
+  const url = trimTrailingSlashes(parsed.href);
   const models = [
     ...new Set([p.model, p.strongModel || p.model, p.fastModel || p.model].map((m) => m.trim())),
-  ].sort();
+  ].sort(compareCodeUnits);
   return { url, host: parsed.host, model: p.model.trim(), models };
 }
 

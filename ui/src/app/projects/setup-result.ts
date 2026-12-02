@@ -41,9 +41,9 @@ const SECRET_NAME = 'QUALOR_TOKEN';
  * GitLab's start `include:` or `qualor:`, Azure Pipelines' starts `# Qualor in Azure Pipelines`.
  */
 export function providerOfSnippet(snippet: string): Provider | null {
-  if (/^name: /.test(snippet)) return 'github';
+  if (snippet.startsWith('name: ')) return 'github';
   if (/^(include|qualor):/.test(snippet)) return 'gitlab';
-  if (/^# Qualor in Azure Pipelines/.test(snippet)) return 'azure';
+  if (snippet.startsWith('# Qualor in Azure Pipelines')) return 'azure';
   return null;
 }
 

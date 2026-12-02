@@ -57,7 +57,7 @@ const STEP_IDS: readonly StepId[] = ['connect', 'repositories', 'analysis', 'ai_
 function parseRemembered(raw: string | null): Remembered | null {
   if (raw === null) return null;
   try {
-    const value = JSON.parse(raw) as Record<string, unknown>;
+    const value = JSON.parse(raw) as Record<string, unknown> | null;
     if (typeof value !== 'object' || value === null) return null;
     const seen = Array.isArray(value['seen'])
       ? STEP_IDS.filter((id) => (value['seen'] as unknown[]).includes(id))

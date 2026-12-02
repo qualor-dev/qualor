@@ -20,7 +20,7 @@ import { label } from '../../i18n/labels';
 import { inputValue, isChecked } from '../../shared/forms';
 import { isUuid } from '../../shared/ids';
 import { Icon } from '../../shared/icon';
-import { clip } from '../../shared/text';
+import { clip, compareCodeUnits } from '../../shared/text';
 import { SystemInfo } from '../../shell/system-info';
 import { type Branch, branchTitle, findBranch } from '../branches';
 import { codeFileLink } from '../code-links';
@@ -397,7 +397,9 @@ export class DependenciesPage {
     branch: null,
     ecosystems: new Set(),
   });
-  protected readonly ecosystems = computed(() => [...this.seen().ecosystems].sort());
+  protected readonly ecosystems = computed(() =>
+    [...this.seen().ecosystems].sort(compareCodeUnits),
+  );
   protected readonly pageRange = computed(() => {
     const answer = this.current();
     if (!answer || answer.total === 0) return null;

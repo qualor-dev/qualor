@@ -95,14 +95,11 @@ export class LoginPage implements OnInit {
   protected readonly error = signal<string | null>(null);
   protected readonly inputValue = inputValue;
 
-  constructor() {
+  ngOnInit(): void {
     this.auth.methods().then(
       (methods) => this.methods.set(methods),
       () => this.methods.set(PASSWORD_ONLY),
     );
-  }
-
-  ngOnInit(): void {
     const name = this.prefill();
     if (name) this.username.set(name.slice(0, 64));
   }

@@ -25,6 +25,7 @@ import { KeysetList } from '../shared/keyset';
 import { CopyValue } from './copy-value';
 import { gitlabTestText } from './gitlab-text';
 import { WEBHOOK_SECRET } from './webhook-secret';
+import { trimTrailingSlashes } from '../shared/text';
 
 export type Connection = ItemOf<'/api/v0/scm-connections'>;
 
@@ -34,7 +35,7 @@ export type Connection = ItemOf<'/api/v0/scm-connections'>;
  */
 function normalBaseUrl(raw: string): string | null {
   try {
-    return new URL(raw).href.replace(/\/+$/, '');
+    return trimTrailingSlashes(new URL(raw).href);
   } catch {
     return null;
   }

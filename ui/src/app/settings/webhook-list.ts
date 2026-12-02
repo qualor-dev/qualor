@@ -453,7 +453,9 @@ export class WebhookList {
         // Added to the organisation that was current when asked: never shown under another one,
         // nor kept by a page that was left meanwhile.
         if (generation !== this.orgGeneration || this.destroyed) return;
-        if (created.secret === undefined || created.secret === null) {
+        // The server sends no secret for a Slack or Teams webhook, whatever the generated type says.
+        const secret = created.secret as string | null | undefined;
+        if (secret === undefined || secret === null) {
           // 6G: Slack and Teams webhooks have no secret: nothing to copy, the dialog closes.
           clearField(this.urlField(), this.url);
           this.closeCreate();
@@ -461,8 +463,8 @@ export class WebhookList {
           await this.refreshList();
           return;
         }
-        this.secretValue.set(created.secret ?? null);
-        this.secretShown = created.secret !== undefined && created.secret !== null;
+        this.secretValue.set(secret);
+        this.secretShown = true;
         clearField(this.urlField(), this.url);
         this.announcement.set(
           $localize`:@@webhooks.created:Webhook added. Copy its secret now: it is shown only this once.`,

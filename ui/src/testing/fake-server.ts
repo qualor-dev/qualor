@@ -1,5 +1,6 @@
 import type { Provider } from '@angular/core';
 import { FETCH } from '../app/api/api';
+import { compareCodeUnits } from '../app/shared/text';
 import type {
   ComplianceReport,
   PortfolioAggregate,
@@ -923,7 +924,8 @@ export interface FakeAiReviewOptions {
 }
 
 /** A list of models as a set, as the server compares them: each once, sorted. */
-const modelSet = (models: readonly string[]): string[] => [...new Set(models)].sort();
+const modelSet = (models: readonly string[]): string[] =>
+  [...new Set(models)].sort(compareCodeUnits);
 
 function sameModels(a: readonly string[], b: readonly string[]): boolean {
   const left = modelSet(a);
@@ -1471,10 +1473,13 @@ export class FakeLicensePolicy {
           body: { ...problem(400, 'INVALID_LICENSE_ID'), details: { invalid } },
         };
       }
-      const sorted = (list: string[]) => [...new Set(list.map((e) => canonical(e) ?? e))].sort();
+      const sorted = (list: string[]) =>
+        [...new Set(list.map((e) => canonical(e) ?? e))].sort(compareCodeUnits);
       const stored: LicensePolicy = {
         ...policy,
-        forbiddenGroups: [...new Set<LicenseGroupId>(policy.forbiddenGroups)].sort(),
+        forbiddenGroups: [...new Set<LicenseGroupId>(policy.forbiddenGroups)].sort(
+          compareCodeUnits,
+        ),
         forbidden: sorted(policy.forbidden),
         allowed: sorted(policy.allowed),
       };

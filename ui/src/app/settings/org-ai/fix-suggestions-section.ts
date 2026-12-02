@@ -169,7 +169,7 @@ export class FixSuggestionsSection {
   /** The edits not saved yet: the switch, the severity and the maximum, each one change. */
   protected readonly changeCount = computed(() => {
     const settings = this.current();
-    if (settings === null || !settings.available) return 0;
+    if (!settings?.available) return 0;
     return (
       Number(this.enabled() !== settings.enabled) +
       Number(this.minSeverity() !== settings.minSeverity) +
@@ -195,7 +195,7 @@ export class FixSuggestionsSection {
   /** The page's Status line, from what is saved: off, on (from a severity up), or not running. */
   private readonly line = computed<StatusLine | null>(() => {
     const settings = this.current();
-    if (settings === null || !settings.available) return null;
+    if (!settings?.available) return null;
     const line = { key: 'fix', label: this.texts.label, tags: [this.texts.enterprise] };
     if (!settings.enabled) return { ...line, tone: 'off', state: this.states.off };
     if (this.fixMissing()) return { ...line, tone: 'attention', state: this.states.notRunning };

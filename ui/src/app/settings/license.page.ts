@@ -8,6 +8,7 @@ import {
   Injector,
   signal,
   viewChild,
+  type OnInit,
 } from '@angular/core';
 import { Api, ok } from '../api/api';
 import { ApiError, fieldErrors, problemMessage } from '../api/errors';
@@ -52,7 +53,7 @@ function clamp(n: number, min: number, max: number): number {
   templateUrl: './license.page.html',
   styleUrl: './license.page.css',
 })
-export class LicensePage {
+export class LicensePage implements OnInit {
   private readonly api = inject(Api);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
@@ -166,7 +167,7 @@ export class LicensePage {
   private readonly keyField = viewChild<ElementRef<HTMLTextAreaElement>>('keyField');
   private readonly confirmDialog = viewChild<ElementRef<HTMLDialogElement>>('confirmDialog');
 
-  constructor() {
+  ngOnInit(): void {
     if (this.instanceAdmin()) void this.load();
   }
 

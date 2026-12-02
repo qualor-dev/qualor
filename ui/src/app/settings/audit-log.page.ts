@@ -69,7 +69,7 @@ function dayStart(day: string): number | null {
 /** The query string of an applied filter, with one `action` per action (repeated parameters). */
 function queryString(applied: Applied): string {
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(applied)) {
+  for (const [key, value] of Object.entries<unknown>(applied)) {
     if (value === undefined) continue;
     for (const item of Array.isArray(value) ? value : [value]) params.append(key, String(item));
   }

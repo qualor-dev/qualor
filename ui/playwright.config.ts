@@ -57,7 +57,7 @@ export default defineConfig({
     { name: 'setup', testMatch: /auth\.setup\.ts/, use: chrome },
     {
       name: 'e2e',
-      testMatch: /.*\.spec\.ts/,
+      testMatch: /\.spec\.ts/,
       testIgnore: /(enterprise|sso|compliance|portfolio|business)\.spec\.ts/,
       dependencies: ['setup'],
       use: { ...tests, storageState: STORAGE_STATE },

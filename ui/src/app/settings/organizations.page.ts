@@ -41,7 +41,7 @@ export function keyFrom(name: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+/, '')
     .slice(0, KEY_MAX_LENGTH)
-    .replace(/-+$/, '');
+    .replace(/-$/, '');
 }
 
 /**
