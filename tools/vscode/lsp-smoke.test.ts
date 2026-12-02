@@ -37,6 +37,14 @@ describe('lsp smoke', () => {
         needs: null,
       },
       {
+        fixture: 'fixtures/qualor-quality',
+        file: 'js/convert.js',
+        languageId: 'javascript',
+        code: 'qualor:js/map-parseint',
+        line: 1,
+        needs: null,
+      },
+      {
         fixture: 'fixtures/js-sonar',
         file: 'src/a.ts',
         languageId: 'typescript',

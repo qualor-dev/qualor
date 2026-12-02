@@ -144,9 +144,13 @@ describeWithQualorRules()(
           '--x-ignore-semgrepignore-files',
           '.',
         ]);
+        // The pack's code quality rules take the same fallback on ast-grep (pack 2026.12.0 on).
         expect(warnings).toEqual([
           expect.stringMatching(
             /^qualor: \d+ files do not fit one command line; OpenGrep selects the files itself/,
+          ),
+          expect.stringMatching(
+            /^qualor: \d+ files do not fit one command line; ast-grep selects the files itself/,
           ),
         ]);
       },

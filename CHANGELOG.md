@@ -53,6 +53,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - When `scm.mainBranch` is not set, a branch scan uses the project's **Main branch** setting on the
   server before CI's default branch, `origin/HEAD` or `main`
   ([Configuration](docs/guide/configuration.md)).
+- The images pin `qualor-rules` 2026.12.0, the first rules pack with the code quality rules. Its
+  security rules are those of 2026.10.7.
 - Files matching `tests.py`, `tests/**/*.py`, `test/**/*.cs` and `tests/**/*.cs` count as test code by
   default, so a Django app's `tests.py`, a Python `tests/` package and a .NET repository's `test/` or
   `tests/` projects are no longer scanned as main code

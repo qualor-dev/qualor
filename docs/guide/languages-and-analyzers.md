@@ -1157,8 +1157,8 @@ documentation link opens it: on the issue page, in the rules list, and on the ru
 request and pull request comments.
 
 The engine's version in a scan names the rules release, for example
-`1.30.0 + qualor-rules 2026.10.7`. When the Roslyn taint engine analysed only C# files, it is
-`qualor-taint 2026.10.7 + qualor-rules 2026.10.7`.
+`1.30.0 + qualor-rules 2026.12.0`. When the Roslyn taint engine analysed only C# files, it is
+`qualor-taint 2026.12.0 + qualor-rules 2026.12.0`.
 
 ### Settings
 
@@ -1227,10 +1227,10 @@ Each rule has its own page, in the same place as the security rules' pages (see
   log. The security rules still check them.
 - Files larger than 3,000,000 bytes that also have more than 200,000 lines, such as generated code,
   are skipped by the code quality rules, with one warning line in the scan log.
-- Code quality rules for JavaScript and TypeScript, once a rules release has them, read every `.js`,
-  `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts` and `.tsx` file as TSX. In a `.ts` file they may miss
-  a match inside a generic arrow function (`<T>(x: T) => x`), or after a `<T>value` type assertion
-  up to the end of its block. `value as T` has no such limit.
+- The code quality rules for JavaScript and TypeScript read every `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`,
+  `.mts`, `.cts` and `.tsx` file as TSX. In a `.ts` file they may miss a match inside a generic arrow
+  function (`<T>(x: T) => x`), or after a `<T>value` type assertion up to the end of its block.
+  `value as T` has no such limit.
 
 ### Outside the image: code quality rules
 

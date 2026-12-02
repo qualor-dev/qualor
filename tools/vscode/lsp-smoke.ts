@@ -37,8 +37,6 @@ export interface SmokeCase {
   needs: 'java' | 'go' | null;
 }
 
-// There is no ast-grep (`quality`) case: the pinned rules pack (2026.10.7) has no quality rules.
-// The case is added after the pin moves to 2026.12.0, the first pack with astGrepRules.
 export const SMOKE_CASES: readonly SmokeCase[] = [
   {
     fixture: 'fixtures/mixed-secrets',
@@ -62,6 +60,14 @@ export const SMOKE_CASES: readonly SmokeCase[] = [
     languageId: 'javascript',
     code: 'qualor:js/sql-injection',
     line: 8,
+    needs: null,
+  },
+  {
+    fixture: 'fixtures/qualor-quality',
+    file: 'js/convert.js',
+    languageId: 'javascript',
+    code: 'qualor:js/map-parseint',
+    line: 1,
     needs: null,
   },
   {

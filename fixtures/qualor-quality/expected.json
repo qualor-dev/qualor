@@ -1,0 +1,17 @@
+{
+  "description": "Qualor's code quality rules (the qualor engine on ast-grep): parseInt passed to map() next to a callback that gives the radix",
+  "engines": ["qualor"],
+  "findingsExhaustive": true,
+  "findings": [
+    { "ruleKey": "qualor:js/map-parseint", "path": "js/convert.js", "startLine": 2, "severity": "medium", "quality": "reliability", "kind": "issue" }
+  ],
+  "files": {
+    "js/convert.js": { "language": "javascript", "kind": "main" }
+  },
+  "duplications": [],
+  "coverage": null,
+  "notes": {
+    "negatives": "silent by design: toDecimals passes the radix in its own callback",
+    "smoke": "the VSIX smoke (tools/vscode/lsp-smoke.ts) pulls this finding to prove the bundled ast-grep runs"
+  }
+}
