@@ -19,6 +19,7 @@ import { DateTimePipe } from '../shared/date-time.pipe';
 import { closeModal, openAfterRender } from '../shared/dialog';
 import { keepFocus } from '../shared/focus';
 import { inputValue } from '../shared/forms';
+import { trimTrailingSlashes } from '../shared/text';
 
 type Deployment = JiraConnection['deployment'];
 type TokenField = 'url' | 'api' | 'email' | 'token';
@@ -33,7 +34,7 @@ const FIELD_INPUTS: readonly (readonly [TokenField, string])[] = [
 
 /** An address as the server stores it: no trailing slash, so re-typing it is no change. */
 function normalUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, '');
+  return trimTrailingSlashes(raw.trim());
 }
 
 /**

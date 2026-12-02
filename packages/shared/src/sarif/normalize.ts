@@ -1,5 +1,5 @@
 import { contextHash, filelessHash, lineHash, MAX_HASHED_LINES } from '../hash';
-import { normalizeRepoPath, PathError } from '../paths';
+import { normalizeRepoPath, PathError, trimTrailingSlashes } from '../paths';
 import type { ReportFinding, RuleMeta } from '../report/schema';
 import { REPORT_BOUNDS } from '../report/schema';
 import { REPORT_QUALITIES, type ReportQuality, type Severity } from '../report/taxonomy';
@@ -264,7 +264,7 @@ function resolveRegionUnscoped(
   }
   const known = (p: string) => (o.knownPaths ? o.knownPaths.has(p) : o.readLines(p) !== null);
   if (!known(path)) {
-    const alt = (o.sourceRoots ?? []).map((r) => `${r.replace(/\/+$/, '')}/${path}`).find(known);
+    const alt = (o.sourceRoots ?? []).map((r) => `${trimTrailingSlashes(r)}/${path}`).find(known);
     if (alt !== undefined) path = alt;
   }
   const r = l?.physicalLocation?.region;

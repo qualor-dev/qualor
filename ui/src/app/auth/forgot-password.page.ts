@@ -6,6 +6,7 @@ import {
   Injector,
   signal,
   viewChild,
+  type OnInit,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { problemMessage } from '../api/errors';
@@ -22,7 +23,7 @@ import { AuthService } from './auth.service';
   imports: [AuthLayout, RouterLink],
   templateUrl: './forgot-password.page.html',
 })
-export class ForgotPasswordPage {
+export class ForgotPasswordPage implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly injector = inject(Injector);
   /** `GET /auth/methods` `passwordReset`; undefined while it loads, false when it fails. */
@@ -34,7 +35,7 @@ export class ForgotPasswordPage {
   protected readonly inputValue = inputValue;
   private readonly sentNote = viewChild<ElementRef<HTMLElement>>('sentNote');
 
-  constructor() {
+  ngOnInit(): void {
     this.auth.methods().then(
       (methods) => this.available.set(methods.passwordReset),
       () => this.available.set(false),

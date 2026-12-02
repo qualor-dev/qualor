@@ -189,11 +189,11 @@
           "properties": {
             "projectId": {
               "type": "string",
-              "pattern": "^[0-9]{1,20}$"
+              "pattern": "^\\d{1,20}$"
             },
             "pipelineId": {
               "type": "string",
-              "pattern": "^[0-9]{1,20}$"
+              "pattern": "^\\d{1,20}$"
             },
             "mergeRequestEventType": {
               "type": "string",
@@ -210,11 +210,11 @@
           "properties": {
             "repositoryId": {
               "type": "string",
-              "pattern": "^[0-9]{1,20}$"
+              "pattern": "^\\d{1,20}$"
             },
             "runId": {
               "type": "string",
-              "pattern": "^[0-9]{1,20}$"
+              "pattern": "^\\d{1,20}$"
             },
             "checkout": {
               "type": "string",
@@ -238,7 +238,7 @@
             },
             "buildId": {
               "type": "string",
-              "pattern": "^[0-9]{1,20}$"
+              "pattern": "^\\d{1,20}$"
             },
             "checkout": {
               "type": "string",

@@ -1,4 +1,4 @@
-import { Component, ElementRef, inject, signal } from '@angular/core';
+import { Component, ElementRef, inject, type OnInit, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api, done, ok } from '../api/api';
 import { problemMessage } from '../api/errors';
@@ -33,7 +33,7 @@ function settingsOf(w: Watched): WatchSettings {
   templateUrl: './notifications.page.html',
   styleUrl: './notifications.page.css',
 })
-export class NotificationsPage {
+export class NotificationsPage implements OnInit {
   private readonly api = inject(Api);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   /** The read-only demo account changes nothing (the server refuses it). */
@@ -54,7 +54,7 @@ export class NotificationsPage {
   private queuedPreferences: Partial<Preferences> | null = null;
   private savingPreferences: Promise<void> | null = null;
 
-  constructor() {
+  ngOnInit(): void {
     void this.load();
   }
 

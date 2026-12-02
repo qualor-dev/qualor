@@ -187,7 +187,7 @@ export class ProjectJiraPanel {
   private readonly payload = computed<Body | null>(() => {
     const project = this.picked();
     const type = this.selectedType();
-    if (!project || !type || !type.supported) return null;
+    if (!project || !type?.supported) return null;
     if (this.labelsError() !== null || !this.prioritiesComplete()) return null;
     const chosen: Priorities = {};
     if (type.priority) {

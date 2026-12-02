@@ -376,7 +376,7 @@ export class AiReviewPage implements LeaveGuarded {
    */
   protected readonly changeCount = computed(() => {
     const settings = this.current();
-    if (settings === null || !settings.available) return 0;
+    if (!settings?.available) return 0;
     const stored = new Set(settings.projectIds);
     const chosen = new Set(this.selected());
     const projects =
@@ -705,7 +705,7 @@ export class AiReviewPage implements LeaveGuarded {
   /** Save AI review: the section's edits, the switch as stored. */
   protected async saveReview(): Promise<void> {
     const settings = this.current();
-    if (this.busy() || settings === null || !settings.available) return;
+    if (this.busy() || !settings?.available) return;
     // A review whose consent no longer covers the provider needs it again: the server would
     // refuse the save, so the dialog asks for it instead, once the budgets can be sent.
     if (settings.enabled && !settings.consentCurrent) {

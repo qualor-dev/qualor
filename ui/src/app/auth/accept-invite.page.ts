@@ -6,6 +6,7 @@ import {
   Injector,
   signal,
   viewChild,
+  type OnInit,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { ApiError, fieldErrors, problemMessage } from '../api/errors';
@@ -26,7 +27,7 @@ import { newPasswordProblem } from './new-password';
   imports: [AuthLayout, RouterLink],
   templateUrl: './accept-invite.page.html',
 })
-export class AcceptInvitePage {
+export class AcceptInvitePage implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
@@ -45,7 +46,7 @@ export class AcceptInvitePage {
   protected readonly inputValue = inputValue;
   private readonly invalidNote = viewChild<ElementRef<HTMLElement>>('invalidNote');
 
-  constructor() {
+  ngOnInit(): void {
     const token = this.token;
     if (token === null) {
       this.invitation.set(null);

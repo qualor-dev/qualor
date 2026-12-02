@@ -24,16 +24,17 @@ import { KeysetList } from '../shared/keyset';
 import { ciSetupMissingText, githubTestText, type MissingAccess } from './github-text';
 import type { Connection } from './gitlab.page';
 import { WEBHOOK_SECRET } from './webhook-secret';
+import { trimTrailingSlashes } from '../shared/text';
 
 /** github.md §2.2: the private key's size limit, checked before a file is read. */
 const KEY_MAX_BYTES = 16 * 1024;
 /** github.md §2.2: the App id as GitHub shows it (no zero, no leading zeros, a safe integer). */
-const APP_ID = /^[1-9][0-9]{0,15}$/;
+const APP_ID = /^[1-9]\d{0,15}$/;
 
 /** A base URL as the server stores it (normalised, without a trailing slash); null when not a URL. */
 function normalBaseUrl(raw: string): string | null {
   try {
-    return new URL(raw).href.replace(/\/+$/, '');
+    return trimTrailingSlashes(new URL(raw).href);
   } catch {
     return null;
   }

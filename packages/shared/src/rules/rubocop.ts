@@ -1,5 +1,6 @@
 import table from '../../rules/rubocop-cops.json' with { type: 'json' };
 import type { ReportQuality, Severity } from '../report/taxonomy';
+import { compareCodeUnits } from './dedupe';
 import {
   departmentOf,
   qualorDefaultCops,
@@ -62,7 +63,9 @@ const ANY: ReadonlySet<RubocopCopState> = new Set(['enabled', 'pending', 'disabl
 export function rubocopSelection(select: readonly string[], ignore: readonly string[]): string[] {
   const removed = new Set(ignore.flatMap((s) => expand(s, ANY)));
   const chosen = new Set(select.flatMap((s) => expand(s, DEFAULT_ON)));
-  return [...chosen].filter((c) => c !== RUBOCOP_SYNTAX_COP && !removed.has(c)).sort();
+  return [...chosen]
+    .filter((c) => c !== RUBOCOP_SYNTAX_COP && !removed.has(c))
+    .sort(compareCodeUnits);
 }
 
 /** `targetRubyVersion` as RuboCop's configuration writes it: `3.3`, `4` → `4.0`. */

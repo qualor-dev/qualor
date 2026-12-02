@@ -115,7 +115,7 @@ const LINE_VALUE = '([^\\s"\'`$({%«=>|&*!#[<][^\\n(]{7,4095})$';
 const LINE_START = `^(\\s{0,64}(?:-\\s{1,8})?(?:export\\s{1,8})?["']?[A-Za-z0-9_.-]{0,64}${NAME}["']?`;
 
 /** A dotted or dashed name (`app.settings.title`, `com.example.Foo2`, `user-settings-v2`). */
-const DOTTED_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,64}(?:[.:-][A-Za-z0-9_]{1,64}){0,64}$/;
+const DOTTED_NAME = /^[A-Za-z_]\w{0,64}(?:[.:-]\w{1,64}){0,64}$/;
 
 /**
  * A value that looks generated rather than named: 16 or more characters without a space that mix
@@ -124,9 +124,9 @@ const DOTTED_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,64}(?:[.:-][A-Za-z0-9_]{1,64}){0,6
  */
 function looksRandom(value: string): boolean {
   if (PLACEHOLDER.test(value) || ENV_ACCESS.test(value) || /^[$({%]/.test(value)) return false;
-  if (/^[0-9a-f]{32,4096}$/i.test(value)) return /[0-9]/.test(value) && /[a-f]/i.test(value);
+  if (/^[0-9a-f]{32,4096}$/i.test(value)) return /\d/.test(value) && /[a-f]/i.test(value);
   const mixed = (s: string) =>
-    [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((c) => c.test(s)).length >= 3;
+    [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((c) => c.test(s)).length >= 3;
   // A name's separators are not a symbol: only a long random-looking part of it counts.
   if (DOTTED_NAME.test(value)) return value.split(/[.:-]/).some((p) => p.length >= 16 && mixed(p));
   return mixed(value);
@@ -158,7 +158,7 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
   { id: 'aws-access-key-id', pattern: /(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}/g },
   {
     id: 'github-token',
-    pattern: /(?:gh[pousr]_[A-Za-z0-9]{36,4096}|github_pat_[A-Za-z0-9_]{22,4096})/g,
+    pattern: /(?:gh[pousr]_[A-Za-z0-9]{36,4096}|github_pat_\w{22,4096})/g,
   },
   {
     id: 'gitlab-token',
@@ -177,7 +177,7 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
     // Not inside a word (`task-…`), and random: a digit or both cases, unlike `sk-learn-more`.
     id: 'openai-or-anthropic-key',
     pattern: /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,4096}/g,
-    accept: (s) => /[0-9]/.test(s) || (/[A-Z]/.test(s) && /[a-z]/.test(s)),
+    accept: (s) => /\d/.test(s) || (/[A-Z]/.test(s) && /[a-z]/.test(s)),
   },
   { id: 'npm-token', pattern: /npm_[A-Za-z0-9]{36,4096}/g },
   { id: 'huggingface-token', pattern: /(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,4096}/g },
@@ -232,7 +232,7 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
   {
     id: 'authorization-header',
     pattern:
-      /(Authorization["']?\s{0,32}[:=,]\s{0,32}["'`]?\s{0,8}(?:Basic|Bearer|Token|Digest)\s{1,8})([A-Za-z0-9+/=._~-]{8,4096})/gi,
+      /(Authorization["']?\s{0,32}[:=,]\s{0,32}["'`]?\s{0,8}(?:Basic|Bearer|Token|Digest)\s{1,8})([a-z0-9+/=._~-]{8,4096})/gi,
     group: 2,
   },
   {
@@ -301,7 +301,7 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
     // looks random (see looksRandom).
     id: 'short-name-assignment',
     pattern:
-      /((?<![A-Za-z0-9_.$-])(?:pass|key)["']?\s{0,32}(?::|=|:=|=>)\s{0,32}["'`]?)([A-Za-z0-9+/=_.~!@#%^&*:-]{16,4096})(?![A-Za-z0-9+/=_.~!@#%^&*:(-])/gi,
+      /((?<![a-z0-9_.$-])(?:pass|key)["']?\s{0,32}(?::|=|:=|=>)\s{0,32}["'`]?)([a-z0-9+/=_.~!@#%^&*:-]{16,4096})(?![a-z0-9+/=_.~!@#%^&*:(-])/gi,
     group: 2,
     accept: (s) => looksRandom(s),
     joinable: false,
@@ -535,13 +535,13 @@ export function keyBlockLines(lines: readonly string[]): boolean[] {
 function isStrongBase64(line: string): boolean {
   const m = BASE64_LINE.exec(line);
   const value = m?.[1] ?? '';
-  return value.length >= 40 && /[0-9]/.test(value) && /[A-Z]/.test(value) && /[a-z]/.test(value);
+  return value.length >= 40 && /\d/.test(value) && /[A-Z]/.test(value) && /[a-z]/.test(value);
 }
 
 function isWeakBase64(line: string): boolean {
   const value = BASE64_LINE.exec(line)?.[1];
   if (value === undefined) return false;
-  return value.length >= 16 || value.endsWith('=') || /[0-9]/.test(value);
+  return value.length >= 16 || value.endsWith('=') || /\d/.test(value);
 }
 
 /**

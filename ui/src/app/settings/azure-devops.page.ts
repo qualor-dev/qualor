@@ -37,6 +37,7 @@ import {
 import { CopyValue } from './copy-value';
 import { SecretOnce } from './secret-once';
 import type { Connection } from './gitlab.page';
+import { trimTrailingSlashes } from '../shared/text';
 
 type AuthKind = 'pat' | 'service_principal_secret' | 'service_principal_certificate';
 type Field = 'url' | 'kind' | 'tenant' | 'client' | 'credential';
@@ -92,7 +93,7 @@ function servicesAddress(raw: string): boolean | null {
 /** An address as the server stores it (no trailing slash), so re-typing it is not a change. */
 function normalBaseUrl(raw: string): string | null {
   try {
-    return new URL(raw).href.replace(/\/+$/, '');
+    return trimTrailingSlashes(new URL(raw).href);
   } catch {
     return null;
   }

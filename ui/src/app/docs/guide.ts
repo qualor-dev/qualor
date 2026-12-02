@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '../shared/text';
 /**
  * The user guide built into the app: every `docs/guide/*.md` of the repository, bundled as text
  * (angular.json `loader`), one lazy chunk per page, so the server always shows the guide of its own
@@ -72,7 +73,7 @@ export function guideNavigation(readme: string, overview: string): GuideEntry[] 
       entries.push({ page, title: title.replace(/`/g, '') });
     }
   }
-  for (const page of Object.keys(PAGES).sort()) {
+  for (const page of Object.keys(PAGES).sort(compareCodeUnits)) {
     if (!entries.some((e) => e.page === page)) entries.push({ page, title: page });
   }
   return entries;

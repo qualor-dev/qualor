@@ -37,7 +37,7 @@ function readRelatedLocation(entry: unknown): RelatedLocation | null {
   return {
     path: e['path'],
     startLine: e['startLine'],
-    endLine: end === undefined ? null : end,
+    endLine: end ?? null,
     message: typeof e['message'] === 'string' && e['message'] !== '' ? e['message'] : null,
   };
 }

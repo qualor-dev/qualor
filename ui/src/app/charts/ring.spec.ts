@@ -298,10 +298,12 @@ describe('RingMeter', () => {
     expect(keyframes?.cssText.replace(/\s+/g, ' ')).toMatch(
       /(from|0%) \{ transform: scale\(1\); opacity: 1; \} (to|100%) \{ transform: scale\(2\); opacity: 0; \}/,
     );
-    const reduced = css.find((r) => /^@media \(prefers-reduced-motion: reduce\)/.test(r.cssText));
+    const reduced = css.find((r) =>
+      r.cssText.startsWith('@media (prefers-reduced-motion: reduce)'),
+    );
     expect(reduced?.cssText).toMatch(/\.ring-aura[^{]*\{ ?animation: none;? ?\}/);
     // The glow follows --ring-glow: 0 on light surfaces, 1 in the dark scheme.
-    const dark = css.find((r) => /^@media \(prefers-color-scheme: dark\)/.test(r.cssText));
+    const dark = css.find((r) => r.cssText.startsWith('@media (prefers-color-scheme: dark)'));
     expect(dark?.cssText).toContain('--ring-glow: 1');
   });
 
@@ -358,7 +360,7 @@ describe('RingMeter', () => {
       expect(root.querySelectorAll('.new, .grow')).toHaveLength(0);
     }
     const reduced = rules().find((r) =>
-      /^@media \(prefers-reduced-motion: reduce\)/.test(r.cssText),
+      r.cssText.startsWith('@media (prefers-reduced-motion: reduce)'),
     );
     expect(reduced?.cssText).toMatch(/\.new[^{]*\{ ?animation: none;? ?\}/);
     expect(reduced?.cssText).toMatch(/\.grow[^{]*\{ ?animation: none;? ?\}/);

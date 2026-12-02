@@ -27,6 +27,13 @@ describe('azureProjectKey', () => {
     expect(azureProjectKey(' Team 🚀/app ', id)).toBe('Team-/app');
   });
 
+  it('trims a very long run of dashes in linear time', () => {
+    const started = Date.now();
+    expect(azureProjectKey(`${'-'.repeat(50_000)}a${'-'.repeat(50_000)}`, id)).toBe('a');
+    expect(azureProjectKey('-'.repeat(50_000), id)).toBe(id);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it('replaces non-ASCII letters', () => {
     expect(azureProjectKey('My Project/Repo é', id)).toBe('My-Project/Repo');
     expect(azureProjectKey('Café/Säännöt', id)).toBe('Caf-/S-nn-t');

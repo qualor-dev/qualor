@@ -3,6 +3,7 @@
  * entries, each an SPDX expression after normalisation) as allowed, forbidden or unknown.
  */
 import { z } from 'zod';
+import { compareCodeUnits } from '../rules/dedupe';
 import { licenseTerms, parseLicenseExpression, type LicenseExpr } from './expression';
 import { groupOf, type LicenseGroupId } from './groups';
 import { normalizeLicense } from './normalize';
@@ -129,7 +130,7 @@ function judge(
   const { forbidden, allUnrecognised, parsed, culprits, rawCulprits } = j;
   if (parsed === 0) return { verdict: 'unknown', culprits: [], group: null };
   if (forbidden) {
-    const sorted = [...culprits].sort();
+    const sorted = [...culprits].sort(compareCodeUnits);
     const first = sorted[0];
     return {
       verdict: 'forbidden',

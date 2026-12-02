@@ -30,8 +30,10 @@ export function newMarkerText(newIn: NewIn): string | null {
     );
   }
   if (parts.length === 0) return null;
-  const where = parts.reduce(
+  const [first = '', ...rest] = parts;
+  const where = rest.reduce(
     (all, part) => $localize`:@@vuln.new.and:${all}:all: and ${part}:part:`,
+    first,
   );
   return $localize`:@@vuln.new.text:New vulnerabilities in ${where}:where:`;
 }

@@ -8,6 +8,7 @@ import {
   Injector,
   signal,
   viewChild,
+  type OnInit,
 } from '@angular/core';
 import { Api, done, ok } from '../api/api';
 import { fieldErrors, problemMessage } from '../api/errors';
@@ -58,7 +59,7 @@ function scopeLabel(scope: Scope): string {
   imports: [DateTimePipe, Icon, SecretOnce],
   templateUrl: './tokens.page.html',
 })
-export class TokensPage {
+export class TokensPage implements OnInit {
   private readonly api = inject(Api);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
@@ -102,11 +103,14 @@ export class TokensPage {
   private readonly confirmDialog = viewChild<ElementRef<HTMLDialogElement>>('confirmDialog');
 
   constructor() {
-    void this.list.reset(null);
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
       this.created.set(null);
     });
+  }
+
+  ngOnInit(): void {
+    void this.list.reset(null);
   }
 
   /**

@@ -1,3 +1,4 @@
+import { compareCodeUnits } from './rules/dedupe';
 import { z } from 'zod';
 import { coverageMeasures, type CoverageCounts } from './metrics';
 import type { Report } from './report/schema';
@@ -228,7 +229,7 @@ function groupKey(g: {
 }): string {
   return g.blocks
     .map((b) => `${b.path}:${b.startLine}-${b.endLine}`)
-    .sort()
+    .sort(compareCodeUnits)
     .join('|');
 }
 
