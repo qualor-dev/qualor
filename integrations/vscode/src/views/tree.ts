@@ -13,14 +13,14 @@ const COLORS: Record<NonNullable<Row['color']>, string> = {
  */
 export function toTreeItem(row: Row): vscode.TreeItem {
   const hasChildren = row.children !== undefined && row.children.length > 0;
-  const item = new vscode.TreeItem(
-    row.label,
-    hasChildren
-      ? row.collapsed === false
+  let state = vscode.TreeItemCollapsibleState.None;
+  if (hasChildren) {
+    state =
+      row.collapsed === false
         ? vscode.TreeItemCollapsibleState.Expanded
-        : vscode.TreeItemCollapsibleState.Collapsed
-      : vscode.TreeItemCollapsibleState.None,
-  );
+        : vscode.TreeItemCollapsibleState.Collapsed;
+  }
+  const item = new vscode.TreeItem(row.label, state);
   item.id = row.id;
   item.description = row.description;
   item.tooltip = row.tooltip;

@@ -91,12 +91,8 @@ export function runCancellable<T>(
     if (controller.signal.aborted) resolve('cancelled');
     else controller.signal.addEventListener('abort', () => resolve('cancelled'), { once: true });
   });
-  let running: Promise<T>;
-  try {
-    running = task(controller.signal);
-  } catch (err) {
-    running = Promise.reject(err);
-  }
+  // An async wrapper runs the task now, as a plain call would, and turns a synchronous throw into a rejection.
+  const running = (async (): Promise<T> => task(controller.signal))();
   // A task that fails after the cancel was answered is not an unhandled rejection.
   running.catch(() => undefined);
   return Promise.race([running, cancelled]).finally(() => {

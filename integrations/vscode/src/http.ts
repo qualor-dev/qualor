@@ -4,6 +4,7 @@ import http, { type ClientRequest } from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
 import { authServerMetadataUrl, isLoopbackHttp, serverOrigin } from './server-url';
+import { trimTrailingSlashes } from './trim-slashes';
 
 export type HttpErrorKind =
   'unreachable' | 'timeout' | 'redirect' | 'too-large' | 'ca-file' | 'foreign-origin';
@@ -98,6 +99,58 @@ function encode(req: HttpRequest): { body: string | null; headers: Record<string
   return { body: null, headers: {} };
 }
 
+/** What the response handler needs of the request it answers. */
+interface ResponseSink {
+  url: URL;
+  host: string;
+  maxBytes: number;
+  resolve: (response: HttpResponse) => void;
+  finish: (fn: () => void) => void;
+  fail: (kind: HttpErrorKind, message: string) => void;
+  unreachable: (err: unknown) => string;
+}
+
+/** Answers a response: a redirect is refused, a body is read up to the limit, then resolved. */
+function readResponse(res: http.IncomingMessage, sink: ResponseSink): void {
+  const status = res.statusCode ?? 0;
+  if (status >= 300 && status < 400) {
+    let target = '';
+    try {
+      target = new URL(String(res.headers.location ?? ''), sink.url).host;
+    } catch {
+      // no usable Location
+    }
+    res.resume();
+    sink.fail(
+      'redirect',
+      target === ''
+        ? `${sink.host} answered with a redirect, which is not followed`
+        : `${sink.host} redirected to ${target}, which is not followed`,
+    );
+    return;
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  res.on('data', (chunk: Buffer) => {
+    size += chunk.length;
+    if (size > sink.maxBytes) {
+      sink.fail('too-large', `${sink.host} sent more than ${Math.round(sink.maxBytes / 1024)} KiB`);
+      return;
+    }
+    chunks.push(chunk);
+  });
+  res.on('end', () => {
+    const out: Record<string, string | undefined> = {};
+    for (const [name, value] of Object.entries(res.headers)) {
+      out[name] = Array.isArray(value) ? value.join(', ') : value;
+    }
+    sink.finish(() =>
+      sink.resolve({ status, headers: out, body: Buffer.concat(chunks).toString('utf8') }),
+    );
+  });
+  res.on('error', (err) => sink.fail('unreachable', sink.unreachable(err)));
+}
+
 /**
  * One request with `node:http(s)` (not `fetch`: the extension host patches `https.request` for the
  * proxy settings and the system certificates, so no explicit `agent` is passed). TLS is verified;
@@ -159,43 +212,7 @@ export function httpRequest(req: HttpRequest, options: HttpOptions): Promise<Htt
     const lib = url.protocol === 'https:' ? https : http;
     try {
       request = lib.request(url, { method: req.method, headers, ...(ca ? { ca } : {}) }, (res) => {
-        const status = res.statusCode ?? 0;
-        if (status >= 300 && status < 400) {
-          let target = '';
-          try {
-            target = new URL(String(res.headers.location ?? ''), url).host;
-          } catch {
-            // no usable Location
-          }
-          res.resume();
-          fail(
-            'redirect',
-            target === ''
-              ? `${host} answered with a redirect, which is not followed`
-              : `${host} redirected to ${target}, which is not followed`,
-          );
-          return;
-        }
-        const chunks: Buffer[] = [];
-        let size = 0;
-        res.on('data', (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > maxBytes) {
-            fail('too-large', `${host} sent more than ${Math.round(maxBytes / 1024)} KiB`);
-            return;
-          }
-          chunks.push(chunk);
-        });
-        res.on('end', () => {
-          const out: Record<string, string | undefined> = {};
-          for (const [name, value] of Object.entries(res.headers)) {
-            out[name] = Array.isArray(value) ? value.join(', ') : value;
-          }
-          finish(() =>
-            resolve({ status, headers: out, body: Buffer.concat(chunks).toString('utf8') }),
-          );
-        });
-        res.on('error', (err) => fail('unreachable', unreachable(err)));
+        readResponse(res, { url, host, maxBytes, resolve, finish, fail, unreachable });
       });
       request.on('error', (err) => fail('unreachable', unreachable(err)));
       timer = setTimeout(() => fail('timeout', `${host} did not answer in time`), timeoutMs);
@@ -221,7 +238,7 @@ export function httpRequest(req: HttpRequest, options: HttpOptions): Promise<Htt
  */
 export function serverHttp(serverUrl: string, options: HttpOptions): HttpFn {
   const origin = serverOrigin(serverUrl);
-  const base = new URL(serverUrl).pathname.replace(/\/+$/, '');
+  const base = trimTrailingSlashes(new URL(serverUrl).pathname);
   const metadataPath = new URL(authServerMetadataUrl(serverUrl)).pathname;
   return (req) => {
     let allowed = false;

@@ -35,8 +35,9 @@ function connected(b: QualorBinding, host: string): StatusView {
     ...(analysed === null ? [] : [`Last analysis: ${analysed}`]),
     ...(b.message === null || b.message === '' ? [] : [b.message]),
   ];
+  const labelled = label === '' ? '' : `: ${label}`;
   return {
-    text: `$(check) Qualor${label === '' ? '' : `: ${label}`}${fallback}`,
+    text: `$(check) Qualor${labelled}${fallback}`,
     tooltip: lines.join('\n'),
     command: 'qualor.selectProject',
   };

@@ -96,12 +96,13 @@ function issueRow(i: BranchIssue, groupBy: GroupBy, ai: boolean): Row {
   const message = oneLine(i.message);
   const label = message.length > MAX_LABEL ? `${message.slice(0, MAX_LABEL - 1)}…` : message;
   const line = i.startLine === null ? '' : String(i.startLine);
-  const description =
-    groupBy === 'file'
-      ? [line === '' ? '' : `L${line}`, i.ruleKey].filter((p) => p !== '').join(SEP)
-      : line === ''
-        ? i.path
-        : `${i.path}:${line}`;
+  let description: string;
+  if (groupBy === 'file') {
+    description = [line === '' ? '' : `L${line}`, i.ruleKey].filter((p) => p !== '').join(SEP);
+  } else {
+    description = line === '' ? i.path : `${i.path}:${line}`;
+  }
+  const trivy = i.engine === 'trivy' ? 'issue.trivy' : 'issue';
   return {
     id: `issues.issue.${i.id}`,
     label,
@@ -109,8 +110,7 @@ function issueRow(i: BranchIssue, groupBy: GroupBy, ai: boolean): Row {
     tooltip: `${message}\n${i.ruleKey}\n${i.engine}`,
     icon: severityIcon(i.severity),
     command: { command: 'qualor.issue.open', arguments: [i] },
-    contextValue:
-      i.engine === 'trivy' ? (ai ? 'issue.trivy.ai' : 'issue.trivy') : ai ? 'issue.ai' : 'issue',
+    contextValue: ai ? `${trivy}.ai` : trivy,
     data: i,
   };
 }

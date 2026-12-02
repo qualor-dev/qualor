@@ -1,5 +1,7 @@
+import { trimTrailingSlashes } from '../trim-slashes';
+
 function base(serverUrl: string): string {
-  return serverUrl.replace(/\/+$/, '');
+  return trimTrailingSlashes(serverUrl);
 }
 
 const seg = encodeURIComponent;

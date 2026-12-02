@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { trimTrailingSeparators } from '../trim-slashes';
 
 export interface ServerCommandInput {
   extensionPath: string;
@@ -39,7 +40,7 @@ type PathApi = typeof path.posix;
 /** Resolves `.` and `..` and strips trailing separators, keeping a root as it is. */
 function normalise(api: PathApi, value: string): string {
   const n = api.normalize(value);
-  return n !== api.parse(n).root ? n.replace(/[\\/]+$/, '') : n;
+  return n !== api.parse(n).root ? trimTrailingSeparators(n) : n;
 }
 
 /** Windows long-path prefix removed, so `\\?\E:\x` compares as `E:\x`; `/` read as `\`. */
@@ -73,6 +74,63 @@ export function lspEnv(base: NodeJS.ProcessEnv): Record<string, string> {
   return out;
 }
 
+/** Why a path the user set cannot be used (not absolute, or inside the workspace), or null. */
+function pathProblem(
+  input: ServerCommandInput,
+  raw: string,
+  setting: string,
+  what: string,
+): Extract<ServerCommand, { ok: false }> | null {
+  const win = input.platform === 'win32';
+  const ci = win || input.platform === 'darwin';
+  const api: PathApi = win ? path.win32 : path.posix;
+  if (win && /^[\\/]{2}\.[\\/]/.test(raw)) {
+    return {
+      ok: false,
+      reason: 'not-absolute',
+      message: `${setting} must be a plain absolute path.`,
+    };
+  }
+  const value = win ? stripLongPrefix(raw) : raw;
+  if (!api.isAbsolute(value)) {
+    return {
+      ok: false,
+      reason: 'not-absolute',
+      message: `${setting} must be an absolute path.`,
+    };
+  }
+  if (input.workspaceFolders.some((f) => isInside(api, ci, value, win ? stripLongPrefix(f) : f))) {
+    return {
+      ok: false,
+      reason: 'inside-workspace',
+      message: `${setting} is inside the workspace; Qualor runs only ${what} from outside it.`,
+    };
+  }
+  return null;
+}
+
+/** The CLI to run, in the order the F5 list gives, or why there is none. */
+function chooseCli(
+  input: ServerCommandInput,
+  bundledJs: string,
+  bundled: string,
+): { ok: true; cli: CliKind } | Extract<ServerCommand, { ok: false }> {
+  if (input.testStub !== null) return { ok: true, cli: 'stub' };
+  if (input.cliPath !== '') {
+    return (
+      pathProblem(input, input.cliPath, 'qualor.cliPath', 'a CLI') ?? { ok: true, cli: 'cliPath' }
+    );
+  }
+  if (input.exists(bundledJs)) return { ok: true, cli: 'bundledJs' };
+  if (input.exists(bundled)) return { ok: true, cli: 'bundled' };
+  return {
+    ok: false,
+    reason: 'no-cli',
+    message:
+      'This Qualor extension has no CLI. Reinstall it, or set qualor.cliPath to a Qualor CLI.',
+  };
+}
+
 /**
  * Pure: returns paths, creates nothing. The caller passes canonical (real) paths for the
  * workspace folders, qualor.enginesPath and qualor.cliPath; 8.3 names and junctions are not
@@ -88,62 +146,13 @@ export function lspEnv(base: NodeJS.ProcessEnv): Record<string, string> {
  */
 export function serverCommand(input: ServerCommandInput): ServerCommand {
   const win = input.platform === 'win32';
-  const ci = win || input.platform === 'darwin';
   const api: PathApi = win ? path.win32 : path.posix;
   const bundledJs = api.join(input.extensionPath, 'cli', 'qualor.mjs');
   const bundled = api.join(input.extensionPath, 'bin', win ? 'qualor.exe' : 'qualor');
 
-  const check = (
-    raw: string,
-    setting: string,
-    what: string,
-  ): Extract<ServerCommand, { ok: false }> | null => {
-    if (win && /^[\\/]{2}\.[\\/]/.test(raw)) {
-      return {
-        ok: false,
-        reason: 'not-absolute',
-        message: `${setting} must be a plain absolute path.`,
-      };
-    }
-    const value = win ? stripLongPrefix(raw) : raw;
-    if (!api.isAbsolute(value)) {
-      return {
-        ok: false,
-        reason: 'not-absolute',
-        message: `${setting} must be an absolute path.`,
-      };
-    }
-    if (
-      input.workspaceFolders.some((f) => isInside(api, ci, value, win ? stripLongPrefix(f) : f))
-    ) {
-      return {
-        ok: false,
-        reason: 'inside-workspace',
-        message: `${setting} is inside the workspace; Qualor runs only ${what} from outside it.`,
-      };
-    }
-    return null;
-  };
-
-  let cli: CliKind;
-  if (input.testStub !== null) {
-    cli = 'stub';
-  } else if (input.cliPath !== '') {
-    const bad = check(input.cliPath, 'qualor.cliPath', 'a CLI');
-    if (bad) return bad;
-    cli = 'cliPath';
-  } else if (input.exists(bundledJs)) {
-    cli = 'bundledJs';
-  } else if (input.exists(bundled)) {
-    cli = 'bundled';
-  } else {
-    return {
-      ok: false,
-      reason: 'no-cli',
-      message:
-        'This Qualor extension has no CLI. Reinstall it, or set qualor.cliPath to a Qualor CLI.',
-    };
-  }
+  const chosen = chooseCli(input, bundledJs, bundled);
+  if (!chosen.ok) return chosen;
+  const cli = chosen.cli;
 
   const folder = (name: string, empty: string): string => {
     const own = api.join(input.extensionPath, name);
@@ -152,7 +161,7 @@ export function serverCommand(input: ServerCommandInput): ServerCommand {
   let enginesDir = folder('engines', EMPTY_ENGINES);
   const rulesDir = folder('rules', EMPTY_RULES);
   if (input.trusted && input.enginesPath !== '') {
-    const bad = check(input.enginesPath, 'qualor.enginesPath', 'engines');
+    const bad = pathProblem(input, input.enginesPath, 'qualor.enginesPath', 'engines');
     if (bad) return bad;
     enginesDir = input.enginesPath;
   }

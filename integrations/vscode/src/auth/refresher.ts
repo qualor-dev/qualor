@@ -52,8 +52,7 @@ export class TokenRefresher {
   }
 
   private async resolve(serverUrl: string, opts: CurrentOptions): Promise<StoredSession | null> {
-    const { sessions, now } = this.deps;
-    const s = await sessions.read(serverUrl);
+    const s = await this.deps.sessions.read(serverUrl);
     if (s === null) return null;
     const host = new URL(serverUrl).host;
 
@@ -68,13 +67,7 @@ export class TokenRefresher {
       return s;
     }
 
-    if (opts.rejected !== undefined && opts.rejected !== s.accessToken) return s;
-    if (opts.rejected === undefined) {
-      // A session without an expiry or a refresh token cannot be refreshed here.
-      if (s.expiresAt === null) return s;
-      if (s.expiresAt - now() > (opts.margin ?? REFRESH_MARGIN_MS)) return s;
-    }
-    if (s.refreshToken === null) return s;
+    if (!this.dueForRefresh(s, opts)) return s;
 
     let result: TokenResult;
     try {
@@ -86,7 +79,28 @@ export class TokenRefresher {
       );
       return s;
     }
+    return this.settle(serverUrl, host, s, result);
+  }
 
+  /** Whether an OAuth session is refreshed now: rejected by the server, or close to its expiry. */
+  private dueForRefresh(s: StoredSession, opts: CurrentOptions): boolean {
+    if (opts.rejected !== undefined && opts.rejected !== s.accessToken) return false;
+    if (opts.rejected === undefined) {
+      // A session without an expiry or a refresh token cannot be refreshed here.
+      if (s.expiresAt === null) return false;
+      if (s.expiresAt - this.deps.now() > (opts.margin ?? REFRESH_MARGIN_MS)) return false;
+    }
+    return s.refreshToken !== null;
+  }
+
+  /** What the refresh answered: the new pair stored, or the session another window or an end. */
+  private async settle(
+    serverUrl: string,
+    host: string,
+    s: StoredSession,
+    result: TokenResult,
+  ): Promise<StoredSession | null> {
+    const { sessions } = this.deps;
     if (result.ok) {
       const next: StoredSession = {
         ...s,

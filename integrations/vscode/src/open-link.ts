@@ -121,13 +121,41 @@ function child(folder: vscode.Uri, repoPath: string): vscode.Uri {
   return folder.with({ path: path.posix.join(folder.path, repoPath) });
 }
 
+/** What to tell the user when no workspace folder is bound to the link's server and project. */
+function noCandidateHint(link: OpenLink, deps: OpenLinkDeps, onServer: Folder[]): string {
+  const state = (f: Folder): string | undefined => deps.bindings.get(f.uri.toString())?.state;
+  const origin = serverOrigin(link.server);
+  if (onServer.some((f) => state(f) === 'signedOut')) {
+    return `Sign in to ${origin} (Qualor: Sign In), then click the link again.`;
+  }
+  // Restricted Mode ignores the workspace's server and project: the folder stays unbound.
+  if (!deps.trusted() && deps.folders.some((f) => state(f) === 'local')) return RESTRICTED;
+  return `Open the folder of ${link.project} from ${origin} in this window, then click the link again.`;
+}
+
+/** The candidate folders that hold the linked file, each with the file's address in it. */
+async function existingFiles(
+  link: OpenLink,
+  deps: OpenLinkDeps,
+  candidates: Folder[],
+): Promise<Array<{ folder: Folder; uri: vscode.Uri }>> {
+  const found: Array<{ folder: Folder; uri: vscode.Uri }> = [];
+  for (const folder of candidates) {
+    // The path is read from the root, as the LSP reads it; the file must still be in the folder.
+    const uri = child(await deps.rootOf(folder.uri), link.path);
+    if ((await deps.exists(uri)) && (await deps.realInside(folder.uri, uri))) {
+      found.push({ folder, uri });
+    }
+  }
+  return found;
+}
+
 /** Opens the file only in a workspace folder bound to the link's server and project. */
 export async function handleOpenLink(link: OpenLink, deps: OpenLinkDeps): Promise<void> {
   const { folders, bindings, prompts } = deps;
   const ids = folders.map((f) => f.uri.toString());
   const deadline = Date.now() + BINDING_WAIT_MS;
   await bindings.settled(ids, BINDING_WAIT_MS);
-  const origin = serverOrigin(link.server);
   const onServerNow = (): Folder[] =>
     folders.filter((f) => {
       const url = bindings.get(f.uri.toString())?.serverUrl;
@@ -149,29 +177,10 @@ export async function handleOpenLink(link: OpenLink, deps: OpenLinkDeps): Promis
     }
   }
   if (candidates.length === 0) {
-    if (onServer.some((f) => bindings.get(f.uri.toString())?.state === 'signedOut')) {
-      prompts.info(`Sign in to ${origin} (Qualor: Sign In), then click the link again.`);
-    } else if (
-      !deps.trusted() &&
-      folders.some((f) => bindings.get(f.uri.toString())?.state === 'local')
-    ) {
-      // Restricted Mode ignores the workspace's server and project: the folder stays unbound.
-      prompts.info(RESTRICTED);
-    } else {
-      prompts.info(
-        `Open the folder of ${link.project} from ${origin} in this window, then click the link again.`,
-      );
-    }
+    prompts.info(noCandidateHint(link, deps, onServer));
     return;
   }
-  const found: Array<{ folder: Folder; uri: vscode.Uri }> = [];
-  for (const folder of candidates) {
-    // The path is read from the root, as the LSP reads it; the file must still be in the folder.
-    const uri = child(await deps.rootOf(folder.uri), link.path);
-    if ((await deps.exists(uri)) && (await deps.realInside(folder.uri, uri))) {
-      found.push({ folder, uri });
-    }
-  }
+  const found = await existingFiles(link, deps, candidates);
   const [first] = found;
   if (first === undefined) {
     const name = candidates[0]?.name ?? '';
