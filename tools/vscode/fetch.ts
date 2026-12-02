@@ -47,10 +47,25 @@ export const httpsGet: Get = async (url) => {
 
 const sha256Of = (data: Buffer): string => createHash('sha256').update(data).digest('hex');
 
+const ATTEMPTS = 3;
+
+/** `get(url)`, tried again after a failure (a runner's network times out now and then), 3 times in all. */
+async function getWithRetries(get: Get, url: string, delayMs: number): Promise<Buffer> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await get(url);
+    } catch (e) {
+      if (attempt >= ATTEMPTS) throw e;
+      await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+    }
+  }
+}
+
 /**
  * The bytes of `url`, whose SHA-256 must be `sha256`. They are cached as `<cacheDir>/<sha256>`; a
  * cached copy with another hash is replaced, and bytes with another hash are never cached.
- * `pinFile` names the file that holds the pin, for the error.
+ * `pinFile` names the file that holds the pin, for the error. A failed download is tried again
+ * (3 times in all, `retryDelayMs` apart, then twice that); bytes with another hash are not.
  */
 export async function fetchPinned(p: {
   url: string;
@@ -59,6 +74,7 @@ export async function fetchPinned(p: {
   cacheDir: string;
   get?: Get;
   pinFile?: string;
+  retryDelayMs?: number;
 }): Promise<Buffer> {
   const cached = path.join(p.cacheDir, p.sha256);
   if (existsSync(cached)) {
@@ -66,7 +82,7 @@ export async function fetchPinned(p: {
     if (sha256Of(data) === p.sha256) return data;
     rmSync(cached, { force: true });
   }
-  const data = await (p.get ?? httpsGet)(p.url);
+  const data = await getWithRetries(p.get ?? httpsGet, p.url, p.retryDelayMs ?? 5000);
   const got = sha256Of(data);
   if (got !== p.sha256) {
     const asset = path.posix.basename(new URL(p.url).pathname);

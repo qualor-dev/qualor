@@ -44,6 +44,59 @@ describe('fetchPinned', () => {
     expect(readdirSync(cacheDir)).toEqual([]);
   });
 
+  it('tries a failed download again, three times in all', async () => {
+    let calls = 0;
+    const flaky = (): Promise<Buffer> => {
+      calls += 1;
+      return calls < 3 ? Promise.reject(new TypeError('fetch failed')) : Promise.resolve(pinned);
+    };
+    const data = await fetchPinned({
+      url: ASSET_URL,
+      sha256: sha(pinned),
+      pinName: 'OPENGREP_SHA256_DARWIN_ARM64',
+      cacheDir: cache(),
+      get: flaky,
+      retryDelayMs: 0,
+    });
+    expect(data.equals(pinned)).toBe(true);
+    expect(calls).toBe(3);
+  });
+
+  it('gives up after the third failed download with its error', async () => {
+    let calls = 0;
+    const down = (): Promise<Buffer> => {
+      calls += 1;
+      return Promise.reject(new TypeError(`fetch failed ${calls}`));
+    };
+    const run = fetchPinned({
+      url: ASSET_URL,
+      sha256: sha(pinned),
+      pinName: 'OPENGREP_SHA256_DARWIN_ARM64',
+      cacheDir: cache(),
+      get: down,
+      retryDelayMs: 0,
+    });
+    await expect(run).rejects.toThrow('fetch failed 3');
+    expect(calls).toBe(3);
+  });
+
+  it('does not download again when the bytes do not match the pin', async () => {
+    let calls = 0;
+    const run = fetchPinned({
+      url: ASSET_URL,
+      sha256: '2'.repeat(64),
+      pinName: 'OPENGREP_SHA256_DARWIN_ARM64',
+      cacheDir: cache(),
+      get: () => {
+        calls += 1;
+        return Promise.resolve(pinned);
+      },
+      retryDelayMs: 0,
+    });
+    await expect(run).rejects.toThrow(/upstream replaced the file or the pin is wrong/);
+    expect(calls).toBe(1);
+  });
+
   it('names the file that holds the pin when it is not install.sh', async () => {
     const run = fetchPinned({
       url: ASSET_URL,
