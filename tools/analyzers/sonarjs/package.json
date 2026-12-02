@@ -12,6 +12,7 @@
   },
   "overrides": {
     "@babel/core": "7.29.7",
+    "cross-spawn@^7": "7.1.2",
     "minimatch@>=7": "11.0.7",
     "@typescript-eslint/parser": {
       "eslint": "$eslint"
