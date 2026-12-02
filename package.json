@@ -113,6 +113,7 @@
     "release:dry-run": "tsx tools/release/dry-run.ts",
     "release:windows-cli": "tsx tools/release/windows-cli.ts",
     "release:publish": "tsx tools/release/publish.ts",
+    "release:extensions": "tsx tools/release/extensions.ts",
     "license:keygen": "tsx tools/license/cli.ts keygen",
     "license:sign": "tsx tools/license/cli.ts sign",
     "license:inspect": "tsx tools/license/cli.ts inspect"

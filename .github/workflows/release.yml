@@ -1,14 +1,16 @@
 name: release
 # Publishing. Started only by a person (workflow_dispatch). A run either dry-runs (no secret) or
-# publishes. Four jobs: dry-run alone without publish; with publish, sign-windows, check-windows
-# and publish, in that order. Each of the last three needs publish: true, the tag v<version> as the
-# ref and the typed confirmation "publish v<version>". One approval of the environment "release"
-# per publish, for the publish job, which holds its reviewers and secrets and runs the full dry run
-# itself before it pushes. sign-windows runs in the environment "windows-signing", which has no
-# reviewers and admits only tags v*, and is the only job that gets an OIDC token (Artifact Signing,
-# release.md §11). pnpm release:publish checks all of it again before it runs any command. Nothing
-# goes to the Rekor transparency log (default off: REKOR_FOR_REAL_RELEASES in
-# tools/release/publish.ts). tools/release/gating.test.ts keeps all of this in place.
+# publishes. Five jobs: dry-run alone without publish; with publish, sign-windows, check-windows,
+# publish and extensions, in that order. Each of the last four needs publish: true, the tag
+# v<version> as the ref and the typed confirmation "publish v<version>". One approval of the
+# environment "release" per publish, for the publish job, which holds its reviewers and secrets and
+# runs the full dry run itself before it pushes. sign-windows runs in the environment
+# "windows-signing" and extensions in "marketplace"; both have no reviewers and admit only tags v*,
+# and they are the only jobs that get an OIDC token (Artifact Signing and Marketplace Trusted
+# Publishing, release.md §11). pnpm release:publish and pnpm release:extensions check all of it
+# again before they run any command. Nothing goes to the Rekor transparency log (default off:
+# REKOR_FOR_REAL_RELEASES in tools/release/publish.ts). tools/release/gating.test.ts keeps all of
+# this in place.
 on:
   workflow_dispatch:
     inputs:
@@ -241,3 +243,32 @@ jobs:
         run: |
           df -h /
           sudo journalctl -u docker --no-pager --since '-4h' | grep -iE 'push|mount|scope|unauthori|denied|error' | tail -n 120 || true
+
+  # The two Visual Studio Marketplace extensions, from the GitHub release that publish made public:
+  # the VS Code extension (qualor.qualor-vscode, six VSIX files) and the Azure DevOps extension
+  # (qualor.qualor). No stored token: Marketplace Trusted Publishing takes this job's OIDC token,
+  # whose subject names the environment "marketplace" (no reviewers, tags v* only), and gives a
+  # credential of the publisher for 15 minutes. pnpm release:extensions verifies every file against
+  # the signed SHA256SUMS first, skips what the Marketplace lists already (a rerun is safe), and
+  # fails at the end if either extension failed (release.md §11).
+  extensions:
+    needs: publish
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.ref_type == 'tag' && github.ref_name == format('v{0}', inputs.version) &&
+      inputs.confirm == format('publish v{0}', inputs.version)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm release:extensions --version "$VERSION"
+        env: { VERSION: '${{ inputs.version }}' }

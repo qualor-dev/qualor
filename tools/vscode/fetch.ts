@@ -50,7 +50,7 @@ const sha256Of = (data: Buffer): string => createHash('sha256').update(data).dig
 const ATTEMPTS = 3;
 
 /** `get(url)`, tried again after a failure (a runner's network times out now and then), 3 times in all. */
-async function getWithRetries(get: Get, url: string, delayMs: number): Promise<Buffer> {
+export async function getWithRetries(get: Get, url: string, delayMs: number): Promise<Buffer> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await get(url);

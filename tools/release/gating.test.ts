@@ -45,6 +45,7 @@ const PUBLISHING = new RegExp(
     /gh\s+release/,
     /(npm|pnpm|yarn)\s+publish/,
     /release:publish/,
+    /release:extensions/,
     /skopeo/,
     /crane\s+(push|copy|cp|tag)/,
     /oras\s+(push|login|attach|cp|copy|tag)/,
@@ -97,6 +98,11 @@ const WARM_TOKEN =
   'az account get-access-token --resource https://codesigning.azure.net --output none';
 /** sign-windows's last step: removes az's cached token from the runner once signing is done. */
 const CLEAR_TOKEN = { if: 'always()', run: 'az account clear' };
+/** The extensions job's one publishing step (release.md §11): the version as an env value only. */
+const EXTENSIONS_STEP = {
+  run: 'pnpm release:extensions --version "$VERSION"',
+  env: { VERSION: '${{ inputs.version }}' },
+};
 /**
  * The Azure CLI or its token cache, in any shell spelling: `$(az …)`, `` `az …` ``, `x;az …`,
  * `~/.azure/…` and a moved cache (`AZURE_CONFIG_DIR`). Only sign-windows's WARM_TOKEN step and its
@@ -163,6 +169,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
       'sign-windows',
       'check-windows',
       'publish',
+      'extensions',
     ]);
     // sign-windows: Artifact Signing over OIDC in its own environment (no reviewers, tags v* only).
     const s = release.jobs['sign-windows'];
@@ -193,8 +200,9 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     // The whole condition, exactly: nothing added (no "||", no "|| true") and nothing dropped.
     expect(p?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
     expect(p?.permissions).toEqual({ contents: 'write' });
-    // Only sign-windows gets an OIDC token, which azure/login exchanges for Artifact Signing: no
-    // keyless cosign, no Rekor identity. No workflow grants one at its top level.
+    // Only sign-windows and extensions get an OIDC token: azure/login exchanges sign-windows's for
+    // Artifact Signing, Marketplace Trusted Publishing takes the extensions job's. No keyless
+    // cosign, no Rekor identity. No workflow grants one at its top level.
     const tokens: string[] = [];
     for (const [f, wf] of workflowFiles()) {
       if (holdsIdToken(wf.permissions)) tokens.push(`${f}: top level`);
@@ -202,7 +210,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
         if (holdsIdToken(job.permissions)) tokens.push(`${f}: ${name}`);
       }
     }
-    expect(tokens).toEqual(['release.yml: sign-windows']);
+    expect(tokens).toEqual(['release.yml: sign-windows', 'release.yml: extensions']);
     expect(holdsIdToken('write-all')).toBe(true);
     expect(holdsIdToken({ contents: 'read' })).toBe(false);
     const steps = p?.steps.map((s) => s.run ?? '') ?? [];
@@ -370,6 +378,60 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(downloadsOf).toEqual(['check-windows', 'publish']);
   });
 
+  it('publishes the Marketplace extensions after publish, over OIDC, with no secret', () => {
+    const e = release.jobs['extensions'];
+    // The whole job, key by key and step by step: nothing else runs while it holds an OIDC token.
+    expect(Object.keys(e ?? {}).sort()).toEqual(
+      ['environment', 'if', 'needs', 'permissions', 'runs-on', 'steps', 'timeout-minutes'].sort(),
+    );
+    // Only after publish made the GitHub release public, from which it downloads the files.
+    expect(needsOf(e)).toEqual(['publish']);
+    expect(e?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
+    // Trusted Publishing on the Marketplace names this environment (no reviewers, tags v* only).
+    expect(e?.environment).toBe('marketplace');
+    expect(e?.['runs-on']).toBe('ubuntu-24.04');
+    expect(e?.['timeout-minutes']).toBe(30);
+    expect(e?.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    expect((e?.steps ?? []).map(stepShape)).toEqual([
+      { uses: 'actions/checkout', with: { 'fetch-depth': 0, 'persist-credentials': false } },
+      { uses: 'pnpm/action-setup' },
+      { uses: 'actions/setup-node', with: { 'node-version': 22, cache: 'pnpm' } },
+      { run: 'pnpm install --frozen-lockfile' },
+      EXTENSIONS_STEP,
+    ]);
+    // The same pinned actions as the publish job.
+    const publishPins = (release.jobs['publish']?.steps ?? []).map((s) => s.uses);
+    for (const s of e?.steps ?? []) {
+      if (s.uses !== undefined) expect(publishPins, s.uses).toContain(s.uses);
+    }
+    // No secret and no job token anywhere in the job: the OIDC token is its only credential.
+    expect(SECRET_REF.test(JSON.stringify(e))).toBe(false);
+    const runs = (e?.steps ?? []).map((s) => s.run ?? '');
+    expect(runs.filter((r) => PUBLISHING.test(r))).toEqual([EXTENSIONS_STEP.run]);
+    // No other job of any workflow runs release:extensions.
+    const elsewhere: string[] = [];
+    for (const [f, wf] of workflowFiles()) {
+      for (const [name, job] of Object.entries(wf.jobs)) {
+        if (f === 'release.yml' && name === 'extensions') continue;
+        if (job.steps.some((s) => JSON.stringify(s).includes('release:extensions'))) {
+          elsewhere.push(`${f}: ${name}`);
+        }
+      }
+    }
+    expect(elsewhere).toEqual([]);
+    // The script checks the gate before it asks the Marketplace, downloads or runs anything.
+    const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> })
+      .scripts;
+    expect(scripts['release:extensions']).toBe('tsx tools/release/extensions.ts');
+    const source = read('tools/release/extensions.ts');
+    const body = source.slice(source.indexOf('export async function releaseExtensions('));
+    const gate = body.indexOf('extensionsGateProblems(');
+    expect(gate).toBeGreaterThan(-1);
+    for (const call of ['listing(', 'downloadVerified(', 'publishVscode(', 'publishAzure(']) {
+      expect(body.indexOf(call), call).toBeGreaterThan(gate);
+    }
+  });
+
   it('builds the VS Code VSIX files and the Windows CLI before the dry run that takes them (0.18)', () => {
     const d = release.jobs['dry-run'];
     const steps = d?.steps ?? [];
@@ -408,7 +470,8 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     }
     const p = release.jobs['publish']?.steps.map((s) => s.run ?? '') ?? [];
     expect(p.indexOf('pnpm extension:package')).toBeLessThan(p.indexOf('pnpm release:publish'));
-    // The script packs with tfx and publishes nothing: the Marketplace is the maintainer's step.
+    // The script packs with tfx and publishes nothing: the extensions job publishes the VSIX from
+    // the GitHub release (release:extensions).
     const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> })
       .scripts;
     expect(scripts['extension:package']).toBe(
@@ -551,7 +614,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     for (const a of SIGN_JOB_ACTIONS) expect(a).not.toMatch(PUBLISHING_ACTION);
   });
 
-  it('gives "release" to the publish job and "windows-signing" to sign-windows, and no other environment', () => {
+  it('gives "release" to publish, "windows-signing" to sign-windows, "marketplace" to extensions, and no other environment', () => {
     const found: string[] = [];
     for (const [f, wf] of workflowFiles()) {
       for (const [name, job] of Object.entries(wf.jobs)) {
@@ -561,6 +624,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(found).toEqual([
       'release.yml: sign-windows: windows-signing',
       'release.yml: publish: release',
+      'release.yml: extensions: marketplace',
     ]);
   });
 
@@ -671,26 +735,35 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     ['crane', /\bcrane\s+(?:push|copy|cp|tag|append|mutate|delete|auth|rebase|flatten|index)\b/],
     ['oras', /\boras\s+(?:push|login|attach|cp|copy|tag|manifest|blob|repo)\b/],
     ['cosign upload', /\bcosign\s+(?:sign|attest|upload|attach|copy)\b(?!-)/],
-    // The Marketplace (Azure sub-plan 9): tfx only packs the extension; publishing is the maintainer's.
+    // The Visual Studio Marketplace (release.md §11): only release:extensions (extensions.ts)
+    // publishes, from the GitHub release; everywhere else tfx and vsce only pack. Sharing,
+    // installing, unpublishing and logging in: nowhere.
     [
       'tfx extension publish',
-      new RegExp(
-        `\\btfx\\s+extension\\s+(?:publish|share|install)\\b|${Q}extension${Q},\\s*${Q}(?:publish|share|install)${Q}`,
-      ),
+      new RegExp(`\\btfx\\s+extension\\s+publish\\b|${Q}extension${Q},\\s*${Q}publish${Q}`),
     ],
-    // The VS Code Marketplace and Open VSX (0.18): vsce and ovsx only pack; publishing is the
-    // maintainer's (release.md §11).
     [
-      'vsce or ovsx publish',
+      'tfx extension share, install or unpublish',
       new RegExp(
-        [
-          /\b(?:vsce|ovsx)\s+(?:publish|unpublish|login|create-namespace)\b/,
-          /\[\s*[\w.]+,\s*[`'"](?:publish|unpublish|login)[`'"]/,
-        ]
-          .map((part) => part.source)
-          .join('|'),
+        `\\btfx\\s+extension\\s+(?:share|unshare|install|unpublish)\\b|${Q}extension${Q},\\s*${Q}(?:share|unshare|install|unpublish)${Q}`,
       ),
     ],
+    ['vsce publish', new RegExp(`\\bvsce\\s+publish\\b|${Q}vsce${Q},\\s*\\[\\s*${Q}publish${Q}`)],
+    [
+      'vsce unpublish or login',
+      new RegExp(
+        `\\bvsce\\s+(?:unpublish|login|logout|delete-publisher)\\b|${Q}vsce${Q},\\s*\\[\\s*${Q}(?:unpublish|login|logout|delete-publisher)${Q}`,
+      ),
+    ],
+    // Open VSX (0.18): ovsx only packs; publishing stays the maintainer's (release.md §11).
+    [
+      'ovsx publish',
+      new RegExp(
+        `\\bovsx\\s+(?:publish|unpublish|login|create-namespace)\\b|${Q}ovsx${Q},\\s*\\[\\s*${Q}(?:publish|unpublish|login|create-namespace)${Q}`,
+      ),
+    ],
+    // A publish argv after a resolved tool path: [vsce, 'publish', …], [ovsx, 'publish', …].
+    ['a publish argv', /\[\s*[\w.]+,\s*[`'"](?:publish|unpublish|login)[`'"]/],
     [
       'a push or login argv',
       new RegExp(
@@ -725,7 +798,20 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     'tools/release/cosign.test.ts': ['a cosign upload builder', 'a Rekor upload'],
     'tools/release/registry.test.ts': ['a cosign upload builder', 'docker push'],
     'tools/release/publish.test.ts': [],
+    'tools/release/extensions.test.ts': ['vsce publish', 'tfx extension publish'],
     'tools/release/gating.test.ts': UPLOADS.map(([what]) => what),
+  };
+  /**
+   * The one module that publishes to the Visual Studio Marketplace (release.md §11), in the
+   * extensions job: vsce publish --oidc and tfx extension publish, and nothing else (no ovsx).
+   */
+  const MARKETPLACE_PUBLISHERS: Record<string, string[]> = {
+    'tools/release/extensions.ts': ['vsce publish', 'tfx extension publish'],
+  };
+  const patternOf = (what: string): RegExp => {
+    const found = UPLOADS.find(([w]) => w === what);
+    if (found === undefined) throw new Error(`no upload pattern ${what}`);
+    return found[1];
   };
   const SCANNED = new RegExp(
     [/\.(?:[cm]?[jt]sx?|sh|bash|py|ya?ml|json|toml)$/, /(?:^|\/)Dockerfile[^/]*$/]
@@ -742,16 +828,17 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     return text.replace(/(^|\s)#.*$/gm, '$1');
   }
 
-  it('pushes, logs in and uploads only in registry.ts and publish.ts', () => {
+  it('pushes, logs in and uploads only in registry.ts and publish.ts, and publishes to the Marketplace only in extensions.ts', () => {
     const files = spawnSync('git', ['ls-files'], { encoding: 'utf8' })
       .stdout.split('\n')
       .filter((f) => SCANNED.test(f) && !f.startsWith('docs/') && f !== 'pnpm-lock.yaml')
       .filter((f) => existsSync(f));
     expect(files).toContain('tools/release/dry-run.ts');
+    expect(files).toContain('tools/release/extensions.ts');
     const found: string[] = [];
     for (const f of files) {
       if (UPLOADERS.includes(f)) continue;
-      const exempt = ARGV_ONLY_TESTS[f] ?? [];
+      const exempt = ARGV_ONLY_TESTS[f] ?? MARKETPLACE_PUBLISHERS[f] ?? [];
       const text = code(f, read(f));
       for (const [what, pattern] of UPLOADS) {
         if (!exempt.includes(what) && pattern.test(text)) found.push(`${f}: ${what}`);
@@ -769,6 +856,15 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     // The two uploaders really are where the uploads are.
     expect(UPLOADS.some(([, p]) => p.test(code(UPLOADERS[0]!, read(UPLOADERS[0]!))))).toBe(true);
     expect(UPLOADS.some(([, p]) => p.test(code(UPLOADERS[1]!, read(UPLOADERS[1]!))))).toBe(true);
+    // The Marketplace publisher really publishes with both tools, and nothing else is exempt there.
+    for (const [f, whats] of Object.entries(MARKETPLACE_PUBLISHERS)) {
+      for (const what of whats)
+        expect(patternOf(what).test(code(f, read(f))), `${f}: ${what}`).toBe(true);
+    }
+    // Open VSX stays the maintainer's: no module and no test but this one is exempt from it.
+    for (const [f, whats] of Object.entries({ ...ARGV_ONLY_TESTS, ...MARKETPLACE_PUBLISHERS })) {
+      if (f !== 'tools/release/gating.test.ts') expect(whats, f).not.toContain('ovsx publish');
+    }
   });
 
   it('catches every form of an upload the scan is meant to catch', () => {
@@ -814,6 +910,15 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       'npx @vscode/vsce publish',
       'ovsx publish -t linux-x64 a.vsix',
       "spawnSync(node, [vsce, 'publish', '--packagePath', f])",
+      "invoke(d, 'vsce', ['publish', '--oidc', '--packagePath', f])",
+      "invoke(d, 'tfx', [\n 'extension',\n 'publish', '--vsix', f])",
+      'tfx extension share --share-with org',
+      'tfx extension install --vsix a.vsix',
+      'vsce unpublish qualor.qualor-vscode',
+      "run('vsce', ['login', 'qualor'])",
+      'npx ovsx create-namespace qualor',
+      "run('ovsx', ['publish', f])",
+      "spawnSync(node, [ovsx, 'publish', f])",
     ]) {
       expect(
         UPLOADS.some(([, p]) => p.test(sample)),
@@ -834,7 +939,9 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       "[tfx, 'extension', 'create', '--root', stage]",
       'pnpm extension:package',
       "spawnSync(node, [vsce, 'package', '--target', t])",
+      "invoke(d, 'vsce', ['package', '--target', t])",
       'pnpm vscode:package',
+      'pnpm release:extensions --version 1.0.0',
     ]) {
       expect(
         UPLOADS.some(([, p]) => p.test(sample)),
