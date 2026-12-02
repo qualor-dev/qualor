@@ -82,7 +82,7 @@ export function boardsReport(projectKey: string, stamp: string, analysisDate: Da
     project: { key: projectKey, name: 'Bench boards' },
     scm: {
       provider: 'none',
-      revision: createHash('sha1').update(`qualor-probe-31:${stamp}`).digest('hex'),
+      revision: createHash('sha256').update(`qualor-probe-31:${stamp}`).digest('hex').slice(0, 40),
       branch: 'main',
       mainBranch: 'main',
       mergeRequest: null,

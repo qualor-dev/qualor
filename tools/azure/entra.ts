@@ -1,4 +1,4 @@
-import { createHash, createSign, randomUUID, X509Certificate } from 'node:crypto';
+import { createSign, randomUUID, X509Certificate } from 'node:crypto';
 import type { AzureAuth } from './client.js';
 
 const SCOPE = '499b84ac-1321-427f-aa17-267ca6975798/.default';
@@ -8,9 +8,10 @@ export type EntraAuth = Exclude<AzureAuth, { kind: 'pat' }>;
 const b64u = (b: Buffer | string): string => Buffer.from(b).toString('base64url');
 
 function assertion(auth: Extract<EntraAuth, { kind: 'certificate' }>, tokenUrl: string): string {
-  const der = new X509Certificate(auth.certificatePem).raw;
+  // x5t: the certificate's SHA-1 thumbprint, as Entra names it (an identifier, not a security hash).
+  const thumbprint = new X509Certificate(auth.certificatePem).fingerprint.replaceAll(':', '');
   const now = Math.floor(Date.now() / 1000);
-  const header = { alg: 'RS256', typ: 'JWT', x5t: b64u(createHash('sha1').update(der).digest()) };
+  const header = { alg: 'RS256', typ: 'JWT', x5t: b64u(Buffer.from(thumbprint, 'hex')) };
   const claims = {
     aud: tokenUrl,
     iss: auth.clientId,

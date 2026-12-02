@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, X509Certificate, type KeyObject } from 'node:crypto';
+import { createPrivateKey, X509Certificate, type KeyObject } from 'node:crypto';
 import { MIN_RSA_BITS } from '../github/app-auth';
 
 /** Azure DevOps design §7.1: the certificate and its key, in one PEM text of at most 16 KiB. */
@@ -92,7 +92,8 @@ export function parseAzureCertificate(
   return {
     certificatePem: certificate.toString(),
     key,
-    thumbprintSha1: createHash('sha1').update(certificate.raw).digest('hex').toUpperCase(),
+    // The thumbprint Azure shows and Entra's x5t names: an identifier, not a security hash.
+    thumbprintSha1: certificate.fingerprint.replaceAll(':', '').toUpperCase(),
     notAfter,
   };
 }
