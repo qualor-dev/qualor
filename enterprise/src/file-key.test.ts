@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Qualor-Enterprise
 import { describe, expect, it } from 'vitest';
 import { fileNamePart } from './file-key';
 

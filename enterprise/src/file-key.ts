@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Qualor-Enterprise
 /**
  * A scope key as a file-name part: lower case, every run of characters outside [a-z0-9-] becomes
  * one dash, and dashes at either end are cut. The ends are trimmed by index, not by a regex
