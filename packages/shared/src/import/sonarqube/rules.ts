@@ -8,6 +8,7 @@ import sonaranalyzerCsharpDefaultKeys from '../../../rules/sonaranalyzer-csharp-
 import sonaranalyzerCsharpKeys from '../../../rules/sonaranalyzer-csharp-keys.json' with { type: 'json' };
 import sonarjsDefaultKeys from '../../../rules/sonarjs-default-keys.json' with { type: 'json' };
 import sonarjsKeys from '../../../rules/sonarjs-keys.json' with { type: 'json' };
+import { compareCodeUnits } from '../../rules/dedupe';
 import {
   BUILTIN_ENGINES,
   LANGUAGES,
@@ -184,7 +185,7 @@ class KeyUnion {
     const componentOf = new Map<string, string>();
     const keyed = new Map<string, readonly string[]>();
     for (const list of members.values()) {
-      list.sort();
+      list.sort(compareCodeUnits);
       const key = list[0] ?? '';
       keyed.set(key, list);
       for (const t of list) componentOf.set(t, key);
@@ -334,7 +335,9 @@ export class SonarMapping {
       if (e !== '' && id.length > 0) this.#addRepositoryKeys(e, id, out);
     }
     // Every key listed maps to one of the wanted targets (a repository key also through the table).
-    return [...out].filter((k) => this.targets(k).some((t) => wanted.has(t.key))).sort();
+    return [...out]
+      .filter((k) => this.targets(k).some((t) => wanted.has(t.key)))
+      .sort(compareCodeUnits);
   }
 
   /**
@@ -359,7 +362,7 @@ export class SonarMapping {
       const c = this.component(k);
       if (c !== null) out.add(c);
     }
-    return [...out].sort();
+    return [...out].sort(compareCodeUnits);
   }
 
   /**
@@ -376,7 +379,7 @@ export class SonarMapping {
       if (e === '' || id.length === 0 || id.length > MAX_RULE_ID) continue;
       this.#addRepositoryKeys(e, id, out);
     }
-    return [...out].filter((k) => this.component(k) === key).sort();
+    return [...out].filter((k) => this.component(k) === key).sort(compareCodeUnits);
   }
 
   /** Adds `<repository>:<id>` to `out` for every repository of the engine `e`. */

@@ -4,6 +4,7 @@
  * regex and the table schema live here only: the generator and rubocop.ts both validate with them.
  */
 import { z } from 'zod';
+import { compareCodeUnits } from './dedupe';
 
 export type RubocopCopState = 'enabled' | 'pending' | 'disabled';
 
@@ -64,5 +65,5 @@ export function qualorDefaultCops(cops: ReadonlyMap<string, RubocopCopState>): s
         !RUBOCOP_DEFAULT_EXCLUDE.includes(name),
     )
     .map(([name]) => name)
-    .sort();
+    .sort(compareCodeUnits);
 }

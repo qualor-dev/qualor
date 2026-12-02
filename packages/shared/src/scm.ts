@@ -30,6 +30,8 @@ export function azureProjectKey(name: string, repositoryId: string): string {
     .map((c) => (KEY_CHARACTER.test(c) ? c : '-'))
     .join('')
     .replace(/-{2,}/g, '-')
-    .replace(/^-+|-+$/g, '');
+    // Runs of - are single by now, so one at each end is all there is to trim.
+    .replace(/^-/, '')
+    .replace(/-$/, '');
   return /[A-Za-z0-9]/.test(key) ? key : repositoryId.toLowerCase();
 }

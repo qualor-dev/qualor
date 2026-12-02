@@ -258,7 +258,7 @@ function checkPax(data: Buffer): void {
   while (at < data.length) {
     const space = data.indexOf(0x20, at);
     const digits = space === -1 ? '' : data.toString('latin1', at, space);
-    if (!/^[1-9][0-9]{0,6}$/.test(digits)) throw malformed();
+    if (!/^[1-9]\d{0,6}$/.test(digits)) throw malformed();
     const end = at + Number(digits);
     if (end > data.length || end <= space + 1 || data.readUInt8(end - 1) !== 0x0a) {
       throw malformed();

@@ -67,7 +67,7 @@ const manifestAstGrepRule = z.looseObject({
  * A path below the pack's `dotnet/` directory: `/`-separated, no empty, `.` or `..` segment and no
  * segment starting with a dot, so it can never leave `dotnet/`.
  */
-const DOTNET_PATH = /^dotnet(?:\/[A-Za-z0-9_][A-Za-z0-9._+-]*)+$/;
+const DOTNET_PATH = /^dotnet(?:\/\w[A-Za-z0-9._+-]*)+$/;
 
 /**
  * Qualor's Roslyn taint engine in the pack (6B-C# R, spec §4.1): the published tool and its models
@@ -106,13 +106,13 @@ const dotnetEngine = z
   });
 
 /** The first field a failed parse names, as `files.4.path`, for a fallback reason. */
-function invalidField(issues: readonly z.core.$ZodIssue[]): string {
+function invalidField(issues: readonly z.core.$ZodRawIssue[]): string {
   // A union reports its members' issues nested; the engine object's own are the useful ones.
   const first = issues[0];
   const nested =
     first !== undefined && first.code === 'invalid_union' ? first.errors[0]?.[0] : undefined;
   const issue = nested ?? first;
-  const field = issue?.path.join('.') ?? '';
+  const field = issue?.path?.join('.') ?? '';
   return field === '' ? '(the field itself)' : field.slice(0, 200);
 }
 
@@ -135,7 +135,7 @@ export const qualorManifestSchema = z
      */
     dotnetEngine: z
       .union([dotnetEngine, z.strictObject({ invalid: z.string().max(200) })])
-      .catch((ctx) => ({ invalid: invalidField(ctx.error.issues) }))
+      .catch((ctx) => ({ invalid: invalidField(ctx.issues) }))
       .optional(),
     /** The ast-grep version the pack's quality rules are tested with (0.18-7). */
     astGrep: z
@@ -152,7 +152,7 @@ export const qualorManifestSchema = z
         z.array(manifestAstGrepRule).max(2_000),
         z.strictObject({ invalid: z.string().max(200) }),
       ])
-      .catch((ctx) => ({ invalid: invalidField(ctx.error.issues) }))
+      .catch((ctx) => ({ invalid: invalidField(ctx.issues) }))
       .optional(),
   })
   .superRefine((m, ctx) => {

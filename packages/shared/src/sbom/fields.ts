@@ -4,6 +4,7 @@
  * replaced by U+FFFD; a cut never splits a surrogate pair.
  */
 import { normalizeLicense } from '../licenses/normalize';
+import { compareCodeUnits } from '../rules/dedupe';
 
 /** The report schema's bounds of a dependency entry (`dependencyEntrySchema`). */
 export const SBOM_BOUNDS = {
@@ -43,10 +44,10 @@ export function licenseList(raw: Iterable<string>): string[] {
     const licence = normalizeLicense(cleaned);
     if (licence !== '' && licence.length <= SBOM_BOUNDS.licence) kept.add(licence);
   }
-  return [...kept].sort().slice(0, SBOM_BOUNDS.licences);
+  return [...kept].sort(compareCodeUnits).slice(0, SBOM_BOUNDS.licences);
 }
 
 /** The union of two entries' licences, as {@link licenseList} keeps them. */
 export function mergeLicenses(a: readonly string[], b: readonly string[]): string[] {
-  return [...new Set([...a, ...b])].sort().slice(0, SBOM_BOUNDS.licences);
+  return [...new Set([...a, ...b])].sort(compareCodeUnits).slice(0, SBOM_BOUNDS.licences);
 }

@@ -9,7 +9,7 @@ import ruffKeys from '../../rules/ruff-keys.json' with { type: 'json' };
 export const RUFF_VERSION = '0.16.9';
 
 /** A Ruff rule selector: a linter prefix or a rule code (`F`, `E4`, `PLE`, `S608`, `ASYNC100`, `ALL`). */
-export const RUFF_SELECTOR = /^[A-Z]{1,5}[0-9]{0,4}$/;
+export const RUFF_SELECTOR = /^[A-Z]{1,5}\d{0,4}$/;
 
 /** Every prefix of every code Ruff RUFF_VERSION has (ruff-keys.json), `F` and `F4` as well as `F401`. */
 const KNOWN_PREFIXES: ReadonlySet<string> = new Set(

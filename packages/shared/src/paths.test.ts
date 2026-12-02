@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeRepoPath, PathError, validateRepoPath } from './paths';
+import { normalizeRepoPath, PathError, trimTrailingSlashes, validateRepoPath } from './paths';
 
 describe('validateRepoPath', () => {
   it.each([
@@ -53,5 +53,15 @@ describe('normalizeRepoPath', () => {
 
   it('rejects absolute paths when no root is given', () => {
     expect(() => normalizeRepoPath('/work/repo/a.ts')).toThrow(PathError);
+  });
+
+  it('trims trailing slashes from a repo root without backtracking on a long run', () => {
+    expect(trimTrailingSlashes('/work/repo///')).toBe('/work/repo');
+    expect(trimTrailingSlashes('///')).toBe('');
+    expect(trimTrailingSlashes('a/b')).toBe('a/b');
+    const started = Date.now();
+    expect(trimTrailingSlashes(`${'/'.repeat(50_000)}x`)).toBe(`${'/'.repeat(50_000)}x`);
+    expect(() => normalizeRepoPath('/work/a.ts', `/work${'/'.repeat(50_000)}`)).not.toThrow();
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

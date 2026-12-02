@@ -184,20 +184,20 @@ export const GITLAB_MR_EVENT_TYPES = ['detached', 'merged_result', 'merge_train'
 export type GitLabMergeRequestEventType = (typeof GITLAB_MR_EVENT_TYPES)[number];
 
 /** A GitLab numeric id (`CI_PROJECT_ID`, `CI_PIPELINE_ID`): 1-20 ASCII digits, as a string. */
-export const GITLAB_ID = /^[0-9]{1,20}$/;
+export const GITLAB_ID = /^\d{1,20}$/;
 
 /** `scm.github.checkout` (github.md §3): whether the checked-out commit is the PR head. */
 export const GITHUB_CHECKOUTS = ['head', 'other'] as const;
 export type GitHubCheckout = (typeof GITHUB_CHECKOUTS)[number];
 
 /** A GitHub numeric id (repository, workflow run), 1–20 digits (github.md §3). */
-export const GITHUB_ID = /^[0-9]{1,20}$/;
+export const GITHUB_ID = /^\d{1,20}$/;
 
 /** An Azure DevOps project or repository id: a lower-case GUID (`SYSTEM_TEAMPROJECTID`). */
 export const AZURE_GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** An Azure Pipelines build id (`BUILD_BUILDID`), 1-20 digits. */
-export const AZURE_BUILD_ID = /^[0-9]{1,20}$/;
+export const AZURE_BUILD_ID = /^\d{1,20}$/;
 
 const scm = z.object({
   provider: z.enum([...SCM_PROVIDERS, 'none']),

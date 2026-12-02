@@ -491,7 +491,7 @@ function collectEntries(
 function distributionOf(distributions: Distributions): SbomDistribution | null {
   // At most one distribution is left: addOperatingSystems and collectEntries refuse at the second.
   const only = distributions.found[0];
-  if (only === undefined || only.version === null) return null;
+  if (only?.version === undefined || only.version === null) return null;
   return {
     family: cutText(only.family, OS_FIELD_CHARS),
     version: cutText(only.version, OS_FIELD_CHARS),

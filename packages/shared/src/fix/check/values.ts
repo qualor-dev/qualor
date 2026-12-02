@@ -77,7 +77,7 @@ function arraySetKey(arrays: Arrays, ids: Map<readonly string[], number>): strin
   const [only] = arrays;
   if (arrays.size === 1 && only !== undefined) return String(idOf(ids, only));
   const numbers = [...arrays].map((array) => idOf(ids, array));
-  return numbers.sort((a, b) => a - b).join(',');
+  return numbers.toSorted((a, b) => a - b).join(',');
 }
 
 /**

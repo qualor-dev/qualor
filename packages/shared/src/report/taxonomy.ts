@@ -42,7 +42,7 @@ export type Confidence = (typeof CONFIDENCES)[number];
  */
 export function findingConfidence(finding: {
   engineId: string;
-  properties?: Record<string, unknown> | undefined;
+  properties?: Record<string, unknown>;
 }): Confidence | undefined {
   if (finding.engineId !== 'qualor') return undefined;
   const value = finding.properties?.['confidence'];

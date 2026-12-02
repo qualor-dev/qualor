@@ -121,7 +121,7 @@ const globs = z.array(z.string().min(1)).default([]);
  * (config.md §6).
  */
 function isRegistryConfig(c: string): boolean {
-  return c === 'auto' || /^(p|r|s)\//.test(c) || isUrl(c);
+  return c === 'auto' || /^[prs]\//.test(c) || isUrl(c);
 }
 
 /**
@@ -151,7 +151,7 @@ const repoDir = z
     { message: 'must be a directory inside the repository, written with /' },
   );
 /** `-D` values: a macro name, optionally `=value`, without whitespace (plan 9D). */
-const define = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*(=\S*)?$/, {
+const define = z.string().regex(/^[A-Za-z_]\w*(=\S*)?$/, {
   message: 'must be NAME or NAME=value without spaces',
 });
 /** null: look for compile_commands.json; false: none; else a repository file (config.md §6.2). */
@@ -328,7 +328,7 @@ const analyzers = z
           .default(PHPSTAN_DEFAULT_LEVEL),
         memoryLimit: z
           .string()
-          .regex(/^(-1|[1-9][0-9]{0,5}[MG])$/, {
+          .regex(/^(-1|[1-9]\d{0,5}[MG])$/, {
             message: 'a memory size such as 512M or 2G, or -1',
           })
           .default('2G'),
@@ -595,7 +595,7 @@ export function parseConfig(raw: unknown): QualorConfig {
   );
 }
 
-const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+const VAR = /\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}/g;
 
 export interface InterpolateOptions {
   /**

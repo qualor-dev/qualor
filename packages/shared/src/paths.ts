@@ -42,6 +42,16 @@ export function validateRepoPath(p: string): PathProblem | null {
   return null;
 }
 
+/**
+ * `s` without its trailing slashes. A loop, not `/\/+$/`: that regex backtracks quadratically on a
+ * long run of slashes.
+ */
+export function trimTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s[end - 1] === '/') end--;
+  return s.slice(0, end);
+}
+
 function toSlashes(p: string): string {
   return p.replaceAll('\\', '/');
 }
@@ -52,7 +62,7 @@ function toSlashes(p: string): string {
  */
 function relativeToRoot(p: string, input: string, repoRoot: string | undefined): string {
   if (repoRoot === undefined) throw new PathError('absolute', input);
-  const root = toSlashes(repoRoot).normalize('NFC').replace(/\/+$/, '');
+  const root = trimTrailingSlashes(toSlashes(repoRoot).normalize('NFC'));
   const windows = WINDOWS_ABSOLUTE.test(p);
   const matches = windows
     ? p.toLowerCase().startsWith(`${root.toLowerCase()}/`)

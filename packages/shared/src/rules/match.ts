@@ -1,3 +1,5 @@
+import { compareCodeUnits } from './dedupe';
+
 /** What the matcher needs from a finding or an existing issue (data-model.md §5.2). */
 export interface Trackable {
   ruleKey: string;
@@ -378,7 +380,7 @@ function layoutsOf(
   const layouts = new Map<number, string>();
   for (const [line, parts] of byLine) {
     // Any canonical order will do: the layout is only ever compared for equality.
-    layouts.set(line, parts.sort().join(SEP + SEP));
+    layouts.set(line, parts.toSorted(compareCodeUnits).join(SEP + SEP));
   }
   return layouts;
 }

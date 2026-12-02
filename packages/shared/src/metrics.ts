@@ -92,7 +92,7 @@ export function resolveMetricKey(
   const base = isNew ? key.slice(4) : key;
   const scope: MetricScope = isNew ? 'new' : 'overall';
   const definition = BY_KEY.get(base);
-  if (!definition || !definition.scopes.includes(scope)) return undefined;
+  if (!definition?.scopes.includes(scope)) return undefined;
   return { definition, scope };
 }
 

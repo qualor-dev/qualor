@@ -7,6 +7,7 @@
  * its name is the entry's own name and version.
  */
 import { parse as parseToml } from 'smol-toml';
+import { compareCodeUnits } from '../../rules/dedupe';
 import { compareVersions } from '../versions';
 import { parsePep440 } from '../versions/pep440';
 import {
@@ -530,7 +531,7 @@ function registryEntries(
     integrity: hash,
   }));
   const hashes = artifacts.flatMap(({ hash }) => (hash === null ? [] : [hash]));
-  const integrity = hashes.length === 0 ? null : hashes.sort((a, b) => (a < b ? -1 : 1)).join(' ');
+  const integrity = hashes.length === 0 ? null : hashes.toSorted(compareCodeUnits).join(' ');
   return [...files, { ...base, source: index, kind: 'registry', integrity }];
 }
 

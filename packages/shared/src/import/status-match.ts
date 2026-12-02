@@ -584,7 +584,7 @@ function cursorsOf(
   const cursors = new Map<LineBucket, Cursor[]>();
   for (const g of groups) {
     const i = g.entries[0];
-    if (i === undefined || i.item.line === null) continue;
+    if (i?.item.line === undefined || i.item.line === null) continue;
     for (const t of i.targets) {
       const b = buckets.get(key(i.item.path, t, p === 2 ? i.hash : i.item.message));
       if (b === undefined) continue;
