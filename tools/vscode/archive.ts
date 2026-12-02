@@ -42,6 +42,20 @@ function paxPath(data: Buffer): string | undefined {
   return found;
 }
 
+/** The name in a ustar header: the prefix field, then the name field. */
+function ustarName(tar: Buffer, head: number): string {
+  const prefix = text(tar, head + 345, 155);
+  const own = text(tar, head, 100);
+  return prefix === '' ? own : `${prefix}/${own}`;
+}
+
+/** A regular file as an archive entry; null for a directory, and a link throws. */
+function regularFile(name: string, type: string, mode: number, body: Buffer): ArchiveFile | null {
+  if (type === '5') return null;
+  if (type !== '0' && type !== '\0') throw new Error(`${name}: a link, not a regular file`);
+  return { name: safeName(name), mode, data: Buffer.from(body) };
+}
+
 /**
  * The regular files of a tar.gz (ustar, GNU long names, pax paths) with their modes. Directories
  * and pax global headers are skipped; a link or any other entry type, or a name that leaves the
@@ -64,15 +78,12 @@ export function tarGzFiles(archive: Buffer): ArchiveFile[] {
     else if (type === 'x') pax = paxPath(body);
     else if (type === 'g') continue;
     else {
-      const prefix = text(tar, head + 345, 155);
-      const own = text(tar, head, 100);
-      const name = pax ?? longName ?? (prefix === '' ? own : `${prefix}/${own}`);
+      const name = pax ?? longName ?? ustarName(tar, head);
       const mode = octal(tar, head + 100, 8) & 0o7777;
       longName = undefined;
       pax = undefined;
-      if (type === '5') continue;
-      if (type !== '0' && type !== '\0') throw new Error(`${name}: a link, not a regular file`);
-      out.push({ name: safeName(name), mode, data: Buffer.from(body) });
+      const file = regularFile(name, type, mode, body);
+      if (file !== null) out.push(file);
     }
   }
   return out;

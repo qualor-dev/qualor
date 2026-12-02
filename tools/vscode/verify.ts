@@ -5,7 +5,7 @@ import { wasmFiles } from '../../cli/scripts/build-node';
 import { ENGINE_BINARIES } from '../../cli/src/lsp/analyze-file';
 import { PMD_EDITOR_JARS } from '../../cli/src/lsp/pmd-launcher';
 import { qualorRulesPins } from '../../cli/test/install-pins';
-import { qualorManifestSchema } from '../../packages/shared/src/rules/qualor';
+import { qualorManifestSchema, type QualorManifest } from '../../packages/shared/src/rules/qualor';
 import { REPO_ROOT } from '../deploy/stack';
 import { peSecurityDirectory, type SignerKind } from '../release/authenticode';
 import { binaryFormat } from '../release/binary';
@@ -275,28 +275,32 @@ function targetProblem(kind: VsixKind, found: string | undefined): string | null
 }
 
 function identityProblems(z: Vsix, e: VsixExpectation, add: Add): void {
+  manifestIdentityProblems(z, e, add);
+  packageJsonProblems(z, add);
+}
+
+function manifestIdentityProblems(z: Vsix, e: VsixExpectation, add: Add): void {
   const manifest = z.bytes('extension.vsixmanifest');
-  if (manifest === null) add('no extension.vsixmanifest in it');
-  else {
-    const { Id, Publisher, Version, TargetPlatform } = identity(manifest.toString('utf8'));
-    const id = `${Publisher ?? '(none)'}.${Id ?? '(none)'}`;
-    if (id !== VSCODE_EXTENSION_ID) add(`it is the extension ${id}, not ${VSCODE_EXTENSION_ID}`);
-    const want = `${e.version.major}.${e.version.minor}.${e.version.patch}`;
-    if (Version !== want) add(`its version is ${Version ?? '(none)'}, not ${want}`);
-    const target = targetProblem(e.kind, TargetPlatform);
-    if (target !== null) add(target);
-  }
+  if (manifest === null) return add('no extension.vsixmanifest in it');
+  const { Id, Publisher, Version, TargetPlatform } = identity(manifest.toString('utf8'));
+  const id = `${Publisher ?? '(none)'}.${Id ?? '(none)'}`;
+  if (id !== VSCODE_EXTENSION_ID) add(`it is the extension ${id}, not ${VSCODE_EXTENSION_ID}`);
+  const want = `${e.version.major}.${e.version.minor}.${e.version.patch}`;
+  if (Version !== want) add(`its version is ${Version ?? '(none)'}, not ${want}`);
+  const target = targetProblem(e.kind, TargetPlatform);
+  if (target !== null) add(target);
+}
+
+function packageJsonProblems(z: Vsix, add: Add): void {
   const pkg = z.json('extension/package.json');
-  if (pkg === undefined) add('no extension/package.json in it');
-  else if (!isRecord(pkg)) add('extension/package.json is not a JSON object');
-  else {
-    const id = `${String(pkg.publisher ?? '(none)')}.${String(pkg.name ?? '(none)')}`;
-    if (id !== VSCODE_EXTENSION_ID) {
-      add(`extension/package.json is the extension ${id}, not ${VSCODE_EXTENSION_ID}`);
-    }
-    const main = typeof pkg.main === 'string' ? `extension/${pkg.main.replace(/^\.\//, '')}` : null;
-    if (main !== null && !z.has(main)) add(`no ${main} in it`);
+  if (pkg === undefined) return add('no extension/package.json in it');
+  if (!isRecord(pkg)) return add('extension/package.json is not a JSON object');
+  const id = `${String(pkg.publisher ?? '(none)')}.${String(pkg.name ?? '(none)')}`;
+  if (id !== VSCODE_EXTENSION_ID) {
+    add(`extension/package.json is the extension ${id}, not ${VSCODE_EXTENSION_ID}`);
   }
+  const main = typeof pkg.main === 'string' ? `extension/${pkg.main.replace(/^\.\//, '')}` : null;
+  if (main !== null && !z.has(main)) add(`no ${main} in it`);
 }
 
 function requiredProblems(z: Vsix, add: Add): void {
@@ -362,13 +366,18 @@ function programProblems(z: Vsix, target: VsixTarget, add: Add): void {
     if (!program) continue;
     const found = formatName(z.bytes(name) ?? Buffer.alloc(0));
     if (found !== wantName) add(`${name} is ${found}, not ${wantName}`);
-    if (target !== 'win32-x64' && (entry.mode === null || (entry.mode & 0o111) === 0)) {
-      const mode = entry.mode === null ? 'no Unix mode' : `mode ${entry.mode.toString(8)}`;
-      add(
-        `${name} is not executable (${mode}): build the darwin and linux VSIX files on Linux or macOS`,
-      );
+    if (target !== 'win32-x64') {
+      const problem = executableProblem(name, entry.mode);
+      if (problem !== null) add(problem);
     }
   }
+}
+
+/** A program of a darwin or linux VSIX needs the executable bit in its Unix mode. */
+function executableProblem(name: string, entryMode: number | null): string | null {
+  if (entryMode !== null && (entryMode & 0o111) !== 0) return null;
+  const mode = entryMode === null ? 'no Unix mode' : `mode ${entryMode.toString(8)}`;
+  return `${name} is not executable (${mode}): build the darwin and linux VSIX files on Linux or macOS`;
 }
 
 function folderProblems(z: Vsix, target: VsixTarget, add: Add): void {
@@ -388,16 +397,29 @@ function folderProblems(z: Vsix, target: VsixTarget, add: Add): void {
   const known = new Set([...programNames(target), ENGINES_MANIFEST, `${ENGINES}golang/run.mjs`]);
   for (const name of z.entries.keys()) {
     if (!name.startsWith(ENGINES) || name.endsWith('/')) continue;
-    if (name.startsWith(`${ENGINES}pmd/`)) {
-      if (!pmdFiles.has(name.slice(`${ENGINES}pmd/`.length))) {
-        add(`${name} is not a PMD_EDITOR_JARS jar`);
-      }
-    } else if (name.startsWith(`${ENGINES}sonarjs/`)) {
-      if (name.includes('/node_modules/.bin/')) add(`${name}: sonarjs holds no node_modules/.bin`);
-    } else if (!known.has(name)) {
-      add(`${name} is not an engine file of the ${target} VSIX`);
-    }
+    const problem = strayEngineFile(name, target, pmdFiles, known);
+    if (problem !== null) add(problem);
   }
+}
+
+/** Why a file of engines/ does not belong in the VSIX, or null. */
+function strayEngineFile(
+  name: string,
+  target: VsixTarget,
+  pmdFiles: ReadonlySet<string>,
+  known: ReadonlySet<string>,
+): string | null {
+  if (name.startsWith(`${ENGINES}pmd/`)) {
+    return pmdFiles.has(name.slice(`${ENGINES}pmd/`.length))
+      ? null
+      : `${name} is not a PMD_EDITOR_JARS jar`;
+  }
+  if (name.startsWith(`${ENGINES}sonarjs/`)) {
+    return name.includes('/node_modules/.bin/')
+      ? `${name}: sonarjs holds no node_modules/.bin`
+      : null;
+  }
+  return known.has(name) ? null : `${name} is not an engine file of the ${target} VSIX`;
 }
 
 /** The leaves of a JSON object as `a.b` paths. */
@@ -468,29 +490,7 @@ function rulesProblems(z: Vsix, e: VsixExpectation, add: Add): void {
   const parsed = qualorManifestSchema.safeParse(raw);
   const listed = new Set<string>(['manifest.json', 'LICENSE', 'NOTICE']);
   if (parsed.success) {
-    const m = parsed.data;
-    const pins = qualorRulesPins(e.pins.installSh);
-    if (m.version !== pins.version) {
-      add(`${where} is pack ${m.version}, not install.sh's ${pins.version}`);
-    }
-    if (m.opengrep !== pins.opengrep) {
-      add(`${where} is made for OpenGrep ${m.opengrep}, not ${pins.opengrep}`);
-    }
-    const quality = Array.isArray(m.astGrepRules) ? m.astGrepRules : [];
-    if (isRecord(m.astGrepRules)) {
-      add(`${where}: astGrepRules is not valid (${String(m.astGrepRules.invalid)})`);
-    }
-    const astGrep = shellVariable(e.pins.installSh, 'AST_GREP_VERSION');
-    if (quality.length > 0 && m.astGrep !== astGrep) {
-      add(`${where} is made for ast-grep ${m.astGrep ?? '(none)'}, not ${astGrep}`);
-    }
-    for (const r of [...m.rules, ...quality]) {
-      listed.add(r.path);
-      const file = `${RULES}${r.path}`;
-      const data = z.bytes(file);
-      if (data === null) add(`${file} is missing`);
-      else if (sha256(data) !== r.sha256) add(`${file} does not match its manifest checksum`);
-    }
+    packManifestProblems(z, e, parsed.data, listed, add);
   } else if (raw !== undefined) {
     const first = parsed.error.issues[0];
     add(
@@ -499,11 +499,55 @@ function rulesProblems(z: Vsix, e: VsixExpectation, add: Add): void {
   }
   for (const name of z.entries.keys()) {
     if (!name.startsWith(RULES) || name.endsWith('/')) continue;
-    const rel = name.slice(RULES.length);
-    if (rel.startsWith('dotnet/')) add(`${name}: the VSIX leaves the pack's dotnet/ out`);
-    else if (rel.startsWith('rules/') || rel.startsWith('quality/')) {
-      if (parsed.success && !listed.has(rel)) add(`${name} is not listed in its manifest`);
-    } else if (!listed.has(rel)) add(`${name} is not part of the rules pack`);
+    const problem = strayRulesFile(name, name.slice(RULES.length), parsed.success, listed);
+    if (problem !== null) add(problem);
+  }
+}
+
+/** Why a file of rules/ does not belong in the VSIX, or null. */
+function strayRulesFile(
+  name: string,
+  rel: string,
+  manifestValid: boolean,
+  listed: ReadonlySet<string>,
+): string | null {
+  if (rel.startsWith('dotnet/')) return `${name}: the VSIX leaves the pack's dotnet/ out`;
+  if (rel.startsWith('rules/') || rel.startsWith('quality/')) {
+    return manifestValid && !listed.has(rel) ? `${name} is not listed in its manifest` : null;
+  }
+  return listed.has(rel) ? null : `${name} is not part of the rules pack`;
+}
+
+/** A valid pack manifest against the pins, and each file it lists against its checksum. */
+function packManifestProblems(
+  z: Vsix,
+  e: VsixExpectation,
+  m: QualorManifest,
+  listed: Set<string>,
+  add: Add,
+): void {
+  const where = 'extension/rules/manifest.json';
+  const pins = qualorRulesPins(e.pins.installSh);
+  if (m.version !== pins.version) {
+    add(`${where} is pack ${m.version}, not install.sh's ${pins.version}`);
+  }
+  if (m.opengrep !== pins.opengrep) {
+    add(`${where} is made for OpenGrep ${m.opengrep}, not ${pins.opengrep}`);
+  }
+  const quality = Array.isArray(m.astGrepRules) ? m.astGrepRules : [];
+  if (isRecord(m.astGrepRules)) {
+    add(`${where}: astGrepRules is not valid (${String(m.astGrepRules.invalid)})`);
+  }
+  const astGrep = shellVariable(e.pins.installSh, 'AST_GREP_VERSION');
+  if (quality.length > 0 && m.astGrep !== astGrep) {
+    add(`${where} is made for ast-grep ${m.astGrep ?? '(none)'}, not ${astGrep}`);
+  }
+  for (const r of [...m.rules, ...quality]) {
+    listed.add(r.path);
+    const file = `${RULES}${r.path}`;
+    const data = z.bytes(file);
+    if (data === null) add(`${file} is missing`);
+    else if (sha256(data) !== r.sha256) add(`${file} does not match its manifest checksum`);
   }
 }
 
@@ -516,7 +560,9 @@ export function vscodeVsixProblems(zip: Buffer, e: VsixExpectation): string[] {
     return ['not a zip file'];
   }
   const found = new Set<string>();
-  const add: Add = (problem) => void found.add(problem);
+  const add: Add = (problem) => {
+    found.add(problem);
+  };
   const z = new Vsix(list);
   const target = e.kind === 'universal' ? null : e.kind;
   layoutProblems([...z.entries.keys()], e.kind, add);

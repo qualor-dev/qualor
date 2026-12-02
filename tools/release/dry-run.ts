@@ -378,6 +378,47 @@ function imageSbom(
   return sbom;
 }
 
+/**
+ * 4. The images, built and pushed into a loopback registry. `started` gets the registry as soon as
+ * it exists, so the caller's cleanup stops it when a later step fails.
+ */
+async function buildImages(
+  v: Version,
+  dir: string,
+  k: Keys,
+  vscodeRules: string | null,
+  images: ImageRecord[],
+  started: (registry: DryRunRegistry) => void,
+): Promise<void> {
+  const released = releasedVersions();
+  const tags = imageTags(v, released);
+  const tsx = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const also = tags.slice(1).flatMap((t) => ['--also', t]);
+  must(
+    run(process.execPath, [tsx, 'tools/deploy/release-images.ts', '--tag', v.text, ...also], {
+      inherit: true,
+    }),
+    'pnpm deploy:release-images',
+  );
+  const registry = newRegistry(await freePort());
+  started(registry);
+  startRegistry(registry);
+  await waitForRegistry(registry.port);
+  for (const { image, refs } of releaseRefs('qualor', v, released)) {
+    images.push(releaseImage(registry, k, dir, image, refs));
+  }
+  // The editor and CI run the same rules: the scanner's pack is the platform VSIX files'.
+  const scanner = images.find((i) => i.image === 'scanner')?.refs[0];
+  if (scanner !== undefined && vscodeRules !== null) {
+    const pack = scannerRulesVersion(scanner);
+    if (pack !== vscodeRules) {
+      throw new Error(
+        `the scanner image carries the rules pack ${pack}, the VS Code VSIX files ${vscodeRules}`,
+      );
+    }
+  }
+}
+
 export async function dryRun(
   o: DryRunOptions,
   root = DEFAULT_OUTPUT_ROOT,
@@ -469,32 +510,9 @@ export async function dryRun(
 
     // 4. Images, into the loopback registry.
     if (!o.skipImages) {
-      const released = releasedVersions();
-      const tags = imageTags(v, released);
-      const tsx = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
-      const also = tags.slice(1).flatMap((t) => ['--also', t]);
-      must(
-        run(process.execPath, [tsx, 'tools/deploy/release-images.ts', '--tag', v.text, ...also], {
-          inherit: true,
-        }),
-        'pnpm deploy:release-images',
-      );
-      registry = newRegistry(await freePort());
-      startRegistry(registry);
-      await waitForRegistry(registry.port);
-      for (const { image, refs } of releaseRefs('qualor', v, released)) {
-        images.push(releaseImage(registry, k, dir, image, refs));
-      }
-      // The editor and CI run the same rules: the scanner's pack is the platform VSIX files'.
-      const scanner = images.find((i) => i.image === 'scanner')?.refs[0];
-      if (scanner !== undefined && vscodeRules !== null) {
-        const pack = scannerRulesVersion(scanner);
-        if (pack !== vscodeRules) {
-          throw new Error(
-            `the scanner image carries the rules pack ${pack}, the VS Code VSIX files ${vscodeRules}`,
-          );
-        }
-      }
+      await buildImages(v, dir, k, vscodeRules, images, (r) => {
+        registry = r;
+      });
     }
 
     // 5. The chart: pinned by the server's digest when the images were pushed (R-DIGEST).

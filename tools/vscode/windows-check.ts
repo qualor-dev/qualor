@@ -163,17 +163,12 @@ function programProblems(
   return problems;
 }
 
-/** Every problem of the Windows programs in `vsixDir` and `cliDir`; throws off Windows. */
-export async function windowsCheck(o: {
-  vsixDir: string | null;
-  cliDir: string | null;
-  version: Version;
-  throwawayCert: string | null;
-  platform?: NodeJS.Platform;
-}): Promise<string[]> {
-  if ((o.platform ?? process.platform) !== 'win32') {
-    throw new Error('pnpm vscode:windows-check runs on Windows only');
-  }
+/** The win32 VSIX and the Windows CLI to check; each one asked for and not there is a problem. */
+function findInputs(o: { vsixDir: string | null; cliDir: string | null; version: Version }): {
+  win32Vsix: Buffer | null;
+  cliFile: string | null;
+  problems: string[];
+} {
   const problems: string[] = [];
   let win32Vsix: Buffer | null = null;
   if (o.vsixDir !== null) {
@@ -189,18 +184,47 @@ export async function windowsCheck(o: {
       cliFile = null;
     }
   }
+  return { win32Vsix, cliFile, problems };
+}
+
+/** The throwaway certificate, trusted for the machine while the check runs. */
+function trustCertificate(cert: string): void {
+  for (const store of STORES) {
+    powershell(
+      `Import-Certificate -FilePath '${cert}' -CertStoreLocation Cert:\\LocalMachine\\${store} | Out-Null`,
+    );
+  }
+}
+
+/** Takes the throwaway certificate back out of every store it went into. */
+function untrustCertificate(trusted: string): void {
+  for (const store of STORES) {
+    try {
+      powershell(`Remove-Item -LiteralPath 'Cert:\\LocalMachine\\${store}\\${trusted}'`);
+    } catch {
+      // Never hides the check's own error.
+    }
+  }
+}
+
+/** Every problem of the Windows programs in `vsixDir` and `cliDir`; throws off Windows. */
+export async function windowsCheck(o: {
+  vsixDir: string | null;
+  cliDir: string | null;
+  version: Version;
+  throwawayCert: string | null;
+  platform?: NodeJS.Platform;
+}): Promise<string[]> {
+  if ((o.platform ?? process.platform) !== 'win32') {
+    throw new Error('pnpm vscode:windows-check runs on Windows only');
+  }
+  const { win32Vsix, cliFile, problems } = findInputs(o);
   mkdirSync(path.join(REPO_ROOT, '.tmp'), { recursive: true });
   const work = mkdtempSync(path.join(REPO_ROOT, '.tmp', 'windows-check-'));
   const cert = o.throwawayCert;
   const trusted = cert === null ? null : thumbprint(cert);
   try {
-    if (cert !== null) {
-      for (const store of STORES) {
-        powershell(
-          `Import-Certificate -FilePath '${cert}' -CertStoreLocation Cert:\\LocalMachine\\${store} | Out-Null`,
-        );
-      }
-    }
+    if (cert !== null) trustCertificate(cert);
     const expected =
       cert === null
         ? { subject: ARTIFACT_SIGNING.subject, timestamp: true }
@@ -211,15 +235,7 @@ export async function windowsCheck(o: {
       problems.push(...found);
     }
   } finally {
-    if (trusted !== null) {
-      for (const store of STORES) {
-        try {
-          powershell(`Remove-Item -LiteralPath 'Cert:\\LocalMachine\\${store}\\${trusted}'`);
-        } catch {
-          // Never hides the check's own error.
-        }
-      }
-    }
+    if (trusted !== null) untrustCertificate(trusted);
     rmSync(work, { recursive: true, force: true });
   }
   return problems;

@@ -82,7 +82,9 @@ function main(): void {
       features,
       ...(values.issued ? { issued: values.issued } : {}),
       ...(values.id ? { id: values.id } : {}),
-      onWarning: (message) => void process.stderr.write(`warning: ${message}\n`),
+      onWarning: (message) => {
+        process.stderr.write(`warning: ${message}\n`);
+      },
     });
     process.stdout.write(`${key}\n`);
   } else if (command === 'inspect') {

@@ -28,6 +28,8 @@ export const ARTIFACT_SIGNING = {
   account: 'Qualor',
   profile: 'qualor',
   subject: 'CN=Gurfing Oy, O=Gurfing Oy, L=Espoo, S=Uusimaa, C=FI',
+  // http on purpose: Microsoft documents this RFC 3161 endpoint for Artifact Signing over http, and
+  // the timestamp token it returns is signed by the time-stamping authority, not by the transport.
   timestampUrl: 'http://timestamp.acs.microsoft.com',
   resource: 'https://codesigning.azure.net',
 } as const;
@@ -154,7 +156,11 @@ export function peSecurityDirectory(b: Uint8Array): { offset: number; size: numb
   if (v.getUint32(pe, true) !== 0x00004550) return null;
   const optional = pe + 24;
   const magic = v.getUint16(optional, true);
-  const directories = optional + (magic === 0x20b ? 112 : magic === 0x10b ? 96 : -1);
+  // The data directories follow the optional header's fixed part: 112 bytes in PE32+, 96 in PE32.
+  let fixedPart = -1;
+  if (magic === 0x20b) fixedPart = 112;
+  else if (magic === 0x10b) fixedPart = 96;
+  const directories = optional + fixedPart;
   if (directories < optional) return null;
   const at = directories + 4 * 8;
   if (at + 8 > b.length) return null;

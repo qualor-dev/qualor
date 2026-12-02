@@ -92,7 +92,9 @@ const PACK_DIRS = ['rules/', 'quality/'] as const;
 const sha256 = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
 const mib = (bytes: number): string => (bytes / 1048576).toFixed(1);
 const numbers = (v: Version): string => `${v.major}.${v.minor}.${v.patch}`;
-const log = (line: string): void => void process.stdout.write(`${line}\n`);
+const log = (line: string): void => {
+  process.stdout.write(`${line}\n`);
+};
 const remove = (target: string): void =>
   rmSync(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 
@@ -432,6 +434,35 @@ function checkSigned(record: SigningRecord, manifest: EnginesManifest): void {
   }
 }
 
+/** The engines, rules and manifest of a platform VSIX; the signing record of a Windows one. */
+async function stagePlatform(
+  r: Run,
+  kind: Exclude<VsixKind, 'universal'>,
+  p: PlatformInputs | null,
+  stage: string,
+): Promise<SigningRecord | null> {
+  if (p === null) throw new Error(`no engines were prepared for ${kind}`);
+  const engines = path.join(stage, 'engines');
+  stageEngines(r, p, kind, engines);
+  stageRules(p, path.join(stage, 'rules'));
+  const record = kind === 'win32-x64' ? await signPrograms(r, engines) : null;
+  const manifest = enginesManifest({
+    pins: r.pins,
+    target: kind,
+    version: r.o.version,
+    engines,
+    signing: record?.signer ?? null,
+  });
+  if (record !== null) checkSigned(record, manifest);
+  writeFileSync(path.join(engines, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  if (process.platform !== 'win32') {
+    for (const program of ENGINE_PROGRAMS) {
+      chmodSync(path.join(engines, exe(program, kind)), 0o755);
+    }
+  }
+  return record;
+}
+
 /** Stages, packs and checks one VSIX; deletes it and throws on a problem. */
 async function packOne(
   r: Run,
@@ -441,28 +472,7 @@ async function packOne(
 ): Promise<PackagedVsix> {
   const stage = path.join(r.workDir, 'stage', kind);
   stageBase(path.join(r.root, DIST_EXT), stage);
-  let record: SigningRecord | null = null;
-  if (kind !== 'universal') {
-    if (p === null) throw new Error(`no engines were prepared for ${kind}`);
-    const engines = path.join(stage, 'engines');
-    stageEngines(r, p, kind, engines);
-    stageRules(p, path.join(stage, 'rules'));
-    if (kind === 'win32-x64') record = await signPrograms(r, engines);
-    const manifest = enginesManifest({
-      pins: r.pins,
-      target: kind,
-      version: r.o.version,
-      engines,
-      signing: record?.signer ?? null,
-    });
-    if (record !== null) checkSigned(record, manifest);
-    writeFileSync(path.join(engines, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-    if (process.platform !== 'win32') {
-      for (const program of ENGINE_PROGRAMS) {
-        chmodSync(path.join(engines, exe(program, kind)), 0o755);
-      }
-    }
-  }
+  const record = kind === 'universal' ? null : await stagePlatform(r, kind, p, stage);
   writeFileSync(
     path.join(stage, 'THIRD-PARTY-NOTICES.txt'),
     vsixNotices({

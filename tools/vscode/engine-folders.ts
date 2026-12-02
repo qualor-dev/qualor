@@ -126,7 +126,7 @@ const sha256 = (data: Buffer | string): string => createHash('sha256').update(da
 /** SHA-256 of the sorted lines `<path>\0<sha256 of data>\n`. */
 export function treeSha256(files: readonly TreeFile[]): string {
   const lines = files.map((f) => `${f.path}\0${sha256(f.data)}\n`);
-  lines.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  lines.sort(compareCodeUnits);
   return sha256(lines.join(''));
 }
 

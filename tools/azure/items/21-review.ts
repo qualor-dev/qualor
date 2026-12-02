@@ -247,8 +247,8 @@ export function withoutProvider(current: unknown): Record<string, unknown> {
   const organizations = Object.fromEntries(
     Object.entries((c['organizations'] ?? {}) as Record<string, Record<string, unknown>>).map(
       ([id, org]) => {
-        const { reviewStatus: _status, ...rest } = org;
-        void _status;
+        const rest = { ...org };
+        delete rest['reviewStatus'];
         return [id, rest];
       },
     ),

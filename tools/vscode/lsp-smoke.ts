@@ -336,6 +336,13 @@ async function runCase(
   }
 }
 
+/** Why a case cannot run on this machine (the Java or Go it needs is not found), or null. */
+function missingToolchain(c: SmokeCase): string | null {
+  if (c.needs === null) return null;
+  const toolchain = (c.needs === 'java' ? findJava : findGo)(process.env, []);
+  return 'reason' in toolchain ? toolchain.reason : null;
+}
+
 /** Every problem of the CLI in `extensionDir`; prints each case's outcome. */
 export async function lspSmoke(o: {
   extensionDir: string;
@@ -346,13 +353,11 @@ export async function lspSmoke(o: {
 }): Promise<string[]> {
   const problems: string[] = [];
   for (const c of o.cases ?? SMOKE_CASES) {
-    if (c.needs !== null) {
-      const toolchain = (c.needs === 'java' ? findJava : findGo)(process.env, []);
-      if ('reason' in toolchain) {
-        if (o.requireToolchains === true) problems.push(`${c.code}: ${toolchain.reason}`);
-        else process.stdout.write(`skipped ${c.code}: ${toolchain.reason}\n`);
-        continue;
-      }
+    const missing = missingToolchain(c);
+    if (missing !== null) {
+      if (o.requireToolchains === true) problems.push(`${c.code}: ${missing}`);
+      else process.stdout.write(`skipped ${c.code}: ${missing}\n`);
+      continue;
     }
     const found = await runCase(c, {
       extensionDir: o.extensionDir,

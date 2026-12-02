@@ -99,6 +99,8 @@ export interface NoticeInputs {
 
 const RULE = '='.repeat(72);
 const heading = (title: string): string => `${RULE}\n${title}\n${RULE}\n`;
+/** A notice section: its heading, then the text. */
+const section = (title: string, text: string): string => `${heading(title)}\n${text}`;
 
 function pin(installSh: string, name: string): string {
   const value = new RegExp(`^${name}=([^\\s#]+)`, 'm').exec(installSh)?.[1];
@@ -143,9 +145,12 @@ export function vsixNotices(i: NoticeInputs): string {
   const rootLicence = i.rootLicence ?? readFileSync(path.join(REPO_ROOT, 'LICENSE'), 'utf8').trim();
   const v = i.version.text;
   const sections: string[] = [
-    `${heading(`Qualor for VS Code ${v} (${i.kind})`)}\nThe extension and its CLI are MIT-licensed. Qualor's own code is covered by:\n\n${rootLicence}\n`,
-    `${heading('In the extension (dist/extension.js)')}\n${packageBlocks(i.extensionPackages)}`,
-    `${heading("Qualor's CLI (cli/qualor.mjs, cli/wasm/)")}\n${packageBlocks(i.cliPackages)}`,
+    section(
+      `Qualor for VS Code ${v} (${i.kind})`,
+      `The extension and its CLI are MIT-licensed. Qualor's own code is covered by:\n\n${rootLicence}\n`,
+    ),
+    section('In the extension (dist/extension.js)', packageBlocks(i.extensionPackages)),
+    section("Qualor's CLI (cli/qualor.mjs, cli/wasm/)", packageBlocks(i.cliPackages)),
   ];
   if (i.kind === 'universal') {
     sections.push(
@@ -170,20 +175,52 @@ export function vsixNotices(i: NoticeInputs): string {
   const parts = OPENGREP_BUNDLED[kind]
     .map((p) => `- ${p.name} ${p.version} (${p.licence}): ${p.how}`)
     .join('\n');
+  const permissive =
+    kind === 'win32-x64'
+      ? '.'
+      : ' (the GCC runtime under the GCC Runtime Library Exception, ruling L2 in deploy/scanner/NOTICE.md).';
+  const windowsExtras = kind === 'win32-x64' ? `\n\n${WINDOWS_EXTRAS}` : '';
+  const gitleaksModules = ofComponent('gitleaks')
+    .map((e) => `- ${e.name} (${e.licence})`)
+    .join('\n');
+  const pmdJars = i.pmdJars.map((j) => `${j.jar}: ${j.licences.join(', ')}`).join('\n');
   sections.push(
-    `${heading(`OpenGrep ${openGrep} (engines/opengrep)`)}\nLGPL-2.1.\n\n${licence('OPENGREP-LICENSE.txt')}\n\nThe binary also carries these copyleft parts, with source in section 13:\n\n${parts}\n\nThe rest of what the binary carries is permissive${kind === 'win32-x64' ? '.' : ' (the GCC runtime under the GCC Runtime Library Exception, ruling L2 in deploy/scanner/NOTICE.md).'}${kind === 'win32-x64' ? `\n\n${WINDOWS_EXTRAS}` : ''}\n`,
-    `${heading(`ast-grep ${astGrep} (engines/ast-grep)`)}\nMIT.\n\n${licence('AST-GREP-LICENSE')}\n\nIts Rust crates:\n\n${licence('AST-GREP-DEPENDENCIES.txt')}\n\nIts MPL-2.0 crate option-ext is in section 13.\n`,
-    `${heading(`Gitleaks ${gitleaks} (engines/gitleaks)`)}\nMIT, built from source with the Go toolchain.\n\n${licence('GITLEAKS-LICENSE.txt')}\n\nGo:\n\n${licence('GO-LICENSE.txt')}\n\nIts MPL-2.0 Go modules, with source in section 13:\n\n${ofComponent(
-      'gitleaks',
-    )
-      .map((e) => `- ${e.name} (${e.licence})`)
-      .join('\n')}\n`,
-    `${heading(`Ruff ${ruff} (engines/ruff)`)}\nMIT.\n\n${licence('RUFF-LICENSE.txt')}\n\nIts Rust crates:\n\n${licence('RUFF-DEPENDENCIES.txt')}\n`,
-    `${heading('staticcheck (engines/staticcheck)')}\nMIT, built from source with the Go toolchain.\n\n${licence('STATICCHECK-LICENSE.txt')}\n\nGo:\n\n${licence('GO-LICENSE.txt')}\n`,
-    `${heading('sonarjs (engines/sonarjs)')}\neslint-plugin-sonarjs ${sonarjs}, LGPL-3.0.\n\n${licence('ESLINT-PLUGIN-SONARJS-LICENSE.txt')}\n\nIts npm packages:\n\n${licence('SONARJS-DEPENDENCIES.txt')}\n`,
-    `${heading(`PMD ${pmd} (engines/pmd)`)}\n${licence('PMD-LICENSE.txt')}\n\nThe jars in engines/pmd/lib/, each with its licences. Each jar's own META-INF/ carries its notices. Saxon-HE is MPL-2.0; its source is at ${saxonUrl(i.pmdJars)}\n\n${i.pmdJars.map((j) => `${j.jar}: ${j.licences.join(', ')}`).join('\n')}\n`,
-    `${heading("Qualor's runners (engines/sonarjs/run.mjs, worker.mjs, categories.mjs, engines/golang/run.mjs)")}\nMIT, part of Qualor.\n`,
-    `${heading(`Qualor's rules ${rules} (rules/)`)}\nThe rules are not MIT: they are licensed under the PolyForm Shield License 1.0.0. The terms are in rules/LICENSE and rules/NOTICE. You may use, change and share them for any purpose except providing a product that competes with Qualor or with the rules, and anyone you give a copy to must also get the licence terms.\n`,
+    section(
+      `OpenGrep ${openGrep} (engines/opengrep)`,
+      `LGPL-2.1.\n\n${licence('OPENGREP-LICENSE.txt')}\n\nThe binary also carries these copyleft parts, with source in section 13:\n\n${parts}\n\nThe rest of what the binary carries is permissive${permissive}${windowsExtras}\n`,
+    ),
+    section(
+      `ast-grep ${astGrep} (engines/ast-grep)`,
+      `MIT.\n\n${licence('AST-GREP-LICENSE')}\n\nIts Rust crates:\n\n${licence('AST-GREP-DEPENDENCIES.txt')}\n\nIts MPL-2.0 crate option-ext is in section 13.\n`,
+    ),
+    section(
+      `Gitleaks ${gitleaks} (engines/gitleaks)`,
+      `MIT, built from source with the Go toolchain.\n\n${licence('GITLEAKS-LICENSE.txt')}\n\nGo:\n\n${licence('GO-LICENSE.txt')}\n\nIts MPL-2.0 Go modules, with source in section 13:\n\n${gitleaksModules}\n`,
+    ),
+    section(
+      `Ruff ${ruff} (engines/ruff)`,
+      `MIT.\n\n${licence('RUFF-LICENSE.txt')}\n\nIts Rust crates:\n\n${licence('RUFF-DEPENDENCIES.txt')}\n`,
+    ),
+    section(
+      'staticcheck (engines/staticcheck)',
+      `MIT, built from source with the Go toolchain.\n\n${licence('STATICCHECK-LICENSE.txt')}\n\nGo:\n\n${licence('GO-LICENSE.txt')}\n`,
+    ),
+    section(
+      'sonarjs (engines/sonarjs)',
+      `eslint-plugin-sonarjs ${sonarjs}, LGPL-3.0.\n\n${licence('ESLINT-PLUGIN-SONARJS-LICENSE.txt')}\n\nIts npm packages:\n\n${licence('SONARJS-DEPENDENCIES.txt')}\n`,
+    ),
+    section(
+      `PMD ${pmd} (engines/pmd)`,
+      `${licence('PMD-LICENSE.txt')}\n\nThe jars in engines/pmd/lib/, each with its licences. Each jar's own META-INF/ carries its notices. Saxon-HE is MPL-2.0; its source is at ${saxonUrl(i.pmdJars)}\n\n${pmdJars}\n`,
+    ),
+    section(
+      "Qualor's runners (engines/sonarjs/run.mjs, worker.mjs, categories.mjs, engines/golang/run.mjs)",
+      `MIT, part of Qualor.\n`,
+    ),
+    section(
+      `Qualor's rules ${rules} (rules/)`,
+      `The rules are not MIT: they are licensed under the PolyForm Shield License 1.0.0. The terms are in rules/LICENSE and rules/NOTICE. You may use, change and share them for any purpose except providing a product that competes with Qualor or with the rules, and anyone you give a copy to must also get the licence terms.\n`,
+    ),
     sourceCode(i, rows, opengrepRows(i.sources, kind), ofComponent),
   );
   return sections.join('\n');
