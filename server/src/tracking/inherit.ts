@@ -230,14 +230,20 @@ export async function copyChangelogs(
     targetOf.set(insert.inherited_from, targets);
   }
   const write = async (complete: ChangeRow[]): Promise<void> => {
-    const rows = complete.sort(byTime).flatMap(({ at, ...c }) => {
-      void at;
-      return (targetOf.get(c.issue_id) ?? []).map((issueId) => ({
-        ...c,
+    const rows = complete.toSorted(byTime).flatMap((change) =>
+      // `at` only orders the changes; it is not a column of the copy.
+      (targetOf.get(change.issue_id) ?? []).map((issueId) => ({
         id: uuidv7(),
         issue_id: issueId,
-      }));
-    });
+        user_id: change.user_id,
+        analysis_id: change.analysis_id,
+        field: change.field,
+        old_value: change.old_value,
+        new_value: change.new_value,
+        comment: change.comment,
+        created_at: change.created_at,
+      })),
+    );
     for (const chunk of jsonChunks(rows)) {
       await tx.execute(sql`
         INSERT INTO issue_changes (id, issue_id, user_id, analysis_id, field, old_value,
@@ -249,7 +255,7 @@ export async function copyChangelogs(
           created_at timestamptz)`);
     }
   };
-  const sourceIds = [...targetOf.keys()].sort();
+  const sourceIds = [...targetOf.keys()].sort(compare);
   for (let start = 0; start < sourceIds.length; start += sourceChunk) {
     const ids = sourceIds.slice(start, start + sourceChunk);
     let after: { issueId: string; id: string } | null = null;

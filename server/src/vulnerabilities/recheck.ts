@@ -1,7 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { asc, inArray, sql, type SQL } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
-import { isOsPackageType, OS_PACKAGE_TYPES } from '@qualor/shared';
+import { compareCodeUnits, isOsPackageType, OS_PACKAGE_TYPES } from '@qualor/shared';
 import { z } from 'zod';
 import type { Config } from '../config';
 import { jsonChunks, textList, uuidList } from '../db/bulk';
@@ -65,12 +65,12 @@ const scopeSchema = z.union([
 export function scopeOf(payload: unknown): RecheckScope {
   const parsed = scopeSchema.safeParse(payload);
   if (!parsed.success || 'all' in parsed.data) return { all: true };
-  return { projectIds: [...new Set(parsed.data.projectIds)].sort() };
+  return { projectIds: [...new Set(parsed.data.projectIds)].sort(compareCodeUnits) };
 }
 
 function mergeScopes(a: RecheckScope, b: RecheckScope): RecheckScope {
   if ('all' in a || 'all' in b) return { all: true };
-  return { projectIds: [...new Set([...a.projectIds, ...b.projectIds])].sort() };
+  return { projectIds: [...new Set([...a.projectIds, ...b.projectIds])].sort(compareCodeUnits) };
 }
 
 /**
@@ -141,7 +141,7 @@ export interface RecheckDeps {
   /** Tests substitute Trivy. */
   runner?: TrivyRunner;
   now?: () => Date;
-  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'> | undefined;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
   /** Tests make chunks small: components per SBOM. */
   chunk?: { components?: number };
   /** Tests only: how long to wait for the local copy's lock (default LOCAL_LOCK_WAIT_MS). */
@@ -226,8 +226,7 @@ interface Run {
 
 /** What a run answers when the server's stop ended it (before a step, or by killing Trivy). */
 const STOPPED = 'stopped';
-const stopping = (of: { shutdown?: AbortSignal | undefined }): boolean =>
-  of.shutdown?.aborted === true;
+const stopping = (of: { shutdown?: AbortSignal }): boolean => of.shutdown?.aborted === true;
 
 interface Counts {
   projects: number;
@@ -756,7 +755,7 @@ const ignoreList = z.array(z.unknown()).catch([]);
  * this depends on `expiresAt: z.iso.date()` in the report schema (dependencyIgnoreSchema in
  * packages/shared), which lets nothing else in; a date-time here would count as unreadable.
  */
-export function ignoreActive(entry: { expiresAt?: string | undefined }, now: Date): boolean {
+export function ignoreActive(entry: { expiresAt?: string }, now: Date): boolean {
   if (entry.expiresAt === undefined) return true;
   const end = Date.parse(`${entry.expiresAt}T00:00:00Z`);
   return !Number.isNaN(end) && now.getTime() < end;
@@ -1238,7 +1237,9 @@ function checkedCounts(
       invalid: counts.invalid.size,
       trivyFailed,
       overBudget,
-      unsupported: [...(run?.unsupported ?? [])].sort().slice(0, MAX_UNSUPPORTED_NAMED),
+      unsupported: [...(run?.unsupported ?? [])]
+        .sort(compareCodeUnits)
+        .slice(0, MAX_UNSUPPORTED_NAMED),
     },
   };
 }

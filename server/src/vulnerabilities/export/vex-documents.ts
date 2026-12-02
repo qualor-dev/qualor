@@ -221,10 +221,10 @@ function cycloneDxVulnerability(group: EntryGroup, link: (purl: string) => strin
   ];
   const severity = group
     .map((e) => e.severity)
-    .reduce((a, b) => (SEVERITIES.indexOf(b) < SEVERITIES.indexOf(a) ? b : a));
+    .reduce((a, b) => (SEVERITIES.indexOf(b) < SEVERITIES.indexOf(a) ? b : a), first.severity);
   const dates = group
     .flatMap((e) => (e.decidedAt === null ? [] : [e.decidedAt.toISOString()]))
-    .sort();
+    .sort(compare);
   const advisories = distinct(group.map((e) => e.primaryUrl));
   const recommendation = recommendationOf(group);
   const authors = distinct(group.map((e) => e.decidedBy));

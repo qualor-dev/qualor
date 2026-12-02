@@ -153,7 +153,7 @@ async function trackVersions(
     .where(eq(projectVersions.projectId, projectId));
   const decisions = computeTracking(rows, settings.versionRule);
   return rows
-    .sort((a, b) => b.analyzedAt.getTime() - a.analyzedAt.getTime() || compare(b.id, a.id))
+    .toSorted((a, b) => b.analyzedAt.getTime() - a.analyzedAt.getTime() || compare(b.id, a.id))
     .map((row) => {
       const decision = decisions.get(row.id);
       if (decision === undefined) {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { effectiveCwe } from '@qualor/shared';
+import { compareCodeUnits, effectiveCwe } from '@qualor/shared';
 import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Db, Executor } from '../db/client';
 import {
@@ -69,7 +69,7 @@ function abortCheck(signal: AbortSignal | undefined): void {
  */
 function fixedVersionsOf(values: readonly (string | null)[]): string[] {
   const versions = values.flatMap((v) => (v === null ? [] : v.split(/,\s*/)));
-  return [...new Set(versions.filter((v) => v !== ''))].sort();
+  return [...new Set(versions.filter((v) => v !== ''))].sort(compareCodeUnits);
 }
 
 /** A JS array as one bound parameter (a bare array would be spread into a value list). */

@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@qualor/shared';
 import { inArray, sql } from 'drizzle-orm';
 import { uuidList } from '../../db/bulk';
 import type { Executor } from '../../db/client';
@@ -142,7 +143,7 @@ async function deliverFound(
 ): Promise<number> {
   const deliveries: NewDelivery[] = [];
   // In id order: the subscriptions are locked FOR KEY SHARE until this transaction commits.
-  for (const projectId of [...listed.keys()].sort()) {
+  for (const projectId of [...listed.keys()].sort(compareCodeUnits)) {
     const project = facts.get(projectId);
     const rows = listed.get(projectId);
     if (project === undefined || rows === undefined) continue;

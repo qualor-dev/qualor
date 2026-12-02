@@ -1,4 +1,4 @@
-import type { ScmProvider } from '@qualor/shared';
+import { compareCodeUnits, type ScmProvider } from '@qualor/shared';
 import { and, asc, eq, gt, ilike, inArray, isNull, or } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -306,7 +306,7 @@ export async function projectDtos(
             projectRole: roles.projectRoles.get(p.id) ?? null,
           }),
         ),
-      ].sort(),
+      ].sort(compareCodeUnits),
       autoFix: {
         available: autoFixAvailable,
         enabled: projectAutoFixEnabled(llmSettings, p),

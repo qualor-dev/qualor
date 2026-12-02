@@ -412,8 +412,10 @@ async function readChanges(pass: Pass): Promise<void> {
 /** The MR's target for an installed version (B3): the lowest of its lockfiles'; null without one. */
 function targetOf(row: DependencyFixRow, scheme: VersionScheme, installed: string): string | null {
   const own = row.targets.filter((t) => sameVersion(scheme, t.installed, installed));
-  if (own.length === 0) return row.targets.length === 0 ? row.targetVersion : null;
-  return own.reduce((low, t) => (isGreater(scheme, low.target, t.target) ? t : low)).target;
+  const [first, ...others] = own;
+  if (first === undefined) return row.targets.length === 0 ? row.targetVersion : null;
+  return others.reduce((low, t) => (isGreater(scheme, low.target, t.target) ? t : low), first)
+    .target;
 }
 
 /**
