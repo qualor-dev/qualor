@@ -171,10 +171,13 @@ describe('links from Qualor', () => {
     qualor.handleUri(
       link({ server: 'https://qualor.example', project: 'demo', path: 'app.py', line: '2' }),
     );
+    // The editor becomes active a moment before showTextDocument's selection lands.
     await waitFor(
-      () => vscode.window.activeTextEditor?.document.uri.path.endsWith('/app.py') === true,
+      () =>
+        vscode.window.activeTextEditor?.document.uri.path.endsWith('/app.py') === true &&
+        vscode.window.activeTextEditor.selection.active.line === 1,
       10_000,
-      'app.py in the editor',
+      'app.py in the editor, at line 2',
     );
     assert.equal(vscode.window.activeTextEditor?.selection.active.line, 1);
     assert.equal(vscode.window.activeTextEditor?.selection.active.character, 0);
@@ -193,9 +196,11 @@ describe('links from Qualor', () => {
         }),
       );
       await waitFor(
-        () => vscode.window.activeTextEditor?.document.uri.path.endsWith('/+page.svelte') === true,
+        () =>
+          vscode.window.activeTextEditor?.document.uri.path.endsWith('/+page.svelte') === true &&
+          vscode.window.activeTextEditor.selection.active.line === 1,
         10_000,
-        '+page.svelte in the editor',
+        '+page.svelte in the editor, at line 2',
       );
       assert.equal(vscode.window.activeTextEditor?.selection.active.line, 1);
     } finally {
