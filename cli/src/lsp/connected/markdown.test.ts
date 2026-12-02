@@ -564,12 +564,14 @@ describe('sanitizeMarkdown', () => {
    */
   const BRACKETS = new Set(['[', '![', '[a](', '[]', '[a]', '\\[', '[a\\](']);
   it.each(SHAPES)(
-    'sanitises %s at the limit in under 200 ms, into at most 4.5 x the limit, which marked lexes in under 100 ms',
+    'sanitises %s at the limit in under 200 ms, into at most 4.5 x the limit, which marked lexes in under 250 ms',
     (name, input) => {
       const [ms, out] = fastest(() => sanitizeMarkdown(input));
       expect(ms, `sanitising ${name}`).toBeLessThan(200);
       expect(out.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
-      const bound = BRACKETS.has(name) ? 1000 : 100;
+      // 250 ms: marked lexes the longest linear outputs in about 105 ms on a GitHub runner (0.18.0's
+      // first CI run); a quadratic shape at this size takes seconds.
+      const bound = BRACKETS.has(name) ? 1000 : 250;
       const [lexMs] = fastest(() => Lexer.lex(out));
       expect(lexMs, `lex of ${name}`).toBeLessThan(bound);
       const found = audit(out);

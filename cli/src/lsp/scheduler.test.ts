@@ -385,13 +385,11 @@ describe('carryOver', () => {
   it('drops the same-file secondary locations of a finding it moves', () => {
     const text = lines('a();', 'b();', 'c();', ...BLOCK, 'i();', 'j();');
     const other = { path: 'src/other.js', startLine: 5, message: 'sink' };
+    // On win32 'src\app.js' names this file; elsewhere the backslash is part of another file's name.
+    const backslashed = { path: 'src\\app.js', startLine: 9, message: 'step' };
     const traced: ReportFinding = {
       ...located(text, 'qualor', 'js.taint', 6),
-      secondaryLocations: [
-        { path: PATH, startLine: 2, message: 'source' },
-        other,
-        { path: 'src\\app.js', startLine: 9, message: 'step' },
-      ],
+      secondaryLocations: [{ path: PATH, startLine: 2, message: 'source' }, other, backslashed],
     };
     const previous = local(traced);
     // Kept at its own line: every secondary location stays.
@@ -401,7 +399,9 @@ describe('carryOver', () => {
     // Moved: the ones in this file would point at old lines until the next full run.
     const moved = carryOver(previous, `new();\n${text}`, 'qualor');
     expect(moved[0]?.finding.location?.startLine).toBe(7);
-    expect(moved[0]?.finding.secondaryLocations).toEqual([other]);
+    expect(moved[0]?.finding.secondaryLocations).toEqual(
+      process.platform === 'win32' ? [other] : [other, backslashed],
+    );
   });
 
   it('drops a finding whose line is edited, wherever it would have moved', () => {
