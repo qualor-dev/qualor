@@ -311,7 +311,8 @@ function publishVscode(v: Version, kinds: readonly VsixKind[], d: ExtensionsDeps
 function jsonField(res: HttpResponse, field: string, what: string): string {
   if (res.status < 200 || res.status >= 300) {
     const body = res.body.trim().slice(0, 500);
-    throw new Error(`${what} failed with HTTP ${res.status}${body === '' ? '' : `: ${body}`}`);
+    const detail = body === '' ? '' : `: ${body}`;
+    throw new Error(`${what} failed with HTTP ${res.status}${detail}`);
   }
   let data: unknown;
   try {
@@ -528,11 +529,9 @@ export function reportLines(outcomes: readonly Outcome[]): string[] {
   const lines = ['Marketplace:'];
   for (const o of outcomes) lines.push(`  ${o.extension}: ${o.status}: ${o.detail}`);
   for (const o of outcomes) {
-    if (o.status === 'failed')
-      lines.push(`::error::${escapeCommand(`${o.extension}: ${o.detail}`)}`);
-    if (o.status === 'skipped') {
-      lines.push(`::notice::${escapeCommand(`${o.extension}: ${o.detail}`)}`);
-    }
+    const said = escapeCommand(`${o.extension}: ${o.detail}`);
+    if (o.status === 'failed') lines.push(`::error::${said}`);
+    if (o.status === 'skipped') lines.push(`::notice::${said}`);
   }
   return lines;
 }
