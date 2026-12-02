@@ -132,7 +132,7 @@ function readHunk(
     const body = lines[next];
     if (body === undefined) return null;
     next += 1;
-    if (body.charAt(0) === '\\') continue;
+    if (body.startsWith('\\')) continue;
     const row = readRow(body, cursor, added);
     if (row === null) return null;
     rows.push(row);

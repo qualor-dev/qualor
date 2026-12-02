@@ -179,7 +179,7 @@ const WINDOW_TOO_SMALL = (words: Words): string =>
 const SKIPPED_OTHER = 'AI review did not run.';
 const REASON = 'Reason:';
 /** A code of Qualor's own that a skip carries (`SNAPSHOT_INVALID`, `consent_outdated`): never content. */
-const DETAIL_CODE = /^[A-Za-z0-9_]{1,64}$/;
+const DETAIL_CODE = /^\w{1,64}$/;
 
 /** Why a review failed. */
 const FAILED: Record<ReviewFailureReason, string> = {

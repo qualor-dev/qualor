@@ -601,7 +601,7 @@ function windowsOf(change: SliceInput, total: number, context: number): [number,
     spans.push([after - context + 1, after + context]);
   }
   const windows: [number, number][] = [];
-  for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) {
+  for (const [from, to] of spans.toSorted((a, b) => a[0] - b[0])) {
     const lo = Math.max(1, from);
     const hi = Math.min(total, to);
     if (lo > hi) continue;

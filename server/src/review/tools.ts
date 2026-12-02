@@ -313,7 +313,7 @@ const ARGUMENT_HINTS: Record<string, string> = {
 };
 
 /** The arguments an issue names, each with what it should be. */
-function namedArguments(issue: z.ZodIssue): { name: string; hint: string | undefined }[] {
+function namedArguments(issue: z.core.$ZodIssue): { name: string; hint: string | undefined }[] {
   if (issue.code === 'unrecognized_keys') {
     return issue.keys.map((key) => ({
       name: key.slice(0, 40).replace(/[^\w-]/g, '?'),

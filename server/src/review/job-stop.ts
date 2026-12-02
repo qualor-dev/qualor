@@ -77,7 +77,7 @@ export function stopCheck(
         .from(projects)
         .where(eq(projects.id, run.projectId));
       const active = project === undefined ? null : reviewActive(settings, project);
-      if (active === null || !active.active) {
+      if (!active?.active) {
         state.stop = { kind: 'inactive', detail: active?.reason ?? 'project_deleted' };
       } else if (!sameProvider(reviewProvider(settings), provider)) {
         state.stop = { kind: 'inactive', detail: 'provider_changed' };

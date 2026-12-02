@@ -37,6 +37,29 @@ export type Decision =
 const clockOf = (deps: Pick<ReviewJobDeps, 'now'>): SQL =>
   deps.now === undefined ? sql`now()` : sql`${deps.now().toISOString()}::timestamptz`;
 
+/** The run, locked, and whether its deadline has passed; undefined when the run is gone. */
+async function lockRun(
+  deps: ReviewJobDeps,
+  runId: string,
+  tx: Executor,
+): Promise<{ run: typeof reviewRuns.$inferSelect; due: boolean } | undefined> {
+  // A run's branch never changes. Its decoration lock is taken before the run's row, as
+  // ingestion takes them: an end here and its decoration are one step (run-ends.ts).
+  const [ref] = await tx
+    .select({ branchId: reviewRuns.branchId })
+    .from(reviewRuns)
+    .where(eq(reviewRuns.id, runId));
+  if (ref === undefined) return undefined;
+  await lockBranchQueue(tx, ref.branchId);
+  const clock = clockOf(deps);
+  const [found] = await tx
+    .select({ run: reviewRuns, due: sql<boolean>`${reviewRuns.deadlineAt} <= ${clock}` })
+    .from(reviewRuns)
+    .where(eq(reviewRuns.id, runId))
+    .for('update');
+  return found;
+}
+
 /**
  * Steps 1 to 5: decides, holding the run's row, whether the run starts, waits on or ends; a run
  * that ends here is decorated in the same transaction. A run that starts is reviewed.
@@ -46,20 +69,7 @@ export async function decideStart(
   runId: string,
   tx: Executor,
 ): Promise<Decision> {
-  // A run's branch never changes. Its decoration lock is taken before the run's row, as
-  // ingestion takes them: an end here and its decoration are one step (run-ends.ts).
-  const [ref] = await tx
-    .select({ branchId: reviewRuns.branchId })
-    .from(reviewRuns)
-    .where(eq(reviewRuns.id, runId));
-  if (ref === undefined) return { kind: 'none' };
-  await lockBranchQueue(tx, ref.branchId);
-  const clock = clockOf(deps);
-  const [found] = await tx
-    .select({ run: reviewRuns, due: sql<boolean>`${reviewRuns.deadlineAt} <= ${clock}` })
-    .from(reviewRuns)
-    .where(eq(reviewRuns.id, runId))
-    .for('update');
+  const found = await lockRun(deps, runId, tx);
   if (found === undefined) return { kind: 'none' };
   const { run, due } = found;
   const from: ReviewRunStatus[] = [run.status];

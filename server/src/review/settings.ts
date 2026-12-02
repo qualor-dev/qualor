@@ -88,7 +88,7 @@ export function consentModels(consent: Pick<ReviewConsent, 'model' | 'models'>):
  */
 export function acknowledgesProvider(
   provider: ReviewProvider,
-  acknowledged: { host: string; model: string; models?: readonly string[] | undefined },
+  acknowledged: { host: string; model: string; models?: readonly string[] },
 ): boolean {
   return (
     acknowledged.host.toLowerCase() === provider.host.toLowerCase() &&

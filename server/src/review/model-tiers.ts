@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@qualor/shared';
 import type { ReviewTier } from '../db/schema';
 import { MODEL_TIERS, ownModel, type StoredProvider } from '../llm/settings';
 import type { ReviewRole } from './prompts';
@@ -32,7 +33,8 @@ export function tierModels(provider: TierModels): { tier: ModelTier; model: stri
 }
 
 /** A list of models as a set: each once, sorted. */
-export const modelSet = (models: readonly string[]): string[] => [...new Set(models)].sort();
+export const modelSet = (models: readonly string[]): string[] =>
+  [...new Set(models)].sort(compareCodeUnits);
 
 /** Whether two lists name the same set of models, whatever their order and repeats. */
 export function sameModels(a: readonly string[], b: readonly string[]): boolean {
