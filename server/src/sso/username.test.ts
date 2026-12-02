@@ -25,6 +25,16 @@ describe('deriveUsername (sso-scim.md §8.4)', () => {
     expect(withSuffix('a'.repeat(64), 20)).toBe('a'.repeat(61) + '-20');
   });
 
+  it('is linear on a long run of dots and dashes', () => {
+    const start = Date.now();
+    expect(
+      deriveUsername({ username: `${'.'.repeat(50_000)}x${'-.'.repeat(25_000)}!`, email: null }),
+    ).toBe('x');
+    expect(deriveUsername({ username: '.'.repeat(50_000), email: null })).toBe('user');
+    expect(withSuffix(`a${'.-'.repeat(25_000)}`, 2)).toBe('a-2');
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
   it('trims a . or - left at the cut before the suffix', () => {
     const base = 'a'.repeat(60) + '.bcd';
     expect(base).toHaveLength(64);

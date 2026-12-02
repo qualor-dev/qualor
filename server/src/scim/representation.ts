@@ -1,5 +1,6 @@
 import type { ScimName } from '../db/schema';
 import { ScimError } from './errors';
+import { trimTrailingSlashes } from '../http/trailing-slash';
 
 /** The JSON of sso-scim.md §12.1, §12.4 and §12.7 (RFC 7643, RFC 7644). */
 
@@ -15,7 +16,7 @@ export const MAX_RESULTS = 100;
 /** `<QUALOR_PUBLIC_URL>/api/v0/ee/scim/v2`; without a public URL a SCIM answer cannot name itself. */
 export function scimBaseUrl(publicUrl: string | null): string {
   if (publicUrl === null) throw new ScimError(500, null, 'Set QUALOR_PUBLIC_URL');
-  return `${publicUrl.replace(/\/+$/, '')}/api/v0/ee/scim/v2`;
+  return `${trimTrailingSlashes(publicUrl)}/api/v0/ee/scim/v2`;
 }
 
 export interface ScimMeta {

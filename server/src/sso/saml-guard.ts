@@ -164,8 +164,14 @@ export function decodeSamlResponse(
 
 /** A leading XML declaration: version 1.0, UTF-8 if an encoding is named, standalone yes or no. */
 const DECLARATION = /^<\?xml(\s[^<>?]*)\?>/;
-const DECLARATION_BODY =
-  /^\s+version\s*=\s*(["'])1\.0\1(?:\s+encoding\s*=\s*(["'])([A-Za-z][A-Za-z0-9._-]*)\2)?(?:\s+standalone\s*=\s*(["'])(?:yes|no)\4)?\s*$/;
+const DECLARATION_EQUALS = String.raw`\s*=\s*`;
+const DECLARATION_VERSION = String.raw`version${DECLARATION_EQUALS}(["'])1\.0\1`;
+const DECLARATION_ENCODING = String.raw`\s+encoding${DECLARATION_EQUALS}(["'])([A-Za-z][A-Za-z0-9._-]*)\2`;
+const DECLARATION_STANDALONE = String.raw`\s+standalone${DECLARATION_EQUALS}(["'])(?:yes|no)\4`;
+// Groups: 1 the version's quote, 2 the encoding's quote, 3 the encoding, 4 the standalone's quote.
+const DECLARATION_BODY = new RegExp(
+  String.raw`^\s+${DECLARATION_VERSION}(?:${DECLARATION_ENCODING})?(?:${DECLARATION_STANDALONE})?\s*$`,
+);
 
 /** A leading declaration is version 1.0, and UTF-8 when it names an encoding. */
 function declarationOk(decl: RegExpExecArray): boolean {

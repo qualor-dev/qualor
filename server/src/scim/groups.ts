@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '@qualor/shared';
 import { and, asc, count, eq, inArray, isNotNull, ne, sql, type SQL } from 'drizzle-orm';
 import { isStorableText } from '../audit/canonical';
 import { SYSTEM_ACTOR } from '../audit/recorder';
@@ -263,7 +264,7 @@ async function removeMembers(tx: Executor, groupId: string, ids: readonly string
  */
 async function syncPeople(tx: Executor, caller: ScimCaller, ids: Iterable<string>): Promise<void> {
   if (caller.connection.parsed.config.groupSource !== 'scim') return;
-  const sorted = [...new Set(ids)].sort();
+  const sorted = [...new Set(ids)].sort(compareCodeUnits);
   if (sorted.length === 0) return;
   await lockPeople(tx, sorted);
   const persons = await people(tx, sorted);
