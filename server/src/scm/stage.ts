@@ -25,7 +25,7 @@ export const scmStage: IngestionStage = {
       .innerJoin(scmConnections, eq(scmConnections.id, projects.scmConnectionId))
       .where(eq(projects.id, ctx.project.id));
     // github.md §5.1: only through a connection of the report's own provider.
-    if (!mapping || mapping.ref === null || mapping.provider !== provider) return;
+    if (!mapping?.ref || mapping.provider !== provider) return;
     await enqueueDecoration(ctx.tx, {
       analysisId: ctx.analysisId,
       branchId: ctx.branch.id,

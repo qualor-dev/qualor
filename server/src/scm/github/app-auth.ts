@@ -6,6 +6,7 @@ import {
   timingSafeEqual,
   type KeyObject,
 } from 'node:crypto';
+import { compareCodeUnits } from '@qualor/shared';
 
 /** github.md §2.2: a private key PEM is at most this long ... */
 export const MAX_PRIVATE_KEY_BYTES = 16 * 1024;
@@ -16,7 +17,7 @@ export const MIN_RSA_BITS = 2048;
  * (GitHub answers it as a JSON number). The database CHECK (`^[0-9]{1,20}$`) is broader; the API
  * and the client hold this one. Use {@link isGitHubAppId}, which also checks the safe range.
  */
-export const GITHUB_APP_ID = /^[1-9][0-9]{0,15}$/;
+export const GITHUB_APP_ID = /^[1-9]\d{0,15}$/;
 
 export function isGitHubAppId(value: string): boolean {
   return GITHUB_APP_ID.test(value) && Number.isSafeInteger(Number(value));
@@ -156,7 +157,7 @@ export function tokenCacheKey(parts: {
   if (parts.permissions) {
     const granted = Object.entries(parts.permissions)
       .map(([name, access]) => `${name}=${access}`)
-      .sort()
+      .sort(compareCodeUnits)
       .join(',');
     scope = `perm:${granted}`;
   }

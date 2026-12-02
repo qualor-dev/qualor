@@ -951,7 +951,7 @@ describe('pull requests, threads and statuses (sub-plan 4)', () => {
       // Both are kept, each with its id: the higher one is the newer status.
       const listed = await client.iterationStatuses(repo().id, pullRequest.id, 1);
       expect(listed.map((s) => s.state).sort()).toEqual(['failed', 'succeeded']);
-      const newest = listed.reduce((a, b) => (b.id > a.id ? b : a));
+      const newest = listed.reduce((a, b) => (b.id > a.id ? b : a), listed[0]!);
       expect(newest).toEqual({
         ...STATUS,
         id: newest.id,

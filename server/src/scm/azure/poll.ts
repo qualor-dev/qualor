@@ -146,7 +146,7 @@ async function recordHookState(
 ): Promise<void> {
   const clear = () => clearScmProblem(deps.db, connection.id, SCM_HOOK_PROBLEM_CODES);
   const refs = await mappedRepositoryRefs(deps.db, connection.id);
-  if (refs.length === 0 || deps.publicUrl === null || !deps.publicUrl.startsWith('https://')) {
+  if (refs.length === 0 || !deps.publicUrl?.startsWith('https://')) {
     await clear();
     return;
   }

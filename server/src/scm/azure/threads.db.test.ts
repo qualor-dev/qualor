@@ -163,7 +163,7 @@ describe('Azure DevOps inline threads (Azure sub-plan 4, task 6)', () => {
   const writesOf = () => requestsOf().filter((r) => !r.startsWith('GET'));
   /** Writes to a thread (not to the summary's comment). */
   const threadWrites = () =>
-    writesOf().filter((w) => /\/threads\/\d+/.test(w) && !/comments\/1$/.test(w));
+    writesOf().filter((w) => /\/threads\/\d+/.test(w) && !w.endsWith('comments/1'));
   const decorate = () => runDecorations(h, decorationDeps(h));
   const person = (threadId: number, content = 'A person replied'): FakeAzureComment => ({
     id: threadId * 100,
@@ -204,7 +204,7 @@ describe('Azure DevOps inline threads (Azure sub-plan 4, task 6)', () => {
     await s.ingest([{ path: 'src/a.ts', line: 3 }]);
     await decorate();
     expect(s.ownThreads()).toHaveLength(1);
-    expect(writesOf().filter((w) => /threads$/.test(w))).toEqual([]);
+    expect(writesOf().filter((w) => w.endsWith('threads'))).toEqual([]);
   });
 
   it('counts a context line, a deleted file, a binary file and a file over 1 MiB as unplaced', async () => {
@@ -926,7 +926,7 @@ describe('Azure DevOps inline threads (Azure sub-plan 4, task 6)', () => {
     fake.clearRequests();
     await decorate();
     expect(s.ownThreads()).toHaveLength(1);
-    expect(writesOf().filter((w) => /threads$/.test(w))).toEqual([]);
+    expect(writesOf().filter((w) => w.endsWith('threads'))).toEqual([]);
   });
 
   it('does not count AI threads in the summary’s "commented inline"', async () => {

@@ -308,7 +308,7 @@ export const GITLAB_SHAPES = {
 } as const;
 
 /** scm.md §4.2–§4.3: a GitLab merge request IID, 1–10 digits (the only form sent in a path). */
-export const GITLAB_MR_IID = /^[0-9]{1,10}$/;
+export const GITLAB_MR_IID = /^\d{1,10}$/;
 /** A discussion id: GitLab makes them of 40 hex digits; 1–64 are the only forms sent in a path. */
 const DISCUSSION_ID = /^[0-9a-f]{1,64}$/;
 
@@ -875,7 +875,7 @@ export class GitLabClient {
         if (
           err instanceof GitLabError &&
           err.status === 400 &&
-          /^Cannot transition status/.test(err.gitlabMessage ?? '')
+          (err.gitlabMessage ?? '').startsWith('Cannot transition status')
         ) {
           return 'unchanged';
         }

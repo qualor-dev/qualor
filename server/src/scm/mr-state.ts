@@ -184,7 +184,7 @@ export async function readMergeRequestState(
     .from(projects)
     .innerJoin(scmConnections, eq(scmConnections.id, projects.scmConnectionId))
     .where(eq(projects.id, projectId));
-  if (!found || found.ref === null) return null;
+  if (!found?.ref) return null;
   const { connection, organizationId } = found;
   const { runtime, scm } = deps;
   let ask: Ask | null;

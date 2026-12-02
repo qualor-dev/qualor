@@ -536,7 +536,7 @@ async function postAiThreads(
     const place = places.byPath.get(issue.path);
     // No place on the diff: listed in the summary (a low one never is: `result` keeps only the
     // severities that get a thread for themselves). The findings to create are the review's (`ai`).
-    if (ai === null || place === undefined || !place.added.has(issue.anchorLine)) {
+    if (ai === null || !place?.added.has(issue.anchorLine)) {
       notPosted.add(issue);
       continue;
     }
