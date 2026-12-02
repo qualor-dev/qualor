@@ -6,6 +6,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-02
+
 ### Added
 
 - Qualor for VS Code: the server's open issues on the files you open, local checks while you type and
@@ -59,6 +61,11 @@ All notable changes to Qualor are listed here, newest first. The format follows
   default, so a Django app's `tests.py`, a Python `tests/` package and a .NET repository's `test/` or
   `tests/` projects are no longer scanned as main code
   ([Languages and analyzers](docs/guide/languages-and-analyzers.md#what-is-scanned)).
+
+### Security
+
+- `qualor/scanner` and the VS Code extension: the `sonarjs` engine and the HTML and CSS linters use
+  minimatch 11.0.7 (was 11.0.3), which fixes GHSA-cf2h-pxjq-68xw.
 
 ## [0.17.1] - 2026-11-30
 

@@ -78,8 +78,8 @@ describe('httpConnectedApi', () => {
   });
 
   it('reads the version and sends the bearer', async () => {
-    const { fake, api } = await setup({ version: '0.18.1' });
-    await expect(api.version()).resolves.toBe('0.18.1');
+    const { fake, api } = await setup({ version: '7.1.1' });
+    await expect(api.version()).resolves.toBe('7.1.1');
     expect(fake.requests[0]!.headers.authorization).toBe(`Bearer ${fake.token}`);
   });
 
