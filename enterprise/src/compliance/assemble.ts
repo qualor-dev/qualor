@@ -21,11 +21,7 @@ export function categoriesOf(
   severity: string,
 ): string[] {
   return standard.categories
-    .filter(
-      (c) =>
-        c.cwe.some((n) => cwe.includes(n)) ||
-        (c.severities !== undefined && c.severities.includes(severity)),
-    )
+    .filter((c) => c.cwe.some((n) => cwe.includes(n)) || c.severities?.includes(severity) === true)
     .map((c) => c.id);
 }
 
