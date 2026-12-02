@@ -198,7 +198,7 @@ gate and the AI assistant come with you. It works without a server too, and in V
 Windsurf.
 
 <p align="center">
-  <img src="docs/screenshots/vscode.png" width="100%" alt="Qualor in VS Code: a TypeScript file with its findings underlined, the hover of Qualor's map(parseInt) rule explaining that it returns [1, NaN, NaN], and the Problems panel with a leaked GitHub token, an OS command to review, identical if and else branches and the parseInt finding">
+  <img src="docs/screenshots/vscode.png" width="100%" alt="Qualor in VS Code, signed in to a Qualor server: the Qualor view with the server, project and branch, the failed quality gate with 4 issues on new code, and the branch's four issues; the TypeScript file with those issues underlined and the hover of Qualor's map(parseInt) rule; the Problems panel with a leaked GitHub token, request data reaching a shell command, identical if and else branches and the parseInt finding">
 </p>
 
 Install it from the
