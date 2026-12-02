@@ -558,9 +558,9 @@ describe('sanitizeMarkdown', () => {
   ];
   /**
    * marked's reflink pre-pass tries a label of up to 999 escapes at every `[` of the output, even an
-   * escaped one: linear, but about 5 microseconds per `[` (300-400 ms for 64 KiB of `[` here). Leaving
-   * `[` unescaped is not safe, so these shapes get a higher bound, with room for a slower CI host (an
-   * accepted residual; the webview may cap its own input later).
+   * escaped one: linear, but about 5 microseconds per `[` (300-400 ms for 64 KiB of `[` here, 1.3 s in
+   * CI's test job under coverage). Leaving `[` unescaped is not safe, so these shapes get a higher
+   * bound (an accepted residual; the webview may cap its own input later).
    */
   const BRACKETS = new Set(['[', '![', '[a](', '[]', '[a]', '\\[', '[a\\](']);
   it.each(SHAPES)(
@@ -571,7 +571,7 @@ describe('sanitizeMarkdown', () => {
       expect(out.length).toBeLessThanOrEqual(4.5 * MAX_MARKDOWN_CHARS);
       // 250 ms: marked lexes the longest linear outputs in 100 to 130 ms on a GitHub runner (CI,
       // 2026-12-02); a quadratic shape at this size takes seconds.
-      const bound = BRACKETS.has(name) ? 1000 : 250;
+      const bound = BRACKETS.has(name) ? 3000 : 250;
       const [lexMs] = fastest(() => Lexer.lex(out));
       expect(lexMs, `lex of ${name}`).toBeLessThan(bound);
       const found = audit(out);
