@@ -15,7 +15,7 @@ export function parseRuffVersion(stdout: string): string | null {
 export const isRuffVariable = (name: string): boolean => /^RUFF_/i.test(name);
 
 /** A Ruff rule code as SARIF `ruleId`. */
-const RULE_CODE = /^[A-Z]{1,5}[0-9]{1,4}$/;
+const RULE_CODE = /^[A-Z]{1,5}\d{1,4}$/;
 /** Codes that report on the file, not the code: E902 (the file could not be read). */
 const NOT_FINDINGS = new Set(['E902']);
 

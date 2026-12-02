@@ -78,6 +78,11 @@ describe('phpDependencies (config.md §6, plan 9A decision 2)', () => {
         'composer.json config.vendor-dir must be a relative path inside the repository',
       ],
       [
+        // A long run of slashes before another character must not make the check slow.
+        composer({ config: { 'vendor-dir': `${'/'.repeat(50_000)}x` } }),
+        'composer.json config.vendor-dir must be a relative path inside the repository',
+      ],
+      [
         composer({ config: { 'vendor-dir': 3 } }),
         'composer.json config.vendor-dir must be a relative path inside the repository',
       ],

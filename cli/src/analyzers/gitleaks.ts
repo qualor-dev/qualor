@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { isUrl, type QualorConfig } from '@qualor/shared';
+import { compareCodeUnits, isUrl, type QualorConfig } from '@qualor/shared';
 import { real, staysInside, within } from './binary';
 import type { ScopeFile } from '../discovery/discover';
 import { gitleaksExtends, MAX_GITLEAKS_CONFIG_BYTES } from './gitleaks-config';
@@ -18,7 +18,7 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 /** `gitleaks version` prints `8.30.1` (some builds `v8.30.1`). */
 export function parseGitleaksVersion(stdout: string): string | null {
-  return /v?(\d+\.\d+\.\d+\S*)/.exec(stdout.trim())?.[1] ?? null;
+  return /v?(?<!\d)(\d+\.\d+\.\d+\S*)/.exec(stdout.trim())?.[1] ?? null;
 }
 
 const exists = (file: string): boolean => {
@@ -204,7 +204,7 @@ export function gitleaksRepoFiles(root: string, config: QualorConfig, env: Env):
   const ignore = rootFile(root, '.gitleaksignore');
   if (typeof ignore === 'string') found.push(ignore);
   const rel = (file: string) => path.relative(root, file).split(path.sep).join('/');
-  return [...new Set(found.map(rel))].sort();
+  return [...new Set(found.map(rel))].sort(compareCodeUnits);
 }
 
 async function prepare(ctx: AnalyzerContext, target: 'tree' | 'file'): Promise<Preparation> {

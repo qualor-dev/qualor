@@ -94,7 +94,7 @@ function planChecks(value: unknown): Planned {
     .join(',')
     .replace(/\s+/g, '')
     .replace(/,+/g, ',')
-    .replace(/^,|,$/g, '');
+    .replace(/(?:^,)|(?:,$)/g, '');
   if (!CHECK_GLOBS.test(globs)) return { error: 'Checks holds characters no check name uses' };
   return { value: globs };
 }

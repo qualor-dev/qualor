@@ -126,3 +126,14 @@ describe('loadExternalSarif', () => {
     },
   );
 });
+
+describe('slugifyEngineId on adversarial names', () => {
+  it('trims dashes at both ends and after the cut, fast on long inputs', () => {
+    expect(slugifyEngineId('--Foo--')).toBe('foo');
+    expect(slugifyEngineId(`${'a'.repeat(39)} b`)).toBe('a'.repeat(39));
+    const start = performance.now();
+    expect(slugifyEngineId(`${'-'.repeat(50_000)}x${'-'.repeat(50_000)}y`)).toBe('x-y');
+    expect(slugifyEngineId('-!'.repeat(50_000))).toBe('external');
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+});

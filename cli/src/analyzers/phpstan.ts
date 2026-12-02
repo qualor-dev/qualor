@@ -16,6 +16,7 @@ import {
 import type { Logger } from '../log';
 import { phpstanSarif } from './phpstan-output';
 import { detailLine, shown, stderrLines } from './reason';
+import { trimEndChars } from './trim';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 /** Where tools/analyzers/install.sh puts PHPStan's phar (config.md §4). */
@@ -268,7 +269,7 @@ export function warnLeftOut(file: string, input: string, log: Logger): void {
   } catch {
     // The input directory is gone: only the path as given is compared.
   }
-  const bases = [...prefixes].map((p) => `${slashes(p).replace(/\/+$/, '')}/`);
+  const bases = [...prefixes].map((p) => `${trimEndChars(slashes(p), '/')}/`);
   const repo: string[] = [];
   for (const entry of Array.isArray(leftOut) ? leftOut : []) {
     if (typeof entry !== 'string') continue;

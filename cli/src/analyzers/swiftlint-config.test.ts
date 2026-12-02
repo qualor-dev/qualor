@@ -220,6 +220,16 @@ describe('planSwiftlintConfig (config.md §6, plan 8F)', () => {
     expect(plan('included: ["/", ""]\n').dropped).toEqual(['included: /', 'included: ']);
   });
 
+  it('strips leading ./ pairs and trailing slashes, fast on long runs of either', () => {
+    expect(plan('included: ["././/a//"]\n').included).toEqual(['a', 'a/**']);
+    expect(plan('included: ["./.hidden"]\n').included).toEqual(['.hidden', '.hidden/**']);
+    const start = performance.now();
+    const slashes = '/'.repeat(50_000);
+    expect(plan(`included: ["./${slashes}"]\n`).included).toEqual(['**']);
+    expect(plan(`included: ["x${slashes}"]\n`).included).toEqual(['x', 'x/**']);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it('skips rule lists that are not lists of identifiers, and path lists that are not lists', () => {
     expect(skipOf('disabled_rules: {a: 1}\n')).toEqual({
       skip: '.swiftlint.yml: disabled_rules must be a list of rule identifiers',

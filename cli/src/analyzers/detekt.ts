@@ -79,7 +79,7 @@ export function detektFailureDetail(stderr: string, paths: DetektPaths): string 
   const lines = stderrLines(stderr);
   const message = lines.find((l) => l.startsWith(ORIGINAL_MESSAGE));
   if (message !== undefined) {
-    const file = lines.map((l) => l.match(ANALYZING)?.[1]).find((f) => f !== undefined);
+    const file = lines.map((l) => ANALYZING.exec(l)?.[1]).find((f) => f !== undefined);
     return detailLine(shownPath(file === undefined ? message : `${file}: ${message}`));
   }
   const first = lines[0];

@@ -21,11 +21,17 @@ const ENCODINGS = /^(utf-?8|us-ascii|ascii|iso-8859-1|latin1)$/i;
 
 /** Comments, CDATA sections and processing instructions: nothing in them is an element. */
 const NON_MARKUP = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/g;
+/** An element name; the part before a `:` is its namespace prefix. */
+const XML_NAME = String.raw`[A-Za-z_][\w.-]*`;
 /** The start of a `rule` element, with or without a namespace prefix. */
-const RULE_START = /<(?:[A-Za-z_][\w.-]*:)?rule(?=[\s/>])/g;
+const RULE_START = new RegExp(String.raw`<(?:${XML_NAME}:)?rule(?=[\s/>])`, 'g');
+/** One attribute: a name (no space, `=`, `/` or `>`) and a quoted value. */
+const ATTRIBUTE_SOURCE = String.raw`[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*')`;
 /** A complete, well-formed start tag (attribute values may contain `>`). */
-const START_TAG =
-  /<(?:[A-Za-z_][\w.-]*:)?rule((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>/y;
+const START_TAG = new RegExp(
+  String.raw`<(?:${XML_NAME}:)?rule((?:\s+${ATTRIBUTE_SOURCE})*)\s*/?>`,
+  'y',
+);
 const ATTRIBUTE = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
 /** XML attribute-value decoding without a DTD: the five predefined entities and char refs. */
