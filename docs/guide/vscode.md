@@ -12,8 +12,8 @@ the AI assistant.
 
 | Where | How |
 | --- | --- |
-| VS Code | Install **Qualor** from the Visual Studio Marketplace, or run `code --install-extension qualor.qualor-vscode` |
-| VSCodium, Cursor, Windsurf | Install **Qualor** from Open VSX, the extension registry these editors use |
+| VS Code | Install [Qualor from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode), or run `code --install-extension qualor.qualor-vscode` |
+| VSCodium, Cursor, Windsurf | These editors install from Open VSX, where Qualor is not listed yet. Until it is, download the file of your platform from the [GitHub release](https://github.com/qualor-dev/qualor/releases) and use **Install from VSIX** |
 | A closed network | Download the file of your platform from the [GitHub release](https://github.com/qualor-dev/qualor/releases), then run `code --install-extension <file>` or use **Install from VSIX** in the Extensions view |
 | Remote-SSH, WSL, a dev container | Install it in the remote window. The extension runs on the remote host, so the file is the remote's platform |
 
@@ -28,7 +28,7 @@ The release has one file for each platform:
 | `qualor-vscode-<version>-linux-arm64.vsix` | Linux arm64 |
 | `qualor-vscode-<version>-universal.vsix` | any other platform: the server's issues only ([Other platforms](#other-platforms)) |
 
-The Marketplace and Open VSX give each editor the file of its platform.
+The Marketplace gives each editor the file of its platform.
 
 To verify a file, check the release's `SHA256SUMS` with Qualor's public key, then check the file
 against it. Cosign needs `--insecure-ignore-tlog=true`, as in
@@ -216,6 +216,7 @@ Run **Qualor: Show Output** first. Find the message you see:
 | --- | --- | --- |
 | `<host> does not offer browser sign-in.` | The server has no public address (`QUALOR_PUBLIC_URL`), so sign-in through the browser is off | Use a personal access token. An administrator can set `QUALOR_PUBLIC_URL` ([MCP server](./mcp.md#requirements)) |
 | `This server does not allow editors to register.`, or "The administrator of this server does not allow this app." in the browser | The administrator restricts which apps may sign in | The administrator adds the prefix `https://qualor.dev/clients/vscode/` to **Allowed apps** in **Settings → MCP** ([For administrators](./mcp.md#for-administrators)), or you use a personal access token |
+| `Windows blocked opengrep.exe (Smart App Control or an application control policy)` | OpenGrep, which runs Qualor's security rules, unpacks its core program when it starts, and that program is not signed yet, so Smart App Control refuses it | Turn off `qualor.localAnalysis.qualor`. The other local checks keep running, and the server still checks the security rules on every scan |
 | `Windows blocked <file> (Smart App Control or an application control policy)` | A company application control policy does not trust the publisher of the program | The administrator allows the publisher `Gurfing Oy`. Or turn off the `qualor.localAnalysis.*` settings: the server's issues still show |
 | `PMD needs Java 17 or newer: …`, and the other Java reasons | No Java 17 or newer, or the `JAVA_HOME` found lies inside the workspace | Set `JAVA_HOME`, or put `java` on `PATH`, outside the workspace |
 | `staticcheck and go vet need the Go toolchain: …`, and the other Go reasons | No Go toolchain, or the `GOROOT` found lies inside the workspace | Set `GOROOT`, or put `go` on `PATH`, outside the workspace |

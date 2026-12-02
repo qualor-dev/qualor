@@ -6,7 +6,25 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Qualor for VS Code is on the
+  [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode).
+  VSCodium, Cursor and Windsurf install the file of their platform from the GitHub release until
+  Qualor is listed on Open VSX ([Install](docs/guide/vscode.md#install)).
+
+### Fixed
+
+- VS Code on Windows: when Smart App Control refuses the program that OpenGrep unpacks, the
+  **Local checks** view says `Windows blocked opengrep.exe` with what to do, instead of "exited with
+  code 1" ([Troubleshooting](docs/guide/vscode.md#troubleshooting)).
+
 ### Security
+
+- The scanner reads repository files and tool output in linear time where a crafted value made a
+  regular expression take quadratic time: `composer.json`'s `vendor-dir`, `.swiftlint.yml`'s
+  `included` and `excluded`, Gitleaks' version line and the comments of a PMD ruleset. So does the
+  server for the parameters of a vulnerability database mirror's `WWW-Authenticate` header.
 
 - `qualor/scanner` and the VS Code extension: the `sonarjs` engine uses cross-spawn 7.1.2 (was
   7.0.6), which fixes CVE-2026-137199, and the HTML and CSS linters use glob 14.0.6 (was 14.0.3),

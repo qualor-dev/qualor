@@ -23,7 +23,8 @@ Without a server, the local checks still run.
 ## Requirements
 
 - VS Code 1.91 or later on Windows x64, macOS, Linux x64 or Linux arm64.
-- VSCodium, Cursor and Windsurf install it from Open VSX.
+- VSCodium, Cursor and Windsurf install the file of their platform from the
+  [GitHub release](https://github.com/qualor-dev/qualor/releases) until Qualor is listed on Open VSX.
 - Browser sign-in needs a Qualor server 0.18 or later. Servers 0.16 and 0.17 take a personal access token.
 
 ## Privacy

@@ -9,7 +9,8 @@ and triage decisions come with you: see [Migrating from SonarQube](#migrating-fr
 [Docker Hub](https://hub.docker.com/u/qualor) ·
 [GitLab CI/CD component](https://gitlab.com/qualor/qualor) ·
 [GitHub Action](https://github.com/qualor-dev/scan-action) ·
-[Azure Pipelines](docs/guide/azure-devops.md)
+[Azure Pipelines](docs/guide/azure-devops.md) ·
+[VS Code](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode)
 
 Star the repository to find it again.
 
@@ -60,6 +61,7 @@ account needed.
 | [Code quality and security](#code-quality-and-security)   | open-source analyzers and Qualor's own security rules, a quality gate on new code, coverage and duplication, merge request comments                                               | Community                                                                   |
 | [AI code review](#ai-review)                              | reviews of merge requests on your own model, with suggested changes; an AI assistant and an MCP server                                                                            | Community; automatic fix suggestions: Enterprise                            |
 | [Dependency vulnerabilities](#dependency-vulnerabilities) | main, chosen branches and releases re-checked against a fresh vulnerability database, with no new scan; merge requests that bump a vulnerable dependency; triage with VEX reasons | Community; exploited vulnerabilities, alerts, SBOM and VEX export: Business |
+| [Qualor for VS Code](#in-your-editor)                     | issues found while you type, and your server's issues, quality gate and AI assistant in the editor                                                                                | Community                                                                   |
 
 What each edition adds: [Editions](#editions).
 
@@ -185,6 +187,23 @@ See [Quality gates, profiles and issues](docs/guide/quality-gates.md).
 Some analyzers need the project prepared first: installed `node_modules` for ESLint, compiled
 classes for SpotBugs, downloaded Go modules. C# runs inside your own build with the
 `qualor/scanner-dotnet` image. See [Languages and analyzers](docs/guide/languages-and-analyzers.md).
+
+## In your editor
+
+[Qualor for VS Code](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode)
+finds issues while you type, before they reach a merge request. Qualor's code quality rules,
+Gitleaks, Ruff and sonarjs check each change; Qualor's security rules, PMD and staticcheck check
+each file you open or save. Sign in to your server, and the open issues of your branch, its quality
+gate and the AI assistant come with you. It works without a server too, and in VSCodium, Cursor and
+Windsurf.
+
+<p align="center">
+  <img src="docs/screenshots/vscode.png" width="100%" alt="Qualor in VS Code: a TypeScript file with its findings underlined, the hover of Qualor's map(parseInt) rule explaining that it returns [1, NaN, NaN], and the Problems panel with a leaked GitHub token, an OS command to review, identical if and else branches and the parseInt finding">
+</p>
+
+Install it from the
+[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode),
+or run `code --install-extension qualor.qualor-vscode`. See [VS Code](docs/guide/vscode.md).
 
 ## AI review
 
