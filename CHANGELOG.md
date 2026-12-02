@@ -6,6 +6,11 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Qualor for VS Code is on [Open VSX](https://open-vsx.org/extension/qualor/qualor-vscode) too, for
+  VSCodium, Cursor and Windsurf ([Install](docs/guide/vscode.md#install)).
+
 ## [0.18.1] - 2026-12-02
 
 ### Changed

@@ -13,7 +13,7 @@ the AI assistant.
 | Where | How |
 | --- | --- |
 | VS Code | Install [Qualor from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode), or run `code --install-extension qualor.qualor-vscode` |
-| VSCodium, Cursor, Windsurf | These editors install from Open VSX, where Qualor is not listed yet. Until it is, download the file of your platform from the [GitHub release](https://github.com/qualor-dev/qualor/releases) and use **Install from VSIX** |
+| VSCodium, Cursor, Windsurf | Install [Qualor from Open VSX](https://open-vsx.org/extension/qualor/qualor-vscode) |
 | A closed network | Download the file of your platform from the [GitHub release](https://github.com/qualor-dev/qualor/releases), then run `code --install-extension <file>` or use **Install from VSIX** in the Extensions view |
 | Remote-SSH, WSL, a dev container | Install it in the remote window. The extension runs on the remote host, so the file is the remote's platform |
 
@@ -28,7 +28,7 @@ The release has one file for each platform:
 | `qualor-vscode-<version>-linux-arm64.vsix` | Linux arm64 |
 | `qualor-vscode-<version>-universal.vsix` | any other platform: the server's issues only ([Other platforms](#other-platforms)) |
 
-The Marketplace gives each editor the file of its platform.
+The Marketplace and Open VSX give each editor the file of its platform.
 
 To verify a file, check the release's `SHA256SUMS` with Qualor's public key, then check the file
 against it. Cosign needs `--insecure-ignore-tlog=true`, as in

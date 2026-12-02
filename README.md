@@ -203,7 +203,8 @@ Windsurf.
 
 Install it from the
 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode),
-or run `code --install-extension qualor.qualor-vscode`. See [VS Code](docs/guide/vscode.md).
+or run `code --install-extension qualor.qualor-vscode`. VSCodium, Cursor and Windsurf install it from
+[Open VSX](https://open-vsx.org/extension/qualor/qualor-vscode). See [VS Code](docs/guide/vscode.md).
 
 ## AI review
 
