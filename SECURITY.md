@@ -44,8 +44,8 @@ public key only and are not recorded in the public Rekor transparency log, so wi
 cosign looks for a log entry and fails.
 
 ```sh
-cosign verify --key https://qualor.dev/cosign.pub --insecure-ignore-tlog=true qualor/server:0.18.0
-cosign verify-attestation --key https://qualor.dev/cosign.pub --insecure-ignore-tlog=true --type spdxjson qualor/server:0.18.0
+cosign verify --key https://qualor.dev/cosign.pub --insecure-ignore-tlog=true qualor/server:0.18.1
+cosign verify-attestation --key https://qualor.dev/cosign.pub --insecure-ignore-tlog=true --type spdxjson qualor/server:0.18.1
 curl -fsSLO https://qualor.dev/cosign.pub
 cosign verify-blob --key cosign.pub --insecure-ignore-tlog=true --bundle SHA256SUMS.bundle SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS

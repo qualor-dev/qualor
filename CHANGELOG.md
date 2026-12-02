@@ -6,6 +6,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-02
+
 ### Changed
 
 - Qualor for VS Code is on the
