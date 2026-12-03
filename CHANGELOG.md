@@ -6,8 +6,32 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Qualor's own security rules (`qualor-rules` 2026.12.1): 59 new security rules across JavaScript,
+  TypeScript, Python, Java, Go and C# (128 security rules total: 94 issues and 34 hotspots, plus
+  278 code quality rules). New issue rules cover JWT signature verification bypass, broken ciphers
+  and ECB mode (JS/TS, Python, C#), zip slip (JS/TS, C#), XXE (JS/TS), unsafe deserialization and
+  YAML schemas (JS/TS, Python, Java Jackson/SnakeYAML), NoSQL injection (Python, Java, Go, C#),
+  LDAP injection (JS/TS, Python, Go), XPath injection (JS/TS), dynamic imports and unsafe
+  reflection (JS/TS, Python, Java, C#), code injection (Java, C#), template injection (C#) and
+  browser DOM XSS (`qualor:js/dom-xss`). New security hotspots cover weak hashes, non-cryptographic
+  randomness, cookies without `Secure`/`HttpOnly`, permissive CORS with credentials, disabled
+  CSRF, debug mode, log injection and Razor raw HTML (`qualor:csharp/razor-raw-html`).
+- Six new frameworks in Qualor's security rules: NestJS, Koa and browser DOM (JS/TS), Spring
+  WebFlux (Java), Fiber v2/v3 (Go) and classic ASP.NET (`System.Web`, MVC 5, Web API 2 in both
+  OpenGrep and Qualor's Roslyn C# engine), alongside targeted coverage extensions (Mako and
+  `compile_expression`, Python `regex` and Django `__regex`, Java BouncyCastle, zipfs, JEXL,
+  dom4j/JDOM and LDAP DNs, Go `gorilla/sessions` and `gin-contrib/sessions`).
+- SonarQube import maps 14 more commercial taint rules to the new `qualor-rules` 2026.12.1 issue
+  rules (`javasecurity:S5147`, `S6173`, plus `S5334` also targeting `qualor:java/code-injection`;
+  `jssecurity`/`tssecurity:S2078`, `S2091`, `S5335`, `S5696`, `S6096`; `pythonsecurity:S2078`,
+  `S5147`; `roslyn.sonaranalyzer.security.cs:S5147`, `S5334`, `S6096`, `S6173`, `S7044`), and
+  all remaining curated rule mappings are reviewed.
+
 ### Changed
 
+- The images pin `qualor-rules` 2026.12.1 (was 2026.12.0).
 - Qualor for VS Code is on [Open VSX](https://open-vsx.org/extension/qualor/qualor-vscode) too, for
   VSCodium, Cursor and Windsurf ([Install](docs/guide/vscode.md#install)).
 

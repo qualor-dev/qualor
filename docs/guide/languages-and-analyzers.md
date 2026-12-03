@@ -1002,19 +1002,23 @@ analyzers:
 
 ## Security rules (Qualor)
 
-Qualor has its own security rules for JavaScript, TypeScript, Python, Java, Go and C#: 69 rules that
-run in every edition. They run as the `qualor` engine on OpenGrep. Under `qualor dotnet end`, the C#
-rules run on Qualor's own Roslyn taint engine instead (see [C#](#c)). The `qualor/scanner` image,
-and `qualor/scanner-dotnet`, which builds on it, include them. There are three kinds:
+Qualor has its own security rules for JavaScript, TypeScript, Python, Java, Go and C#: 128 rules
+(94 issues and 34 hotspots) that run in every edition. They run as the `qualor` engine on OpenGrep.
+Under `qualor dotnet end`, the C# rules run on Qualor's own Roslyn taint engine instead (see
+[C#](#c)). The `qualor/scanner` image, and `qualor/scanner-dotnet`, which builds on it, include
+them. There are three kinds:
 
 - **Taint rules** follow data from an HTTP request (a query parameter, a form field, a header, a
-  cookie, a JSON body) or the name of an archive entry to a dangerous call (an SQL query, a shell
-  command, a file path, a template, an outgoing request, a redirect). They report it when nothing
-  made it safe on the way.
+  cookie, a JSON body), browser DOM sources or the name of an archive entry to a dangerous call (an
+  SQL or NoSQL query, a shell command, dynamic code or reflection, a file path, a template, an
+  outgoing request, a redirect, an HTML sink). They report it when nothing made it safe on the way.
 - **Misuse rules** report unsafe settings and APIs whatever the data, such as disabled TLS
-  certificate verification, an XML parser that resolves external entities or a broken cipher.
-- **Hotspots** point at code to review, where only you can tell whether it is safe: a weak hash, a
-  cookie without its flags, raw HTML in React, a tar archive extracted without a safe filter.
+  certificate verification, an XML parser that resolves external entities, unverified JWTs, unsafe
+  YAML or polymorphic deserializers, or a broken cipher.
+- **Hotspots** point at code to review, where only you can tell whether it is safe: a weak hash,
+  non-cryptographic randomness, a cookie without its flags, permissive CORS with credentials,
+  disabled CSRF, debug mode, log injection, raw HTML in React or Razor, a tar archive extracted
+  without a safe filter, or an XML parser that loads DTDs.
 
 Qualor's security rules analyse application code and report nothing in test files, the files
 `tests.include` names. Files over 1 MiB are not passed to OpenGrep, and the scan log says how many.
@@ -1025,95 +1029,154 @@ rules apply to both):
 
 | Rule | Finds | Frameworks and libraries |
 |---|---|---|
-| `qualor:js/sql-injection` | SQL built from request data | Express, Next.js, Fastify; `pg`, `mysql2`, Knex, Sequelize, Prisma, TypeORM |
-| `qualor:js/nosql-injection` | MongoDB filters, query operators or server-side JavaScript (`$where`) from request data | Express, Next.js, Fastify; MongoDB driver, Mongoose |
-| `qualor:js/command-injection` | an OS command or shell script built from request data (also after `cmd /c` and PowerShell's `-Command`, `-EncodedCommand` or `-File`) | Express, Next.js, Fastify; `child_process` |
-| `qualor:js/code-injection` | request data run as JavaScript (`eval`, `Function`, `node:vm`) | Express, Next.js, Fastify, Node.js `http` |
-| `qualor:js/template-injection` | request data used as a template, or as the whole data object of an EJS render | Express, Next.js, Fastify; EJS, Pug, Handlebars, Nunjucks, lodash `template` |
-| `qualor:js/path-traversal` | a file path built from request data | Express, Next.js, Fastify; `fs` |
-| `qualor:js/ssrf` | a server-side request whose URL, scheme or host comes from the request | Express, Next.js, Fastify, Node.js `http`; `fetch`, axios, got, undici |
-| `qualor:js/open-redirect` | a redirect whose target, scheme or host comes from the request | Express, Next.js, Fastify, Node.js `http` |
-| `qualor:js/xss` | request data written into an HTML response without escaping | Express, Next.js, Fastify, Node.js `http` |
-| `qualor:js/regex-injection` | a regular expression built from request data (ReDoS) | Express, Next.js, Fastify, Node.js `http` |
-| `qualor:js/prototype-pollution` | nested property writes with keys from the request (`obj[a][b] = v`) | Express, Next.js, Fastify |
+| `qualor:js/sql-injection` | SQL built from request data | Express, Next.js, Fastify, NestJS, Koa; `pg`, `mysql2`, Knex, Sequelize, Prisma, TypeORM |
+| `qualor:js/nosql-injection` | MongoDB filters, query operators or server-side JavaScript (`$where`) from request data | Express, Next.js, Fastify, NestJS, Koa; MongoDB driver, Mongoose |
+| `qualor:js/command-injection` | an OS command or shell script built from request data (also after `cmd /c` and PowerShell's `-Command`, `-EncodedCommand` or `-File`) | Express, Next.js, Fastify, NestJS, Koa; `child_process` |
+| `qualor:js/code-injection` | request or browser DOM data run as JavaScript (`eval`, `Function`, `node:vm`, string `setTimeout`/`setInterval`) | Express, Next.js, Fastify, NestJS, Koa, Node.js `http`, browser DOM |
+| `qualor:js/template-injection` | request data used as a template, or as the whole data object of an EJS render | Express, Next.js, Fastify, NestJS, Koa; EJS, Pug, Handlebars, Nunjucks, lodash `template` |
+| `qualor:js/path-traversal` | a file path built from request data | Express, Next.js, Fastify, NestJS, Koa; `fs` |
+| `qualor:js/zip-slip` | an archive entry name used as an extraction path, or `node-tar` with `preservePaths` | `node-tar`, `adm-zip`, `unzipper`, `jszip`, `yauzl`, `fs` |
+| `qualor:js/ssrf` | a server-side request whose URL, scheme or host comes from the request | Express, Next.js, Fastify, NestJS, Koa, Node.js `http`; `fetch`, axios, got, undici |
+| `qualor:js/open-redirect` | a redirect whose target, scheme or host comes from the request | Express, Next.js, Fastify, NestJS, Koa, Node.js `http` |
+| `qualor:js/xss` | request data written into an HTML response without escaping | Express, Next.js, Fastify, NestJS, Koa, Node.js `http` |
+| `qualor:js/dom-xss` | browser DOM data (`location.*`, `document.referrer`, `window.name`, `postMessage`) written into an HTML sink (`innerHTML`, `outerHTML`, `document.write`, `insertAdjacentHTML`) | Browser DOM, DOMPurify |
+| `qualor:js/ldap-injection` | an LDAP search filter or base DN built from request data | Express, Next.js, Fastify, NestJS, Koa, Node.js `http`; `ldapts`, `ldapjs` |
+| `qualor:js/xpath-injection` | an XPath expression built from request data | Express, Next.js, Fastify, NestJS, Koa, Node.js `http`; `xpath`, `fontoxpath`, `document.evaluate` |
+| `qualor:js/regex-injection` | a regular expression built from request data (ReDoS) | Express, Next.js, Fastify, NestJS, Koa, Node.js `http` |
+| `qualor:js/prototype-pollution` | nested property writes with keys from the request (`obj[a][b] = v`) | Express, Next.js, Fastify, NestJS, Koa |
+| `qualor:js/unsafe-deserialization` | request data passed to deserializers that reconstruct executable functions | Express, Next.js, Fastify, NestJS, Koa, Node.js `http`; `node-serialize`, `cryo` |
+| `qualor:js/unsafe-yaml-schema` | `js-yaml` configured with executable JavaScript schemas (`DEFAULT_FULL_SCHEMA`, `js-yaml-js-types`) | `js-yaml` |
+| `qualor:js/unsafe-require` | a dynamic `require()` or `import()` specifier controlled by request data | Express, Next.js, Fastify, NestJS, Koa, Node.js `http`; CommonJS, `node:module`, ESM `import()` |
+| `qualor:js/xxe` | an XML parser configured with entity substitution, DTD loading or lifted limits | `libxmljs`, `libxmljs2` |
+| `qualor:js/jwt-unverified` | a JWT accepted without signature verification (`algorithms` with `none`, `jwt.decode` used without `verify`, `jose.decodeJwt`) | `jsonwebtoken`, `jose` |
 | `qualor:js/tls-verification-disabled` | `rejectUnauthorized: false` (also in the TLS options of other client libraries), MongoDB's `tlsAllowInvalidCertificates` or `tlsInsecure`, or `NODE_TLS_REJECT_UNAUTHORIZED` set to `0` | `https`, `tls`, `http2`, axios, undici, node-postgres, knex, mysql2, Sequelize, TypeORM, nodemailer, got, `ws`, MongoDB driver, Mongoose |
+| `qualor:js/weak-cipher` | deprecated `createCipher`/`createDecipher`, broken symmetric ciphers (DES, 3DES, RC2, RC4, Blowfish) or ECB mode | `node:crypto` |
 | `qualor:js/react-dangerous-html` (hotspot) | raw HTML given to `dangerouslySetInnerHTML` | React, Next.js |
 | `qualor:js/insecure-cookie` (hotspot) | a cookie set without `Secure` or `HttpOnly` | Express, express-session, cookie-session, Fastify (`@fastify/cookie`), Next.js |
+| `qualor:js/cors-credentials` (hotspot) | CORS with credentials enabled alongside a wildcard, default or unconditionally reflected origin | Express `cors`, `@fastify/cors`, `@koa/cors`, NestJS, manual CORS headers |
+| `qualor:js/weak-hash` (hotspot) | MD2, MD4, MD5 or SHA-1 digest | `node:crypto`, Web Crypto API |
+| `qualor:js/insecure-random` (hotspot) | `Math.random()` used to generate tokens, secrets, nonces or security-sensitive values | JavaScript, TypeScript |
+| `qualor:js/log-injection` (hotspot) | request data written to a log message without neutralising line breaks | Express, Next.js, Fastify, NestJS, Koa, Node.js `http`; `console`, pino, winston, bunyan |
 
 **Python:**
 
 | Rule | Finds | Frameworks and libraries |
 |---|---|---|
 | `qualor:python/sql-injection` | SQL built from request data | Flask, Django (also `raw`, `extra`, `RawSQL`), Starlette; DB-API, SQLAlchemy, psycopg |
+| `qualor:python/nosql-injection` | MongoDB filters, operators or server-side JavaScript (`$where`) built from request data | Flask, Django, FastAPI, Starlette; PyMongo, Motor, MongoEngine |
 | `qualor:python/command-injection` | a shell command, or the program to run, built from request data (also after `cmd /c` and PowerShell's `-Command`, `-CommandWithArgs`, `-EncodedCommand` or `-File`, and the program of `os.exec*()` and `os.spawn*()`) | Flask, Django, FastAPI, Starlette; `os`, `subprocess`, `asyncio` |
 | `qualor:python/code-injection` | request data run as Python (`eval`, `exec`, `compile`) | Flask, Django, FastAPI, Starlette |
 | `qualor:python/unsafe-deserialization` | request data loaded with pickle, marshal, shelve, dill, jsonpickle or an unsafe YAML loader | Flask, Django, FastAPI, Starlette |
-| `qualor:python/template-injection` | request data used as the source of a Jinja or Django template | Flask, Django, FastAPI, Starlette; Jinja2 |
+| `qualor:python/unsafe-yaml-load` | PyYAML `load`/`load_all` without a safe `Loader`, or with `Loader`/`UnsafeLoader`/`FullLoader` | PyYAML |
+| `qualor:python/unsafe-import` | a dynamic module import or callable lookup controlled by request data | Flask, Django, FastAPI, Starlette; `importlib`, `__import__`, Django `import_string` |
+| `qualor:python/template-injection` | request data used as the source of a Jinja, Django or Mako template (also `compile_expression`) | Flask, Django, FastAPI, Starlette; Jinja2, Mako |
 | `qualor:python/path-traversal` | a file path built from request data | Flask, Django, FastAPI, Starlette; Werkzeug, `pathlib`, `shelve`, `dbm` |
 | `qualor:python/ssrf` | a server-side request whose URL, scheme or host comes from the request | Flask, Django, FastAPI, Starlette; requests, httpx, aiohttp, `urllib` |
 | `qualor:python/open-redirect` | a redirect or `Location` header whose target, scheme or host comes from the request (in middleware, also from the request's path) | Flask, Django (also `RedirectView`), FastAPI, Starlette |
 | `qualor:python/xss` | request data written into an HTML response without escaping, or marked safe | Flask, Django, FastAPI, Starlette; MarkupSafe, bleach, nh3 |
+| `qualor:python/ldap-injection` | an LDAP search filter or distinguished name built from request data | Flask, Django, FastAPI, Starlette; `ldap3`, `python-ldap` |
 | `qualor:python/xpath-injection` | an XPath expression built from request data | Flask, Django, FastAPI, Starlette; lxml, ElementTree |
-| `qualor:python/regex-injection` | a regular expression built from request data (ReDoS) | Flask, Django, FastAPI, Starlette |
+| `qualor:python/regex-injection` | a regular expression built from request data (ReDoS), including Django `__regex`/`__iregex` lookups | Flask, Django, FastAPI, Starlette; `re`, `regex` |
 | `qualor:python/xxe` | an XML parser set to resolve external entities or to use the network | lxml, `xml.sax`, `xml.dom` |
+| `qualor:python/jwt-unverified` | JWT signature verification disabled or `"none"` algorithm allowed | PyJWT, `python-jose`, Authlib |
 | `qualor:python/tls-verification-disabled` | `verify=False`, `ssl=False`, an unverified `ssl` context, `CERT_NONE`, a host name check turned off, or an SDK switch that skips certificate checks | requests, httpx, aiohttp, `ssl`, urllib3, boto3, Elasticsearch, OpenSearch, PyMongo, Motor, redis-py, hvac |
+| `qualor:python/weak-cipher` | broken symmetric ciphers (DES, 3DES, RC2, RC4, Blowfish, CAST5, IDEA, SEED) or ECB mode | `cryptography`, PyCryptodome |
 | `qualor:python/xxe-dtd-options` (hotspot) | an lxml parser that loads the document's DTD (`load_dtd`, `dtd_validation`, `attribute_defaults`) or lifts its size limits (`huge_tree`) | lxml |
 | `qualor:python/tar-extraction` (hotspot) | a tar archive extracted without a safe extraction filter or a check of each member | `tarfile`, `shutil.unpack_archive` |
+| `qualor:python/insecure-cookie` (hotspot) | a cookie set without `Secure` or `HttpOnly` | Django, Flask, FastAPI, Starlette |
+| `qualor:python/cors-credentials` (hotspot) | CORS with credentials enabled alongside wildcard or catch-all origins | Flask-CORS, `django-cors-headers`, FastAPI/Starlette `CORSMiddleware` |
+| `qualor:python/csrf-disabled` (hotspot) | CSRF protection disabled on views, apps or forms | Django (`@csrf_exempt`), Flask-WTF (`WTF_CSRF_ENABLED`) |
+| `qualor:python/debug-enabled` (hotspot) | web-framework debug mode or Werkzeug interactive debugger enabled | Flask, Django (`DEBUG = True`), FastAPI, Starlette, Werkzeug |
+| `qualor:python/weak-hash` (hotspot) | MD2, MD4, MD5 or SHA-1 hash | `hashlib`, `cryptography`, PyCryptodome |
+| `qualor:python/insecure-random` (hotspot) | `random` module used in security-sensitive contexts or `random.randbytes()` | `random` |
+| `qualor:python/log-injection` (hotspot) | request data written to a log message without neutralising line breaks | Flask, Django, FastAPI, Starlette; `logging` |
 
 **Java:**
 
 | Rule | Finds | Frameworks and libraries |
 |---|---|---|
-| `qualor:java/sql-injection` | SQL built from request data | Servlets, Spring MVC, JAX-RS; JDBC, Spring JDBC, JPA |
-| `qualor:java/command-injection` | an OS command, its program or its environment built from request data | Servlets, Spring MVC, JAX-RS |
-| `qualor:java/expression-injection` | request data evaluated as an expression | Servlets, Spring MVC, JAX-RS; Spring SpEL, Jakarta EL, OGNL, MVEL |
-| `qualor:java/template-injection` | request data used as template source (or as a Thymeleaf template name) | Servlets, Spring MVC, JAX-RS; FreeMarker, Velocity, Thymeleaf |
-| `qualor:java/unsafe-deserialization` | request data read with Java serialization or `XMLDecoder` | Servlets, Spring MVC, JAX-RS |
-| `qualor:java/ldap-injection` | an LDAP search filter built from request data | Servlets, Spring MVC, JAX-RS; JNDI, Spring LDAP |
-| `qualor:java/xpath-injection` | an XPath expression built from request data | Servlets, Spring MVC, JAX-RS; `javax.xml.xpath` |
-| `qualor:java/regex-injection` | a regular expression built from request data (ReDoS) | Servlets, Spring MVC, JAX-RS; `java.util.regex`, `String` regex methods |
-| `qualor:java/path-traversal` | a file path built from request data | Servlets, Spring MVC, JAX-RS |
-| `qualor:java/ssrf` | a server-side request whose URL, scheme or host comes from the request | Servlets, Spring MVC, JAX-RS; `java.net.URL`, `java.net.http`, Spring `RestTemplate`, `RestClient`, `WebClient` |
-| `qualor:java/open-redirect` | a redirect whose target comes from the request | Servlets, Spring MVC, JAX-RS |
-| `qualor:java/xss` | request data written into an HTML response without encoding | Servlets, Spring MVC, JAX-RS |
+| `qualor:java/sql-injection` | SQL built from request data | Servlets, Spring MVC, Spring WebFlux, JAX-RS; JDBC, Spring JDBC, R2DBC, JPA |
+| `qualor:java/nosql-injection` | MongoDB queries, updates, commands or server-side JavaScript built from request data | Servlets, Spring MVC, Spring WebFlux, JAX-RS; MongoDB Java driver, Spring Data MongoDB |
+| `qualor:java/command-injection` | an OS command, its program or its environment built from request data | Servlets, Spring MVC, Spring WebFlux, JAX-RS |
+| `qualor:java/code-injection` | request data evaluated as script or Groovy code | Servlets, Spring MVC, Spring WebFlux, JAX-RS; `javax.script`, Groovy (`GroovyShell`, `Eval`) |
+| `qualor:java/expression-injection` | request data evaluated as an expression | Servlets, Spring MVC, Spring WebFlux, JAX-RS; Spring SpEL, Jakarta EL, OGNL, MVEL, Apache JEXL |
+| `qualor:java/template-injection` | request data used as template source (or as a Thymeleaf template name) | Servlets, Spring MVC, Spring WebFlux, JAX-RS; FreeMarker, Velocity, Thymeleaf |
+| `qualor:java/unsafe-deserialization` | request data read with Java serialization or `XMLDecoder` | Servlets, Spring MVC, Spring WebFlux, JAX-RS |
+| `qualor:java/jackson-default-typing` | polymorphic deserialization without a subtype allow-list | Jackson (`ObjectMapper`, `@JsonTypeInfo`), SnakeYAML |
+| `qualor:java/unsafe-reflection` | dynamic class loading controlled by request data (`Class.forName`, `ClassLoader.loadClass`) | Servlets, Spring MVC, Spring WebFlux, JAX-RS |
+| `qualor:java/ldap-injection` | an LDAP search filter or distinguished name built from request data | Servlets, Spring MVC, Spring WebFlux, JAX-RS; JNDI, Spring LDAP |
+| `qualor:java/xpath-injection` | an XPath expression built from request data | Servlets, Spring MVC, Spring WebFlux, JAX-RS; `javax.xml.xpath`, dom4j, JDOM |
+| `qualor:java/regex-injection` | a regular expression built from request data (ReDoS) | Servlets, Spring MVC, Spring WebFlux, JAX-RS; `java.util.regex`, `String` regex methods |
+| `qualor:java/path-traversal` | a file path built from request data | Servlets, Spring MVC, Spring WebFlux, JAX-RS |
+| `qualor:java/ssrf` | a server-side request whose URL, scheme or host comes from the request | Servlets, Spring MVC, Spring WebFlux, JAX-RS; `java.net.URL`, `java.net.http`, Spring `RestTemplate`, `RestClient`, `WebClient` |
+| `qualor:java/open-redirect` | a redirect whose target comes from the request | Servlets, Spring MVC, Spring WebFlux, JAX-RS |
+| `qualor:java/xss` | request data written into an HTML response without encoding | Servlets, Spring MVC, Spring WebFlux, JAX-RS |
 | `qualor:java/xxe` | an XML parser used without disabling DTDs or external entities | JAXP (DOM, SAX, StAX, `TransformerFactory`, `SchemaFactory`, `Validator`), dom4j, JDOM |
-| `qualor:java/zip-slip` | an archive entry name used as an extraction path | `java.util.zip`, `java.util.jar`, Commons Compress |
+| `qualor:java/zip-slip` | an archive entry name used as an extraction path | `java.util.zip`, `java.util.jar`, `FileSystems.newFileSystem` (zipfs), Commons Compress |
+| `qualor:java/jwt-unverified` | JWT parsing that skips signature verification or accepts unsigned tokens | JJWT, Auth0 `java-jwt`, Nimbus JOSE+JWT |
 | `qualor:java/tls-verification-disabled` | a trust manager or trust strategy that accepts any certificate, or a host name verifier that accepts any host (also Apache HttpClient's `NoopHostnameVerifier` and `TrustAllStrategy`) | `javax.net.ssl`, OkHttp, Apache HttpClient, Jakarta REST client |
-| `qualor:java/weak-cipher` | DES, Triple DES, RC2, RC4, Blowfish or RC5 (also in PBE names), ECB mode, RSA without padding, or `NullCipher` | `javax.crypto` |
+| `qualor:java/weak-cipher` | DES, Triple DES, RC2, RC4, Blowfish or RC5 (also in PBE names), ECB mode, RSA without padding, or `NullCipher` | `javax.crypto`, BouncyCastle |
+| `qualor:java/insecure-cookie` (hotspot) | a cookie created without `Secure` or `HttpOnly` | Jakarta/JavaX Servlet `Cookie`, Spring `ResponseCookie`, JAX-RS `NewCookie` |
+| `qualor:java/cors-credentials` (hotspot) | CORS with credentials enabled alongside wildcard or unconditionally reflected origins | Spring MVC/WebFlux (`@CrossOrigin`, `CorsRegistry`, `CorsConfiguration`), manual headers |
+| `qualor:java/csrf-disabled` (hotspot) | CSRF protection disabled in Spring Security | Spring Security (`HttpSecurity`, `ServerHttpSecurity`) |
+| `qualor:java/weak-hash` (hotspot) | MD2, MD5 or SHA-1 digest | `MessageDigest`, Apache Commons Codec, Guava |
+| `qualor:java/insecure-random` (hotspot) | non-cryptographic pseudorandom generator (`java.util.Random`, `Math.random`, `ThreadLocalRandom`, `RandomStringUtils`) | Java standard library, Apache Commons Lang |
+| `qualor:java/log-injection` (hotspot) | request data written to a log message without neutralising line breaks | Servlets, Spring MVC, Spring WebFlux, JAX-RS; SLF4J, Log4j 2, `java.util.logging` |
 
 **Go:**
 
 | Rule | Finds | Frameworks and libraries |
 |---|---|---|
-| `qualor:go/sql-injection` | SQL built from request data | `net/http`, Gin, Echo, chi, gorilla/mux; `database/sql`, GORM |
-| `qualor:go/command-injection` | a shell script or program name built from request data (also after PowerShell's `-Command`, `-CommandWithArgs`, `-EncodedCommand` or `-File`) | `net/http`, Gin, Echo, chi, gorilla/mux; `os/exec` |
-| `qualor:go/template-injection` | request data parsed as Go template text | `net/http`, Gin, Echo, chi, gorilla/mux; `html/template`, `text/template` |
-| `qualor:go/path-traversal` | a file path built from request data | `net/http`, Gin, Echo, chi, gorilla/mux; `os` |
-| `qualor:go/ssrf` | a server-side request or reverse proxy whose URL, scheme or host comes from the request | `net/http`, Gin, Echo, chi, gorilla/mux; `net/http/httputil` |
-| `qualor:go/open-redirect` | a redirect whose target, scheme or host comes from the request | `net/http`, Gin, Echo, chi, gorilla/mux |
-| `qualor:go/xss` | request data written into an HTML response without escaping (also through a buffer, `text/template` or `template.HTML`), or the request body copied into it | `net/http`, Gin, Echo, chi, gorilla/mux; `html/template`, `text/template`, bluemonday |
+| `qualor:go/sql-injection` | SQL built from request data | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; `database/sql`, GORM |
+| `qualor:go/nosql-injection` | MongoDB filters, pipelines or commands built from request data | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; MongoDB Go driver (v1, v2) |
+| `qualor:go/command-injection` | a shell script or program name built from request data (also after PowerShell's `-Command`, `-CommandWithArgs`, `-EncodedCommand` or `-File`) | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; `os/exec` |
+| `qualor:go/template-injection` | request data parsed as Go template text | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; `html/template`, `text/template` |
+| `qualor:go/path-traversal` | a file path built from request data | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; `os` |
+| `qualor:go/ssrf` | a server-side request or reverse proxy whose URL, scheme or host comes from the request | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; `net/http/httputil` |
+| `qualor:go/open-redirect` | a redirect whose target, scheme or host comes from the request | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux |
+| `qualor:go/xss` | request data written into an HTML response without escaping (also through a buffer, `text/template` or `template.HTML`), or the request body copied into it | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; `html/template`, `text/template`, bluemonday |
+| `qualor:go/ldap-injection` | an LDAP search filter or base DN built from request data | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; `go-ldap` |
 | `qualor:go/zip-slip` | an archive entry name used as an extraction path | `archive/zip`, `archive/tar`, `os` |
+| `qualor:go/jwt-unverified` | JWT parsed without verifying signature (`ParseUnverified`, `UnsafeAllowNoneSignatureType`, unverified `jwt.Parse`) | `golang-jwt/jwt`, `dgrijalva/jwt-go`, `lestrrat-go/jwx`, `go-jose` |
 | `qualor:go/tls-verification-disabled` | `InsecureSkipVerify: true` | `crypto/tls`, `net/http` |
 | `qualor:go/weak-cipher` | DES, Triple DES or RC4, or an insecure TLS cipher suite in a `tls.Config` | `crypto/des`, `crypto/rc4`, `crypto/tls` |
 | `qualor:go/weak-hash` (hotspot) | MD5 or SHA-1 | `crypto/md5`, `crypto/sha1`, `crypto` |
-| `qualor:go/insecure-cookie` (hotspot) | a cookie set without `Secure` or `HttpOnly` | `net/http`, Gin, Echo |
+| `qualor:go/insecure-cookie` (hotspot) | a cookie set without `Secure` or `HttpOnly` | `net/http`, Gin, Echo, `gorilla/sessions`, `gin-contrib/sessions` |
+| `qualor:go/cors-credentials` (hotspot) | CORS with credentials enabled alongside wildcard, always-true callback or reflected origin | `rs/cors`, `gin-contrib/cors`, Echo CORS, Fiber CORS, manual headers |
+| `qualor:go/insecure-random` (hotspot) | non-cryptographic randomness from `math/rand` or `math/rand/v2` | `math/rand`, `math/rand/v2` |
+| `qualor:go/log-injection` (hotspot) | request data written to a log message without neutralising line breaks | `net/http`, Gin, Echo, Fiber, chi, gorilla/mux; `log`, `log/slog`, zap, zerolog, logrus |
 
 **C#:**
 
 | Rule | Finds | Frameworks and libraries |
 |---|---|---|
-| `qualor:csharp/sql-injection` | SQL built from request data | ASP.NET Core (controllers, Minimal APIs, Razor Pages); ADO.NET, Dapper, Entity Framework Core |
-| `qualor:csharp/command-injection` | the program started, or a shell's command line, built from request data (not the arguments of other programs) | ASP.NET Core; `System.Diagnostics.Process` |
-| `qualor:csharp/path-traversal` | a file path built from request data | ASP.NET Core; `System.IO` |
-| `qualor:csharp/ssrf` | a server-side request whose URL, scheme or host comes from the request | ASP.NET Core; `HttpClient`, `HttpRequestMessage`, `WebRequest` and `HttpWebRequest` |
-| `qualor:csharp/xss` | request data written into an HTML response without encoding | ASP.NET Core |
-| `qualor:csharp/open-redirect` | a redirect whose target comes from the request | ASP.NET Core |
-| `qualor:csharp/ldap-injection` | an LDAP search filter built from request data | ASP.NET Core; `System.DirectoryServices` |
-| `qualor:csharp/xpath-injection` | an XPath expression built from request data | ASP.NET Core; `System.Xml` (`SelectNodes`, `XPathNavigator`) and LINQ to XML (`XPathSelectElement`) |
-| `qualor:csharp/regex-injection` | a regular expression built from request data (ReDoS) | ASP.NET Core; `System.Text.RegularExpressions` |
+| `qualor:csharp/sql-injection` | SQL built from request data | ASP.NET Core (controllers, Minimal APIs, Razor Pages), classic ASP.NET (MVC 5, Web API 2, Web Forms); ADO.NET, Dapper, Entity Framework Core, Entity Framework 6 |
+| `qualor:csharp/nosql-injection` | MongoDB raw JSON/BSON filters or server-side JavaScript built from request data | ASP.NET Core, classic ASP.NET; MongoDB C# driver |
+| `qualor:csharp/command-injection` | the program started, or a shell's command line, built from request data (not the arguments of other programs) | ASP.NET Core, classic ASP.NET; `System.Diagnostics.Process` |
+| `qualor:csharp/code-injection` | request data compiled or evaluated as C# code or a Dynamic LINQ expression | ASP.NET Core, classic ASP.NET; Roslyn `CSharpScript`, `System.Linq.Dynamic.Core` |
+| `qualor:csharp/template-injection` | request data used as template text | ASP.NET Core, classic ASP.NET; RazorLight, Scriban |
+| `qualor:csharp/unsafe-reflection` | type or assembly loaded from request data (`Type.GetType`, `Assembly.Load*`, `Activator.CreateInstance`) | ASP.NET Core, classic ASP.NET; `System.Reflection` |
+| `qualor:csharp/path-traversal` | a file path built from request data | ASP.NET Core, classic ASP.NET; `System.IO` |
+| `qualor:csharp/zip-slip` | an archive entry name used as an extraction path | `System.IO.Compression` (`ZipArchiveEntry`), SharpZipLib |
+| `qualor:csharp/ssrf` | a server-side request whose URL, scheme or host comes from the request | ASP.NET Core, classic ASP.NET; `HttpClient`, `HttpRequestMessage`, `WebRequest` and `HttpWebRequest` |
+| `qualor:csharp/xss` | request data written into an HTML response without encoding | ASP.NET Core, classic ASP.NET |
+| `qualor:csharp/open-redirect` | a redirect whose target comes from the request | ASP.NET Core, classic ASP.NET |
+| `qualor:csharp/ldap-injection` | an LDAP search filter built from request data | ASP.NET Core, classic ASP.NET; `System.DirectoryServices` |
+| `qualor:csharp/xpath-injection` | an XPath expression built from request data | ASP.NET Core, classic ASP.NET; `System.Xml` (`SelectNodes`, `XPathNavigator`) and LINQ to XML (`XPathSelectElement`) |
+| `qualor:csharp/regex-injection` | a regular expression built from request data (ReDoS) | ASP.NET Core, classic ASP.NET; `System.Text.RegularExpressions` |
 | `qualor:csharp/unsafe-deserialization` | a deserializer that lets the data choose the types to create, whatever the data is (it needs no request) | `BinaryFormatter` and the other formatters, Json.NET `TypeNameHandling` other than `None`, `JavaScriptSerializer` with `SimpleTypeResolver` |
 | `qualor:csharp/xxe` | an XML parser given an `XmlUrlResolver` while it processes DTDs, whatever the document (it needs no request) | `System.Xml` (`XmlReaderSettings`, `XmlDocument`, `XmlTextReader`) |
+| `qualor:csharp/jwt-unverified` | JWT signature validation disabled (`RequireSignedTokens = false`, parse-only `SignatureValidator`, `ReadJwtToken` without validation) | `Microsoft.IdentityModel.Tokens`, `System.IdentityModel.Tokens.Jwt`, `Microsoft.IdentityModel.JsonWebTokens` |
 | `qualor:csharp/tls-verification-disabled` | a certificate or host name validation callback that accepts anything | `HttpClientHandler`, `SocketsHttpHandler`, `SslStream`, `ServicePointManager` |
+| `qualor:csharp/weak-cipher` | DES, Triple DES, RC2 or ECB cipher mode | `System.Security.Cryptography` |
+| `qualor:csharp/razor-raw-html` (hotspot) | raw HTML output bypassing Razor encoding (`Html.Raw`, `new HtmlString`, `MvcHtmlString`) | ASP.NET Core, classic ASP.NET MVC, Razor views (`.cshtml`) |
+| `qualor:csharp/insecure-cookie` (hotspot) | a cookie created without `Secure` or `HttpOnly` | ASP.NET Core (`CookieOptions`, `CookieBuilder`), classic ASP.NET (`HttpCookie`) |
+| `qualor:csharp/cors-credentials` (hotspot) | CORS policy enabling credentials with any origin or wildcard | ASP.NET Core (`CorsPolicyBuilder`), classic ASP.NET Web API 2 (`[EnableCors]`) |
+| `qualor:csharp/csrf-disabled` (hotspot) | antiforgery (CSRF) validation disabled (`[IgnoreAntiforgeryToken]`, `DisableAntiforgery`) | ASP.NET Core (MVC, Razor Pages, Minimal APIs) |
+| `qualor:csharp/debug-enabled` (hotspot) | developer exception page or debug middleware enabled unconditionally | ASP.NET Core (`UseDeveloperExceptionPage`) |
+| `qualor:csharp/weak-hash` (hotspot) | MD5 or SHA-1 hash | `System.Security.Cryptography` |
+| `qualor:csharp/insecure-random` (hotspot) | non-cryptographic `System.Random` (`new Random()`, `Random.Shared`) | `System.Random` |
+| `qualor:csharp/log-injection` (hotspot) | request data written to a log message without neutralising line breaks | ASP.NET Core, classic ASP.NET; `ILogger`, Serilog, NLog |
 
 ### How findings count
 
@@ -1157,8 +1220,8 @@ documentation link opens it: on the issue page, in the rules list, and on the ru
 request and pull request comments.
 
 The engine's version in a scan names the rules release, for example
-`1.30.0 + qualor-rules 2026.12.0`. When the Roslyn taint engine analysed only C# files, it is
-`qualor-taint 2026.12.0 + qualor-rules 2026.12.0`.
+`1.30.0 + qualor-rules 2026.12.1`. When the Roslyn taint engine analysed only C# files, it is
+`qualor-taint 2026.12.1 + qualor-rules 2026.12.1`.
 
 ### Settings
 

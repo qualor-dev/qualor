@@ -107,7 +107,7 @@ The image is about 2.7 GB, and every base image is pinned by digest.
 | OpenGrep                   | 1.30.0                                                                              | Qualor's security rules and your own rule files      |
 | Gitleaks                   | 8.30.1                                                                              | secrets                                              |
 | Trivy                      | 0.74.0, with a snapshot of its vulnerability database, filtered to library packages | dependencies                                         |
-| qualor-rules               | 2026.12.0                                                                           | Qualor's security and code quality rules             |
+| qualor-rules               | 2026.12.1                                                                           | Qualor's security and code quality rules             |
 
 The project's own ESLint runs on the bundled Node.js 22.23.4 (with npm and corepack). PMD, SpotBugs
 and detekt run on the Eclipse Temurin JRE 17.0.20+8. git is configured with `safe.directory '*'`,
@@ -117,12 +117,15 @@ included: clang-tidy (scan in the job that built your project to use your own), 
 analyzers (use [`qualor/scanner-dotnet`](https://hub.docker.com/r/qualor/scanner-dotnet)), and
 Semgrep or OpenGrep rules of your own (name your rule files in `qualor.yml`).
 
-**Qualor's security rules** (source-available) cover JavaScript and TypeScript, Python, Java, Go
-and C#. They follow HTTP request data into SQL, NoSQL, shell commands, code and template
-evaluation, file paths, LDAP and XPath queries, regular expressions, outgoing requests, redirects
-and HTML responses. They also report disabled TLS verification, XXE, zip slip, unsafe
-deserialization and broken ciphers. Weak hashes, cookies without their flags, raw HTML in React,
-unsafe tar extraction and XML parsers that load DTDs are reported as security hotspots to review.
+**Qualor's security rules** (`qualor-rules 2026.12.1`, source-available) cover JavaScript and
+TypeScript, Python, Java, Go and C#: 128 rules. They follow HTTP request and browser DOM data into
+SQL, NoSQL, shell commands, code and template evaluation, dynamic imports and reflection, file
+paths, LDAP and XPath queries, regular expressions, outgoing requests, redirects and HTML responses.
+They also report disabled TLS verification, XXE, zip slip, unsafe deserialization, unverified JWTs
+and broken ciphers. Weak hashes, non-cryptographic randomness, cookies without their flags,
+permissive CORS with credentials, disabled CSRF, debug mode, log injection, raw HTML in React and
+Razor, unsafe tar extraction and XML parsers that load DTDs are reported as security hotspots to
+review.
 
 ### Environment
 

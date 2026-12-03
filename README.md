@@ -154,7 +154,8 @@ it; see the [configuration reference](docs/guide/configuration.md).
   commits. The gate judges only what a change adds, and a failed gate fails the CI job.
 - **The analyzers you already know**, pinned in one scanner image (see [Languages](#languages)).
 - **Qualor's own security rules** for JavaScript, TypeScript, Python, Java, Go and C#. They follow
-  request data into SQL, shell commands, file paths, templates, redirects and outgoing requests.
+  request and DOM data into SQL, NoSQL, shell commands, code, templates, dynamic imports, file
+  paths, redirects and outgoing requests, and report misconfigured TLS, XXE, JWTs and weak ciphers.
 - **Merge request comments** on GitLab, GitHub and Azure DevOps: a summary, a thread on each new
   issue, and a commit status, check run or pull request status.
 - **Jira and Azure Boards.** One click, or a rule for new vulnerabilities, turns a code issue or a

@@ -55,16 +55,17 @@ analyzers Qualor bundles, in one of these ways:
 | PHP (`php:`) | PHPStan at Qualor's default level (2), for six rules | `php:S5708` (a `catch` clause naming a class that is not `Throwable`) is **equivalent** to `phpstan:catch.notThrowable`. The other five **overlap** |
 | Go (`go:`) | staticcheck, go vet or gosec, for 18 rules | reviewed: `go:S1656` is **equivalent** to staticcheck's `SA4018`. The other 17 (three staticcheck/go vet rules and 14 gosec security rules) **overlap** |
 | C and C++ | cppcheck and clang-tidy, for 34 common rules | reviewed as **overlap** (issue statuses only, since analyzer scopes differ). MISRA rules are not mapped |
-| Taint rules of SonarQube's commercial editions: `javasecurity`, `jssecurity`, `tssecurity`, `pythonsecurity`, `gosecurity`, and the C# taint rules of `roslyn.sonaranalyzer.security.cs` | [Qualor's own security rules](./languages-and-analyzers.md#security-rules-qualor), where both find the same kind of vulnerability | reviewed as **overlap** (issue statuses only: Qualor's JS, Python, Java and Go rules follow taint within one file on the frameworks listed there, and C# covers ASP.NET Core). For example, `javasecurity:S3649` maps to `qualor:java/sql-injection`, and `pythonsecurity:S2076` to `qualor:python/command-injection` |
+| Taint rules of SonarQube's commercial editions: `javasecurity`, `jssecurity`, `tssecurity`, `pythonsecurity`, `gosecurity`, and the C# taint rules of `roslyn.sonaranalyzer.security.cs` | [Qualor's own security rules](./languages-and-analyzers.md#security-rules-qualor), where both find the same kind of vulnerability | reviewed as **overlap** (issue statuses only: Qualor's JS, Python, Java and Go rules follow taint within one file on the frameworks listed there, and C# covers ASP.NET Core and classic ASP.NET). For example, `javasecurity:S3649` maps to `qualor:java/sql-injection`, and `pythonsecurity:S2076` to `qualor:python/command-injection` |
 | Kotlin | none: SonarQube's own Kotlin rules have no detekt counterpart | Kotlin profiles are reported as not supported, and Kotlin issue statuses are not imported |
 | Swift | none: SonarSource's Swift rules are not SwiftLint's rules | Swift profiles are read, with nothing to map |
 | `phpsecurity`, SonarQube's own PHP security rules, `css`, `Web` | none | not mapped |
 | Infrastructure as code (`terraform`, `cloudformation`, `kubernetes`, `docker`, `azureresourcemanager`) | none: [`trivy-iac`](./languages-and-analyzers.md#infrastructure-as-code-trivy) checks the same files with Trivy's checks | not mapped |
 
 The taint rules map for SQL, NoSQL, OS command, LDAP, XPath, code, expression-language and template
-injection, path traversal, zip slip, XSS, SSRF, open redirects, regular expressions built from
-request data, unsafe deserialization and prototype pollution. A taint rule of a kind Qualor has no
-rule for in that language, such as log injection, is not mapped.
+injection, dynamic import and reflection injection, path traversal, zip slip, reflected and DOM XSS,
+SSRF, open redirects, regular expressions built from request data, unsafe deserialization and
+prototype pollution. A taint rule of a kind Qualor has no issue rule for in that language, such as
+log injection (which Qualor reports as a security hotspot), is not mapped.
 
 **Rules the bundled configuration does not run.** Qualor runs eslint-plugin-sonarjs's `recommended`
 set, the SonarAnalyzer.CSharp rules enabled by default, and its own `qualor-default` selection of

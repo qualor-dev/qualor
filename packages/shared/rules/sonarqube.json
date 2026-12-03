@@ -1788,28 +1788,28 @@
       "qualor": ["qualor:java/command-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into OS commands; Qualor is intra-file and covers Servlets, Spring MVC and JAX-RS."
+      "reason": "Both track request taint into OS commands; Qualor is intra-file (Servlets, Spring MVC, WebFlux, JAX-RS)."
     },
     {
       "sonar": ["javasecurity:S2078"],
       "qualor": ["qualor:java/ldap-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into LDAP filters; Qualor is intra-file and covers JNDI and Spring LDAP."
+      "reason": "Both track request taint into LDAP filters and DNs; Qualor is intra-file and covers JNDI and Spring LDAP."
     },
     {
       "sonar": ["javasecurity:S2083"],
       "qualor": ["qualor:java/path-traversal"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into file paths; Qualor is intra-file and covers Servlets, Spring MVC and JAX-RS."
+      "reason": "Both track request taint into file paths; Qualor is intra-file (Servlets, Spring MVC, WebFlux, JAX-RS)."
     },
     {
       "sonar": ["javasecurity:S2091"],
       "qualor": ["qualor:java/xpath-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into XPath queries; Qualor is intra-file and covers javax.xml.xpath."
+      "reason": "Both track request taint into XPath queries; Qualor is intra-file (javax.xml.xpath, dom4j, JDOM)."
     },
     {
       "sonar": ["javasecurity:S2631"],
@@ -1823,14 +1823,14 @@
       "qualor": ["qualor:java/sql-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into SQL queries; Qualor is intra-file and covers JDBC, Spring JDBC and JPA."
+      "reason": "Both track request taint into SQL queries; Qualor is intra-file (JDBC, Spring JDBC, R2DBC, JPA)."
     },
     {
       "sonar": ["javasecurity:S5131"],
       "qualor": ["qualor:java/xss"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into HTML responses; Qualor is intra-file and covers Servlets, Spring MVC and JAX-RS."
+      "reason": "Both track request taint into HTML responses; Qualor is intra-file (Servlets, Spring MVC, WebFlux, JAX-RS)."
     },
     {
       "sonar": ["javasecurity:S5135"],
@@ -1851,14 +1851,21 @@
       "qualor": ["qualor:java/open-redirect"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into redirects; Qualor is intra-file and covers Servlets, Spring MVC and JAX-RS."
+      "reason": "Both track request taint into redirects; Qualor is intra-file (Servlets, Spring MVC, WebFlux, JAX-RS)."
+    },
+    {
+      "sonar": ["javasecurity:S5147"],
+      "qualor": ["qualor:java/nosql-injection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into MongoDB queries; Qualor is intra-file (MongoDB Java driver, Spring Data MongoDB)."
     },
     {
       "sonar": ["javasecurity:S5334"],
-      "qualor": ["qualor:java/expression-injection"],
+      "qualor": ["qualor:java/expression-injection", "qualor:java/code-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into evaluated expressions; Qualor is intra-file and covers SpEL, EL, OGNL and MVEL."
+      "reason": "Both track request taint into evaluated code or expressions; Qualor covers SpEL, EL, OGNL, MVEL, JEXL, ScriptEngine."
     },
     {
       "sonar": ["javasecurity:S5496"],
@@ -1872,7 +1879,14 @@
       "qualor": ["qualor:java/zip-slip"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track archive entry names into file paths; Qualor is intra-file (java.util.zip, jar, Commons Compress)."
+      "reason": "Both track archive entry names into file paths; Qualor is intra-file (zip, jar, zipfs, Commons Compress)."
+    },
+    {
+      "sonar": ["javasecurity:S6173"],
+      "qualor": ["qualor:java/unsafe-reflection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into dynamic class loading; Qualor is intra-file (Class.forName, ClassLoader.loadClass)."
     },
     {
       "sonar": ["javasecurity:S7044"],
@@ -1886,14 +1900,28 @@
       "qualor": ["qualor:js/command-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into OS commands; Qualor is intra-file (Express, Next.js, Fastify; child_process)."
+      "reason": "Both track request taint into OS commands; Qualor is intra-file (Express, Next.js, Fastify, NestJS, Koa)."
+    },
+    {
+      "sonar": ["jssecurity:S2078", "tssecurity:S2078"],
+      "qualor": ["qualor:js/ldap-injection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into LDAP filters and DNs; Qualor is intra-file (ldapts, ldapjs)."
     },
     {
       "sonar": ["jssecurity:S2083", "tssecurity:S2083"],
       "qualor": ["qualor:js/path-traversal"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into file paths; Qualor is intra-file (Express, Next.js, Fastify; fs)."
+      "reason": "Both track request taint into file paths; Qualor is intra-file (Express, Next.js, Fastify, NestJS, Koa; fs)."
+    },
+    {
+      "sonar": ["jssecurity:S2091", "tssecurity:S2091"],
+      "qualor": ["qualor:js/xpath-injection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into XPath queries; Qualor is intra-file (xpath, fontoxpath, document.evaluate)."
     },
     {
       "sonar": ["jssecurity:S2631", "tssecurity:S2631"],
@@ -1914,7 +1942,7 @@
       "qualor": ["qualor:js/xss"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into HTML responses; Qualor is intra-file (Express, Next.js, Fastify, Node http)."
+      "reason": "Both track request taint into HTML responses; Qualor is intra-file (Express, Next.js, Fastify, NestJS, Koa)."
     },
     {
       "sonar": ["jssecurity:S5144", "tssecurity:S5144"],
@@ -1928,21 +1956,28 @@
       "qualor": ["qualor:js/open-redirect"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into redirects; Qualor is intra-file (Express, Next.js, Fastify, Node http)."
+      "reason": "Both track request taint into redirects; Qualor is intra-file (Express, Next.js, Fastify, NestJS, Koa)."
     },
     {
       "sonar": ["jssecurity:S5147", "tssecurity:S5147"],
       "qualor": ["qualor:js/nosql-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into NoSQL queries; Qualor is intra-file (Express, Next.js, Fastify; MongoDB, Mongoose)."
+      "reason": "Both track request taint into NoSQL queries; Qualor is intra-file (MongoDB driver, Mongoose)."
     },
     {
       "sonar": ["jssecurity:S5334", "tssecurity:S5334"],
       "qualor": ["qualor:js/code-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into code evaluation; Qualor is intra-file (eval, Function, node:vm)."
+      "reason": "Both track request or DOM taint into code evaluation; Qualor is intra-file (eval, Function, node:vm)."
+    },
+    {
+      "sonar": ["jssecurity:S5335", "tssecurity:S5335"],
+      "qualor": ["qualor:js/unsafe-require"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into dynamic module loads; Qualor is intra-file (require, createRequire, ESM import)."
     },
     {
       "sonar": ["jssecurity:S5496", "tssecurity:S5496"],
@@ -1952,11 +1987,25 @@
       "reason": "Both track request taint into templates; Qualor is intra-file (EJS, Pug, Handlebars, Nunjucks, lodash)."
     },
     {
+      "sonar": ["jssecurity:S5696", "tssecurity:S5696"],
+      "qualor": ["qualor:js/dom-xss"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track browser DOM sources into HTML sinks; Qualor is intra-file (innerHTML, document.write, insertAdjacentHTML)."
+    },
+    {
+      "sonar": ["jssecurity:S6096", "tssecurity:S6096"],
+      "qualor": ["qualor:js/zip-slip"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both flag archive extraction path traversal; Qualor is intra-file (node-tar, adm-zip, unzipper, jszip, yauzl)."
+    },
+    {
       "sonar": ["jssecurity:S6109", "tssecurity:S6109"],
       "qualor": ["qualor:js/prototype-pollution"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request keys polluting prototypes; Qualor is intra-file (Express, Next.js, Fastify)."
+      "reason": "Both track request keys polluting prototypes; Qualor is intra-file (Express, Next.js, Fastify, NestJS, Koa)."
     },
     {
       "sonar": ["jssecurity:S7044", "tssecurity:S7044"],
@@ -1971,6 +2020,13 @@
       "relation": "overlap",
       "reviewed": true,
       "reason": "Both track request taint into OS commands; Qualor is intra-file (Flask, Django, FastAPI, Starlette)."
+    },
+    {
+      "sonar": ["pythonsecurity:S2078"],
+      "qualor": ["qualor:python/ldap-injection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into LDAP filters and DNs; Qualor is intra-file (ldap3, python-ldap)."
     },
     {
       "sonar": ["pythonsecurity:S2083"],
@@ -1991,7 +2047,7 @@
       "qualor": ["qualor:python/regex-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both flag ReDoS from request taint; Qualor is intra-file and checks regex patterns built from request data."
+      "reason": "Both flag ReDoS from request taint; Qualor is intra-file (re, regex, Django __regex lookups)."
     },
     {
       "sonar": ["pythonsecurity:S3649"],
@@ -2029,6 +2085,13 @@
       "reason": "Both track request taint into redirects; Qualor is intra-file (Flask, Django, FastAPI, Starlette)."
     },
     {
+      "sonar": ["pythonsecurity:S5147"],
+      "qualor": ["qualor:python/nosql-injection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into MongoDB queries; Qualor is intra-file (PyMongo, Motor, MongoEngine)."
+    },
+    {
       "sonar": ["pythonsecurity:S5334"],
       "qualor": ["qualor:python/code-injection"],
       "relation": "overlap",
@@ -2040,7 +2103,7 @@
       "qualor": ["qualor:python/template-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into templates; Qualor is intra-file (Jinja2, Django templates)."
+      "reason": "Both track request taint into templates; Qualor is intra-file (Jinja2, Django templates, Mako)."
     },
     {
       "sonar": ["pythonsecurity:S7044"],
@@ -2054,14 +2117,14 @@
       "qualor": ["qualor:go/command-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into OS commands; Qualor is intra-file (net/http, Gin, Echo, chi, mux; os/exec)."
+      "reason": "Both track request taint into OS commands; Qualor is intra-file (net/http, Gin, Echo, Fiber, chi, mux; os/exec)."
     },
     {
       "sonar": ["gosecurity:S2083"],
       "qualor": ["qualor:go/path-traversal"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into file paths; Qualor is intra-file (net/http, Gin, Echo, chi, mux; os)."
+      "reason": "Both track request taint into file paths; Qualor is intra-file (net/http, Gin, Echo, Fiber, chi, mux; os)."
     },
     {
       "sonar": ["gosecurity:S3649"],
@@ -2082,7 +2145,7 @@
       "qualor": ["qualor:go/open-redirect"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into redirects; Qualor is intra-file (net/http, Gin, Echo, chi, mux)."
+      "reason": "Both track request taint into redirects; Qualor is intra-file (net/http, Gin, Echo, Fiber, chi, mux)."
     },
     {
       "sonar": ["gosecurity:S6096"],
@@ -2096,63 +2159,98 @@
       "qualor": ["qualor:csharp/sql-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into DB queries; Qualor covers ASP.NET Core SQL (ADO.NET, Dapper, EF Core) only."
+      "reason": "Both track request taint into DB queries; Qualor covers ASP.NET Core and classic ASP.NET (ADO.NET, Dapper, EF)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2076"],
       "qualor": ["qualor:csharp/command-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into OS commands; Qualor covers ASP.NET Core and System.Diagnostics.Process."
+      "reason": "Both track request taint into OS commands; Qualor covers ASP.NET Core, classic ASP.NET and Process."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2083"],
       "qualor": ["qualor:csharp/path-traversal"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into file paths; Qualor covers ASP.NET Core and System.IO."
+      "reason": "Both track request taint into file paths; Qualor covers ASP.NET Core, classic ASP.NET and System.IO."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S5144"],
       "qualor": ["qualor:csharp/ssrf"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into outbound URLs; Qualor covers ASP.NET Core (HttpClient, WebRequest)."
+      "reason": "Both track request taint into outbound URLs; Qualor covers ASP.NET Core and classic ASP.NET HTTP clients."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S5131"],
       "qualor": ["qualor:csharp/xss"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into HTML responses; Qualor covers ASP.NET Core (MVC, Razor Pages; not Blazor)."
+      "reason": "Both track request taint into HTML responses; Qualor covers ASP.NET Core and classic ASP.NET (not Blazor)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S5146"],
       "qualor": ["qualor:csharp/open-redirect"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into redirects; Qualor covers ASP.NET Core only (not legacy ASP.NET/WebForms)."
+      "reason": "Both track request taint into redirects; Qualor covers ASP.NET Core and classic ASP.NET."
+    },
+    {
+      "sonar": ["roslyn.sonaranalyzer.security.cs:S5147"],
+      "qualor": ["qualor:csharp/nosql-injection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into MongoDB queries; Qualor covers ASP.NET Core and classic ASP.NET (MongoDB C# driver)."
+    },
+    {
+      "sonar": ["roslyn.sonaranalyzer.security.cs:S5334"],
+      "qualor": ["qualor:csharp/code-injection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into dynamic code or expressions; Qualor covers Roslyn CSharpScript and Dynamic LINQ."
+    },
+    {
+      "sonar": ["roslyn.sonaranalyzer.security.cs:S6096"],
+      "qualor": ["qualor:csharp/zip-slip"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both flag archive extraction path traversal; Qualor covers ZipArchiveEntry and SharpZipLib."
+    },
+    {
+      "sonar": ["roslyn.sonaranalyzer.security.cs:S6173"],
+      "qualor": ["qualor:csharp/unsafe-reflection"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "Both track request taint into reflection type or assembly loads; Qualor covers ASP.NET Core and classic ASP.NET."
+    },
+    {
+      "sonar": ["roslyn.sonaranalyzer.security.cs:S7044"],
+      "qualor": ["qualor:csharp/ssrf"],
+      "relation": "overlap",
+      "reviewed": true,
+      "reason": "S7044 targets URL path manipulation in outbound requests; Qualor checks URL/scheme/host SSRF across ASP.NET."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2078"],
       "qualor": ["qualor:csharp/ldap-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into LDAP filters; Qualor covers ASP.NET Core and System.DirectoryServices."
+      "reason": "Both track request taint into LDAP filters; Qualor covers ASP.NET Core, classic ASP.NET and DirectoryServices."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2091"],
       "qualor": ["qualor:csharp/xpath-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both track request taint into XPath queries; Qualor covers ASP.NET Core (System.Xml, LINQ to XML)."
+      "reason": "Both track request taint into XPath queries; Qualor covers ASP.NET Core and classic ASP.NET (System.Xml, LINQ)."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S2631"],
       "qualor": ["qualor:csharp/regex-injection"],
       "relation": "overlap",
       "reviewed": true,
-      "reason": "Both flag ReDoS from request taint; Qualor covers ASP.NET Core regex construction (System.Text.RegularExpressions)."
+      "reason": "Both flag ReDoS from request taint; Qualor covers ASP.NET Core and classic ASP.NET regex construction."
     },
     {
       "sonar": ["roslyn.sonaranalyzer.security.cs:S5135"],

@@ -546,9 +546,51 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
    * only, mapped to the Qualor security rule of the same vulnerability class.
    */
   const TAINT_ROWS: Record<string, readonly string[]> = {
-    java: ['S2076', 'S2078', 'S2083', 'S2091', 'S2631', 'S3649', 'S5131', 'S5135', 'S5144'],
-    js: ['S2076', 'S2083', 'S2631', 'S3649', 'S5131', 'S5144', 'S5146', 'S5147', 'S5334'],
-    python: ['S2076', 'S2083', 'S2091', 'S2631', 'S3649', 'S5131', 'S5135', 'S5144', 'S5146'],
+    java: [
+      'S2076',
+      'S2078',
+      'S2083',
+      'S2091',
+      'S2631',
+      'S3649',
+      'S5131',
+      'S5135',
+      'S5144',
+      'S5146',
+      'S5147',
+      'S6096',
+      'S6173',
+    ],
+    js: [
+      'S2076',
+      'S2078',
+      'S2083',
+      'S2091',
+      'S2631',
+      'S3649',
+      'S5131',
+      'S5144',
+      'S5146',
+      'S5147',
+      'S5334',
+      'S5335',
+      'S5696',
+      'S6096',
+    ],
+    python: [
+      'S2076',
+      'S2078',
+      'S2083',
+      'S2091',
+      'S2631',
+      'S3649',
+      'S5131',
+      'S5135',
+      'S5144',
+      'S5146',
+      'S5147',
+      'S5334',
+    ],
     go: ['S2076', 'S2083', 'S3649', 'S5144', 'S5146', 'S6096'],
     csharp: [
       'S2076',
@@ -561,6 +603,10 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
       'S5135',
       'S5144',
       'S5146',
+      'S5147',
+      'S5334',
+      'S6096',
+      'S6173',
     ],
   };
   const TAINT_TARGET: Record<string, string> = {
@@ -576,7 +622,10 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     S5146: 'open-redirect',
     S5147: 'nosql-injection',
     S5334: 'code-injection',
+    S5335: 'unsafe-require',
+    S5696: 'dom-xss',
     S6096: 'zip-slip',
+    S6173: 'unsafe-reflection',
   };
   const TAINT_REPOSITORIES: Record<string, readonly string[]> = {
     java: ['javasecurity'],
@@ -585,7 +634,8 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     go: ['gosecurity'],
     csharp: ['roslyn.sonaranalyzer.security.cs'],
   };
-  const overlap = (key: string) => [{ key, relation: 'overlap', reviewed: true, source: 'table' }];
+  const overlap = (...keys: string[]) =>
+    keys.map((key) => ({ key, relation: 'overlap', reviewed: true, source: 'table' }));
 
   it("maps SonarQube's taint rules to Qualor's security rule of the same class, reviewed as overlap (plan 6B-6)", () => {
     for (const [lang, ids] of Object.entries(TAINT_ROWS)) {
@@ -599,27 +649,28 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
       }
     }
     // The same class under another name on Qualor's side, or a second rule of the same class.
-    const more: [string, string][] = [
-      ['javasecurity:S5146', 'qualor:java/open-redirect'],
-      ['javasecurity:S5334', 'qualor:java/expression-injection'],
-      ['javasecurity:S5496', 'qualor:java/template-injection'],
-      ['javasecurity:S6096', 'qualor:java/zip-slip'],
-      ['javasecurity:S7044', 'qualor:java/ssrf'],
-      ['jssecurity:S5496', 'qualor:js/template-injection'],
-      ['tssecurity:S5496', 'qualor:js/template-injection'],
-      ['jssecurity:S6109', 'qualor:js/prototype-pollution'],
-      ['tssecurity:S6109', 'qualor:js/prototype-pollution'],
-      ['jssecurity:S7044', 'qualor:js/ssrf'],
-      ['tssecurity:S7044', 'qualor:js/ssrf'],
-      ['pythonsecurity:S5334', 'qualor:python/code-injection'],
-      ['pythonsecurity:S5496', 'qualor:python/template-injection'],
-      ['pythonsecurity:S7044', 'qualor:python/ssrf'],
+    const more: [string, string[]][] = [
+      ['javasecurity:S5334', ['qualor:java/expression-injection', 'qualor:java/code-injection']],
+      ['javasecurity:S5496', ['qualor:java/template-injection']],
+      ['javasecurity:S7044', ['qualor:java/ssrf']],
+      ['jssecurity:S5496', ['qualor:js/template-injection']],
+      ['tssecurity:S5496', ['qualor:js/template-injection']],
+      ['jssecurity:S6109', ['qualor:js/prototype-pollution']],
+      ['tssecurity:S6109', ['qualor:js/prototype-pollution']],
+      ['jssecurity:S7044', ['qualor:js/ssrf']],
+      ['tssecurity:S7044', ['qualor:js/ssrf']],
+      ['pythonsecurity:S5496', ['qualor:python/template-injection']],
+      ['pythonsecurity:S7044', ['qualor:python/ssrf']],
+      ['roslyn.sonaranalyzer.security.cs:S7044', ['qualor:csharp/ssrf']],
     ];
-    for (const [sonar, q] of more) expect(SONAR_MAPPING.targets(sonar), sonar).toEqual(overlap(q));
+    for (const [sonar, qs] of more)
+      expect(SONAR_MAPPING.targets(sonar), sonar).toEqual(overlap(...qs));
     const rows = raw.rules.filter((r) => r.qualor.some((q) => q.startsWith('qualor:')));
-    expect(rows).toHaveLength(54);
+    expect(rows).toHaveLength(68);
     for (const row of rows) {
-      expect(row.qualor, row.sonar.join()).toHaveLength(1);
+      expect(row.qualor.length, row.sonar.join()).toBe(
+        row.sonar.includes('javasecurity:S5334') ? 2 : 1,
+      );
       expect(
         row.sonar.every((s) =>
           /^((java|js|ts|python|go)security|roslyn\.sonaranalyzer\.security\.cs):S\d+$/.test(s),
@@ -630,22 +681,19 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
   });
 
   it.each([
-    'javasecurity:S5145', // log injection
-    'javasecurity:S5147', // NoSQL in Java
+    'javasecurity:S5145', // log injection (hotspot in Qualor, never mapped from a taint vulnerability)
     'javasecurity:S5883', // argument injection (CWE-88), not command injection
     'javasecurity:S6549', // a file-existence oracle
-    'jssecurity:S2078', // LDAP in JavaScript
-    'jssecurity:S5696', // DOM XSS in the browser, not a server response
     'tssecurity:S6105', // a redirect in the browser
-    'jssecurity:S6096', // zip slip in JavaScript
     'jssecurity:S8701', // data from an LLM, not from a request
-    'pythonsecurity:S2078',
-    'pythonsecurity:S6096',
+    'pythonsecurity:S5145', // log injection (hotspot in Qualor)
+    'pythonsecurity:S6096', // tar-extraction is a hotspot in Qualor
     'gosecurity:S2091',
     'gosecurity:S5135',
-    'roslyn.sonaranalyzer.security.cs:S5145', // log injection: no C# rule of its class
+    'gosecurity:S5145', // log injection (hotspot in Qualor)
+    'roslyn.sonaranalyzer.security.cs:S5145', // log injection (hotspot in Qualor)
     'phpsecurity:S3649',
-  ])('leaves %s unmapped: no Qualor rule of its class in that language', (key) => {
+  ])('leaves %s unmapped: no Qualor issue rule of its class in that language', (key) => {
     expect(SONAR_MAPPING.targets(key)).toEqual([]);
   });
 
@@ -655,7 +703,7 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
       'utf8',
     );
     const rows = [...guide.matchAll(/^\| `(qualor:[a-z]+\/[a-z-]+)`( \(hotspot\))? \|/gm)];
-    expect(rows.length).toBeGreaterThanOrEqual(57);
+    expect(rows.length).toBeGreaterThanOrEqual(128);
     // SonarQube's taint rules report vulnerabilities: never mapped to a hotspot to review.
     const issues = new Set(rows.filter((m) => m[2] === undefined).map((m) => m[1]));
     for (const row of raw.rules) {
