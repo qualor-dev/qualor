@@ -305,10 +305,10 @@ describe('qualor import sonarqube against a real server and the fake SonarQube',
       sql`SELECT id, name, language, unknown_rules FROM quality_profiles
            WHERE organization_id = ${org} AND NOT is_builtin ORDER BY name`,
     );
-    // "Team Java" is created as before. "Team TS" and "Sonar way" (TypeScript) are also created
-    // now (Phase 8): each leaves S3504 inactive, and S3504 is a real sonarjs 2.0.4 key (a
-    // repository target, always reviewed), so each gets that one deactivation row even though
-    // none of its *active* rules is mapped (S1440 is curated overlap only; S9999 is unmapped).
+    // "Team Java" is created as before. "Team TS" and "Sonar way" (TypeScript) are also created:
+    // each leaves S3504 inactive, and S3504 maps to both sonarjs:S3504 (repository target) and
+    // eslint:no-var (curated equivalent, reviewed), so each gets those two deactivation rows even
+    // though none of its *active* rules is mapped (S1440 is overlap only; S9999 is unmapped).
     // "Team Python" is a language Qualor does not analyse.
     expect(profiles.map((p) => [p.name, p.language, p.unknown_rules])).toEqual([
       ['Sonar way', 'typescript', 'activate'],
@@ -331,7 +331,10 @@ describe('qualor import sonarqube against a real server and the fake SonarQube',
     const teamTsRows = await rows<{ key: string; active: boolean }>(sql`
       SELECT r.key, pr.active FROM profile_rules pr
         JOIN rules r ON r.id = pr.rule_id WHERE pr.profile_id = ${teamTsProfile.id} ORDER BY r.key`);
-    expect(teamTsRows).toEqual([{ key: 'sonarjs:S3504', active: false }]);
+    expect(teamTsRows).toEqual([
+      { key: 'eslint:no-var', active: false },
+      { key: 'sonarjs:S3504', active: false },
+    ]);
 
     const gates = await rows<{ id: string; name: string; conditions: string[] }>(sql`
       SELECT g.id, g.name,
@@ -378,8 +381,8 @@ describe('qualor import sonarqube against a real server and the fake SonarQube',
     const created = r1.report.projects.find((p) => p.key === 'acme:new')!;
     expect(created.outcome).toBe('created');
     expect(created.issues?.outcome).toBe('not_analysed');
-    // Phase 8: S3504 (left inactive) is now a real sonarjs key, so "Team TS" gets that one
-    // deactivation row and is created, even though its active rules (S1440, S9999) are not mapped.
+    // S3504 (left inactive) maps to reviewed equivalents (sonarjs:S3504 and eslint:no-var), so
+    // "Team TS" gets those deactivation rows and is created even without mapped active rules.
     expect(r1.report.profiles.find((p) => p.name === 'Team TS')).toMatchObject({
       outcome: 'created',
       reason: null,

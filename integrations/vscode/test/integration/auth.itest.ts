@@ -168,10 +168,23 @@ describe('sign-in', () => {
     await config().update('trace.server', 'verbose', vscode.ConfigurationTarget.Global);
     const from = qualor.traceText().length;
     await signInWithToken();
+    // Updating `trace.server` above triggers an async `qualor/setToken` with `accessToken: null`
+    // before sign-in finishes; wait for a traced `qualor/setToken` carrying a string token value
+    // (whether redacted or leaked) rather than matching that earlier `null` notification.
+    const tokenTraces = (): string[] =>
+      qualor
+        .traceText()
+        .slice(from)
+        .split(`Sending notification '${SET_TOKEN}'.`)
+        .slice(1)
+        .map((chunk) => {
+          const end = chunk.indexOf('}');
+          return end === -1 ? '' : chunk.slice(0, end + 1);
+        });
     await waitFor(
-      () => qualor.traceText().slice(from).includes(`Sending notification '${SET_TOKEN}'.`),
+      () => tokenTraces().some((block) => block.includes('"accessToken": "')),
       10_000,
-      'qualor/setToken in the trace',
+      'qualor/setToken with a token in the trace',
     );
     const trace = qualor.traceText().slice(from);
     // Verbose: the parameters were traced, the token replaced.
