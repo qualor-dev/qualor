@@ -217,8 +217,9 @@ export async function dropPluginsThatFailToMount(
  * checked against the same edition the API uses, on every job, so the workers switch a feature
  * off at the same moment as its routes. A handler gets `signal`, aborted at the deadline, when
  * the job fails and its worker slot is freed. With `db`, a scheduled queue (rbac-audit.md §15) is
- * rescheduled `everySeconds` after each run finished: after a skip, a failure or a timeout too,
- * so a feature that comes back on renewal resumes without a restart.
+ * rescheduled `everySeconds` after each run finished (including after a failure or timeout) while
+ * its feature is active; inactive features are not rescheduled because enabling or renewing a
+ * licence requires a restart (which runs `ensurePluginSchedules` at boot).
  */
 export function pluginJobHandlers(
   plugins: PluginRegistry | LoadedPlugins,
@@ -239,7 +240,9 @@ export function pluginJobHandlers(
             try {
               await run(claimed);
             } finally {
-              await ensurePluginScheduled(db, job.queue, schedule.everySeconds);
+              if (edition.isFeatureActive(job.feature)) {
+                await ensurePluginScheduled(db, job.queue, schedule.everySeconds);
+              }
             }
           }
         : run;
@@ -293,16 +296,18 @@ function runPluginJob(
 }
 
 /**
- * rbac-audit.md §15: makes sure every scheduled queue has its next run waiting, `delay` seconds
- * from now (0 at boot, the queue's interval after a reap, when a run lost to a crashed worker
- * would otherwise leave none).
+ * rbac-audit.md §15: makes sure every active scheduled queue has its next run waiting, `delay`
+ * seconds from now (0 at boot, the queue's interval after a reap, when a run lost to a crashed
+ * worker would otherwise leave none). Schedules for inactive features are skipped.
  */
 export async function ensurePluginSchedules(
   db: Db,
   plugins: PluginRegistry | LoadedPlugins,
   delay: 'now' | 'interval',
+  edition: Edition,
 ): Promise<void> {
   for (const s of plugins.schedules) {
+    if (!edition.isFeatureActive(s.feature)) continue;
     await ensurePluginScheduled(db, s.queue, delay === 'now' ? 0 : s.everySeconds);
   }
 }
@@ -324,7 +329,7 @@ export function startPluginWorker(options: {
     concurrency: PLUGIN_WORKER_CONCURRENCY,
     logger: options.logger,
     afterReap: async (db) => {
-      await ensurePluginSchedules(db, options.plugins, 'interval');
+      await ensurePluginSchedules(db, options.plugins, 'interval', options.edition);
     },
   });
 }

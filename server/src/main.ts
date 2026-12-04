@@ -614,8 +614,8 @@ async function main(): Promise<void> {
   // enterprise.md §10.3: plugin jobs have their own worker, only when a plugin registered jobs;
   // each job checks its feature against the same edition as the API's routes.
   const pluginWorker = startPluginWorker({ db: database.db, plugins, edition, logger });
-  // rbac-audit.md §15: each scheduled plugin queue has its next run waiting (one across replicas).
-  await ensurePluginSchedules(database.db, plugins, 'now');
+  // rbac-audit.md §15: each active scheduled plugin queue has its next run waiting (one across replicas).
+  await ensurePluginSchedules(database.db, plugins, 'now', edition);
   // The stop handlers come before listening: Fastify logs "Server listening" before listen()
   // returns (its onListen hooks run in between), and a stop that arrives from then on, or while
   // the boot schedules its passes (a pod restarted as soon as it started), must end gracefully,
