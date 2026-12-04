@@ -1,4 +1,8 @@
 /* The projects list (spec §7.2): the summary strip, then the table. */
+.projects-controls .segmented {
+  max-width: 100%;
+  overflow-x: auto;
+}
 .portfolio {
   display: grid;
   grid-template-columns: 1.5fr 1fr 1.2fr 1fr;

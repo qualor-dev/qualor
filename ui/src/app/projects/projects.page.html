@@ -1,6 +1,26 @@
 <q-page-header [compact]="true">
   <h1 pageTitle i18n="@@projects.title">Projects</h1>
-  <div pageActions class="band-actions">
+  <div pageActions class="band-actions projects-controls">
+    @if (canViewAll()) {
+      <div class="segmented" role="group" aria-label="Scope" i18n-aria-label="@@projects.scope">
+        <button
+          type="button"
+          [attr.aria-pressed]="scopeKind() === 'organization'"
+          (click)="chooseScope('organization')"
+          i18n="@@projects.scope.organization"
+        >
+          This organization
+        </button>
+        <button
+          type="button"
+          [attr.aria-pressed]="scopeKind() === 'all'"
+          (click)="chooseScope('all')"
+          i18n="@@projects.scope.all"
+        >
+          All organizations
+        </button>
+      </div>
+    }
     <form role="search" class="band-search" (submit)="submitSearch($event)">
       <label for="projects-search" class="visually-hidden" i18n="@@projects.search.label"
         >Search projects</label
@@ -16,7 +36,7 @@
       />
       <button type="submit" class="btn" i18n="@@projects.search.submit">Search</button>
     </form>
-    @if (org.canChange('org.projects.create')) {
+    @if (org.canChange('org.projects.create') && scopeKind() === 'organization') {
       <button type="button" class="btn" (click)="openCreate()" i18n="@@projects.create.open">
         New project
       </button>
@@ -80,7 +100,7 @@
     >
       <div class="empty-state">
         <img src="art/empty.svg" alt="" width="900" height="675" />
-        @if (org.canChange('org.projects.create')) {
+        @if (org.canChange('org.projects.create') && scopeKind() === 'organization') {
           <p i18n="@@projects.noneYetAdmin">
             No projects yet. Add your repositories from GitHub or GitLab, or create one with New
             project.
@@ -121,6 +141,11 @@
                   <a [routerLink]="['/projects', project.id]">{{ project.name }}</a>
                   <div class="muted">
                     <code>{{ project.key }}</code>
+                    @if (scopeKind() === 'all') {
+                      @if (orgName(project.organizationId); as organizationName) {
+                        · {{ organizationName }}
+                      }
+                    }
                   </div>
                 </td>
                 <td><q-gate-badge [status]="project.mainBranch?.gateStatus" /></td>
@@ -220,7 +245,7 @@
   }
 </div>
 
-@if (org.canChange('org.projects.create')) {
+@if (org.canChange('org.projects.create') && scopeKind() === 'organization') {
   <dialog #createDialog class="dialog" aria-labelledby="create-project-title">
     <form novalidate (submit)="create($event)">
       <div class="dialog-head">

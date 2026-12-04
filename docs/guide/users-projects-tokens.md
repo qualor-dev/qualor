@@ -204,6 +204,10 @@ each with its own key and its own `sources.include`.
   `/` and `:`.
 - **The main branch** is `main` by default. Every other branch and every merge request is compared
   with it.
+- **View and search across organisations.** When you can see more than one organisation (including
+  as an Instance admin), **Projects** shows **This organization** and **All organizations**
+  (`?scope=all`). Searching by key or name searches across every project you can read in that
+  scope (`GET /api/v0/projects?q=…` without `organizationId`).
 
 ### Project settings
 

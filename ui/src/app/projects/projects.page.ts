@@ -76,8 +76,16 @@ export class ProjectsPage {
 
   /** `?q=`: a case-insensitive search on key and name (router input binding). */
   readonly q = input<string>();
+  /** `?scope=`: `all` lists projects across every organisation the caller can read. */
+  readonly scope = input<string>();
 
   protected readonly maxText = MAX_TEXT;
+  protected readonly canViewAll = computed(() => this.org.orgs().length > 1);
+  protected readonly scopeKind = computed<'organization' | 'all'>(() =>
+    this.canViewAll() && this.scope() === 'all' ? 'all' : 'organization',
+  );
+  private readonly orgNames = computed(() => new Map(this.org.orgs().map((o) => [o.id, o.name])));
+  private lastOrganizationId: string | null = null;
   /** A search is in the URL: an empty list then means no match, not no projects at all. */
   protected readonly searching = computed(() => (this.q() ?? '').trim() !== '');
   /** The main-branch measures the table shows, in column order. */
@@ -176,15 +184,54 @@ export class ProjectsPage {
       this.search.set(q);
       if (this.org.organizations.isLoading()) return;
       const organizationId = this.org.currentId();
-      // Only the search and the organisation start a new load, not what the request reads.
-      untracked(() => void this.list.reset({ organizationId, q }));
+      const scope = this.scopeKind();
+      if (
+        this.lastOrganizationId !== null &&
+        organizationId !== null &&
+        organizationId !== this.lastOrganizationId &&
+        scope === 'all'
+      ) {
+        this.lastOrganizationId = organizationId;
+        untracked(
+          () =>
+            void this.router.navigate([], {
+              queryParams: { scope: null },
+              queryParamsHandling: 'merge',
+            }),
+        );
+        return;
+      }
+      this.lastOrganizationId = organizationId;
+      // Only the search, the scope and the organisation start a new load, not what the request reads.
+      untracked(
+        () =>
+          void this.list.reset({
+            organizationId: scope === 'all' ? null : organizationId,
+            q,
+          }),
+      );
+    });
+  }
+
+  protected orgName(organizationId: string): string | null {
+    return this.orgNames().get(organizationId) ?? null;
+  }
+
+  protected chooseScope(scope: 'organization' | 'all'): void {
+    void this.router.navigate([], {
+      queryParams: { scope: scope === 'all' ? 'all' : null },
+      queryParamsHandling: 'merge',
     });
   }
 
   protected submitSearch(event: Event): void {
     event.preventDefault();
     const q = this.search().trim().slice(0, MAX_TEXT);
-    void this.router.navigate([], { queryParams: { q: q || null }, replaceUrl: true });
+    void this.router.navigate([], {
+      queryParams: { q: q || null },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
   }
 
   protected openCreate(): void {

@@ -1,6 +1,7 @@
 import { noAnswerYet } from '../../testing/pending';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, Router } from '@angular/router';
+import { provideRouter, Router, withComponentInputBinding } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import {
   FakeServer,
   me,
@@ -11,7 +12,10 @@ import {
   settle,
 } from '../../testing/fake-server';
 import { SessionStore } from '../auth/session';
+import { OrgContext } from '../org/org-context';
 import { type Project, ProjectsPage } from './projects.page';
+
+const OTHER_ORG_ID = '0190a6c2-0000-7000-8000-000000000002';
 
 function project(id: string, name: string, overrides: Partial<Project> = {}): Project {
   return {
@@ -624,5 +628,183 @@ describe('ProjectsPage', () => {
     const { root } = await render();
     expect(text(root.querySelector('.empty-state p'))).toBe('No projects yet.');
     expect(root.querySelector('.empty-state a')).toBeNull();
+  });
+
+  describe('All organizations scope and cross-org search', () => {
+    const TWO_ORGS = [
+      { id: ORG_ID, key: 'default', name: 'Default', createdAt: '', updatedAt: '' },
+      { id: OTHER_ORG_ID, key: 'acme', name: 'Acme', createdAt: '', updatedAt: '' },
+    ];
+
+    afterEach(() => localStorage.clear());
+
+    async function setupHarness(
+      orgs = TWO_ORGS,
+      admin = true,
+      orgsResponder?: () => Promise<{ body: ReturnType<typeof page> }>,
+    ) {
+      TestBed.resetTestingModule();
+      localStorage.clear();
+      server = new FakeServer();
+      server.on('GET', '/api/v0/organizations', orgsResponder ?? (() => ({ body: page(orgs) })));
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter(
+            [
+              { path: 'projects', component: ProjectsPage },
+              { path: '**', children: [] },
+            ],
+            withComponentInputBinding(),
+          ),
+          provideFakeServer(server),
+        ],
+      });
+      TestBed.inject(SessionStore).set(me({ admin }));
+      const harness = await RouterTestingHarness.create();
+      return harness;
+    }
+
+    async function openUrl(harness: RouterTestingHarness, url: string) {
+      await harness.navigateByUrl(url);
+      await settle(harness.fixture);
+      harness.detectChanges();
+      await settle(harness.fixture);
+      return harness.fixture.nativeElement as HTMLElement;
+    }
+
+    it('hides scope switcher and falls back to organization when user has only one organization', async () => {
+      const harness = await setupHarness([TWO_ORGS[0]!]);
+      server.on('GET', '/api/v0/projects', { body: page([project('a', 'Alpha')]) });
+      const root = await openUrl(harness, '/projects?scope=all');
+
+      expect(root.querySelector('.segmented')).toBeNull();
+      expect(server.requestsTo('GET', '/api/v0/projects')[0]?.query.get('organizationId')).toBe(
+        ORG_ID,
+      );
+      expect(buttonNamed(root, 'New project')).toBeDefined();
+      expect(root.querySelector('.band-actions a[href="/projects/add"]')).not.toBeNull();
+      expect(root.querySelector('dialog')).not.toBeNull();
+    });
+
+    it('shows the scope switcher with This organization active by default for multi-org users', async () => {
+      const harness = await setupHarness();
+      server.on('GET', '/api/v0/projects', { body: page([project('a', 'Alpha')]) });
+      const root = await openUrl(harness, '/projects');
+
+      const group = root.querySelector('.segmented[role="group"]');
+      expect(group).not.toBeNull();
+      expect(group?.getAttribute('aria-label')).toBe('Scope');
+      expect(buttonNamed(root, 'This organization')?.getAttribute('aria-pressed')).toBe('true');
+      expect(buttonNamed(root, 'All organizations')?.getAttribute('aria-pressed')).toBe('false');
+      expect(server.requestsTo('GET', '/api/v0/projects')[0]?.query.get('organizationId')).toBe(
+        ORG_ID,
+      );
+    });
+
+    it('omits organizationId, shows org names inline, and hides creation actions in All organizations mode', async () => {
+      const harness = await setupHarness();
+      server.on('GET', '/api/v0/projects', {
+        body: page([
+          project('p1', 'Payments', { organizationId: ORG_ID }),
+          project('p2', 'Billing', { organizationId: OTHER_ORG_ID }),
+          project('p3', 'Orphan', { organizationId: '0190a6c2-0000-7000-8000-000000000099' }),
+        ]),
+      });
+      const root = await openUrl(harness, '/projects?scope=all');
+
+      expect(buttonNamed(root, 'All organizations')?.getAttribute('aria-pressed')).toBe('true');
+      expect(buttonNamed(root, 'This organization')?.getAttribute('aria-pressed')).toBe('false');
+      const req = server.requestsTo('GET', '/api/v0/projects').at(-1)!;
+      expect(req.query.has('organizationId')).toBe(false);
+
+      const subtitles = [...root.querySelectorAll('tbody tr td:first-child .muted')].map(text);
+      expect(subtitles).toEqual(['acme/p1 · Default', 'acme/p2 · Acme', 'acme/p3']);
+
+      expect(buttonNamed(root, 'New project')).toBeUndefined();
+      expect(root.querySelector('.band-actions a[href="/projects/add"]')).toBeNull();
+      expect(root.querySelector('dialog')).toBeNull();
+
+      // Empty state in All organizations mode also omits Add repositories.
+      server.on('GET', '/api/v0/projects', { body: page([]) });
+      const emptyRoot = await openUrl(harness, '/projects?scope=all&q=');
+      expect(text(emptyRoot.querySelector('.empty-state p'))).toBe('No projects yet.');
+      expect(emptyRoot.querySelector('.empty-state a')).toBeNull();
+    });
+
+    it('preserves scope and search query across search, scope switches, and Load more', async () => {
+      const harness = await setupHarness();
+      server.on('GET', '/api/v0/projects', (request) =>
+        request.query.get('cursor') === 'next'
+          ? { body: page([project('b', 'Beta', { organizationId: OTHER_ORG_ID })]) }
+          : { body: page([project('a', 'Alpha', { organizationId: ORG_ID })], 'next') },
+      );
+      const root = await openUrl(harness, '/projects?scope=all');
+      const router = TestBed.inject(Router);
+
+      // Load more omits organizationId.
+      buttonNamed(root, 'Load more')!.click();
+      await settle(harness.fixture);
+      const moreReq = server.requestsTo('GET', '/api/v0/projects').at(-1)!;
+      expect(moreReq.query.get('cursor')).toBe('next');
+      expect(moreReq.query.has('organizationId')).toBe(false);
+
+      // Submitting search in All organizations preserves scope=all.
+      type(root, '#projects-search', 'pay');
+      root.querySelector('form[role="search"]')!.dispatchEvent(new Event('submit'));
+      await settle(harness.fixture);
+      expect(router.url).toBe('/projects?scope=all&q=pay');
+      const searchReq = server.requestsTo('GET', '/api/v0/projects').at(-1)!;
+      expect(searchReq.query.get('q')).toBe('pay');
+      expect(searchReq.query.has('organizationId')).toBe(false);
+
+      // Clearing search in All organizations preserves scope=all.
+      type(root, '#projects-search', '');
+      root.querySelector('form[role="search"]')!.dispatchEvent(new Event('submit'));
+      await settle(harness.fixture);
+      expect(router.url).toBe('/projects?scope=all');
+
+      // Search again, then switch to This organization: preserves q and clears scope.
+      type(root, '#projects-search', 'pay');
+      root.querySelector('form[role="search"]')!.dispatchEvent(new Event('submit'));
+      await settle(harness.fixture);
+      buttonNamed(root, 'This organization')!.click();
+      await settle(harness.fixture);
+      expect(router.url).toBe('/projects?q=pay');
+      const orgReq = server.requestsTo('GET', '/api/v0/projects').at(-1)!;
+      expect(orgReq.query.get('organizationId')).toBe(ORG_ID);
+      expect(orgReq.query.get('q')).toBe('pay');
+    });
+
+    it('keeps scope=all during initial async org load, then clears scope on explicit org switch while keeping q', async () => {
+      let resolveOrgs!: (reply: { body: ReturnType<typeof page> }) => void;
+      const harness = await setupHarness(
+        TWO_ORGS,
+        true,
+        () => new Promise((resolve) => (resolveOrgs = resolve)),
+      );
+      server.on('GET', '/api/v0/projects', { body: page([project('a', 'Alpha')]) });
+
+      await harness.navigateByUrl('/projects?scope=all&q=pay');
+      harness.detectChanges();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      harness.detectChanges();
+      const router = TestBed.inject(Router);
+      expect(router.url).toBe('/projects?scope=all&q=pay');
+      expect(server.requestsTo('GET', '/api/v0/projects')).toHaveLength(0);
+
+      resolveOrgs({ body: page(TWO_ORGS) });
+      await settle(harness.fixture);
+      expect(router.url).toBe('/projects?scope=all&q=pay');
+      const firstProjectsReq = server.requestsTo('GET', '/api/v0/projects').at(-1)!;
+      expect(firstProjectsReq.query.has('organizationId')).toBe(false);
+      expect(firstProjectsReq.query.get('q')).toBe('pay');
+
+      TestBed.inject(OrgContext).select(OTHER_ORG_ID);
+      await settle(harness.fixture);
+      expect(router.url).toBe('/projects?q=pay');
+      const afterSwitchReq = server.requestsTo('GET', '/api/v0/projects').at(-1)!;
+      expect(afterSwitchReq.query.get('organizationId')).toBe(OTHER_ORG_ID);
+      expect(afterSwitchReq.query.get('q')).toBe('pay');
+    });
   });
 });
