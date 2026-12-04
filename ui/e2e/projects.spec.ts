@@ -1,5 +1,20 @@
+import type { APIRequestContext } from '@playwright/test';
 import { expect, expectAccessible, test } from './fixtures';
 import { LEGACY, PAYMENTS, SHOP } from './seed-data';
+
+async function csrf(request: APIRequestContext): Promise<Record<string, string>> {
+  const me = (await (await request.get('/api/v0/auth/me')).json()) as { csrfToken: string };
+  return { 'x-qualor-csrf': me.csrfToken };
+}
+
+async function listOrganizations(
+  request: APIRequestContext,
+): Promise<{ id: string; key: string; name: string }[]> {
+  const listed = (await (await request.get('/api/v0/organizations?limit=100')).json()) as {
+    items: { id: string; key: string; name: string }[];
+  };
+  return listed.items;
+}
 
 test('the projects list shows each project with its gate and main-branch measures', async ({
   page,
@@ -106,4 +121,110 @@ test("the summary's note on a partial list adds no second hairline, at any width
   // One column: a line under each but the last.
   await page.setViewportSize({ width: 390, height: 900 });
   expect((await borders()).map((b) => b.split(' ')[1])).toEqual(['1px', '1px', '1px', '0px']);
+});
+
+test('multi-organization users can view All organizations, search across orgs, and switch back via org-switch', async ({
+  page,
+  request,
+}) => {
+  const run = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const secondOrg = { key: `e2e-allorgs-${run}`, name: `Second Org ${run}` };
+  const secondProject = { key: `e2e-second/payments-api-${run}`, name: PAYMENTS.name };
+
+  const headers = await csrf(request);
+  const existingOrgs = await listOrganizations(request);
+  const defaultOrg = existingOrgs[0];
+  expect(defaultOrg).toBeDefined();
+
+  let secondOrgId: string | null = null;
+  try {
+    const createdOrg = await request.post('/api/v0/organizations', {
+      headers,
+      data: secondOrg,
+    });
+    expect(createdOrg.status()).toBe(201);
+    secondOrgId = ((await createdOrg.json()) as { id: string }).id;
+
+    const createdProject = await request.post('/api/v0/projects', {
+      headers,
+      data: { organizationId: secondOrgId, ...secondProject },
+    });
+    expect(createdProject.status()).toBe(201);
+    const secondProjectId = ((await createdProject.json()) as { id: string }).id;
+
+    await page.goto('/projects');
+    const orgSwitch = page.locator('#org-switch');
+    await expect(orgSwitch).toBeVisible();
+    if ((await orgSwitch.inputValue()) !== defaultOrg!.id) {
+      await orgSwitch.selectOption(defaultOrg!.id);
+    }
+
+    const thisOrgButton = page.getByRole('button', { name: 'This organization' });
+    const allOrgsButton = page.getByRole('button', { name: 'All organizations' });
+    await expect(thisOrgButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(allOrgsButton).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('row').filter({ hasText: PAYMENTS.key })).toBeVisible();
+    await expect(page.getByRole('row').filter({ hasText: secondProject.key })).toHaveCount(0);
+
+    await allOrgsButton.click();
+    await expect(page).toHaveURL(/\/projects\?scope=all$/);
+    await expect(allOrgsButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'New project' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Add repositories' })).toHaveCount(0);
+
+    const defaultRow = page.getByRole('row').filter({ hasText: PAYMENTS.key });
+    const secondRow = page.getByRole('row').filter({ hasText: secondProject.key });
+    await expect(defaultRow).toBeVisible();
+    await expect(defaultRow).toContainText(defaultOrg!.name);
+    await expect(secondRow).toBeVisible();
+    await expect(secondRow).toContainText(secondOrg.name);
+    await expectAccessible(page);
+
+    await page.getByRole('searchbox', { name: 'Search projects' }).fill(PAYMENTS.name);
+    await page.getByRole('button', { name: 'Search' }).click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === '/projects' &&
+        url.searchParams.get('scope') === 'all' &&
+        url.searchParams.get('q') === PAYMENTS.name,
+    );
+    await expect(defaultRow).toBeVisible();
+    await expect(secondRow).toBeVisible();
+
+    await secondRow.getByRole('link', { name: PAYMENTS.name }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${secondProjectId}$`));
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(PAYMENTS.name);
+
+    await page.goto('/projects?scope=all');
+    await expect(allOrgsButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(defaultRow).toBeVisible();
+    await expect(secondRow).toBeVisible();
+
+    await orgSwitch.selectOption(secondOrgId);
+    await expect(page).toHaveURL(/\/projects$/);
+    await expect(thisOrgButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(secondRow).toBeVisible();
+    await expect(defaultRow).toHaveCount(0);
+  } finally {
+    try {
+      await page.evaluate(() => localStorage.removeItem('qualor.organizationId'));
+    } catch {
+      // Ignore if page is no longer on an origin.
+    }
+    if (secondOrgId) {
+      const cleanupHeaders = await csrf(request);
+      await request.delete(`/api/v0/organizations/${secondOrgId}?confirm=${secondOrg.key}`, {
+        headers: cleanupHeaders,
+      });
+      await expect
+        .poll(
+          async () => {
+            const orgs = await listOrganizations(request);
+            return orgs.find((o) => o.id === secondOrgId) ?? null;
+          },
+          { timeout: 30_000 },
+        )
+        .toBeNull();
+    }
+  }
 });
