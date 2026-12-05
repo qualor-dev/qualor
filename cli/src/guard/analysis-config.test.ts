@@ -47,7 +47,7 @@ function run(
 }
 
 describe('analysis configuration', () => {
-  it('switching ESLint off and excluding src/legacy/** give one qualor.yml finding at the first key line', () => {
+  it("switching ESLint off and excluding src/legacy/** give one qualor.yml finding at the first key's line", () => {
     const base = { analyzers: { eslint: { enabled: true } }, sources: { exclude: [] } };
     const head = {
       analyzers: { eslint: { enabled: false } },
@@ -89,15 +89,30 @@ describe('analysis configuration', () => {
   });
 
   it('an exclude entry that matches no file is not reported', () => {
-    const found = run(configs({}, { sources: { exclude: ['nothing/**'] } }), {
+    const found = run(configs({}, { sources: { exclude: ['nothing/**', 'src/legacy/**'] } }), {
+      leaving: { byQualorYml: ['src/legacy/a.ts'], byGitignore: new Map() },
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toBe(
+      'This change narrows the analysis: `qualor.yml` now excludes `src/legacy/**`.',
+    );
+    expect(found[0]?.message).not.toContain('nothing');
+    expect(found[0]?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'qualor.yml', ['sources.exclude+=src/legacy/**']),
+    );
+    const none = run(configs({}, { sources: { exclude: ['nothing/**'] } }), {
       leaving: { byQualorYml: [], byGitignore: new Map() },
     });
-    expect(found).toEqual([]);
+    expect(none).toEqual([]);
   });
 
   it('a new .gitignore entry that hides tracked source files gives a .gitignore finding without a location', () => {
     const found = run(configs({}, {}), {
       changed: [modified('src/.gitignore')],
+      texts: {
+        base: new Map([['src/.gitignore', '# c\nold/\ndup\ndup\n']]),
+        head: new Map([['src/.gitignore', 'old/\n\n  gen/  \ndup\nnew.log\n']]),
+      },
       leaving: {
         byQualorYml: [],
         byGitignore: new Map([
@@ -111,11 +126,7 @@ describe('analysis configuration', () => {
     );
     expect(found[0]?.location).toBeNull();
     expect(found[0]?.lineHash).toBe(
-      guardIdentity('analysis-config-changed', 'src/.gitignore', [
-        'src/gen/a.ts',
-        'src/gen/b.ts',
-        'src/gen/c.ts',
-      ]),
+      guardIdentity('analysis-config-changed', 'src/.gitignore', ['+gen/', '+new.log', '-dup']),
     );
   });
 
@@ -220,7 +231,7 @@ describe('analysis configuration', () => {
       ranEngines: new Set(['eslint']),
     });
     expect(found[0]?.message).toBe(
-      'This change narrows the analysis: `qualor.yml` now switches off ESLint, switches off SonarJS, switches off Ruff and 1 more changes. This change edits `qualor.yml`, which configures ESLint in this scan.',
+      'This change narrows the analysis: `qualor.yml` now switches off ESLint, switches off SonarJS, switches off Ruff and 1 more change. This change edits `qualor.yml`, which configures ESLint in this scan.',
     );
   });
 
@@ -438,6 +449,45 @@ describe('analyzer configuration files', () => {
       'This change edits `src/App/.editorconfig`, which configures Roslyn in this scan.',
       'This change edits `tools/new.xml`, which configures PMD in this scan.',
     ]);
+  });
+});
+
+describe('analyzer files under qualor-default and stylelint precedence', () => {
+  const exists =
+    (...paths: string[]) =>
+    (p: string) =>
+      paths.includes(p);
+  const files = (head: Raw, ran: string[], ...present: string[]) =>
+    analyzerConfigFiles({
+      configs: configs(head, head),
+      ranEngines: new Set(ran),
+      existsAtBase: exists(...present),
+      existsAtHead: exists(...present),
+      gitleaksFiles: [],
+    });
+
+  it('qualor-default lists no root file, except .stylelintignore', () => {
+    const forced = (name: string) => ({ analyzers: { [name]: { configFile: 'qualor-default' } } });
+    const head = {
+      analyzers: {
+        stylelint: { configFile: 'qualor-default' },
+        htmlhint: { configFile: 'qualor-default' },
+        swiftlint: { configFile: 'qualor-default' },
+        'clang-tidy': { configFile: 'qualor-default' },
+      },
+    };
+    const out = files(
+      head,
+      ['stylelint', 'htmlhint', 'swiftlint', 'clang-tidy'],
+      '.stylelintrc.json',
+    );
+    expect(Object.fromEntries(out)).toEqual({ stylelint: ['.stylelintignore'] });
+    expect(files(forced('swiftlint'), ['swiftlint']).has('swiftlint')).toBe(false);
+  });
+
+  it('stylelint lists package.json next to the first other root file', () => {
+    const out = files({}, ['stylelint'], '.stylelintrc.json', 'stylelint.config.js');
+    expect(out.get('stylelint')).toEqual(['.stylelintrc.json', 'package.json', '.stylelintignore']);
   });
 });
 

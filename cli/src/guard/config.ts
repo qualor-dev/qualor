@@ -102,12 +102,16 @@ export function repoConfigPath(root: string, configPath: string | null): string 
   return rel.split(path.sep).join('/');
 }
 
+/** The scope check of `inScopeUnder`, with its matchers built once. */
+export function scopeMatcher(config: QualorConfig): (repoPath: string) => boolean {
+  const included = globMatcher(config.sources.include, false);
+  const excluded = globMatcher([...BUILTIN_EXCLUDES, ...config.sources.exclude], true);
+  return (repoPath) => included(repoPath) && !excluded(repoPath);
+}
+
 /** Inside sources.include (dot false) and not excluded (BUILTIN_EXCLUDES + sources.exclude). */
 export function inScopeUnder(config: QualorConfig, repoPath: string): boolean {
-  return (
-    globMatcher(config.sources.include, false)(repoPath) &&
-    !globMatcher([...BUILTIN_EXCLUDES, ...config.sources.exclude], true)(repoPath)
-  );
+  return scopeMatcher(config)(repoPath);
 }
 
 function testUnder(config: QualorConfig, repoPath: string): boolean {

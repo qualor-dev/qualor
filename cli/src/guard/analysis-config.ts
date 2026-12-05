@@ -7,7 +7,7 @@ import { DETEKT_CONFIG_CANDIDATES } from '../analyzers/detekt-config';
 import { STYLELINT_CONFIG_FILES } from '../analyzers/stylelint-config';
 import { globMatcher } from '../discovery/discover';
 import { isIgnored, type IgnoreLayer } from '../discovery/gitignore';
-import { inScopeUnder, lineOfKey, type GuardConfigs } from './config';
+import { lineOfKey, scopeMatcher, type GuardConfigs } from './config';
 import { guardFinding, listed } from './findings';
 import type { GuardChange, TextSkip } from './types';
 
@@ -88,8 +88,8 @@ const LIST_LOSSES: { analyzer: AnalyzerId; key: string; text: string }[] = [
 
 const LIST_GAINS: { analyzer: AnalyzerId; key: string; noun: string }[] = [
   { analyzer: 'ruff', key: 'ignore', noun: 'Ruff rules' },
-  { analyzer: 'gosec', key: 'exclude', noun: 'gosec rules' },
   { analyzer: 'rubocop', key: 'ignore', noun: 'RuboCop cops' },
+  { analyzer: 'gosec', key: 'exclude', noun: 'gosec rules' },
 ];
 
 const OFF_SWITCHES: { analyzer: AnalyzerId; key: string; text: string }[] = [
@@ -98,13 +98,13 @@ const OFF_SWITCHES: { analyzer: AnalyzerId; key: string; text: string }[] = [
     key: 'typeChecking',
     text: 'switches off type checking for SonarJS rules',
   },
+  { analyzer: 'trivy', key: 'licenses', text: 'switches off the licence scan' },
   {
     analyzer: 'roslyn',
     key: 'bundledAnalyzers',
     text: 'switches off the bundled Roslyn analyzers',
   },
   { analyzer: 'roslyn', key: 'sonarAnalyzer', text: 'switches off SonarAnalyzer' },
-  { analyzer: 'trivy', key: 'licenses', text: 'switches off the licence scan' },
 ];
 
 const CONFIG_FILE_ANALYZERS: AnalyzerId[] = [
@@ -269,10 +269,12 @@ function layersFrom(texts: ReadonlyMap<string, string>): IgnoreLayer[] {
   return layers.sort((a, b) => a.base.length - b.base.length);
 }
 
-function inScope(config: QualorConfig, layers: readonly IgnoreLayer[], file: string): boolean {
-  return (
-    inScopeUnder(config, file) && !(config.sources.useGitignore && isIgnored(layers, file, false))
-  );
+function scopeWith(
+  config: QualorConfig,
+  layers: readonly IgnoreLayer[],
+): (file: string) => boolean {
+  const scope = scopeMatcher(config);
+  return (file) => scope(file) && !(config.sources.useGitignore && isIgnored(layers, file, false));
 }
 
 const isGitignore = (p: string) => p === '.gitignore' || p.endsWith('/.gitignore');
@@ -303,17 +305,26 @@ export function filesLeavingScan(input: {
   const baseLayers = layersFrom(input.gitignores.base);
   const headLayers = layersFrom(input.gitignores.head);
   const byIgnore = new Map<string, string[]>();
+  const baseInBase = scopeWith(base, baseLayers);
+  const headInBase = scopeWith(head, baseLayers);
+  const baseInHead = scopeWith(base, headLayers);
   for (const file of input.headTracked) {
-    if (input.headFiles.has(file) || input.isBinaryAtHead(file)) continue;
-    if (!inScope(base, baseLayers, file)) continue;
-    if (!inScope(head, baseLayers, file)) result.byQualorYml.push(file);
-    if (!inScope(base, headLayers, file)) {
-      let nearest: string | null = null;
+    if (input.headFiles.has(file) || !baseInBase(file)) continue;
+    const byYml = !headInBase(file);
+    let nearest: string | null = null;
+    if (!baseInHead(file)) {
       for (const g of changedIgnores) {
         if (!under(dirOf(g), file)) continue;
         if (nearest === null || dirOf(g).length > dirOf(nearest).length) nearest = g;
       }
-      if (nearest !== null) byIgnore.set(nearest, [...(byIgnore.get(nearest) ?? []), file]);
+    }
+    if (!byYml && nearest === null) continue;
+    if (input.isBinaryAtHead(file)) continue;
+    if (byYml) result.byQualorYml.push(file);
+    if (nearest !== null) {
+      let list = byIgnore.get(nearest);
+      if (list === undefined) byIgnore.set(nearest, (list = []));
+      list.push(file);
     }
   }
   result.byQualorYml.sort();
@@ -336,6 +347,14 @@ function repoEntry(raw: string): string | null {
 }
 
 /** Engine id → the repository paths it loads at the base or the head (`**\/<name>` is every such file). */
+/** Analyzers whose `configFile: qualor-default` forces Qualor's own configuration. */
+const FORCES_DEFAULT: ReadonlySet<string> = new Set([
+  'stylelint',
+  'htmlhint',
+  'swiftlint',
+  'clang-tidy',
+]);
+
 export function analyzerConfigFiles(input: {
   configs: GuardConfigs;
   ranEngines: ReadonlySet<string>;
@@ -357,9 +376,16 @@ export function analyzerConfigFiles(input: {
       const entry = raw === null || raw === undefined ? null : repoEntry(raw);
       if (entry !== null) entries.add(entry);
     };
-    const configFile = (config: QualorConfig): string | null => {
+    // A repository path, 'default' (qualor-default: Qualor's own configuration, no root file is
+    // read; only for the analyzers whose schema accepts it) or null (the root fallback).
+    const configFile = (config: QualorConfig): string | 'default' | null => {
       const value = analyzerSection(config, id)['configFile'];
-      return typeof value === 'string' && value !== 'qualor-default' ? value : null;
+      if (typeof value !== 'string') return null;
+      if (value !== 'qualor-default') return value;
+      return FORCES_DEFAULT.has(id) ? 'default' : null;
+    };
+    const putConfig = (own: string | 'default' | null, fallback: string) => {
+      if (own !== 'default') put(own ?? fallback);
     };
     const firstOf = (list: readonly string[], exists: (p: string) => boolean) =>
       list.find((p) => exists(p));
@@ -383,20 +409,22 @@ export function analyzerConfigFiles(input: {
       case 'stylelint':
         for (const { config, exists } of sides) {
           const own = configFile(config);
+          if (own === 'default') continue;
           if (own !== null) put(own);
           else {
             put(
               firstOf(
                 STYLELINT_CONFIG_FILES.filter((f) => f !== 'package.json'),
                 exists,
-              ) ?? 'package.json',
+              ),
             );
+            put('package.json');
           }
         }
         entries.add('.stylelintignore');
         break;
       case 'htmlhint':
-        for (const { config } of sides) put(configFile(config) ?? '.htmlhintrc');
+        for (const { config } of sides) putConfig(configFile(config), '.htmlhintrc');
         break;
       case 'detekt':
         for (const { config, exists } of sides) {
@@ -406,10 +434,10 @@ export function analyzerConfigFiles(input: {
         }
         break;
       case 'swiftlint':
-        for (const { config } of sides) put(configFile(config) ?? '.swiftlint.yml');
+        for (const { config } of sides) putConfig(configFile(config), '.swiftlint.yml');
         break;
       case 'clang-tidy':
-        for (const { config } of sides) put(configFile(config) ?? '.clang-tidy');
+        for (const { config } of sides) putConfig(configFile(config), '.clang-tidy');
         break;
       case 'roslyn':
         entries.add('**/.editorconfig').add('**/.globalconfig');
@@ -455,6 +483,26 @@ function textOrNull(texts: Texts, file: string): string | null | 'skipped' {
   const value = texts.get(file);
   if (value === undefined || value === 'missing') return null;
   return TEXT_SKIPS.has(value) ? 'skipped' : value;
+}
+
+function ignoreLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== '' && !l.startsWith('#'));
+}
+
+/** The lines of `after` beyond those of `before`, as multisets. */
+function multisetDiff(before: readonly string[], after: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const l of before) counts.set(l, (counts.get(l) ?? 0) + 1);
+  const out: string[] = [];
+  for (const l of after) {
+    const n = counts.get(l) ?? 0;
+    if (n > 0) counts.set(l, n - 1);
+    else out.push(l);
+  }
+  return out;
 }
 
 function trivyignoreEntries(text: string | null): string[] {
@@ -563,7 +611,7 @@ export function analysisConfigFindings(input: {
         narrows.map((s) => s.text),
         plain,
       );
-      const more = narrows.length > 3 ? ' changes' : '';
+      const more = narrows.length > 4 ? ' changes' : narrows.length === 4 ? ' change' : '';
       parts.push(`This change narrows the analysis: ${bt(input.configPath)} now ${joined}${more}.`);
     }
     if (edits.length > 0) {
@@ -584,7 +632,17 @@ export function analysisConfigFindings(input: {
   // .gitignore files
   for (const [file, files] of input.leaving.byGitignore) {
     if (files.length === 0) continue;
-    emit(file, 1, `This change narrows the analysis: ${bt(file)} now ${takesOut(files)}.`, files);
+    const change = input.changed.find((c) => c.path === file || c.from === file);
+    const lines = (p: string, texts: Texts) => {
+      const text = textOrNull(texts, p);
+      return text === null || text === 'skipped' ? [] : ignoreLines(text);
+    };
+    const before = lines(change?.from ?? change?.path ?? file, input.texts.base);
+    const after = change?.status === 'D' ? [] : lines(change?.path ?? file, input.texts.head);
+    emit(file, 1, `This change narrows the analysis: ${bt(file)} now ${takesOut(files)}.`, [
+      ...multisetDiff(before, after).map((l) => `+${l}`),
+      ...multisetDiff(after, before).map((l) => `-${l}`),
+    ]);
   }
 
   // The root .trivyignore
