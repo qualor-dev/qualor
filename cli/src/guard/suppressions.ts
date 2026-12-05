@@ -3,7 +3,7 @@ import type { ReportFinding } from '@qualor/shared';
 import { FAMILY_RULES, familyOf } from '../metrics/rules';
 import type { GrammarId } from '../parse/grammars';
 import { guardFinding, listed } from './findings';
-import { collapse, sourceOf, walkTree } from './tests/helpers';
+import { sourceOf, walkTree } from './tests/helpers';
 
 export interface Marker {
   text: string;
@@ -70,59 +70,155 @@ function anyCase(word: string): string {
   return [...word].map((c) => `[${c.toLowerCase()}${c.toUpperCase()}]`).join('');
 }
 
-/** A rule severity that turns the rule off, alone or first in an options array. */
-const ESLINT_OFF = String.raw`(?:\[\s*)?(?:"off"|'off'|off|0)(?=\s*(?:[,\]]|\*\/|--|$))`;
+/** Splits at `separator` outside strings, brackets and braces. */
+function splitTopLevel(text: string, separator: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote !== null) {
+      if (c === '\\') i++;
+      else if (c === quote) quote = null;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === '[' || c === '{') {
+      depth++;
+    } else if (c === ']' || c === '}') {
+      depth--;
+    } else if (c === separator && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
 
-/** Patterns of markers whose spelling varies, from the tools' own documentation. */
-const COMMENT_PATTERNS: ReadonlyArray<readonly [string, Marker['hides']]> = [
+const RULE_NAME = /^\s*(["']?)[\w@/.-]+\1\s*$/;
+
+/**
+ * ESLint's rule configuration (`eslint eqeqeq: "off", curly: 2`) turns a rule off. ESLint reads
+ * the body like an object: a rule name may be quoted, a severity string counts in any case, an
+ * options array starts with the severity, and a description follows `--`.
+ */
+function eslintTurnsOff(written: string): boolean {
+  let body = written.slice('eslint'.length);
+  // A line scanned without a grammar can hold more comments.
+  const next = body.indexOf('/*');
+  if (next >= 0) body = body.slice(0, next);
+  const description = body.search(/\s-{2,}/);
+  if (description >= 0) body = body.slice(0, description);
+  return splitTopLevel(body, ',').some((entry) => {
+    const [name, ...rest] = splitTopLevel(entry, ':');
+    if (name === undefined || rest.length === 0 || !RULE_NAME.test(name)) return false;
+    let value = rest.join(':').trim();
+    if (value.startsWith('[')) {
+      value = splitTopLevel(value.slice(1, value.endsWith(']') ? -1 : undefined), ',')[0] ?? '';
+      value = value.trim();
+    }
+    return value === '0' || /^(["']?)off\1$/i.test(value);
+  });
+}
+
+/** A comment marker: its pattern, what it hides, and how it ends. */
+interface CommentMarker {
+  pattern: string;
+  hides: Marker['hides'];
+  /** False when the tool searches for the marker as a prefix (coverage.py's `no coverage`). */
+  wholeWord: boolean;
+  /** Checks the marker's text, keyword to the comment's end, where the pattern alone cannot. */
+  accept?: (written: string) => boolean;
+}
+
+/** Markers whose spelling varies, from the tools' own documentation. */
+const COMMENT_PATTERNS: readonly CommentMarker[] = [
   // Ruff and flake8 read `noqa` in any case.
-  [anyCase('noqa'), 'findings'],
-  // coverage.py's default exclusion, `#\s*(pragma|PRAGMA)[:\s]?\s*(no|NO)\s*(cover|COVER)`, in any case.
-  [String.raw`${anyCase('pragma')}[:\s]?\s*${anyCase('no')}\s*${anyCase('cover')}`, 'coverage'],
-  // ESLint rule configuration that turns a rule off, read from block comments only:
-  // `/* eslint eqeqeq: "off" */`. The look-behind runs only where the keyword matched.
-  [
-    String.raw`eslint(?<=\/\*\s*eslint)\s(?:(?!\*\/|\/\*|--)[\s\S])*?(?<![\w@/.-])[\w@/.-]+\s*:\s*${ESLINT_OFF}`,
-    'findings',
-  ],
+  { pattern: anyCase('noqa'), hides: 'findings', wholeWord: true },
+  // coverage.py searches each line for `#\s*(pragma|PRAGMA)[:\s]?\s*(no|NO)\s*(cover|COVER)`.
+  {
+    pattern: String.raw`${anyCase('pragma')}[:\s]?\s*${anyCase('no')}\s*${anyCase('cover')}`,
+    hides: 'coverage',
+    wholeWord: false,
+  },
+  // ESLint reads rule configuration from block comments only. The look-behind runs only where
+  // the keyword matched.
+  {
+    pattern: String.raw`eslint(?<=\/\*\s*eslint)(?=\s)`,
+    hides: 'findings',
+    wholeWord: true,
+    accept: eslintTurnsOff,
+  },
   // HTMLHint inline rule configuration that turns a rule off: `<!-- htmlhint attr-lowercase:false -->`.
-  [
-    String.raw`htmlhint(?<=<!--\s*htmlhint)\s(?:(?!-->|<!--)[\s\S])*?(?<![\w-])[\w-]+\s*:\s*false`,
-    'findings',
-  ],
+  {
+    pattern: String.raw`htmlhint(?<=<!--\s*htmlhint)\s(?:(?!-->|<!--)[\s\S])*?(?<![\w-])[\w-]+\s*:\s*false`,
+    hides: 'findings',
+    wholeWord: true,
+  },
 ];
 
 /** Every marker, one capturing group each: longest keywords first, then the patterns. */
-const COMMENT_MARKERS: ReadonlyArray<readonly [string, Marker['hides']]> = [
+const COMMENT_MARKERS: readonly CommentMarker[] = [
   ...[...COMMENT_KEYWORDS]
     .sort((a, b) => b[0].length - a[0].length)
-    .map(([keyword, hides]) => [keywordPattern(keyword), hides] as const),
+    .map(([keyword, hides]) => ({ pattern: keywordPattern(keyword), hides, wholeWord: true })),
   ...COMMENT_PATTERNS,
 ];
 
-const ALTERNATIVES = COMMENT_MARKERS.map(([pattern]) => `(${pattern})`).join('|');
-// Whole tokens only: NOLINTNEXTLINE is not NOLINT.
-const COMMENT_PATTERN = new RegExp(`(?<![A-Za-z0-9_])(?:${ALTERNATIVES})(?![A-Za-z0-9_])`, 'g');
-const CLOSERS = /\*\/|-->/;
+// Whole tokens, where the tool reads whole words: NOLINTNEXTLINE is not NOLINT.
+const WORD_END = '(?![A-Za-z0-9_])';
+const ALTERNATIVES = COMMENT_MARKERS.map((m) => `(${m.pattern})${m.wholeWord ? WORD_END : ''}`);
+const COMMENT_PATTERN = new RegExp(`(?<![A-Za-z0-9_])(?:${ALTERNATIVES.join('|')})`, 'g');
+const CLOSERS = /\*\/|-->/g;
+const BLANK = /\s/;
 
+/**
+ * The text with every blank run collapsed to one space, trimmed and cut to MAX_TEXT, reading no
+ * further than the cut needs.
+ */
 function cut(value: string): string {
-  return collapse(value).slice(0, MAX_TEXT);
+  let out = '';
+  let blank = false;
+  for (let i = 0; i < value.length && out.length < MAX_TEXT; i++) {
+    const c = value.charAt(i);
+    if (BLANK.test(c)) {
+      blank = out.length > 0;
+    } else {
+      out += blank ? ` ${c}` : c;
+      blank = false;
+    }
+  }
+  return out.slice(0, MAX_TEXT);
 }
 
-/** The markers inside one comment (or one line): keyword to the end, closing delimiter dropped. */
+const positions = (text: string, pattern: RegExp): number[] =>
+  Array.from(text.matchAll(pattern), (m) => m.index);
+
+/**
+ * The markers inside one comment (or one line): keyword to the end, closing delimiter dropped.
+ * Closers and line breaks are found once per comment: many markers on one line stay linear.
+ */
 function commentMarkers(comment: string, firstLine: number): Marker[] {
   const found: Marker[] = [];
+  let closers: number[] | null = null;
+  let breaks: number[] | null = null;
+  let closer = 0;
+  let lines = 0;
   for (const match of comment.matchAll(COMMENT_PATTERN)) {
     const start = match.index;
-    const tail = comment.slice(start);
-    const end = tail.search(CLOSERS);
-    const line = firstLine + (comment.slice(0, start).match(/\n/g)?.length ?? 0);
-    const group = match.slice(1).findIndex((g) => g !== undefined);
+    closers ??= positions(comment, CLOSERS);
+    breaks ??= positions(comment, /\n/g);
+    while ((closers[closer] ?? Infinity) < start) closer++;
+    while ((breaks[lines] ?? Infinity) < start) lines++;
+    const written = comment.slice(start, closers[closer] ?? comment.length);
+    const marker = COMMENT_MARKERS[match.slice(1).findIndex((g) => g !== undefined)];
+    if (marker === undefined || (marker.accept !== undefined && !marker.accept(written))) continue;
     found.push({
-      text: cut(end < 0 ? tail : tail.slice(0, end)),
-      line,
+      text: cut(written),
+      line: firstLine + lines,
       kind: 'comment',
-      hides: COMMENT_MARKERS[group]?.[1] ?? 'findings',
+      hides: marker.hides,
     });
   }
   return found;

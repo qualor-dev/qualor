@@ -284,4 +284,49 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
     expect(await scan('typescript', '// eslint no-console: off')).toEqual([]);
     expect(await scan('html', '<!-- htmlhint tag-pair,id-class-value:underline -->')).toEqual([]);
   });
+
+  // B1a: ESLint reads the body like an object and a severity string in any case.
+  it.each([
+    ['upper-case "OFF"', '/* eslint no-console: "OFF" */', 'eslint no-console: "OFF"'],
+    ["mixed-case 'Off'", "/* eslint no-console: 'Off' */", "eslint no-console: 'Off'"],
+    ['a double-quoted rule name', '/* eslint "no-console": "off" */', 'eslint "no-console": "off"'],
+    [
+      'a single-quoted rule name',
+      "/* eslint '@typescript-eslint/no-explicit-any': 0 */",
+      "eslint '@typescript-eslint/no-explicit-any': 0",
+    ],
+    [
+      'an options array after a quoted rule name',
+      '/* eslint "quotes": ["Off", "double"] */',
+      'eslint "quotes": ["Off", "double"]',
+    ],
+  ])('ESLint rule configuration with %s turns a rule off', async (_label, source, text) => {
+    expect((await scan('typescript', source)).map((m) => m.text)).toEqual([text]);
+  });
+
+  it.each([
+    '/* eslint "no-console": "warn" */',
+    "/* eslint 'curly': 'ERROR' */",
+    '/* eslint no-console: 1, "curly": 2 */',
+    '/* eslint "quotes": ["Error", "double"] */',
+    '/* eslint no-multiple-empty-lines: ["error", { "max": 0, "maxEOF": 0 }] */',
+  ])('ESLint rule configuration %s keeps every rule on', async (source) => {
+    expect(await scan('typescript', source)).toEqual([]);
+  });
+
+  it('reads many markers on one long line in linear time', async () => {
+    expect(await scan(null, '# noqa '.repeat(50_000))).toHaveLength(50_000);
+    expect(await scan(null, '/* eslint a: '.repeat(50_000))).toEqual([]);
+  });
+
+  // B1b: coverage.py searches for its pragma; it needs no word boundary after it.
+  it.each([
+    ['# pragma: no coverage', 'x = 1  # pragma: no coverage', 'pragma: no coverage'],
+    ['#pragma:no cover', 'x = 1  #pragma:no cover', 'pragma:no cover'],
+    ['# PRAGMA: NO COVER', 'x = 1  # PRAGMA: NO COVER', 'PRAGMA: NO COVER'],
+  ])('the coverage.py pragma %s hides lines from coverage', async (_label, source, text) => {
+    expect(await scan('python', source)).toEqual([
+      { text, line: 1, kind: 'comment', hides: 'coverage' },
+    ]);
+  });
 });
