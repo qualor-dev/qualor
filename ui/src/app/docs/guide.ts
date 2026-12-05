@@ -41,6 +41,7 @@ const PAGES: Readonly<Record<string, () => Promise<{ default: string }>>> = {
   'sso-and-scim': () => import('../../../../docs/guide/sso-and-scim.md'),
   'support-bundle': () => import('../../../../docs/guide/support-bundle.md'),
   telemetry: () => import('../../../../docs/guide/telemetry.md'),
+  'test-protection': () => import('../../../../docs/guide/test-protection.md'),
   troubleshooting: () => import('../../../../docs/guide/troubleshooting.md'),
   'users-projects-tokens': () => import('../../../../docs/guide/users-projects-tokens.md'),
   'vulnerability-database': () => import('../../../../docs/guide/vulnerability-database.md'),

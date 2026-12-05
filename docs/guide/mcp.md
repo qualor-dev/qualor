@@ -80,11 +80,12 @@ the box unticked.
 | `qualor_package_usages` | Where a package is used: the projects, branches and versions you can read that hold it, with their open vulnerabilities. Takes a name or purl, and optionally an ecosystem and a version. Returns the first 50 rows and the total ([Where used](./dependency-vulnerabilities.md#where-used)) | read |
 | `qualor_explain` | Asks the AI assistant to explain an issue | read, and the AI assistant on |
 | `qualor_suggest_fix` | Asks the AI assistant for a fix. Nothing is posted anywhere | read, and the AI assistant on |
-| `qualor_transition_issue` | Marks an issue false positive or won't fix, or reopens it, with a mandatory comment. The optional `reason` (a VEX justification) is required for a false positive on a Trivy issue of the main branch or a tracked branch ([Dependency vulnerabilities](./dependency-vulnerabilities.md#statuses-and-reasons)) | change issue statuses |
+| `qualor_transition_issue` | Marks an issue false positive or won't fix, or reopens it, with a mandatory comment. The optional `reason` (a VEX justification) is required for a false positive on a Trivy issue of the main branch or a tracked branch ([Dependency vulnerabilities](./dependency-vulnerabilities.md#statuses-and-reasons)). From Qualor 0.19 (not released yet), it refuses a [test protection](./test-protection.md#an-agent-cannot-accept) issue: a person decides on it in Qualor | change issue statuses |
 
 The server also offers one ready-made prompt, **Fix the quality gate** (`fix_quality_gate`), which
 clients show as a command or a menu entry. It tells the agent to read the failed conditions, fix
-the issues in new code, push, and check the gate again after CI.
+the issues in new code, push, and check the gate again after CI. From Qualor 0.19 (not released
+yet), it also tells the agent to undo the change a test protection issue names.
 
 A branch is named by its name, a merge or pull request by its number. With neither, the agent looks
 at the project's main branch.
@@ -200,7 +201,7 @@ its export.
 | "Project … has no analysed branch" | CI has not run `qualor scan` on that branch or merge request yet |
 | "Matches several commits" (`AMBIGUOUS_COMMIT`) | The short SHA fits more than one commit. The agent should send more characters |
 | "Searched the first … branches" (`SEARCH_INCOMPLETE`) | The project has very many branches or analyses, and the one asked for was not among the newest. Name it exactly |
-| Forbidden when changing an issue | Your role in the project cannot triage, or the app may only read. Connect the app again and tick **Change issue statuses** (shown only if the app asks for it) |
+| Forbidden when changing an issue | Your role in the project cannot triage, or the app may only read. Connect the app again and tick **Change issue statuses** (shown only if the app asks for it). `PERSON_DECIDES` means a [test protection](./test-protection.md#an-agent-cannot-accept) issue, which only a person accepts, in Qualor |
 | An agent that runs several processes with one login is signed out from time to time | Qualor ends a login when a replaced refresh token is used again, which is what a stolen token looks like. Renewals of one login within 30 seconds of each other are accepted, so processes that renew at about the same moment are fine. A replaced refresh token used later than that ends the login. Connect again; if it happens often, run the agent's MCP connection in one process |
 
 More errors are in [Troubleshooting](./troubleshooting.md).

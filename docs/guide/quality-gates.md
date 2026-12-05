@@ -41,7 +41,9 @@ The panel shows the analysis new code is measured from. It warns in two cases, a
 - **From a specific analysis** points at an analysis that is gone.
 
 An issue is **new** when its line is in new code. A newly enabled rule that flags old lines
-therefore does not fail merge requests.
+therefore does not fail merge requests. From Qualor 0.19 (not released yet), a
+[test protection](./test-protection.md) issue is new in every analysis that has a baseline,
+wherever it points.
 
 The baseline comes from git, so CI jobs need the **full history** (`GIT_DEPTH: 0`,
 `fetch-depth: 0`). Without a baseline, new-code conditions end in `error` and the gate fails: Qualor
@@ -60,6 +62,9 @@ It is every organisation's default, and it is read-only. To change it, press **C
 single projects (`qualityGateId`).
 
 - On merge requests and branches, only `new_*` conditions count.
+- From Qualor 0.19 (not released yet), a
+  [test protection](./test-protection.md#what-it-does-to-the-gate) issue is a new issue, so it
+  fails the gate until a person accepts it.
 - **Small changes:** below 20 new lines, the coverage and duplication conditions on new code are
   ignored. A 5-line fix is not blocked by a coverage percentage.
 - A value that cannot be computed, such as coverage without a coverage report, shows as **no
@@ -107,7 +112,8 @@ A **quality profile** decides which analyzer rules become issues, and at which s
 one per language (`typescript`, `javascript`, `java`, `csharp`, `python`, `html`, `css`, `kotlin`,
 `swift`, `php`, `ruby`, `go`, `c`, `cpp`), plus `*` for everything else: secrets, dependencies,
 OpenGrep, external SARIF and files without a language. The built-in profiles are called "Qualor
-way".
+way". From Qualor 0.19 (not released yet), `*` also governs the
+[test protection](./test-protection.md#switching-a-rule-off) rules, wherever their findings are.
 
 - To change one, press **Copy** in its row of **Quality profiles**. In the copy, turn rules on or
   off and override severities, then make the copy the default.

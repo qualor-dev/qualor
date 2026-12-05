@@ -28,12 +28,29 @@ All notable changes to Qualor are listed here, newest first. The format follows
   `jssecurity`/`tssecurity:S2078`, `S2091`, `S5335`, `S5696`, `S6096`; `pythonsecurity:S2078`,
   `S5147`; `roslyn.sonaranalyzer.security.cs:S5147`, `S5334`, `S6096`, `S6173`, `S7044`), and
   all remaining curated rule mappings are reviewed.
+- Test protection: on a merge request scan, the scanner reports removed and switched-off tests,
+  removed assertions, new suppression comments and a narrowed analysis as issues of the new
+  built-in engine `guard`. Tests are read in JavaScript, TypeScript, Python, Java, Kotlin, C# and
+  Go; suppressions and analysis changes count in every language. A person accepts these issues in
+  Qualor: `qualor_transition_issue` refuses them, and the AI assistant suggests no fix for them.
+  The merge request comment and the merge request's page list them under "Tests in this change".
+  The `*` quality profile switches each rule off
+  ([Test protection](docs/guide/test-protection.md)).
 
 ### Changed
 
 - The images pin `qualor-rules` 2026.12.1 (was 2026.12.0).
 - Qualor for VS Code is on [Open VSX](https://open-vsx.org/extension/qualor/qualor-vscode) too, for
   VSCodium, Cursor and Windsurf ([Install](docs/guide/vscode.md#install)).
+
+### Upgrade notes
+
+- After the server and the scanner move to 0.19, a merge request that removes or switches off a
+  test, removes assertions, adds a suppression or narrows the analysis fails "Qualor way" until a
+  person accepts the finding ([Test protection](docs/guide/test-protection.md)).
+- `guard` is a reserved engine id: a `sarif:` entry with `engine: guard` is a configuration error,
+  and a SARIF file whose tool is named `guard` is reported under `ext-guard`
+  ([External SARIF](docs/guide/languages-and-analyzers.md#external-sarif)).
 
 ## [0.18.1] - 2026-12-02
 

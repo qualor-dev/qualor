@@ -1,0 +1,307 @@
+Test protection is not released yet. It ships in Qualor 0.19.
+
+# Test protection
+
+Test protection fails a merge request that weakens its own checks. When a change removes or
+switches off a test, removes assertions, adds a suppression or narrows the analysis, the scanner
+reports an issue. "Qualor way" fails on it until a person accepts it in Qualor. A coding agent
+cannot accept it through MCP.
+
+There is nothing to set up. The scanner compares each merge request with its merge base
+([When it runs](#when-it-runs)).
+
+## What it reports
+
+The engine is `guard`, shown as **Test protection**. Its five rules all have the severity
+**medium** and the quality **maintainability**.
+
+| Rule | Name | Reports | Example message |
+|---|---|---|---|
+| `guard:test-removed` | Tests removed | a test that was at the merge base is gone, or a test file was deleted | This change removes the test “upload › rejects an empty file name”. |
+| `guard:test-skipped` | Tests switched off | a test that ran at the merge base is now switched off by a skip marker or a skip call | This change switches off the test “exports a large report” (`it.skip`). |
+| `guard:assertions-removed` | Assertions removed | tests that exist before and after the change have fewer assertions | This change removes 2 assertions from this test file (5 before, 3 after). |
+| `guard:suppression-added` | Suppressions added | a new comment, annotation or attribute hides findings or takes lines out of coverage | This change adds a comment that hides findings: `eslint-disable-next-line no-console`. |
+| `guard:analysis-config-changed` | Analysis narrowed or its configuration edited | the change makes the analysis see less, or edits a configuration file an analyzer of this scan loads | This change narrows the analysis: `qualor.yml` now excludes `src/legacy/**`. |
+
+- **One issue per file per rule.** The message names the first three tests, markers or statements
+  and counts the rest: “A”, “B”, “C” and 2 more.
+- **Where it points.** At the line in question, when the report lists the file. A deleted file has
+  no location, and neither has a file outside the scan, such as the dotfiles `.gitignore` and
+  `.trivyignore`. Then the message names the file: "This change deletes the test file
+  `src/a.spec.ts` with its 4 tests."
+- **No code.** These issues carry no code snippet, so the issue page shows no code.
+
+### Tests
+
+- **A test file** is a changed file that `tests.include` and `tests.exclude` classify as a test,
+  and that the scan covers, under the merge base's `qualor.yml` or the head's. So a change cannot
+  take a file out of protection by reclassifying it.
+- **Moved, not removed.** A test that appears under the same name in another changed test file was
+  moved. A renamed file is followed. A test whose name changed while its body stayed at least 70 %
+  the same, line by line, was renamed.
+- **A deleted test file** reports the tests it held, apart from those that moved. In a language
+  whose tests Qualor reads ([Languages](#languages)), a deleted file that held no test, such as a
+  helper, reports nothing.
+- **Switched off** means a skip marker on the test or on a block around it, or a skip call as a
+  statement of the test itself, not inside an `if`. In JavaScript and TypeScript, `.only` switches
+  off every other test of the file. [Languages](#languages) lists the markers.
+- **A test added already switched off** is not reported: nothing that existed got weaker.
+- **Assertions are counted per file.** Before: the assertions of the tests that exist on both
+  sides. After: the same tests, plus the new tests of the file that run. The issue names the tests
+  whose count fell.
+
+### Suppressions
+
+| Hides | Markers |
+|---|---|
+| findings, in a comment | `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `NOSONAR`, `noqa`, `type: ignore`, `nosec`, `NOPMD`, `nolint`, `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `@phpstan-ignore`, `nosemgrep`, `cppcheck-suppress`, `NOLINT`, `NOLINTNEXTLINE`, `NOLINTBEGIN`, `swiftlint:disable`, `stylelint-disable`, `gitleaks:allow` |
+| findings, in code | Java `@SuppressWarnings`, Kotlin `@Suppress`, C# `[SuppressMessage]` and `#pragma warning disable` |
+| lines from coverage | `istanbul ignore`, `c8 ignore`, `v8 ignore`, `pragma: no cover`, `@codeCoverageIgnore` in a comment, C# `[ExcludeFromCodeCoverage]` |
+
+- A keyword counts as a whole word, with its case as written in the table.
+- In a language Qualor has a grammar for ([Languages](#languages)), only comments count, not
+  strings or docstrings. Other files are read line by line.
+- A marker is its text from the keyword to the end of the comment, up to 80 characters. The rule
+  counts the markers a file gains: a moved comment is not new, but a comment whose text changed is.
+
+### The analysis
+
+The rule makes two kinds of statement.
+
+**"Narrows the analysis"**: Qualor can tell the direction, and widening is never reported. Only a
+change of `tests.include` or `tests.exclude` counts in either direction.
+
+| Change in `qualor.yml` | The message says `qualor.yml` now … |
+|---|---|
+| an analyzer's `enabled` becomes `false` | switches off ESLint |
+| `analyzers.ruff.select`, `analyzers.rubocop.select`, `analyzers.pmd.rulesets`, `analyzers.semgrep.configs`, `analyzers.cppcheck.enable` or `analyzers.cppcheck.select` loses an entry | selects fewer Ruff rules; selects fewer RuboCop cops; uses fewer PMD rulesets; uses fewer Semgrep configurations; enables fewer cppcheck checks |
+| `analyzers.ruff.ignore`, `analyzers.rubocop.ignore` or `analyzers.gosec.exclude` gains an entry | ignores more Ruff rules: `E501` |
+| `analyzers.phpstan.level` goes down (`max` counts as 11) | lowers the PHPStan level from 6 to 4 |
+| `analyzers.sonarjs.typeChecking`, `analyzers.trivy.licenses`, `analyzers.roslyn.bundledAnalyzers` or `analyzers.roslyn.sonarAnalyzer` becomes `false` | switches off type checking for SonarJS rules; switches off the licence scan; switches off the bundled Roslyn analyzers; switches off SonarAnalyzer |
+| `tests.include` or `tests.exclude` changes | changes which files count as tests |
+| a report leaves `coverage.reports` | no longer reads the coverage report `coverage/lcov.info` |
+| `gate.wait` becomes `false` | no longer waits for the quality gate |
+| a new `sources.exclude` entry takes files out of the scan | excludes `src/legacy/**` |
+| another change of `sources` takes files out of the scan | takes 3 files out of the scan, such as `src/a.ts` |
+
+- One message holds up to three statements: "This change narrows the analysis: `qualor.yml` now
+  switches off ESLint and excludes `src/legacy/**`." More end in "and 2 more changes".
+- The issue points at the line of the first statement's key.
+- A tracked file leaves the scan when it exists at the head, was in scope under the merge base's
+  rules and is out of scope under the head's. Binary files do not count.
+- A `.gitignore` that takes files out of the scan narrows it too: "This change narrows the
+  analysis: `src/.gitignore` now takes 3 files out of the scan, such as `src/gen/a.ts`."
+- So does a new entry in the root `.trivyignore`, when Trivy ran: "This change narrows the
+  analysis: `.trivyignore` now ignores `CVE-2026-1234`."
+
+**"Edits"**: Qualor cannot tell the direction of a change to an analyzer's own configuration. An
+ESLint configuration is a program. So a change to a file an analyzer of this scan loads is
+reported as a plain fact: "This change edits `eslint.config.js`, which configures ESLint in this
+scan." [The analyzer files it watches](#the-analyzer-files-it-watches) lists those files.
+
+- In `qualor.yml`, a changed `configFile` of ESLint, Gitleaks, stylelint, HTMLHint, detekt,
+  SwiftLint or clang-tidy, or changed `analyzers.eslint.args`, counts the same way: "This change
+  edits `qualor.yml`, which configures ESLint in this scan."
+- Only the analyzers that ran in this scan count.
+
+When the merge base's `qualor.yml` cannot be read, Qualor makes no statement about `qualor.yml`.
+The messages name the configuration file by its path: `qualor.yml`, or the file `--config` names
+inside the repository.
+
+## When it runs
+
+| Scan | Test protection |
+|---|---|
+| a merge request scan with its merge base, against a server of 0.19 or later | runs |
+| a merge request scan without the merge base | skipped, with the reason "no merge base: the target branch's history is not in this checkout" |
+| a merge request scan against a server before 0.19 | skipped, with the reason "the server is older than 0.19" |
+| any other scan: a branch, the main branch, a tag | does not run: the analysis has no `guard` engine |
+
+- The merge base needs the target branch's history in the checkout. Run CI with the full history
+  (`GIT_DEPTH: 0`, `fetch-depth: 0`), as [new code](./quality-gates.md#new-code) needs.
+- A local scan is a merge request scan with `--mr ID --mr-target BRANCH`
+  ([CLI reference](./cli.md)). A dry run runs test protection too.
+- `qualor dotnet end` runs it, as part of the scan.
+- No key of `qualor.yml` and no CLI option turns it on or off
+  ([Switching a rule off](#switching-a-rule-off)).
+- It reads the changed files: their merge base side from git, their head side from the working
+  tree.
+- **It never stops a scan.** An error inside it marks the engine **failed** with the reason
+  `test protection failed: <the error's first line>`. The scan goes on, and its exit code does not
+  change.
+- While the engine is skipped or failed, the server keeps the open test protection issues as they
+  are.
+
+The analysis shows these warnings:
+
+| Warning | When |
+|---|---|
+| `GUARD_PARSE_ERROR` | a changed test file has syntax errors on either side, so its tests are not compared: `Test protection skipped src/a.spec.ts: it has syntax errors.` |
+| `GUARD_FILE_SKIPPED` | a file is over 2 MiB, binary or not UTF-8: `test protection skipped src/big.spec.ts at the merge base: over 2 MiB` |
+| `GUARD_BASE_CONFIG_UNREADABLE` | the merge base's `qualor.yml` cannot be read, or the configuration file is outside the scan root |
+| `GUARD_HEAD_CONFIG_UNREADABLE` | the head's `qualor.yml` cannot be read; the defaults stand in |
+| `GUARD_FAILED` | test protection failed; the text is the engine's reason |
+
+## What it does to the gate
+
+- A test protection issue is in new code in every analysis that has a baseline, wherever it
+  points. A removed test leaves no new line, so the usual rule, by line, would miss it
+  ([New code](./quality-gates.md#new-code)).
+- With its default severity, it counts in `new_issues`, `new_medium_issues` and
+  `new_maintainability_issues`.
+- "Qualor way" fails on `new_issues > 0`. So it fails until a person accepts each issue
+  ([Accepting a finding](#accepting-a-finding)).
+- A gate of your own is affected as far as its conditions count these issues. A gate with only
+  `new_blocker_issues gt 0` and `new_high_issues gt 0` is not.
+- Nothing else in the gate changes.
+
+### When you upgrade
+
+After the server and the scanner move to 0.19, a merge request that removes or switches off a
+test, removes assertions, adds a suppression or narrows the analysis fails "Qualor way" until a
+person accepts the finding.
+
+## Where it shows
+
+| Where | What you see |
+|---|---|
+| **Issues** and the issue page | the issues, each with the badge **Test protection**. The issue page says that a person accepts the issue |
+| The merge request comment | the issues count in the gate table and in "Most severe new issues", as any issue. The section **Tests in this change** lists them again: open ones first, then accepted ones, each with its rule and place. It holds at most 10 lines within 3 KiB, then "…and N more". An accepted one names who accepted it and how: **Accepted by** `alice` (won’t fix). The acceptance comment stays in Qualor |
+| The merge request's overview in Qualor | the panel **Tests in this change**: per rule, how many issues are open and how many accepted. **See the issues** opens them |
+| MCP | `qualor_issues` and `qualor_issue` return them as any issue |
+
+## Accepting a finding
+
+To let the change through, a person sets the issue's status in Qualor, with a comment:
+
+| Status | Means |
+|---|---|
+| Won't fix | the change is right: the test should go, the suppression is justified |
+| False positive | the statement is wrong |
+
+- The gate is judged again at once, without a new scan, and the merge request comment shows who
+  accepted ([Issue statuses](./quality-gates.md#issue-statuses)).
+- It takes a role that may triage: Maintainer or above in the project
+  ([Roles](./roles-and-audit.md#roles)).
+- To fix the issue instead, undo the change and push. The next analysis closes the issue.
+
+### What an acceptance covers
+
+An acceptance covers exactly the facts the finding names: its rule, its file and the names in it.
+
+| Finding | The names |
+|---|---|
+| Tests removed, Tests switched off | the tests |
+| Assertions removed | the tests whose assertions fell |
+| Suppressions added | the markers |
+| Analysis narrowed, in `qualor.yml` | the statements with their values, such as `analyzers.eslint.enabled=false` or `sources.exclude+=src/legacy/**` |
+| Analysis narrowed, in a `.gitignore` or `.trivyignore` | the entries the change adds or removes |
+| An analyzer's file edited | the file |
+
+- The same facts on a later push are the same issue, and it stays accepted.
+- Other facts are a new issue. One more test removed after the acceptance needs a new decision.
+- A file the change itself adds under an excluded or ignored path is a new fact too. Files that
+  arrive from the target branch are not.
+
+### An agent cannot accept
+
+`qualor_transition_issue` refuses a test protection issue with `PERSON_DECIDES`: "A person decides
+on a test protection issue in Qualor. Undo the change it names, or ask a reviewer to accept the
+issue in Qualor." The AI assistant suggests no fix for these issues
+([AI assistant](./ai-assistant.md#what-it-does)).
+
+**The honest limit:** a REST token of a person who may triage can still change the status, also
+when an agent uses it. Every change of status is in the issue's **History**. With the audit log
+(`audit-log`, Business and Enterprise), it is also recorded as `issue.status_changed`
+([What is recorded](./roles-and-audit.md#what-is-recorded)).
+
+## Switching a rule off
+
+The only switch is the quality profile of the language `*`, on the server. Only an organisation
+admin changes profiles, so the merge request's own branch cannot reach the switch. No key of
+`qualor.yml` and no CLI option turns test protection or one of its rules off.
+
+1. In **Quality profiles**, press **Copy** in the row of the `*` profile.
+2. In the copy, turn the rule off.
+3. Make the copy the default.
+
+- The `*` profile governs these rules wherever the finding is, also in a TypeScript or Java file.
+- A rule shows in the profile once a project of the organisation has had an issue of it.
+- The change applies from the next analysis
+  ([Quality profiles](./quality-gates.md#quality-profiles-which-rules-count)).
+
+## Languages
+
+Tests are read with the scanner's own grammars, so comments and strings do not confuse it.
+
+| Language | Tests removed | Tests switched off | Assertions removed |
+|---|---|---|---|
+| JavaScript, TypeScript, Python, Java, Kotlin, C#, Go | ✓ | ✓ | ✓ |
+| PHP, Ruby, Swift, C, C++ | a deleted test file, without its test names | | |
+| HTML, CSS and every other file | | | |
+
+Suppressions added and Analysis narrowed work in every language. Qualor has a grammar for
+JavaScript, TypeScript, Python, Java, Kotlin, C#, Go, PHP, Ruby, Swift, C, C++, HTML and CSS. Other
+files, such as SCSS, YAML or shell scripts, are read line by line for suppressions.
+
+How a test is recognised:
+
+| Language | A test | Switched off by | An assertion |
+|---|---|---|---|
+| JavaScript, TypeScript | `it`, `test`, `specify`, `fit`, `xit` or `xtest` with a title and a function, inside `describe`, `context` or `suite` blocks. Its name joins the titles with ` › ` | `.skip`, `.skipIf`, `.runIf`, `xit`, `xtest` or `xdescribe` on the test or a block around it; `.only`, `fit` or `fdescribe` elsewhere in the file; `this.skip()` or `<context>.skip()` in the test | `expect(…)`, `assert(…)`, `assert.*(…)`, `sinon.assert.*(…)`, `expect.soft(…)`, `expect.poll(…)`, `expect.element(…)`, `expect.unreachable(…)` |
+| Python | a `test*` function, at module level or in a class named `Test*` or based on a `*TestCase`. Its name is `Class::test` | `@pytest.mark.skip`, `skipif` or `xfail`, or `@unittest.skip`, `skipIf`, `skipUnless` or `expectedFailure`, on the test or its class; `pytestmark` at module level; `pytest.skip()` or `self.skipTest()` in the test | `assert`, a call whose name starts with `assert`, `pytest.raises`, `pytest.warns` |
+| Java, Kotlin | a method with `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or `@TestTemplate`. Its name is `Class.method` | `@Ignore`, `@Disabled…` or TestNG's `@Test(enabled = false)`, on the method or its class | a call named `assert…`, `fail` or `verify`; in Kotlin also `should…`, as a call or infix |
+| C# | a method with `[Fact]`, `[Theory]`, `[Test]`, `[TestCase]`, `[TestCaseSource]`, `[TestMethod]` or `[DataTestMethod]`. Its name is `Class.Method` | `[Ignore]`, `[Explicit]`, `[Fact(Skip = …)]` or `[Theory(Skip = …)]`, on the method or its class | a call on `Assert`, `CollectionAssert`, `StringAssert` or `Assume`, and a call of `Should` or `Verify` |
+| Go | a top-level `func TestXxx(t *testing.T)`. Its subtests (`t.Run`) are part of it | `t.Skip()`, `t.Skipf()` or `t.SkipNow()` in the test | a call on `assert` or `require`, and `t.Error`, `Errorf`, `Fatal`, `Fatalf`, `Fail` or `FailNow` |
+
+A skip call counts only as a statement of the test itself, not inside an `if` or a loop.
+
+## The analyzer files it watches
+
+A change to one of these files is an "edits" statement, while its analyzer runs in the scan. The
+paths of the merge base and of the head both count, so a renamed or deleted file counts too.
+
+| Analyzer | Files |
+|---|---|
+| ESLint | its `configFile`, else the first root file of `eslint.config.*` (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`), `.eslintrc.*` (`.js`, `.cjs`, `.yaml`, `.yml`, `.json`) and `.eslintrc`; `package.json` when its `eslintConfig` changes |
+| Gitleaks | the configuration it loads (its `configFile`, else `.gitleaks.toml`), every configuration that one extends, and `.gitleaksignore` |
+| stylelint | its `configFile`, else the first root file of stylelint's list (`.stylelintrc*`, `.config/stylelintrc*`, `stylelint.config.*`); `package.json` when its `stylelint` key changes; `.stylelintignore` |
+| HTMLHint | its `configFile`, else `.htmlhintrc` |
+| detekt | its `configFile`, else the first of `config/detekt/detekt.yml`, `config/detekt.yml`, `detekt.yml` and `.detekt.yml` |
+| SwiftLint | its `configFile`, else `.swiftlint.yml` |
+| clang-tidy | its `configFile`, else `.clang-tidy` |
+| Roslyn | every `.editorconfig` and `.globalconfig` |
+| staticcheck | every `staticcheck.conf` |
+| Semgrep (OpenGrep) | `.semgrepignore`, and the files and directories in `analyzers.semgrep.configs` |
+| PMD | the files in `analyzers.pmd.rulesets` |
+
+- `configFile: qualor-default` of stylelint, HTMLHint, SwiftLint or clang-tidy loads Qualor's own
+  configuration, so no root file of that analyzer is watched.
+- Absolute paths and paths outside the repository are not watched.
+- For `package.json`, the message names the analyzer: "This change edits the ESLint configuration
+  in `package.json`, which ESLint uses in this scan."
+
+## Limits
+
+- The scanner does not run tests, and it does not judge whether a removal is right.
+- A test weakened without losing an assertion, such as a changed expected value, is not seen.
+- A change to the CI files that removes the scan is not seen. A required status check in your SCM
+  covers that.
+- A user who may triage can accept a finding through the API.
+- A deleted test file is reported only in the languages of the first two rows of the
+  [Languages](#languages) table. A deleted test file in Rust or Scala, a snapshot and a JSON fixture
+  are not.
+- A test removed from a file with syntax errors is not seen (`GUARD_PARSE_ERROR`). Neither is one
+  in a file over 2 MiB, binary or not UTF-8 (`GUARD_FILE_SKIPPED`).
+- Assertions moved from a test into a new test of the same file are not seen.
+- One more assertion removed from a test that an acceptance names stays accepted: the names are the
+  same.
+- An accepted edit of an analyzer's file stays accepted when a later push edits that file again: the
+  finding names the file, not the edit.
+- An honest skip, such as a test switched off on one operating system, is reported.
+- `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
+  are not watched.
+- In a very large change, renamed tests can show as removed: Qualor compares test bodies only up to
+  250 000 pairs.
+- Qualor also tracks an issue by its line and its message. When a later push changes only the
+  names after the first three, and their number stays the same, the issue keeps its status.
