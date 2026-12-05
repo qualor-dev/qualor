@@ -481,6 +481,29 @@ describe('a test file made unreadable (Ruling P45)', () => {
     ]);
   });
 
+  it('a test file whose parse times out is not said to have syntax errors', async () => {
+    const parsers = await testParsers();
+    const timingOut = { ...parsers, parse: () => null, delete: () => undefined };
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
+        base: { 'src/a.spec.ts': SPEC },
+        head: { 'src/a.spec.ts': SPEC.replace("it('subtracts'", "it('minus'") },
+      }),
+      timingOut,
+    );
+    expect(result).toEqual({
+      findings: [],
+      warnings: [
+        {
+          code: 'GUARD_PARSE_ERROR',
+          message: 'test protection skipped src/a.spec.ts: it took too long to parse',
+          count: 1,
+        },
+      ],
+    });
+  });
+
   it('a head with syntax errors keeps R7: a warning and no finding', async () => {
     const result = await guardFindings(
       sides({

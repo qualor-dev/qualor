@@ -119,9 +119,8 @@ function testSide(parsers: Parsers, filePath: string, texts: Texts): TestSide {
   const parsed = withTree(parsers, grammar, text, (root, parseErrors) =>
     parseErrors ? 'parse_error' : extractTests(grammar, root, text),
   );
-  if (parsed === null || parsed === 'parse_error') {
-    return { path: filePath, tests: null, skipped: 'parse_error' };
-  }
+  if (parsed === null) return { path: filePath, tests: null, skipped: 'parse_timeout' };
+  if (parsed === 'parse_error') return { path: filePath, tests: null, skipped: 'parse_error' };
   return { path: filePath, tests: parsed, skipped: null };
 }
 

@@ -281,9 +281,33 @@ describe('test rules', () => {
     };
     const { findings, warnings } = testFindings([f], OPTS(['a.spec.ts']));
     expect(findings).toEqual([]);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({ code: 'GUARD_PARSE_ERROR', count: 1 });
-    expect(warnings[0]?.message).toContain('a.spec.ts');
+    expect(warnings).toEqual([
+      {
+        code: 'GUARD_PARSE_ERROR',
+        message: 'test protection skipped a.spec.ts: it has syntax errors',
+        count: 1,
+      },
+    ]);
+  });
+
+  it('a parse that timed out gives no test finding and a warning that says so', () => {
+    const f: TestFileChange = {
+      change: { status: 'M', path: 'a.spec.ts', from: null },
+      base: side('a.spec.ts', [unit('A')]),
+      head: { path: 'a.spec.ts', tests: null, skipped: 'parse_timeout' },
+      language: 'typescript',
+      grammar: 'typescript',
+    };
+    expect(testFindings([f], OPTS(['a.spec.ts']))).toEqual({
+      findings: [],
+      warnings: [
+        {
+          code: 'GUARD_PARSE_ERROR',
+          message: 'test protection skipped a.spec.ts: it took too long to parse',
+          count: 1,
+        },
+      ],
+    });
   });
 
   it('a base side that was too large gives neither finding nor warning', () => {

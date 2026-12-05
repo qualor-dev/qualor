@@ -8,8 +8,15 @@ import { UNREADABLE_WORDS, type GuardChange, type Hunk, type TextSkip } from './
 export interface TestSide {
   path: string;
   tests: TestUnit[] | null;
-  skipped: TextSkip | 'parse_error' | null;
+  /** Why the tests could not be read: the text, syntax errors, or a parse that timed out. */
+  skipped: TextSkip | 'parse_error' | 'parse_timeout' | null;
 }
+
+/** R7: what the GUARD_PARSE_ERROR warning says about a side that did not parse. */
+const PARSE_FAILURE: Readonly<Record<'parse_error' | 'parse_timeout', string>> = {
+  parse_error: 'it has syntax errors',
+  parse_timeout: 'it took too long to parse',
+};
 
 export interface TestFileChange {
   change: GuardChange;
@@ -294,11 +301,13 @@ export function testFindings(
       gone,
       test,
     });
-    const sides = [f.base, f.head];
-    if (sides.some((s) => s?.skipped === 'parse_error')) {
+    const failed = [f.base, f.head]
+      .map((s) => s?.skipped)
+      .find((s) => s === 'parse_error' || s === 'parse_timeout');
+    if (failed !== undefined) {
       warnings.push({
         code: 'GUARD_PARSE_ERROR',
-        message: `Test protection skipped ${gone ? basePath : change.path}: it has syntax errors.`,
+        message: `test protection skipped ${gone ? basePath : change.path}: ${PARSE_FAILURE[failed]}`,
         count: 1,
       });
     }
