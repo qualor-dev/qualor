@@ -8,7 +8,8 @@ reports an issue. "Qualor way" fails on it until a person accepts it in Qualor. 
 cannot accept it through MCP.
 
 There is nothing to set up. The scanner compares each merge request with its merge base
-([When it runs](#when-it-runs)).
+([When it runs](#when-it-runs)). [Switching a rule off](#switching-a-rule-off) shows the one
+switch there is.
 
 ## What it reports
 
@@ -26,9 +27,9 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
 - **One issue per file per rule.** The message names the first three tests, markers or statements
   and counts the rest: “A”, “B”, “C” and 2 more.
 - **Where it points.** At the line in question, when the report lists the file. A deleted file has
-  no location, and neither has a file outside the scan, such as the dotfiles `.gitignore` and
-  `.trivyignore`. Then the message names the file: "This change deletes the test file
-  `src/a.spec.ts` with its 4 tests."
+  no location. Neither has a test file renamed out, replaced or made unreadable ([Tests](#tests)),
+  nor a file outside the scan, such as the dotfiles `.gitignore` and `.trivyignore`. Then the
+  message names the file: "This change deletes the test file `src/a.spec.ts` with its 4 tests."
 - **No code.** These issues carry no code snippet, so the issue page shows no code.
 - **No secrets.** A message quotes the changed files, so a secret the scan found becomes
   `«redacted»` in it. When the secret scan's output cannot be read, each message is the rule's
@@ -40,11 +41,18 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
   and that the scan covers, under the merge base's `qualor.yml` or the head's. So a change cannot
   take a file out of protection by reclassifying it.
 - **Moved, not removed.** A test that appears under the same name in another changed test file was
-  moved. A renamed file is followed. A test whose name changed while its body stayed at least 70 %
-  the same, line by line, was renamed.
+  moved. A test file renamed to another test file is followed. A test whose name changed while its
+  body stayed at least 70 % the same, line by line, was renamed.
 - **A deleted test file** reports the tests it held, apart from those that moved. In a language
   whose tests Qualor reads ([Languages](#languages)), a deleted file that held no test, such as a
   helper, reports nothing.
+- **Renamed out or replaced.** A test file renamed to a path whose tests Qualor does not read
+  counts as deleted: `a.spec.ts.bak`, `a.ts`, or a path out of `__tests__/`. So does a test file
+  replaced by a symbolic link or a submodule. The message says what happened: "This change renames
+  the test file `src/a.spec.ts` to `src/a.ts`, which is not read as a test file: it held 2 tests."
+- **Made unreadable.** In a language whose tests Qualor reads, a test file whose head is over 2 MiB,
+  binary or not UTF-8 reports the tests it had at the merge base: "This change makes
+  `src/a.spec.ts` unreadable for test protection (binary): its 4 tests can no longer be checked."
 - **Switched off** means a skip marker on the test or on a block around it, or a skip call as a
   statement of the test itself, not inside an `if`. In JavaScript and TypeScript, `.only` switches
   off every other test of the file. [Languages](#languages) lists the markers.
@@ -57,15 +65,25 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
 
 | Hides | Markers |
 |---|---|
-| findings, in a comment | `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `NOSONAR`, `noqa`, `type: ignore`, `nosec`, `NOPMD`, `nolint`, `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `@phpstan-ignore`, `nosemgrep`, `cppcheck-suppress`, `NOLINT`, `NOLINTNEXTLINE`, `NOLINTBEGIN`, `swiftlint:disable`, `stylelint-disable`, `gitleaks:allow` |
-| findings, in code | Java `@SuppressWarnings`, Kotlin `@Suppress`, C# `[SuppressMessage]` and `#pragma warning disable` |
-| lines from coverage | `istanbul ignore`, `c8 ignore`, `v8 ignore`, `pragma: no cover`, `@codeCoverageIgnore` in a comment, C# `[ExcludeFromCodeCoverage]` |
+| findings, in a comment | `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `NOSONAR`, `noqa`, `type: ignore`, `nosec`, `NOPMD`, `nolint`, `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `@phpstan-ignore`, `nosemgrep`, `cppcheck-suppress`, `NOLINT`, `NOLINTNEXTLINE`, `NOLINTBEGIN`, `swiftlint:disable`, `stylelint-disable`, `gitleaks:allow`, `ast-grep-ignore`, `trivy:ignore` |
+| findings, by configuring a rule in a comment | an `eslint <rule>: …` configuration comment, whatever it sets, also in the form `eslint { … }`; an `htmlhint <rule>:false` comment |
+| findings, in code | Java `@SuppressWarnings` and `@SuppressFBWarnings`, Kotlin `@Suppress` and `@SuppressWarnings`, C# `[SuppressMessage]` and `#pragma warning disable` |
+| lines from coverage | `istanbul ignore`, `c8 ignore`, `v8 ignore`, `node:coverage ignore`, `node:coverage disable`, `pragma: no cover`, `@codeCoverageIgnore` in a comment, C# `[ExcludeFromCodeCoverage]` |
 
 - A keyword counts as a whole word, with its case as written in the table.
+- `noqa` and `pragma: no cover` count in any case, as Ruff, flake8 and coverage.py read them.
+  `pragma: no cover` also counts at the start of a longer word: `# pragma: no coverage`.
+- A blank inside a keyword stands for any run of blanks, and the one after a colon may be missing:
+  `# type:ignore`, `#pragma:no cover`.
+- An ESLint rule configuration counts only in a block comment that starts with `eslint`:
+  `/* eslint no-console: off */`. An empty `/* eslint */` and a description alone
+  (`/* eslint -- why */`) do not count.
 - In a language Qualor has a grammar for ([Languages](#languages)), only comments count, not
   strings or docstrings. Other files are read line by line.
-- A marker is its text from the keyword to the end of the comment, up to 80 characters. The rule
-  counts the markers a file gains: a moved comment is not new, but a comment whose text changed is.
+- A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
+  collapsed. The rule counts the markers a file gains: a moved comment is not new, but a comment
+  whose text changed is, wherever it changed.
+- A message shows the first 80 characters of each marker.
 
 ### The analysis
 
@@ -125,8 +143,7 @@ inside the repository.
 - A local scan is a merge request scan with `--mr ID --mr-target BRANCH`
   ([CLI reference](./cli.md)). A dry run runs test protection too.
 - `qualor dotnet end` runs it, as part of the scan.
-- No key of `qualor.yml` and no CLI option turns it on or off
-  ([Switching a rule off](#switching-a-rule-off)).
+- [Switching a rule off](#switching-a-rule-off) shows the one switch there is.
 - It reads the changed files: their merge base side from git, their head side from the working
   tree.
 - **It never stops a scan.** An error inside it marks the engine **failed** with the reason
@@ -139,7 +156,7 @@ The analysis shows these warnings:
 
 | Warning | When |
 |---|---|
-| `GUARD_PARSE_ERROR` | a changed test file has syntax errors on either side, so its tests are not compared: `Test protection skipped src/a.spec.ts: it has syntax errors.` |
+| `GUARD_PARSE_ERROR` | a changed test file has syntax errors on either side, or takes too long to parse, so its tests are not compared: `test protection skipped src/a.spec.ts: it has syntax errors`, or `…: it took too long to parse` |
 | `GUARD_FILE_SKIPPED` | a file a rule would read is over 2 MiB, binary or not UTF-8: `test protection skipped src/big.spec.ts at the merge base: over 2 MiB` |
 | `GUARD_BASE_CONFIG_UNREADABLE` | the merge base's `qualor.yml` cannot be read, or the configuration file is outside the scan root |
 | `GUARD_HEAD_CONFIG_UNREADABLE` | the head's `qualor.yml` cannot be read; the defaults stand in |
@@ -195,8 +212,9 @@ An acceptance covers exactly the facts the finding names: its rule, its file and
 | Finding | The names |
 |---|---|
 | Tests removed, Tests switched off | the tests |
+| Tests removed, for a test file renamed out, replaced or made unreadable | the tests, and what happened to the file: its new path, its replacement, or why it cannot be read |
 | Assertions removed | the tests whose assertions fell |
-| Suppressions added | the markers |
+| Suppressions added | the markers, each with its whole text |
 | Analysis narrowed, in `qualor.yml` | the statements with their values, such as `analyzers.eslint.enabled=false` or `sources.exclude+=src/legacy/**` |
 | Analysis narrowed, in a `.gitignore` or `.trivyignore` | the entries the change adds or removes |
 | An analyzer's file edited | the file |
@@ -222,7 +240,9 @@ when an agent uses it. Every change of status is in the issue's **History**. Wit
 
 The only switch is the quality profile of the language `*`, on the server. Only an organisation
 admin changes profiles, so the merge request's own branch cannot reach the switch. No key of
-`qualor.yml` and no CLI option turns test protection or one of its rules off.
+`qualor.yml` and no CLI option turns test protection or one of its rules off. That includes
+`languages`: test protection reads every language in [Languages](#languages), whatever
+`languages` lists.
 
 1. In **Quality profiles**, press **Copy** in the row of the `*` profile.
 2. In the copy, turn the rule off.
@@ -251,7 +271,7 @@ How a test is recognised:
 
 | Language | A test | Switched off by | An assertion |
 |---|---|---|---|
-| JavaScript, TypeScript | `it`, `test`, `specify`, `fit`, `xit` or `xtest` with a title and a function, inside `describe`, `context` or `suite` blocks. Its name joins the titles with ` › ` | `.skip`, `.skipIf`, `.runIf`, `xit`, `xtest` or `xdescribe` on the test or a block around it; `.only`, `fit` or `fdescribe` elsewhere in the file; `this.skip()` or `<context>.skip()` in the test | `expect(…)`, `assert(…)`, `assert.*(…)`, `sinon.assert.*(…)`, `expect.soft(…)`, `expect.poll(…)`, `expect.element(…)`, `expect.unreachable(…)` |
+| JavaScript, TypeScript | `it`, `test`, `specify`, `fit`, `xit` or `xtest` with a title and a function, inside `describe`, `context` or `suite` blocks. Its name joins the titles with ` › ` | `.skip`, `.skipIf`, `.runIf`, `.fails`, `.failing`, `xit`, `xtest`, `xdescribe`, or an options object before the function whose `skip` or `todo` is set (`test('x', { skip: true }, fn)`; `false`, `0`, `''`, `undefined` and `null` leave it off), on the test or a block around it; `.only`, `only: true`, `fit` or `fdescribe` elsewhere in the file; `this.skip()` or `<context>.skip()` in the test | `expect(…)`, `assert(…)`, `assert.*(…)`, `sinon.assert.*(…)`, `expect.soft(…)`, `expect.poll(…)`, `expect.element(…)`, `expect.unreachable(…)` |
 | Python | a `test*` function, at module level or in a class named `Test*` or based on a `*TestCase`. Its name is `Class::test` | `@pytest.mark.skip`, `skipif` or `xfail`, or `@unittest.skip`, `skipIf`, `skipUnless` or `expectedFailure`, on the test or its class; `pytestmark` at module level; `pytest.skip()` or `self.skipTest()` in the test | `assert`, a call whose name starts with `assert`, `pytest.raises`, `pytest.warns` |
 | Java, Kotlin | a method with `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or `@TestTemplate`. Its name is `Class.method` | `@Ignore`, `@Disabled…` or TestNG's `@Test(enabled = false)`, on the method or its class | a call named `assert…`, `fail` or `verify`; in Kotlin also `should…`, as a call or infix |
 | C# | a method with `[Fact]`, `[Theory]`, `[Test]`, `[TestCase]`, `[TestCaseSource]`, `[TestMethod]` or `[DataTestMethod]`. Its name is `Class.Method` | `[Ignore]`, `[Explicit]`, `[Fact(Skip = …)]` or `[Theory(Skip = …)]`, on the method or its class | a call on `Assert`, `CollectionAssert`, `StringAssert` or `Assume`, and a call of `Should` or `Verify` |
@@ -294,8 +314,9 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - A deleted test file is reported only in the languages of the first two rows of the
   [Languages](#languages) table. A deleted test file in Rust or Scala, a snapshot and a JSON fixture
   are not.
-- A test removed from a file with syntax errors is not seen (`GUARD_PARSE_ERROR`). Neither is one
-  in a file over 2 MiB, binary or not UTF-8 (`GUARD_FILE_SKIPPED`).
+- A test removed from a file with syntax errors, or from one that takes too long to parse, is not
+  seen (`GUARD_PARSE_ERROR`). Neither is one in a file that was already over 2 MiB, binary or not
+  UTF-8 at the merge base (`GUARD_FILE_SKIPPED`).
 - Assertions moved from a test into a new test of the same file are not seen.
 - One more assertion removed from a test that an acceptance names stays accepted: the names are the
   same.
@@ -303,6 +324,10 @@ paths of the merge base and of the head both count, so a renamed or deleted file
   finding names the file, not the edit.
 - An honest skip, such as a test switched off on one operating system, is reported.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
-  are not watched.
+  are not watched: an analysis they narrow is not reported.
+- `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.
+- Test-runner configuration is not watched, such as Jest's `testMatch` and
+  `testPathIgnorePatterns`, Vitest's `include` and `exclude`, pytest's `--ignore` or Maven
+  Surefire's `excludes`.
 - In a very large change, renamed tests can show as removed: Qualor compares test bodies only up to
   250 000 pairs.
