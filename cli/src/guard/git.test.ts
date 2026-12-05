@@ -156,6 +156,36 @@ describe('removalHunks', () => {
     ]);
   });
 
+  it('describes only the removal when the line endings flip from CRLF to LF', async () => {
+    const { repo, base, git } = repoWithRoot('', {
+      'a.ts': lines(20).replace(/\n/g, '\r\n'),
+    });
+    writeTree(repo, { 'a.ts': lines(20).replace('line 8 x\nline 9 x\n', '') });
+    const head = commitAll(repo, 'head');
+    const hunks = await removalHunks(git, base, head, ['a.ts']);
+    expect(hunks.get('a.ts')).toEqual([{ oldStart: 8, oldCount: 2, newStart: 7, newCount: 0 }]);
+    expect(mapBaseLine(hunks.get('a.ts') ?? [], 15)).toBe(13);
+  });
+
+  it('matches paths literally, not as pathspecs', async () => {
+    const { repo, base, git } = repoWithRoot('', {
+      'src/[id].test.ts': lines(10),
+      'src/i.test.ts': lines(10),
+    });
+    writeTree(repo, {
+      'src/[id].test.ts': lines(10).replace('line 2 x\n', ''),
+      'src/i.test.ts': lines(10).replace('line 3 x\n', ''),
+    });
+    const head = commitAll(repo, 'head');
+    const hunks = await removalHunks(git, base, head, ['src/[id].test.ts']);
+    expect([...hunks.keys()]).toEqual(['src/[id].test.ts']);
+    const texts = await readTextsAt(git, base, ['src/[id].test.ts']);
+    expect([...texts.keys()]).toEqual(['src/[id].test.ts']);
+    expect(texts.get('src/[id].test.ts')).toBe(lines(10));
+    const glob = await readTextsAt(git, base, ['src/[i]d.test.ts']);
+    expect(glob.get('src/[i]d.test.ts')).toBe('missing');
+  });
+
   it('works against a head commit', async () => {
     const { repo, base, git } = repoWithRoot('', { 'a.ts': lines(10) });
     writeTree(repo, { 'a.ts': lines(10).replace('line 2 x\n', 'two\n') });

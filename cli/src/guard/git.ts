@@ -1,12 +1,14 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { parseNameStatusZ } from '../git/diff';
+import { newSidePath, parseNameStatusZ } from '../git/diff';
 import { gitText, type Git } from '../git/git';
 import { parseLsTreeLong, readObjects } from '../git/objects';
 import { GUARD_MAX_FILE_BYTES, type GuardChange, type Hunk, type TextSkip } from './types';
 
 const REGULAR_FILE = /^100(?:644|755)$/;
 /** Paths per git call, so a long list stays within the command line limit. */
+/** Repository paths are file names, never pathspecs (`:(exclude)x`, `[id].ts`). */
+const LITERAL = '--literal-pathspecs';
 const PATH_CHUNK = 200;
 
 function chunks<T>(items: readonly T[], size: number): T[][] {
@@ -76,7 +78,7 @@ export async function readTextsAt(
   const found: { path: string; oid: string }[] = [];
   for (const part of chunks(wanted, PATH_CHUNK)) {
     const listed = parseLsTreeLong(
-      await gitText(git, ['ls-tree', '-z', '--long', rev, '--', ...part]),
+      await gitText(git, [LITERAL, 'ls-tree', '-z', '--long', rev, '--', ...part]),
     );
     const byPath = new Map(listed.map((e) => [e.path, e]));
     for (const p of part) {
@@ -117,34 +119,6 @@ export function readWorkingText(root: string, repoPath: string): string | TextSk
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-function newSideName(rest: string): string | null {
-  if (rest === '/dev/null') return null;
-  const name = rest.startsWith('"') ? unquote(rest) : rest.replace(/\t$/, '');
-  return name.startsWith('b/') ? name.slice(2) : name;
-}
-
-function unquote(quoted: string): string {
-  const bytes: number[] = [];
-  const body = quoted.slice(1, -1);
-  const escapes: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
-  for (let i = 0; i < body.length;) {
-    const ch = body[i] ?? '';
-    if (ch !== '\\') {
-      const cp = String.fromCodePoint(body.codePointAt(i) ?? 0);
-      bytes.push(...Buffer.from(cp, 'utf8'));
-      i += cp.length;
-    } else if (/^[0-7]{3}/.test(body.slice(i + 1, i + 4))) {
-      bytes.push(parseInt(body.slice(i + 1, i + 4), 8));
-      i += 4;
-    } else {
-      const next = body[i + 1] ?? '';
-      bytes.push(escapes[next] ?? next.charCodeAt(0));
-      i += 2;
-    }
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
-
 /**
  * The hunk headers of `git diff -U0` per file, keyed by the head path (the `+++` side). Pass both
  * paths of a renamed file. A file deleted at the head has no key.
@@ -160,8 +134,10 @@ export async function removalHunks(
   if (wanted.length === 0) return result;
   for (const part of chunks(wanted, PATH_CHUNK)) {
     const out = await gitText(git, [
+      LITERAL,
       'diff',
       '-U0',
+      '--ignore-cr-at-eol',
       '--no-color',
       '--no-ext-diff',
       '--no-textconv',
@@ -182,7 +158,7 @@ export async function removalHunks(
         current = null;
         inBody = false;
       } else if (!inBody && line.startsWith('+++ ')) {
-        current = newSideName(line.slice(4));
+        current = newSidePath(line.slice(4));
       } else if (line.startsWith('@@')) {
         inBody = true;
         const m = HUNK.exec(line);

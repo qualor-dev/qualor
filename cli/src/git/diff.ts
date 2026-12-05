@@ -71,7 +71,7 @@ export function unquoteGitPath(quoted: string): string {
   return Buffer.from(bytes).toString('utf8');
 }
 
-function newSidePath(rest: string): string | null {
+export function newSidePath(rest: string): string | null {
   if (rest === '/dev/null') return null;
   // git appends a TAB after paths containing spaces; quoted paths hold special characters.
   const p = rest.startsWith('"') ? unquoteGitPath(rest) : rest.replace(/\t$/, '');
