@@ -505,7 +505,7 @@ function protectionSection(input: SummaryInput): string[] {
     const lines = [...heading, ...all.slice(0, shown).flatMap(protectionItem)];
     if (more > 0) {
       const link = qualorLink('Open in Qualor →', input.branchUrl);
-      lines.push(`…and ${more} more${link === null ? '' : ` · ${link}`}`);
+      lines.push('', `…and ${more} more${link === null ? '' : ` · ${link}`}`);
     }
     if (Buffer.byteLength(lines.join('\n'), 'utf8') <= PROTECTION_SECTION_MAX_BYTES) {
       return ['', ...lines];

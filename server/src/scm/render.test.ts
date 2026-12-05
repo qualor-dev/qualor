@@ -2618,6 +2618,21 @@ describe('the "Tests in this change" section (test protection)', () => {
     checkBody(body, SUMMARY_MAX_BYTES);
   });
 
+  it('renders "…and N more" as a paragraph of its own, outside the list', () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      line({ path: `src/f${i}.spec.ts`, line: i + 1, url: issueUrl(i) }),
+    );
+    const html = marked.parse(summary({ testProtection: many }), {
+      async: false,
+      gfm: true,
+      breaks: false,
+    });
+    const list = html.slice(html.lastIndexOf('<ul>'), html.lastIndexOf('</ul>'));
+    expect(list).toContain('f9.spec.ts');
+    expect(list).not.toContain('more');
+    expect(html).toMatch(/<p>…and 2 more · <a href="[^"]+">Open in Qualor →<\/a><\/p>/);
+  });
+
   it('12 lines show 10 and "…and 2 more"; the section never pushes the body over 16 KiB', () => {
     const many = Array.from({ length: 12 }, (_, i) =>
       line({ path: `src/f${i}.spec.ts`, line: i + 1, url: issueUrl(i) }),
@@ -2626,6 +2641,7 @@ describe('the "Tests in this change" section (test protection)', () => {
     const section = sectionOf(body);
     expect(section.filter((l) => l.startsWith('- '))).toHaveLength(10);
     expect(section.at(-1)).toBe(`…and 2 more · [Open in Qualor →](${B})`);
+    expect(section.at(-2)).toBe('');
     checkBody(body, SUMMARY_MAX_BYTES);
 
     // Full AI section, huge issue list and lines too big for 3 KiB: bounded, AI section kept.
@@ -2663,6 +2679,7 @@ describe('the "Tests in this change" section (test protection)', () => {
     const shown = tight.filter((l) => l.startsWith('- ')).length;
     expect(shown).toBeLessThan(10);
     expect(tight.at(-1)).toBe(`…and ${12 - shown} more · [Open in Qualor →](${B})`);
+    expect(tight.at(-2)).toBe('');
     expect(PROTECTION_MAX_LINES).toBe(10);
   });
 });
