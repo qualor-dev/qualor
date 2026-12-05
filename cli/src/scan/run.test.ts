@@ -1934,6 +1934,7 @@ describe('qualor scan: test protection on a merge request', () => {
     repo: string,
     deps: Parameters<typeof runScan>[3] = {},
     extra: string[] = [],
+    log = silentLogger,
   ) {
     const c = captureIO({ cwd: repo, env: SCAN_TEST_ENV });
     const code = await runScan(
@@ -1950,7 +1951,7 @@ describe('qualor scan: test protection on a merge request', () => {
         ...extra,
       ]),
       c.io,
-      silentLogger,
+      log,
       { analyzers: [], ...deps },
     );
     return { code, stderr: c.stderr(), report: readReport(path.join(repo, 'out', 'r.json.gz')) };
@@ -2032,6 +2033,21 @@ describe('qualor scan: test protection on a merge request', () => {
       expect.objectContaining({ code: 'GUARD_FAILED', message: 'test protection failed: boom' }),
     );
     expect(existsSync(path.join(repo, 'gl-code-quality-report.json'))).toBe(true);
+  });
+
+  it('a failing guard pass logs one warning line with its reason', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_HEAD });
+    const lines: string[] = [];
+    const { code, stderr } = await mrScan(
+      repo,
+      { guardPass: () => Promise.reject(new Error('boom')) },
+      [],
+      createLogger('warn', (t) => lines.push(t)),
+    );
+    expect(code, stderr).toBe(0);
+    expect(lines.filter((l) => l.includes('test protection'))).toEqual([
+      'warn: test protection failed: boom\n',
+    ]);
   });
 
   it('a failed pass with a 10,000 character reason still gives a valid report and exit 0', async () => {

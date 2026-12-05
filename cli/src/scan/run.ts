@@ -474,6 +474,10 @@ async function buildReport(inputs: {
     ...(deps.parsers !== undefined && { parsers: deps.parsers }),
   });
   if (guard !== null) warnings.addAll(guard.warnings);
+  // A protection that fails open shows in the CI log, as a failed licence pass does.
+  if (guard?.engine.status === 'failed' && typeof guard.engine.reason === 'string') {
+    log.warn(guard.engine.reason);
+  }
 
   const report = validateReport(
     scrubRuleIds(
