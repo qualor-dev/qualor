@@ -177,3 +177,111 @@ describe('suppressionFinding', () => {
     expect(finding?.location).toBeNull();
   });
 });
+
+describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', () => {
+  it.each([
+    [
+      'ast-grep-ignore',
+      'typescript',
+      '// ast-grep-ignore: no-console',
+      'ast-grep-ignore: no-console',
+    ],
+    [
+      'rubocop:todo',
+      'ruby',
+      'x = 1 # rubocop:todo Layout/LineLength',
+      'rubocop:todo Layout/LineLength',
+    ],
+    ['trivy:ignore', null, '#trivy:ignore:AVD-AWS-0086', 'trivy:ignore:AVD-AWS-0086'],
+    [
+      'HTMLHint rule:false',
+      'html',
+      '<!-- htmlhint attr-lowercase:false -->',
+      'htmlhint attr-lowercase:false',
+    ],
+    ['ESLint rule: off', 'typescript', '/* eslint no-console: off */', 'eslint no-console: off'],
+    ['ESLint rule: 0', 'typescript', '/* eslint no-console: 0 */', 'eslint no-console: 0'],
+    [
+      'ESLint rule: "off"',
+      'typescript',
+      '/* eslint eqeqeq: "off", curly: "error" */',
+      'eslint eqeqeq: "off", curly: "error"',
+    ],
+    [
+      "ESLint rule: 'off'",
+      'javascript',
+      "/* eslint curly: 'error', eqeqeq: 'off' */",
+      "eslint curly: 'error', eqeqeq: 'off'",
+    ],
+    [
+      'ESLint rule: ["off", …]',
+      'typescript',
+      '/* eslint quotes: ["off", "double"] */',
+      'eslint quotes: ["off", "double"]',
+    ],
+    [
+      'ESLint rule: [0, …]',
+      'typescript',
+      '/* eslint quotes: [0, "double"] -- not now */',
+      'eslint quotes: [0, "double"] -- not now',
+    ],
+    [
+      'node:coverage ignore',
+      'javascript',
+      '/* node:coverage ignore next */',
+      'node:coverage ignore next',
+    ],
+    ['node:coverage disable', 'javascript', '/* node:coverage disable */', 'node:coverage disable'],
+    ['# type:ignore', 'python', 'x = f()  # type:ignore', 'type:ignore'],
+    ['#type: ignore', 'python', 'x = f()  #type: ignore', 'type: ignore'],
+    ['# pragma:no cover', 'python', 'if x:  # pragma:no cover\n    y()', 'pragma:no cover'],
+    ['# NOQA', 'python', 'import os  # NOQA', 'NOQA'],
+    ['# PRAGMA: NO COVER', 'python', 'if x:  # PRAGMA: NO COVER\n    y()', 'PRAGMA: NO COVER'],
+  ] as const)('%s is a marker', async (_label, grammar, source, text) => {
+    const found = await scan(grammar, source);
+    expect(found.map((m) => m.text)).toEqual([text]);
+    expect(found[0]?.kind).toBe('comment');
+  });
+
+  it.each([
+    ['node:coverage ignore', '/* node:coverage ignore next */'],
+    ['node:coverage disable', '/* node:coverage disable */'],
+    ['# pragma:no cover', '# pragma:no cover'],
+    ['# PRAGMA: NO COVER', '# PRAGMA: NO COVER'],
+  ])('%s hides lines from coverage', async (_label, source) => {
+    expect((await scan(null, source)).map((m) => m.hides)).toEqual(['coverage']);
+  });
+
+  it('Java @SuppressFBWarnings is a marker', async () => {
+    expect(
+      await scan('java', 'class A {\n  @SuppressFBWarnings("EI_EXPOSE_REP")\n  void f() {}\n}'),
+    ).toEqual([
+      {
+        text: '@SuppressFBWarnings("EI_EXPOSE_REP")',
+        line: 2,
+        kind: 'annotation',
+        hides: 'findings',
+      },
+    ]);
+  });
+
+  it('Kotlin @SuppressWarnings, which detekt honours, is a marker', async () => {
+    expect(await scan('kotlin', '@SuppressWarnings("UnusedPrivateMember")\nfun f() {}')).toEqual([
+      {
+        text: '@SuppressWarnings("UnusedPrivateMember")',
+        line: 1,
+        kind: 'annotation',
+        hides: 'findings',
+      },
+    ]);
+  });
+
+  it('rule configuration that keeps every rule on is no marker', async () => {
+    expect(await scan('typescript', '/* eslint no-console: "error", curly: 2 */')).toEqual([]);
+    expect(await scan('typescript', '/* eslint quotes: ["error", "double"] */')).toEqual([]);
+    expect(await scan('typescript', '/* eslint max-len: ["error", { "code": 0 }] */')).toEqual([]);
+    // ESLint reads rule configuration from block comments only.
+    expect(await scan('typescript', '// eslint no-console: off')).toEqual([]);
+    expect(await scan('html', '<!-- htmlhint tag-pair,id-class-value:underline -->')).toEqual([]);
+  });
+});

@@ -16,7 +16,7 @@ const MAX_TEXT = 80;
 /** How far an annotation's argument list is followed when the grammar leaves it outside the node. */
 const MAX_ARGUMENTS = 400;
 
-/** Comment keywords from the tools' own documentation, as written there (case matters). */
+/** Comment keywords from the tools' own documentation, as written there: case matters, blanks do not. */
 const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
   ...[
     'eslint-disable',
@@ -24,7 +24,6 @@ const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
     '@ts-expect-error',
     '@ts-nocheck',
     'NOSONAR',
-    'noqa',
     'type: ignore',
     'nosec',
     'NOPMD',
@@ -32,6 +31,7 @@ const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
     'lint:ignore',
     'lint:file-ignore',
     'rubocop:disable',
+    'rubocop:todo',
     '@phpstan-ignore',
     'nosemgrep',
     'cppcheck-suppress',
@@ -41,25 +41,68 @@ const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
     'swiftlint:disable',
     'stylelint-disable',
     'gitleaks:allow',
+    'ast-grep-ignore',
+    'trivy:ignore',
   ].map((keyword) => [keyword, 'findings'] as const),
-  ...['istanbul ignore', 'c8 ignore', 'v8 ignore', 'pragma: no cover', '@codeCoverageIgnore'].map(
-    (keyword) => [keyword, 'coverage'] as const,
-  ),
+  ...[
+    'istanbul ignore',
+    'c8 ignore',
+    'v8 ignore',
+    '@codeCoverageIgnore',
+    'node:coverage ignore',
+    'node:coverage disable',
+  ].map((keyword) => [keyword, 'coverage'] as const),
 ];
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Longest keywords first, whole tokens only: NOLINTNEXTLINE is not NOLINT.
-const COMMENT_PATTERN = new RegExp(
-  `(?<![A-Za-z0-9_])(${[...COMMENT_KEYWORDS]
+/** A keyword with flexible blanks: any run where it has a space, none needed after a colon. */
+function keywordPattern(keyword: string): string {
+  return escapeRegExp(keyword)
+    .replace(/: ?/g, String.raw`:\s*`)
+    .replace(/ /g, String.raw`\s+`);
+}
+
+/** Each letter in either case: `noqa` is also `NOQA`. */
+function anyCase(word: string): string {
+  return [...word].map((c) => `[${c.toLowerCase()}${c.toUpperCase()}]`).join('');
+}
+
+/** A rule severity that turns the rule off, alone or first in an options array. */
+const ESLINT_OFF = String.raw`(?:\[\s*)?(?:"off"|'off'|off|0)(?=\s*(?:[,\]]|\*\/|--|$))`;
+
+/** Patterns of markers whose spelling varies, from the tools' own documentation. */
+const COMMENT_PATTERNS: ReadonlyArray<readonly [string, Marker['hides']]> = [
+  // Ruff and flake8 read `noqa` in any case.
+  [anyCase('noqa'), 'findings'],
+  // coverage.py's default exclusion, `#\s*(pragma|PRAGMA)[:\s]?\s*(no|NO)\s*(cover|COVER)`, in any case.
+  [String.raw`${anyCase('pragma')}[:\s]?\s*${anyCase('no')}\s*${anyCase('cover')}`, 'coverage'],
+  // ESLint rule configuration that turns a rule off, read from block comments only:
+  // `/* eslint eqeqeq: "off" */`. The look-behind runs only where the keyword matched.
+  [
+    String.raw`eslint(?<=\/\*\s*eslint)\s(?:(?!\*\/|\/\*|--)[\s\S])*?(?<![\w@/.-])[\w@/.-]+\s*:\s*${ESLINT_OFF}`,
+    'findings',
+  ],
+  // HTMLHint inline rule configuration that turns a rule off: `<!-- htmlhint attr-lowercase:false -->`.
+  [
+    String.raw`htmlhint(?<=<!--\s*htmlhint)\s(?:(?!-->|<!--)[\s\S])*?(?<![\w-])[\w-]+\s*:\s*false`,
+    'findings',
+  ],
+];
+
+/** Every marker, one capturing group each: longest keywords first, then the patterns. */
+const COMMENT_MARKERS: ReadonlyArray<readonly [string, Marker['hides']]> = [
+  ...[...COMMENT_KEYWORDS]
     .sort((a, b) => b[0].length - a[0].length)
-    .map(([keyword]) => escapeRegExp(keyword))
-    .join('|')})(?![A-Za-z0-9_])`,
-  'g',
-);
-const HIDES = new Map(COMMENT_KEYWORDS);
+    .map(([keyword, hides]) => [keywordPattern(keyword), hides] as const),
+  ...COMMENT_PATTERNS,
+];
+
+const ALTERNATIVES = COMMENT_MARKERS.map(([pattern]) => `(${pattern})`).join('|');
+// Whole tokens only: NOLINTNEXTLINE is not NOLINT.
+const COMMENT_PATTERN = new RegExp(`(?<![A-Za-z0-9_])(?:${ALTERNATIVES})(?![A-Za-z0-9_])`, 'g');
 const CLOSERS = /\*\/|-->/;
 
 function cut(value: string): string {
@@ -74,11 +117,12 @@ function commentMarkers(comment: string, firstLine: number): Marker[] {
     const tail = comment.slice(start);
     const end = tail.search(CLOSERS);
     const line = firstLine + (comment.slice(0, start).match(/\n/g)?.length ?? 0);
+    const group = match.slice(1).findIndex((g) => g !== undefined);
     found.push({
       text: cut(end < 0 ? tail : tail.slice(0, end)),
       line,
       kind: 'comment',
-      hides: HIDES.get(match[1] as string) as Marker['hides'],
+      hides: COMMENT_MARKERS[group]?.[1] ?? 'findings',
     });
   }
   return found;
@@ -104,17 +148,21 @@ function annotationText(text: string, node: Node): string {
   return text.slice(node.startIndex, end);
 }
 
+/** Annotations that hide findings: SpotBugs reads `@SuppressFBWarnings`, detekt both Kotlin names. */
+const JAVA_SUPPRESS = new Set(['SuppressWarnings', 'SuppressFBWarnings']);
+const KOTLIN_SUPPRESS = new Set(['Suppress', 'SuppressWarnings']);
+
 function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null {
   const line = node.startPosition.row + 1;
   const written = sourceOf(text, node);
   if (grammar === 'java' && (node.type === 'annotation' || node.type === 'marker_annotation')) {
     const name = /^@\s*([\w.]+)/.exec(written)?.[1];
-    if (name === undefined || simpleName(name) !== 'SuppressWarnings') return null;
+    if (name === undefined || !JAVA_SUPPRESS.has(simpleName(name))) return null;
     return { text: cut(written), line, kind: 'annotation', hides: 'findings' };
   }
   if (grammar === 'kotlin' && node.type === 'annotation') {
     const name = /^@\s*(?:\w+:\s*)?([\w.]+)/.exec(written)?.[1];
-    if (name === undefined || simpleName(name) !== 'Suppress') return null;
+    if (name === undefined || !KOTLIN_SUPPRESS.has(simpleName(name))) return null;
     return { text: cut(annotationText(text, node)), line, kind: 'annotation', hides: 'findings' };
   }
   if (grammar === 'csharp' && node.type === 'attribute') {
