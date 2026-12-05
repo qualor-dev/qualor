@@ -1,0 +1,242 @@
+import { lstatSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { parseNameStatusZ } from '../git/diff';
+import { gitText, type Git } from '../git/git';
+import { parseLsTreeLong, readObjects } from '../git/objects';
+import { GUARD_MAX_FILE_BYTES, type GuardChange, type Hunk, type TextSkip } from './types';
+
+const REGULAR_FILE = /^100(?:644|755)$/;
+/** Paths per git call, so a long list stays within the command line limit. */
+const PATH_CHUNK = 200;
+
+function chunks<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/**
+ * The changed files between `base` and `head` (null: the working tree), relative to the scan root.
+ * The call `diffAgainst` makes, with every status kept: a copy counts as an addition, a type
+ * change and unmerged or unknown entries are dropped.
+ */
+export async function readGuardChanges(
+  git: Git,
+  base: string,
+  head: string | null,
+): Promise<GuardChange[]> {
+  const out = await gitText(git, [
+    'diff',
+    '--name-status',
+    '-z',
+    '-M',
+    '--relative',
+    '--no-ext-diff',
+    base,
+    ...(head === null ? [] : [head]),
+    '--',
+  ]);
+  const changes: GuardChange[] = [];
+  for (const entry of parseNameStatusZ(out)) {
+    if (entry.status === 'R') {
+      changes.push({ status: 'R', path: entry.path, from: entry.from ?? null });
+    } else if (entry.status === 'A' || entry.status === 'C') {
+      changes.push({ status: 'A', path: entry.path, from: null });
+    } else if (entry.status === 'M' || entry.status === 'D') {
+      changes.push({ status: entry.status, path: entry.path, from: null });
+    }
+  }
+  return changes;
+}
+
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
+
+/** The checks both readers share: size, NUL, UTF-8, then BOM and line endings. */
+function decodeText(bytes: Uint8Array): string | TextSkip {
+  if (bytes.length > GUARD_MAX_FILE_BYTES) return 'too_large';
+  if (bytes.includes(0)) return 'binary';
+  let text: string;
+  try {
+    text = UTF8.decode(bytes);
+  } catch {
+    return 'not_utf8';
+  }
+  if (text.startsWith('﻿')) text = text.slice(1);
+  return text.replace(/\r\n?/g, '\n');
+}
+
+/** The text of each path's blob at `rev`; a path that is no regular file there reads as `missing`. */
+export async function readTextsAt(
+  git: Git,
+  rev: string,
+  paths: readonly string[],
+): Promise<Map<string, string | TextSkip>> {
+  const result = new Map<string, string | TextSkip>();
+  const wanted = [...new Set(paths)];
+  const found: { path: string; oid: string }[] = [];
+  for (const part of chunks(wanted, PATH_CHUNK)) {
+    const listed = parseLsTreeLong(
+      await gitText(git, ['ls-tree', '-z', '--long', rev, '--', ...part]),
+    );
+    const byPath = new Map(listed.map((e) => [e.path, e]));
+    for (const p of part) {
+      const entry = byPath.get(p);
+      if (entry === undefined || entry.type !== 'blob' || !REGULAR_FILE.test(entry.mode)) {
+        result.set(p, 'missing');
+      } else if ((entry.size ?? 0) > GUARD_MAX_FILE_BYTES) {
+        result.set(p, 'too_large');
+      } else {
+        found.push({ path: p, oid: entry.oid });
+      }
+    }
+  }
+  await readObjects(
+    git,
+    found.map((f) => f.oid),
+    (i, content) => {
+      const p = found[i]?.path;
+      if (p !== undefined) result.set(p, content === null ? 'missing' : decodeText(content));
+      return true;
+    },
+  );
+  return result;
+}
+
+/** The text of a file of the working tree, with the checks of `readTextsAt`. */
+export function readWorkingText(root: string, repoPath: string): string | TextSkip {
+  const abs = path.join(root, ...repoPath.split('/'));
+  try {
+    const stat = lstatSync(abs);
+    if (!stat.isFile()) return 'missing';
+    if (stat.size > GUARD_MAX_FILE_BYTES) return 'too_large';
+    return decodeText(readFileSync(abs));
+  } catch {
+    return 'missing';
+  }
+}
+
+const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+function newSideName(rest: string): string | null {
+  if (rest === '/dev/null') return null;
+  const name = rest.startsWith('"') ? unquote(rest) : rest.replace(/\t$/, '');
+  return name.startsWith('b/') ? name.slice(2) : name;
+}
+
+function unquote(quoted: string): string {
+  const bytes: number[] = [];
+  const body = quoted.slice(1, -1);
+  const escapes: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+  for (let i = 0; i < body.length;) {
+    const ch = body[i] ?? '';
+    if (ch !== '\\') {
+      const cp = String.fromCodePoint(body.codePointAt(i) ?? 0);
+      bytes.push(...Buffer.from(cp, 'utf8'));
+      i += cp.length;
+    } else if (/^[0-7]{3}/.test(body.slice(i + 1, i + 4))) {
+      bytes.push(parseInt(body.slice(i + 1, i + 4), 8));
+      i += 4;
+    } else {
+      const next = body[i + 1] ?? '';
+      bytes.push(escapes[next] ?? next.charCodeAt(0));
+      i += 2;
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+/**
+ * The hunk headers of `git diff -U0` per file, keyed by the head path (the `+++` side). Pass both
+ * paths of a renamed file. A file deleted at the head has no key.
+ */
+export async function removalHunks(
+  git: Git,
+  base: string,
+  head: string | null,
+  paths: readonly string[],
+): Promise<Map<string, Hunk[]>> {
+  const result = new Map<string, Hunk[]>();
+  const wanted = [...new Set(paths)];
+  if (wanted.length === 0) return result;
+  for (const part of chunks(wanted, PATH_CHUNK)) {
+    const out = await gitText(git, [
+      'diff',
+      '-U0',
+      '--no-color',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--inter-hunk-context=0',
+      '-M',
+      '--relative',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      base,
+      ...(head === null ? [] : [head]),
+      '--',
+      ...part,
+    ]);
+    let current: string | null = null;
+    let inBody = false;
+    for (const line of out.split('\n')) {
+      if (line.startsWith('diff --git ')) {
+        current = null;
+        inBody = false;
+      } else if (!inBody && line.startsWith('+++ ')) {
+        current = newSideName(line.slice(4));
+      } else if (line.startsWith('@@')) {
+        inBody = true;
+        const m = HUNK.exec(line);
+        if (m === null || current === null) continue;
+        const list = result.get(current) ?? [];
+        list.push({
+          oldStart: Number(m[1]),
+          oldCount: m[2] === undefined ? 1 : Number(m[2]),
+          newStart: Number(m[3]),
+          newCount: m[4] === undefined ? 1 : Number(m[4]),
+        });
+        result.set(current, list);
+      }
+    }
+  }
+  return result;
+}
+
+/** The regular files (modes 100644, 100755) of a revision, or of the index when `rev` is null. */
+export async function regularFilesAt(git: Git, rev: string | null): Promise<string[]> {
+  if (rev !== null) {
+    const out = await gitText(git, ['ls-tree', '-r', '-z', '--long', rev]);
+    return parseLsTreeLong(out)
+      .filter((e) => e.type === 'blob' && REGULAR_FILE.test(e.mode))
+      .map((e) => e.path);
+  }
+  // `<mode> SP <oid> SP <stage> TAB <path>`
+  const out = await gitText(git, ['ls-files', '-z', '-s']);
+  const files = new Set<string>();
+  for (const record of out.split('\u0000')) {
+    const tab = record.indexOf('\t');
+    if (tab === -1) continue;
+    const [mode, , stage] = record.slice(0, tab).split(' ');
+    if (stage === '0' && mode !== undefined && REGULAR_FILE.test(mode)) {
+      files.add(record.slice(tab + 1));
+    }
+  }
+  return [...files];
+}
+
+/**
+ * Where a base line lands at the head, from the `-U0` hunks of the file (in order). A line before
+ * every hunk keeps its number, one after a hunk shifts by `newCount - oldCount`, and one inside a
+ * hunk's removed range goes to `max(1, newStart)`: with no new lines git's `newStart` is the line
+ * before the removal.
+ */
+export function mapBaseLine(hunks: readonly Hunk[], line: number): number {
+  let shift = 0;
+  for (const h of hunks) {
+    // A hunk with no old lines inserts after `oldStart`.
+    const first = h.oldCount === 0 ? h.oldStart + 1 : h.oldStart;
+    if (line < first) break;
+    if (h.oldCount > 0 && line < h.oldStart + h.oldCount) return Math.max(1, h.newStart);
+    shift += h.newCount - h.oldCount;
+  }
+  return line + shift;
+}
