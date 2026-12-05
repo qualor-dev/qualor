@@ -214,3 +214,22 @@ describe('excerpts', () => {
     expect(text).toContain('+three');
   });
 });
+
+describe('excerpts of special file names', () => {
+  it('reads the diff of a path with glob characters literally', async () => {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, { 'app/[x].ts': 'one\n', 'app/a*.ts': 'one\n', 'app/ab.ts': 'one\n' });
+    const first = commitAll(root, 'root');
+    writeTree(root, { 'app/[x].ts': 'one\ntwo\n', 'app/a*.ts': 'one\nstar\n' });
+    const head = commitAll(root, 'edit');
+    for (const [p, added] of [
+      ['app/[x].ts', '+two'],
+      ['app/a*.ts', '+star'],
+    ] as const) {
+      const text = await diffExcerpt(root, { base: first, sha: head, path: p, line: 2 });
+      expect(text).toContain(added);
+      expect(text).not.toMatch(/no diff/);
+    }
+  });
+});

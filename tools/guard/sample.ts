@@ -312,6 +312,7 @@ export async function diffExcerpt(
 ): Promise<string> {
   if (f.base === null) return NO_DIFF;
   const r = await createGit(folder)([
+    '--literal-pathspecs',
     'diff',
     '--no-color',
     '--no-ext-diff',
