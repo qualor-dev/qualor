@@ -75,11 +75,12 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
   `pragma: no cover` also counts at the start of a longer word: `# pragma: no coverage`.
 - A blank inside a keyword stands for any run of blanks, and the one after a colon may be missing:
   `# type:ignore`, `#pragma:no cover`.
-- An ESLint rule configuration counts only in a block comment that starts with `eslint`:
+- An ESLint rule configuration counts in a block comment that starts with `eslint`:
   `/* eslint no-console: off */`. An empty `/* eslint */` and a description alone
   (`/* eslint -- why */`) do not count.
 - In a language Qualor has a grammar for ([Languages](#languages)), only comments count, not
-  strings or docstrings. Other files are read line by line.
+  strings or docstrings. Other files, and a file that takes too long to parse, are read line by
+  line, so a marker inside a string counts too.
 - A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
   collapsed. The rule counts the markers a file gains: a moved comment is not new, but a comment
   whose text changed is, wherever it changed.
@@ -323,6 +324,8 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - An accepted edit of an analyzer's file stays accepted when a later push edits that file again: the
   finding names the file, not the edit.
 - An honest skip, such as a test switched off on one operating system, is reported.
+- Removing a closing directive, such as `eslint-enable`, `rubocop:enable` or `NOLINTEND`, widens a
+  suppression that was already there, and it is not reported.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.

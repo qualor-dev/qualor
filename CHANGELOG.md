@@ -51,7 +51,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - `guard` is a reserved engine id: a `sarif:` entry with `engine: guard` is a configuration error,
   and a SARIF file whose tool is named `guard` is reported under `ext-guard`
   ([External SARIF](docs/guide/languages-and-analyzers.md#external-sarif)). Issues that an external
-  engine named `guard` already holds are treated as test protection issues after the upgrade, and
+  engine named `guard` already holds are treated as test protection issues after the upgrade. On a
+  merge request, the first analysis that runs test protection closes them; on other branches they
   stay open.
 
 ## [0.18.1] - 2026-12-02
