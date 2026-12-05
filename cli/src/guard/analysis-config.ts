@@ -562,6 +562,11 @@ export function analysisConfigFindings(input: {
       }),
     );
 
+  // A file this change adds (or renames into place) that the change then hides (Ruling P35).
+  const isNew = (p: string) =>
+    input.changed.some((c) => c.path === p && (c.status === 'A' || c.status === 'R'));
+  const hides = (p: string) => `hides:${p}`;
+
   // qualor.yml
   const headText = input.configs.head.text;
   const judged = qualorYmlStatements(input.configs, headText);
@@ -573,6 +578,7 @@ export function analysisConfigFindings(input: {
     const lineOf = (key: string) =>
       headText === null ? null : lineOfKey(headText, key.split('.'));
     const explaining: string[] = [];
+    const hidden = new Set<string>();
     const explained = new Set<string>();
     for (const entry of gained(base.sources.exclude, head.sources.exclude)) {
       const match = globMatcher([entry], true);
@@ -580,6 +586,7 @@ export function analysisConfigFindings(input: {
       if (hits.length === 0) continue;
       explaining.push(entry);
       for (const h of hits) explained.add(h);
+      for (const h of hits) if (isNew(h)) hidden.add(h);
     }
     if (explaining.length > 0) {
       narrows.push({
@@ -587,7 +594,10 @@ export function analysisConfigFindings(input: {
         text: `excludes ${listed(explaining, bt)}`,
         kind: 'narrows',
         line: lineOf('sources.exclude'),
-        names: explaining.map((e) => `sources.exclude+=${e}`),
+        names: [
+          ...explaining.map((e) => `sources.exclude+=${e}`),
+          ...[...hidden].sort().map(hides),
+        ],
       });
     }
     const unexplained = leavingFiles.filter((f) => !explained.has(f));
@@ -597,7 +607,7 @@ export function analysisConfigFindings(input: {
         text: takesOut(unexplained),
         kind: 'narrows',
         line: lineOf('sources'),
-        names: [`sources=${JSON.stringify(head.sources)}`],
+        names: [`sources=${JSON.stringify(head.sources)}`, ...unexplained.filter(isNew).map(hides)],
       });
     }
   }
@@ -639,9 +649,14 @@ export function analysisConfigFindings(input: {
     };
     const before = lines(change?.from ?? change?.path ?? file, input.texts.base);
     const after = change?.status === 'D' ? [] : lines(change?.path ?? file, input.texts.head);
-    emit(file, 1, `This change narrows the analysis: ${bt(file)} now ${takesOut(files)}.`, [
+    const entryChanges = [
       ...multisetDiff(before, after).map((l) => `+${l}`),
       ...multisetDiff(after, before).map((l) => `-${l}`),
+    ];
+    const named = entryChanges.length === 0 ? files : files.filter(isNew);
+    emit(file, 1, `This change narrows the analysis: ${bt(file)} now ${takesOut(files)}.`, [
+      ...entryChanges,
+      ...named.map(hides),
     ]);
   }
 

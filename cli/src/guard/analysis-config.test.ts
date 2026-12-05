@@ -531,3 +531,71 @@ describe('package.json configuration keys', () => {
     );
   });
 });
+
+describe('identities name the new files a change hides', () => {
+  const ignoreTexts = (base: string, head: string) => ({
+    base: new Map<string, string | TextSkip>([['.gitignore', base]]),
+    head: new Map<string, string | TextSkip>([['.gitignore', head]]),
+  });
+  const gitignoreFinding = (
+    files: string[],
+    extra: GuardChange[],
+    texts = ignoreTexts('', 'gen/\n'),
+  ) =>
+    run(configs({}, {}), {
+      changed: [modified('.gitignore'), ...extra],
+      texts,
+      leaving: { byQualorYml: [], byGitignore: new Map([['.gitignore', files]]) },
+    })[0];
+  const added = (path: string): GuardChange => ({ status: 'A', path, from: null });
+
+  it('a new file under a .gitignore entry changes the identity, a file only from the merge base does not', () => {
+    const same = gitignoreFinding(['gen/a.ts'], []);
+    const withNew = gitignoreFinding(['gen/a.ts', 'gen/b.ts'], [added('gen/b.ts')]);
+    const withOld = gitignoreFinding(['gen/a.ts', 'gen/c.ts'], []);
+    expect(withNew?.lineHash).not.toBe(same?.lineHash);
+    expect(withOld?.lineHash).toBe(same?.lineHash);
+    expect(withNew?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', '.gitignore', ['+gen/', 'hides:gen/b.ts']),
+    );
+  });
+
+  it('a .gitignore finding without entry changes names every attributed file', () => {
+    const found = gitignoreFinding(['gen/a.ts', 'gen/b.ts'], [], ignoreTexts('# a\n', '# b\n'));
+    expect(found?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', '.gitignore', ['hides:gen/a.ts', 'hides:gen/b.ts']),
+    );
+  });
+
+  it('a new file explained by an added exclude joins that statement, a file already there does not', () => {
+    const cfgs = configs({}, { sources: { exclude: ['gen/**'] } });
+    const at = (changed: GuardChange[]) =>
+      run(cfgs, {
+        changed: [modified('qualor.yml'), ...changed],
+        leaving: { byQualorYml: ['gen/a.ts', 'gen/b.ts'], byGitignore: new Map() },
+      })[0];
+    expect(at([added('gen/b.ts')])?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'qualor.yml', [
+        'sources.exclude+=gen/**',
+        'hides:gen/b.ts',
+      ]),
+    );
+    expect(at([])?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'qualor.yml', ['sources.exclude+=gen/**']),
+    );
+  });
+
+  it('a file renamed into the unexplained path joins the sources statement', () => {
+    const cfgs = configs({}, { sources: { include: ['src/**'] } });
+    const found = run(cfgs, {
+      changed: [modified('qualor.yml'), { status: 'R', path: 'lib/a.ts', from: 'src/a.ts' }],
+      leaving: { byQualorYml: ['lib/a.ts', 'lib/b.ts'], byGitignore: new Map() },
+    })[0];
+    expect(found?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'qualor.yml', [
+        `sources=${JSON.stringify(cfgs.head.config.sources)}`,
+        'hides:lib/a.ts',
+      ]),
+    );
+  });
+});
