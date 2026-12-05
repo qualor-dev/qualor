@@ -2,6 +2,8 @@ import type { Node } from 'web-tree-sitter';
 import { familyOf, type SyntaxFamily } from '../../metrics/rules';
 import { GRAMMARS, type GrammarId } from '../../parse/grammars';
 import { extractEcmascript } from './ecmascript';
+import { extractGo } from './go';
+import { extractPython } from './python';
 
 export interface TestUnit {
   /** Full name; JS/TS: suites and the test joined by ' › '. */
@@ -23,6 +25,8 @@ export type TestExtractor = (root: Node, text: string) => TestUnit[];
 /** One extractor per syntax family; a family without one has no test patterns. */
 const EXTRACTORS: Partial<Record<SyntaxFamily, TestExtractor>> = {
   ecmascript: extractEcmascript,
+  python: extractPython,
+  go: extractGo,
 };
 
 /** The grammars that have test patterns: always those of the registered extractors. */

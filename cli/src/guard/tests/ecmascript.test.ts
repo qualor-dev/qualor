@@ -268,6 +268,6 @@ describe('extractTests for JavaScript and TypeScript', () => {
   });
 
   it('TEST_GRAMMARS holds exactly the grammars with patterns', () => {
-    expect([...TEST_GRAMMARS].sort()).toEqual(['javascript', 'tsx', 'typescript']);
+    expect([...TEST_GRAMMARS].sort()).toEqual(['go', 'javascript', 'python', 'tsx', 'typescript']);
   });
 });
