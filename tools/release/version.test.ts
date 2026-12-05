@@ -425,6 +425,9 @@ const NOT_WRITTEN = [
   'integrations/vscode/src/views/issues-view.test.ts',
   'integrations/vscode/test/integration/views.itest.ts',
   'server/src/routes/branches.db.test.ts',
+  // Test protection's fixtures quote a server's release before and at 0.19 (TC-1).
+  'cli/src/guard/pass.test.ts',
+  'cli/src/scan/version.test.ts',
 ];
 // Recorded Azure DevOps answers quote the version a bench run had: data, not version files.
 const NOT_SCANNED =
