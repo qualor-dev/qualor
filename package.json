@@ -66,6 +66,7 @@
     "vscode:smoke": "tsx tools/vscode/lsp-smoke.ts",
     "vscode:editor-smoke": "tsx tools/vscode/editor-smoke.ts",
     "azure:probe": "tsx tools/azure/probe.ts",
+    "guard:replay": "tsx tools/guard/replay.ts",
     "lint": "eslint .",
     "typecheck": "tsc -b && pnpm --filter @qualor/ui typecheck",
     "test": "vitest run && pnpm --filter @qualor/ui test",

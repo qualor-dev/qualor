@@ -1,0 +1,47 @@
+[
+  {
+    "name": "zod",
+    "url": "https://github.com/colinhacks/zod",
+    "sha": "",
+    "licence": "MIT",
+    "language": "typescript",
+    "unit": "commit",
+    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+  },
+  {
+    "name": "click",
+    "url": "https://github.com/pallets/click",
+    "sha": "",
+    "licence": "BSD-3-Clause",
+    "language": "python",
+    "unit": "commit",
+    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+  },
+  {
+    "name": "gson",
+    "url": "https://github.com/google/gson",
+    "sha": "",
+    "licence": "Apache-2.0",
+    "language": "java",
+    "unit": "commit",
+    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+  },
+  {
+    "name": "cobra",
+    "url": "https://github.com/spf13/cobra",
+    "sha": "",
+    "licence": "Apache-2.0",
+    "language": "go",
+    "unit": "commit",
+    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+  },
+  {
+    "name": "FluentValidation",
+    "url": "https://github.com/FluentValidation/FluentValidation",
+    "sha": "",
+    "licence": "Apache-2.0",
+    "language": "csharp",
+    "unit": "commit",
+    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+  }
+]
