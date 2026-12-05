@@ -151,10 +151,12 @@ describe('suppressionFinding', () => {
     expect(finding).toMatchObject({ location: { path: 'src/b.ts', startLine: 2 } });
   });
 
-  it('gives the same identity for the same added markers and cuts the text at 80 characters', async () => {
-    const long = `// NOSONAR ${'x '.repeat(60)}`;
-    const found = await scan('typescript', long);
-    expect(found[0]?.text).toHaveLength(80);
+  it('gives the same identity for the same added markers and cuts the message text at 80 characters', async () => {
+    const written = `NOSONAR ${'x '.repeat(60)}`.trim();
+    expect((await scan('typescript', `// ${written}`))[0]?.text).toBe(written);
+    expect((await compare('typescript', '', `// ${written}`))?.message).toBe(
+      `This change adds a comment that hides findings: \`${written.slice(0, 80)}\`.`,
+    );
     const a = suppressionFinding('src/a.ts', [], await scan('typescript', '// noqa'), known);
     const b = suppressionFinding('src/a.ts', [], await scan('typescript', '\n\n// noqa'), known);
     expect(a?.lineHash).toBe(b?.lineHash);
@@ -281,8 +283,16 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
     expect(await scan('typescript', '// eslint no-console: off')).toEqual([]);
     expect(await scan('typescript', '/** eslint no-console: off */')).toEqual([]);
     expect(await scan('typescript', '/* eslint-env node */')).toEqual([]);
-    expect(await scan('typescript', '/* eslint */')).toEqual([]);
     expect(await scan('html', '<!-- htmlhint tag-pair,id-class-value:underline -->')).toEqual([]);
+  });
+
+  // B1e: any text after `eslint` but a description is rule configuration, the object form too.
+  it('a rule configuration in the object form is reported; an empty `/* eslint */` is not', async () => {
+    expect(
+      (await scan('typescript', '/* eslint { "no-console": "off" } */')).map((m) => m.text),
+    ).toEqual(['eslint { "no-console": "off" }']);
+    expect(await scan('typescript', '/* eslint */')).toEqual([]);
+    expect(await scan('typescript', '/* eslint -- a description only */')).toEqual([]);
   });
 
   // Ruling P52: every net-added ESLint rule configuration comment, whatever it sets.
@@ -335,7 +345,8 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
   it('reads many markers on one long line in linear time', async () => {
     expect(await scan(null, '# noqa '.repeat(50_000))).toHaveLength(50_000);
     expect(await scan(null, '/* eslint a: '.repeat(50_000))).toHaveLength(50_000);
-    expect(await scan(null, '/* eslint '.repeat(50_000))).toEqual([]);
+    expect(await scan(null, '/* eslint '.repeat(50_000))).toHaveLength(49_999);
+    expect(await scan(null, '/* eslint -- '.repeat(50_000))).toEqual([]);
   });
 
   // B1b: coverage.py searches for its pragma; it needs no word boundary after it.
@@ -347,5 +358,38 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
     expect(await scan('python', source)).toEqual([
       { text, line: 1, kind: 'comment', hides: 'coverage' },
     ]);
+  });
+});
+
+// B1f: base and head markers match by their whole text; only the message cuts it at 80 characters.
+describe('long markers match by their whole text', () => {
+  const rules = Array.from({ length: 12 }, (_, i) => `rule-${i}: "error"`).join(', ');
+  const list = Array.from({ length: 15 }, (_, i) => `rule-${i}`).join(', ');
+
+  it('a long ESLint rule configuration comment extended at its end is reported', async () => {
+    const finding = await compare(
+      'typescript',
+      `/* eslint ${rules} */\na();`,
+      `/* eslint ${rules}, no-console: "off" */\na();`,
+    );
+    expect(finding?.message).toBe(
+      `This change adds a comment that hides findings: \`${`eslint ${rules}`.slice(0, 80)}\`.`,
+    );
+  });
+
+  it('a long eslint-disable-next-line whose rule list changes after character 80 is reported', async () => {
+    const finding = await compare(
+      'typescript',
+      `// eslint-disable-next-line ${list}\na();`,
+      `// eslint-disable-next-line ${list.replace('rule-14', 'no-console')}\na();`,
+    );
+    expect(finding).toMatchObject({ ruleId: 'suppression-added', location: { startLine: 1 } });
+  });
+
+  it('the same long comment moved to another line is not reported', async () => {
+    const comment = `// eslint-disable-next-line ${list}`;
+    expect(
+      await compare('typescript', lines(comment, 'a();', 'b();'), lines('a();', comment, 'b();')),
+    ).toBeNull();
   });
 });

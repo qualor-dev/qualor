@@ -6,14 +6,15 @@ import { guardFinding, listed } from './findings';
 import { sourceOf, walkTree } from './tests/helpers';
 
 export interface Marker {
+  /** The marker as written, blanks collapsed: base and head markers match by all of it. */
   text: string;
   line: number;
   kind: 'comment' | 'annotation' | 'attribute' | 'pragma';
   hides: 'findings' | 'coverage';
 }
 
+/** How much of a marker's text a message shows. */
 const MAX_TEXT = 80;
-const BLANK = /\s/;
 /** How far an annotation's argument list is followed when the grammar leaves it outside the node. */
 const MAX_ARGUMENTS = 400;
 
@@ -95,10 +96,11 @@ const COMMENT_PATTERNS: readonly CommentMarker[] = [
     wholeWord: false,
   },
   // Ruling P52: every ESLint rule configuration comment, whatever it sets: options can weaken a
-  // rule as surely as "off". ESLint reads it from block comments only: `/* eslint curly: 2 */`.
+  // rule as surely as "off". ESLint reads it from block comments only, as `/* eslint curly: 2 */`
+  // or `/* eslint { "curly": 2 } */`: any text after the keyword but a `--` description counts.
   // The look-behind runs only where the keyword matched.
   {
-    pattern: String.raw`eslint(?<=\/\*\s*eslint)(?=\s+["']?[\w@/.-]+["']?\s*:)`,
+    pattern: String.raw`eslint(?<=\/\*\s*eslint)(?=\s+(?!--|\*\/)\S)`,
     hides: 'findings',
     wholeWord: true,
     opensComment: true,
@@ -125,57 +127,52 @@ const ALTERNATIVES = COMMENT_MARKERS.map((m) => `(${m.pattern})${m.wholeWord ? W
 const COMMENT_PATTERN = new RegExp(`(?<![A-Za-z0-9_])(?:${ALTERNATIVES.join('|')})`, 'g');
 const CLOSERS = /\*\/|-->/g;
 
-/**
- * The text with every blank run collapsed to one space, trimmed and cut to MAX_TEXT, reading no
- * further than the cut needs.
- */
-function cut(value: string): string {
-  let out = '';
-  let blank = false;
-  for (let i = 0; i < value.length && out.length < MAX_TEXT; i++) {
-    const c = value.charAt(i);
-    if (BLANK.test(c)) {
-      blank = out.length > 0;
-    } else {
-      out += blank ? ` ${c}` : c;
-      blank = false;
-    }
-  }
-  return out.slice(0, MAX_TEXT);
+/** The text with every blank run collapsed to one space, trimmed. */
+function normalized(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+/** A marker's text as a message shows it. */
+function shown(text: string): string {
+  return text.slice(0, MAX_TEXT);
 }
 
 const positions = (text: string, pattern: RegExp): number[] =>
   Array.from(text.matchAll(pattern), (m) => m.index);
 
 /**
- * The markers inside one comment node (`node`) or one line read without a grammar: keyword to the
- * end, closing delimiter dropped. Closers and line breaks are found once per comment, so many
- * markers on one line stay linear.
+ * The markers inside one comment node (`node`) or one line read without a grammar. A marker's text
+ * runs from its keyword to the next marker, the closing delimiter or the end, so the texts never
+ * overlap and many markers on one line stay linear.
  */
 function commentMarkers(comment: string, firstLine: number, node: boolean): Marker[] {
-  const found: Marker[] = [];
-  let closers: number[] | null = null;
-  let breaks: number[] | null = null;
-  let closer = 0;
-  let lines = 0;
+  const starts: { start: number; hides: Marker['hides'] }[] = [];
   for (const match of comment.matchAll(COMMENT_PATTERN)) {
-    const start = match.index;
     const marker = COMMENT_MARKERS[match.slice(1).findIndex((g) => g !== undefined)];
     if (marker === undefined) continue;
     // A comment node holds one comment: a `/* eslint` after its start is comment text.
-    if (node && marker.opensComment === true && comment.lastIndexOf('/*', start) !== 0) continue;
-    closers ??= positions(comment, CLOSERS);
-    breaks ??= positions(comment, /\n/g);
+    if (node && marker.opensComment === true && comment.lastIndexOf('/*', match.index) !== 0) {
+      continue;
+    }
+    starts.push({ start: match.index, hides: marker.hides });
+  }
+  if (starts.length === 0) return [];
+  const closers = positions(comment, CLOSERS);
+  const breaks = positions(comment, /\n/g);
+  let closer = 0;
+  let lines = 0;
+  return starts.map(({ start, hides }, i) => {
     while ((closers[closer] ?? Infinity) < start) closer++;
     while ((breaks[lines] ?? Infinity) < start) lines++;
-    found.push({
-      text: cut(comment.slice(start, closers[closer] ?? comment.length)),
+    const next = starts[i + 1]?.start ?? comment.length;
+    const end = Math.min(next, closers[closer] ?? comment.length);
+    return {
+      text: normalized(comment.slice(start, end)),
       line: firstLine + lines,
       kind: 'comment',
-      hides: marker.hides,
-    });
-  }
-  return found;
+      hides,
+    };
+  });
 }
 
 function simpleName(qualified: string): string {
@@ -208,19 +205,24 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
   if (grammar === 'java' && (node.type === 'annotation' || node.type === 'marker_annotation')) {
     const name = /^@\s*([\w.]+)/.exec(written)?.[1];
     if (name === undefined || !JAVA_SUPPRESS.has(simpleName(name))) return null;
-    return { text: cut(written), line, kind: 'annotation', hides: 'findings' };
+    return { text: normalized(written), line, kind: 'annotation', hides: 'findings' };
   }
   if (grammar === 'kotlin' && node.type === 'annotation') {
     const name = /^@\s*(?:\w+:\s*)?([\w.]+)/.exec(written)?.[1];
     if (name === undefined || !KOTLIN_SUPPRESS.has(simpleName(name))) return null;
-    return { text: cut(annotationText(text, node)), line, kind: 'annotation', hides: 'findings' };
+    return {
+      text: normalized(annotationText(text, node)),
+      line,
+      kind: 'annotation',
+      hides: 'findings',
+    };
   }
   if (grammar === 'csharp' && node.type === 'attribute') {
     const name = /^([\w.]+)/.exec(written)?.[1];
     const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
     if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
     return {
-      text: cut(`[${written}]`),
+      text: normalized(`[${written}]`),
       line,
       kind: 'attribute',
       hides: simple === 'SuppressMessage' ? 'findings' : 'coverage',
@@ -228,7 +230,7 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
   }
   if (grammar === 'csharp' && node.type === 'preproc_pragma') {
     if (!/^#pragma\s+warning\s+disable\b/.test(written)) return null;
-    return { text: cut(written), line, kind: 'pragma', hides: 'findings' };
+    return { text: normalized(written), line, kind: 'pragma', hides: 'findings' };
   }
   return null;
 }
@@ -289,12 +291,16 @@ export function suppressionFinding(
   const first = added[0];
   if (first === undefined) return null;
 
+  // The message shows each text cut to MAX_TEXT; the identity uses all of it.
   const counts = new Map<string, number>();
-  for (const marker of added) counts.set(marker.text, (counts.get(marker.text) ?? 0) + 1);
+  for (const marker of added) {
+    const text = shown(marker.text);
+    counts.set(text, (counts.get(text) ?? 0) + 1);
+  }
   const where = object(new Set(added.map((marker) => marker.hides)));
   const message =
     added.length === 1
-      ? `This change adds ${NOUNS[first.kind]} that hides ${where}: \`${first.text}\`.`
+      ? `This change adds ${NOUNS[first.kind]} that hides ${where}: \`${shown(first.text)}\`.`
       : `This change adds ${added.length} markers that hide ${where}: ${listed(
           [...counts.keys()],
           (text) =>
