@@ -363,6 +363,14 @@ describe('the SonarQube mapping table (import-sonarqube.md §6)', () => {
     ]);
   });
 
+  it('a SonarQube rule key guard:test-removed parses as a Qualor rule', () => {
+    const rules = structuredClone(raw.rules);
+    const mapped = table({
+      rules: [...rules, { ...rules[0], sonar: ['java:S9'], qualor: ['guard:test-removed'] }],
+    });
+    expect(mapped.targets('java:S9').map((t) => t.key)).toEqual(['guard:test-removed']);
+  });
+
   it('has no target for an unmapped rule or a key without a repository', () => {
     // S9999 is in neither the curated table nor the bundled sonarjs plugin.
     expect(SONAR_MAPPING.targets('typescript:S9999')).toEqual([]);

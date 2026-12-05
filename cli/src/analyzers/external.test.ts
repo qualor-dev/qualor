@@ -59,6 +59,10 @@ describe('engine ids of external SARIF', () => {
     // 6I: and so is the engine of the server's AI review.
     expect(externalEngineId('AI', undefined)).toEqual({ id: 'ext-ai', renamed: true });
   });
+
+  it('an external tool slugged guard becomes ext-guard', () => {
+    expect(externalEngineId('Guard', undefined)).toEqual({ id: 'ext-guard', renamed: true });
+  });
 });
 
 describe('loadExternalSarif', () => {

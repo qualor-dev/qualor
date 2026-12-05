@@ -240,6 +240,12 @@ describe('parseConfig', () => {
     ).toThrow(/reserved/);
   });
 
+  it('a sarif entry may not use the engine id guard', () => {
+    expect(() =>
+      parseConfig({ version: 1, sarif: [{ path: 'x.sarif', engine: 'guard' }] }),
+    ).toThrow(/engine id is reserved for built-in analyzers/);
+  });
+
   it('has analyzers.ruff with its defaults and knows Python (config.md §3, §3.1, §6)', () => {
     const c = parseConfig({ version: 1 });
     expect(c.analyzers.ruff).toEqual({

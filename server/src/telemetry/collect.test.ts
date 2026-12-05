@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanList, detectRuntime } from './collect';
+import { cleanList, detectRuntime, engineTokens } from './collect';
 
 describe('cleanList', () => {
   it('lowercases, deduplicates, sorts and drops anything that is not a short token', () => {
@@ -24,6 +24,12 @@ describe('cleanList', () => {
     expect(
       cleanList(Array.from({ length: 80 }, (_, i) => `l${String(i).padStart(2, '0')}`)),
     ).toHaveLength(50);
+  });
+});
+
+describe('engineTokens', () => {
+  it('telemetry counts guard as a built-in engine, not external', () => {
+    expect(engineTokens(['guard', 'my-own-tool'])).toEqual(['external', 'guard']);
   });
 });
 

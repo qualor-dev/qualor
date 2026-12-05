@@ -98,7 +98,19 @@ export const BUILTIN_ENGINES = [
   'trivy-licenses',
   // 6I-3: the findings of the server's AI review. Reserved: no report engine may take the id.
   'ai',
+  // 0.19: the CLI's test protection pass on merge requests. Reserved: no external engine may take the id.
+  'guard',
 ] as const;
 export type BuiltinEngine = (typeof BUILTIN_ENGINES)[number];
+
+export const GUARD_ENGINE = 'guard';
+export const GUARD_RULE_IDS = [
+  'test-removed',
+  'test-skipped',
+  'assertions-removed',
+  'suppression-added',
+  'analysis-config-changed',
+] as const;
+export type GuardRuleId = (typeof GUARD_RULE_IDS)[number];
 
 export const ENGINE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
