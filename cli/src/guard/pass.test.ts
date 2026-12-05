@@ -4,7 +4,8 @@ import { testParsers } from '../../test/parsers';
 import type { Settings } from '../config/settings';
 import type { Git } from '../git/git';
 import { guardConfigs } from './config';
-import { guardFindings, runGuardPass, type GuardSides } from './pass';
+import { guardFinding } from './findings';
+import { guardFindings, maskGuardFindings, runGuardPass, type GuardSides } from './pass';
 import type { GuardChange, TextSkip } from './types';
 
 type Scm = Report['scm'];
@@ -123,11 +124,14 @@ describe('guardFindings', () => {
         changes: [change],
         headFiles: new Set(['src/b.ts']),
         base: { 'src/a.ts': text },
-        head: { 'src/b.ts': `const x = 1;\n${text}` },
+        head: { 'src/b.ts': `const x = 1;\n${text}// @ts-ignore\n` },
       }),
       await testParsers(),
     );
-    expect(result.findings).toEqual([]);
+    // Read at the head path the base would be missing, and the moved comment would count as new.
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]?.message).toContain('@ts-ignore');
+    expect(result.findings[0]?.message).not.toContain('eslint-disable');
     expect(result.warnings).toEqual([]);
   });
 
@@ -178,6 +182,18 @@ describe('guardFindings', () => {
     expect(gitignores).toHaveBeenCalledTimes(1);
   });
 
+  it('a changed binary file under __tests__ gives no warning', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'M', path: 'src/__tests__/logo.png', from: null }],
+        base: { 'src/__tests__/logo.png': 'binary' },
+        head: { 'src/__tests__/logo.png': 'binary' },
+      }),
+      await testParsers(),
+    );
+    expect(result.warnings).toEqual([]);
+  });
+
   it('a file the pass cannot read gives GUARD_FILE_SKIPPED with the path and the side', async () => {
     const result = await guardFindings(
       sides({
@@ -195,5 +211,31 @@ describe('guardFindings', () => {
         count: 1,
       },
     ]);
+  });
+});
+
+describe('maskGuardFindings', () => {
+  const secret = 'Zx9Qe4Lr8Tn2Vb7Mk';
+  const finding = guardFinding({
+    ruleId: 'suppression-added',
+    path: 'src/a.ts',
+    line: 1,
+    message: `This change adds a comment that hides findings: \`// nolint ${secret}\`.`,
+    names: [secret],
+    knownPaths: new Set(['src/a.ts']),
+  });
+
+  it("masks the scan's secret texts in a message", () => {
+    const [out] = maskGuardFindings([finding], { texts: [secret], unknown: false });
+    expect(out?.message).not.toContain(secret);
+    expect(out?.message).toContain('«redacted»');
+    expect(out?.lineHash).toBe(finding.lineHash);
+  });
+
+  it('uses the rule short description when the secrets are unknown', () => {
+    const [out] = maskGuardFindings([finding], { texts: [], unknown: true });
+    expect(out?.message).toBe(
+      'A new comment, annotation or attribute hides findings or takes lines out of coverage.',
+    );
   });
 });

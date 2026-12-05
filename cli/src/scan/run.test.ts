@@ -2006,6 +2006,17 @@ describe('qualor scan: test protection on a merge request', () => {
     expect(existsSync(path.join(repo, 'gl-code-quality-report.json'))).toBe(true);
   });
 
+  it('a failed pass with a 10,000 character reason still gives a valid report and exit 0', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_HEAD });
+    const { code, stderr, report } = await mrScan(repo, {
+      guardPass: () => Promise.reject(new Error(`git diff failed: ${'x'.repeat(10_000)}`)),
+    });
+    expect(code, stderr).toBe(0);
+    const engine = report.engines.find((e) => e.id === 'guard');
+    expect(engine?.status).toBe('failed');
+    expect(engine?.reason?.length).toBeLessThan(400);
+  });
+
   it('a file over 2 MiB in the change gives GUARD_FILE_SKIPPED and the scan finishes', async () => {
     const repo = mrRepo({ 'src/big.spec.ts': `// ${'x'.repeat(3 * 1024 * 1024)}\n` });
     const { code, stderr, report } = await mrScan(repo);

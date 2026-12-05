@@ -33,7 +33,7 @@ import { detectDuplications } from '../duplication/detect';
 import { CliError, EXIT, type ExitCode } from '../errors';
 import { createGit, type Git } from '../git/git';
 import { azureHead, fetchPolicy, resolveScm, scanTag } from '../git/scm';
-import { guardPassSafely, runGuardPass } from '../guard/pass';
+import { guardPassSafely, maskGuardFindings, runGuardPass } from '../guard/pass';
 import { VERSION } from '../index';
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
@@ -493,7 +493,7 @@ async function buildReport(inputs: {
               ...(licenses === null ? [] : [licenses.engine]),
               ...(guard === null ? [] : [guard.engine]),
             ],
-            findings: [...engines.findings, ...(guard?.findings ?? [])],
+            findings: [...engines.findings, ...maskGuardFindings(guard?.findings ?? [], redaction)],
           },
           warnings,
           ...(licenses?.entries !== undefined && { dependencies: licenses.entries }),

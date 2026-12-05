@@ -202,8 +202,8 @@ function redacting(c: SarifCapture): boolean {
  * rule's static text (its short description, else its id), which comes from the tool, not from
  * the scanned files. Locations and hashes are kept, so issues still track.
  */
-function withoutFreeText(
-  engine: ReportEngine,
+export function withoutFreeText(
+  engine: Pick<ReportEngine, 'rules'>,
   findings: readonly ReportFinding[],
 ): ReportFinding[] {
   const ruleText = new Map(engine.rules.map((r) => [r.id, r.shortDescription ?? r.id]));

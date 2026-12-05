@@ -8,6 +8,8 @@ import {
   type ReportFinding,
 } from '@qualor/shared';
 import { gitleaksRepoFiles } from '../analyzers/gitleaks';
+import { withoutFreeText } from '../analyzers/normalize';
+import { maskSecrets, prepareSecrets } from '../review/redact';
 import type { Settings } from '../config/settings';
 import { detectLanguage } from '../discovery/languages';
 import type { ScopeFile } from '../discovery/discover';
@@ -64,6 +66,11 @@ export interface GuardPass {
   warnings: NormalizeWarning[];
 }
 
+/** A failure's reason keeps its first line and this much of it (a git error can run to kilobytes). */
+const MAX_REASON_CHARS = 300;
+
+const elapsed = (started: number): number => Math.max(0, Math.round(performance.now() - started));
+
 const NO_MERGE_BASE = "no merge base: the target branch's history is not in this checkout";
 const SERVER_TOO_OLD = 'the server is older than 0.19';
 
@@ -102,13 +109,13 @@ function withTree<T>(
 }
 
 function testSide(sides: GuardSides, parsers: Parsers, filePath: string, texts: Texts): TestSide {
-  const text = texts.get(filePath);
-  if (text === undefined) return { path: filePath, tests: null, skipped: 'missing' };
-  if (isSkip(text)) return { path: filePath, tests: null, skipped: text };
   const grammar = sides.detectLanguage(filePath).grammar;
   if (grammar === null || !TEST_GRAMMARS.has(grammar)) {
     return { path: filePath, tests: null, skipped: null };
   }
+  const text = texts.get(filePath);
+  if (text === undefined) return { path: filePath, tests: null, skipped: 'missing' };
+  if (isSkip(text)) return { path: filePath, tests: null, skipped: text };
   const parsed = withTree(parsers, grammar, text, (root, parseErrors) =>
     parseErrors ? 'parse_error' : extractTests(grammar, root, text),
   );
@@ -157,9 +164,19 @@ export async function guardFindings(
   // One read per side: no base for an addition, no head for a deletion, a rename's base at `from`.
   const baseWanted = new Set<string>();
   const headWanted = new Set<string>();
-  for (const c of [...testChanges, ...suppressionChanges, ...configChanges]) {
+  const parsedAsTests = (p: string) => {
+    const grammar = sides.detectLanguage(p).grammar;
+    return grammar !== null && TEST_GRAMMARS.has(grammar);
+  };
+  // Ruling P36: a test change's side is read only when its grammar has test patterns, or when the
+  // suppression or configuration group needs the path.
+  for (const c of [...suppressionChanges, ...configChanges]) {
     if (c.status !== 'A') baseWanted.add(c.from ?? c.path);
     if (c.status !== 'D') headWanted.add(c.path);
+  }
+  for (const c of testChanges) {
+    if (c.status !== 'A' && parsedAsTests(c.from ?? c.path)) baseWanted.add(c.from ?? c.path);
+    if (c.status !== 'D' && parsedAsTests(c.path)) headWanted.add(c.path);
   }
   const [baseTexts, headTexts] = await Promise.all([
     sides.texts('base', [...baseWanted]),
@@ -268,7 +285,8 @@ function skippedPass(reason: string): GuardPass {
 
 /** An error inside the pass: the engine `failed`, no findings, the scan goes on (Ruling P33). */
 export function failedGuardPass(error: unknown, durationMs = 0): GuardPass {
-  const message = `test protection failed: ${error instanceof Error ? error.message : String(error)}`;
+  const raw = error instanceof Error ? error.message : String(error);
+  const message = `test protection failed: ${(raw.split('\n')[0] ?? '').slice(0, MAX_REASON_CHARS)}`;
   return {
     engine: engineOf('failed', message, durationMs),
     findings: [],
@@ -281,11 +299,11 @@ export async function guardPassSafely(
   run: (input: GuardPassInput) => Promise<GuardPass | null>,
   input: GuardPassInput,
 ): Promise<GuardPass | null> {
-  const started = Date.now();
+  const started = performance.now();
   try {
     return await run(input);
   } catch (error) {
-    return failedGuardPass(error, Date.now() - started);
+    return failedGuardPass(error, elapsed(started));
   }
 }
 
@@ -411,14 +429,14 @@ export async function runGuardPass(input: GuardPassInput): Promise<GuardPass | n
   }
   if (!serverKnowsGuard(input.serverVersion)) return skippedPass(SERVER_TOO_OLD);
 
-  const started = Date.now();
+  const started = performance.now();
   try {
     const { sides, warnings: configWarnings } = await scanSides(input, baseline.revision);
     const parsers = input.parsers ?? (await loadParsers());
     try {
       const { findings, warnings } = await guardFindings(sides, parsers);
       return {
-        engine: engineOf('ok', null, Date.now() - started),
+        engine: engineOf('ok', null, elapsed(started)),
         findings,
         warnings: [...configWarnings, ...warnings],
       };
@@ -426,6 +444,20 @@ export async function runGuardPass(input: GuardPassInput): Promise<GuardPass | n
       if (input.parsers === undefined) parsers.delete();
     }
   } catch (error) {
-    return failedGuardPass(error, Date.now() - started);
+    return failedGuardPass(error, elapsed(started));
   }
+}
+
+/**
+ * Ruling P37: a guard message quotes text of the scanned files, so it is masked with the scan's
+ * secret texts like every other engine's; with the secrets unknown it is the rule's static text.
+ */
+export function maskGuardFindings(
+  findings: readonly ReportFinding[],
+  redaction: { texts: readonly string[]; unknown: boolean },
+): ReportFinding[] {
+  if (redaction.unknown) return withoutFreeText({ rules: [...GUARD_RULES] }, findings);
+  const secrets = prepareSecrets(redaction.texts);
+  if (secrets.length === 0) return [...findings];
+  return findings.map((f) => ({ ...f, message: maskSecrets(f.message, secrets).text }));
 }
