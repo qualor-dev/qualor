@@ -202,6 +202,27 @@ describe('IssuesPage', () => {
     expect(tags).toEqual([['AI', 'New code'], ['AI', 'New code', 'Possible'], [], ['Possible']]);
   });
 
+  it('the issues list shows the Test protection badge for a guard issue', async () => {
+    server.on('GET', '/api/v0/issues', {
+      body: {
+        items: [
+          issue('i1', {
+            rule: { key: 'guard:test-removed', name: 'Tests removed', engine: 'guard', cwe: [] },
+          }),
+          issue('i2'),
+        ],
+        nextCursor: null,
+        facets: {},
+      },
+    });
+    const { root } = await render();
+    const rows = [...root.querySelectorAll('tbody tr')];
+    const tags = rows.map((r) =>
+      [...r.querySelectorAll('.issue-meta .badge')].map((b) => b.textContent?.trim()),
+    );
+    expect(tags).toEqual([['Test protection'], []]);
+  });
+
   it('offers the AI review as an analyzer to filter by, with its count', async () => {
     server.on('GET', '/api/v0/issues', {
       body: {

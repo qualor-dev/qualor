@@ -25,6 +25,7 @@ import { DateTimePipe } from '../shared/date-time.pipe';
 import { GateBadge } from '../shared/gate-badge';
 import { Icon } from '../shared/icon';
 import { MeasurePipe } from '../shared/measure.pipe';
+import { TestProtectionPanel } from './test-protection-panel';
 import { branchView, findBranch, mainBranchView } from './branches';
 import { CurrentProject } from './current-project';
 import {
@@ -77,6 +78,7 @@ const SPARK_POINTS = 12;
     RouterLink,
     SlicePipe,
     Sparkline,
+    TestProtectionPanel,
   ],
   templateUrl: './branch-overview.page.html',
   styleUrl: './branch-overview.page.css',

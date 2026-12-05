@@ -18,6 +18,7 @@ import { llmProblemText } from '../settings/ai-text';
 import { DateTimePipe } from '../shared/date-time.pipe';
 import { safeHelpUri } from '../shared/links';
 import { assertNever, SCM_PROVIDERS, type ScmProvider } from '../shared/scm-provider';
+import { TEST_PROTECTION_ENGINE } from './test-protection';
 
 type OrgAi = ResponseBody<'/api/v0/organizations/{id}/ai', 'get'>;
 export type AiRequest = ResponseBody<'/api/v0/ai-requests/{id}', 'get'>;
@@ -26,9 +27,6 @@ type Result = NonNullable<AiRequest['result']>;
 type ExplainResult = Extract<Result, { kind: 'explain' }>;
 type TriageResult = Extract<Result, { kind: 'triage' }>;
 type FixResult = Extract<Result, { kind: 'fix' }>;
-
-/** The scanner pass that guards the tests (`GUARD_ENGINE` of the server): a person decides on its issues. */
-const TEST_PROTECTION_ENGINE = 'guard';
 
 /** How often a request in flight is read again (the server answers `Retry-After: 2`). */
 export const AI_POLL_INTERVAL = new InjectionToken<number>('AI_POLL_INTERVAL', {

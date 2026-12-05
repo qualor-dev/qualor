@@ -15,6 +15,9 @@
 .new-code-panel {
   grid-column: span 4;
 }
+.test-protection {
+  grid-column: span 12;
+}
 .kpi-strip {
   grid-column: span 12;
   display: grid;

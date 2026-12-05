@@ -127,6 +127,14 @@
       </div>
     </section>
 
+    @if (current()?.kind === 'merge_request') {
+      <q-test-protection-panel
+        class="test-protection"
+        [projectId]="projectId()"
+        [branchId]="current()!.id"
+      />
+    }
+
     <section class="card panel kpi-strip" aria-labelledby="overall-heading">
       <h2 id="overall-heading" class="visually-hidden" i18n="@@overview.overall">Overall code</h2>
       @for (k of kpis(); track k.metric) {

@@ -40,6 +40,7 @@ import { KeysetList } from '../shared/keyset';
 import { safeHelpUri } from '../shared/links';
 import { RetryOffer } from '../shared/retry';
 import { AiPanel } from './ai-panel';
+import { TEST_PROTECTION_ENGINE } from './test-protection';
 import { SEVERITIES } from './issue-filters';
 import { openInVsCodeLink } from './open-in-editor';
 import { readRelatedLocations, type RelatedLocation } from './related-locations';
@@ -129,6 +130,7 @@ export class IssuePage {
    * severity (`issue.triage`), and the AI requests (`ai.use`). Hidden, not refused with 403, while
    * the project has not said so.
    */
+  protected readonly testProtection = TEST_PROTECTION_ENGINE;
   protected readonly canTriage = computed(() =>
     this.project.canChange(this.projectId(), 'issue.triage'),
   );

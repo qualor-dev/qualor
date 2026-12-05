@@ -1,0 +1,25 @@
+@if (rules().length > 0) {
+  <section class="card panel" aria-labelledby="test-protection-heading">
+    <div class="panel-head">
+      <h2 id="test-protection-heading" i18n="@@testProtection.heading">Tests in this change</h2>
+      <a
+        [routerLink]="['/projects', projectId(), 'issues']"
+        [queryParams]="queryParams()"
+        i18n="@@testProtection.link"
+        >See the issues</a
+      >
+    </div>
+    <ul class="panel-body rules">
+      @for (r of rules(); track r.name) {
+        <li>
+          <span i18n="@@testProtection.line">{{ r.name }}: {{ r.open }} open</span>
+          @if (r.accepted > 0) {
+            &ngsp;<span class="accepted" i18n="@@testProtection.accepted"
+              >· {{ r.accepted }} accepted</span
+            >
+          }
+        </li>
+      }
+    </ul>
+  </section>
+}

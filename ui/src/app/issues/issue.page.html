@@ -264,6 +264,13 @@
           <dt i18n="@@issue.details.rule">Rule</dt>
           <dd>
             <code>{{ i.rule.key }}</code>
+            @if (i.rule.engine === testProtection) {
+              <span class="badge badge-accent">{{ i.rule.engine | label: 'engine' }}</span>
+              <p class="muted" i18n="@@testProtection.issueNote">
+                A person accepts this issue with Won't fix or False positive and a comment. An agent
+                cannot accept it through MCP.
+              </p>
+            }
           </dd>
           @if (i.path) {
             <dt i18n="@@issue.details.file">File</dt>

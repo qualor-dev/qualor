@@ -574,4 +574,24 @@ describe('BranchOverviewPage', () => {
     expect(text(rows[0]?.querySelector('td.num q-delta'))).toBe('+1');
     expect(text(root.querySelector('[data-kpi="issues"] q-delta'))).toBe('+1 since Sep 8, 2026');
   });
+
+  it('the panel is not on a branch, only on a merge request', async () => {
+    server.on('GET', '/api/v0/issues', (r) => ({
+      body: {
+        items: [],
+        nextCursor: null,
+        facets:
+          r.query.get('engine') === 'guard'
+            ? { rule: [{ value: 'guard:test-removed', count: 1 }] }
+            : {},
+      },
+    }));
+    const branch = (await render()).root;
+    expect(branch.querySelector('q-test-protection-panel')).toBeNull();
+    expect(branch.textContent).not.toContain('Tests in this change');
+    expect(server.requests.some((r) => r.query.get('engine') === 'guard')).toBe(false);
+    const mr = (await render('b-mr')).root;
+    expect(mr.querySelector('q-test-protection-panel')).not.toBeNull();
+    expect(mr.textContent).toContain('Tests in this change');
+  });
 });

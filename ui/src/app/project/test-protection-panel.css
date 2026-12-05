@@ -1,0 +1,9 @@
+.rules {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  list-style: none;
+}
+.accepted {
+  color: var(--text-muted);
+}

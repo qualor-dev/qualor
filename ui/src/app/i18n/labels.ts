@@ -122,6 +122,7 @@ const LABELS: Record<LabelKind, Record<string, string>> = {
   engine: {
     qualor: $localize`:@@label.engine.qualor:Qualor`,
     ai: $localize`:@@label.engine.ai:AI review`,
+    guard: $localize`:@@label.engine.guard:Test protection`,
   },
   /** Qualor's licence groups (6M §3); the server sends their descriptions and members. */
   licenseGroup: {

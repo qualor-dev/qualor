@@ -325,6 +325,11 @@
                     @if (issue.rule.engine === 'ai') {
                       <span class="badge badge-accent" i18n="@@issues.aiBadge">AI</span>
                     }
+                    @if (issue.rule.engine === testProtection) {
+                      <span class="badge badge-accent">{{
+                        issue.rule.engine | label: 'engine'
+                      }}</span>
+                    }
                     @if (issue.inNewCode) {
                       <span class="badge badge-accent" i18n="@@issues.new">New code</span>
                     }

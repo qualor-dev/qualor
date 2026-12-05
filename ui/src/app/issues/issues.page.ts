@@ -79,6 +79,7 @@ import {
   needsComment,
   type TransitionTarget,
 } from './transitions';
+import { TEST_PROTECTION_ENGINE } from './test-protection';
 
 export type Issue = ItemOf<'/api/v0/issues'>;
 type IssueListPage = ResponseBody<'/api/v0/issues', 'get'>;
@@ -253,6 +254,8 @@ export class IssuesPage {
     const error = this.branches.error() ?? this.extraBranch.error();
     return error ? problemMessage(error) : null;
   });
+
+  protected readonly testProtection = TEST_PROTECTION_ENGINE;
 
   protected readonly list = new KeysetList<
     Issue,

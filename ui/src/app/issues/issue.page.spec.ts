@@ -165,6 +165,29 @@ describe('IssuePage', () => {
     expect(root.querySelector('.issue-header')?.textContent).not.toContain('stored data');
   });
 
+  it('the issue page shows the badge and the sentence for a guard issue', async () => {
+    const plain = (await render()).root;
+    expect(plain.textContent).not.toContain('An agent cannot accept it through MCP.');
+    server.on('GET', `/api/v0/issues/${ID}`, {
+      body: detail({
+        rule: {
+          ...detail().rule,
+          key: 'guard:test-removed',
+          name: 'Tests removed',
+          engine: 'guard',
+        },
+      }),
+    });
+    const { root } = await render();
+    const rule = [...root.querySelectorAll('.details-list dd')].find((d) =>
+      d.textContent?.includes('guard:test-removed'),
+    );
+    expect(rule?.querySelector('.badge')?.textContent?.trim()).toBe('Test protection');
+    expect(root.textContent?.replace(/\s+/g, ' ')).toContain(
+      "A person accepts this issue with Won't fix or False positive and a comment. An agent cannot accept it through MCP.",
+    );
+  });
+
   it('shows a high confidence in the details only, and nothing for a finding without one', async () => {
     server.on('GET', `/api/v0/issues/${ID}`, { body: detail({ confidence: 'high' }) });
     const high = (await render()).root;
