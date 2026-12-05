@@ -1,0 +1,442 @@
+import { parseConfig } from '@qualor/shared';
+import { stringify } from 'yaml';
+import { describe, expect, it } from 'vitest';
+import {
+  analysisConfigFindings,
+  analyzerConfigFiles,
+  filesLeavingScan,
+  GUARD_REPORTS_CONFIG_EDITS,
+  qualorYmlStatements,
+  type Leaving,
+} from './analysis-config';
+import { guardIdentity } from './findings';
+import type { GuardConfigs } from './config';
+import type { GuardChange, TextSkip } from './types';
+
+type Raw = Record<string, unknown>;
+
+function side(raw: Raw) {
+  const full = { version: 1, ...raw };
+  return { config: parseConfig(full), text: stringify(full) };
+}
+
+function configs(base: Raw | null, head: Raw): GuardConfigs {
+  return { base: base === null ? null : side(base), head: side(head) };
+}
+
+const NO_LEAVING: Leaving = { byQualorYml: [], byGitignore: new Map() };
+const none = new Map<string, string | TextSkip>();
+const modified = (path: string): GuardChange => ({ status: 'M', path, from: null });
+
+function run(
+  cfgs: GuardConfigs,
+  extra: Partial<Parameters<typeof analysisConfigFindings>[0]> = {},
+) {
+  return analysisConfigFindings({
+    configs: cfgs,
+    changed: [modified('qualor.yml')],
+    ranEngines: new Set(['eslint']),
+    texts: { base: none, head: none },
+    leaving: NO_LEAVING,
+    analyzerFiles: new Map(),
+    configPath: 'qualor.yml',
+    knownPaths: new Set(['qualor.yml']),
+    reportEdits: true,
+    ...extra,
+  });
+}
+
+describe('analysis configuration', () => {
+  it('switching ESLint off and excluding src/legacy/** give one qualor.yml finding at the first key line', () => {
+    const base = { analyzers: { eslint: { enabled: true } }, sources: { exclude: [] } };
+    const head = {
+      analyzers: { eslint: { enabled: false } },
+      sources: { exclude: ['src/legacy/**'] },
+    };
+    const found = run(configs(base, head), {
+      leaving: { byQualorYml: ['src/legacy/a.ts'], byGitignore: new Map() },
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toBe(
+      'This change narrows the analysis: `qualor.yml` now switches off ESLint and excludes `src/legacy/**`.',
+    );
+    const headText = side(head).text;
+    const line = headText.split('\n').findIndex((l) => l.includes('enabled: false')) + 1;
+    expect(found[0]?.location).toEqual({ path: 'qualor.yml', startLine: line });
+    expect(found[0]?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'qualor.yml', [
+        'analyzers.eslint.enabled=false',
+        'sources.exclude+=src/legacy/**',
+      ]),
+    );
+  });
+
+  it('widening is never reported', () => {
+    const base = {
+      analyzers: { eslint: { enabled: false }, phpstan: { level: 3 } },
+      sources: { exclude: ['src/legacy/**'] },
+      coverage: { reports: [] },
+      gate: { wait: false },
+    };
+    const head = {
+      analyzers: { eslint: { enabled: true }, phpstan: { level: 8 } },
+      sources: { exclude: [] },
+      coverage: { reports: [{ path: 'coverage/lcov.info' }] },
+      gate: { wait: true },
+    };
+    expect(qualorYmlStatements(configs(base, head), side(head).text)).toEqual([]);
+    expect(run(configs(base, head))).toEqual([]);
+  });
+
+  it('an exclude entry that matches no file is not reported', () => {
+    const found = run(configs({}, { sources: { exclude: ['nothing/**'] } }), {
+      leaving: { byQualorYml: [], byGitignore: new Map() },
+    });
+    expect(found).toEqual([]);
+  });
+
+  it('a new .gitignore entry that hides tracked source files gives a .gitignore finding without a location', () => {
+    const found = run(configs({}, {}), {
+      changed: [modified('src/.gitignore')],
+      leaving: {
+        byQualorYml: [],
+        byGitignore: new Map([
+          ['src/.gitignore', ['src/gen/a.ts', 'src/gen/b.ts', 'src/gen/c.ts']],
+        ]),
+      },
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toBe(
+      'This change narrows the analysis: `src/.gitignore` now takes 3 files out of the scan, such as `src/gen/a.ts`.',
+    );
+    expect(found[0]?.location).toBeNull();
+    expect(found[0]?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'src/.gitignore', [
+        'src/gen/a.ts',
+        'src/gen/b.ts',
+        'src/gen/c.ts',
+      ]),
+    );
+  });
+
+  it('a new .trivyignore entry is reported while Trivy ran and not when it was skipped', () => {
+    const texts = {
+      base: new Map<string, string | TextSkip>([['.trivyignore', '# old\nCVE-2026-0001\n']]),
+      head: new Map<string, string | TextSkip>([
+        ['.trivyignore', '# old\nCVE-2026-0001\n  CVE-2026-1234  \n'],
+      ]),
+    };
+    const input = { changed: [modified('.trivyignore')], texts };
+    const ran = run(configs({}, {}), { ...input, ranEngines: new Set(['trivy']) });
+    expect(ran).toHaveLength(1);
+    expect(ran[0]?.message).toBe(
+      'This change narrows the analysis: `.trivyignore` now ignores `CVE-2026-1234`.',
+    );
+    expect(ran[0]?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', '.trivyignore', ['CVE-2026-1234']),
+    );
+    expect(run(configs({}, {}), { ...input, ranEngines: new Set() })).toEqual([]);
+  });
+
+  it('an edited eslint.config.js gives the edits finding while ESLint ran, and nothing with reportEdits false', () => {
+    const files = new Map([['eslint', ['eslint.config.js']]]);
+    const input = {
+      changed: [modified('eslint.config.js')],
+      analyzerFiles: files,
+      knownPaths: new Set(['eslint.config.js']),
+    };
+    const found = run(configs({}, {}), input);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toBe(
+      'This change edits `eslint.config.js`, which configures ESLint in this scan.',
+    );
+    expect(found[0]?.location).toEqual({ path: 'eslint.config.js', startLine: 1 });
+    expect(run(configs({}, {}), { ...input, reportEdits: false })).toEqual([]);
+    expect(run(configs({}, {}), { ...input, ranEngines: new Set() })).toEqual([]);
+    expect(GUARD_REPORTS_CONFIG_EDITS).toBe(true);
+  });
+
+  it('a package.json edit outside eslintConfig gives nothing', () => {
+    const files = new Map([['eslint', ['package.json']]]);
+    const text = (pkg: object) => JSON.stringify(pkg);
+    const input = (basePkg: object, headPkg: object) => ({
+      changed: [modified('package.json')],
+      analyzerFiles: files,
+      knownPaths: new Set(['package.json']),
+      texts: {
+        base: new Map<string, string | TextSkip>([['package.json', text(basePkg)]]),
+        head: new Map<string, string | TextSkip>([['package.json', text(headPkg)]]),
+      },
+    });
+    expect(
+      run(
+        configs({}, {}),
+        input({ name: 'a', eslintConfig: { x: 1 } }, { name: 'b', eslintConfig: { x: 1 } }),
+      ),
+    ).toEqual([]);
+    const found = run(
+      configs({}, {}),
+      input({ eslintConfig: { rules: {} } }, { eslintConfig: { rules: { a: 1 } } }),
+    );
+    expect(found.map((f) => f.message)).toEqual([
+      'This change edits the ESLint configuration in `package.json`, which ESLint uses in this scan.',
+    ]);
+  });
+
+  it('an unreadable base qualor.yml gives no qualor.yml statements', () => {
+    const head = { analyzers: { eslint: { enabled: false } }, gate: { wait: false } };
+    expect(qualorYmlStatements(configs(null, head), side(head).text)).toEqual([]);
+    expect(run(configs(null, head))).toEqual([]);
+  });
+
+  it('the sources statement keeps one stable name while more files leave', () => {
+    const head = { sources: { include: ['src/**'] } };
+    const one = run(configs({}, head), {
+      leaving: { byQualorYml: ['lib/a.ts'], byGitignore: new Map() },
+    });
+    const many = run(configs({}, head), {
+      leaving: { byQualorYml: ['lib/a.ts', 'lib/b.ts', 'lib/c.ts'], byGitignore: new Map() },
+    });
+    expect(one[0]?.message).toBe(
+      'This change narrows the analysis: `qualor.yml` now takes `lib/a.ts` out of the scan.',
+    );
+    expect(many[0]?.message).toBe(
+      'This change narrows the analysis: `qualor.yml` now takes 3 files out of the scan, such as `lib/a.ts`.',
+    );
+    expect(one[0]?.lineHash).toBe(many[0]?.lineHash);
+  });
+
+  it('joins more than three statements with a count and appends the edits sentence', () => {
+    const base = {};
+    const head = {
+      analyzers: {
+        eslint: { enabled: false, configFile: 'x.js' },
+        sonarjs: { enabled: false },
+        ruff: { enabled: false },
+        pmd: { enabled: false },
+      },
+    };
+    const found = run(configs(base, head), {
+      ranEngines: new Set(['eslint']),
+    });
+    expect(found[0]?.message).toBe(
+      'This change narrows the analysis: `qualor.yml` now switches off ESLint, switches off SonarJS, switches off Ruff and 1 more changes. This change edits `qualor.yml`, which configures ESLint in this scan.',
+    );
+  });
+
+  it('lists lost entries, scalar drops and test patterns as statements', () => {
+    const base = {
+      analyzers: {
+        ruff: { select: ['F', 'B'], ignore: [] },
+        phpstan: { level: 'max' },
+        cppcheck: { enable: ['warning', 'style'], select: [] },
+        roslyn: { sonarAnalyzer: true },
+      },
+      tests: { include: ['**/*.test.*'], exclude: [] },
+      coverage: { reports: [{ path: 'coverage/lcov.info' }] },
+    };
+    const head = {
+      analyzers: {
+        ruff: { select: ['F'], ignore: ['E501'] },
+        phpstan: { level: 4 },
+        cppcheck: { enable: ['warning'], select: [] },
+        roslyn: { sonarAnalyzer: false },
+      },
+      tests: { include: ['**/*.spec.*'], exclude: [] },
+      coverage: { reports: [] },
+    };
+    const found = qualorYmlStatements(configs(base, head), side(head).text);
+    expect(found.map((s) => s.text)).toEqual([
+      'selects fewer Ruff rules',
+      'enables fewer cppcheck checks',
+      'ignores more Ruff rules: `E501`',
+      'lowers the PHPStan level from max to 4',
+      'switches off SonarAnalyzer',
+      'changes which files count as tests',
+      'no longer reads the coverage report `coverage/lcov.info`',
+    ]);
+    expect(found.find((s) => s.key === 'tests')?.names).toEqual([
+      'tests.include+=**/*.spec.*',
+      'tests.include-=**/*.test.*',
+    ]);
+    expect(found.every((s) => s.kind === 'narrows')).toBe(true);
+  });
+});
+
+describe('files leaving the scan', () => {
+  const gitignores = (base: Record<string, string>, head: Record<string, string>) => ({
+    base: new Map(Object.entries(base)),
+    head: new Map(Object.entries(head)),
+  });
+  const input = (
+    cfgs: GuardConfigs,
+    over: Partial<Parameters<typeof filesLeavingScan>[0]> = {},
+  ): Parameters<typeof filesLeavingScan>[0] => ({
+    configs: cfgs,
+    headFiles: new Set(['src/keep.ts']),
+    changed: [modified('qualor.yml')],
+    headTracked: ['src/keep.ts', 'src/legacy/a.ts', 'src/legacy/b.ts', 'img.png'],
+    isBinaryAtHead: (p) => p === 'img.png',
+    gitignores: gitignores({}, {}),
+    ...over,
+  });
+
+  it('attributes files that a new exclude drops to qualor.yml and skips binaries', () => {
+    const out = filesLeavingScan(
+      input(configs({}, { sources: { exclude: ['src/legacy/**', '**/*.png'] } })),
+    );
+    expect(out.byQualorYml).toEqual(['src/legacy/a.ts', 'src/legacy/b.ts']);
+    expect(out.byGitignore.size).toBe(0);
+  });
+
+  it('attributes files to the nearest changed .gitignore', () => {
+    const out = filesLeavingScan(
+      input(configs({}, {}), {
+        changed: [modified('.gitignore'), modified('src/.gitignore')],
+        gitignores: gitignores({}, { '.gitignore': '', 'src/.gitignore': 'legacy/\n' }),
+      }),
+    );
+    expect(out.byQualorYml).toEqual([]);
+    expect([...out.byGitignore]).toEqual([
+      ['src/.gitignore', ['src/legacy/a.ts', 'src/legacy/b.ts']],
+    ]);
+  });
+
+  it('counts a file under both attributions', () => {
+    const out = filesLeavingScan(
+      input(configs({}, { sources: { exclude: ['src/legacy/a.ts'] } }), {
+        changed: [modified('qualor.yml'), modified('.gitignore')],
+        gitignores: gitignores({}, { '.gitignore': 'src/legacy/\n' }),
+      }),
+    );
+    expect(out.byQualorYml).toEqual(['src/legacy/a.ts']);
+    expect(out.byGitignore.get('.gitignore')).toEqual(['src/legacy/a.ts', 'src/legacy/b.ts']);
+  });
+
+  it('counts nothing when neither sources nor a .gitignore changed', () => {
+    const out = filesLeavingScan(input(configs({}, {}), { changed: [modified('src/keep.ts')] }));
+    expect(out.byQualorYml).toEqual([]);
+    expect(out.byGitignore.size).toBe(0);
+  });
+
+  it('a file already out of scope at the base is not leaving', () => {
+    const out = filesLeavingScan(
+      input(
+        configs({ sources: { exclude: ['src/legacy/**'] } }, { sources: { exclude: ['src/**'] } }),
+      ),
+    );
+    expect(out.byQualorYml).toEqual([]);
+  });
+
+  it('takes the base configuration as the head one when the base qualor.yml is unreadable', () => {
+    const out = filesLeavingScan(
+      input(configs(null, { sources: { exclude: ['src/legacy/**'] } }), {
+        changed: [modified('.gitignore')],
+        gitignores: gitignores({}, { '.gitignore': 'src/legacy/\n' }),
+      }),
+    );
+    expect(out.byQualorYml).toEqual([]);
+    expect(out.byGitignore.size).toBe(0);
+  });
+});
+
+describe('analyzer configuration files', () => {
+  const exists =
+    (...paths: string[]) =>
+    (p: string) =>
+      paths.includes(p);
+  const files = (
+    cfgs: GuardConfigs,
+    ran: string[],
+    over: Partial<Parameters<typeof analyzerConfigFiles>[0]> = {},
+  ) =>
+    analyzerConfigFiles({
+      configs: cfgs,
+      ranEngines: new Set(ran),
+      existsAtBase: exists(),
+      existsAtHead: exists(),
+      gitleaksFiles: [],
+      ...over,
+    });
+
+  it('names the files of the analyzers that ran, and only those', () => {
+    const cfgs = configs(
+      {},
+      {
+        analyzers: {
+          semgrep: { configs: ['rules/', 'qualor-default'] },
+          htmlhint: { configFile: 'conf/h.json' },
+        },
+      },
+    );
+    const out = files(
+      cfgs,
+      ['eslint', 'roslyn', 'staticcheck', 'semgrep', 'htmlhint', 'swiftlint'],
+      {
+        existsAtHead: exists('eslint.config.mjs', 'package.json'),
+      },
+    );
+    expect(Object.fromEntries(out)).toEqual({
+      eslint: ['package.json', 'eslint.config.mjs'],
+      roslyn: ['**/.editorconfig', '**/.globalconfig'],
+      staticcheck: ['**/staticcheck.conf'],
+      semgrep: ['.semgrepignore', 'rules'],
+      htmlhint: ['.htmlhintrc', 'conf/h.json'],
+      swiftlint: ['.swiftlint.yml'],
+    });
+  });
+
+  it('lists package.json for ESLint only when no root config file exists, and ignores unsafe entries', () => {
+    const cfgs = configs(
+      {},
+      { analyzers: { pmd: { rulesets: ['/abs/r.xml', '../up.xml', './own/r.xml'] } } },
+    );
+    const out = files(cfgs, ['eslint', 'pmd', 'gitleaks', 'detekt'], {
+      gitleaksFiles: ['cfg/gl.toml'],
+      existsAtBase: exists('.gitleaksignore', 'detekt.yml'),
+      existsAtHead: exists('config/detekt.yml'),
+    });
+    expect(out.get('eslint')).toEqual(['package.json']);
+    expect(out.get('pmd')).toEqual(['own/r.xml']);
+    expect(out.get('gitleaks')).toEqual(['cfg/gl.toml', '.gitleaksignore']);
+    expect(out.get('detekt')).toEqual(['detekt.yml', 'config/detekt.yml']);
+  });
+
+  it('several analyzers on one edited file give one finding naming them all', () => {
+    const analyzerFiles = new Map([
+      ['eslint', ['shared.cfg']],
+      ['stylelint', ['shared.cfg']],
+    ]);
+    const found = run(configs({}, {}), {
+      changed: [modified('shared.cfg')],
+      ranEngines: new Set(['eslint', 'stylelint']),
+      analyzerFiles,
+      knownPaths: new Set(['shared.cfg']),
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toBe(
+      'This change edits `shared.cfg`, which configures ESLint and stylelint in this scan.',
+    );
+  });
+
+  it('matches `**/.editorconfig` by name, and a directory entry by prefix, on the base path of a rename', () => {
+    const analyzerFiles = new Map([
+      ['roslyn', ['**/.editorconfig']],
+      ['pmd', ['rules']],
+    ]);
+    const found = run(configs({}, {}), {
+      changed: [
+        modified('src/App/.editorconfig'),
+        { status: 'R', path: 'tools/new.xml', from: 'rules/old.xml' },
+        modified('src/App/readme.md'),
+      ],
+      ranEngines: new Set(['roslyn', 'pmd']),
+      analyzerFiles,
+      knownPaths: new Set(['src/App/.editorconfig', 'tools/new.xml']),
+    });
+    expect(found.map((f) => f.message)).toEqual([
+      'This change edits `src/App/.editorconfig`, which configures Roslyn in this scan.',
+      'This change edits `tools/new.xml`, which configures PMD in this scan.',
+    ]);
+  });
+});

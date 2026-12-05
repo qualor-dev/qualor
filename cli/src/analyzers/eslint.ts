@@ -8,7 +8,7 @@ import { shown } from './reason';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 /** ESLint's flat config names (v9+), in its own lookup order. */
-const FLAT_CONFIGS = [
+export const FLAT_CONFIGS = [
   'eslint.config.js',
   'eslint.config.mjs',
   'eslint.config.cjs',
@@ -18,7 +18,7 @@ const FLAT_CONFIGS = [
 ] as const;
 
 /** Legacy eslintrc names (ESLint ≤ 8, or 9 with ESLINT_USE_FLAT_CONFIG=false; see `prepare`). */
-const LEGACY_CONFIGS = [
+export const LEGACY_CONFIGS = [
   '.eslintrc.js',
   '.eslintrc.cjs',
   '.eslintrc.yaml',
