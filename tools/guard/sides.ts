@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { Language, QualorConfig } from '@qualor/shared';
 import { builtinAnalyzers } from '../../cli/src/analyzers/registry';
 import { detectLanguage } from '../../cli/src/discovery/languages';
@@ -27,8 +28,6 @@ export interface CommitPair {
 /** Where a replay reads the configuration of each commit (the scan's default). */
 const CONFIG_PATH = 'qualor.yml';
 const GITIGNORE = /(?:^|\/)\.gitignore$/;
-/** The files the scan hands Gitleaks besides a configured chain: the root ones (Ruling PF4). */
-const GITLEAKS_ROOT_FILES = ['.gitleaks.toml', '.gitleaksignore'];
 /** The scan's `binaryAt` looks at this many leading bytes. */
 const BINARY_SNIFF_BYTES = 8000;
 
@@ -40,6 +39,36 @@ async function configTextAt(git: Git, rev: string): Promise<string | null | 'unr
   const read = (await readTextsAt(git, rev, [CONFIG_PATH])).get(CONFIG_PATH);
   if (read === undefined || read === 'missing') return null;
   return isSkip(read) ? 'unreadable' : read;
+}
+
+/**
+ * The files the scan hands Gitleaks (`gitleaksRepoFiles`), chosen from the head: the configured
+ * `configFile`, else none when the CI env names a config, else the root `.gitleaks.toml`; plus
+ * the root `.gitleaksignore`. A replay does not count the files a gitleaks config extends (an
+ * approximation in the spirit of R3).
+ */
+function gitleaksFilesAt(
+  config: QualorConfig,
+  env: NodeJS.ProcessEnv,
+  atHead: ReadonlySet<string>,
+): string[] {
+  const own = config.analyzers.gitleaks.configFile;
+  const found: string[] = [];
+  if (own !== null) {
+    const normal = path.posix.normalize(own.replaceAll('\\', '/')).replace(/\/+$/, '');
+    const inside =
+      !normal.startsWith('/') &&
+      !/^[A-Za-z]:/.test(normal) &&
+      normal !== '' &&
+      normal !== '.' &&
+      normal !== '..' &&
+      !normal.startsWith('../');
+    if (inside) found.push(normal);
+  } else if (!env['GITLEAKS_CONFIG'] && !env['GITLEAKS_CONFIG_TOML']) {
+    found.push('.gitleaks.toml');
+  }
+  found.push('.gitleaksignore');
+  return found.filter((p) => atHead.has(p));
 }
 
 /**
@@ -160,7 +189,7 @@ export async function sidesAtCommits(
       ranEngines,
       existsAtBase: (p) => baseFiles.has(p),
       existsAtHead: (p) => headAll.has(p),
-      gitleaksFiles: GITLEAKS_ROOT_FILES.filter((f) => headAll.has(f)),
+      gitleaksFiles: gitleaksFilesAt(configs.head.config, o.env, headAll),
     }),
     reportEdits: o.reportEdits ?? GUARD_REPORTS_CONFIG_EDITS,
   };

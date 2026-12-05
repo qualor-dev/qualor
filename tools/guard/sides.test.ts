@@ -113,6 +113,34 @@ describe('sidesAtCommits', () => {
   });
 });
 
+describe('the gitleaks files of a replay', () => {
+  // The files are added in the head commit: a root file that already exists at the base is the
+  // configuration pass's own business.
+  async function gitleaksEntry(config: object, env: NodeJS.ProcessEnv): Promise<string[]> {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, { 'qualor.yml': JSON.stringify(config), 'src/a.ts': 'export {};' });
+    const base = commitAll(root, 'base');
+    writeTree(root, {
+      '.gitleaks.toml': 'title = x',
+      '.gitleaksignore': 'abc',
+      'conf/gl.toml': 'title = y',
+    });
+    const head = commitAll(root, 'head');
+    const sides = await sidesAtCommits(createGit(root, GIT_TEST_ENV), { base, head }, { env });
+    return [...(sides.analyzerFiles.get('gitleaks') ?? [])].sort();
+  }
+
+  it('follows the scan: configFile, else none under a CI config, else the root file', async () => {
+    const set = { version: 1, analyzers: { gitleaks: { configFile: 'conf/gl.toml' } } };
+    expect(await gitleaksEntry(set, {})).toEqual(['.gitleaksignore', 'conf/gl.toml']);
+    expect(await gitleaksEntry({ version: 1 }, { GITLEAKS_CONFIG: 'ci.toml' })).toEqual([
+      '.gitleaksignore',
+    ]);
+    expect(await gitleaksEntry({ version: 1 }, {})).toEqual(['.gitleaks.toml', '.gitleaksignore']);
+  });
+});
+
 describe('ranEnginesAt', () => {
   it('counts an auto analyzer only when the head has its languages', () => {
     const config = parseConfig({ version: 1 });
