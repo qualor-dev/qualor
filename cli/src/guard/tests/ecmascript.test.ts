@@ -224,6 +224,70 @@ describe('extractTests for JavaScript and TypeScript', () => {
     ]);
   });
 
+  it('skip or todo in an options object before the callback switches a test off (Ruling P50)', async () => {
+    const found = await tests(
+      [
+        "test('a', { skip: true }, () => {});",
+        "test('b', { todo: 'later' }, () => {});",
+        "test('c', { skip: process.env.CI, timeout: 5 }, (t) => {});",
+        "it('d', { 'skip': 1 }, fn);",
+        "test('e', { skip }, () => {});",
+        "describe('s', { skip: 'flaky' }, () => { it('f', () => {}); });",
+        "test('g', { timeout: 10 }, () => {});",
+      ].join('\n'),
+    );
+    expect(found.map((t) => [t.name, t.skip])).toEqual([
+      ['a', '{ skip: true }'],
+      ['b', "{ todo: 'later' }"],
+      ['c', '{ skip: process.env.CI }'],
+      ['d', "{ 'skip': 1 }"],
+      ['e', '{ skip }'],
+      ['s › f', "{ skip: 'flaky' }"],
+      ['g', null],
+    ]);
+  });
+
+  it.each([
+    ['false', '{ skip: false }'],
+    ['0', '{ skip: 0 }'],
+    ["''", "{ todo: '' }"],
+    ['undefined', '{ todo: undefined }'],
+    ['null', '{ skip: null }'],
+  ])('an option that is literally %s leaves the test on', async (_label, options) => {
+    const found = await tests(`test('a', ${options}, () => {});`);
+    expect(found.map((t) => t.skip)).toEqual([null]);
+  });
+
+  it('only: true in an options object counts as .only', async () => {
+    const found = await tests(
+      [
+        "it('a', () => {});",
+        "it('b', { only: true }, () => {});",
+        "it('c', { only: false }, () => {});",
+      ].join('\n'),
+    );
+    expect(found.map((t) => [t.name, t.skip])).toEqual([
+      ['a', '.only'],
+      ['b', null],
+      ['c', '.only'],
+    ]);
+  });
+
+  it('it.fails and test.failing switch tests off, as xfail does', async () => {
+    const found = await tests(
+      [
+        "it.fails('a', () => { expect(1).toBe(2); });",
+        "test.failing('b', () => {});",
+        "describe('s', () => { it.concurrent.fails('c', fn); });",
+      ].join('\n'),
+    );
+    expect(found.map((t) => [t.name, t.skip])).toEqual([
+      ['a', 'it.fails'],
+      ['b', 'test.failing'],
+      ['s › c', 'it.fails'],
+    ]);
+  });
+
   it('works for javascript and tsx grammars', async () => {
     expect(await tests("it('a', function () { assert.ok(1); });", 'javascript')).toHaveLength(1);
     expect(await tests("it('a', () => { expect(<div />).toBeTruthy(); });", 'tsx')).toHaveLength(1);

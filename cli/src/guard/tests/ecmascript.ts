@@ -125,15 +125,82 @@ function skipCallOf(callback: Node, body: Node): string | null {
   return null;
 }
 
-function markerOf(callee: Callee): { skip: string | null; only: boolean } {
-  const { base, mods } = callee;
+/**
+ * Modifiers that switch a test off, in the order a marker is named. `fails` is Vitest's and
+ * `failing` Jest's: a test expected to fail, like Python's `xfail`.
+ */
+const SKIP_MODIFIERS = ['skip', 'skipIf', 'runIf', 'fails', 'failing'];
+
+function calleeSkip({ base, mods }: Callee): string | null {
+  const mod = SKIP_MODIFIERS.find((m) => mods.includes(m));
+  if (mod !== undefined) return `${base}.${mod}`;
+  return base === 'xit' || base === 'xtest' || base === 'xdescribe' ? base : null;
+}
+
+/** A value that leaves an option off as written: `false`, `0`, `''`, `undefined` or `null`. */
+function isOff(value: Node | null): boolean {
+  if (value === null) return false;
+  switch (value.type) {
+    case 'false':
+    case 'null':
+    case 'undefined':
+      return true;
+    case 'identifier':
+      return value.text === 'undefined';
+    case 'number':
+      return Number(value.text) === 0;
+    case 'string':
+    case 'template_string':
+      return value.text.length === 2;
+    default:
+      return false;
+  }
+}
+
+/** The key of a property written as a name or a string: `skip`, `'skip'`. */
+function keyOf(property: Node): string | null {
+  if (property.type === 'shorthand_property_identifier') return property.text;
+  if (property.type !== 'pair') return null;
+  const key = property.childForFieldName('key');
+  if (key?.type === 'property_identifier') return key.text;
+  return key?.type === 'string' ? key.text.slice(1, -1) : null;
+}
+
+/**
+ * The options objects before the callback (node:test, Vitest): `skip` or `todo` switches the test
+ * off unless its value is off as written; `only: true` counts as `.only`.
+ */
+function optionsMarker(
+  options: readonly Node[],
+  text: string,
+): { skip: string | null; only: boolean } {
   let skip: string | null = null;
-  if (mods.includes('skip')) skip = `${base}.skip`;
-  else if (mods.includes('skipIf')) skip = `${base}.skipIf`;
-  else if (mods.includes('runIf')) skip = `${base}.runIf`;
-  else if (base === 'xit' || base === 'xtest' || base === 'xdescribe') skip = base;
-  const only = mods.includes('only') || base === 'fit' || base === 'fdescribe';
+  let only = false;
+  for (const property of options
+    .filter((o) => o.type === 'object')
+    .flatMap((o) => o.namedChildren)) {
+    const key = keyOf(property);
+    const value = property.type === 'pair' ? property.childForFieldName('value') : null;
+    if ((key === 'skip' || key === 'todo') && skip === null && !isOff(value)) {
+      skip = `{ ${collapse(sourceOf(text, property))} }`;
+    } else if (key === 'only' && value?.type === 'true') {
+      only = true;
+    }
+  }
   return { skip, only };
+}
+
+function markerOf(
+  callee: Callee,
+  options: readonly Node[],
+  text: string,
+): { skip: string | null; only: boolean } {
+  const { base, mods } = callee;
+  const set = optionsMarker(options, text);
+  return {
+    skip: calleeSkip(callee) ?? set.skip,
+    only: mods.includes('only') || base === 'fit' || base === 'fdescribe' || set.only,
+  };
 }
 
 export function extractEcmascript(root: Node, text: string): TestUnit[] {
@@ -149,11 +216,12 @@ export function extractEcmascript(root: Node, text: string): TestUnit[] {
     const kind = SUITES.has(callee.base) ? 'suite' : TESTS.has(callee.base) ? 'test' : null;
     const [title, ...rest] = args.namedChildren;
     if (kind === null || title === undefined || args.type !== 'arguments') return undefined;
-    const callback = rest.find((a) => CALLBACKS.has(a.type));
+    const at = rest.findIndex((a) => CALLBACKS.has(a.type));
+    const callback = at < 0 ? undefined : rest[at];
     if (kind === 'suite' && callback === undefined) return undefined;
     if (kind === 'test' && rest.length === 0) return undefined;
 
-    const marker = markerOf(callee);
+    const marker = markerOf(callee, at < 0 ? rest : rest.slice(0, at), text);
     const own = titleOf(text, title);
     const skip = marker.skip ?? ctx.skip;
     const only = ctx.only || marker.only;
