@@ -551,6 +551,23 @@ describe('maskGuardFindings', () => {
 });
 
 describe('a type change is read from its git modes (Rulings P55, P56)', () => {
+  it('a link replaced by a regular file with a new suppression marker reports the marker', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'T', path: 'app/x.ts', from: null, headRegular: true }],
+        headFiles: new Set(['app/x.ts']),
+        head: { 'app/x.ts': `${COMMENT}\nconsole.log(1);\n` },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        ruleId: 'suppression-added',
+        location: expect.objectContaining({ path: 'app/x.ts' }),
+      }),
+    ]);
+  });
+
   it('a test file replaced by a link on a checkout without symlink support reports its tests removed', async () => {
     const repo = tmp();
     initRepo(repo);

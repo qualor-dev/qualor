@@ -260,7 +260,9 @@ export async function guardFindings(
   // 2. Suppressions, in the changed files of the scan.
   for (const change of suppressionChanges) {
     const basePath = change.from ?? change.path;
-    const baseText = change.status === 'A' ? '' : baseTexts.get(basePath);
+    // A type change from a link or a submodule has no base text: compared as an addition (P56).
+    let baseText = change.status === 'A' ? '' : baseTexts.get(basePath);
+    if (change.status === 'T' && baseText === 'missing') baseText = '';
     const headText = headTexts.get(change.path);
     if (baseText === undefined || headText === undefined) continue;
     if (isSkip(baseText) || isSkip(headText)) continue;
