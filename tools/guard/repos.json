@@ -5,8 +5,8 @@
     "sha": "9758cb66f47e82328f80ca59974dad0707f9ed48",
     "licence": "MIT",
     "language": "typescript",
-    "unit": "merge",
-    "why": "143 merge commits in the last 400 first-parent commits (2026-12-06)"
+    "unit": "commit",
+    "why": "1 merge commit in the last 400 first-parent commits (143 in all 2333), 2026-12-06"
   },
   {
     "name": "click",
@@ -15,7 +15,7 @@
     "licence": "BSD-3-Clause",
     "language": "python",
     "unit": "merge",
-    "why": "400 merge commits in the last 400 first-parent commits (2026-12-06)"
+    "why": "320 merge commits in the last 400 first-parent commits (832 in all 1392), 2026-12-06"
   },
   {
     "name": "gson",
@@ -23,8 +23,8 @@
     "sha": "e5ab9264f801b68c775091be52fe76fd5b5f7511",
     "licence": "Apache-2.0",
     "language": "java",
-    "unit": "merge",
-    "why": "143 merge commits in the last 400 first-parent commits (2026-12-06)"
+    "unit": "commit",
+    "why": "4 merge commits in the last 400 first-parent commits (143 in all 2096), 2026-12-06"
   },
   {
     "name": "cobra",
@@ -32,8 +32,8 @@
     "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
     "licence": "Apache-2.0",
     "language": "go",
-    "unit": "merge",
-    "why": "114 merge commits in the last 400 first-parent commits (2026-12-06)"
+    "unit": "commit",
+    "why": "1 merge commit in the last 400 first-parent commits (114 in all 950), 2026-12-06"
   },
   {
     "name": "FluentValidation",
@@ -42,6 +42,6 @@
     "licence": "Apache-2.0",
     "language": "csharp",
     "unit": "merge",
-    "why": "136 merge commits in the last 400 first-parent commits (2026-12-06)"
+    "why": "23 merge commits in the last 400 first-parent commits (136 in all 2141), 2026-12-06"
   }
 ]
