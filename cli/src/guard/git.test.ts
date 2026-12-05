@@ -69,8 +69,36 @@ describe('readGuardChanges', () => {
     gitSync(repo, 'commit', '-q', '-m', 'link and submodule');
     const head = gitSync(repo, 'rev-parse', 'HEAD');
     expect(await readGuardChanges(git, base, head)).toEqual([
-      { status: 'T', path: 'a.spec.ts', from: null },
-      { status: 'T', path: 'b.spec.ts', from: null },
+      { status: 'T', path: 'a.spec.ts', from: null, headRegular: false },
+      { status: 'T', path: 'b.spec.ts', from: null, headRegular: false },
+    ]);
+  });
+
+  it("marks whether a type change's head is a regular file", async () => {
+    const repo = tmp();
+    initRepo(repo);
+    writeTree(repo, { 'c.ts': 'c\n', 'plain.ts': 'p\n', 'm.ts': 'm\n' });
+    gitSync(repo, 'add', 'c.ts', 'plain.ts', 'm.ts');
+    const cBlob = gitSync(repo, 'rev-parse', ':c.ts');
+    gitSync(repo, 'update-index', '--add', '--cacheinfo', `120000,${cBlob},was-link.ts`);
+    gitSync(repo, 'commit', '-q', '-m', 'base');
+    const base = gitSync(repo, 'rev-parse', 'HEAD');
+    // link -> regular file, regular file -> link, regular file -> submodule, plus a plain edit.
+    gitSync(repo, 'rm', '-q', '--cached', 'was-link.ts');
+    gitSync(repo, 'update-index', '--add', '--cacheinfo', `100644,${cBlob},was-link.ts`);
+    gitSync(repo, 'update-index', '--cacheinfo', `120000,${cBlob},plain.ts`);
+    gitSync(repo, 'update-index', '--cacheinfo', `160000,${'1'.repeat(40)},m.ts`);
+    writeTree(repo, { 'c.ts': 'changed\n' });
+    gitSync(repo, 'add', 'c.ts');
+    gitSync(repo, 'commit', '-q', '-m', 'head');
+    const head = gitSync(repo, 'rev-parse', 'HEAD');
+    const git = createGit(repo, GIT_TEST_ENV);
+    const byPath = (a: { path: string }, b: { path: string }) => a.path.localeCompare(b.path);
+    expect((await readGuardChanges(git, base, head)).sort(byPath)).toEqual([
+      { status: 'M', path: 'c.ts', from: null },
+      { status: 'T', path: 'm.ts', from: null, headRegular: false },
+      { status: 'T', path: 'plain.ts', from: null, headRegular: false },
+      { status: 'T', path: 'was-link.ts', from: null, headRegular: true },
     ]);
   });
 });

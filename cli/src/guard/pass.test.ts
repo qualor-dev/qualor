@@ -1,12 +1,17 @@
 import type { Report } from '@qualor/shared';
 import { describe, expect, it, vi } from 'vitest';
+import { commitAll, gitSync, initRepo, settingsFor, GIT_TEST_ENV } from '../../test/git';
 import { testParsers } from '../../test/parsers';
+import { useTempDirs, writeTree } from '../../test/tmp';
 import type { Settings } from '../config/settings';
-import type { Git } from '../git/git';
+import type { ScopeFile } from '../discovery/discover';
+import { createGit, type Git } from '../git/git';
 import { guardConfigs } from './config';
 import { guardFinding, guardIdentity } from './findings';
 import { guardFindings, maskGuardFindings, runGuardPass, type GuardSides } from './pass';
 import type { GuardChange, TextSkip } from './types';
+
+const tmp = useTempDirs();
 
 type Scm = Report['scm'];
 
@@ -542,5 +547,44 @@ describe('maskGuardFindings', () => {
     expect(out?.message).toBe(
       'A new comment, annotation or attribute hides findings or takes lines out of coverage.',
     );
+  });
+});
+
+describe('a type change is read from its git modes (Rulings P55, P56)', () => {
+  it('a test file replaced by a link on a checkout without symlink support reports its tests removed', async () => {
+    const repo = tmp();
+    initRepo(repo);
+    gitSync(repo, 'config', 'core.symlinks', 'false');
+    writeTree(repo, { 'src/a.spec.ts': SPEC, 'target.ts': 'x\n' });
+    const base = commitAll(repo, 'base');
+    // The head makes the test file a link. Git for Windows writes a link as a regular file that
+    // holds the link's target.
+    const blob = gitSync(repo, 'rev-parse', ':target.ts');
+    gitSync(repo, 'update-index', '--cacheinfo', `120000,${blob},src/a.spec.ts`);
+    writeTree(repo, { 'src/a.spec.ts': '../target.ts' });
+    const root = repo;
+    const settings = settingsFor(root);
+    const pass = await runGuardPass({
+      git: createGit(root, GIT_TEST_ENV),
+      root,
+      scm: scm({
+        mergeRequest: MR,
+        baseline: { revision: base, kind: 'merge_base', status: 'ok' },
+      }),
+      settings,
+      env: {},
+      files: [{ path: 'src/a.spec.ts' }, { path: 'target.ts' }] as ScopeFile[],
+      ranEngines: new Set<string>(),
+      serverVersion: null,
+      parsers: await testParsers(),
+    });
+    expect(pass?.engine.status).toBe('ok');
+    expect(pass?.findings).toEqual([
+      expect.objectContaining({
+        ruleId: 'test-removed',
+        message:
+          'This change replaces the test file `src/a.spec.ts` with a symbolic link or a submodule: it held 2 tests.',
+      }),
+    ]);
   });
 });

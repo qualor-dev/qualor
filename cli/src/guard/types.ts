@@ -7,6 +7,12 @@ export interface GuardChange {
   path: string;
   /** The base path of a rename; null otherwise. */
   from: string | null;
+  /**
+   * Only on `T`: whether the head side is a regular file (git's head mode 100644 or 100755), not a
+   * symbolic link or a submodule. From git's modes, never from the head's file type: without
+   * symlink support a link is a regular file in the working tree. Absent: the head text decides.
+   */
+  headRegular?: boolean;
 }
 
 /** Why a file's text could not be read: `missing` is no skip, the others are. */

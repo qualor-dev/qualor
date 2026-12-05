@@ -158,7 +158,8 @@ function testFileChange(
   if (change.status === 'T') {
     // A regular file at the head means the base was the link or the submodule: an addition.
     const head = o.headTexts.get(change.path);
-    if (head !== undefined && head !== 'missing') {
+    const regular = change.headRegular ?? (head !== undefined && head !== 'missing');
+    if (regular) {
       return { change, base: null, head: headSide(), ...of(change.path) };
     }
     return { change, base: baseSide(), head: null, leaves: 'type_changed', ...of(change.path) };
@@ -211,8 +212,10 @@ export async function guardFindings(
   /** The head of a test change the rules read: not for a deletion or a file that left them. */
   const headNeeded = (c: GuardChange): boolean => {
     if (c.status === 'D' || leftTests.has(c)) return false;
-    // A type change's head tells its direction: a regular file now, or a link or a submodule.
-    if (c.status === 'T') return deletionReported(languageOf(c.path).grammar);
+    // A type change's direction comes from its modes: the head is read only as a regular file.
+    if (c.status === 'T') {
+      return c.headRegular !== false && deletionReported(languageOf(c.path).grammar);
+    }
     return parsedAsTests(c.path);
   };
   // Ruling P36: a test change's side is read only when its grammar has test patterns, or when the
