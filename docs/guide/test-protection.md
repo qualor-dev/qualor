@@ -30,6 +30,9 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
   `.trivyignore`. Then the message names the file: "This change deletes the test file
   `src/a.spec.ts` with its 4 tests."
 - **No code.** These issues carry no code snippet, so the issue page shows no code.
+- **No secrets.** A message quotes the changed files, so a secret the scan found becomes
+  `«redacted»` in it. When the secret scan's output cannot be read, each message is the rule's
+  short description, the text of the **Reports** column.
 
 ### Tests
 
@@ -137,7 +140,7 @@ The analysis shows these warnings:
 | Warning | When |
 |---|---|
 | `GUARD_PARSE_ERROR` | a changed test file has syntax errors on either side, so its tests are not compared: `Test protection skipped src/a.spec.ts: it has syntax errors.` |
-| `GUARD_FILE_SKIPPED` | a file is over 2 MiB, binary or not UTF-8: `test protection skipped src/big.spec.ts at the merge base: over 2 MiB` |
+| `GUARD_FILE_SKIPPED` | a file a rule would read is over 2 MiB, binary or not UTF-8: `test protection skipped src/big.spec.ts at the merge base: over 2 MiB` |
 | `GUARD_BASE_CONFIG_UNREADABLE` | the merge base's `qualor.yml` cannot be read, or the configuration file is outside the scan root |
 | `GUARD_HEAD_CONFIG_UNREADABLE` | the head's `qualor.yml` cannot be read; the defaults stand in |
 | `GUARD_FAILED` | test protection failed; the text is the engine's reason |
@@ -167,7 +170,7 @@ person accepts the finding.
 |---|---|
 | **Issues** and the issue page | the issues, each with the badge **Test protection**. The issue page says that a person accepts the issue |
 | The merge request comment | the issues count in the gate table and in "Most severe new issues", as any issue. The section **Tests in this change** lists them again: open ones first, then accepted ones, each with its rule and place. It holds at most 10 lines within 3 KiB, then "…and N more". An accepted one names who accepted it and how: **Accepted by** `alice` (won’t fix). The acceptance comment stays in Qualor |
-| The merge request's overview in Qualor | the panel **Tests in this change**: per rule, how many issues are open and how many accepted. **See the issues** opens them |
+| The merge request's overview in Qualor | the panel **Tests in this change**: per rule, how many issues are open and how many accepted. **See the issues** lists the issues it counts, accepted ones included |
 | MCP | `qualor_issues` and `qualor_issue` return them as any issue |
 
 ## Accepting a finding
