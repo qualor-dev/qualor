@@ -106,10 +106,6 @@ function sides(
     isBinaryAtHead: () => false,
     gitignores: () => Promise.resolve({ base: new Map(), head: new Map() }),
     analyzerFiles: new Map(),
-    detectLanguage: (p) =>
-      p.endsWith('.ts')
-        ? { language: 'typescript', grammar: 'typescript' }
-        : { language: null, grammar: null },
     reportEdits: true,
     ...over,
   };

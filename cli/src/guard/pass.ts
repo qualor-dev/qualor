@@ -56,9 +56,15 @@ export interface GuardSides {
   isBinaryAtHead(path: string): boolean;
   gitignores(): Promise<{ base: Map<string, string>; head: Map<string, string> }>;
   analyzerFiles: ReadonlyMap<string, readonly string[]>;
-  detectLanguage(path: string): { language: string | null; grammar: GrammarId | null };
   reportEdits: boolean;
 }
+
+/**
+ * Ruling P48: the pass knows every language by its file name. `languages` in either side's
+ * qualor.yml narrows the analysis, never what test protection reads.
+ */
+const languageOf = (filePath: string): { language: string | null; grammar: GrammarId | null } =>
+  detectLanguage(filePath, 'auto');
 
 export interface GuardPass {
   engine: ReportEngine;
@@ -108,8 +114,8 @@ function withTree<T>(
   }
 }
 
-function testSide(sides: GuardSides, parsers: Parsers, filePath: string, texts: Texts): TestSide {
-  const grammar = sides.detectLanguage(filePath).grammar;
+function testSide(parsers: Parsers, filePath: string, texts: Texts): TestSide {
+  const grammar = languageOf(filePath).grammar;
   if (grammar === null || !TEST_GRAMMARS.has(grammar)) {
     return { path: filePath, tests: null, skipped: null };
   }
@@ -125,8 +131,8 @@ function testSide(sides: GuardSides, parsers: Parsers, filePath: string, texts: 
   return { path: filePath, tests: parsed, skipped: null };
 }
 
-function markersOf(sides: GuardSides, parsers: Parsers, filePath: string, text: string): Marker[] {
-  const grammar = sides.detectLanguage(filePath).grammar;
+function markersOf(parsers: Parsers, filePath: string, text: string): Marker[] {
+  const grammar = languageOf(filePath).grammar;
   if (grammar === null) return markersIn(null, null, text);
   return (
     withTree(parsers, grammar, text, (root) => markersIn(grammar, root, text)) ??
@@ -165,7 +171,7 @@ export async function guardFindings(
   const baseWanted = new Set<string>();
   const headWanted = new Set<string>();
   const parsedAsTests = (p: string) => {
-    const grammar = sides.detectLanguage(p).grammar;
+    const grammar = languageOf(p).grammar;
     return grammar !== null && TEST_GRAMMARS.has(grammar);
   };
   // Ruling P36: a test change's side is read only when its grammar has test patterns, or when the
@@ -187,14 +193,11 @@ export async function guardFindings(
 
   // 1. Test files.
   const files: TestFileChange[] = testChanges.map((change) => {
-    const info = sides.detectLanguage(change.path);
+    const info = languageOf(change.path);
     return {
       change,
-      base:
-        change.status === 'A'
-          ? null
-          : testSide(sides, parsers, change.from ?? change.path, baseTexts),
-      head: change.status === 'D' ? null : testSide(sides, parsers, change.path, headTexts),
+      base: change.status === 'A' ? null : testSide(parsers, change.from ?? change.path, baseTexts),
+      head: change.status === 'D' ? null : testSide(parsers, change.path, headTexts),
       language: info.language,
       grammar: info.grammar,
     };
@@ -226,8 +229,8 @@ export async function guardFindings(
     if (isSkip(baseText) || isSkip(headText)) continue;
     const finding = suppressionFinding(
       change.path,
-      markersOf(sides, parsers, basePath, baseText),
-      markersOf(sides, parsers, change.path, headText),
+      markersOf(parsers, basePath, baseText),
+      markersOf(parsers, change.path, headText),
       headFiles,
     );
     if (finding !== null) findings.push(finding);
@@ -404,7 +407,6 @@ async function scanSides(
       };
     },
     analyzerFiles: new Map(),
-    detectLanguage: (p) => detectLanguage(p, settings.config.languages),
     reportEdits: GUARD_REPORTS_CONFIG_EDITS,
   };
   sides.analyzerFiles = analyzerConfigFiles({

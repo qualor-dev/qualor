@@ -1916,8 +1916,8 @@ describe('qualor scan: test protection on a merge request', () => {
   ].join('\n');
   const SPEC_HEAD = SPEC_BASE.split('\n').slice(0, 4).join('\n') + '\n';
 
-  /** main with one spec file; `feature` (the head, checked out) changes it. */
-  function mrRepo(change: Record<string, string>): string {
+  /** main with one spec file; `feature` (the head, checked out) changes it and removes `remove`. */
+  function mrRepo(change: Record<string, string>, remove: readonly string[] = []): string {
     const repo = path.join(tmp(), 'repo');
     writeTree(repo, { 'src/a.ts': 'export const a = 1;\n', 'src/a.spec.ts': SPEC_BASE });
     initRepo(repo);
@@ -1925,6 +1925,7 @@ describe('qualor scan: test protection on a merge request', () => {
     gitSync(repo, 'update-ref', 'refs/remotes/origin/main', base);
     gitSync(repo, 'checkout', '-q', '-b', 'feature');
     writeTree(repo, change);
+    for (const p of remove) gitSync(repo, 'rm', '-q', p);
     commitAll(repo, 'feature');
     return repo;
   }
@@ -1969,6 +1970,33 @@ describe('qualor scan: test protection on a merge request', () => {
     });
     expect(finding?.location?.path).toBe('src/a.spec.ts');
     expect(report.files.map((f) => f.path)).toContain('src/a.spec.ts');
+  });
+
+  const PYTHON_ONLY = 'version: 1\nlanguages: [python]\n';
+
+  it('a head qualor.yml with languages: [python] still reports a removed TypeScript test', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_HEAD, 'qualor.yml': PYTHON_ONLY });
+    const { code, stderr, report } = await mrScan(repo);
+    expect(code, stderr).toBe(0);
+    expect(report.findings.filter((f) => f.ruleId === 'test-removed')).toEqual([
+      expect.objectContaining({
+        engineId: 'guard',
+        message: expect.stringContaining('“subtracts”') as string,
+      }),
+    ]);
+  });
+
+  it('a head qualor.yml with languages: [python] still reports a deleted spec file', async () => {
+    const repo = mrRepo({ 'qualor.yml': PYTHON_ONLY }, ['src/a.spec.ts']);
+    const { code, stderr, report } = await mrScan(repo);
+    expect(code, stderr).toBe(0);
+    expect(report.findings.filter((f) => f.ruleId === 'test-removed')).toEqual([
+      expect.objectContaining({
+        engineId: 'guard',
+        message: 'This change deletes the test file `src/a.spec.ts` with its 2 tests.',
+        location: null,
+      }),
+    ]);
   });
 
   it('a branch scan has no guard engine', async () => {
