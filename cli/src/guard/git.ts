@@ -63,7 +63,7 @@ function decodeText(bytes: Uint8Array): string | TextSkip {
   } catch {
     return 'not_utf8';
   }
-  if (text.startsWith('﻿')) text = text.slice(1);
+  if (text.startsWith('\uFEFF')) text = text.slice(1);
   return text.replace(/\r\n?/g, '\n');
 }
 
