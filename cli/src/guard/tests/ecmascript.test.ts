@@ -208,6 +208,7 @@ describe('extractTests for JavaScript and TypeScript', () => {
         "test('f', (t) => { other.skip(); });",
         "it('g', () => { this.skip(); });",
         "test('h', (t) => { t.skip('why'); });",
+        "it('i', function () { this.skip('reason'); });",
       ].join('\n'),
     );
     expect(found.map((t) => [t.name, t.skip])).toEqual([
@@ -218,7 +219,8 @@ describe('extractTests for JavaScript and TypeScript', () => {
       ['e', null],
       ['f', null],
       ['g', null],
-      ['h', null],
+      ['h', 't.skip()'],
+      ['i', 'this.skip()'],
     ]);
   });
 

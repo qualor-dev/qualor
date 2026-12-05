@@ -112,7 +112,6 @@ function skipCallOf(callback: Node, body: Node): string | null {
     const call = statement.type === 'expression_statement' ? statement.namedChildren[0] : undefined;
     const fn = call?.type === 'call_expression' ? call.childForFieldName('function') : null;
     if (call === undefined || fn === null || fn.type !== 'member_expression') continue;
-    if (call.childForFieldName('arguments')?.namedChildCount !== 0) continue;
     if (fn.childForFieldName('property')?.text !== 'skip') continue;
     const object = fn.childForFieldName('object');
     if (object === null) continue;
