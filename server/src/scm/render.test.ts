@@ -2682,4 +2682,22 @@ describe('the "Tests in this change" section (test protection)', () => {
     expect(tight.at(-2)).toBe('');
     expect(PROTECTION_MAX_LINES).toBe(10);
   });
+
+  it('keeps the heading and "…and N more" when the first line alone does not fit', () => {
+    const wide = (i: number) =>
+      line({ url: `https://q.example/${'x'.repeat(PROTECTION_SECTION_MAX_BYTES)}/${i}` });
+    const testProtection = [wide(1), wide(2)];
+    const body = summary({ testProtection });
+    expect(sectionOf(body)).toEqual([
+      '#### Tests in this change',
+      '',
+      `…and 2 more · [Open in Qualor →](${B})`,
+    ]);
+    checkBody(body, SUMMARY_MAX_BYTES);
+    expect(sectionOf(summary({ testProtection, branchUrl: null }))).toEqual([
+      '#### Tests in this change',
+      '',
+      '…and 2 more',
+    ]);
+  });
 });

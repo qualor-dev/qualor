@@ -477,12 +477,16 @@ function issueItem(issue: IssueLine, index: number): string[] {
 
 const PROTECTION_STATUS = { wont_fix: 'won’t fix', false_positive: 'false positive' } as const;
 
+/** Whether the issue is open, or who accepted it and how. */
+function protectionStatus(line: ProtectionLine): string {
+  if (line.status === 'open') return '**Open**';
+  const how = PROTECTION_STATUS[line.status];
+  if (line.decidedBy === null) return `**Accepted** (${how})`;
+  return `**Accepted by** ${codeSpan(line.decidedBy)} (${how})`;
+}
+
 function protectionItem(line: ProtectionLine): string[] {
-  const who =
-    line.status === 'open'
-      ? '**Open**'
-      : `${line.decidedBy === null ? '**Accepted**' : `**Accepted by** ${codeSpan(line.decidedBy)}`} (${PROTECTION_STATUS[line.status]})`;
-  const parts = [who, ruleKeyMarkdown(line.ruleKey, line.helpUri)];
+  const parts = [protectionStatus(line), ruleKeyMarkdown(line.ruleKey, line.helpUri)];
   const where =
     line.path === null ? null : codeSpan(location(line.path, line.line), MAX_PATH_CHARS);
   const link = qualorLink(where ?? 'details', line.url);
@@ -494,18 +498,22 @@ function protectionItem(line: ProtectionLine): string[] {
 
 /**
  * "Tests in this change": at most {@link PROTECTION_MAX_LINES} lines, the ones that fit
- * {@link PROTECTION_SECTION_MAX_BYTES} (dropped from the end), and how many are left out.
+ * {@link PROTECTION_SECTION_MAX_BYTES} (dropped from the end), and how many are left out. When not
+ * even the first line fits, the heading and the count stay.
  */
 function protectionSection(input: SummaryInput): string[] {
   const all = input.testProtection ?? [];
   if (all.length === 0) return [];
-  const heading = ['#### Tests in this change', ''];
-  for (let shown = Math.min(all.length, PROTECTION_MAX_LINES); shown >= 1; shown--) {
+  const link = qualorLink('Open in Qualor →', input.branchUrl);
+  for (let shown = Math.min(all.length, PROTECTION_MAX_LINES); shown >= 0; shown--) {
+    const lines = ['#### Tests in this change', '', ...all.slice(0, shown).flatMap(protectionItem)];
     const more = all.length - shown;
-    const lines = [...heading, ...all.slice(0, shown).flatMap(protectionItem)];
     if (more > 0) {
-      const link = qualorLink('Open in Qualor →', input.branchUrl);
-      lines.push('', `…and ${more} more${link === null ? '' : ` · ${link}`}`);
+      const parts = [`…and ${more} more`];
+      if (link !== null) parts.push(link);
+      // A paragraph of its own, after a blank line that ends the list.
+      if (shown > 0) lines.push('');
+      lines.push(parts.join(' · '));
     }
     if (Buffer.byteLength(lines.join('\n'), 'utf8') <= PROTECTION_SECTION_MAX_BYTES) {
       return ['', ...lines];
