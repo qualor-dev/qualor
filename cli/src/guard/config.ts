@@ -114,20 +114,20 @@ export function inScopeUnder(config: QualorConfig, repoPath: string): boolean {
   return scopeMatcher(config)(repoPath);
 }
 
-function testUnder(config: QualorConfig, repoPath: string): boolean {
-  return (
-    inScopeUnder(config, repoPath) &&
-    globMatcher(config.tests.include, true)(repoPath) &&
-    !globMatcher(config.tests.exclude, true)(repoPath)
-  );
+/** In scope and test-classified under one configuration, with its matchers built once. */
+function testMatcher(config: QualorConfig): (repoPath: string) => boolean {
+  const inScope = scopeMatcher(config);
+  const included = globMatcher(config.tests.include, true);
+  const excluded = globMatcher(config.tests.exclude, true);
+  return (repoPath) => inScope(repoPath) && included(repoPath) && !excluded(repoPath);
 }
 
 /** Test-classified and in scope under the base or the head configuration. */
 export function testFileUnder(configs: GuardConfigs): (repoPath: string) => boolean {
-  const sides = [configs.base?.config, configs.head.config].filter(
-    (c): c is QualorConfig => c !== undefined,
-  );
-  return (repoPath) => sides.some((c) => testUnder(c, repoPath));
+  const sides = [configs.base?.config, configs.head.config]
+    .filter((c): c is QualorConfig => c !== undefined)
+    .map(testMatcher);
+  return (repoPath) => sides.some((isTest) => isTest(repoPath));
 }
 
 /** 1-based line of the key at `keyPath`; the nearest existing ancestor's line, else 1. */

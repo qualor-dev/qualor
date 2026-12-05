@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as discover from '../discovery/discover';
 import {
   configFromText,
   guardConfigs,
@@ -7,6 +8,12 @@ import {
   repoConfigPath,
   testFileUnder,
 } from './config';
+
+// Counts the matchers built, to check they are built per configuration, not per path.
+vi.mock('../discovery/discover', async (importOriginal) => {
+  const actual = await importOriginal<typeof discover>();
+  return { ...actual, globMatcher: vi.fn(actual.globMatcher) };
+});
 
 const ENV = {};
 const configs = (baseText: string | null, headText: string | null) =>
@@ -28,6 +35,18 @@ describe('guard configs', () => {
     expect(isTest('legacy/a.test.ts')).toBe(false);
     expect(isTest('src/a.test.ts')).toBe(true);
     expect(inScopeUnder(c.head.config, 'src/a.ts')).toBe(true);
+  });
+
+  it('testFileUnder builds its matchers once per configuration, not once per path', () => {
+    const yml = "version: 1\ntests:\n  exclude: ['legacy/**']\n";
+    const { configs: c } = configs(yml, yml);
+    const built = vi.mocked(discover.globMatcher);
+    built.mockClear();
+    const isTest = testFileUnder(c);
+    const perConfiguration = built.mock.calls.length;
+    for (let i = 0; i < 1000; i++) isTest(`src/f${i}.test.ts`);
+    expect(perConfiguration).toBeGreaterThan(0);
+    expect(built.mock.calls.length).toBe(perConfiguration);
   });
 
   it('a base qualor.yml with an unknown key gives base null and GUARD_BASE_CONFIG_UNREADABLE', () => {
