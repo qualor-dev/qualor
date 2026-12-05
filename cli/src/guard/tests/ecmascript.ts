@@ -23,8 +23,8 @@ const CALLBACKS = new Set([
   'function',
   'generator_function',
 ]);
-/** `expect.assertions(1)` and friends declare, they do not assert. */
-const NOT_ASSERTIONS = new Set(['assertions', 'hasAssertions', 'extend', 'addSnapshotSerializer']);
+/** The `expect.<member>(…)` calls that assert; the others build matchers or configure (`any`, `extend`). */
+const ASSERTING_EXPECT = new Set(['soft', 'poll', 'element', 'unreachable']);
 
 interface Context {
   names: readonly string[];
@@ -90,13 +90,48 @@ function isAssertion(call: Node): boolean {
   const [head, second] = chain;
   if (chain.length === 1) return head === 'expect' || head === 'assert';
   if (head === 'sinon') return second === 'assert';
-  return (head === 'expect' || head === 'assert') && !NOT_ASSERTIONS.has(second ?? '');
+  return head === 'expect'
+    ? chain.length === 2 && ASSERTING_EXPECT.has(second ?? '')
+    : head === 'assert';
+}
+
+/**
+ * A skip call that is a direct statement of the callback body: `this.skip()` in a `function`
+ * (Mocha) or `<p>.skip()` with `<p>` the first parameter (Vitest's context, node:test's `t`).
+ * Calls nested in an `if` or another block do not count.
+ */
+function skipCallOf(callback: Node, body: Node): string | null {
+  if (body.type !== 'statement_block') return null;
+  const param =
+    callback.childForFieldName('parameter') ??
+    callback.childForFieldName('parameters')?.namedChildren[0];
+  const first = param?.type === 'required_parameter' ? param.childForFieldName('pattern') : param;
+  const context = first?.type === 'identifier' ? first.text : null;
+  const allowThis = callback.type !== 'arrow_function';
+  for (const statement of body.namedChildren) {
+    const call = statement.type === 'expression_statement' ? statement.namedChildren[0] : undefined;
+    const fn = call?.type === 'call_expression' ? call.childForFieldName('function') : null;
+    if (call === undefined || fn === null || fn.type !== 'member_expression') continue;
+    if (call.childForFieldName('arguments')?.namedChildCount !== 0) continue;
+    if (fn.childForFieldName('property')?.text !== 'skip') continue;
+    const object = fn.childForFieldName('object');
+    if (object === null) continue;
+    if (
+      (object.type === 'this' && allowThis) ||
+      (object.type === 'identifier' && object.text === context)
+    ) {
+      return `${object.text}.skip()`;
+    }
+  }
+  return null;
 }
 
 function markerOf(callee: Callee): { skip: string | null; only: boolean } {
   const { base, mods } = callee;
   let skip: string | null = null;
   if (mods.includes('skip')) skip = `${base}.skip`;
+  else if (mods.includes('skipIf')) skip = `${base}.skipIf`;
+  else if (mods.includes('runIf')) skip = `${base}.runIf`;
   else if (base === 'xit' || base === 'xtest' || base === 'xdescribe') skip = base;
   const only = mods.includes('only') || base === 'fit' || base === 'fdescribe';
   return { skip, only };
@@ -129,18 +164,19 @@ export function extractEcmascript(root: Node, text: string): TestUnit[] {
       inner = { names: [...ctx.names, own], skip, only, test: null };
     } else {
       const body = callback?.childForFieldName('body') ?? null;
+      const called = callback === undefined || body === null ? null : skipCallOf(callback, body);
       const unit: TestUnit = {
         name: [...ctx.names, own].join(SEPARATOR),
         leaf: own,
         line: call.startPosition.row + 1,
         endLine: call.endPosition.row + 1,
-        skip,
+        skip: marker.skip ?? called ?? ctx.skip,
         assertions: 0,
         body: body === null ? [] : bodyLines(sourceOf(text, body), body.type === 'statement_block'),
       };
       units.push(unit);
       underOnly.push(only);
-      inner = { ...ctx, skip, only, test: unit };
+      inner = { ...ctx, skip: unit.skip, only, test: unit };
     }
     const children: Visit<Context>[] = [];
     if (fn !== null) children.push({ node: fn, ctx });

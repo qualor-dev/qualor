@@ -185,6 +185,43 @@ describe('extractTests for JavaScript and TypeScript', () => {
     expect(found.map((t) => t.assertions)).toEqual([8, 0]);
   });
 
+  it('matcher factories are not assertions', async () => {
+    const found = await tests(
+      [
+        "it('a', () => { expect(x).toEqual(expect.objectContaining({ a: 1 })); });",
+        "it('b', () => { const m = expect.any(Number); });",
+        "it('c', () => { expect.unreachable(); });",
+        "it('d', () => { expect.poll(() => x).toBe(1); expect.element(e).toBeVisible(); });",
+      ].join('\n'),
+    );
+    expect(found.map((t) => t.assertions)).toEqual([1, 0, 1, 2]);
+  });
+
+  it('conditional skips and skip calls switch tests off', async () => {
+    const found = await tests(
+      [
+        "it.skipIf(isWindows)('a', fn);",
+        "describe.runIf(cond)('s', () => { it('b', fn); });",
+        "it('c', function () { this.skip(); });",
+        "test('d', (t) => { t.skip(); });",
+        "test('e', (t) => { if (a) t.skip(); });",
+        "test('f', (t) => { other.skip(); });",
+        "it('g', () => { this.skip(); });",
+        "test('h', (t) => { t.skip('why'); });",
+      ].join('\n'),
+    );
+    expect(found.map((t) => [t.name, t.skip])).toEqual([
+      ['a', 'it.skipIf'],
+      ['s › b', 'describe.runIf'],
+      ['c', 'this.skip()'],
+      ['d', 't.skip()'],
+      ['e', null],
+      ['f', null],
+      ['g', null],
+      ['h', null],
+    ]);
+  });
+
   it('works for javascript and tsx grammars', async () => {
     expect(await tests("it('a', function () { assert.ok(1); });", 'javascript')).toHaveLength(1);
     expect(await tests("it('a', () => { expect(<div />).toBeTruthy(); });", 'tsx')).toHaveLength(1);
