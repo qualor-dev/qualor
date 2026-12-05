@@ -201,7 +201,7 @@ its export.
 | "Project … has no analysed branch" | CI has not run `qualor scan` on that branch or merge request yet |
 | "Matches several commits" (`AMBIGUOUS_COMMIT`) | The short SHA fits more than one commit. The agent should send more characters |
 | "Searched the first … branches" (`SEARCH_INCOMPLETE`) | The project has very many branches or analyses, and the one asked for was not among the newest. Name it exactly |
-| Forbidden when changing an issue | Your role in the project cannot triage, or the app may only read. Connect the app again and tick **Change issue statuses** (shown only if the app asks for it). `PERSON_DECIDES` means a [test protection](./test-protection.md#an-agent-cannot-accept) issue, which only a person accepts, in Qualor |
+| Forbidden when changing an issue | Your role in the project cannot triage, or the app may only read. Connect the app again and tick **Change issue statuses** (shown only if the app asks for it). From Qualor 0.19 (not released yet), `PERSON_DECIDES` means a [test protection](./test-protection.md#an-agent-cannot-accept) issue, which only a person accepts, in Qualor |
 | An agent that runs several processes with one login is signed out from time to time | Qualor ends a login when a replaced refresh token is used again, which is what a stolen token looks like. Renewals of one login within 30 seconds of each other are accepted, so processes that renew at about the same moment are fine. A replaced refresh token used later than that ends the login. Connect again; if it happens often, run the agent's MCP connection in one process |
 
 More errors are in [Troubleshooting](./troubleshooting.md).
