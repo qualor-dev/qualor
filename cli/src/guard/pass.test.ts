@@ -410,6 +410,92 @@ describe('a test file that leaves protection (Rulings P47, P49)', () => {
   });
 });
 
+describe('a test file made unreadable (Ruling P45)', () => {
+  it.each([
+    ['binary', 'binary'],
+    ['too_large', 'over 2 MiB'],
+    ['not_utf8', 'not UTF-8'],
+  ] as const)(
+    'a %s head of a test file whose base had tests gives test-removed and keeps the warning',
+    async (skip, words) => {
+      const result = await guardFindings(
+        sides({
+          changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
+          headFiles: new Set(['src/a.spec.ts']),
+          base: { 'src/a.spec.ts': SPEC },
+          head: { 'src/a.spec.ts': skip },
+        }),
+        await testParsers(),
+      );
+      expect(result.findings).toEqual([
+        expect.objectContaining({
+          ruleId: 'test-removed',
+          location: null,
+          message: `This change makes \`src/a.spec.ts\` unreadable for test protection (${words}): its 2 tests can no longer be checked.`,
+          lineHash: guardIdentity('test-removed', 'src/a.spec.ts', [
+            `unreadable:${words}`,
+            'adds',
+            'subtracts',
+          ]),
+        }),
+      ]);
+      expect(result.warnings).toEqual([
+        {
+          code: 'GUARD_FILE_SKIPPED',
+          message: `test protection skipped src/a.spec.ts at the head: ${words}`,
+          count: 1,
+        },
+      ]);
+    },
+  );
+
+  it('a renamed test file made unreadable names its one test', async () => {
+    const one = "it('only', () => {\n  expect(1).toBe(1);\n});\n";
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'R', path: 'src/b.spec.ts', from: 'src/a.spec.ts' }],
+        base: { 'src/a.spec.ts': one },
+        head: { 'src/b.spec.ts': 'binary' },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings.map((f) => f.message)).toEqual([
+      'This change makes `src/b.spec.ts` unreadable for test protection (binary): its test “only” can no longer be checked.',
+    ]);
+  });
+
+  it('a test file already unreadable at the merge base gives no finding', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
+        headFiles: new Set(['src/a.spec.ts']),
+        base: { 'src/a.spec.ts': 'binary' },
+        head: { 'src/a.spec.ts': 'binary' },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings).toEqual([]);
+    expect(result.warnings.map((w) => w.code)).toEqual([
+      'GUARD_FILE_SKIPPED',
+      'GUARD_FILE_SKIPPED',
+    ]);
+  });
+
+  it('a head with syntax errors keeps R7: a warning and no finding', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
+        headFiles: new Set(['src/a.spec.ts']),
+        base: { 'src/a.spec.ts': SPEC },
+        head: { 'src/a.spec.ts': "it('broken', () => {\n" },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings).toEqual([]);
+    expect(result.warnings.map((w) => w.code)).toEqual(['GUARD_PARSE_ERROR']);
+  });
+});
+
 describe('maskGuardFindings', () => {
   const secret = 'Zx9Qe4Lr8Tn2Vb7Mk';
   const finding = guardFinding({

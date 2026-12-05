@@ -39,7 +39,7 @@ import {
 import { markersIn, suppressionFinding, type Marker } from './suppressions';
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
 import { extractTests, TEST_GRAMMARS } from './tests';
-import type { GuardChange, Hunk, TextSkip } from './types';
+import { UNREADABLE_WORDS, type GuardChange, type Hunk, type TextSkip } from './types';
 
 /** Everything the rules need, read by the caller: a scan reads the head from disk, TC-2's replay from a commit. */
 export interface GuardSides {
@@ -79,12 +79,6 @@ const elapsed = (started: number): number => Math.max(0, Math.round(performance.
 
 const NO_MERGE_BASE = "no merge base: the target branch's history is not in this checkout";
 const SERVER_TOO_OLD = 'the server is older than 0.19';
-
-const SKIP_TEXT: Record<Exclude<TextSkip, 'missing'>, string> = {
-  too_large: 'over 2 MiB',
-  binary: 'binary',
-  not_utf8: 'not UTF-8',
-};
 
 const isSkip = (value: string): value is TextSkip =>
   value === 'too_large' || value === 'binary' || value === 'not_utf8' || value === 'missing';
@@ -190,7 +184,7 @@ function skipWarnings(side: 'base' | 'head', texts: Texts): NormalizeWarning[] {
     if (!isSkip(text) || text === 'missing') continue;
     warnings.push({
       code: 'GUARD_FILE_SKIPPED',
-      message: `test protection skipped ${file} at ${where}: ${SKIP_TEXT[text]}`,
+      message: `test protection skipped ${file} at ${where}: ${UNREADABLE_WORDS[text]}`,
       count: 1,
     });
   }

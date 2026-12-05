@@ -286,11 +286,11 @@ describe('test rules', () => {
     expect(warnings[0]?.message).toContain('a.spec.ts');
   });
 
-  it('a side that was too large gives neither finding nor warning', () => {
+  it('a base side that was too large gives neither finding nor warning', () => {
     const f: TestFileChange = {
       change: { status: 'M', path: 'a.spec.ts', from: null },
-      base: side('a.spec.ts', [unit('A')]),
-      head: { path: 'a.spec.ts', tests: null, skipped: 'too_large' },
+      base: { path: 'a.spec.ts', tests: null, skipped: 'too_large' },
+      head: side('a.spec.ts', [unit('A')]),
       language: 'typescript',
       grammar: 'typescript',
     };

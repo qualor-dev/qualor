@@ -12,6 +12,13 @@ export interface GuardChange {
 /** Why a file's text could not be read: `missing` is no skip, the others are. */
 export type TextSkip = 'too_large' | 'binary' | 'not_utf8' | 'missing';
 
+/** The skips that make a file unreadable, in the words the warning and the finding use. */
+export const UNREADABLE_WORDS: Readonly<Record<Exclude<TextSkip, 'missing'>, string>> = {
+  too_large: 'over 2 MiB',
+  binary: 'binary',
+  not_utf8: 'not UTF-8',
+};
+
 /** A file over this size on either side is not read. */
 export const GUARD_MAX_FILE_BYTES = 2 * 1024 * 1024;
 

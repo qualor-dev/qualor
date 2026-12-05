@@ -3,7 +3,7 @@ import type { GrammarId } from '../parse/grammars';
 import { guardFinding, listed } from './findings';
 import { mapBaseLine } from './git';
 import type { TestUnit } from './tests';
-import type { GuardChange, Hunk, TextSkip } from './types';
+import { UNREADABLE_WORDS, type GuardChange, type Hunk, type TextSkip } from './types';
 
 export interface TestSide {
   path: string;
@@ -225,6 +225,21 @@ function goneNames(how: GoneHow, names: readonly string[]): string[] {
   return [...names];
 }
 
+type Unreadable = keyof typeof UNREADABLE_WORDS;
+
+const isUnreadable = (skipped: TestSide['skipped'] | undefined): skipped is Unreadable =>
+  skipped === 'too_large' || skipped === 'binary' || skipped === 'not_utf8';
+
+/** Ruling P45: the head of a test file can no longer be read, so its tests cannot be checked. */
+function unreadableMessage(path: string, words: string, names: readonly string[]): string {
+  const [only] = names;
+  const tests =
+    names.length === 1 && only !== undefined
+      ? `its test ${quote(only)}`
+      : `its ${names.length} tests`;
+  return `This change makes \`${path}\` unreadable for test protection (${words}): ${tests} can no longer be checked.`;
+}
+
 function goneHow(f: TestFileChange): GoneHow {
   if (f.leaves === 'renamed') return { kind: 'renamed', to: f.change.path };
   if (f.leaves === 'type_changed') return { kind: 'type_changed' };
@@ -306,7 +321,25 @@ export function testFindings(
       if (readable(f.head)) headEntries.push(...f.head.tests.map(entry));
       continue;
     }
-    if (!readable(f.base) || !readable(f.head)) continue;
+    if (!readable(f.base) || !readable(f.head)) {
+      // Ruling P45: tests the head no longer lets the rules read are reported, never paired.
+      const skipped = f.head?.skipped;
+      if (readable(f.base) && f.base.tests.length > 0 && isUnreadable(skipped)) {
+        const names = f.base.tests.map((t) => t.name);
+        const words = UNREADABLE_WORDS[skipped];
+        findings.push(
+          guardFinding({
+            ruleId: 'test-removed',
+            path: change.path,
+            line: null,
+            message: unreadableMessage(change.path, words, names),
+            names: [`unreadable:${words}`, ...names],
+            knownPaths: o.knownPaths,
+          }),
+        );
+      }
+      continue;
+    }
     const base = f.base.tests.map(entry);
     baseEntries.push(...base);
     modified.set(change.path, base);
