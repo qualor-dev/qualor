@@ -1,6 +1,7 @@
 import {
   assertNever,
   DEFAULT_SMALL_CHANGESET_LINES,
+  GUARD_ENGINE,
   ruleHelpUri,
   type GateResult,
   type Quality,
@@ -22,6 +23,7 @@ import {
   reviewSnapshots,
   rules,
   scmConnections,
+  users,
   type AiCategory,
   type ReviewFailureReason,
   type ReviewRunRow,
@@ -36,7 +38,13 @@ import { AI_ENGINE } from '../rules/server-engines';
 import { instanceSetting } from '../settings';
 import { readScmContext } from './context';
 import { isFullSha } from './markdown';
-import { mergeRequestTitle, SUMMARY_TOP_ISSUES, type IssueLine, type SummaryInput } from './render';
+import {
+  mergeRequestTitle,
+  SUMMARY_TOP_ISSUES,
+  type IssueLine,
+  type ProtectionLine,
+  type SummaryInput,
+} from './render';
 
 /**
  * What a decoration reads from the database, for either provider (scm.md §4–§5, github.md §5–§6):
@@ -213,10 +221,72 @@ async function newIssueCounts(db: Db, analysisId: string): Promise<SummaryInput[
   };
 }
 
+/** The most test protection issues read for the summary; the section counts the ones it leaves out. */
+const PROTECTION_QUERY_LIMIT = 1_000;
+
+/**
+ * The branch's test protection issues for "Tests in this change": the open ones in new code, and
+ * the ones a person accepted (with their username), not duplicates. Open first, then by rule key,
+ * path (nulls last), line and id. All of them up to {@link PROTECTION_QUERY_LIMIT}, so that
+ * "…and N more" counts exactly (ruling P38).
+ */
+export async function testProtectionLines(
+  db: Db,
+  branchId: string,
+  publicUrl: string | null,
+): Promise<ProtectionLine[]> {
+  const rows = await db
+    .select({
+      id: issues.id,
+      projectId: issues.projectId,
+      ruleKey: rules.key,
+      helpUri: rules.helpUri,
+      path: issues.path,
+      line: issues.startLine,
+      message: issues.message,
+      status: issues.status,
+      username: users.username,
+    })
+    .from(issues)
+    .innerJoin(rules, eq(rules.id, issues.ruleId))
+    .leftJoin(users, eq(users.id, issues.resolvedBy))
+    .where(
+      and(
+        eq(issues.branchId, branchId),
+        eq(rules.engineId, GUARD_ENGINE),
+        isNull(issues.duplicateOfIssueId),
+        or(
+          and(eq(issues.status, 'open'), eq(issues.inNewCode, true)),
+          inArray(issues.status, ['wont_fix', 'false_positive']),
+        ),
+      ),
+    )
+    .orderBy(
+      sql`(${issues.status} <> 'open')`,
+      asc(rules.key),
+      sql`${issues.path} NULLS LAST`,
+      asc(issues.startLine),
+      asc(issues.id),
+    )
+    .limit(PROTECTION_QUERY_LIMIT);
+  return rows.map((r) => ({
+    ruleKey: r.ruleKey,
+    helpUri: ruleHelpUri(r.ruleKey, r.helpUri),
+    path: r.path,
+    line: r.line,
+    message: r.message,
+    url: issueUrl(publicUrl, r.projectId, r.id),
+    status: r.status === 'wont_fix' || r.status === 'false_positive' ? r.status : 'open',
+    decidedBy: r.status === 'open' ? null : r.username,
+  }));
+}
+
 export interface SummaryData {
   top: IssueLine[];
   total: number;
   newIssues: SummaryInput['newIssues'];
+  /** "Tests in this change": the branch's test protection issues. */
+  testProtection: ProtectionLine[];
   /** The instance's small-changeset threshold, for the reason of a skipped condition. */
   smallChangesetLines: number;
 }
@@ -232,6 +302,7 @@ export async function summaryData(
     top,
     total,
     newIssues: await newIssueCounts(db, loaded.analysis.id),
+    testProtection: await testProtectionLines(db, loaded.branch.id, publicUrl),
     smallChangesetLines: await instanceSetting(
       db,
       SMALL_CHANGESET_SETTING,

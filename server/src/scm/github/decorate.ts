@@ -358,6 +358,7 @@ function summaryFor(
     mergeRequestHead: pull !== null && pull.head.sha !== loaded.revision ? pull.head.sha : null,
     vocabulary: 'github',
     smallChangesetLines: data.smallChangesetLines,
+    testProtection: data.testProtection,
     review: withUnplacedFindings(
       withMergeRequestHead(review, pull?.head.sha ?? null),
       threads.aiNotPosted.map((issue) =>

@@ -5,6 +5,7 @@ import { azureConnection, mapToAzure, recordingListener } from '../../test/azure
 import { createFakeGitLab, type FakeGitLab } from '../../test/fake-gitlab';
 import { createIngestHarness, type IngestHarness } from '../../test/ingest';
 import { engine, file, finding, reportWith } from '../../test/reports';
+import { GUARD_ENGINE, hex32 } from '@qualor/shared';
 import {
   decorationDeps,
   mappedProject,
@@ -622,6 +623,64 @@ describe('re-evaluating the gate after a transition (scm.md §7)', () => {
       await runGates();
       expect(await decorationsOf(analysis.id)).toHaveLength(1);
       await runDecorations(h, decorationDeps(h));
+    });
+
+    it('accepting one of two file-less guard issues re-posts the summary though the gate stays failed', async () => {
+      fake.addProject({ id: 303, path: 'acme/reeval-guard' });
+      const head = '1'.repeat(40);
+      fake.addMergeRequest(303, {
+        iid: 12,
+        title: 'Guard decisions',
+        state: 'opened',
+        sourceBranch: 'feature/x',
+        targetBranch: 'main',
+        headSha: head,
+        baseSha: 'b'.repeat(40),
+        startSha: 'b'.repeat(40),
+        diffs: [
+          { oldPath: 'src/a.ts', newPath: 'src/a.ts', diff: '@@ -1,2 +1,3 @@\n a\n b\n+c\n' },
+        ],
+      });
+      const project = await mappedProject(h, fake, 'reeval/guard', 303);
+      const guard = (ruleId: string) => {
+        const hash = hex32(`guard:${ruleId}\u0000x`);
+        return finding({
+          engineId: GUARD_ENGINE,
+          ruleId,
+          severity: 'medium',
+          path: null,
+          message: `This change touches ${ruleId}.`,
+          lineHash: hash,
+          contextHash: hash,
+        });
+      };
+      await project.ingestOk(
+        mergeRequestReport(12, head, {
+          projectKey: project.key,
+          engines: [
+            engine(GUARD_ENGINE, [
+              { id: 'test-removed', defaultSeverity: 'medium', quality: 'maintainability' },
+              { id: 'test-skipped', defaultSeverity: 'medium', quality: 'maintainability' },
+            ]),
+          ],
+          files: [file('src/a.ts', { newLines: [[1, 3]] })],
+          findings: [guard('test-removed'), guard('test-skipped')],
+        }),
+      );
+      await runDecorations(h, decorationDeps(h));
+      const mr = await branchOf(project.id, 'merge_request');
+      const analysis = await latest(mr.id);
+      expect(analysis.gateStatus).toBe('failed');
+      const [first] = await openIssues(mr.id);
+      await h.ctx.db.delete(jobs).where(eq(jobs.queue, SCM_QUEUE));
+      await transition([first!.id], 'wont_fix', 'intended');
+      expect((await gateJobs()).map((j) => j.payload)).toEqual([
+        { branchId: mr.id, redecorate: true },
+      ]);
+      await runGates();
+      // One of two issues is left open: the gate stays failed, and the summary is posted again.
+      expect((await latest(mr.id)).gateStatus).toBe('failed');
+      expect(await decorationsOf(analysis.id)).toHaveLength(1);
     });
 
     it('turns the commit status to success, edits the summary and resolves the thread (§11 criterion 3)', async () => {

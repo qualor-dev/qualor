@@ -35,12 +35,15 @@ import {
   INLINE_MAX_BYTES,
   inlineBody,
   mergeRequestTitle,
+  PROTECTION_MAX_LINES,
+  PROTECTION_SECTION_MAX_BYTES,
   reopenedNote,
   resolvedNote,
   STATUS_NAME_MAX_CHARS,
   statusName,
   SUMMARY_MAX_BYTES,
   summaryBody,
+  type ProtectionLine,
   type SummaryInput,
 } from './render';
 
@@ -855,7 +858,7 @@ const CORPUS: readonly (readonly [string, string])[] = [
 
 /** Qualor's own links in the bodies of this file. */
 const OWN_LINK =
-  /\[(?:details|View in Qualor|Open in Qualor →| )\]\(https:\/\/q\.example\/[A-Za-z0-9/-]*\)/g;
+  /\[(?:details|View in Qualor|Open in Qualor →| )\]\(https:\/\/(?:q\.example|qualor\.dev)\/[A-Za-z0-9/-]*\)/g;
 
 function checkBody(body: string, maxBytes: number): void {
   expect(Buffer.byteLength(body, 'utf8')).toBeLessThanOrEqual(maxBytes);
@@ -2521,5 +2524,145 @@ describe('Azure DevOps renderer (probe item 21)', () => {
         SUMMARY_MAX_BYTES,
       );
     }
+  });
+});
+
+describe('the "Tests in this change" section (test protection)', () => {
+  const B = `https://q.example/projects/${PROJECT}/branches/b1`;
+  const RULE = 'https://qualor.dev/docs/test-protection';
+  const issueUrl = (n: number) => `https://q.example/projects/${PROJECT}/issues/${n}`;
+  const line = (overrides: Partial<ProtectionLine> = {}): ProtectionLine => ({
+    ruleKey: 'guard:test-removed',
+    helpUri: RULE,
+    path: 'src/a.spec.ts',
+    line: 31,
+    message: 'This change removes the test “rejects an empty file name”.',
+    url: issueUrl(1),
+    status: 'open',
+    decidedBy: null,
+    ...overrides,
+  });
+  const sectionOf = (body: string): string[] => {
+    const lines = body.split('\n');
+    const at = lines.indexOf('#### Tests in this change');
+    if (at < 0) return [];
+    const end = lines.indexOf('#### AI review');
+    return lines.slice(at, end < 0 ? undefined : end - 1);
+  };
+
+  it('the section lists open issues first, then accepted ones with who accepted them', () => {
+    const body = summary({
+      testProtection: [
+        line(),
+        line({
+          ruleKey: 'guard:assertions-removed',
+          path: null,
+          line: null,
+          message: 'This change removes 2 assertions from this test file (5 before, 3 after).',
+          url: issueUrl(2),
+          status: 'wont_fix',
+          decidedBy: 'alice',
+        }),
+        line({
+          ruleKey: 'guard:test-skipped',
+          path: null,
+          line: null,
+          message: 'm',
+          url: issueUrl(3),
+          status: 'false_positive',
+          decidedBy: 'bob',
+        }),
+        line({
+          ruleKey: 'guard:test-skipped',
+          path: null,
+          line: null,
+          message: 'n',
+          url: issueUrl(4),
+          status: 'wont_fix',
+          decidedBy: null,
+        }),
+      ],
+    });
+    const rule = (key: string) => `[\` ${key} \`](${RULE})`;
+    expect(sectionOf(body)).toEqual([
+      '#### Tests in this change',
+      '',
+      `- **Open** · ${rule('guard:test-removed')} · [\` src/a.spec.ts:31 \`](${issueUrl(1)})\\`,
+      '   This change removes the test “rejects an empty file name”.',
+      `- **Accepted by** \` alice \` (won’t fix) · ${rule('guard:assertions-removed')} · [details](${issueUrl(2)})\\`,
+      '   This change removes 2 assertions from this test file (5 before, 3 after).',
+      `- **Accepted by** \` bob \` (false positive) · ${rule('guard:test-skipped')} · [details](${issueUrl(3)})\\`,
+      '   m',
+      `- **Accepted** (won’t fix) · ${rule('guard:test-skipped')} · [details](${issueUrl(4)})\\`,
+      '   n',
+    ]);
+    // After the footer, before nothing else here.
+    expect(body.indexOf('[Open in Qualor →]')).toBeLessThan(
+      body.indexOf('#### Tests in this change'),
+    );
+    checkBody(body, SUMMARY_MAX_BYTES);
+    expect(summary({ testProtection: [] })).toBe(summary());
+  });
+
+  it('a test name with Markdown, a mention or a link stays inert', () => {
+    const body = summary({
+      testProtection: [
+        line({ message: 'This change removes the test “@team [x](http://e) ` and `” here.' }),
+      ],
+    });
+    const item = sectionOf(body).at(-1)!;
+    expect(item).not.toMatch(/@team(?!\s*`)/);
+    expect(item).toContain('` @team `');
+    expect(item).toContain('` [x](http://e) `');
+    expect(checkProse(item.trim())).toBe(true);
+    checkBody(body, SUMMARY_MAX_BYTES);
+  });
+
+  it('12 lines show 10 and "…and 2 more"; the section never pushes the body over 16 KiB', () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      line({ path: `src/f${i}.spec.ts`, line: i + 1, url: issueUrl(i) }),
+    );
+    const body = summary({ testProtection: many });
+    const section = sectionOf(body);
+    expect(section.filter((l) => l.startsWith('- '))).toHaveLength(10);
+    expect(section.at(-1)).toBe(`…and 2 more · [Open in Qualor →](${B})`);
+    checkBody(body, SUMMARY_MAX_BYTES);
+
+    // Full AI section, huge issue list and lines too big for 3 KiB: bounded, AI section kept.
+    const huge = Array.from({ length: 12 }, (_, i) =>
+      line({
+        ruleKey: 'guard:test-removed',
+        path: `src/${'界'.repeat(150)}${i}.spec.ts`,
+        line: i + 1,
+        message: `This change removes the test “${'😀'.repeat(150)}”.`,
+        url: issueUrl(i),
+      }),
+    );
+    const topIssues = Array.from({ length: 10 }, (_, i) => ({
+      id: ISSUE,
+      severity: 'high' as const,
+      quality: 'security' as const,
+      ruleKey: '界'.repeat(100),
+      path: `src/${'界'.repeat(200)}`,
+      line: i + 1,
+      message: '😀'.repeat(300),
+      url: null,
+    }));
+    const full = summary({
+      testProtection: huge,
+      topIssues,
+      topIssuesTotal: 500,
+      review: hostileReview('A sentence of the review. '.repeat(30)),
+    });
+    expect(Buffer.byteLength(full, 'utf8')).toBeLessThanOrEqual(SUMMARY_MAX_BYTES);
+    expect(full).toContain('#### AI review');
+    const tight = sectionOf(full);
+    expect(Buffer.byteLength(tight.join('\n'), 'utf8')).toBeLessThanOrEqual(
+      PROTECTION_SECTION_MAX_BYTES,
+    );
+    const shown = tight.filter((l) => l.startsWith('- ')).length;
+    expect(shown).toBeLessThan(10);
+    expect(tight.at(-1)).toBe(`…and ${12 - shown} more · [Open in Qualor →](${B})`);
+    expect(PROTECTION_MAX_LINES).toBe(10);
   });
 });

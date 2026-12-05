@@ -149,6 +149,7 @@ function summaryFor(
     mergeRequestHead: head !== null && head !== loaded.revision.toLowerCase() ? head : null,
     vocabulary: 'azure',
     smallChangesetLines: data.smallChangesetLines,
+    testProtection: data.testProtection,
     review: withUnplacedFindings(
       withMergeRequestHead(review, head),
       aiNotPosted.map((issue) =>

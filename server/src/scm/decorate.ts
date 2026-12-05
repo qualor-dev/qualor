@@ -232,7 +232,7 @@ async function decorateMergeRequest(
     analyzers: skipped === null,
     ...(deps.maxThreadUpdates === undefined ? {} : { maxThreadUpdates: deps.maxThreadUpdates }),
   });
-  const { top, total, newIssues, smallChangesetLines } = await summaryData(
+  const { top, total, newIssues, smallChangesetLines, testProtection } = await summaryData(
     deps.db,
     loaded,
     deps.publicUrl,
@@ -258,6 +258,7 @@ async function decorateMergeRequest(
     branchUrl: branchUrl(deps.publicUrl, loaded),
     mergeRequestHead: head !== null && head !== revision ? head : null,
     smallChangesetLines,
+    testProtection,
     review,
   });
   const { own, foreign } = summaryNotes(listed.items, me.id, loaded.project.id);

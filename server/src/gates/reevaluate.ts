@@ -1,4 +1,10 @@
-import { assertNever, reevaluateGate, type GateResult, type ScmProvider } from '@qualor/shared';
+import {
+  assertNever,
+  GUARD_ENGINE,
+  reevaluateGate,
+  type GateResult,
+  type ScmProvider,
+} from '@qualor/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
@@ -48,6 +54,8 @@ type Logger = Pick<FastifyBaseLogger, 'info' | 'warn'>;
  * Ruling G5: when a changed issue may have a Qualor inline thread (an issue in new code, with a
  * path and a line, on a merge request branch), the job is marked `redecorate`, so the merge
  * request is decorated again even when the gate result holds and the thread follows the issue.
+ * The same for an issue of engine `guard` on a merge request branch, whatever its path or line:
+ * its line in the summary's "Tests in this change" changes with its status.
  */
 export async function enqueueReevaluations(
   tx: Executor,
@@ -60,10 +68,13 @@ export async function enqueueReevaluations(
     may_have_thread: boolean;
   }>(sql`
     SELECT i.branch_id, i.project_id,
-           bool_or(b.kind = 'merge_request' AND i.kind = 'issue' AND i.in_new_code
-                   AND i.path IS NOT NULL AND i.start_line IS NOT NULL
-                   AND i.duplicate_of_issue_id IS NULL) AS may_have_thread
+           bool_or(b.kind = 'merge_request'
+                   AND ((i.kind = 'issue' AND i.in_new_code
+                         AND i.path IS NOT NULL AND i.start_line IS NOT NULL
+                         AND i.duplicate_of_issue_id IS NULL)
+                        OR r.engine_id = ${GUARD_ENGINE})) AS may_have_thread
       FROM issues i JOIN branches b ON b.id = i.branch_id
+      JOIN rules r ON r.id = i.rule_id
      WHERE i.id IN ${uuidList([...issueIds])}
      GROUP BY i.branch_id, i.project_id
      ORDER BY hashtext(i.branch_id::text), i.branch_id`);

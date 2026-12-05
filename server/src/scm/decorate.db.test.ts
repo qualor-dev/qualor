@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { GUARD_ENGINE, hex32 } from '@qualor/shared';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createFakeGitLab, type FakeGitLab } from '../../test/fake-gitlab';
 import { createIngestHarness, type IngestHarness } from '../../test/ingest';
-import { reportWith } from '../../test/reports';
+import { engine, file, finding, reportWith } from '../../test/reports';
 import { seedAiIssue } from '../../test/review';
 import {
   decorationDeps,
@@ -16,7 +17,15 @@ import {
 } from '../../test/scm';
 import { encryptionKey, encryptSecret } from '../crypto/secrets';
 import type { Db } from '../db/client';
-import { branches, jobs, reviewFindings, reviewRuns, scmConnections } from '../db/schema';
+import {
+  branches,
+  issues,
+  jobs,
+  reviewFindings,
+  reviewRuns,
+  rules,
+  scmConnections,
+} from '../db/schema';
 import type { Job } from '../queue/queue';
 import { SCM_TOKEN_AAD } from './connections';
 import { markerOf } from './markdown';
@@ -223,6 +232,68 @@ describe('GitLab decoration: commit status and summary (scm.md §4, §5.1–§5.
     await runDecorations(h, decorationDeps(h));
     expect(writes()).toEqual([]);
     expect(statusesOf(gitlabId)).toHaveLength(2);
+  });
+
+  it('the GitLab summary of a merge request with an open and an accepted guard issue shows both', async () => {
+    const { project, gitlabId } = await setup('scm/guard');
+    const guard = (ruleId: string, identity: string, path: string | null, message: string) => {
+      const hash = hex32(`guard:${ruleId}\u0000${identity}`);
+      return finding({
+        engineId: GUARD_ENGINE,
+        ruleId,
+        severity: 'medium',
+        path,
+        line: 3,
+        message,
+        lineHash: hash,
+        contextHash: hash,
+      });
+    };
+    await project.ingestOk(
+      mergeRequestReport(12, HEAD, {
+        projectKey: project.key,
+        engines: [
+          engine(GUARD_ENGINE, [
+            { id: 'test-removed', defaultSeverity: 'medium', quality: 'maintainability' },
+            { id: 'assertions-removed', defaultSeverity: 'medium', quality: 'maintainability' },
+          ]),
+        ],
+        files: [file('src/a.ts', { newLines: [[1, 5]] })],
+        findings: [
+          guard(
+            'test-removed',
+            't',
+            'src/a.ts',
+            'This change removes the test “rejects an empty file name”.',
+          ),
+          guard(
+            'assertions-removed',
+            'a',
+            null,
+            'This change removes 2 assertions from this test file (5 before, 3 after).',
+          ),
+        ],
+        gitlab: { projectId: String(gitlabId), mergeRequestEventType: 'detached' },
+      }),
+    );
+    const [accepted] = await h.ctx.db
+      .select({ id: issues.id })
+      .from(issues)
+      .innerJoin(rules, eq(rules.id, issues.ruleId))
+      .where(and(eq(issues.projectId, project.id), eq(rules.key, 'guard:assertions-removed')));
+    const moved = await h.ctx.app.inject({
+      method: 'POST',
+      url: `/api/v0/issues/${accepted!.id}/transition`,
+      headers: h.orgAdmin.headers,
+      payload: { to: 'wont_fix', comment: 'intended' },
+    });
+    expect(moved.statusCode).toBe(200);
+    await runDecorations(h, decorationDeps(h));
+    const body = summaries(gitlabId)[0]!.body;
+    const section = body.slice(body.indexOf('#### Tests in this change'));
+    expect(section).toMatch(
+      /^#### Tests in this change\n\n- \*\*Open\*\* · \S*` guard:test-removed `\S* · \S*` src\/a\.ts:3 `\S*\\\n {3}This change removes the test “rejects an empty file name”\.\n- \*\*Accepted by\*\* ` ingest-admin ` \(won’t fix\) · \S*` guard:assertions-removed `\S* · \[details\]\(\S+\)\\\n {3}This change removes 2 assertions from this test file \(5 before, 3 after\)\.\s*$/,
+    );
   });
 
   it('puts the state of the AI review in the summary, edited in place as the review goes on', async () => {

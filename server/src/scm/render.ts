@@ -185,6 +185,28 @@ export interface IssueLine {
   url: string | null;
 }
 
+/**
+ * An issue of test protection (engine `guard`) in the summary's "Tests in this change" section:
+ * an open one, or one a person accepted (won't fix, false positive) with their username.
+ */
+export interface ProtectionLine {
+  ruleKey: string;
+  helpUri: string | null;
+  path: string | null;
+  line: number | null;
+  message: string;
+  /** The issue in Qualor, or null without `QUALOR_PUBLIC_URL`. */
+  url: string | null;
+  status: 'open' | 'wont_fix' | 'false_positive';
+  /** The username of whoever accepted the issue; null when open or the user is gone. */
+  decidedBy: string | null;
+}
+
+/** The most lines of "Tests in this change"; the rest are counted ("…and N more"). */
+export const PROTECTION_MAX_LINES = 10;
+/** The most bytes of "Tests in this change"; lines are dropped from the end to fit. */
+export const PROTECTION_SECTION_MAX_BYTES = 3 * 1024;
+
 export interface SummaryInput {
   projectId: string;
   revision: string;
@@ -229,6 +251,11 @@ export interface SummaryInput {
    * issue list gives way for it.
    */
   review?: ReviewSummaryState | null;
+  /**
+   * The branch's test protection issues, open ones first (all of them: the section shows the first
+   * {@link PROTECTION_MAX_LINES} within {@link PROTECTION_SECTION_MAX_BYTES} and counts the rest).
+   */
+  testProtection?: readonly ProtectionLine[];
 }
 
 /** The words that differ between the providers (github.md §6.2). */
@@ -448,6 +475,45 @@ function issueItem(issue: IssueLine, index: number): string[] {
   return [`${parts.join(' · ')}\\`, `   ${messageProse(issue.message)}`];
 }
 
+const PROTECTION_STATUS = { wont_fix: 'won’t fix', false_positive: 'false positive' } as const;
+
+function protectionItem(line: ProtectionLine): string[] {
+  const who =
+    line.status === 'open'
+      ? '**Open**'
+      : `${line.decidedBy === null ? '**Accepted**' : `**Accepted by** ${codeSpan(line.decidedBy)}`} (${PROTECTION_STATUS[line.status]})`;
+  const parts = [who, ruleKeyMarkdown(line.ruleKey, line.helpUri)];
+  const where =
+    line.path === null ? null : codeSpan(location(line.path, line.line), MAX_PATH_CHARS);
+  const link = qualorLink(where ?? 'details', line.url);
+  if (link !== null) parts.push(link);
+  else if (where !== null) parts.push(where);
+  // The hard break puts the message on its own line, as in the issue list.
+  return [`- ${parts.join(' · ')}\\`, `   ${messageProse(line.message)}`];
+}
+
+/**
+ * "Tests in this change": at most {@link PROTECTION_MAX_LINES} lines, the ones that fit
+ * {@link PROTECTION_SECTION_MAX_BYTES} (dropped from the end), and how many are left out.
+ */
+function protectionSection(input: SummaryInput): string[] {
+  const all = input.testProtection ?? [];
+  if (all.length === 0) return [];
+  const heading = ['#### Tests in this change', ''];
+  for (let shown = Math.min(all.length, PROTECTION_MAX_LINES); shown >= 1; shown--) {
+    const more = all.length - shown;
+    const lines = [...heading, ...all.slice(0, shown).flatMap(protectionItem)];
+    if (more > 0) {
+      const link = qualorLink('Open in Qualor →', input.branchUrl);
+      lines.push(`…and ${more} more${link === null ? '' : ` · ${link}`}`);
+    }
+    if (Buffer.byteLength(lines.join('\n'), 'utf8') <= PROTECTION_SECTION_MAX_BYTES) {
+      return ['', ...lines];
+    }
+  }
+  return [];
+}
+
 /**
  * Why the analyzers' issues have no inline comments, or how many have; null when there is nothing
  * to say.
@@ -555,7 +621,8 @@ export function summaryBody(input: SummaryInput): string {
   }
   // The AI section takes the room the head and the footer without any issue leave, up to its own
   // bound, and the issue list the rest: the section is whole whenever it can be.
-  const bare = [...head, ...footer(input, words, 0)];
+  const protection = protectionSection(input);
+  const bare = [...head, ...footer(input, words, 0), ...protection];
   const room = SUMMARY_MAX_BYTES - Buffer.byteLength(bare.join('\n'), 'utf8') - 2; // the blank line
   const review = input.review ?? null;
   const section =
@@ -569,6 +636,7 @@ export function summaryBody(input: SummaryInput): string {
       ...head,
       ...(list.length > 0 ? ['', '#### Most severe new issues', '', ...list] : []),
       ...footer(input, words, listed),
+      ...protection,
       ...tail,
     ].join('\n');
     if (Buffer.byteLength(body, 'utf8') <= SUMMARY_MAX_BYTES) return body;
