@@ -247,15 +247,23 @@ describe('repositories', () => {
     expect(refused[0]).toContain('unpinned');
   });
 
-  it('the committed repos.json lists the five public entries, all unpinned for now', () => {
+  it('the committed repos.json pins the five public entries', () => {
     const { entries, refused } = loadRepoEntries(path.join(__dirname, 'repos.json'));
-    expect(entries).toEqual([]);
-    expect(refused.map((m) => m.split(':')[0])).toEqual([
+    expect(refused).toEqual([]);
+    expect(entries.map((e) => e.name)).toEqual([
       'zod',
       'click',
       'gson',
       'cobra',
       'FluentValidation',
+    ]);
+    for (const e of entries) expect(e.sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(entries.map((e) => e.licence)).toEqual([
+      'MIT',
+      'BSD-3-Clause',
+      'Apache-2.0',
+      'Apache-2.0',
+      'Apache-2.0',
     ]);
   });
 

@@ -2,46 +2,46 @@
   {
     "name": "zod",
     "url": "https://github.com/colinhacks/zod",
-    "sha": "",
+    "sha": "9758cb66f47e82328f80ca59974dad0707f9ed48",
     "licence": "MIT",
     "language": "typescript",
-    "unit": "commit",
-    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+    "unit": "merge",
+    "why": "143 merge commits in the last 400 first-parent commits (2026-12-06)"
   },
   {
     "name": "click",
     "url": "https://github.com/pallets/click",
-    "sha": "",
+    "sha": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
     "licence": "BSD-3-Clause",
     "language": "python",
-    "unit": "commit",
-    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+    "unit": "merge",
+    "why": "400 merge commits in the last 400 first-parent commits (2026-12-06)"
   },
   {
     "name": "gson",
     "url": "https://github.com/google/gson",
-    "sha": "",
+    "sha": "e5ab9264f801b68c775091be52fe76fd5b5f7511",
     "licence": "Apache-2.0",
     "language": "java",
-    "unit": "commit",
-    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+    "unit": "merge",
+    "why": "143 merge commits in the last 400 first-parent commits (2026-12-06)"
   },
   {
     "name": "cobra",
     "url": "https://github.com/spf13/cobra",
-    "sha": "",
+    "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
     "licence": "Apache-2.0",
     "language": "go",
-    "unit": "commit",
-    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+    "unit": "merge",
+    "why": "114 merge commits in the last 400 first-parent commits (2026-12-06)"
   },
   {
     "name": "FluentValidation",
     "url": "https://github.com/FluentValidation/FluentValidation",
-    "sha": "",
+    "sha": "5903fa65863ec66dabf10646b9c09b33130a03e8",
     "licence": "Apache-2.0",
     "language": "csharp",
-    "unit": "commit",
-    "why": "provisional: filled in Task 4 from the first-parent merge count on the day of the run"
+    "unit": "merge",
+    "why": "136 merge commits in the last 400 first-parent commits (2026-12-06)"
   }
 ]
