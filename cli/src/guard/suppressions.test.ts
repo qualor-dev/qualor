@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import { testParsers } from '../../test/parsers';
+import type { GrammarId } from '../parse/grammars';
+import { markersIn, suppressionFinding, type Marker } from './suppressions';
+
+async function scan(grammar: GrammarId | null, source: string): Promise<Marker[]> {
+  if (grammar === null) return markersIn(null, null, source);
+  const parsers = await testParsers();
+  const tree = parsers.parse(grammar, source);
+  if (tree === null) throw new Error('parse timed out');
+  try {
+    return markersIn(grammar, tree.rootNode, source);
+  } finally {
+    tree.delete();
+  }
+}
+
+const lines = (...rows: string[]): string => rows.join('\n');
+const known = new Set(['src/a.ts', 'src/b.ts']);
+
+async function compare(
+  grammar: GrammarId | null,
+  base: string,
+  head: string,
+  path = 'src/a.ts',
+): Promise<ReturnType<typeof suppressionFinding>> {
+  return suppressionFinding(path, await scan(grammar, base), await scan(grammar, head), known);
+}
+
+describe('suppressionFinding', () => {
+  it('an added eslint-disable-next-line gives one finding at its line', async () => {
+    const finding = await compare(
+      'typescript',
+      lines('const a = 1;', 'log(a);'),
+      lines('const a = 1;', '', '// eslint-disable-next-line no-console', 'console.log(a);'),
+    );
+    expect(finding).toMatchObject({
+      engineId: 'guard',
+      ruleId: 'suppression-added',
+      location: { path: 'src/a.ts', startLine: 3 },
+      message:
+        'This change adds a comment that hides findings: `eslint-disable-next-line no-console`.',
+    });
+  });
+
+  it('a moved comment gives nothing; two added copies of one marker are counted', async () => {
+    const base = lines('// @ts-ignore', 'a();', 'b();');
+    expect(await compare('typescript', base, lines('a();', '// @ts-ignore', 'b();'))).toBeNull();
+    const two = await compare(
+      'typescript',
+      base,
+      lines('// @ts-ignore', 'a();', '// @ts-ignore', 'b();', '// @ts-ignore', 'c();'),
+    );
+    expect(two?.message).toBe('This change adds 2 markers that hide findings: `@ts-ignore` (2).');
+    expect(two?.location?.startLine).toBe(3);
+    const other = await compare('typescript', base, lines('// @ts-ignore', '// NOSONAR', 'a();'));
+    expect(other?.message).toBe('This change adds a comment that hides findings: `NOSONAR`.');
+  });
+
+  it('a marker inside a string literal is not a suppression', async () => {
+    expect(await scan('typescript', 'const s = "// eslint-disable-next-line";')).toEqual([]);
+    expect(
+      await scan('python', 's = "# noqa"\n"""# nosec\ndocs"""\nx = 1  # noqa: E501\n'),
+    ).toEqual([{ text: 'noqa: E501', line: 4, kind: 'comment', hides: 'findings' }]);
+  });
+
+  it('a keyword matches as a whole token, longest form first', async () => {
+    const found = await scan(
+      'typescript',
+      lines('// NOLINTNEXTLINE(x)', '/* eslint-disable */', '// nolinting is not a marker'),
+    );
+    expect(found.map((m) => m.text)).toEqual(['NOLINTNEXTLINE(x)', 'eslint-disable']);
+  });
+
+  it('Java @SuppressWarnings, Kotlin @Suppress, C# [SuppressMessage] and #pragma warning disable are found', async () => {
+    expect(
+      await scan('java', 'class A {\n  @SuppressWarnings("unchecked")\n  void f() {}\n}'),
+    ).toEqual([
+      { text: '@SuppressWarnings("unchecked")', line: 2, kind: 'annotation', hides: 'findings' },
+    ]);
+    expect(await scan('kotlin', '@Suppress("UNUSED")\nfun f() {}')).toEqual([
+      { text: '@Suppress("UNUSED")', line: 1, kind: 'annotation', hides: 'findings' },
+    ]);
+    const cs = await scan(
+      'csharp',
+      lines(
+        '#pragma warning disable CS0168',
+        '[SuppressMessage("Style", "IDE0060")]',
+        'class A {}',
+      ),
+    );
+    expect(cs).toEqual([
+      { text: '#pragma warning disable CS0168', line: 1, kind: 'pragma', hides: 'findings' },
+      {
+        text: '[SuppressMessage("Style", "IDE0060")]',
+        line: 2,
+        kind: 'attribute',
+        hides: 'findings',
+      },
+    ]);
+    const pragma = suppressionFinding('src/a.ts', [], [cs[0] as Marker], known);
+    expect(pragma?.message).toBe(
+      'This change adds a pragma that hides findings: `#pragma warning disable CS0168`.',
+    );
+    const attr = suppressionFinding('src/a.ts', [], [cs[1] as Marker], known);
+    expect(attr?.message).toContain('adds an attribute that hides findings');
+    const ann = suppressionFinding(
+      'src/a.ts',
+      [],
+      [{ text: '@Suppress("x")', line: 1, kind: 'annotation', hides: 'findings' }],
+      known,
+    );
+    expect(ann?.message).toContain('adds an annotation that hides findings');
+  });
+
+  it('coverage markers say "lines from coverage" and a mix says "findings or coverage"', async () => {
+    const cs = await scan('csharp', '[ExcludeFromCodeCoverage]\nclass A {}');
+    expect(cs).toEqual([
+      { text: '[ExcludeFromCodeCoverage]', line: 1, kind: 'attribute', hides: 'coverage' },
+    ]);
+    const cov = await compare('typescript', '', '/* istanbul ignore next */\nfoo();');
+    expect(cov?.message).toBe(
+      'This change adds a comment that hides lines from coverage: `istanbul ignore next`.',
+    );
+    const mix = await compare(
+      'python',
+      '',
+      lines('x = 1  # pragma: no cover', 'y = 2  # noqa', 'z = 3  # type: ignore'),
+    );
+    expect(mix?.message).toBe(
+      'This change adds 3 markers that hide findings or coverage: `pragma: no cover`, `noqa` and `type: ignore`.',
+    );
+  });
+
+  it('a YAML or shell file is scanned line by line', async () => {
+    const yaml = await scan(null, lines('a: 1', 'b: 2 # nosemgrep: rule', 'echo hi # NOSONAR'));
+    expect(yaml).toEqual([
+      { text: 'nosemgrep: rule', line: 2, kind: 'comment', hides: 'findings' },
+      { text: 'NOSONAR', line: 3, kind: 'comment', hides: 'findings' },
+    ]);
+    const finding = await compare(null, 'a: 1', lines('a: 1', 'b: 2 # nosec'), 'src/b.ts');
+    expect(finding?.location).toEqual({ path: 'src/b.ts', startLine: 2 });
+  });
+
+  it('a renamed file compares with its old path', async () => {
+    const base = await scan('typescript', '// eslint-disable-next-line\nfoo();');
+    const head = await scan('typescript', '\n// eslint-disable-next-line\nfoo();');
+    expect(suppressionFinding('src/b.ts', base, head, known)).toBeNull();
+    const added = await scan('typescript', '// eslint-disable-next-line\n// NOSONAR\nfoo();');
+    const finding = suppressionFinding('src/b.ts', base, added, known);
+    expect(finding).toMatchObject({ location: { path: 'src/b.ts', startLine: 2 } });
+  });
+
+  it('gives the same identity for the same added markers and cuts the text at 80 characters', async () => {
+    const long = `// NOSONAR ${'x '.repeat(60)}`;
+    const found = await scan('typescript', long);
+    expect(found[0]?.text).toHaveLength(80);
+    const a = suppressionFinding('src/a.ts', [], await scan('typescript', '// noqa'), known);
+    const b = suppressionFinding('src/a.ts', [], await scan('typescript', '\n\n// noqa'), known);
+    expect(a?.lineHash).toBe(b?.lineHash);
+    expect(a?.location?.startLine).toBe(1);
+  });
+
+  it('lists up to three distinct markers and counts the rest', async () => {
+    const finding = await compare(
+      'typescript',
+      '',
+      lines('// noqa', '// nosec', '// NOPMD', '// nolint', '// NOSONAR'),
+    );
+    expect(finding?.message).toBe(
+      'This change adds 5 markers that hide findings: `noqa`, `nosec`, `NOPMD` and 2 more.',
+    );
+  });
+
+  it('a path outside the report has no location', async () => {
+    const finding = await compare('typescript', '', '// noqa', 'other.ts');
+    expect(finding?.location).toBeNull();
+  });
+});
