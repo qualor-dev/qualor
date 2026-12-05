@@ -13,10 +13,18 @@ export interface TestSide {
 
 export interface TestFileChange {
   change: GuardChange;
+  /** The base side; null for an addition, and for a type change whose base was no regular file. */
   base: TestSide | null;
+  /**
+   * The head side; null when the file is gone for the test rules: deleted, renamed to a path they
+   * do not read (`leaves: 'renamed'`), or turned into a link or a submodule (`'type_changed'`).
+   */
   head: TestSide | null;
+  /** Of the file the rules read: the head path's, or the base path's when the head is null. */
   language: string | null;
   grammar: GrammarId | null;
+  /** Rulings P47, P49: why the head is null when the file was not deleted. */
+  leaves?: 'renamed' | 'type_changed';
 }
 
 /** Minimum Dice score for a base and a head test with different names to count as one test. */
@@ -25,14 +33,26 @@ export const RENAME_SIMILARITY = 0.7;
 /** Step 3 of the pairing runs only when unpaired bases times unpaired heads stay within this. */
 export const SIMILARITY_MAX_COMPARISONS = 250_000;
 
+/**
+ * R6: a test file gone in a language whose tests are not read is still reported, without its
+ * tests, when the language has a grammar other than HTML and CSS.
+ */
+export function deletionReported(grammar: GrammarId | null): boolean {
+  return grammar !== null && grammar !== 'html' && grammar !== 'css';
+}
+
 interface Entry {
-  /** The path the file has at the head (the deleted path for `D`). */
+  /** The path the file has at the head; its base path when it is gone for the test rules. */
   headPath: string;
   /** The path the file has at the base. */
   basePath: string;
-  status: GuardChange['status'];
+  /** Gone for the test rules (deleted, renamed out, a type change): never paired in its own file. */
+  gone: boolean;
   test: TestUnit;
 }
+
+/** What took a file away from the test rules. */
+type GoneHow = { kind: 'deleted' } | { kind: 'renamed'; to: string } | { kind: 'type_changed' };
 
 const quote = (s: string): string => `“${s}”`;
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
@@ -165,16 +185,50 @@ function removedMessage(names: readonly string[], path: string, located: boolean
   return `This change removes the ${what}${named(path, located, 'from')}.`;
 }
 
-function deletedMessage(path: string, names: readonly string[]): string {
-  if (names.length === 0) return `This change deletes the test file \`${path}\`.`;
-  const tests =
-    names.length === 1 ? `its test ${quote(names[0] as string)}` : `its ${names.length} tests`;
-  return `This change deletes the test file \`${path}\` with ${tests}.`;
+/** What the change did to a file that is gone for the test rules: the start of its message. */
+function goneLead(path: string, how: GoneHow): string {
+  if (how.kind === 'renamed') {
+    return `This change renames the test file \`${path}\` to \`${how.to}\`, which is not read as a test file`;
+  }
+  if (how.kind === 'type_changed') {
+    return `This change replaces the test file \`${path}\` with a symbolic link or a submodule`;
+  }
+  return `This change deletes the test file \`${path}\``;
 }
 
-function partlyDeletedMessage(path: string, names: readonly string[]): string {
+/** None of the file's tests moved elsewhere (no names: its tests could not be read). */
+function goneMessage(path: string, how: GoneHow, names: readonly string[]): string {
+  const lead = goneLead(path, how);
+  const [only] = names;
+  if (only === undefined) return `${lead}.`;
+  const many = names.length > 1;
+  if (how.kind === 'deleted') {
+    return many
+      ? `${lead} with its ${names.length} tests.`
+      : `${lead} with its test ${quote(only)}.`;
+  }
+  return many
+    ? `${lead}: it held ${names.length} tests.`
+    : `${lead}: it held the test ${quote(only)}.`;
+}
+
+/** Some of the file's tests moved to another changed test file: the rest are named. */
+function partlyGoneMessage(path: string, how: GoneHow, names: readonly string[]): string {
   const what = `${plural(names.length, 'test', 'tests')} ${listed(names, quote)}`;
-  return `This change deletes the test file \`${path}\`, removing the ${what}.`;
+  return `${goneLead(path, how)}, removing the ${what}.`;
+}
+
+/** Rulings P47, P49: a finding about a file renamed out or turned into a link names how. */
+function goneNames(how: GoneHow, names: readonly string[]): string[] {
+  if (how.kind === 'renamed') return [`renamed-to:${how.to}`, ...names];
+  if (how.kind === 'type_changed') return ['type-changed', ...names];
+  return [...names];
+}
+
+function goneHow(f: TestFileChange): GoneHow {
+  if (f.leaves === 'renamed') return { kind: 'renamed', to: f.change.path };
+  if (f.leaves === 'type_changed') return { kind: 'type_changed' };
+  return { kind: 'deleted' };
 }
 
 function skippedMessage(
@@ -210,10 +264,10 @@ export function testFindings(
   const findings: ReportFinding[] = [];
   const baseEntries: Entry[] = [];
   const headEntries: Entry[] = [];
-  /** Deleted files whose base could not be parsed into tests: the plain deletion message. */
-  const plainDeletes: string[] = [];
-  /** Deleted files with parsed tests, to report after pairing. */
-  const deleted: { path: string; entries: Entry[] }[] = [];
+  /** Gone files whose base could not be parsed into tests: the message without test names. */
+  const plainGone: { path: string; how: GoneHow }[] = [];
+  /** Gone files with parsed tests (deleted, renamed out, a type change), reported after pairing. */
+  const goneFiles: { path: string; how: GoneHow; entries: Entry[] }[] = [];
   /** Files in `M`/`R` with both sides read, by head path, with their base tests. */
   const modified = new Map<string, Entry[]>();
 
@@ -221,31 +275,34 @@ export function testFindings(
   for (const f of sorted) {
     const { change } = f;
     const basePath = change.from ?? change.path;
+    const gone = f.head === null;
     const entry = (test: TestUnit): Entry => ({
-      headPath: change.path,
+      headPath: gone ? basePath : change.path,
       basePath,
-      status: change.status,
+      gone,
       test,
     });
     const sides = [f.base, f.head];
     if (sides.some((s) => s?.skipped === 'parse_error')) {
       warnings.push({
         code: 'GUARD_PARSE_ERROR',
-        message: `Test protection skipped ${change.path}: it has syntax errors.`,
+        message: `Test protection skipped ${gone ? basePath : change.path}: it has syntax errors.`,
         count: 1,
       });
     }
-    if (change.status === 'D') {
+    if (gone) {
+      // Deleted, renamed out of the test rules or turned into a link (Rulings P16, P47, P49).
+      const how = goneHow(f);
       if (readable(f.base)) {
         const entries = f.base.tests.map(entry);
         baseEntries.push(...entries);
-        if (entries.length > 0) deleted.push({ path: change.path, entries });
-      } else if (f.grammar !== null && f.grammar !== 'html' && f.grammar !== 'css') {
-        plainDeletes.push(change.path);
+        if (entries.length > 0) goneFiles.push({ path: basePath, how, entries });
+      } else if (deletionReported(f.grammar)) {
+        plainGone.push({ path: basePath, how });
       }
       continue;
     }
-    if (change.status === 'A') {
+    if (f.base === null) {
       if (readable(f.head)) headEntries.push(...f.head.tests.map(entry));
       continue;
     }
@@ -256,7 +313,7 @@ export function testFindings(
     headEntries.push(...f.head.tests.map(entry));
   }
 
-  const paired = pair(baseEntries, headEntries, (b) => b.status !== 'D' && b.status !== 'A');
+  const paired = pair(baseEntries, headEntries, (b) => !b.gone);
   const pairedHeads = new Set(paired.values());
 
   // test-removed
@@ -279,30 +336,30 @@ export function testFindings(
       }),
     );
   }
-  for (const d of deleted) {
-    const gone = unpairedOf(d.entries);
+  for (const g of goneFiles) {
+    const gone = unpairedOf(g.entries);
     if (gone.length === 0) continue;
     const names = gone.map((e) => e.test.name);
-    const all = gone.length === d.entries.length;
+    const all = gone.length === g.entries.length;
     findings.push(
       guardFinding({
         ruleId: 'test-removed',
-        path: d.path,
+        path: g.path,
         line: null,
-        message: all ? deletedMessage(d.path, names) : partlyDeletedMessage(d.path, names),
-        names,
+        message: all ? goneMessage(g.path, g.how, names) : partlyGoneMessage(g.path, g.how, names),
+        names: goneNames(g.how, names),
         knownPaths: o.knownPaths,
       }),
     );
   }
-  for (const path of plainDeletes) {
+  for (const { path, how } of plainGone) {
     findings.push(
       guardFinding({
         ruleId: 'test-removed',
         path,
         line: null,
-        message: deletedMessage(path, []),
-        names: [],
+        message: goneMessage(path, how, []),
+        names: goneNames(how, []),
         knownPaths: o.knownPaths,
       }),
     );

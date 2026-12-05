@@ -56,6 +56,23 @@ describe('readGuardChanges', () => {
     const head = commitAll(repo, 'head');
     expect((await readGuardChanges(git, base, head)).sort(byPath)).toEqual(expected);
   });
+
+  it('keeps a type change: a file replaced by a symbolic link or a submodule is T', async () => {
+    const { repo, base, git } = repoWithRoot('', {
+      'a.spec.ts': 'it("x", () => {});\n',
+      'b.spec.ts': 'it("y", () => {});\n',
+      'c.ts': 'c\n',
+    });
+    const blob = gitSync(repo, 'rev-parse', ':c.ts');
+    gitSync(repo, 'update-index', '--cacheinfo', `120000,${blob},a.spec.ts`);
+    gitSync(repo, 'update-index', '--cacheinfo', `160000,${'1'.repeat(40)},b.spec.ts`);
+    gitSync(repo, 'commit', '-q', '-m', 'link and submodule');
+    const head = gitSync(repo, 'rev-parse', 'HEAD');
+    expect(await readGuardChanges(git, base, head)).toEqual([
+      { status: 'T', path: 'a.spec.ts', from: null },
+      { status: 'T', path: 'b.spec.ts', from: null },
+    ]);
+  });
 });
 
 describe('readTextsAt', () => {

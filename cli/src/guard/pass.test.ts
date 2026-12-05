@@ -4,7 +4,7 @@ import { testParsers } from '../../test/parsers';
 import type { Settings } from '../config/settings';
 import type { Git } from '../git/git';
 import { guardConfigs } from './config';
-import { guardFinding } from './findings';
+import { guardFinding, guardIdentity } from './findings';
 import { guardFindings, maskGuardFindings, runGuardPass, type GuardSides } from './pass';
 import type { GuardChange, TextSkip } from './types';
 
@@ -207,6 +207,206 @@ describe('guardFindings', () => {
         count: 1,
       },
     ]);
+  });
+});
+
+const SPEC = [
+  "it('adds', () => {",
+  '  expect(1 + 1).toBe(2);',
+  '});',
+  "it('subtracts', () => {",
+  '  expect(2 - 1).toBe(1);',
+  '});',
+  '',
+].join('\n');
+
+describe('a test file that leaves protection (Rulings P47, P49)', () => {
+  async function testRemoved(over: Parameters<typeof sides>[0]) {
+    const result = await guardFindings(sides(over), await testParsers());
+    return result.findings.filter((f) => f.ruleId === 'test-removed');
+  }
+
+  it('a test file renamed to .bak is reported as removing its tests', async () => {
+    const found = await testRemoved({
+      changes: [{ status: 'R', path: 'src/a.spec.ts.bak', from: 'src/a.spec.ts' }],
+      base: { 'src/a.spec.ts': SPEC },
+      head: { 'src/a.spec.ts.bak': SPEC },
+    });
+    expect(found).toEqual([
+      expect.objectContaining({
+        location: null,
+        message:
+          'This change renames the test file `src/a.spec.ts` to `src/a.spec.ts.bak`, which is not read as a test file: it held 2 tests.',
+        lineHash: guardIdentity('test-removed', 'src/a.spec.ts', [
+          'renamed-to:src/a.spec.ts.bak',
+          'adds',
+          'subtracts',
+        ]),
+      }),
+    ]);
+  });
+
+  it('a test file renamed to a name that is not a test is reported', async () => {
+    const found = await testRemoved({
+      changes: [{ status: 'R', path: 'src/a.ts', from: 'src/a.spec.ts' }],
+      headFiles: new Set(['src/a.ts']),
+      base: { 'src/a.spec.ts': SPEC },
+      head: { 'src/a.ts': SPEC },
+    });
+    expect(found).toEqual([
+      expect.objectContaining({
+        location: null,
+        message:
+          'This change renames the test file `src/a.spec.ts` to `src/a.ts`, which is not read as a test file: it held 2 tests.',
+        lineHash: guardIdentity('test-removed', 'src/a.spec.ts', [
+          'renamed-to:src/a.ts',
+          'adds',
+          'subtracts',
+        ]),
+      }),
+    ]);
+  });
+
+  it('a file moved out of __tests__ is reported', async () => {
+    const one = "it('only', () => {\n  expect(1).toBe(1);\n});\n";
+    const found = await testRemoved({
+      changes: [{ status: 'R', path: 'src/a.ts', from: 'src/__tests__/a.ts' }],
+      headFiles: new Set(['src/a.ts']),
+      base: { 'src/__tests__/a.ts': one },
+      head: { 'src/a.ts': one },
+    });
+    expect(found.map((f) => [f.message, f.location])).toEqual([
+      [
+        'This change renames the test file `src/__tests__/a.ts` to `src/a.ts`, which is not read as a test file: it held the test “only”.',
+        null,
+      ],
+    ]);
+  });
+
+  it('a test file renamed to another test file and edited stays silent', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'R', path: 'src/b.spec.ts', from: 'src/a.spec.ts' }],
+        headFiles: new Set(['src/b.spec.ts']),
+        base: { 'src/a.spec.ts': SPEC },
+        head: { 'src/b.spec.ts': SPEC.replace('expect(2 - 1).toBe(1);', 'expect(3 - 1).toBe(2);') },
+      }),
+      await testParsers(),
+    );
+    expect(result).toEqual({ findings: [], warnings: [] });
+  });
+
+  it('a renamed-out file whose tests moved into another changed test file reports only the rest', async () => {
+    const found = await testRemoved({
+      changes: [
+        { status: 'R', path: 'src/a.ts', from: 'src/a.spec.ts' },
+        { status: 'M', path: 'src/b.spec.ts', from: null },
+      ],
+      headFiles: new Set(['src/a.ts', 'src/b.spec.ts']),
+      base: { 'src/a.spec.ts': SPEC, 'src/b.spec.ts': "it('b', () => {});\n" },
+      head: {
+        'src/a.ts': SPEC,
+        'src/b.spec.ts': "it('b', () => {});\nit('adds', () => {\n  expect(1 + 1).toBe(2);\n});\n",
+      },
+    });
+    expect(found).toEqual([
+      expect.objectContaining({
+        location: null,
+        message:
+          'This change renames the test file `src/a.spec.ts` to `src/a.ts`, which is not read as a test file, removing the test “subtracts”.',
+        lineHash: guardIdentity('test-removed', 'src/a.spec.ts', [
+          'renamed-to:src/a.ts',
+          'subtracts',
+        ]),
+      }),
+    ]);
+  });
+
+  it('a test file replaced by a symbolic link or a submodule (T) is reported', async () => {
+    const found = await testRemoved({
+      changes: [{ status: 'T', path: 'src/a.spec.ts', from: null }],
+      base: { 'src/a.spec.ts': SPEC },
+    });
+    expect(found).toEqual([
+      expect.objectContaining({
+        location: null,
+        message:
+          'This change replaces the test file `src/a.spec.ts` with a symbolic link or a submodule: it held 2 tests.',
+        lineHash: guardIdentity('test-removed', 'src/a.spec.ts', [
+          'type-changed',
+          'adds',
+          'subtracts',
+        ]),
+      }),
+    ]);
+  });
+
+  it('a symbolic link replaced by a regular test file (T) adds tests and reports nothing', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'T', path: 'src/a.spec.ts', from: null }],
+        headFiles: new Set(['src/a.spec.ts']),
+        head: { 'src/a.spec.ts': SPEC },
+      }),
+      await testParsers(),
+    );
+    expect(result).toEqual({ findings: [], warnings: [] });
+  });
+
+  it('a Ruby test file renamed within Ruby stays silent; renamed out of Ruby it is reported', async () => {
+    const rb = "describe 'x' do\n  it 'works' do\n    expect(1).to eq(1)\n  end\nend\n";
+    expect(
+      await testRemoved({
+        changes: [{ status: 'R', path: 'spec/b_spec.rb', from: 'spec/a_spec.rb' }],
+        base: { 'spec/a_spec.rb': rb },
+        head: { 'spec/b_spec.rb': rb },
+      }),
+    ).toEqual([]);
+    const found = await testRemoved({
+      changes: [{ status: 'R', path: '__tests__/a.rb.bak', from: '__tests__/a.rb' }],
+      base: { '__tests__/a.rb': rb },
+      head: { '__tests__/a.rb.bak': rb },
+    });
+    expect(found).toEqual([
+      expect.objectContaining({
+        location: null,
+        message:
+          'This change renames the test file `__tests__/a.rb` to `__tests__/a.rb.bak`, which is not read as a test file.',
+        lineHash: guardIdentity('test-removed', '__tests__/a.rb', [
+          'renamed-to:__tests__/a.rb.bak',
+        ]),
+      }),
+    ]);
+  });
+
+  it('a renamed-out file whose base does not parse names no tests and warns about the base path', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'R', path: 'src/a.ts', from: 'src/a.spec.ts' }],
+        base: { 'src/a.spec.ts': "it('broken', () => {\n" },
+        head: { 'src/a.ts': "it('broken', () => {\n" },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings.map((f) => f.message)).toEqual([
+      'This change renames the test file `src/a.spec.ts` to `src/a.ts`, which is not read as a test file.',
+    ]);
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        code: 'GUARD_PARSE_ERROR',
+        message: expect.stringContaining('src/a.spec.ts') as string,
+      }),
+    ]);
+  });
+
+  it('a renamed-out helper that held no test reports nothing', async () => {
+    expect(
+      await testRemoved({
+        changes: [{ status: 'R', path: 'src/util.ts', from: 'src/__tests__/util.ts' }],
+        base: { 'src/__tests__/util.ts': 'export const one = 1;\n' },
+        head: { 'src/util.ts': 'export const one = 1;\n' },
+      }),
+    ).toEqual([]);
   });
 });
 

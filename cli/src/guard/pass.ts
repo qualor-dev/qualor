@@ -37,7 +37,7 @@ import {
   removalHunks,
 } from './git';
 import { markersIn, suppressionFinding, type Marker } from './suppressions';
-import { testFindings, type TestFileChange, type TestSide } from './test-rules';
+import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
 import { extractTests, TEST_GRAMMARS } from './tests';
 import type { GuardChange, Hunk, TextSkip } from './types';
 
@@ -131,6 +131,49 @@ function testSide(parsers: Parsers, filePath: string, texts: Texts): TestSide {
   return { path: filePath, tests: parsed, skipped: null };
 }
 
+const hasTestPatterns = (grammar: GrammarId | null): boolean =>
+  grammar !== null && TEST_GRAMMARS.has(grammar);
+
+/**
+ * Ruling P47: a change of a test file whose head the test rules do not read counts as a deletion
+ * of its base: the head path is no test under either configuration, or the head has no grammar
+ * with test patterns and another grammar than the base (`a.spec.ts` to `a.spec.ts.bak`). A rename
+ * within one grammar without patterns (Ruby to Ruby) is a test file renamed, not one that left.
+ */
+function leavesTheTestRules(change: GuardChange, isTest: (p: string) => boolean): boolean {
+  const basePath = change.from ?? change.path;
+  if ((change.status !== 'M' && change.status !== 'R') || !isTest(basePath)) return false;
+  if (!isTest(change.path)) return true;
+  const head = languageOf(change.path).grammar;
+  return !hasTestPatterns(head) && head !== languageOf(basePath).grammar;
+}
+
+/** The sides of one test change as the test rules see them (Rulings P16, P47, P49). */
+function testFileChange(
+  change: GuardChange,
+  o: { parsers: Parsers; baseTexts: Texts; headTexts: Texts; leaves: boolean },
+): TestFileChange {
+  const basePath = change.from ?? change.path;
+  const of = (p: string) => {
+    const info = languageOf(p);
+    return { language: info.language, grammar: info.grammar };
+  };
+  const baseSide = () => testSide(o.parsers, basePath, o.baseTexts);
+  const headSide = () => testSide(o.parsers, change.path, o.headTexts);
+  if (change.status === 'A') return { change, base: null, head: headSide(), ...of(change.path) };
+  if (change.status === 'D') return { change, base: baseSide(), head: null, ...of(change.path) };
+  if (change.status === 'T') {
+    // A regular file at the head means the base was the link or the submodule: an addition.
+    const head = o.headTexts.get(change.path);
+    if (head !== undefined && head !== 'missing') {
+      return { change, base: null, head: headSide(), ...of(change.path) };
+    }
+    return { change, base: baseSide(), head: null, leaves: 'type_changed', ...of(change.path) };
+  }
+  if (o.leaves) return { change, base: baseSide(), head: null, leaves: 'renamed', ...of(basePath) };
+  return { change, base: baseSide(), head: headSide(), ...of(change.path) };
+}
+
 function markersOf(parsers: Parsers, filePath: string, text: string): Marker[] {
   const grammar = languageOf(filePath).grammar;
   if (grammar === null) return markersIn(null, null, text);
@@ -170,9 +213,14 @@ export async function guardFindings(
   // One read per side: no base for an addition, no head for a deletion, a rename's base at `from`.
   const baseWanted = new Set<string>();
   const headWanted = new Set<string>();
-  const parsedAsTests = (p: string) => {
-    const grammar = languageOf(p).grammar;
-    return grammar !== null && TEST_GRAMMARS.has(grammar);
+  const parsedAsTests = (p: string) => hasTestPatterns(languageOf(p).grammar);
+  const leftTests = new Set(testChanges.filter((c) => leavesTheTestRules(c, isTest)));
+  /** The head of a test change the rules read: not for a deletion or a file that left them. */
+  const headNeeded = (c: GuardChange): boolean => {
+    if (c.status === 'D' || leftTests.has(c)) return false;
+    // A type change's head tells its direction: a regular file now, or a link or a submodule.
+    if (c.status === 'T') return deletionReported(languageOf(c.path).grammar);
+    return parsedAsTests(c.path);
   };
   // Ruling P36: a test change's side is read only when its grammar has test patterns, or when the
   // suppression or configuration group needs the path.
@@ -182,7 +230,7 @@ export async function guardFindings(
   }
   for (const c of testChanges) {
     if (c.status !== 'A' && parsedAsTests(c.from ?? c.path)) baseWanted.add(c.from ?? c.path);
-    if (c.status !== 'D' && parsedAsTests(c.path)) headWanted.add(c.path);
+    if (headNeeded(c)) headWanted.add(c.path);
   }
   const [baseTexts, headTexts] = await Promise.all([
     sides.texts('base', [...baseWanted]),
@@ -192,16 +240,9 @@ export async function guardFindings(
   const findings: ReportFinding[] = [];
 
   // 1. Test files.
-  const files: TestFileChange[] = testChanges.map((change) => {
-    const info = languageOf(change.path);
-    return {
-      change,
-      base: change.status === 'A' ? null : testSide(parsers, change.from ?? change.path, baseTexts),
-      head: change.status === 'D' ? null : testSide(parsers, change.path, headTexts),
-      language: info.language,
-      grammar: info.grammar,
-    };
-  });
+  const files: TestFileChange[] = testChanges.map((change) =>
+    testFileChange(change, { parsers, baseTexts, headTexts, leaves: leftTests.has(change) }),
+  );
   const moved = files.filter(
     (f) =>
       (f.change.status === 'M' || f.change.status === 'R') &&

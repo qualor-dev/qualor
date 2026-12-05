@@ -19,8 +19,8 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
 
 /**
  * The changed files between `base` and `head` (null: the working tree), relative to the scan root.
- * The call `diffAgainst` makes, with every status kept: a copy counts as an addition, a type
- * change and unmerged or unknown entries are dropped.
+ * The call `diffAgainst` makes, with every status kept: a copy counts as an addition, a type change
+ * stays `T` (Ruling P49), and unmerged or unknown entries are dropped.
  */
 export async function readGuardChanges(
   git: Git,
@@ -44,7 +44,7 @@ export async function readGuardChanges(
       changes.push({ status: 'R', path: entry.path, from: entry.from ?? null });
     } else if (entry.status === 'A' || entry.status === 'C') {
       changes.push({ status: 'A', path: entry.path, from: null });
-    } else if (entry.status === 'M' || entry.status === 'D') {
+    } else if (entry.status === 'M' || entry.status === 'D' || entry.status === 'T') {
       changes.push({ status: entry.status, path: entry.path, from: null });
     }
   }

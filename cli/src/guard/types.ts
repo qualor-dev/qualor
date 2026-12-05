@@ -1,6 +1,9 @@
-/** One changed file of a merge request. `path` is the head path; for `D`, the deleted path. */
+/**
+ * One changed file of a merge request. `path` is the head path; for `D`, the deleted path. `T` is
+ * a type change of one path: a regular file, a symbolic link and a submodule turned into another.
+ */
 export interface GuardChange {
-  status: 'A' | 'M' | 'D' | 'R';
+  status: 'A' | 'M' | 'D' | 'R' | 'T';
   path: string;
   /** The base path of a rename; null otherwise. */
   from: string | null;
