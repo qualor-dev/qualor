@@ -40,9 +40,15 @@ export function collapse(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
-/** The lines of a body, trimmed, blank lines dropped (what the similarity pairing compares). */
-export function bodyLines(value: string): string[] {
-  return value
+/**
+ * The lines of a body, trimmed, blank lines dropped (what the similarity pairing compares). With
+ * `braced` the body is a block: its opening `{` and closing `}` are not part of the lines, as
+ * they are equal in every test and would inflate the similarity of unrelated bodies.
+ */
+export function bodyLines(value: string, braced = false): string[] {
+  let inner = value.trim();
+  if (braced && inner.startsWith('{') && inner.endsWith('}')) inner = inner.slice(1, -1);
+  return inner
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '');

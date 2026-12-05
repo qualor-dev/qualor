@@ -41,12 +41,44 @@ describe('extractTests for JavaScript and TypeScript', () => {
       skip: null,
       assertions: 2,
     });
-    expect(found[0]?.body).toEqual(['{', 'expect(a).toBe(1);', 'expect(b).toBe(2);', '}']);
+    expect(found[0]?.body).toEqual(['expect(a).toBe(1);', 'expect(b).toBe(2);']);
   });
 
   it('reports the line of the test call, 1-based', async () => {
     const found = await tests("it('a', () => { expect(1).toBe(1); });");
     expect(found.map((t) => [t.line, t.endLine])).toEqual([[1, 1]]);
+  });
+
+  it('a body has no enclosing braces, whatever its form', async () => {
+    const found = await tests(
+      [
+        "it('one line', () => { expect(a).toBe(1); });",
+        "it('expression', () => expect(a).toBe(1));",
+        "it('multi', function () {\n  a();\n\n  b();\n});",
+      ].join('\n'),
+    );
+    expect(found.map((t) => t.body)).toEqual([
+      ['expect(a).toBe(1);'],
+      ['expect(a).toBe(1)'],
+      ['a();', 'b();'],
+    ]);
+  });
+
+  it('a callback reference is a test with no body, a missing callback is not', async () => {
+    const found = await tests(
+      [
+        "it('checks x', checkX);",
+        "test.each(rows)('x %s', check);",
+        "it.skip('y', checkY);",
+        "it('x');",
+      ].join('\n'),
+    );
+    expect(found.map((t) => [t.name, t.assertions, t.body, t.skip])).toEqual([
+      ['checks x', 0, [], null],
+      ['x %s', 0, [], null],
+      ['y', 0, [], 'it.skip'],
+    ]);
+    expect(found[0]).toMatchObject({ line: 1, endLine: 1 });
   });
 
   it('it.skip, xit and describe.skip switch tests off with their markers', async () => {
@@ -163,7 +195,7 @@ describe('extractTests for JavaScript and TypeScript', () => {
       "const s = 'ä€😀';\nit('ünï', () => {\n  expect('ä').toBe('ä');\n});",
     );
     expect(found[0]).toMatchObject({ name: 'ünï', line: 2, endLine: 4 });
-    expect(found[0]?.body).toEqual(['{', "expect('ä').toBe('ä');", '}']);
+    expect(found[0]?.body).toEqual(["expect('ä').toBe('ä');"]);
   });
 
   it('CRLF and a BOM give the same tests as LF', async () => {

@@ -136,7 +136,7 @@ export function extractEcmascript(root: Node, text: string): TestUnit[] {
         endLine: call.endPosition.row + 1,
         skip,
         assertions: 0,
-        body: body === null ? [] : bodyLines(sourceOf(text, body)),
+        body: body === null ? [] : bodyLines(sourceOf(text, body), body.type === 'statement_block'),
       };
       units.push(unit);
       underOnly.push(only);
