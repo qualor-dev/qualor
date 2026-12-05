@@ -103,4 +103,19 @@ describe('eligibility (llm.md §5.2)', () => {
     );
     expect(llmIneligibility('explain', { ...issue, path: '.env' }, rule)).toBe('credentials_file');
   });
+
+  it('eligibility: fix on a guard issue is test_protection; explain and triage are allowed', () => {
+    const guard = { ...rule, engineId: 'guard' };
+    expect(llmIneligibility('fix', issue, guard)).toBe('test_protection');
+    expect(llmIneligibility('explain', issue, guard)).toBeNull();
+    expect(llmIneligibility('triage', issue, guard)).toBeNull();
+    // After not_open, before no_location and no_snippet.
+    expect(llmIneligibility('fix', { ...issue, status: 'wont_fix' }, guard)).toBe('not_open');
+    expect(llmIneligibility('fix', { ...issue, startLine: null, hasSnippet: false }, guard)).toBe(
+      'test_protection',
+    );
+    expect(llmIneligibility('fix', { ...issue, path: null, startLine: null }, guard)).toBe(
+      'test_protection',
+    );
+  });
 });

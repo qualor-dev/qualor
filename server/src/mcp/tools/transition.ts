@@ -34,7 +34,8 @@ export const transitionTool: McpTool<typeof input> = {
   title: 'Change an issue’s status',
   description:
     'Marks an issue false positive or won’t fix, or reopens it, with a mandatory comment. Your role in the project decides whether you may. ' +
-    'Prefer fixing the code; use this only with a reason a reviewer would accept.',
+    'Prefer fixing the code; use this only with a reason a reviewer would accept. ' +
+    'A test protection issue (engine guard) cannot be changed here: a person decides in Qualor.',
   access: 'write',
   inputSchema: input,
   annotations: {

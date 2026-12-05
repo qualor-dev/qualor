@@ -582,6 +582,7 @@
     "ai.panel.error.secretRule": "Findings of secret rules are never sent.",
     "ai.panel.error.credentialsFile": "Issues in credential files are never sent.",
     "ai.panel.error.excluded": "An administrator excluded this issue's path or project.",
+    "issues.ai.notEligible.testProtection": "Qualor does not suggest fixes for test protection issues: a person decides on them.",
     "ai.panel.error.noSnippet": "A fix needs the code around the issue.",
     "ai.panel.error.notEligible": "This issue cannot be sent to the AI assistant.",
     "ai.panel.error.quota": "The organization's AI budget for today is used up.",

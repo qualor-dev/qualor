@@ -1,3 +1,4 @@
+import { GUARD_ENGINE } from '../report/taxonomy';
 import type { LlmFeature } from './features';
 
 /** llm.md §5.2: credentials in code (hard-coded credentials, password in code, hard-coded key, …). */
@@ -56,6 +57,7 @@ export const INELIGIBLE_REASONS = [
   'excluded_path',
   'excluded_project',
   'not_open',
+  'test_protection',
   'no_location',
   'no_snippet',
 ] as const;
@@ -71,6 +73,8 @@ export function llmIneligibility(
   if (issue.path !== null && isCredentialsFile(issue.path)) return 'credentials_file';
   if (feature !== 'explain' && issue.status !== 'open') return 'not_open';
   if (feature === 'fix') {
+    // Task check §8.5: a person decides on a test protection issue; a model never proposes its fix.
+    if (rule.engineId === GUARD_ENGINE) return 'test_protection';
     if (issue.path === null || issue.startLine === null) return 'no_location';
     if (!issue.hasSnippet) return 'no_snippet';
   }

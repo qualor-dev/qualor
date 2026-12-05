@@ -27,6 +27,9 @@ type ExplainResult = Extract<Result, { kind: 'explain' }>;
 type TriageResult = Extract<Result, { kind: 'triage' }>;
 type FixResult = Extract<Result, { kind: 'fix' }>;
 
+/** The scanner pass that guards the tests (`GUARD_ENGINE` of the server): a person decides on its issues. */
+const TEST_PROTECTION_ENGINE = 'guard';
+
 /** How often a request in flight is read again (the server answers `Retry-After: 2`). */
 export const AI_POLL_INTERVAL = new InjectionToken<number>('AI_POLL_INTERVAL', {
   factory: () => 2_000,
@@ -45,6 +48,8 @@ export interface AiIssue {
   projectId: string;
   branchId: string;
   status: string;
+  /** The rule's engine: a test protection issue (`guard`) is decided by a person, so no fix is offered. */
+  engine: string;
 }
 
 /** The merge request (GitLab) or pull request (GitHub, Azure DevOps) a fix would be posted to. */
@@ -155,6 +160,10 @@ export class AiPanel {
   protected readonly posting = signal(false);
 
   protected readonly open = computed(() => this.issue().status === 'open');
+  /** A person decides on a test protection issue: Qualor's AI suggests no fix for it. */
+  protected readonly fixable = computed(
+    () => this.open() && this.issue().engine !== TEST_PROTECTION_ENGINE,
+  );
   protected readonly visible = computed(() => {
     const ai = this.orgAi();
     return (
@@ -512,6 +521,8 @@ function askErrorText(err: unknown): string {
           return $localize`:@@ai.panel.error.excluded:An administrator excluded this issue's path or project.`;
         case 'not_open':
           return notOpenText();
+        case 'test_protection':
+          return $localize`:@@issues.ai.notEligible.testProtection:Qualor does not suggest fixes for test protection issues: a person decides on them.`;
         case 'no_location':
         case 'no_snippet':
           return $localize`:@@ai.panel.error.noSnippet:A fix needs the code around the issue.`;

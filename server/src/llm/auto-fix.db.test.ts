@@ -7,6 +7,7 @@ import { createFakeGitLab, type FakeGitLab } from '../../test/fake-gitlab';
 import { createFakeLlm, type FakeLlm } from '../../test/fake-llm';
 import { githubDeps, mappedGitHubProject, pullRequestReport } from '../../test/github';
 import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
+import { seedRule } from '../../test/issues';
 import { configureLlm, llmJobDeps } from '../../test/llm';
 import { engine, file, finding, reportWith } from '../../test/reports';
 import {
@@ -415,6 +416,22 @@ describe('automatic fix suggestions (4E-3a §3)', () => {
     await set(4, { snippet: null });
     await runAutoFix();
     expect(await requestedLines(project.id)).toEqual([5]);
+  });
+
+  it('auto-fix skips a guard issue', async () => {
+    await configure({ autoFix: { enabled: true, minSeverity: 'low', maxPerAnalysis: 10 } });
+    const { project } = await gitlabCase('auto-guard', [
+      [2, 'high'],
+      [3, 'high'],
+    ]);
+    const byLine = new Map([...(await issueLines(project.id))].map(([id, line]) => [line, id]));
+    // Test protection issues are decided by a person: a guard issue is never sent, snippet or not.
+    await h.ctx.db
+      .update(issues)
+      .set({ ruleId: await seedRule(h.ctx.db, { key: 'guard:test-removed' }) })
+      .where(eq(issues.id, byLine.get(3)!));
+    await runAutoFix();
+    expect(await requestedLines(project.id)).toEqual([2]);
   });
 
   it('stops when the organisation fix budget for the day is used up', async () => {

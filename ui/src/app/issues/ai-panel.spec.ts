@@ -13,7 +13,13 @@ import {
 import { SessionStore } from '../auth/session';
 import { AI_POLL_INTERVAL, AiPanel, postTarget } from './ai-panel';
 
-const ISSUE = { id: 'i1', projectId: 'p1', branchId: 'b1', status: 'open' } as const;
+const ISSUE = {
+  id: 'i1',
+  projectId: 'p1',
+  branchId: 'b1',
+  status: 'open',
+  engine: 'eslint',
+} as const;
 const ORG_AI = {
   enabled: true,
   features: { explain: true, triage: true, fix: true },
@@ -111,9 +117,9 @@ function setup(
   TestBed.inject(SessionStore).set(me());
   return server;
 }
-async function render() {
+async function render(issue: { engine: string } = ISSUE) {
   const fixture = TestBed.createComponent(AiPanel);
-  fixture.componentRef.setInput('issue', ISSUE);
+  fixture.componentRef.setInput('issue', { ...ISSUE, ...issue });
   fixture.componentRef.setInput('canAsk', true);
   fixture.componentRef.setInput('canTriage', true);
   await settle(fixture);
@@ -303,6 +309,29 @@ describe('AiPanel (llm.md §18)', () => {
     await settle(fixture);
     expect(root.querySelector('[role="alert"]')?.textContent).toContain(
       'Findings of secret rules are never sent.',
+    );
+  });
+
+  it('no Suggest a fix button on a guard issue', async () => {
+    setup();
+    const { root } = await render({ engine: 'guard' });
+    // Explain and triage stay: only a fix is withheld, because a person decides on these issues.
+    expect(button(root, 'Explain')).toBeDefined();
+    expect(button(root, 'Suggest triage')).toBeDefined();
+    expect(button(root, 'Suggest a fix')).toBeUndefined();
+  });
+
+  it('the test_protection refusal shows its sentence', async () => {
+    const server = setup();
+    server.on('POST', '/api/v0/issues/i1/ai/fix', {
+      status: 409,
+      body: { ...problem(409, 'AI_NOT_ELIGIBLE'), detail: 'test_protection' },
+    });
+    const { fixture, root } = await render();
+    button(root, 'Suggest a fix').click();
+    await settle(fixture);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain(
+      'Qualor does not suggest fixes for test protection issues: a person decides on them.',
     );
   });
 

@@ -169,7 +169,13 @@
       }
 
       <q-ai-panel
-        [issue]="i"
+        [issue]="{
+          id: i.id,
+          projectId: i.projectId,
+          branchId: i.branchId,
+          status: i.status,
+          engine: i.rule.engine,
+        }"
         [canAsk]="canAsk()"
         [canTriage]="canTriage()"
         (acceptTriage)="openFalsePositive($event)"

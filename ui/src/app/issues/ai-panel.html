@@ -47,7 +47,7 @@
             Suggest triage
           </button>
         }
-        @if (ai.features.fix && open() && !fix()) {
+        @if (ai.features.fix && fixable() && !fix()) {
           <button
             type="button"
             class="btn"

@@ -1,5 +1,6 @@
 import {
   CONFIDENCES,
+  GUARD_ENGINE,
   ISSUE_KINDS,
   QUALITIES,
   ruleHelpUri,
@@ -66,6 +67,10 @@ import {
   type VexJustification,
 } from '../vulnerabilities/decisions';
 import { TRIVY_ENGINE, writesDecision } from '../vulnerabilities/trivy-issues';
+
+/** The 403 title an agent through MCP gets for a test protection issue (task check §8.5). */
+const PERSON_DECIDES_TITLE =
+  'A person decides on a test protection issue in Qualor. Undo the change it names, or ask a reviewer to accept the issue in Qualor.';
 
 export const issueStatusSchema = z.enum(ISSUE_STATUSES);
 
@@ -649,6 +654,23 @@ export const issueRoutes: FastifyPluginAsyncZod<{
     },
     async (request) => {
       const principal = requireUser(request, 'write');
+      if (principal.kind === 'oauth' && principal.audience === 'mcp') {
+        // §8.5: only a person decides on a test protection issue. An agent's token is refused here,
+        // after the issue was read as this principal (a hidden issue still answers 404). A person's
+        // own REST token is not held to this: it is the honest limit of the rule.
+        const issue = await issueForUser(
+          accessOf(deps),
+          principal,
+          request.params.id,
+          'issue.triage',
+        );
+        const [rule] = await deps.db
+          .select({ engineId: rules.engineId })
+          .from(rules)
+          .where(eq(rules.id, issue.ruleId));
+        if (rule?.engineId === GUARD_ENGINE)
+          throw forbidden('PERSON_DECIDES', PERSON_DECIDES_TITLE);
+      }
       let comment = transitionComment(request.body.to, request.body.comment);
       if (request.body.suggestionId !== undefined) {
         // llm.md §7, a person accepts (or not) an AI triage suggestion; the model never

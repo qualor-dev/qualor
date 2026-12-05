@@ -38,7 +38,7 @@ export const fixQualityGatePrompt: McpPrompt = {
             `3. Fix the code. If coverage fails, add tests for the uncovered new lines (qualor_measures with file shows them).`,
             `4. Commit and push. CI runs qualor scan; the gate is computed on the server, not locally.`,
             `5. Call qualor_gate_status with the pushed commit SHA until its state is analyzed (wait a minute or two between calls), then read the result.`,
-            `Mark an issue false_positive or wont_fix with qualor_transition_issue only with a reason a reviewer would accept, and say so in your summary.`,
+            `Mark an issue false_positive or wont_fix with qualor_transition_issue only with a reason a reviewer would accept, and say so in your summary. Test protection issues are decided by a person in Qualor: undo the change they name instead.`,
           ].join('\n'),
         },
       },

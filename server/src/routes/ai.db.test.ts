@@ -2,6 +2,7 @@ import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addMember, bearer, createUser, login, type Session } from '../../test/app';
 import { createFakeLlm, type FakeLlm } from '../../test/fake-llm';
+import { mainBranchId, seedIssue, seedRule } from '../../test/issues';
 import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
 import { configureLlm } from '../../test/llm';
 import { engine, file, finding, reportWith } from '../../test/reports';
@@ -407,6 +408,20 @@ describe('AI requests (llm.md §5, §10, §12, §16)', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json()).toMatchObject({ code: 'AI_NOT_ELIGIBLE', detail: reason });
     expect(await h.ctx.db.select().from(llmRequests)).toHaveLength(0);
+  });
+
+  it('refuses a fix for a test protection issue with 409 AI_NOT_ELIGIBLE (test_protection), but explains it', async () => {
+    await configure();
+    const guardIssue = await seedIssue(h.ctx.db, {
+      projectId: p.id,
+      branchId: await mainBranchId(h.ctx.db, p.id),
+      ruleId: await seedRule(h.ctx.db, { key: 'guard:test-removed' }),
+    });
+    const refused = await ask(guardIssue, 'fix');
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: 'AI_NOT_ELIGIBLE', detail: 'test_protection' });
+    expect(await h.ctx.db.select().from(llmRequests)).toHaveLength(0);
+    expect((await ask(guardIssue, 'explain')).statusCode).toBe(202);
   });
 
   it('re-checks eligibility from the database, not from what a client last saw', async () => {

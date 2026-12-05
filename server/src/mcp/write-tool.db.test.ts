@@ -160,6 +160,51 @@ describe('qualor_transition_issue (spec §5, ruling R2)', () => {
     expect(r.text).toContain('FORBIDDEN');
   });
 
+  describe('a test protection issue (engine guard)', () => {
+    let guardIssue: string;
+    beforeAll(async () => {
+      const guardRule = await seedRule(ctx.db, {
+        key: 'guard:test-removed',
+        engineId: 'guard',
+      });
+      guardIssue = await seedIssue(ctx.db, {
+        projectId,
+        branchId: await mainBranchId(ctx.db, projectId),
+        ruleId: guardRule,
+      });
+    });
+
+    it('qualor_transition_issue refuses a guard issue with PERSON_DECIDES and leaves its status', async () => {
+      const r = await callTool(ctx, writer, 'qualor_transition_issue', {
+        issueId: guardIssue,
+        to: 'wont_fix',
+        comment: 'The test is obsolete',
+      });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain('PERSON_DECIDES');
+      expect(r.text).toContain('A person decides on a test protection issue in Qualor.');
+      const [row] = await ctx.db.select().from(issues).where(eq(issues.id, guardIssue));
+      expect(row?.status).toBe('open');
+      const changes = await ctx.db
+        .select()
+        .from(issueChanges)
+        .where(eq(issueChanges.issueId, guardIssue));
+      expect(changes).toHaveLength(0);
+    });
+
+    it('a REST token of a triager may still accept it', async () => {
+      const res = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v0/issues/${guardIssue}/transition`,
+        headers: maint.headers,
+        payload: { to: 'wont_fix', comment: 'Accepted: the test moved' },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const [row] = await ctx.db.select().from(issues).where(eq(issues.id, guardIssue));
+      expect(row?.status).toBe('wont_fix');
+    });
+  });
+
   for (const mode of ['legacy', { pin: '2026-07-28' }] as const) {
     it(`offers the fix_quality_gate prompt in the ${typeof mode === 'string' ? '2025' : mode.pin} era`, async () => {
       const { client } = await sdkClient(ctx.app, reader, mode);
