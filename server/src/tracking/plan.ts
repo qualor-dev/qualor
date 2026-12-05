@@ -8,7 +8,7 @@ import {
 } from '@qualor/shared';
 import { uuidv7 } from '../db/ids';
 import type { AcceptedFinding } from '../ingest/state';
-import type { NewCodeClassifier } from '../newcode/lines';
+import { issueInNewCode, type NewCodeClassifier } from '../newcode/lines';
 import { SERVER_ENGINES } from '../rules/server-engines';
 import { matchFindings, renamer, type Trackable } from './match';
 
@@ -347,7 +347,9 @@ export function planTracking(input: PlanInput): TrackingPlan {
       const reopened = reopenedStatus(candidate);
       const decided = reopeningDecision(input, i, candidate, reopened);
       const status: IssueStatus = decided?.status ?? reopened;
-      const inNewCode = classifier.inNewCode(
+      const inNewCode = issueInNewCode(
+        classifier,
+        f.rule.engineId,
         location?.path ?? null,
         location?.startLine ?? null,
         false,
@@ -381,7 +383,9 @@ export function planTracking(input: PlanInput): TrackingPlan {
         ? undefined
         : { ...decision, status: decision.status };
     const status: IssueStatus = decided?.status ?? inheritedStatus;
-    const inNewCode = classifier.inNewCode(
+    const inNewCode = issueInNewCode(
+      classifier,
+      f.rule.engineId,
       location?.path ?? null,
       location?.startLine ?? null,
       inherited === undefined,

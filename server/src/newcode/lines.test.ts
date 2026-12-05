@@ -1,7 +1,7 @@
 import type { ReportFile } from '@qualor/shared';
 import { describe, expect, it } from 'vitest';
 import { file, reportWith } from '../../test/reports';
-import { newCodeClassifier, newLineTest } from './lines';
+import { issueInNewCode, newCodeClassifier, newLineTest } from './lines';
 
 describe('newLineTest', () => {
   it('treats "all" as every line and a missing or empty list as none', () => {
@@ -79,5 +79,24 @@ describe('newCodeClassifier (gates.md §5)', () => {
       expect(c.inNewCode('src/added.ts', 1, true)).toBe(false);
       expect(c.inNewCode(null, null, true)).toBe(false);
     }
+  });
+});
+
+describe('issueInNewCode', () => {
+  it('a guard issue is in new code whenever the baseline is available, and never without it', () => {
+    const available = newCodeClassifier(
+      reportWith({ files: [file('src/same.ts', { newLines: [] })] }),
+    );
+    const unavailable = newCodeClassifier(
+      reportWith({ baseline: { revision: null, kind: 'none', status: 'unavailable' } }),
+    );
+    expect(issueInNewCode(available, 'guard', null, null, false)).toBe(true);
+    expect(issueInNewCode(available, 'guard', 'src/same.ts', 1, false)).toBe(true);
+    expect(issueInNewCode(unavailable, 'guard', null, null, true)).toBe(false);
+    expect(issueInNewCode(unavailable, 'guard', 'src/same.ts', 1, true)).toBe(false);
+    // Any other engine keeps the line rule.
+    expect(issueInNewCode(available, 'eslint', 'src/same.ts', 1, true)).toBe(false);
+    expect(issueInNewCode(available, 'eslint', null, null, false)).toBe(false);
+    expect(issueInNewCode(available, 'eslint', null, null, true)).toBe(true);
   });
 });

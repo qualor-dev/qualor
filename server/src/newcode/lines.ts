@@ -1,4 +1,4 @@
-import type { Report, ReportFile } from '@qualor/shared';
+import { GUARD_ENGINE, type Report, type ReportFile } from '@qualor/shared';
 
 /** `files[].newLines` of report-format.md §6. */
 export type NewLines = ReportFile['newLines'];
@@ -68,4 +68,22 @@ export function newCodeClassifier(report: Report): NewCodeClassifier {
       return line !== null && isNewLine(path, line);
     },
   };
+}
+
+/**
+ * `in_new_code` of an issue of `engineId`. A test protection (`guard`) issue describes the
+ * change itself — a deleted file has no line and a removed test no line in new code — so it is in
+ * new code whenever the baseline is available; every other engine follows
+ * {@link NewCodeClassifier.inNewCode}.
+ */
+export function issueInNewCode(
+  classifier: NewCodeClassifier,
+  engineId: string,
+  path: string | null,
+  line: number | null,
+  firstSeenNow: boolean,
+): boolean {
+  return engineId === GUARD_ENGINE
+    ? classifier.available
+    : classifier.inNewCode(path, line, firstSeenNow);
 }
