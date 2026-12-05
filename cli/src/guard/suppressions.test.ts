@@ -276,89 +276,66 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
     ]);
   });
 
-  it('rule configuration that keeps every rule on is no marker', async () => {
-    expect(await scan('typescript', '/* eslint no-console: "error", curly: 2 */')).toEqual([]);
-    expect(await scan('typescript', '/* eslint quotes: ["error", "double"] */')).toEqual([]);
-    expect(await scan('typescript', '/* eslint max-len: ["error", { "code": 0 }] */')).toEqual([]);
+  it('what is no ESLint rule configuration comment gives no marker', async () => {
     // ESLint reads rule configuration from block comments only.
     expect(await scan('typescript', '// eslint no-console: off')).toEqual([]);
+    expect(await scan('typescript', '/** eslint no-console: off */')).toEqual([]);
+    expect(await scan('typescript', '/* eslint-env node */')).toEqual([]);
+    expect(await scan('typescript', '/* eslint */')).toEqual([]);
     expect(await scan('html', '<!-- htmlhint tag-pair,id-class-value:underline -->')).toEqual([]);
   });
 
-  // B1a: ESLint reads the body like an object and a severity string in any case.
-  it.each([
-    ['upper-case "OFF"', '/* eslint no-console: "OFF" */', 'eslint no-console: "OFF"'],
-    ["mixed-case 'Off'", "/* eslint no-console: 'Off' */", "eslint no-console: 'Off'"],
-    ['a double-quoted rule name', '/* eslint "no-console": "off" */', 'eslint "no-console": "off"'],
-    [
-      'a single-quoted rule name',
-      "/* eslint '@typescript-eslint/no-explicit-any': 0 */",
-      "eslint '@typescript-eslint/no-explicit-any': 0",
-    ],
-    [
-      'an options array after a quoted rule name',
-      '/* eslint "quotes": ["Off", "double"] */',
-      'eslint "quotes": ["Off", "double"]',
-    ],
-  ])('ESLint rule configuration with %s turns a rule off', async (_label, source, text) => {
-    expect((await scan('typescript', source)).map((m) => m.text)).toEqual([text]);
-  });
+  // Ruling P52: every net-added ESLint rule configuration comment, whatever it sets.
+  it.each(['"off"', '"OFF"', '0', '+0', '0x0', '"warn"', '2', '["error", 1000]'])(
+    'the rule configuration `no-console: %s` is reported once when added',
+    async (value) => {
+      const finding = await compare(
+        'typescript',
+        'a();',
+        `/* eslint no-console: ${value} */\na();`,
+      );
+      expect(finding?.message).toBe(
+        `This change adds a comment that hides findings: \`eslint no-console: ${value}\`.`,
+      );
+    },
+  );
 
   it.each([
-    '/* eslint "no-console": "warn" */',
-    "/* eslint 'curly': 'ERROR' */",
-    '/* eslint no-console: 1, "curly": 2 */',
-    '/* eslint "quotes": ["Error", "double"] */',
-    '/* eslint no-multiple-empty-lines: ["error", { "max": 0, "maxEOF": 0 }] */',
-  ])('ESLint rule configuration %s keeps every rule on', async (source) => {
-    expect(await scan('typescript', source)).toEqual([]);
+    ['"no-console": "warn"', 'a double-quoted'],
+    ["'@typescript-eslint/no-explicit-any': 2", 'a single-quoted'],
+  ])('the rule configuration `%s` with %s rule name is reported', async (entry) => {
+    expect((await scan('typescript', `/* eslint ${entry} */`)).map((m) => m.text)).toEqual([
+      `eslint ${entry}`,
+    ]);
   });
 
-  // B1c: a severity is off when it parses to the number 0 or to "off" in any case.
-  it.each([
-    ['0.0', '/* eslint no-console: 0.0 */'],
-    ['-0', '/* eslint no-console: -0 */'],
-    ['[0.0, …]', '/* eslint quotes: [0.0, "double"] */'],
-    ['"OFF"', '/* eslint no-console: "OFF" */'],
-  ])('the severity %s turns a rule off', async (_label, source) => {
-    expect(await scan('typescript', source)).toHaveLength(1);
+  it('a rule configuration with a description is reported with it', async () => {
+    expect(
+      (await scan('typescript', '/* eslint complexity: ["error", 1000] -- legacy */')).map(
+        (m) => m.text,
+      ),
+    ).toEqual(['eslint complexity: ["error", 1000] -- legacy']);
   });
 
-  it('the severity "0" is no severity ESLint accepts, so it turns nothing off', async () => {
-    expect(await scan('typescript', '/* eslint no-console: "0" */')).toEqual([]);
+  it('a moved rule configuration comment is not reported', async () => {
+    const base = lines('/* eslint curly: 2 */', 'a();', 'b();');
+    expect(
+      await compare('typescript', base, lines('a();', '/* eslint curly: 2 */', 'b();')),
+    ).toBeNull();
   });
 
-  // B1d: a description starts at blank, two or more dashes, blank; text in strings ends nothing.
-  it.each([
-    [
-      'dashes inside a string',
-      '/* eslint a: ["error", "x --y"], no-console: off */',
-      'eslint a: ["error", "x --y"], no-console: off',
-    ],
-    [
-      'a comment opener inside a string',
-      '/* eslint a: ["error", "/*"], no-console: off */',
-      'eslint a: ["error", "/*"], no-console: off',
-    ],
-    [
-      'a description',
-      '/* eslint no-console: off -- legacy code */',
-      'eslint no-console: off -- legacy code',
-    ],
-  ])('ESLint rule configuration with %s is read to its end', async (_label, source, text) => {
-    expect((await scan('typescript', source)).map((m) => m.text)).toEqual([text]);
-  });
-
-  it('an ESLint directive inside an open block comment is comment text', async () => {
-    expect(await scan(null, '/* see below /* eslint no-console: off */')).toEqual([]);
-    expect(await scan(null, 'a(); /* x */ b(); /* eslint no-console: off */')).toHaveLength(1);
+  it('in a comment node only a directive that opens the comment counts; a line counts any', async () => {
+    const nested = '/* see below /* eslint no-console: off */';
+    expect(await scan('typescript', nested)).toEqual([]);
+    expect(await scan(null, nested)).toHaveLength(1);
+    // A string holding `/*` before the comment does not hide it on a line read without a grammar.
+    expect(await scan(null, 'const s = "/*"; /* eslint no-console: off */')).toHaveLength(1);
   });
 
   it('reads many markers on one long line in linear time', async () => {
     expect(await scan(null, '# noqa '.repeat(50_000))).toHaveLength(50_000);
-    expect(await scan(null, '/* eslint a: '.repeat(50_000))).toEqual([]);
-    // Escaped quotes keep a string open across every later directive.
-    expect(await scan(null, `/* eslint "${'\\"/* eslint '.repeat(50_000)}`)).toEqual([]);
+    expect(await scan(null, '/* eslint a: '.repeat(50_000))).toHaveLength(50_000);
+    expect(await scan(null, '/* eslint '.repeat(50_000))).toEqual([]);
   });
 
   // B1b: coverage.py searches for its pragma; it needs no word boundary after it.

@@ -71,107 +71,17 @@ function anyCase(word: string): string {
   return [...word].map((c) => `[${c.toLowerCase()}${c.toUpperCase()}]`).join('');
 }
 
-/** Splits at `separator` outside strings, brackets and braces. */
-function splitTopLevel(text: string, separator: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let quote: string | null = null;
-  let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quote !== null) {
-      if (c === '\\') i++;
-      else if (c === quote) quote = null;
-    } else if (c === '"' || c === "'") {
-      quote = c;
-    } else if (c === '[' || c === '{') {
-      depth++;
-    } else if (c === ']' || c === '}') {
-      depth--;
-    } else if (c === separator && depth === 0) {
-      parts.push(text.slice(start, i));
-      start = i + 1;
-    }
-  }
-  parts.push(text.slice(start));
-  return parts;
-}
-
-const RULE_NAME = /^\s*(["']?)[\w@/.-]+\1\s*$/;
-/** ESLint's description separator: a blank, two or more dashes, a blank. */
-const DESCRIPTION = /\s-{2,}\s/y;
-
-/**
- * The configuration of an ESLint rule comment: its text up to a description or, on a line read
- * without a grammar, up to the next comment. Text inside strings ends nothing.
- */
-function eslintConfiguration(text: string): string {
-  let quote: string | null = null;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charAt(i);
-    if (quote !== null) {
-      if (c === '\\') i++;
-      else if (c === quote) quote = null;
-    } else if (c === '"' || c === "'") {
-      quote = c;
-    } else if (c === '/' && text.charAt(i + 1) === '*') {
-      return text.slice(0, i);
-    } else if (BLANK.test(c)) {
-      DESCRIPTION.lastIndex = i;
-      if (DESCRIPTION.test(text)) return text.slice(0, i);
-    }
-  }
-  return text;
-}
-
-/** What JSON can parse to a number or a string; anything else is read as a word. */
-const JSON_SCALAR = /^(?:-?\d|")/;
-
-/** A severity ESLint reads as off: one that parses to the number 0, or to "off" in any case. */
-function isOffSeverity(written: string): boolean {
-  if (JSON_SCALAR.test(written)) {
-    try {
-      const value: unknown = JSON.parse(written);
-      return value === 0 || (typeof value === 'string' && value.toLowerCase() === 'off');
-    } catch {
-      // Not JSON after all: read it as a word below.
-    }
-  }
-  // An unquoted or a single-quoted word.
-  return /^(["']?)off\1$/i.test(written);
-}
-
-/** The first element of an options array (`["off", "double"]`), or the value itself. */
-function severityOf(value: string): string {
-  if (!value.startsWith('[')) return value;
-  const inner = value.endsWith(']') ? value.slice(1, -1) : value.slice(1);
-  return (splitTopLevel(inner, ',')[0] ?? '').trim();
-}
-
-/**
- * ESLint's rule configuration (`eslint eqeqeq: "off", curly: 2`) turns a rule off. ESLint reads
- * the body like an object: a rule name may be quoted, and an options array starts with the
- * severity.
- */
-function eslintTurnsOff(written: string): boolean {
-  const body = eslintConfiguration(written.slice('eslint'.length));
-  return splitTopLevel(body, ',').some((entry) => {
-    const [name, ...rest] = splitTopLevel(entry, ':');
-    if (name === undefined || rest.length === 0 || !RULE_NAME.test(name)) return false;
-    return isOffSeverity(severityOf(rest.join(':').trim()));
-  });
-}
-
 /** A comment marker: its pattern, what it hides, and how it ends. */
 interface CommentMarker {
   pattern: string;
   hides: Marker['hides'];
   /** False when the tool searches for the marker as a prefix (coverage.py's `no coverage`). */
   wholeWord: boolean;
-  /** A directive only where its `/*` opens a block comment, not inside an open one (ESLint's). */
+  /**
+   * A directive only where its `/*` opens the comment (ESLint's). Checked in a comment node of a
+   * grammar, which holds one comment; a line read without a grammar counts it anywhere.
+   */
   opensComment?: boolean;
-  /** Checks the marker's text, keyword to the comment's end, where the pattern alone cannot. */
-  accept?: (written: string) => boolean;
 }
 
 /** Markers whose spelling varies, from the tools' own documentation. */
@@ -184,14 +94,14 @@ const COMMENT_PATTERNS: readonly CommentMarker[] = [
     hides: 'coverage',
     wholeWord: false,
   },
-  // ESLint reads rule configuration from block comments only. The look-behind runs only where
-  // the keyword matched.
+  // Ruling P52: every ESLint rule configuration comment, whatever it sets: options can weaken a
+  // rule as surely as "off". ESLint reads it from block comments only: `/* eslint curly: 2 */`.
+  // The look-behind runs only where the keyword matched.
   {
-    pattern: String.raw`eslint(?<=\/\*\s*eslint)(?=\s)`,
+    pattern: String.raw`eslint(?<=\/\*\s*eslint)(?=\s+["']?[\w@/.-]+["']?\s*:)`,
     hides: 'findings',
     wholeWord: true,
     opensComment: true,
-    accept: eslintTurnsOff,
   },
   // HTMLHint inline rule configuration that turns a rule off: `<!-- htmlhint attr-lowercase:false -->`.
   {
@@ -237,46 +147,29 @@ function cut(value: string): string {
 const positions = (text: string, pattern: RegExp): number[] =>
   Array.from(text.matchAll(pattern), (m) => m.index);
 
-/** Where block comments open: a `/*` inside an open comment is text, as in C-family languages. */
-function commentOpeners(text: string): Set<number> {
-  const openers = new Set<number>();
-  for (let i = text.indexOf('/*'); i >= 0;) {
-    openers.add(i);
-    const close = text.indexOf('*/', i + 2);
-    if (close < 0) break;
-    i = text.indexOf('/*', close + 2);
-  }
-  return openers;
-}
-
 /**
- * The markers inside one comment (or one line): keyword to the end, closing delimiter dropped.
- * Closers, line breaks and comment openers are found once per comment, and a directive is read
- * only where it opens a comment: many markers on one line stay linear.
+ * The markers inside one comment node (`node`) or one line read without a grammar: keyword to the
+ * end, closing delimiter dropped. Closers and line breaks are found once per comment, so many
+ * markers on one line stay linear.
  */
-function commentMarkers(comment: string, firstLine: number): Marker[] {
+function commentMarkers(comment: string, firstLine: number, node: boolean): Marker[] {
   const found: Marker[] = [];
   let closers: number[] | null = null;
   let breaks: number[] | null = null;
-  let openers: Set<number> | null = null;
   let closer = 0;
   let lines = 0;
   for (const match of comment.matchAll(COMMENT_PATTERN)) {
     const start = match.index;
+    const marker = COMMENT_MARKERS[match.slice(1).findIndex((g) => g !== undefined)];
+    if (marker === undefined) continue;
+    // A comment node holds one comment: a `/* eslint` after its start is comment text.
+    if (node && marker.opensComment === true && comment.lastIndexOf('/*', start) !== 0) continue;
     closers ??= positions(comment, CLOSERS);
     breaks ??= positions(comment, /\n/g);
     while ((closers[closer] ?? Infinity) < start) closer++;
     while ((breaks[lines] ?? Infinity) < start) lines++;
-    const written = comment.slice(start, closers[closer] ?? comment.length);
-    const marker = COMMENT_MARKERS[match.slice(1).findIndex((g) => g !== undefined)];
-    if (marker === undefined) continue;
-    if (marker.opensComment === true) {
-      openers ??= commentOpeners(comment);
-      if (!openers.has(comment.lastIndexOf('/*', start))) continue;
-    }
-    if (marker.accept !== undefined && !marker.accept(written)) continue;
     found.push({
-      text: cut(written),
+      text: cut(comment.slice(start, closers[closer] ?? comment.length)),
       line: firstLine + lines,
       kind: 'comment',
       hides: marker.hides,
@@ -347,13 +240,13 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
  */
 export function markersIn(grammar: GrammarId | null, root: Node | null, text: string): Marker[] {
   if (grammar === null || root === null) {
-    return text.split(/\r?\n/).flatMap((row, index) => commentMarkers(row, index + 1));
+    return text.split(/\r?\n/).flatMap((row, index) => commentMarkers(row, index + 1, false));
   }
   const comments = FAMILY_RULES[familyOf(grammar)].comments;
   const found: Marker[] = [];
   walkTree(root, null, (node) => {
     if (comments.has(node.type)) {
-      found.push(...commentMarkers(sourceOf(text, node), node.startPosition.row + 1));
+      found.push(...commentMarkers(sourceOf(text, node), node.startPosition.row + 1, true));
       return [];
     }
     const marker = nodeMarker(grammar, node, text);
