@@ -22,6 +22,9 @@ export interface TestFileChange {
 /** Minimum Dice score for a base and a head test with different names to count as one test. */
 export const RENAME_SIMILARITY = 0.7;
 
+/** Step 3 of the pairing runs only when unpaired bases times unpaired heads stay within this. */
+export const SIMILARITY_MAX_COMPARISONS = 250_000;
+
 interface Entry {
   /** The path the file has at the head (the deleted path for `D`). */
   headPath: string;
@@ -69,7 +72,7 @@ function counts(lines: readonly string[]): Map<string, number> {
 function pair(
   baseEntries: Entry[],
   headEntries: Entry[],
-  sameFile: (b: Entry, h: Entry) => boolean,
+  sameFile: (b: Entry) => boolean,
 ): Map<Entry, Entry> {
   const paired = new Map<Entry, Entry>();
   const taken = new Set<Entry>();
@@ -78,24 +81,52 @@ function pair(
   );
   const heads = [...headEntries].sort(byHead);
 
-  const run = (accept: (b: Entry, h: Entry) => boolean): void => {
+  const index = (key: (h: Entry) => string): Map<string, Entry[]> => {
+    const m = new Map<string, Entry[]>();
+    for (const h of heads) {
+      const k = key(h);
+      const list = m.get(k);
+      if (list === undefined) m.set(k, [h]);
+      else list.push(h);
+    }
+    return m;
+  };
+  const run = (
+    idx: Map<string, Entry[]>,
+    key: (b: Entry) => string,
+    only: (b: Entry) => boolean = () => true,
+  ): void => {
     for (const b of bases) {
-      if (paired.has(b)) continue;
-      const h = heads.find((c) => !taken.has(c) && accept(b, c));
+      if (paired.has(b) || !only(b)) continue;
+      const list = idx.get(key(b));
+      while (list !== undefined && list.length > 0 && taken.has(list[0] as Entry)) list.shift();
+      const h = list?.shift();
       if (h !== undefined) {
         paired.set(b, h);
         taken.add(h);
       }
     }
   };
+  const inFile = (path: string, name: string): string => `${path}\u0000${name}`;
   // 1. same full name in the same file, as a multiset.
-  run((b, h) => sameFile(b, h) && b.test.name === h.test.name);
+  run(
+    index((h) => inFile(h.headPath, h.test.name)),
+    (b) => inFile(b.headPath, b.test.name),
+    sameFile,
+  );
   // 2. a move: same full name, then same leaf, in any changed test file.
-  run((b, h) => b.test.name === h.test.name);
-  run((b, h) => b.test.leaf === h.test.leaf);
+  run(
+    index((h) => h.test.name),
+    (b) => b.test.name,
+  );
+  run(
+    index((h) => h.test.leaf),
+    (b) => b.test.leaf,
+  );
   // 3. body similarity, best score first.
   const left = bases.filter((b) => !paired.has(b) && b.test.body.length > 0);
   const right = heads.filter((h) => !taken.has(h) && h.test.body.length > 0);
+  if (left.length * right.length > SIMILARITY_MAX_COMPARISONS) return paired;
   const counted = new Map<Entry, Map<string, number>>();
   for (const e of [...left, ...right]) counted.set(e, counts(e.test.body));
   const scored: { b: Entry; h: Entry; score: number }[] = [];
@@ -125,8 +156,13 @@ function pair(
   return paired;
 }
 
-function removedMessage(names: readonly string[]): string {
-  return `This change removes the ${plural(names.length, 'test', 'tests')} ${listed(names, quote)}.`;
+/** Where a finding without a location says it is: the file, in the words of the rule. */
+const named = (path: string, located: boolean, word: 'from' | 'in'): string =>
+  located ? '' : ` ${word} \`${path}\``;
+
+function removedMessage(names: readonly string[], path: string, located: boolean): string {
+  const what = `${plural(names.length, 'test', 'tests')} ${listed(names, quote)}`;
+  return `This change removes the ${what}${named(path, located, 'from')}.`;
 }
 
 function deletedMessage(path: string, names: readonly string[]): string {
@@ -136,14 +172,35 @@ function deletedMessage(path: string, names: readonly string[]): string {
   return `This change deletes the test file \`${path}\` with ${tests}.`;
 }
 
-function skippedMessage(names: readonly string[], markers: readonly string[]): string {
-  const m = markers.map((x) => `\`${x}\``).join(', ');
-  return `This change switches off the ${plural(names.length, 'test', 'tests')} ${listed(names, quote)} (${m}).`;
+function partlyDeletedMessage(path: string, names: readonly string[]): string {
+  const what = `${plural(names.length, 'test', 'tests')} ${listed(names, quote)}`;
+  return `This change deletes the test file \`${path}\`, removing the ${what}.`;
 }
 
-function assertionsMessage(removed: number, before: number, after: number): string {
-  return `This change removes ${removed} ${plural(removed, 'assertion', 'assertions')} from this test file (${before} before, ${after} after).`;
+function skippedMessage(
+  names: readonly string[],
+  markers: readonly string[],
+  path: string,
+  located: boolean,
+): string {
+  const m = markers.map((x) => `\`${x}\``).join(', ');
+  const what = `${plural(names.length, 'test', 'tests')} ${listed(names, quote)}`;
+  return `This change switches off the ${what}${named(path, located, 'in')} (${m}).`;
 }
+
+function assertionsMessage(
+  removed: number,
+  before: number,
+  after: number,
+  path: string,
+  located: boolean,
+): string {
+  const where = located ? 'this test file' : `the test file \`${path}\``;
+  return `This change removes ${removed} ${plural(removed, 'assertion', 'assertions')} from ${where} (${before} before, ${after} after).`;
+}
+
+const isLocated = (known: ReadonlySet<string>, path: string, line: number | null): boolean =>
+  line !== null && known.has(path);
 
 export function testFindings(
   files: readonly TestFileChange[],
@@ -182,8 +239,7 @@ export function testFindings(
       if (readable(f.base)) {
         const entries = f.base.tests.map(entry);
         baseEntries.push(...entries);
-        if (entries.length === 0) plainDeletes.push(change.path);
-        else deleted.push({ path: change.path, entries });
+        if (entries.length > 0) deleted.push({ path: change.path, entries });
       } else if (f.grammar !== null && f.grammar !== 'html' && f.grammar !== 'css') {
         plainDeletes.push(change.path);
       }
@@ -200,11 +256,7 @@ export function testFindings(
     headEntries.push(...f.head.tests.map(entry));
   }
 
-  const paired = pair(
-    baseEntries,
-    headEntries,
-    (b, h) => b.status !== 'D' && b.status !== 'A' && b.headPath === h.headPath,
-  );
+  const paired = pair(baseEntries, headEntries, (b) => b.status !== 'D' && b.status !== 'A');
   const pairedHeads = new Set(paired.values());
 
   // test-removed
@@ -215,12 +267,13 @@ export function testFindings(
     if (gone.length === 0) continue;
     const names = gone.map((e) => e.test.name);
     const first = gone[0] as Entry;
+    const line = mapBaseLine(o.hunks.get(path) ?? [], first.test.line);
     findings.push(
       guardFinding({
         ruleId: 'test-removed',
         path,
-        line: mapBaseLine(o.hunks.get(path) ?? [], first.test.line),
-        message: removedMessage(names),
+        line,
+        message: removedMessage(names, path, isLocated(o.knownPaths, path, line)),
         names,
         knownPaths: o.knownPaths,
       }),
@@ -236,7 +289,7 @@ export function testFindings(
         ruleId: 'test-removed',
         path: d.path,
         line: null,
-        message: all ? deletedMessage(d.path, names) : removedMessage(names),
+        message: all ? deletedMessage(d.path, names) : partlyDeletedMessage(d.path, names),
         names,
         knownPaths: o.knownPaths,
       }),
@@ -274,13 +327,14 @@ export function testFindings(
     const off = list.filter(({ b, h }) => h.test.skip !== null && b.test.skip === null);
     if (off.length === 0) continue;
     const names = off.map(({ h }) => h.test.name);
+    const line = (off[0] as { h: Entry }).h.test.line;
     const markers = [...new Set(off.map(({ h }) => h.test.skip as string))];
     findings.push(
       guardFinding({
         ruleId: 'test-skipped',
         path,
-        line: (off[0] as { h: Entry }).h.test.line,
-        message: skippedMessage(names, markers),
+        line,
+        message: skippedMessage(names, markers, path, isLocated(o.knownPaths, path, line)),
         names,
         knownPaths: o.knownPaths,
       }),
@@ -290,16 +344,26 @@ export function testFindings(
     const before = list.reduce((n, { b }) => n + b.test.assertions, 0);
     const after =
       list.reduce((n, { h }) => n + h.test.assertions, 0) +
-      (newByFile.get(path) ?? []).reduce((n, h) => n + h.test.assertions, 0);
+      (newByFile.get(path) ?? []).reduce(
+        (n, h) => n + (h.test.skip === null ? h.test.assertions : 0),
+        0,
+      );
     if (after >= before) continue;
     const fell = list.filter(({ b, h }) => h.test.assertions < b.test.assertions);
     const names = fell.map(({ h }) => h.test.name);
+    const line = (fell[0] as { h: Entry }).h.test.line;
     findings.push(
       guardFinding({
         ruleId: 'assertions-removed',
         path,
-        line: (fell[0] as { h: Entry }).h.test.line,
-        message: assertionsMessage(before - after, before, after),
+        line,
+        message: assertionsMessage(
+          before - after,
+          before,
+          after,
+          path,
+          isLocated(o.knownPaths, path, line),
+        ),
         names,
         knownPaths: o.knownPaths,
       }),

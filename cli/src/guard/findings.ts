@@ -1,6 +1,8 @@
 import {
   GUARD_ENGINE,
   hex32,
+  REPORT_BOUNDS,
+  truncate,
   type GuardRuleId,
   type ReportFinding,
   type RuleMeta,
@@ -67,7 +69,7 @@ export function guardFinding(input: {
   return {
     engineId: GUARD_ENGINE,
     ruleId: input.ruleId,
-    message: input.message,
+    message: truncate(input.message, REPORT_BOUNDS.messageChars),
     severity: 'medium',
     location: located ? { path: input.path, startLine: input.line as number } : null,
     lineHash: identity,

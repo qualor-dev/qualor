@@ -1,7 +1,13 @@
 import type { Hunk } from './types';
 import { describe, expect, it } from 'vitest';
 import { guardIdentity } from './findings';
-import { RENAME_SIMILARITY, testFindings, type TestFileChange, type TestSide } from './test-rules';
+import {
+  RENAME_SIMILARITY,
+  SIMILARITY_MAX_COMPARISONS,
+  testFindings,
+  type TestFileChange,
+  type TestSide,
+} from './test-rules';
 import type { TestUnit } from './tests';
 
 let nextLine = 1;
@@ -243,7 +249,7 @@ describe('test rules', () => {
     const half = modified('b.spec.ts', [], [unit('A')]);
     const { findings } = testFindings([del, half], OPTS(['b.spec.ts']));
     expect(findings.map((f) => [f.message, f.location])).toEqual([
-      ['This change removes the test “B”.', null],
+      ['This change deletes the test file `a.spec.ts`, removing the test “B”.', null],
     ]);
   });
 
@@ -306,5 +312,105 @@ describe('test rules', () => {
     const one = run([unit('A', { line: 5 }), unit('B', { line: 15 })]);
     expect(run([unit('A', { line: 7 }), unit('B', { line: 17 })])).toBe(one);
     expect(run([unit('A', { line: 5 })])).not.toBe(one);
+  });
+
+  it('600 removed and 600 added tests skip the similarity step', () => {
+    expect(SIMILARITY_MAX_COMPARISONS).toBe(250_000);
+    const body = ['a();', 'b();', 'expect(a).toBe(1);'];
+    const base = Array.from({ length: 600 }, (_, i) => unit(`old ${i}`, { line: i + 1, body }));
+    const head = Array.from({ length: 600 }, (_, i) => unit(`new ${i}`, { line: i + 1, body }));
+    const { findings } = testFindings([modified('a.spec.ts', base, head)], OPTS(['a.spec.ts']));
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.message).toBe(
+      'This change removes the tests “old 0”, “old 1”, “old 2” and 597 more.',
+    );
+  });
+
+  it('a test moved to another changed file with a different body pairs by full name', () => {
+    const a = modified('a.spec.ts', [unit('A'), unit('B', { body: ['one();'] })], [unit('A')]);
+    const b = modified('b.spec.ts', [], [unit('B', { body: ['two();', 'three();'] })]);
+    expect(testFindings([a, b], OPTS(['a.spec.ts', 'b.spec.ts'])).findings).toEqual([]);
+  });
+
+  it('a test moved into another suite with a different body pairs by leaf', () => {
+    const f = modified(
+      'a.spec.ts',
+      [unit('old › B', { leaf: 'B', body: ['one();'] })],
+      [unit('new › B', { leaf: 'B', body: ['two();', 'three();'] })],
+    );
+    expect(testFindings([f], OPTS(['a.spec.ts'])).findings).toEqual([]);
+  });
+
+  it('findings without a location name the file', () => {
+    const none = OPTS([]);
+    const removed = modified(
+      'p.spec.ts',
+      [unit('A'), unit('B'), unit('C'), unit('D'), unit('E')],
+      [],
+    );
+    expect(testFindings([removed], none).findings[0]?.message).toBe(
+      'This change removes the tests “A”, “B”, “C” and 2 more from `p.spec.ts`.',
+    );
+    const one = modified('p.spec.ts', [unit('A')], []);
+    expect(testFindings([one], none).findings[0]?.message).toBe(
+      'This change removes the test “A” from `p.spec.ts`.',
+    );
+    const off = modified(
+      'p.spec.ts',
+      [unit('A'), unit('B'), unit('C')],
+      [
+        unit('A', { skip: 'it.skip' }),
+        unit('B', { skip: '@Disabled' }),
+        unit('C', { skip: 'it.skip' }),
+      ],
+    );
+    expect(testFindings([off], none).findings[0]?.message).toBe(
+      'This change switches off the tests “A”, “B” and “C” in `p.spec.ts` (`it.skip`, `@Disabled`).',
+    );
+    const off1 = modified('p.spec.ts', [unit('A')], [unit('A', { skip: 'it.skip' })]);
+    expect(testFindings([off1], none).findings[0]?.message).toBe(
+      'This change switches off the test “A” in `p.spec.ts` (`it.skip`).',
+    );
+    const weak = modified(
+      'p.spec.ts',
+      [unit('A', { assertions: 5 })],
+      [unit('A', { assertions: 3 })],
+    );
+    expect(testFindings([weak], none).findings[0]?.message).toBe(
+      'This change removes 2 assertions from the test file `p.spec.ts` (5 before, 3 after).',
+    );
+    const del: TestFileChange = {
+      change: { status: 'D', path: 'a.spec.ts', from: null },
+      base: side('a.spec.ts', [unit('A'), unit('B'), unit('C'), unit('D'), unit('E')]),
+      head: null,
+      language: 'typescript',
+      grammar: 'typescript',
+    };
+    const kept = modified('b.spec.ts', [], [unit('A')]);
+    expect(testFindings([del, kept], OPTS(['b.spec.ts'])).findings[0]?.message).toBe(
+      'This change deletes the test file `a.spec.ts`, removing the tests “B”, “C”, “D” and 1 more.',
+    );
+  });
+
+  it('assertions moved into a new skipped test give assertions-removed', () => {
+    const f = modified(
+      'a.spec.ts',
+      [unit('A', { assertions: 4 })],
+      [unit('A', { assertions: 1 }), unit('N', { assertions: 3, skip: 'it.skip' })],
+    );
+    expect(testFindings([f], OPTS(['a.spec.ts'])).findings.map((x) => x.ruleId)).toEqual([
+      'assertions-removed',
+    ]);
+  });
+
+  it('a deleted helper without tests gives nothing, a deleted .rb test file still does', () => {
+    const helper: TestFileChange = {
+      change: { status: 'D', path: '__tests__/util.ts', from: null },
+      base: side('__tests__/util.ts', []),
+      head: null,
+      language: 'typescript',
+      grammar: 'typescript',
+    };
+    expect(testFindings([helper], OPTS([])).findings).toEqual([]);
   });
 });

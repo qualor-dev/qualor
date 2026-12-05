@@ -34,6 +34,18 @@ describe('guard findings', () => {
     expect(guardFinding({ ...base, line: 4, knownPaths: new Set() }).location).toBeNull();
   });
 
+  it('a message over the report bound is truncated', () => {
+    const f = guardFinding({
+      ruleId: 'test-removed',
+      path: 'a.ts',
+      line: null,
+      message: `This change removes the test “${'x'.repeat(5000)}”.`,
+      names: ['x'],
+      knownPaths: new Set(),
+    });
+    expect(f.message.length).toBeLessThanOrEqual(4000);
+  });
+
   it('the five rules carry the shared metadata', () => {
     expect(GUARD_RULES.map((r) => r.id)).toEqual([
       'test-removed',
