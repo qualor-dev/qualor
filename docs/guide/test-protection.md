@@ -306,5 +306,3 @@ paths of the merge base and of the head both count, so a renamed or deleted file
   are not watched.
 - In a very large change, renamed tests can show as removed: Qualor compares test bodies only up to
   250 000 pairs.
-- Qualor also tracks an issue by its line and its message. When a later push changes only the
-  names after the first three, and their number stays the same, the issue keeps its status.

@@ -38,6 +38,36 @@ describe('matchFindings (data-model.md §5.2)', () => {
     expect(pairs(matchFindings([reworded], [item({ line: 10 })]))).toEqual([[0, 0]]);
   });
 
+  it('a guard finding with the same line and message but another identity does not take over a guard issue', () => {
+    const guard = (overrides: Partial<Trackable>): Trackable =>
+      item({
+        ruleKey: 'guard:test-removed',
+        lineHash: 'ID-1',
+        contextHash: 'ID-1',
+        message: '“A”, “B”, “C” and 2 more',
+        ...overrides,
+      });
+    // (a) located: only the names after the first three changed, so the identity differs.
+    expect(
+      matchFindings([guard({ lineHash: 'ID-2', contextHash: 'ID-2' })], [guard({})]).size,
+    ).toBe(0);
+    // (b) file-less, another file, the same short message.
+    const fileless = (id: string, path: string): Trackable =>
+      guard({
+        lineHash: id,
+        contextHash: id,
+        line: null,
+        column: null,
+        path,
+        message: 'Tests removed',
+      });
+    expect(
+      matchFindings([fileless('ID-2', 'b.test.ts')], [fileless('ID-1', 'b.test.ts')]).size,
+    ).toBe(0);
+    // The same identity still matches.
+    expect(pairs(matchFindings([guard({ line: 30 })], [guard({})]))).toEqual([[0, 0]]);
+  });
+
   it('never matches across rules or paths, and leaves unrelated items unmatched', () => {
     const findings = [item({ ruleKey: 'eslint:eqeqeq' }), item({ path: 'src/b.ts' })];
     expect(matchFindings(findings, [item({})]).size).toBe(0);

@@ -1,3 +1,4 @@
+import { GUARD_ENGINE } from '../report/taxonomy';
 import { compareCodeUnits } from './dedupe';
 
 /** What the matcher needs from a finding or an existing issue (data-model.md §5.2). */
@@ -27,6 +28,8 @@ export interface Trackable {
 
 const SEP = '\u001f';
 
+const isGuard = (t: Trackable): boolean => t.ruleKey.startsWith(`${GUARD_ENGINE}:`);
+
 /**
  * The passes of data-model.md §5.2, strongest evidence first, plus an extra pass 0 ahead of them
  * (ruling U5 fix round 2, #1): two distinct findings that fall on the same physical line (e.g.
@@ -36,11 +39,13 @@ const SEP = '\u001f';
  * hashes and same message" signal first; anything it cannot separate (truly identical findings,
  * or ones whose message also changed) still falls through to passes 1–4.
  */
-const PASSES: readonly ((t: Trackable) => string)[] = [
+const PASSES: readonly ((t: Trackable) => string | null)[] = [
   (t) => `${t.lineHash}${SEP}${t.contextHash}${SEP}${t.message}`,
   (t) => `${t.lineHash}${SEP}${t.contextHash}`,
   (t) => t.lineHash,
-  (t) => `${t.line ?? ''}${SEP}${t.message}`,
+  // Test protection issues are only ever tracked on their identity (ruling R5): a line and a
+  // message can be shared by facts nobody accepted, so they never carry an acceptance over.
+  (t) => (isGuard(t) ? null : `${t.line ?? ''}${SEP}${t.message}`),
   (t) => t.contextHash,
 ];
 
@@ -595,10 +600,14 @@ export function matchFindings(
   };
   for (const passKey of PASSES) {
     const buckets = new Map<string, { findings: number[]; candidates: number[] }>();
-    const keyOf = (t: Trackable): string => `${t.ruleKey}${SEP}${t.path ?? ''}${SEP}${passKey(t)}`;
+    const keyOf = (t: Trackable): string | null => {
+      const key = passKey(t);
+      return key === null ? null : `${t.ruleKey}${SEP}${t.path ?? ''}${SEP}${key}`;
+    };
     findings.forEach((f, i) => {
       if (matched.has(i)) return;
       const key = keyOf(f);
+      if (key === null) return;
       let b = buckets.get(key);
       if (!b) {
         b = { findings: [], candidates: [] };
@@ -607,7 +616,9 @@ export function matchFindings(
       b.findings.push(i);
     });
     candidates.forEach((c, i) => {
-      if (!taken.has(i)) buckets.get(keyOf(c))?.candidates.push(i);
+      if (taken.has(i)) return;
+      const key = keyOf(c);
+      if (key !== null) buckets.get(key)?.candidates.push(i);
     });
     for (const b of buckets.values()) {
       if (b.candidates.length === 0) continue;
