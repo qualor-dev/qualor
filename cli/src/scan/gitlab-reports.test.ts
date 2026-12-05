@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { reportFingerprints, type Report } from '@qualor/shared';
+import { GUARD_ENGINE, reportFingerprints, type Report } from '@qualor/shared';
 import { describe, expect, it } from 'vitest';
 import {
   codeQualityValidator,
@@ -152,6 +152,21 @@ describe('GitLab Code Quality report (scm.md §9)', () => {
     const validate = codeQualityValidator();
     expect(validate(codeQualityReport(report)), JSON.stringify(validate.errors)).toBe(true);
     expect(validate([{ ...codeQualityReport(report)[0], severity: 'high' }])).toBe(false);
+  });
+
+  it('the Code Quality file leaves out test protection findings', () => {
+    const guard = {
+      ...finding,
+      engineId: GUARD_ENGINE,
+      ruleId: 'test-removed',
+      message: 'Tests removed',
+      lineHash: 'a'.repeat(32),
+      contextHash: 'a'.repeat(32),
+    };
+    const report = withFindings([guard, finding]);
+    const entries = codeQualityReport(report);
+    expect(entries.map((e) => e.check_name)).toEqual([`${finding.engineId}:${finding.ruleId}`]);
+    expect(entries[0]?.fingerprint).toBe(reportFingerprints(report.findings)[1]);
   });
 
   it("starts a medium-confidence finding of Qualor's C# taint engine with Possible (R-9)", () => {

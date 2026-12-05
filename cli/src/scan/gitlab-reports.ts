@@ -7,6 +7,7 @@ import {
   effectiveCwe,
   engineRuleDefaults,
   findingConfidence,
+  GUARD_ENGINE,
   REDACTED,
   REPORT_BOUNDS,
   reportFingerprints,
@@ -102,7 +103,9 @@ export function codeQualityReport(
   }
   const entries: { entry: CodeQualityEntry; severity: Severity }[] = [];
   report.findings.forEach((finding, index) => {
-    if (finding.location === null) return;
+    // Ruling P44: GitLab's widget cannot show an acceptance, so it would list an accepted test
+    // protection finding as new on every push.
+    if (finding.location === null || finding.engineId === GUARD_ENGINE) return;
     const key = `${finding.engineId}:${finding.ruleId}`;
     const severity = finding.severity ?? defaults.get(key) ?? 'medium';
     entries.push({
