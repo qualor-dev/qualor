@@ -1,0 +1,57 @@
+import { hex32 } from '@qualor/shared';
+import { describe, expect, it } from 'vitest';
+import { GUARD_RULES, guardFinding, guardIdentity, listed } from './findings';
+
+const q = (s: string) => `“${s}”`;
+
+describe('guard findings', () => {
+  it('listed names up to three and counts the rest', () => {
+    expect(listed(['A'], q)).toBe('“A”');
+    expect(listed(['A', 'B'], q)).toBe('“A” and “B”');
+    expect(listed(['A', 'B', 'C'], q)).toBe('“A”, “B” and “C”');
+    expect(listed(['A', 'B', 'C', 'D', 'E'], q)).toBe('“A”, “B”, “C” and 2 more');
+  });
+
+  it('the identity sorts the names and keeps duplicates', () => {
+    expect(guardIdentity('test-removed', 'a.ts', ['b', 'a'])).toBe(
+      hex32(['guard:test-removed', 'a.ts', 'a', 'b'].join('\u0000')),
+    );
+    expect(guardIdentity('test-removed', 'a.ts', ['a', 'a'])).not.toBe(
+      guardIdentity('test-removed', 'a.ts', ['a']),
+    );
+  });
+
+  it('a finding has a location only for a known path and a line', () => {
+    const base = { ruleId: 'test-removed', path: 'a.ts', message: 'm', names: ['x'] } as const;
+    const known = new Set(['a.ts']);
+    const at = guardFinding({ ...base, line: 4, knownPaths: known });
+    expect(at.location).toEqual({ path: 'a.ts', startLine: 4 });
+    expect(at.engineId).toBe('guard');
+    expect(at.severity).toBe('medium');
+    expect(at.lineHash).toBe(at.contextHash);
+    expect(at.snippet).toBeUndefined();
+    expect(guardFinding({ ...base, line: null, knownPaths: known }).location).toBeNull();
+    expect(guardFinding({ ...base, line: 4, knownPaths: new Set() }).location).toBeNull();
+  });
+
+  it('the five rules carry the shared metadata', () => {
+    expect(GUARD_RULES.map((r) => r.id)).toEqual([
+      'test-removed',
+      'test-skipped',
+      'assertions-removed',
+      'suppression-added',
+      'analysis-config-changed',
+    ]);
+    for (const r of GUARD_RULES) {
+      expect(r).toMatchObject({
+        defaultSeverity: 'medium',
+        quality: 'maintainability',
+        kind: 'issue',
+        helpUri: 'https://qualor.dev/docs/test-protection',
+      });
+      expect(r.scope).toBeUndefined();
+      expect(r.name).toBeTruthy();
+      expect(r.shortDescription).toBeTruthy();
+    }
+  });
+});
