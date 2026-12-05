@@ -440,3 +440,44 @@ describe('analyzer configuration files', () => {
     ]);
   });
 });
+
+describe('package.json configuration keys', () => {
+  const edit = (basePkg: object, headPkg: object, ran: string[]) =>
+    run(configs({}, {}), {
+      changed: [modified('package.json')],
+      ranEngines: new Set(ran),
+      analyzerFiles: new Map([
+        ['eslint', ['package.json']],
+        ['stylelint', ['package.json']],
+      ]),
+      knownPaths: new Set(['package.json']),
+      texts: {
+        base: new Map<string, string | TextSkip>([['package.json', JSON.stringify(basePkg)]]),
+        head: new Map<string, string | TextSkip>([['package.json', JSON.stringify(headPkg)]]),
+      },
+    });
+
+  it('an edit of the stylelint key gives the stylelint message, and nothing when stylelint did not run', () => {
+    const before = { stylelint: { rules: {} } };
+    const after = { stylelint: { rules: { a: null } } };
+    expect(edit(before, after, ['stylelint']).map((f) => f.message)).toEqual([
+      'This change edits the stylelint configuration in `package.json`, which stylelint uses in this scan.',
+    ]);
+    expect(edit(before, after, ['eslint'])).toEqual([]);
+    expect(edit(before, { ...before, name: 'x' }, ['stylelint'])).toEqual([]);
+  });
+
+  it('an edit of both keys gives one finding naming both analyzers', () => {
+    const found = edit(
+      { eslintConfig: { a: 1 }, stylelint: { a: 1 } },
+      { eslintConfig: { a: 2 }, stylelint: { a: 2 } },
+      ['eslint', 'stylelint'],
+    );
+    expect(found.map((f) => f.message)).toEqual([
+      'This change edits the ESLint and stylelint configuration in `package.json`, which ESLint and stylelint use in this scan.',
+    ]);
+    expect(found[0]?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'package.json', ['package.json']),
+    );
+  });
+});

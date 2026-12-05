@@ -389,7 +389,7 @@ export function analyzerConfigFiles(input: {
               firstOf(
                 STYLELINT_CONFIG_FILES.filter((f) => f !== 'package.json'),
                 exists,
-              ),
+              ) ?? 'package.json',
             );
           }
         }
@@ -477,12 +477,18 @@ function parseObject(text: string | null | 'skipped'): Record<string, unknown> |
   }
 }
 
-function eslintConfigEdited(texts: { base: Texts; head: Texts }): boolean {
+/** True when package.json parses on both sides and its `key` value differs. */
+function packageKeyEdited(texts: { base: Texts; head: Texts }, key: string): boolean {
   const before = parseObject(textOrNull(texts.base, 'package.json'));
   const after = parseObject(textOrNull(texts.head, 'package.json'));
   if (before === null || after === null) return false;
-  return !isDeepStrictEqual(before['eslintConfig'], after['eslintConfig']);
+  return !isDeepStrictEqual(before[key], after[key]);
 }
+
+const PACKAGE_KEYS: Partial<Record<AnalyzerId, string>> = {
+  eslint: 'eslintConfig',
+  stylelint: 'stylelint',
+};
 
 export function analysisConfigFindings(input: {
   configs: GuardConfigs;
@@ -604,7 +610,12 @@ export function analysisConfigFindings(input: {
 
   // Edited analyzer files
   if (input.reportEdits) {
-    const withPackage = eslintConfigEdited(input.texts);
+    const editedKeys = new Set(
+      ANALYZER_IDS.filter((id) => {
+        const key = PACKAGE_KEYS[id];
+        return key !== undefined && packageKeyEdited(input.texts, key);
+      }),
+    );
     for (const change of input.changed) {
       if (change.path === input.configPath) continue;
       const ids = ANALYZER_IDS.filter((id) => {
@@ -614,15 +625,15 @@ export function analysisConfigFindings(input: {
         return entries.some((entry) =>
           paths.some((p) => {
             if (!entryMatches(entry, p)) return false;
-            return !(id === 'eslint' && entry === 'package.json') || withPackage;
+            return !(entry === 'package.json' && id in PACKAGE_KEYS) || editedKeys.has(id);
           }),
         );
       });
       if (ids.length === 0) continue;
-      const message =
-        change.path === 'package.json' && ids.length === 1 && ids[0] === 'eslint'
-          ? 'This change edits the ESLint configuration in `package.json`, which ESLint uses in this scan.'
-          : `This change edits ${bt(change.path)}, which configures ${sentenceNames(ids)} in this scan.`;
+      const packageOnly = change.path === 'package.json' && ids.every((id) => id in PACKAGE_KEYS);
+      const message = packageOnly
+        ? `This change edits the ${sentenceNames(ids)} configuration in ${bt('package.json')}, which ${sentenceNames(ids)} ${ids.length === 1 ? 'uses' : 'use'} in this scan.`
+        : `This change edits ${bt(change.path)}, which configures ${sentenceNames(ids)} in this scan.`;
       emit(change.path, 1, message, [change.path]);
     }
   }
