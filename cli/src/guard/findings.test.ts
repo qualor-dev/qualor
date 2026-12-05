@@ -1,6 +1,6 @@
 import { hex32 } from '@qualor/shared';
 import { describe, expect, it } from 'vitest';
-import { GUARD_RULES, guardFinding, guardIdentity, listed } from './findings';
+import { GUARD_RULES, guardFinding, guardIdentity, guardStatementOf, listed } from './findings';
 
 const q = (s: string) => `“${s}”`;
 
@@ -32,6 +32,27 @@ describe('guard findings', () => {
     expect(at.snippet).toBeUndefined();
     expect(guardFinding({ ...base, line: null, knownPaths: known }).location).toBeNull();
     expect(guardFinding({ ...base, line: 4, knownPaths: new Set() }).location).toBeNull();
+  });
+
+  it('guardStatementOf returns what guardFinding was given', () => {
+    const f = guardFinding({
+      ruleId: 'test-removed',
+      path: 'gone/a.spec.ts',
+      line: 7,
+      message: 'This change removes the test “x”.',
+      names: ['x', 'y'],
+      knownPaths: new Set(),
+    });
+    // The path is not known, so the finding is unlocated; the statement still has path and names.
+    expect(f.location).toBeNull();
+    expect(guardStatementOf(f)).toEqual({
+      ruleId: 'test-removed',
+      path: 'gone/a.spec.ts',
+      line: 7,
+      message: 'This change removes the test “x”.',
+      names: ['x', 'y'],
+    });
+    expect(guardStatementOf({ ...f })).toBeUndefined();
   });
 
   it('a message over the report bound is truncated', () => {

@@ -56,6 +56,26 @@ export function guardIdentity(ruleId: GuardRuleId, path: string, names: readonly
   return hex32([`${GUARD_ENGINE}:${ruleId}`, path, ...[...names].sort()].join('\u0000'));
 }
 
+/** What a finding states: the input of `guardFinding`, with the message as the finding carries it. */
+export interface GuardStatement {
+  ruleId: GuardRuleId;
+  path: string;
+  line: number | null;
+  message: string;
+  names: readonly string[];
+}
+
+const statements = new WeakMap<ReportFinding, GuardStatement>();
+
+/**
+ * The statement behind a finding `guardFinding` built: its path (kept even when the finding is
+ * unlocated) and its names (the report only hashes them). The replay tool (`tools/guard/replay.ts`)
+ * reads it; the product does not. A copy of the finding has no statement.
+ */
+export function guardStatementOf(finding: ReportFinding): GuardStatement | undefined {
+  return statements.get(finding);
+}
+
 export function guardFinding(input: {
   ruleId: GuardRuleId;
   path: string;
@@ -66,15 +86,24 @@ export function guardFinding(input: {
 }): ReportFinding {
   const identity = guardIdentity(input.ruleId, input.path, input.names);
   const located = input.line !== null && input.knownPaths.has(input.path);
-  return {
+  const message = truncate(input.message, REPORT_BOUNDS.messageChars);
+  const finding: ReportFinding = {
     engineId: GUARD_ENGINE,
     ruleId: input.ruleId,
-    message: truncate(input.message, REPORT_BOUNDS.messageChars),
+    message,
     severity: 'medium',
     location: located ? { path: input.path, startLine: input.line as number } : null,
     lineHash: identity,
     contextHash: identity,
   };
+  statements.set(finding, {
+    ruleId: input.ruleId,
+    path: input.path,
+    line: input.line,
+    message,
+    names: [...input.names],
+  });
+  return finding;
 }
 
 /** Up to three quoted items, then "and N more". */
