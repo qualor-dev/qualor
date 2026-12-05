@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { serverRecordsVersions } from './version';
+import { serverKnowsGuard, serverRecordsVersions } from './version';
 
 describe('serverRecordsVersions', () => {
   it.each([
@@ -15,5 +15,18 @@ describe('serverRecordsVersions', () => {
     [null, true],
   ] as const)('a server of %s: %s', (version, records) => {
     expect(serverRecordsVersions(version)).toBe(records);
+  });
+});
+
+describe('serverKnowsGuard', () => {
+  it.each([
+    ['0.18.1', false],
+    ['0.19.0', true],
+    ['0.19.0-rc.1', true],
+    ['1.0.0', true],
+    ['dev', true],
+    [null, true],
+  ] as const)('a server of %s: %s', (version, knows) => {
+    expect(serverKnowsGuard(version)).toBe(knows);
   });
 });

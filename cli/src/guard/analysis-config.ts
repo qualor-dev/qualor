@@ -284,6 +284,29 @@ const dirOf = (file: string) => {
 };
 const under = (dir: string, file: string) => dir === '' || file.startsWith(`${dir}/`);
 
+const changedGitignores = (changed: readonly GuardChange[]): Set<string> => {
+  const found = new Set<string>();
+  for (const c of changed) {
+    for (const p of [c.path, c.from]) if (p !== null && isGitignore(p)) found.add(p);
+  }
+  return found;
+};
+
+/**
+ * Whether files can have left the scan at all: the `sources` sections differ, or a `.gitignore`
+ * was changed. Most merge requests touch neither, so the caller lists files only when this holds.
+ */
+export function filesLeavingTriggered(input: {
+  configs: GuardConfigs;
+  changed: readonly GuardChange[];
+}): boolean {
+  const head = input.configs.head.config;
+  const base = input.configs.base?.config ?? head;
+  return (
+    !isDeepStrictEqual(base.sources, head.sources) || changedGitignores(input.changed).size > 0
+  );
+}
+
 /** Pure: the caller lists the head's regular files and both sides' .gitignore texts. */
 export function filesLeavingScan(input: {
   configs: GuardConfigs;
@@ -294,13 +317,10 @@ export function filesLeavingScan(input: {
   gitignores: { base: ReadonlyMap<string, string>; head: ReadonlyMap<string, string> };
 }): Leaving {
   const result: Leaving = { byQualorYml: [], byGitignore: new Map() };
+  if (!filesLeavingTriggered(input)) return result;
   const head = input.configs.head.config;
   const base = input.configs.base?.config ?? head;
-  const changedIgnores = new Set<string>();
-  for (const c of input.changed) {
-    for (const p of [c.path, c.from]) if (p !== null && isGitignore(p)) changedIgnores.add(p);
-  }
-  if (isDeepStrictEqual(base.sources, head.sources) && changedIgnores.size === 0) return result;
+  const changedIgnores = changedGitignores(input.changed);
 
   const baseLayers = layersFrom(input.gitignores.base);
   const headLayers = layersFrom(input.gitignores.head);

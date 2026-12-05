@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   assertNever,
   engineMapping,
+  GUARD_ENGINE,
   REPORT_BOUNDS,
   type DependencyIgnore,
   type QualorConfig,
@@ -32,6 +33,7 @@ import { detectDuplications } from '../duplication/detect';
 import { CliError, EXIT, type ExitCode } from '../errors';
 import { createGit, type Git } from '../git/git';
 import { azureHead, fetchPolicy, resolveScm, scanTag } from '../git/scm';
+import { guardPassSafely, runGuardPass } from '../guard/pass';
 import { VERSION } from '../index';
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
@@ -122,6 +124,8 @@ export interface ScanDeps {
    * analyzer's own lookup: PATH or the scanner image, never the checkout.
    */
   resolveTrivy?: (o: ResolveBinaryOptions) => string | null;
+  /** Replaces the test protection pass (tests only: to make it fail). */
+  guardPass?: typeof runGuardPass;
 }
 
 /**
@@ -340,6 +344,8 @@ async function buildReport(inputs: {
    * a database was chosen.
    */
   repositoryCacheDir: string | null;
+  /** The server's version, for the test protection pass; null when unknown. */
+  serverVersion: string | null;
 }): Promise<BuiltReport> {
   const { settings, flags, projectKey, endpoint, analyzers, io, log, deps } = inputs;
   const { root, config } = settings;
@@ -364,8 +370,9 @@ async function buildReport(inputs: {
       ? projectEnsurer(endpoint, projectKey, settings, log)
       : undefined;
   const baselineClient = baselineClientFor(deps, endpoint, log);
+  const git = deps.git ?? createGit(root, io.env);
   const scm = await resolveScm({
-    git: deps.git ?? createGit(root, io.env),
+    git,
     settings,
     flags,
     baselineClient,
@@ -449,6 +456,25 @@ async function buildReport(inputs: {
 
   const dependencyIgnores = readDependencyIgnores(settings, warnings);
 
+  // Test protection (R1): after the analyzers, so it knows which ones ran. It never fails the scan.
+  const ranEngines = new Set(
+    [...engines.engines, ...(licenses === null ? [] : [licenses.engine])]
+      .filter((e) => e.status !== 'skipped')
+      .map((e) => e.id),
+  );
+  const guard = await guardPassSafely(deps.guardPass ?? runGuardPass, {
+    git,
+    root,
+    scm: scm.scm,
+    settings,
+    env: io.env,
+    files,
+    ranEngines,
+    serverVersion: inputs.serverVersion,
+    ...(deps.parsers !== undefined && { parsers: deps.parsers }),
+  });
+  if (guard !== null) warnings.addAll(guard.warnings);
+
   const report = validateReport(
     scrubRuleIds(
       scrubSecretValues(
@@ -460,10 +486,15 @@ async function buildReport(inputs: {
           files: analyzed,
           coverage,
           duplications,
-          engines:
-            licenses === null
-              ? engines
-              : { ...engines, engines: [...engines.engines, licenses.engine] },
+          engines: {
+            ...engines,
+            engines: [
+              ...engines.engines,
+              ...(licenses === null ? [] : [licenses.engine]),
+              ...(guard === null ? [] : [guard.engine]),
+            ],
+            findings: [...engines.findings, ...(guard?.findings ?? [])],
+          },
           warnings,
           ...(licenses?.entries !== undefined && { dependencies: licenses.entries }),
           ...(dependencyIgnores !== undefined && { dependencyIgnores }),
@@ -481,9 +512,10 @@ async function buildReport(inputs: {
     failed: requiredFailures(captures, report.engines),
     gitlab: {
       redaction,
-      // The licence pass puts nothing in GitLab's files, so it never marks them incomplete.
+      // The licence and test protection passes put nothing in GitLab's files, so they never mark
+      // them incomplete.
       incomplete: report.engines
-        .filter((e) => e.id !== LICENSE_ENGINE_ID)
+        .filter((e) => e.id !== LICENSE_ENGINE_ID && e.id !== GUARD_ENGINE)
         .filter((e) => e.status === 'failed' || e.status === 'timeout' || unavailable.has(e.id))
         .map((e) => e.id),
     },
@@ -1036,6 +1068,7 @@ async function buildScanReport(
   log: Logger,
   deps: ScanDeps,
   scan: PreparedScan & { external: { captures: SarifCapture[]; warnings: Warnings } },
+  serverVersion: string | null,
 ): Promise<BuiltReport> {
   const { settings, analyzers, tag, endpoint, projectKey, external } = scan;
   // Left out of every scan, also one that chooses no database (Trivy off, a tag scan).
@@ -1053,6 +1086,7 @@ async function buildScanReport(
       external,
       vulnerabilityDb,
       repositoryCacheDir,
+      serverVersion,
     });
   const choose = deps.vulnerabilityDb === undefined ? resolveVulnerabilityDb : deps.vulnerabilityDb;
   if (choose === null || tag !== null || !trivyRuns(analyzers, settings, io.env, deps, log)) {
@@ -1161,10 +1195,14 @@ export async function runScan(
   const { settings, analyzers, tag, endpoint, projectKey } = prepared;
   const external = readExternalSarif(settings, tag);
   const serverVersion = await askServerVersion(endpoint, deps, log);
-  const { report, failed, gitlab } = await buildScanReport(flags, io, log, deps, {
-    ...prepared,
-    external,
-  });
+  const { report, failed, gitlab } = await buildScanReport(
+    flags,
+    io,
+    log,
+    deps,
+    { ...prepared, external },
+    serverVersion,
+  );
   const failedRequired = (): ExitCode => {
     log.error(`required analyzers failed: ${failed.join(', ')}`);
     return EXIT.ANALYZER_FAILED;

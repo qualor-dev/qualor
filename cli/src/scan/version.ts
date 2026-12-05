@@ -22,6 +22,17 @@ export function checkVersionLabel(label: string): void {
   }
 }
 
+/** True unless `serverVersion` is a release before `since`; an unknown version counts as new enough. */
+function atLeast(serverVersion: string | null, since: { major: number; minor: number }): boolean {
+  const match =
+    serverVersion === null ? null : /^(\d+)\.(\d+)\.\d+(?:[-+].*)?$/.exec(serverVersion);
+  if (match === null) return true;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  if (major !== since.major) return major > since.major;
+  return minor >= since.minor;
+}
+
 /** The first release line whose server records tag scans as versions. */
 const VERSIONS_SINCE = { major: 0, minor: 15 };
 
@@ -31,13 +42,15 @@ const VERSIONS_SINCE = { major: 0, minor: 15 };
  * decides, as for any scan.
  */
 export function serverRecordsVersions(serverVersion: string | null): boolean {
-  const match =
-    serverVersion === null ? null : /^(\d+)\.(\d+)\.\d+(?:[-+].*)?$/.exec(serverVersion);
-  if (match === null) return true;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  if (major !== VERSIONS_SINCE.major) return major > VERSIONS_SINCE.major;
-  return minor >= VERSIONS_SINCE.minor;
+  return atLeast(serverVersion, VERSIONS_SINCE);
+}
+
+/** The first release line whose server knows the `guard` engine (test protection). */
+const GUARD_SINCE = { major: 0, minor: 19 };
+
+/** False only for a release before 0.19; an unknown version, a dry run included, runs the pass. */
+export function serverKnowsGuard(serverVersion: string | null): boolean {
+  return atLeast(serverVersion, GUARD_SINCE);
 }
 
 /**

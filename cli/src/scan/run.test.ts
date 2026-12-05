@@ -1902,3 +1902,120 @@ describe('qualor scan: the vulnerability database for the scan (vuln plan 3)', (
     expect(readdirSync(tempRoot)).toEqual([]);
   });
 });
+
+describe('qualor scan: test protection on a merge request', () => {
+  const SPEC_BASE = [
+    "import { it, expect } from 'vitest';",
+    "it('adds', () => {",
+    '  expect(1 + 1).toBe(2);',
+    '});',
+    "it('subtracts', () => {",
+    '  expect(2 - 1).toBe(1);',
+    '});',
+    '',
+  ].join('\n');
+  const SPEC_HEAD = SPEC_BASE.split('\n').slice(0, 4).join('\n') + '\n';
+
+  /** main with one spec file; `feature` (the head, checked out) changes it. */
+  function mrRepo(change: Record<string, string>): string {
+    const repo = path.join(tmp(), 'repo');
+    writeTree(repo, { 'src/a.ts': 'export const a = 1;\n', 'src/a.spec.ts': SPEC_BASE });
+    initRepo(repo);
+    const base = commitAll(repo, 'base');
+    gitSync(repo, 'update-ref', 'refs/remotes/origin/main', base);
+    gitSync(repo, 'checkout', '-q', '-b', 'feature');
+    writeTree(repo, change);
+    commitAll(repo, 'feature');
+    return repo;
+  }
+
+  async function mrScan(
+    repo: string,
+    deps: Parameters<typeof runScan>[3] = {},
+    extra: string[] = [],
+  ) {
+    const c = captureIO({ cwd: repo, env: SCAN_TEST_ENV });
+    const code = await runScan(
+      scanFlags([
+        '--dry-run',
+        '--output',
+        'out/r.json.gz',
+        '--project-key',
+        'acme/mr',
+        '--mr',
+        '7',
+        '--mr-target',
+        'main',
+        ...extra,
+      ]),
+      c.io,
+      silentLogger,
+      { analyzers: [], ...deps },
+    );
+    return { code, stderr: c.stderr(), report: readReport(path.join(repo, 'out', 'r.json.gz')) };
+  }
+
+  it('a merge request scan that removes a test reports the guard engine and a test-removed finding located in files[]', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_HEAD });
+    const { code, stderr, report } = await mrScan(repo);
+    expect(code, stderr).toBe(0);
+    expect(report.engines).toEqual([
+      expect.objectContaining({ id: 'guard', kind: 'builtin', version: VERSION, status: 'ok' }),
+    ]);
+    const finding = report.findings.find((f) => f.ruleId === 'test-removed');
+    expect(finding).toMatchObject({
+      engineId: 'guard',
+      message: expect.stringContaining('subtracts') as string,
+    });
+    expect(finding?.location?.path).toBe('src/a.spec.ts');
+    expect(report.files.map((f) => f.path)).toContain('src/a.spec.ts');
+  });
+
+  it('a branch scan has no guard engine', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_HEAD });
+    const c = captureIO({ cwd: repo, env: SCAN_TEST_ENV });
+    const code = await runScan(
+      scanFlags(['--dry-run', '--output', 'out/r.json.gz', '--project-key', 'acme/mr']),
+      c.io,
+      silentLogger,
+      { analyzers: [] },
+    );
+    expect(code, c.stderr()).toBe(0);
+    expect(readReport(path.join(repo, 'out', 'r.json.gz')).engines).toEqual([]);
+  });
+
+  it("a failing guard pass leaves the scan's exit code and GitLab's Code Quality file untouched", async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_HEAD });
+    const { code, stderr, report } = await mrScan(
+      repo,
+      { guardPass: () => Promise.reject(new Error('boom')) },
+      ['--gitlab-code-quality', 'gl-code-quality-report.json'],
+    );
+    expect(code, stderr).toBe(0);
+    expect(report.engines).toEqual([
+      expect.objectContaining({
+        id: 'guard',
+        status: 'failed',
+        reason: 'test protection failed: boom',
+      }),
+    ]);
+    expect(report.findings).toEqual([]);
+    expect(report.warnings).toContainEqual(
+      expect.objectContaining({ code: 'GUARD_FAILED', message: 'test protection failed: boom' }),
+    );
+    expect(existsSync(path.join(repo, 'gl-code-quality-report.json'))).toBe(true);
+  });
+
+  it('a file over 2 MiB in the change gives GUARD_FILE_SKIPPED and the scan finishes', async () => {
+    const repo = mrRepo({ 'src/big.spec.ts': `// ${'x'.repeat(3 * 1024 * 1024)}\n` });
+    const { code, stderr, report } = await mrScan(repo);
+    expect(code, stderr).toBe(0);
+    expect(report.engines).toEqual([expect.objectContaining({ id: 'guard', status: 'ok' })]);
+    expect(report.warnings).toContainEqual(
+      expect.objectContaining({
+        code: 'GUARD_FILE_SKIPPED',
+        message: 'test protection skipped src/big.spec.ts at the head: over 2 MiB',
+      }),
+    );
+  });
+});

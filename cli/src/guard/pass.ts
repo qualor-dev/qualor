@@ -1,0 +1,431 @@
+import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import path from 'node:path';
+import {
+  GUARD_ENGINE,
+  type NormalizeWarning,
+  type Report,
+  type ReportEngine,
+  type ReportFinding,
+} from '@qualor/shared';
+import { gitleaksRepoFiles } from '../analyzers/gitleaks';
+import type { Settings } from '../config/settings';
+import { detectLanguage } from '../discovery/languages';
+import type { ScopeFile } from '../discovery/discover';
+import type { Git } from '../git/git';
+import { VERSION } from '../index';
+import { hasRealParseErrors } from '../metrics/errors';
+import { FAMILY_RULES, familyOf } from '../metrics/rules';
+import { loadParsers, type GrammarId, type Parsers } from '../parse/grammars';
+import { serverKnowsGuard } from '../scan/version';
+import {
+  analysisConfigFindings,
+  analyzerConfigFiles,
+  filesLeavingScan,
+  filesLeavingTriggered,
+  GUARD_REPORTS_CONFIG_EDITS,
+  type Leaving,
+} from './analysis-config';
+import { guardConfigs, repoConfigPath, testFileUnder, type GuardConfigs } from './config';
+import { GUARD_RULES } from './findings';
+import {
+  readGuardChanges,
+  readTextsAt,
+  readWorkingText,
+  regularFilesAt,
+  removalHunks,
+} from './git';
+import { markersIn, suppressionFinding, type Marker } from './suppressions';
+import { testFindings, type TestFileChange, type TestSide } from './test-rules';
+import { extractTests, TEST_GRAMMARS } from './tests';
+import type { GuardChange, Hunk, TextSkip } from './types';
+
+/** Everything the rules need, read by the caller: a scan reads the head from disk, TC-2's replay from a commit. */
+export interface GuardSides {
+  changes: readonly GuardChange[];
+  configs: GuardConfigs;
+  /** Repo-relative, from `repoConfigPath`. */
+  configPath: string;
+  /** files[]: located findings must be in it. */
+  headFiles: ReadonlySet<string>;
+  ranEngines: ReadonlySet<string>;
+  texts(side: 'base' | 'head', paths: readonly string[]): Promise<Map<string, string | TextSkip>>;
+  hunks(paths: readonly string[]): Promise<Map<string, Hunk[]>>;
+  headTracked(): Promise<string[]>;
+  isBinaryAtHead(path: string): boolean;
+  gitignores(): Promise<{ base: Map<string, string>; head: Map<string, string> }>;
+  analyzerFiles: ReadonlyMap<string, readonly string[]>;
+  detectLanguage(path: string): { language: string | null; grammar: GrammarId | null };
+  reportEdits: boolean;
+}
+
+export interface GuardPass {
+  engine: ReportEngine;
+  findings: ReportFinding[];
+  warnings: NormalizeWarning[];
+}
+
+const NO_MERGE_BASE = "no merge base: the target branch's history is not in this checkout";
+const SERVER_TOO_OLD = 'the server is older than 0.19';
+
+const SKIP_TEXT: Record<Exclude<TextSkip, 'missing'>, string> = {
+  too_large: 'over 2 MiB',
+  binary: 'binary',
+  not_utf8: 'not UTF-8',
+};
+
+const isSkip = (value: string): value is TextSkip =>
+  value === 'too_large' || value === 'binary' || value === 'not_utf8' || value === 'missing';
+
+const GITIGNORE = /(?:^|\/)\.gitignore$/;
+const ROOT_FILES: ReadonlySet<string> = new Set(['.trivyignore', 'package.json']);
+
+type Texts = Map<string, string | TextSkip>;
+
+/** Parses `text`, runs `use` on the root and frees the tree; null when the parse timed out. */
+function withTree<T>(
+  parsers: Parsers,
+  grammar: GrammarId,
+  text: string,
+  use: (root: Parameters<typeof hasRealParseErrors>[0], parseErrors: boolean) => T,
+): T | null {
+  const tree = parsers.parse(grammar, text);
+  if (tree === null) return null;
+  try {
+    const parseErrors = hasRealParseErrors(
+      tree.rootNode,
+      FAMILY_RULES[familyOf(grammar)].benignMissing,
+    );
+    return use(tree.rootNode, parseErrors);
+  } finally {
+    tree.delete();
+  }
+}
+
+function testSide(sides: GuardSides, parsers: Parsers, filePath: string, texts: Texts): TestSide {
+  const text = texts.get(filePath);
+  if (text === undefined) return { path: filePath, tests: null, skipped: 'missing' };
+  if (isSkip(text)) return { path: filePath, tests: null, skipped: text };
+  const grammar = sides.detectLanguage(filePath).grammar;
+  if (grammar === null || !TEST_GRAMMARS.has(grammar)) {
+    return { path: filePath, tests: null, skipped: null };
+  }
+  const parsed = withTree(parsers, grammar, text, (root, parseErrors) =>
+    parseErrors ? 'parse_error' : extractTests(grammar, root, text),
+  );
+  if (parsed === null || parsed === 'parse_error') {
+    return { path: filePath, tests: null, skipped: 'parse_error' };
+  }
+  return { path: filePath, tests: parsed, skipped: null };
+}
+
+function markersOf(sides: GuardSides, parsers: Parsers, filePath: string, text: string): Marker[] {
+  const grammar = sides.detectLanguage(filePath).grammar;
+  if (grammar === null) return markersIn(null, null, text);
+  return (
+    withTree(parsers, grammar, text, (root) => markersIn(grammar, root, text)) ??
+    markersIn(null, null, text)
+  );
+}
+
+function skipWarnings(side: 'base' | 'head', texts: Texts): NormalizeWarning[] {
+  const where = side === 'base' ? 'the merge base' : 'the head';
+  const warnings: NormalizeWarning[] = [];
+  for (const [file, text] of texts) {
+    if (!isSkip(text) || text === 'missing') continue;
+    warnings.push({
+      code: 'GUARD_FILE_SKIPPED',
+      message: `test protection skipped ${file} at ${where}: ${SKIP_TEXT[text]}`,
+      count: 1,
+    });
+  }
+  return warnings;
+}
+
+/** The three rule groups over one merge request: its tests, its suppressions, its configuration. */
+export async function guardFindings(
+  sides: GuardSides,
+  parsers: Parsers,
+): Promise<{ findings: ReportFinding[]; warnings: NormalizeWarning[] }> {
+  const { changes, configs, headFiles } = sides;
+  const isTest = testFileUnder(configs);
+  const testChanges = changes.filter((c) => isTest(c.path) || (c.from !== null && isTest(c.from)));
+  const suppressionChanges = changes.filter((c) => c.status !== 'D' && headFiles.has(c.path));
+  const configChanges = changes.filter((c) =>
+    [c.path, c.from].some((p) => p !== null && (ROOT_FILES.has(p) || GITIGNORE.test(p))),
+  );
+
+  // One read per side: no base for an addition, no head for a deletion, a rename's base at `from`.
+  const baseWanted = new Set<string>();
+  const headWanted = new Set<string>();
+  for (const c of [...testChanges, ...suppressionChanges, ...configChanges]) {
+    if (c.status !== 'A') baseWanted.add(c.from ?? c.path);
+    if (c.status !== 'D') headWanted.add(c.path);
+  }
+  const [baseTexts, headTexts] = await Promise.all([
+    sides.texts('base', [...baseWanted]),
+    sides.texts('head', [...headWanted]),
+  ]);
+  const warnings = [...skipWarnings('base', baseTexts), ...skipWarnings('head', headTexts)];
+  const findings: ReportFinding[] = [];
+
+  // 1. Test files.
+  const files: TestFileChange[] = testChanges.map((change) => {
+    const info = sides.detectLanguage(change.path);
+    return {
+      change,
+      base:
+        change.status === 'A'
+          ? null
+          : testSide(sides, parsers, change.from ?? change.path, baseTexts),
+      head: change.status === 'D' ? null : testSide(sides, parsers, change.path, headTexts),
+      language: info.language,
+      grammar: info.grammar,
+    };
+  });
+  const moved = files.filter(
+    (f) =>
+      (f.change.status === 'M' || f.change.status === 'R') &&
+      (f.base?.tests ?? null) !== null &&
+      (f.head?.tests ?? null) !== null,
+  );
+  const hunks =
+    moved.length === 0
+      ? new Map<string, Hunk[]>()
+      : await sides.hunks(
+          moved.flatMap((f) =>
+            f.change.from === null ? [f.change.path] : [f.change.path, f.change.from],
+          ),
+        );
+  const tests = testFindings(files, { knownPaths: headFiles, hunks });
+  findings.push(...tests.findings);
+  warnings.push(...tests.warnings);
+
+  // 2. Suppressions, in the changed files of the scan.
+  for (const change of suppressionChanges) {
+    const basePath = change.from ?? change.path;
+    const baseText = change.status === 'A' ? '' : baseTexts.get(basePath);
+    const headText = headTexts.get(change.path);
+    if (baseText === undefined || headText === undefined) continue;
+    if (isSkip(baseText) || isSkip(headText)) continue;
+    const finding = suppressionFinding(
+      change.path,
+      markersOf(sides, parsers, basePath, baseText),
+      markersOf(sides, parsers, change.path, headText),
+      headFiles,
+    );
+    if (finding !== null) findings.push(finding);
+  }
+
+  // 3. Configuration. Listing every tracked file is the pass's largest cost: only when needed.
+  let leaving: Leaving = { byQualorYml: [], byGitignore: new Map() };
+  if (filesLeavingTriggered({ configs, changed: changes })) {
+    const [headTracked, gitignores] = await Promise.all([sides.headTracked(), sides.gitignores()]);
+    leaving = filesLeavingScan({
+      configs,
+      headFiles,
+      changed: changes,
+      headTracked,
+      isBinaryAtHead: (p) => sides.isBinaryAtHead(p),
+      gitignores,
+    });
+  }
+  findings.push(
+    ...analysisConfigFindings({
+      configs,
+      changed: changes,
+      ranEngines: sides.ranEngines,
+      texts: { base: baseTexts, head: headTexts },
+      leaving,
+      analyzerFiles: sides.analyzerFiles,
+      configPath: sides.configPath,
+      knownPaths: headFiles,
+      reportEdits: sides.reportEdits,
+    }),
+  );
+  return { findings, warnings };
+}
+
+function engineOf(
+  status: ReportEngine['status'],
+  reason: string | null,
+  durationMs: number,
+): ReportEngine {
+  return {
+    id: GUARD_ENGINE,
+    kind: 'builtin',
+    version: VERSION,
+    status,
+    reason,
+    durationMs,
+    rules: status === 'ok' ? [...GUARD_RULES] : [],
+  };
+}
+
+/** The engine of a pass that did not run: `skipped` with the reason, no findings. */
+function skippedPass(reason: string): GuardPass {
+  return { engine: engineOf('skipped', reason, 0), findings: [], warnings: [] };
+}
+
+/** An error inside the pass: the engine `failed`, no findings, the scan goes on (Ruling P33). */
+export function failedGuardPass(error: unknown, durationMs = 0): GuardPass {
+  const message = `test protection failed: ${error instanceof Error ? error.message : String(error)}`;
+  return {
+    engine: engineOf('failed', message, durationMs),
+    findings: [],
+    warnings: [{ code: 'GUARD_FAILED', message, count: 1 }],
+  };
+}
+
+/** Runs a pass (a test may swap it) so that a throw never reaches the scan. */
+export async function guardPassSafely(
+  run: (input: GuardPassInput) => Promise<GuardPass | null>,
+  input: GuardPassInput,
+): Promise<GuardPass | null> {
+  const started = Date.now();
+  try {
+    return await run(input);
+  } catch (error) {
+    return failedGuardPass(error, Date.now() - started);
+  }
+}
+
+export interface GuardPassInput {
+  git: Git;
+  root: string;
+  scm: Report['scm'];
+  settings: Settings;
+  env: NodeJS.ProcessEnv;
+  /** The head's files[] with their kind. */
+  files: readonly ScopeFile[];
+  ranEngines: ReadonlySet<string>;
+  serverVersion: string | null;
+  parsers?: Parsers;
+}
+
+const isRegularFile = (abs: string): boolean => {
+  try {
+    return lstatSync(abs).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** Whether a NUL byte is among the first 8000 bytes; true on any read error. */
+function binaryAt(abs: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = openSync(abs, 'r');
+    const buffer = Buffer.alloc(8000);
+    const n = readSync(fd, buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, n).includes(0);
+  } catch {
+    return true;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+const textOrNull = (value: string | TextSkip | undefined): string | null | 'skipped' => {
+  if (value === undefined || value === 'missing') return null;
+  return isSkip(value) ? 'skipped' : value;
+};
+
+/** The sides of a scan: the merge base from git objects, the head from the working tree. */
+async function scanSides(
+  input: GuardPassInput,
+  base: string,
+): Promise<{ sides: GuardSides; warnings: NormalizeWarning[] }> {
+  const { git, root, settings, env } = input;
+  const abs = (repoPath: string) => path.join(root, ...repoPath.split('/'));
+  const configPath = repoConfigPath(root, settings.configPath);
+  const baseFiles = new Set(await regularFilesAt(git, base));
+
+  let baseText: string | null = null;
+  let baseReadable = configPath !== null;
+  let headText: string | null = null;
+  if (configPath !== null) {
+    const read = textOrNull((await readTextsAt(git, base, [configPath])).get(configPath));
+    if (read === 'skipped') baseReadable = false;
+    else baseText = read;
+    const head = textOrNull(readWorkingText(root, configPath));
+    headText = head === 'skipped' ? null : head;
+  } else if (settings.configPath !== null) {
+    try {
+      headText = readFileSync(settings.configPath, 'utf8');
+    } catch {
+      headText = null;
+    }
+  }
+  const { configs, warnings } = guardConfigs({ baseText, headText, baseReadable, env });
+
+  let tracked: Promise<string[]> | undefined;
+  const headTracked = () =>
+    (tracked ??= regularFilesAt(git, null).then((all) => all.filter((p) => isRegularFile(abs(p)))));
+  const keepText = (map: Texts): Map<string, string> =>
+    new Map([...map].filter((e): e is [string, string] => !isSkip(e[1])));
+
+  const sides: GuardSides = {
+    changes: await readGuardChanges(git, base, null),
+    configs,
+    configPath: configPath ?? 'qualor.yml',
+    headFiles: new Set(input.files.map((f) => f.path)),
+    ranEngines: input.ranEngines,
+    texts: async (side, paths) =>
+      side === 'base'
+        ? readTextsAt(git, base, paths)
+        : new Map(paths.map((p) => [p, readWorkingText(root, p)] as const)),
+    hunks: (paths) => removalHunks(git, base, null, paths),
+    headTracked,
+    isBinaryAtHead: (p) => binaryAt(abs(p)),
+    gitignores: async () => {
+      const baseIgnores = [...baseFiles].filter((p) => GITIGNORE.test(p));
+      const headIgnores = (await headTracked()).filter((p) => GITIGNORE.test(p));
+      return {
+        base: keepText(await readTextsAt(git, base, baseIgnores)),
+        head: keepText(new Map(headIgnores.map((p) => [p, readWorkingText(root, p)] as const))),
+      };
+    },
+    analyzerFiles: new Map(),
+    detectLanguage: (p) => detectLanguage(p, settings.config.languages),
+    reportEdits: GUARD_REPORTS_CONFIG_EDITS,
+  };
+  sides.analyzerFiles = analyzerConfigFiles({
+    configs,
+    ranEngines: input.ranEngines,
+    existsAtBase: (p) => baseFiles.has(p),
+    existsAtHead: (p) => isRegularFile(abs(p)),
+    gitleaksFiles: gitleaksRepoFiles(root, settings.config, env),
+  });
+  return { sides, warnings };
+}
+
+/**
+ * The test protection pass of a merge request scan, on the working tree against the merge base.
+ * Null: not a merge request scan, so the report has no `guard` engine.
+ */
+export async function runGuardPass(input: GuardPassInput): Promise<GuardPass | null> {
+  if (input.scm.mergeRequest === null) return null;
+  const { baseline } = input.scm;
+  if (baseline.kind !== 'merge_base' || baseline.status !== 'ok' || baseline.revision === null) {
+    return skippedPass(NO_MERGE_BASE);
+  }
+  if (!serverKnowsGuard(input.serverVersion)) return skippedPass(SERVER_TOO_OLD);
+
+  const started = Date.now();
+  try {
+    const { sides, warnings: configWarnings } = await scanSides(input, baseline.revision);
+    const parsers = input.parsers ?? (await loadParsers());
+    try {
+      const { findings, warnings } = await guardFindings(sides, parsers);
+      return {
+        engine: engineOf('ok', null, Date.now() - started),
+        findings,
+        warnings: [...configWarnings, ...warnings],
+      };
+    } finally {
+      if (input.parsers === undefined) parsers.delete();
+    }
+  } catch (error) {
+    return failedGuardPass(error, Date.now() - started);
+  }
+}
