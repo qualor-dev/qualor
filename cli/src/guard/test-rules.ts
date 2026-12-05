@@ -58,7 +58,9 @@ const quote = (s: string): string => `“${s}”`;
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
 
 function compare(a: string | number, b: string | number): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
 }
 
 /** Order of the pairing: head path, head line, base path, base line. */
@@ -119,8 +121,8 @@ function pair(
     for (const b of bases) {
       if (paired.has(b) || !only(b)) continue;
       const list = idx.get(key(b));
-      while (list !== undefined && list.length > 0 && taken.has(list[0] as Entry)) list.shift();
-      const h = list?.shift();
+      let h = list?.shift();
+      while (h !== undefined && taken.has(h)) h = list?.shift();
       if (h !== undefined) {
         paired.set(b, h);
         taken.add(h);
@@ -147,18 +149,13 @@ function pair(
   const left = bases.filter((b) => !paired.has(b) && b.test.body.length > 0);
   const right = heads.filter((h) => !taken.has(h) && h.test.body.length > 0);
   if (left.length * right.length > SIMILARITY_MAX_COMPARISONS) return paired;
-  const counted = new Map<Entry, Map<string, number>>();
-  for (const e of [...left, ...right]) counted.set(e, counts(e.test.body));
+  const withCounts = (e: Entry) => ({ e, lines: counts(e.test.body), size: e.test.body.length });
+  const rightCounts = right.map(withCounts);
   const scored: { b: Entry; h: Entry; score: number }[] = [];
-  for (const b of left) {
-    for (const h of right) {
-      const score = dice(
-        counted.get(b) as Map<string, number>,
-        b.test.body.length,
-        counted.get(h) as Map<string, number>,
-        h.test.body.length,
-      );
-      if (score >= RENAME_SIMILARITY) scored.push({ b, h, score });
+  for (const b of left.map(withCounts)) {
+    for (const h of rightCounts) {
+      const score = dice(b.lines, b.size, h.lines, h.size);
+      if (score >= RENAME_SIMILARITY) scored.push({ b: b.e, h: h.e, score });
     }
   }
   scored.sort(
@@ -354,9 +351,9 @@ export function testFindings(
     entries.filter((e) => !paired.has(e)).sort((a, b) => compare(a.test.line, b.test.line));
   for (const [path, entries] of modified) {
     const gone = unpairedOf(entries);
-    if (gone.length === 0) continue;
+    const [first] = gone;
+    if (first === undefined) continue;
     const names = gone.map((e) => e.test.name);
-    const first = gone[0] as Entry;
     const line = mapBaseLine(o.hunks.get(path) ?? [], first.test.line);
     findings.push(
       guardFinding({
@@ -414,11 +411,14 @@ export function testFindings(
     newByFile.set(h.headPath, list);
   }
   for (const [path, list] of byFile) {
-    const off = list.filter(({ b, h }) => h.test.skip !== null && b.test.skip === null);
-    if (off.length === 0) continue;
-    const names = off.map(({ h }) => h.test.name);
-    const line = (off[0] as { h: Entry }).h.test.line;
-    const markers = [...new Set(off.map(({ h }) => h.test.skip as string))];
+    const off = list.flatMap(({ b, h }) =>
+      h.test.skip !== null && b.test.skip === null ? [{ test: h.test, marker: h.test.skip }] : [],
+    );
+    const [first] = off;
+    if (first === undefined) continue;
+    const names = off.map(({ test }) => test.name);
+    const line = first.test.line;
+    const markers = [...new Set(off.map(({ marker }) => marker))];
     findings.push(
       guardFinding({
         ruleId: 'test-skipped',
@@ -438,10 +438,11 @@ export function testFindings(
         (n, h) => n + (h.test.skip === null ? h.test.assertions : 0),
         0,
       );
-    if (after >= before) continue;
     const fell = list.filter(({ b, h }) => h.test.assertions < b.test.assertions);
+    const [first] = fell;
+    if (after >= before || first === undefined) continue;
     const names = fell.map(({ h }) => h.test.name);
-    const line = (fell[0] as { h: Entry }).h.test.line;
+    const line = first.h.test.line;
     findings.push(
       guardFinding({
         ruleId: 'assertions-removed',
