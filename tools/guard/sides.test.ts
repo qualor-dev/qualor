@@ -25,6 +25,10 @@ const SPEC_SKIP = `describe('a', () => {
 });
 `;
 
+/** A function whose ESLint comment names `rules`. */
+const disabled = (rules: string) =>
+  `export function run(): void {\n  // eslint-disable-next-line ${rules}\n  console.log('x');\n}\n`;
+
 const byRuleAndPath = (a: ReportFinding, b: ReportFinding) =>
   `${a.ruleId}|${a.location?.path ?? ''}|${a.message}`.localeCompare(
     `${b.ruleId}|${b.location?.path ?? ''}|${b.message}`,
@@ -45,6 +49,7 @@ describe('sidesAtCommits', () => {
       'src/a.spec.ts': SPEC_BEFORE,
       'src/b.spec.ts': SPEC_BEFORE,
       'src/c.ts': 'export const c = 1;\n',
+      'src/d.ts': disabled('no-console, no-alert'),
       'legacy/x.ts': 'export const x = 1;\n',
       'legacy/y.ts': 'export const y = 1;\n',
       'legacy/blob.bin': new Uint8Array([1, 0, 2, 0, 3]),
@@ -54,6 +59,8 @@ describe('sidesAtCommits', () => {
       'qualor.yml': JSON.stringify(headConfig),
       'src/a.spec.ts': SPEC_SKIP,
       'src/c.ts': '// eslint-disable-next-line no-unused-vars\nexport const c = 1;\n',
+      // Narrowed in place: covered only where the hunks of the change are read (M6).
+      'src/d.ts': disabled('no-console'),
     });
     gitSync(root, 'rm', '-q', 'src/b.spec.ts');
     const head = commitAll(root, 'head');
@@ -98,6 +105,10 @@ describe('sidesAtCommits', () => {
     expect([...replayed.findings].sort(byRuleAndPath)).toEqual(
       [...(scan?.findings ?? [])].sort(byRuleAndPath),
     );
+    // The commits' hunks and the working tree's agree: neither reports the narrowed marker.
+    const paths = (findings: readonly ReportFinding[]) => findings.map((f) => f.location?.path);
+    expect(paths(replayed.findings)).not.toContain('src/d.ts');
+    expect(paths(scan?.findings ?? [])).not.toContain('src/d.ts');
   });
 
   it('reads nothing from a checkout: the working tree may differ from both commits', async () => {

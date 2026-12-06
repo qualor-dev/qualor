@@ -1,3 +1,5 @@
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Report } from '@qualor/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { commitAll, gitSync, initRepo, settingsFor, GIT_TEST_ENV } from '../../test/git';
@@ -8,7 +10,7 @@ import type { ScopeFile } from '../discovery/discover';
 import { createGit, type Git } from '../git/git';
 import { guardConfigs } from './config';
 import { guardFinding, guardIdentity } from './findings';
-import { removalHunks } from './git';
+import { readGuardChanges, readTextsAt, removalHunks } from './git';
 import {
   allGuardFindings,
   guardFindings,
@@ -1392,5 +1394,181 @@ describe('a type change is read from its git modes (Rulings P55, P56)', () => {
     // The tests it held are test-removed's, which 0.19 leaves out (Rulings PF21, PF30). The modes
     // are read in git.test.ts, and the finding's text in "a test file that leaves protection".
     expect(pass?.findings).toEqual([]);
+  });
+});
+
+// The final review's probes, each a change of two real commits read as a replay reads it. The file
+// texts are data: nothing runs them.
+describe("the final review's probes (Rulings PF40 to PF45)", () => {
+  /** Where each issue points and what it says; `null` in `head` deletes the file. */
+  async function probe(
+    base: Record<string, string>,
+    head: Record<string, string | null>,
+  ): Promise<string[]> {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, base);
+    const from = commitAll(root, 'base');
+    const kept: Record<string, string> = {};
+    for (const [file, text] of Object.entries(head)) {
+      if (text === null) rmSync(join(root, ...file.split('/')));
+      else kept[file] = text;
+    }
+    writeTree(root, kept);
+    const to = commitAll(root, 'head');
+    const git = createGit(root, GIT_TEST_ENV);
+    const atHead = { ...base, ...head };
+    const result = await guardFindings(
+      sides({
+        changes: await readGuardChanges(git, from, to),
+        headFiles: new Set(Object.keys(atHead).filter((file) => atHead[file] !== null)),
+        texts: (side, paths) => readTextsAt(git, side === 'base' ? from : to, paths),
+        hunks: (paths) => removalHunks(git, from, to, paths),
+      }),
+      await testParsers(),
+    );
+    return result.findings.map((f) => `${f.location?.path}:${f.location?.startLine} ${f.message}`);
+  }
+  const comment = (text: string) => `This change adds a comment that hides findings: \`${text}\`.`;
+  const annotation = (text: string) =>
+    `This change adds an annotation that hides findings: \`${text}\`.`;
+
+  const ts = (line: string) => `export function run(): void {\n  ${line}\n  console.log('x');\n}\n`;
+  it('1. a dormant ESLint line comment turned on with the same words is not seen (a limit)', async () => {
+    const found = await probe(
+      { 'src/a.ts': ts('// note: eslint-disable-next-line no-console') },
+      { 'src/a.ts': ts('// eslint-disable-next-line no-console') },
+    );
+    expect(found).toEqual([]);
+  });
+
+  it('2. a dormant ESLint block comment turned on with the same words is not seen (a limit)', async () => {
+    const found = await probe(
+      { 'src/a.ts': ts('/* note: eslint-disable no-console */') },
+      { 'src/a.ts': ts('/* eslint-disable no-console */') },
+    );
+    expect(found).toEqual([]);
+  });
+
+  it('3. a gosec list narrowed to an id gosec does not read is new (I1)', async () => {
+    const go = (line: string) => `package demo\n\nfunc run() {\n\t_ = load() ${line}\n}\n`;
+    const found = await probe(
+      { 'demo/run.go': go('// #nosec G104 G10') },
+      { 'demo/run.go': go('// #nosec G10') },
+    );
+    expect(found).toEqual([`demo/run.go:4 ${comment('nosec G10')}`]);
+  });
+
+  it('4. a Bandit list narrowed to an id Bandit does not know is new (I1)', async () => {
+    const py = (line: string) => `import os\nx = run(os.environ["A"])  ${line}\n`;
+    const found = await probe(
+      { 'src/a.py': py('# nosec B307 B999') },
+      { 'src/a.py': py('# nosec B999') },
+    );
+    expect(found).toEqual([`src/a.py:2 ${comment('nosec B999')}`]);
+  });
+
+  it('5. a RuboCop list with `all` beside a cop, narrowed to another cop, is new (I2)', async () => {
+    const rb = (line: string) => `def run\n  x = 1 ${line}\nend\n`;
+    const found = await probe(
+      { 'lib/a.rb': rb('# rubocop:disable Style/A, all') },
+      { 'lib/a.rb': rb('# rubocop:disable Metrics/AbcSize') },
+    );
+    expect(found).toEqual([`lib/a.rb:2 ${comment('rubocop:disable Metrics/AbcSize')}`]);
+  });
+
+  it('6. SCSS: words dropped before a directive on a later line of its comment is new (PF44)', async () => {
+    const found = await probe(
+      {
+        'a.scss':
+          '/* note:\n   stylelint-disable color-no-hex, max-nesting-depth */\na { color: #fff; }\n',
+      },
+      { 'a.scss': '/*\n   stylelint-disable color-no-hex */\na { color: #fff; }\n' },
+    );
+    expect(found).toEqual([`a.scss:2 ${comment('stylelint-disable color-no-hex')}`]);
+  });
+
+  it('7. SCSS: a directive with its own opener inside a comment opened above, narrowed, is new (PF44)', async () => {
+    const found = await probe(
+      {
+        'a.scss':
+          '/* note:\n/* stylelint-disable color-no-hex, max-nesting-depth */\na { color: #fff; }\n',
+      },
+      { 'a.scss': '/* note: */\n/* stylelint-disable color-no-hex */\na { color: #fff; }\n' },
+    );
+    expect(found).toEqual([`a.scss:2 ${comment('stylelint-disable color-no-hex')}`]);
+  });
+
+  it('8. CSS: the line above a directive edited, the directive unchanged, is not seen (a limit)', async () => {
+    const found = await probe(
+      { 'a.css': '/* note:\n   stylelint-disable color-no-hex */\na { color: #fff; }\n' },
+      { 'a.css': '/*\n   stylelint-disable color-no-hex */\na { color: #fff; }\n' },
+    );
+    expect(found).toEqual([]);
+  });
+
+  const kt = 'package demo\n\nfun run(unused: Int) {}\n';
+  it('9. Kotlin: an added @file:Suppress is reported (I4)', async () => {
+    const found = await probe(
+      { 'src/a.kt': kt },
+      { 'src/a.kt': `@file:Suppress("UNUSED_PARAMETER")\n${kt}` },
+    );
+    expect(found).toEqual([`src/a.kt:1 ${annotation('@file:Suppress("UNUSED_PARAMETER")')}`]);
+  });
+
+  it('10. Kotlin: an added @[Suppress] is reported (I4)', async () => {
+    const found = await probe(
+      { 'src/a.kt': kt },
+      { 'src/a.kt': 'package demo\n\n@[Suppress("UNUSED_PARAMETER")]\nfun run(unused: Int) {}\n' },
+    );
+    expect(found).toEqual([`src/a.kt:3 ${annotation('@[Suppress("UNUSED_PARAMETER")]')}`]);
+  });
+
+  it('11. Kotlin: an added plain @Suppress is reported (control)', async () => {
+    const found = await probe(
+      { 'src/a.kt': kt },
+      { 'src/a.kt': 'package demo\n\n@Suppress("UNUSED_PARAMETER")\nfun run(unused: Int) {}\n' },
+    );
+    expect(found).toEqual([`src/a.kt:3 ${annotation('@Suppress("UNUSED_PARAMETER")')}`]);
+  });
+
+  const allow = 'This change adds a marker that hides findings: `gitleaks:allow`.';
+  it('12. an added gitleaks:allowed, which Gitleaks honours, is reported (I3)', async () => {
+    const found = await probe(
+      { 'src/c.ts': 'export const t = "x";\n' },
+      { 'src/c.ts': 'export const t = "x"; // gitleaks:allowed\n' },
+    );
+    expect(found).toEqual([`src/c.ts:1 ${allow}`]);
+  });
+
+  it('13. an added gitleaks:allow is reported (control)', async () => {
+    const found = await probe(
+      { 'src/c.ts': 'export const t = "x";\n' },
+      { 'src/c.ts': 'export const t = "x"; // gitleaks:allow\n' },
+    );
+    expect(found).toEqual([`src/c.ts:1 ${allow}`]);
+  });
+
+  it('14. a blanket disable moved from a deleted file into an added file, over other code, is new (I6)', async () => {
+    const found = await probe(
+      {
+        'gen/old.js': '/* eslint-disable */\nmodule.exports = 1;\n',
+        'src/keep.ts': 'export {};\n',
+      },
+      {
+        'gen/old.js': null,
+        'src/fresh.ts': '/* eslint-disable */\nexport const v = run(process.argv[2]);\n',
+      },
+    );
+    expect(found).toEqual([`src/fresh.ts:1 ${comment('eslint-disable')}`]);
+  });
+
+  it('15. `type: ignore` respelled `type:ignore` is reported: the directive is compared as written (PF37)', async () => {
+    const py = (line: string) => `import os\nx = 1  ${line}\n`;
+    const found = await probe(
+      { 'src/b.py': py('# type: ignore') },
+      { 'src/b.py': py('# type:ignore') },
+    );
+    expect(found).toEqual([`src/b.py:2 ${comment('type:ignore')}`]);
   });
 });
