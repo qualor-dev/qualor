@@ -4,16 +4,18 @@ import type { GrammarId } from '../parse/grammars';
 import {
   addedMarkers,
   covers,
+  isLineMarker,
   isProse,
   markersIn,
-  placeOf,
+  MOVE_SIMILARITY,
   proseMarkers,
   reachOf,
   suppressionFinding,
+  withCode,
   withoutMoved,
   withoutNarrowed,
+  type Coded,
   type Marker,
-  type Placed,
 } from './suppressions';
 
 async function scan(grammar: GrammarId | null, source: string): Promise<Marker[]> {
@@ -455,17 +457,17 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
 
   it('the markers of deleted files offset the same texts in the files that gain them, in the order given', () => {
     // Every file here is one the change adds, where a marker moves by its text alone.
-    const placed = (m: Marker): Placed => ({ marker: m, place: 'anywhere' });
+    const coded = (m: Marker): Coded => ({ marker: m, code: [] });
     const into = (path: string, ...markers: Marker[]) => ({
       path,
       added: true,
-      markers: markers.map(placed),
+      markers: markers.map(coded),
     });
     const files = [
       into('src/b.ts', marker('noqa', 2), marker('NOSONAR', 5)),
       into('src/a.ts', marker('noqa', 7)),
     ];
-    const kept = withoutMoved(files, [placed(marker('noqa', 1)), placed(marker('nosec', 3))]);
+    const kept = withoutMoved(files, [coded(marker('noqa', 1)), coded(marker('nosec', 3))]);
     expect([...kept]).toEqual([
       ['src/b.ts', [marker('NOSONAR', 5)]],
       ['src/a.ts', [marker('noqa', 7)]],
@@ -477,30 +479,210 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
   });
 });
 
-describe('markers moved with their code (Ruling PF32)', () => {
-  const marker = (text: string, line: number): Marker => ({
+describe('markers moved into a kept file with their code (Rulings PF32, PF33)', () => {
+  const marker = (text: string, line: number, kind: Marker['kind'] = 'comment'): Marker => ({
     text,
     line,
-    kind: 'comment',
+    kind,
     hides: 'findings',
   });
-  const at = (m: Marker, place: string): Placed => ({ marker: m, place });
-  const into = (path: string, added: boolean, ...markers: Placed[]) => ({ path, added, markers });
+  const coded = (m: Marker, code: readonly string[]): Coded => ({ marker: m, code });
+  const into = (path: string, added: boolean, ...markers: Coded[]) => ({ path, added, markers });
+  /** The code of each marker of a source, as a move reads it. */
+  async function codes(grammar: GrammarId | null, source: string) {
+    return withCode(source, grammar, await scan(grammar, source)).map((entry) => entry.code);
+  }
 
-  it("a place is the marker's line and the next line that is not blank after it, trimmed", () => {
-    const rows = ['  x = 1  # noqa: E501', '', '   ', '\ty = 2 ', 'z = 3'];
-    expect(placeOf(rows, marker('noqa: E501', 1))).toBe('x = 1  # noqa: E501\ny = 2');
-    // At the end of the file the place is the marker's line alone.
-    expect(placeOf(['a = 0', 'b = 1  # noqa', '', ''], marker('noqa', 2))).toBe('b = 1  # noqa');
-    // A marker over several lines is followed by the line after its last one.
-    const wrapped = [
-      '[SuppressMessage("Design", "CA1031",',
-      '  Justification = "logged")]',
+  it.each([
+    ['comment', 'eslint-disable-next-line no-console'],
+    ['comment', 'eslint-disable-line'],
+    ['comment', 'stylelint-disable-line color-no-hex'],
+    ['comment', 'stylelint-disable-next-line color-no-hex'],
+    ['comment', 'nolint:errcheck'],
+    ['comment', 'NOLINT'],
+    ['comment', 'NOLINTNEXTLINE(bugprone-demo-check)'],
+    ['comment', '@ts-ignore'],
+    ['comment', '@ts-expect-error old API'],
+    ['comment', 'NOSONAR'],
+    ['comment', 'NOPMD'],
+    ['comment', 'nosec B101'],
+    ['comment', 'nosemgrep: demo.rules.eval'],
+    ['comment', 'lint:ignore SA1019 the old call is needed'],
+    ['comment', 'gitleaks:allow'],
+    ['comment', 'cppcheck-suppress nullPointer'],
+    ['comment', '@phpstan-ignore argument.type'],
+    ['comment', '@phpstan-ignore-line'],
+    ['comment', '@phpstan-ignore-next-line'],
+    ['comment', 'swiftlint:disable:next force_cast'],
+    ['comment', 'swiftlint:disable:this force_cast'],
+    ['comment', 'swiftlint:disable:previous force_cast'],
+    ['comment', 'ast-grep-ignore: no-demo-call'],
+    ['comment', 'trivy:ignore:AVD-DEMO-0001'],
+    ['annotation', '@SuppressWarnings("unchecked")'],
+    ['annotation', '@get:Suppress("UNUSED")'],
+    ['attribute', '[SuppressMessage("Design", "CA1031", MessageId = "demo")]'],
+    ['attribute', '[ExcludeFromCodeCoverage]'],
+  ] as const)('the %s `%s` reaches one line or one declaration (Ruling PF33)', (kind, text) => {
+    expect(isLineMarker(marker(text, 1, kind))).toBe(true);
+  });
+
+  it.each([
+    ['comment', 'eslint-disable no-console'],
+    ['comment', 'stylelint-disable color-no-hex'],
+    ['comment', 'NOLINTBEGIN(readability-*)'],
+    ['comment', '@ts-nocheck'],
+    ['comment', 'noqa: E501'],
+    ['comment', 'type: ignore'],
+    ['comment', 'rubocop:disable Style/DemoCop'],
+    ['comment', 'rubocop:todo Style/DemoCop'],
+    ['comment', 'swiftlint:disable force_cast'],
+    ['comment', 'lint:file-ignore ST1000 generated'],
+    ['comment', 'cppcheck-suppress-file nullPointer'],
+    ['comment', 'istanbul ignore next'],
+    ['comment', 'eslint no-console: off'],
+    ['comment', 'nolint because'],
+    ['annotation', '@file:Suppress("UNUSED")'],
+    ['annotation', '@SuppressWarnings(Names.ALL)'],
+    [
+      'attribute',
+      '[SuppressMessage("Design", "CA1031", Scope = "member", Target = "~M:Demo.Run")]',
+    ],
+    ['attribute', '[SuppressMessage("Design", "CA1031", Target = "~M:Demo.Run")]'],
+    ['pragma', '#pragma warning disable CS0618'],
+  ] as const)(
+    'the %s `%s` reaches a range, the whole file, or what cannot be read (Ruling PF33)',
+    (kind, text) => {
+      expect(isLineMarker(marker(text, 1, kind))).toBe(false);
+    },
+  );
+
+  it.each([
+    ['typescript', lines('run(1); // reviewed, NOSONAR'), ['run', '1']],
+    ['tsx', lines('// reviewed, NOSONAR', '@Component()', 'class Demo {}'), ['class', 'Demo']],
+    ['javascript', lines('/* reviewed, NOSONAR */ run(1);'), ['run', '1']],
+    [
+      'java',
+      lines('class A {', '  // reviewed, NOSONAR', '  @Deprecated', '  void run() {}', '}'),
+      ['void', 'run'],
+    ],
+    ['kotlin', lines('// reviewed, NOSONAR', '@Deprecated("old")', 'fun run() {}'), ['fun', 'run']],
+    [
+      'swift',
+      lines('// reviewed, NOSONAR', '@available(iOS 13, *)', 'func run() {}'),
+      ['func', 'run'],
+    ],
+    [
+      'csharp',
+      lines('class A {', '  // reviewed, NOSONAR', '  [Obsolete]', '  void Run() {}', '}'),
+      ['void', 'Run'],
+    ],
+    [
+      'go',
+      lines('package demo', '', 'func run() {', '\tload() // reviewed, NOSONAR', '}'),
+      ['load'],
+    ],
+    ['c', lines('void run(void) {', '  load(); // reviewed, NOSONAR', '}'), ['load']],
+    ['cpp', lines('void run() {', '  load(); /* reviewed, NOSONAR */', '}'), ['load']],
+    [
+      'php',
+      lines('<?php', '# reviewed, NOSONAR', '#[Deprecated]', 'function run() {}'),
+      ['function', 'run'],
+    ],
+    [
+      'python',
+      lines('# reviewed, nosec', '@app.get("/run")', 'def run():', '    pass'),
+      ['def', 'run'],
+    ],
+    ['ruby', lines('load(1) # reviewed, NOSONAR'), ['load', '1']],
+    ['html', lines('<!-- reviewed, NOSONAR -->', '<p>Run</p>'), ['p', 'Run', 'p']],
+    ['css', lines('/* reviewed, NOSONAR */', 'a { color: red; }'), ['a', 'color', 'red']],
+    [null, lines('// reviewed, NOSONAR', '#[derive(Debug)]', 'struct Demo;'), ['struct', 'Demo']],
+  ] as const)(
+    'in %s comments, annotations and attributes are no code (Ruling PF33)',
+    async (grammar, source, code) => {
+      expect(await codes(grammar, source)).toEqual([code]);
+    },
+  );
+
+  it("a marker's code is the code on its line, or else the next line that holds code (Ruling PF33)", async () => {
+    // A trailing comment: the code before it.
+    expect(await codes('python', lines('total = load(path)  # nosec', 'print(total)'))).toEqual([
+      ['total', 'load', 'path'],
+    ]);
+    // Code after the marker on its last line.
+    expect(await codes('typescript', lines('/* NOSONAR', ' */ run(2);', 'stop();'))).toEqual([
+      ['run', '2'],
+    ]);
+    // Blank lines, braces and comment lines are read through.
+    const ts = lines(
+      '// NOSONAR',
       '',
-      'void Run() {}',
-    ];
-    const attribute: Marker = { ...marker('[SuppressMessage]', 1), kind: 'attribute', lastLine: 2 };
-    expect(placeOf(wrapped, attribute)).toBe('[SuppressMessage("Design", "CA1031",\nvoid Run() {}');
+      '{',
+      '  // the reason',
+      '  /* and',
+      '     more */',
+      '  run(1);',
+    );
+    expect(await codes('typescript', [ts, '}'].join('\n'))).toEqual([['run', '1']]);
+    // So is a stack of attributes, also one over two lines, down to the declaration.
+    const cs = lines(
+      'class A {',
+      '  [SuppressMessage("Design", "CA1031")]',
+      '  [Obsolete(',
+      '    "Use B")]',
+      '  [return: NotNull]',
+      '  internal static object Foo(int a) => a;',
+      '}',
+    );
+    expect(await codes('csharp', cs)).toEqual([
+      ['internal', 'static', 'object', 'Foo', 'int', 'a', 'a'],
+    ]);
+    // A marker inside a list of attributes over two lines, where its own text is not written.
+    const list = lines(
+      'class A {',
+      '  [Obsolete, SuppressMessage("Design", "CA1031",',
+      '    Justification = "logged")]',
+      '  void Run() {}',
+      '}',
+    );
+    expect(await codes('csharp', list)).toEqual([['void', 'Run']]);
+    // A bracket inside a string does not close an annotation's arguments.
+    const java = lines(
+      'class A {',
+      '  @SuppressWarnings({',
+      '      "unchecked", "rawtypes"})',
+      '  @Tag("slow) path")',
+      '  void run() {}',
+      '}',
+    );
+    expect(await codes('java', java)).toEqual([['void', 'run']]);
+    // A marker is never its own code, also where it follows code over two lines.
+    expect(await codes('kotlin', '@Suppress("UNUSED") fun f(x: Int) = x')).toEqual([
+      ['fun', 'f', 'x', 'Int', 'x'],
+    ]);
+    const parameter = lines(
+      'class A {',
+      '  void run(@SuppressWarnings({',
+      '      "unused"}) int x) {}',
+      '}',
+    );
+    expect(await codes('java', parameter)).toEqual([['void', 'run']]);
+    // Nothing after the marker: no code.
+    expect(await codes('typescript', lines('run();', '// NOSONAR', '}'))).toEqual([[]]);
+  });
+
+  it('files without a grammar and prose files keep the words that are not comments (Ruling PF33)', async () => {
+    const tf = lines('#trivy:ignore:demo-check', 'resource "demo_bucket" "logs" {', '}');
+    expect(await codes(null, tf)).toEqual([['resource', '"demo_bucket"', '"logs"']]);
+    // A `#` starts a comment only after a blank; a URL keeps its `//`.
+    expect(await codes(null, 'curl https://demo.example/v1#top  # nosec')).toEqual([
+      ['curl', 'https', 'demo', 'example', 'v1', 'top'],
+    ]);
+    // Prose has no comments: the words before the marker are its code.
+    const prose = 'Call https://demo.example // or run demo # with DEMO123 gitleaks:allow';
+    expect(withCode(prose, 'prose', proseMarkers(prose)).map((entry) => entry.code)).toEqual([
+      ['Call', 'https', 'demo', 'example', 'or', 'run', 'demo', 'with', 'DEMO123'],
+    ]);
   });
 
   it('a marker over several lines knows its last line', async () => {
@@ -543,42 +725,120 @@ describe('markers moved with their code (Ruling PF32)', () => {
     expect(span(await scan('kotlin', kotlin))).toEqual([[1, 3]]);
   });
 
-  it('a kept file takes a deleted marker only at its place; an added file by its text alone', () => {
-    const deleted = [at(marker('noqa', 1), 'a = 1  # noqa\nb = 2')];
-    const elsewhere = at(marker('noqa', 4), 'c = 3  # noqa\nb = 2');
-    const same = at(marker('noqa', 4), 'a = 1  # noqa\nb = 2');
-    expect([...withoutMoved([into('k.py', false, elsewhere)], deleted)]).toEqual([
-      ['k.py', [marker('noqa', 4)]],
+  it('a kept file takes a deleted line marker only over code at least 80 % the same; an added file by its text alone (Ruling PF33)', () => {
+    expect(MOVE_SIMILARITY).toBe(0.8);
+    const gained = marker('NOSONAR', 4);
+    const from = (code: readonly string[]) => [coded(marker('NOSONAR', 1), code)];
+    const kept = (code: readonly string[], deleted: Coded[]) => [
+      ...withoutMoved([into('k.ts', false, coded(gained, code))], deleted),
+    ];
+    const method = from(['internal', 'static', 'void', 'Foo', 'int', 'a']);
+    // One token of six changed: a Dice of 10/12.
+    expect(kept(['private', 'static', 'void', 'Foo', 'int', 'a'], method)).toEqual([['k.ts', []]]);
+    // Two of six: 8/12.
+    expect(kept(['private', 'static', 'void', 'Bar', 'int', 'a'], method)).toEqual([
+      ['k.ts', [gained]],
     ]);
-    expect([...withoutMoved([into('k.py', false, same)], deleted)]).toEqual([['k.py', []]]);
-    expect([...withoutMoved([into('n.py', true, elsewhere)], deleted)]).toEqual([['n.py', []]]);
+    // Exactly 0.8 is enough: 8/10.
+    expect(kept(['a', 'b', 'c', 'd', 'f'], from(['a', 'b', 'c', 'd', 'e']))).toEqual([
+      ['k.ts', []],
+    ]);
+    // An added file takes it by its text alone.
+    const added = withoutMoved([into('n.ts', true, coded(gained, ['other']))], method);
+    expect([...added]).toEqual([['n.ts', []]]);
+  });
+
+  it('no code matches only no code (Ruling PF33)', () => {
+    const gained = marker('NOSONAR', 3);
+    const kept = (code: readonly string[], deleted: readonly string[]) => [
+      ...withoutMoved(
+        [into('k.ts', false, coded(gained, code))],
+        [coded(marker('NOSONAR', 9), deleted)],
+      ),
+    ];
+    expect(kept([], [])).toEqual([['k.ts', []]]);
+    expect(kept(['run'], [])).toEqual([['k.ts', [gained]]]);
+    expect(kept([], ['run'])).toEqual([['k.ts', [gained]]]);
+  });
+
+  it('a kept file never takes a marker that reaches a range or the whole file, whatever its code (Ruling PF33)', () => {
+    const code = ['run', '1'];
+    for (const gained of [
+      marker('eslint-disable no-console', 2),
+      marker('noqa', 2),
+      marker('istanbul ignore next', 2),
+      marker('#pragma warning disable', 2, 'pragma'),
+      marker('@file:Suppress("UNUSED")', 2, 'annotation'),
+    ]) {
+      const deleted = [coded({ ...gained, line: 7 }, code)];
+      expect([...withoutMoved([into('k', false, coded(gained, code))], deleted)]).toEqual([
+        ['k', [gained]],
+      ]);
+      expect([...withoutMoved([into('n', true, coded(gained, code))], deleted)]).toEqual([
+        ['n', []],
+      ]);
+    }
+  });
+
+  it('a gained marker takes the deleted copy whose code is the most like its own (Ruling PF33)', () => {
+    const deleted = [
+      coded(marker('NOSONAR', 1), ['a', 'b', 'c', 'd', 'e', 'x']),
+      coded(marker('NOSONAR', 9), ['a', 'b', 'c', 'd', 'e', 'f']),
+    ];
+    // The first matches both copies, the better one at 1.0; the second matches only the other.
+    const first = coded(marker('NOSONAR', 2), ['a', 'b', 'c', 'd', 'e', 'f']);
+    const second = coded(marker('NOSONAR', 6), ['a', 'b', 'c', 'd', 'e', 'x', 'y', 'z']);
+    expect([...withoutMoved([into('k.ts', false, first, second)], deleted)]).toEqual([
+      ['k.ts', []],
+    ]);
+  });
+
+  it('among added files a copy goes first to the one its code moved to, whatever the marker reaches (Ruling PF33)', () => {
+    const range = marker('eslint-disable no-console', 1);
+    const both = withoutMoved(
+      [into('a.ts', true, coded(range, ['other'])), into('b.ts', true, coded(range, ['load']))],
+      [coded(range, ['load'])],
+    );
+    expect([...both]).toEqual([
+      ['a.ts', [range]],
+      ['b.ts', []],
+    ]);
+  });
+
+  it('the code under many markers is read in one pass down the file (Ruling PF33)', () => {
+    // A scan from each marker would take minutes here, past the test's time limit.
+    const count = 50_000;
+    const text = [...Array.from({ length: count }, () => '// NOSONAR'), 'run(1);'].join('\n');
+    const markers = Array.from({ length: count }, (_, i) => marker('NOSONAR', i + 1));
+    const read = withCode(text, 'typescript', markers);
+    expect(read.every((entry) => entry.code.join() === 'run,1')).toBe(true);
   });
 
   it('moves with their code go to added files first, then to kept files; added files take what is left by text', () => {
-    const deleted = [at(marker('noqa', 1), 'P1'), at(marker('noqa', 5), 'P2')];
-    // The added file's copy sits over other code, the kept file's at P1: both are offset.
+    const deleted = [coded(marker('NOSONAR', 1), ['p1']), coded(marker('NOSONAR', 5), ['p2'])];
+    // The added file's copy sits over other code, the kept file's over p1: both are offset.
     const both = withoutMoved(
       [
-        into('n.py', true, at(marker('noqa', 3), 'P3')),
-        into('k.py', false, at(marker('noqa', 8), 'P1')),
+        into('n.ts', true, coded(marker('NOSONAR', 3), ['p3'])),
+        into('k.ts', false, coded(marker('NOSONAR', 8), ['p1'])),
       ],
       deleted,
     );
     expect([...both]).toEqual([
-      ['n.py', []],
-      ['k.py', []],
+      ['n.ts', []],
+      ['k.ts', []],
     ]);
-    // One copy at P1, wanted by an added and a kept file: the added file has it (Ruling PF31).
+    // One copy over p1, wanted by an added and a kept file: the added file has it (Ruling PF31).
     const one = withoutMoved(
       [
-        into('n.py', true, at(marker('noqa', 3), 'P1')),
-        into('k.py', false, at(marker('noqa', 8), 'P1')),
+        into('n.ts', true, coded(marker('NOSONAR', 3), ['p1'])),
+        into('k.ts', false, coded(marker('NOSONAR', 8), ['p1'])),
       ],
       deleted.slice(0, 1),
     );
     expect([...one]).toEqual([
-      ['n.py', []],
-      ['k.py', [marker('noqa', 8)]],
+      ['n.ts', []],
+      ['k.ts', [marker('NOSONAR', 8)]],
     ]);
   });
 });
@@ -617,6 +877,9 @@ describe('what an edited marker hides (Rulings PF29, PF31)', () => {
     ['nolint:golint,staticcheck // why', 'nolint', ['golint', 'staticcheck']],
     ['nolint', 'nolint', 'all'],
     ['nolint // why', 'nolint', 'all'],
+    // golangci-lint reads `all` as every linter (Ruling PF33).
+    ['nolint:all', 'nolint', 'all'],
+    ['nolint:errcheck,all // why', 'nolint', 'all'],
     [
       'NOLINTNEXTLINE(bugprone-demo-check, cert-demo)',
       'NOLINTNEXTLINE',
@@ -785,6 +1048,8 @@ describe('what an edited marker hides (Rulings PF29, PF31)', () => {
     expect(covered('nolint', 'nolint:errcheck')).toBe(true);
     expect(covered('nolint:errcheck', 'nolint')).toBe(false);
     expect(covered('nolint', 'nolint // why')).toBe(true);
+    expect(covered('nolint:all', 'nolint:errcheck')).toBe(true);
+    expect(covered('nolint:errcheck', 'nolint:all')).toBe(false);
     expect(covered('eslint-disable-next-line no-console', 'eslint-disable no-console')).toBe(false);
     expect(covered('noqa: E501', 'nosec')).toBe(false);
     // Swapping the category and the check id names another check.

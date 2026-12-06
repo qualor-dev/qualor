@@ -862,7 +862,7 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
   });
 });
 
-describe('markers edited in place or moved into an existing file (Rulings PF29, PF31, PF32)', () => {
+describe('markers edited in place or moved into an existing file (Rulings PF29, PF31, PF32, PF33)', () => {
   const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
 
   /** Sides of modified files, each a base and a head text, with `-U0` hunks from git itself. */
@@ -920,6 +920,12 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
     expect(await found({ 'demo/run.go': [go('//nolint:errcheck'), go('//nolint')] })).toEqual([
       ['demo/run.go', 4],
     ]);
+  });
+
+  it('nolint:all hides every linter: narrowed to one it hides nothing new; widened to it, it is new (Ruling PF33)', async () => {
+    const file = (from: string, to: string) => ({ 'demo/run.go': [go(from), go(to)] });
+    expect(await found(file('//nolint:all', '//nolint:errcheck'))).toEqual([]);
+    expect(await found(file('//nolint:errcheck', '//nolint:all'))).toEqual([['demo/run.go', 4]]);
   });
 
   it('a Java annotation that names fewer warnings is not new; one that names more is', async () => {
@@ -1146,6 +1152,85 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
     });
     expect(await moved({ deleted, kept: keep('  void Run() {}') })).toEqual([]);
     expect(await moved({ deleted, kept: keep('  void Other() {}') })).toEqual([['src/Keep.cs', 2]]);
+  });
+
+  /** A C# class with the lines given as its body, before and after the change. */
+  const csClass = (name: string, ...body: string[]) => rows(`static class ${name} {`, ...body, '}');
+
+  it('an attribute moved with its method into a kept file is not new when the method became private (Ruling PF33)', async () => {
+    const attribute = '  [SuppressMessage("Design", "CA1031", Justification = "logged")]';
+    const reported = await moved({
+      deleted: { 'src/Old.cs': csClass('Old', attribute, '  internal static void Foo(int a) {}') },
+      kept: {
+        'src/Keep.cs': [
+          csClass('Keep'),
+          csClass('Keep', attribute, '  private static void Foo(int a) {}'),
+        ],
+      },
+    });
+    expect(reported).toEqual([]);
+  });
+
+  it('a range marker moved with its next line into a kept file is new (Ruling PF33)', async () => {
+    const range = ['/* eslint-disable no-console */', "import { log } from './log';"];
+    const reported = await moved({
+      deleted: { 'src/old.ts': rows(...range, 'log(1);') },
+      kept: { 'src/keep.ts': [rows(range[1] ?? '', 'log(2);'), rows(...range, 'log(2);')] },
+    });
+    expect(reported).toEqual([['src/keep.ts', 1]]);
+  });
+
+  it.each([
+    ['a comment line', (code: string) => [disable, '  // remove with the next release', code]],
+    ['a brace', (code: string) => [disable, '  {', `  ${code}`, '  }']],
+  ])(
+    'a line marker over %s is read through to the code under it (Ruling PF33)',
+    async (_shape, body) => {
+      const deleted = { 'src/old.ts': fn('old', ...body('  console.log(load());')) };
+      const keep = (code: string) => ({ 'src/keep.ts': [fn('keep'), fn('keep', ...body(code))] });
+      expect(await moved({ deleted, kept: keep('  console.log(load());') })).toEqual([]);
+      expect(await moved({ deleted, kept: keep('  console.log(token);') })).toEqual([
+        ['src/keep.ts', 2],
+      ]);
+    },
+  );
+
+  it('a stack of two attributes moved with its method into a kept file is not new; over another method it is (Ruling PF33)', async () => {
+    const stack = [
+      '  [SuppressMessage("Design", "CA1031")]',
+      '  [SuppressMessage("Style", "IDE0060")]',
+    ];
+    const deleted = {
+      'src/Old.cs': csClass('Old', ...stack, '  internal static void Foo(int a) {}'),
+    };
+    const keep = (method: string) => ({
+      'src/Keep.cs': [csClass('Keep'), csClass('Keep', ...stack, method)],
+    });
+    expect(await moved({ deleted, kept: keep('  private static void Foo(int a) {}') })).toEqual([]);
+    expect(await moved({ deleted, kept: keep('  private static void Bar(string b) {}') })).toEqual([
+      ['src/Keep.cs', 2],
+    ]);
+  });
+
+  it('a SuppressMessage with a Scope and a Target moved into a kept file is new (Ruling PF33)', async () => {
+    const using = 'using System.Diagnostics.CodeAnalysis;';
+    const global =
+      '[assembly: SuppressMessage("Design", "CA1031", Scope = "member", Target = "~M:Demo.Worker.Run")]';
+    const reported = await moved({
+      deleted: { 'src/OldSuppressions.cs': rows(using, '', global) },
+      kept: { 'src/Suppressions.cs': [rows(using), rows(using, '', global)] },
+    });
+    expect(reported).toEqual([['src/Suppressions.cs', 3]]);
+  });
+
+  it('a gitleaks:allow moved into a kept prose file needs the words before it, comments included (Ruling PF33)', async () => {
+    const line = (value: string) => `Run demo # with ${value} gitleaks:allow`;
+    const deleted = { 'docs/old.md': rows('# Old', '', line('DEMO-KEY-1')) };
+    const keep = (value: string) => ({
+      'docs/keep.md': [rows('# Keep'), rows('# Keep', '', line(value))],
+    });
+    expect(await moved({ deleted, kept: keep('DEMO-KEY-1') })).toEqual([]);
+    expect(await moved({ deleted, kept: keep('OTHER-VALUE-XYZ') })).toEqual([['docs/keep.md', 3]]);
   });
 });
 

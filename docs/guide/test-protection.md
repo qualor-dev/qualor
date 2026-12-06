@@ -85,6 +85,8 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - It hides nothing new with fewer rules, a new reason, or a rule list where it had none:
   `//nolint:golint,staticcheck // why` to `//nolint:staticcheck // why`, or `//nolint` to
   `//nolint:errcheck`.
+- `all` names every rule in `nolint`, `rubocop:disable`, `rubocop:todo` and `swiftlint:disable`, as
+  the tools read it. So `//nolint:all` to `//nolint:errcheck` hides nothing new.
 - It hides more with a rule the old marker did not name, without the old marker's rule list, or
   with a wider directive: `eslint-disable-next-line` to `eslint-disable`.
 - The rules are read from ESLint and stylelint disable comments, `nolint`, `NOLINT`,
@@ -99,9 +101,19 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   rules cannot be read with confidence.
 - A marker that moves word for word from a file the change deletes into a file the change adds is
   not new.
-- A marker that moves from a deleted file into a file the change keeps must bring its code with it.
-  The deleted file must hold the marker's line and, after the marker, the next line that is not
-  blank. Otherwise the marker is new.
+- Only a marker that reaches one line or one declaration can move into a file the change keeps. It
+  moves only when the code under it moved too, at least 80 % the same. A marker that reaches a
+  range or the whole file is new there. So is a marker whose rules cannot be read.
+- These markers reach one line or one declaration: the `-line` and `-next-line` forms of
+  `eslint-disable` and `stylelint-disable`, `nolint`, `NOLINT`, `NOLINTNEXTLINE`, `@ts-ignore`,
+  `@ts-expect-error`, `NOSONAR`, `NOPMD`, `nosec`, `nosemgrep`, `lint:ignore`, `gitleaks:allow`,
+  `cppcheck-suppress`, `@phpstan-ignore` with its `-line` and `-next-line` forms, the `:next`,
+  `:this` and `:previous` forms of `swiftlint:disable`, `ast-grep-ignore` and `trivy:ignore`. So do
+  the annotations and attributes, except a Kotlin `@file:` annotation and a C# `[SuppressMessage]`
+  with a `Scope` or a `Target`.
+- The code under a marker is the code on its line. A marker alone on its line takes the next line
+  that holds code: blank lines, braces, comments, annotations and attributes do not count. Code is
+  compared by its names, keywords, numbers and strings, as test bodies are.
 - A marker moved between two files the change keeps is new.
 - When a file gains a copy of a marker it already had, the issue points at a copy on a line the
   change added, not at an older one.

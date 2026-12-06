@@ -3,7 +3,7 @@ import type { GrammarId } from '../parse/grammars';
 import { guardFinding, listed } from './findings';
 import { mapBaseLine } from './git';
 import type { TestUnit } from './tests';
-import { bodyTokens } from './tests/helpers';
+import { bodyTokens, counts, dice } from './tests/helpers';
 import { UNREADABLE_WORDS, type GuardChange, type Hunk, type TextSkip } from './types';
 
 export interface TestSide {
@@ -133,24 +133,6 @@ function byHead(a: Entry, b: Entry): number {
 
 function readable(s: TestSide | null): s is TestSide & { tests: TestUnit[] } {
   return s !== null && s.skipped === null && s.tests !== null;
-}
-
-function dice(
-  a: Map<string, number>,
-  aSize: number,
-  b: Map<string, number>,
-  bSize: number,
-): number {
-  if (aSize === 0 || bSize === 0) return 0;
-  let common = 0;
-  for (const [line, n] of a) common += Math.min(n, b.get(line) ?? 0);
-  return (2 * common) / (aSize + bSize);
-}
-
-function counts(items: readonly string[]): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const item of items) m.set(item, (m.get(item) ?? 0) + 1);
-  return m;
 }
 
 /** A base and a head entry that may be one test, with their score. */

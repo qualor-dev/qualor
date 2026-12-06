@@ -42,13 +42,13 @@ import {
   addedMarkers,
   isProse,
   markersIn,
-  placeOf,
   proseMarkers,
   suppressionFinding,
+  withCode,
   withoutMoved,
   withoutNarrowed,
+  type Coded,
   type Marker,
-  type Placed,
 } from './suppressions';
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
 import { extractTests, TEST_GRAMMARS } from './tests';
@@ -201,28 +201,27 @@ interface MarkerChange {
   added: Marker[];
 }
 
-/** Each marker with its place in the text (Ruling PF32). */
-function placed(text: string, markers: readonly Marker[]): Placed[] {
-  const lines = text.split(/\r?\n/);
-  return markers.map((marker) => ({ marker, place: placeOf(lines, marker) }));
+/** Each marker of a file's text with the code under it (Ruling PF33). */
+function coded(filePath: string, text: string, markers: readonly Marker[]): Coded[] {
+  return withCode(text, isProse(filePath) ? 'prose' : languageOf(filePath).grammar, markers);
 }
 
 /**
- * The markers of the files the change deletes, read at the merge base, each with its place: from
+ * The markers of the files the change deletes, read at the merge base, each with its code: from
  * the texts read already, the others read now. An unreadable file has none.
  */
 async function deletedMarkers(
   sides: GuardSides,
   parsers: Parsers,
   baseTexts: Texts,
-): Promise<Placed[]> {
+): Promise<Coded[]> {
   const paths = sides.changes.filter((c) => c.status === 'D').map((c) => c.path);
   const unread = paths.filter((p) => !baseTexts.has(p));
   const read =
     unread.length === 0 ? new Map<string, string | TextSkip>() : await sides.texts('base', unread);
   return paths.flatMap((p) => {
     const text = baseTexts.get(p) ?? read.get(p);
-    return text === undefined || isSkip(text) ? [] : placed(text, markersOf(parsers, p, text));
+    return text === undefined || isSkip(text) ? [] : coded(p, text, markersOf(parsers, p, text));
   });
 }
 
@@ -235,12 +234,12 @@ function addedFirst(a: MarkerChange, b: MarkerChange): number {
 }
 
 /**
- * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31, PF32). A
+ * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31 to PF33). A
  * file gains the markers its head has more of than its base. When the base already holds a
  * marker's text, the file's diff decides which copies the change wrote. A gained marker is not new
  * when the same place of the same hunk removes a marker that hides all it hides. Nor is a marker
- * that moves from a file the change deletes: by its text into a file the change adds, with its
- * place into a file the change keeps.
+ * that moves from a file the change deletes: by its text into a file the change adds, and into a
+ * file the change keeps only a line marker, with its code.
  */
 async function suppressionFindings(
   sides: GuardSides,
@@ -291,7 +290,7 @@ async function suppressionFindings(
       gaining.map((f) => ({
         path: f.change.path,
         added: f.change.status === 'A',
-        markers: placed(f.text, f.added),
+        markers: coded(f.change.path, f.text, f.added),
       })),
       deleted,
     );

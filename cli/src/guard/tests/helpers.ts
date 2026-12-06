@@ -56,14 +56,14 @@ export function bodyLines(value: string, braced = false): string[] {
     .filter((line) => line !== '');
 }
 
-/**
- * One body token: a string literal (triple-quoted, quoted or in backticks), a number, or a name,
- * which is an identifier or a keyword.
- */
-const TOKEN = String.raw`"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\x60(?:[^\x60\\]|\\[\s\S])*\x60|\d(?:\w|\.(?=\d))*|[\p{L}_$][\p{L}\p{N}_$]*`;
+/** A string literal: triple-quoted, quoted or in backticks. */
+export const STRING_LITERAL = String.raw`"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\x60(?:[^\x60\\]|\\[\s\S])*\x60`;
+/** One body token: a string literal, a number, or a name, which is an identifier or a keyword. */
+const TOKEN = String.raw`${STRING_LITERAL}|\d(?:\w|\.(?=\d))*|[\p{L}_$][\p{L}\p{N}_$]*`;
 /** A comment matches without the capture, so it is dropped; whatever matches nothing is skipped. */
 const SLASH_COMMENTS = new RegExp(String.raw`//[^\n]*|/\*[\s\S]*?(?:\*/|$)|(${TOKEN})`, 'gu');
 const HASH_COMMENTS = new RegExp(String.raw`#[^\n]*|(${TOKEN})`, 'gu');
+const TOKENS = new RegExp(TOKEN, 'gu');
 
 /**
  * The tokens of a body's lines (what the similarity pairing compares): names, keywords, numbers and
@@ -76,4 +76,29 @@ export function bodyTokens(lines: readonly string[], grammar: GrammarId | null):
   return Array.from(lines.join('\n').matchAll(pattern), (m) => m[1]).filter(
     (token): token is string => token !== undefined,
   );
+}
+
+/** The tokens of code whose comments are gone already, as `bodyTokens` reads them. */
+export function codeTokens(code: string): string[] {
+  return code.match(TOKENS) ?? [];
+}
+
+/** How often each item occurs. */
+export function counts(items: readonly string[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const item of items) m.set(item, (m.get(item) ?? 0) + 1);
+  return m;
+}
+
+/** The Dice score of two multisets, given with their sizes: 0 when one is empty. */
+export function dice(
+  a: Map<string, number>,
+  aSize: number,
+  b: Map<string, number>,
+  bSize: number,
+): number {
+  if (aSize === 0 || bSize === 0) return 0;
+  let common = 0;
+  for (const [line, n] of a) common += Math.min(n, b.get(line) ?? 0);
+  return (2 * common) / (aSize + bSize);
 }
