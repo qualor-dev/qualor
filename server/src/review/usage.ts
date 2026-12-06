@@ -34,9 +34,10 @@ import { storedPrompt, storedResult } from './usage-store';
 /*
  * What an AI review spends. Every call a review makes to the provider is one finished
  * `llm_requests` row of its own feature: `review` for the calls of a review run, `review-reply` for
- * those that answer a person's reply in a merge request (6I-4). The explain, triage and fix budgets
+ * those that answer a person's reply in a merge request (6I-4), `task-check` for those of the check
+ * of a merge request against its task. The explain, triage and fix budgets
  * never count them (`todayUsage`), and the review's budgets count nothing else, the two features
- * together. A row is written once the call has returned or failed, never as `queued` or `running`:
+ * together with the task check's. A row is written once the call has returned or failed, never as `queued` or `running`:
  * the sweep of the `llm` queue fails the rows that no job of that queue will finish, and these calls
  * have none.
  */
@@ -44,18 +45,31 @@ import { storedPrompt, storedResult } from './usage-store';
 export const REVIEW_FEATURE = 'review';
 /** The feature of the calls that answer a person's reply. */
 export const REVIEW_REPLY_FEATURE = 'review-reply';
+/** The feature of the calls of a task check. */
+export const TASK_CHECK_FEATURE = 'task-check';
 /** The features a review's day is counted over. */
-const REVIEW_FEATURES = [REVIEW_FEATURE, REVIEW_REPLY_FEATURE] as const;
+const REVIEW_FEATURES = [REVIEW_FEATURE, REVIEW_REPLY_FEATURE, TASK_CHECK_FEATURE] as const;
 export type ReviewFeature = (typeof REVIEW_FEATURES)[number];
 
 /**
  * What a call belongs to, by feature: the name the stored prompt and the log line give its id (a
  * review run's, or a reply's), and the log line.
  */
-const OWNER: Readonly<Record<ReviewFeature, { name: 'runId' | 'replyId'; logLine: string }>> = {
+const OWNER: Readonly<
+  Record<ReviewFeature, { name: 'runId' | 'replyId' | 'checkId'; logLine: string }>
+> = {
   review: { name: 'runId', logLine: 'AI review call finished' },
   'review-reply': { name: 'replyId', logLine: 'AI review reply call finished' },
+  'task-check': { name: 'checkId', logLine: 'Task check call finished' },
 };
+
+/** The part of Tokens per review that one task check may spend. */
+export const TASK_CHECK_SHARE = 0.2;
+
+/** The tokens one task check may spend: its share of Tokens per review, whole tokens. */
+export function taskCheckAllowance(maxTokensPerReview: number): number {
+  return Math.floor(TASK_CHECK_SHARE * maxTokensPerReview);
+}
 
 /**
  * The least a review call waits for its answer, in seconds. A review runs in the background and its
@@ -248,22 +262,47 @@ export async function reviewUsageToday(
 /**
  * What the running reviews of the organisation (or of one of its projects), but `exceptRunId`'s own,
  * may still spend: each counts `perReview` less what it has written as spent, and no less than 0.
- * No day filter: what a run still spends lands today, however long ago it started. A run that ended
+ * So does each running task check whose review run is not running (a check of its own job, or of
+ * a run that ended), but `exceptCheckId`'s own: it counts the check's allowance
+ * (`taskCheckAllowance`) less what it has spent. A check inside a running review job is not
+ * reserved again, the run's reservation covers it; for a minute it may be reserved twice, which errs
+ * on the side of spending less. No day filter: what a run still spends lands today, however long ago it started. A run that ended
  * reserves nothing, and so does one the sweep ended.
  */
 export async function reservedReviewTokens(
   db: Executor,
-  o: { organizationId: string; projectId?: string; exceptRunId: string; perReview: number },
+  o: {
+    organizationId: string;
+    projectId?: string;
+    exceptRunId: string;
+    perReview: number;
+    exceptCheckId?: string;
+  },
 ): Promise<number> {
+  const project = o.projectId === undefined ? sql`` : sql`AND r.project_id = ${o.projectId}`;
+  const checkProject = o.projectId === undefined ? sql`` : sql`AND c.project_id = ${o.projectId}`;
+  const exceptCheck = o.exceptCheckId === undefined ? sql`` : sql`AND c.id <> ${o.exceptCheckId}`;
+  const allowance = taskCheckAllowance(o.perReview);
   const rows = await db.execute<{ reserved: string }>(sql`
-    SELECT coalesce(sum(greatest(0, ${o.perReview}::bigint - (r.input_tokens + r.output_tokens))), 0)::bigint
-             AS reserved
-      FROM review_runs r
-      JOIN projects p ON p.id = r.project_id
-     WHERE p.organization_id = ${o.organizationId}
-       ${o.projectId === undefined ? sql`` : sql`AND r.project_id = ${o.projectId}`}
-       AND r.status = 'running'
-       AND r.id <> ${o.exceptRunId}`);
+    SELECT (
+      SELECT coalesce(sum(greatest(0, ${o.perReview}::bigint - (r.input_tokens + r.output_tokens))), 0)
+        FROM review_runs r
+        JOIN projects p ON p.id = r.project_id
+       WHERE p.organization_id = ${o.organizationId}
+         ${project}
+         AND r.status = 'running'
+         AND r.id <> ${o.exceptRunId}
+    ) + (
+      SELECT coalesce(sum(greatest(0, ${allowance}::bigint - (c.input_tokens + c.output_tokens))), 0)
+        FROM task_checks c
+        JOIN projects p ON p.id = c.project_id
+        LEFT JOIN review_runs rr ON rr.id = c.run_id
+       WHERE p.organization_id = ${o.organizationId}
+         ${checkProject}
+         AND c.status = 'running'
+         AND (rr.id IS NULL OR rr.status <> 'running')
+         ${exceptCheck}
+    ) AS reserved`);
   return Number(first(rows.rows).reserved);
 }
 

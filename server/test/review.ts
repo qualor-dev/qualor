@@ -283,11 +283,15 @@ export async function switchReviewOn(
 export type ReviewAnswer = string | ((request: RecordedLlmRequest) => string | Promise<string>);
 /** The answer of each role; a role left out answers that it found nothing. */
 export type ReviewScript = Partial<Record<ReviewRole, ReviewAnswer>>;
+/** The roles of a task check, which the fake model also answers, by their first lines. */
+export type TaskCheckRole = 'task-requirements' | 'task-trace';
 
 /** The tokens every scripted answer reports, so that a run has counts to add up. */
 export const REVIEW_CALL_USAGE = { input: 1_000, output: 100 } as const;
 
-const NOTHING_FOUND: Readonly<Record<ReviewRole, string>> = {
+const NOTHING_FOUND: Readonly<Record<ReviewRole | TaskCheckRole, string>> = {
+  'task-requirements': '{"requirements":[]}',
+  'task-trace': '{"rows":[],"outside":[]}',
   quality: '{"findings":[]}',
   tests: '{"findings":[]}',
   security: '{"findings":[]}',
@@ -302,6 +306,7 @@ const NOTHING_FOUND: Readonly<Record<ReviewRole, string>> = {
 };
 
 const ROLE_LINE = /^Qualor review: (quality|tests|security|performance|judge|verify)$/;
+const TASK_ROLE_LINE = /^Qualor task check: (requirements|trace)$/;
 
 /**
  * The system prompt of an Anthropic request: its text, or the text of its blocks, as a conversation's
@@ -320,6 +325,18 @@ function anthropicSystem(system: unknown): string | null {
  * (prompts.ts), in either provider's shape. Null for any other call.
  */
 export function reviewRoleOf(request: RecordedLlmRequest): ReviewRole | null {
+  const role = ROLE_LINE.exec(systemFirstLine(request))?.[1];
+  return role === undefined ? null : (role as ReviewRole);
+}
+
+/** The role a task check call is made for: `Qualor task check: <role>`. Null for any other call. */
+function taskCheckRoleOf(request: RecordedLlmRequest): TaskCheckRole | null {
+  const role = TASK_ROLE_LINE.exec(systemFirstLine(request))?.[1];
+  return role === undefined ? null : (`task-${role}` as TaskCheckRole);
+}
+
+/** The first line of the system prompt of a call, in either provider's shape; empty for none. */
+function systemFirstLine(request: RecordedLlmRequest): string {
   const json = request.json as {
     system?: unknown;
     messages?: { role?: unknown; content?: unknown }[];
@@ -328,9 +345,7 @@ export function reviewRoleOf(request: RecordedLlmRequest): ReviewRole | null {
     request.path === '/v1/messages'
       ? anthropicSystem(json?.system)
       : json?.messages?.find((message) => message.role === 'system')?.content;
-  if (typeof system !== 'string') return null;
-  const role = ROLE_LINE.exec(system.split('\n', 1)[0] ?? '')?.[1];
-  return role === undefined ? null : (role as ReviewRole);
+  return typeof system === 'string' ? (system.split('\n', 1)[0] ?? '') : '';
 }
 
 /**
@@ -340,9 +355,10 @@ export function reviewRoleOf(request: RecordedLlmRequest): ReviewRole | null {
  */
 export function reviewResponder(script: ReviewScript = {}): LlmResponder {
   return async (request) => {
-    const role = reviewRoleOf(request);
+    const role = reviewRoleOf(request) ?? taskCheckRoleOf(request);
     if (role === null) return { status: 400, body: { error: 'not a review call' } };
-    const answer = script[role];
+    // A task check call is answered with its empty answer: the script is the review roles'.
+    const answer = role === 'task-requirements' || role === 'task-trace' ? undefined : script[role];
     const text =
       typeof answer === 'function' ? await answer(request) : (answer ?? NOTHING_FOUND[role]);
     const { input, output } = REVIEW_CALL_USAGE;

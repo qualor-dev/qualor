@@ -118,6 +118,8 @@ describe('the room a call leaves for the model to think', () => {
       judge: 16_384,
       verify: 2_048,
       reply: 2_048,
+      'task-requirements': 4_096,
+      'task-trace': 8_192,
     });
   });
 

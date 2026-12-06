@@ -1,5 +1,6 @@
 import { cutAtGrapheme, SEVERITIES, type ScmProvider } from '@qualor/shared';
 import { AI_CATEGORIES, REPLY_VERDICTS, type ReplyVerdict } from '../db/schema';
+import { REQUIREMENTS_PROMPT, TRACE_PROMPT } from '../taskcheck/prompts';
 import type { IssueStatus } from '../tracking/plan';
 import {
   SCOPE_MARGIN,
@@ -455,6 +456,8 @@ export const SYSTEM_PROMPTS: Readonly<Record<ConversationRole, string>> = Object
   verify: VERIFY,
   // The prompt of an open AI finding that can be read: the one that allows every verdict.
   reply: replySystemPrompt({ verdicts: REPLY_VERDICTS, tools: true }),
+  'task-requirements': REQUIREMENTS_PROMPT,
+  'task-trace': TRACE_PROMPT,
 });
 
 // ─── The data ────────────────────────────────────────────────────────────────

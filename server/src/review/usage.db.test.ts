@@ -30,6 +30,7 @@ import {
   organizations,
   projects,
   reviewRuns,
+  taskChecks,
   type ReviewFailureReason,
   type ReviewSkipReason,
 } from '../db/schema';
@@ -78,6 +79,8 @@ import {
   reviewCallSettings,
   reviewSender,
   reviewUsageToday,
+  TASK_CHECK_FEATURE,
+  taskCheckAllowance,
   type ReviewCallRecord,
 } from './usage';
 
@@ -1718,6 +1721,43 @@ const port = 8080;
       expect((await reviewUsageToday(t.db, orgA)).reviews).toBe(1);
     });
 
+    it('task-check calls count against the organisation’s and the project’s day', async () => {
+      await insertRow({
+        feature: TASK_CHECK_FEATURE,
+        inputTokens: 700,
+        outputTokens: 70,
+        costMicroUsd: 90,
+      });
+      await insertRow({
+        feature: TASK_CHECK_FEATURE,
+        projectId: projectA2,
+        inputTokens: 300,
+        outputTokens: 30,
+        costMicroUsd: 10,
+      });
+      // Yesterday's, and another organisation's, are not today's.
+      await insertRow({
+        feature: TASK_CHECK_FEATURE,
+        inputTokens: 5_000,
+        createdAt: new Date(Date.now() - 24 * 3_600_000 - 60_000),
+      });
+      await insertRow({
+        feature: TASK_CHECK_FEATURE,
+        organizationId: orgB,
+        projectId: projectB,
+        inputTokens: 9_000,
+      });
+      expect(await reviewUsageToday(t.db, orgA)).toEqual({
+        tokens: 1_100,
+        costMicroUsd: 100,
+        reviews: 0,
+      });
+      expect(await reviewUsageToday(t.db, orgA, projectA1)).toMatchObject({ tokens: 770 });
+      expect(await reviewUsageToday(t.db, orgA, projectA2)).toMatchObject({ tokens: 330 });
+      // Not the day of explain, triage and fix.
+      expect(await todayUsage(t.db, orgA)).toMatchObject({ tokens: 0 });
+    });
+
     const DAY = 24 * 3_600_000;
     const yesterday = () => new Date(Date.now() - DAY - 60_000);
 
@@ -1949,7 +1989,7 @@ const port = 8080;
         .where(eq(reviewRuns.id, run.id));
       return run;
     };
-    const reserved = (o: { projectId?: string; exceptRunId: string }) =>
+    const reserved = (o: { projectId?: string; exceptRunId: string; exceptCheckId?: string }) =>
       reservedReviewTokens(t.db, { organizationId: orgA, perReview: PER_REVIEW, ...o });
     const clear = () =>
       t.db
@@ -1957,6 +1997,66 @@ const port = 8080;
         .set({ status: 'superseded', finishedAt: new Date() })
         .where(eq(reviewRuns.status, 'running'));
     beforeEach(clear);
+    afterEach(async () => {
+      await t.db.delete(taskChecks);
+    });
+    /** A check of a fresh merge request branch of the project, of the run (or of none). */
+    const checkWith = async (
+      projectId: string,
+      status: 'running' | 'done',
+      runId: string | null,
+      spent: [number, number] = [0, 0],
+    ) => {
+      branchCount += 1;
+      const branchId = first(
+        await t.db
+          .insert(branches)
+          .values({ projectId, kind: 'merge_request', name: `check-${branchCount}` })
+          .returning(),
+      ).id;
+      const analysisId = first(await t.db.insert(analyses).values({ projectId }).returning()).id;
+      return first(
+        await t.db
+          .insert(taskChecks)
+          .values({
+            projectId,
+            branchId,
+            analysisId,
+            runId,
+            status,
+            inputTokens: spent[0],
+            outputTokens: spent[1],
+          })
+          .returning(),
+      );
+    };
+
+    it('a running check-only check is reserved and one inside a running review run is not reserved again', async () => {
+      const allowance = taskCheckAllowance(PER_REVIEW);
+      expect(allowance).toBe(60_000);
+      const me = await newRun(projectA1, 'running', new Date());
+      const running = await newRun(projectA2, 'running', new Date());
+      const ended = await newRun(projectA2, 'done', new Date());
+      // Inside a running run: the run's own reservation covers it.
+      await checkWith(projectA2, 'running', running.id, [10_000, 0]);
+      expect(await reserved({ exceptRunId: me.id })).toBe(PER_REVIEW);
+      // Check-only: no run, or a run that is not running.
+      const alone = await checkWith(projectA2, 'running', null, [20_000, 5_000]);
+      await checkWith(projectA1, 'running', ended.id);
+      // A check that ended reserves nothing, and so does one that spent more than its allowance.
+      await checkWith(projectA1, 'done', null);
+      await checkWith(projectA1, 'running', null, [100_000, 1]);
+      // Another organisation's.
+      await checkWith(projectB, 'running', null);
+      expect(await reserved({ exceptRunId: me.id })).toBe(PER_REVIEW + 35_000 + allowance);
+      expect(await reserved({ projectId: projectA1, exceptRunId: me.id })).toBe(allowance);
+      expect(
+        await reserved({ projectId: projectA2, exceptRunId: me.id, exceptCheckId: alone.id }),
+      ).toBe(PER_REVIEW);
+      expect(await reserved({ exceptRunId: me.id, exceptCheckId: alone.id })).toBe(
+        PER_REVIEW + allowance,
+      );
+    });
 
     it('a running review of the organisation reserves Tokens per review less what it has written', async () => {
       await runWith(projectA1, [80_000, 20_000]);

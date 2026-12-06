@@ -421,7 +421,9 @@ function expectRolePrompt(role: ReviewRole): void {
 describe('the review prompts', () => {
   it('every prompt starts with its role line, holds no placeholder, names its JSON keys and stays under 10 000 characters', () => {
     // The reply role is the conversation of a person's reply, not part of a review: its prompt is tested below.
-    expect(Object.keys(SYSTEM_PROMPTS).sort()).toEqual([...ROLES, 'reply'].sort());
+    expect(Object.keys(SYSTEM_PROMPTS).sort()).toEqual(
+      [...ROLES, 'reply', 'task-requirements', 'task-trace'].sort(),
+    );
     for (const role of ROLES) expectRolePrompt(role);
     // The verifier is given only its finding: it is told that the instructions, the analyzer
     // findings and the scope were settled before it, and not to take the instructions from the

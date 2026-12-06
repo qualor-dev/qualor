@@ -123,6 +123,8 @@ export const REVIEW_OUTPUT_TOKENS: Readonly<Record<ConversationRole, number>> = 
   judge: 16_384,
   verify: 2_048,
   reply: 2_048,
+  'task-requirements': 4_096,
+  'task-trace': 8_192,
 });
 export const ANSWER_CHARS_PER_TOKEN = 4;
 /** The longest answer of a role that is read, in characters: four for each token it may write. */
