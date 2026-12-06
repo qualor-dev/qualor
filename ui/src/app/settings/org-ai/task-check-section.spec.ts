@@ -111,6 +111,29 @@ describe('TaskCheckSection (Task check, TC-3 Task 9)', () => {
     expect(buttons(root)).toEqual([]);
   });
 
+  it('offers only Switch off while AI review is off and Task check is stored on', async () => {
+    const { server, fake } = setup({
+      ...OPTIONS,
+      organizations: {},
+      taskChecks: {
+        [ORG_ID]: { enabled: true, consentFor: A, jiraProjects: [{ id: PAY.id, key: PAY.key }] },
+      },
+    });
+    const { fixture, root } = await render(fake);
+    expect(text(root.querySelector('.sec-chips .badge'))).toBe('Paused');
+    expect(text(root.querySelector('#task-check-needs-review'))).toBe(
+      'Task check works where AI review is on. Switch on AI review first.',
+    );
+    // No Switch on, Confirm or Change: only the way out.
+    expect(buttons(root)).toEqual(['Switch off']);
+    await click(fixture, button(root, 'Switch off'));
+    expect(bodies(server)).toEqual([
+      { enabled: false, jiraProjects: [{ id: PAY.id, key: PAY.key }] },
+    ]);
+    expect(text(root.querySelector('.sec-chips .badge'))).toBe('Off');
+    expect(buttons(root)).toEqual([]);
+  });
+
   it('lists the sources the organisation has, Jira always, and the fallback', async () => {
     const { fake } = setup({ ...OPTIONS, jiraSite: null, scmSources: ['github', 'azure'] });
     const { root } = await render(fake);

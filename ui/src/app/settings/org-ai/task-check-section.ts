@@ -60,7 +60,8 @@ type Mode = 'on' | 'jira';
  * with the AI review. It shows the saved settings only, as `review` carries them, and every
  * change is one `PUT …/ai/review/task-check` whose answer goes up through `changed`.
  *
- * - No button while the saved AI review is not on: Task check runs on top of it.
+ * - Task check runs on top of AI review: while the saved review is not on, there is no Switch on,
+ *   Confirm or Change. A Task check stored on, paused meanwhile, still offers Switch off (S26).
  * - Switching on (or confirming again after the provider changed) opens a dialog with the notice
  *   word for word; its Confirm sends the provider shown as the acknowledgement. The same 409s as
  *   AI review's (consent required, provider changed) read the settings again and ask again.
@@ -117,7 +118,7 @@ export class TaskCheckSection {
 
   protected readonly taskCheck = computed(() => this.review().taskCheck);
   protected readonly host = computed(() => this.review().provider?.host ?? '');
-  /** Task check runs on top of AI review: nothing to change while the saved review is off. */
+  /** Task check runs on top of AI review: only Switch off while the saved review is off. */
   protected readonly reviewOn = computed(() => this.review().enabled);
   protected readonly jira = computed(
     () => this.taskCheck().sources.find((source) => source.kind === 'jira') ?? null,

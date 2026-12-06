@@ -20,14 +20,16 @@
     </div>
   }
 
-  <!-- Without AI review on there is nothing to switch: it says so, and offers no button. -->
+  <!-- Without AI review on there is nothing to switch on: it says so. A Task check stored on, paused
+       meanwhile, can still be switched off (S26). -->
   @if (!reviewOn()) {
     <div class="setting-row full-row">
       <p id="task-check-needs-review" class="hint" i18n="@@taskCheck.needsReview">
         Task check works where AI review is on. Switch on AI review first.
       </p>
     </div>
-  } @else if (confirmPending() || onLabel() || taskCheck().enabled) {
+  }
+  @if (confirmPending() || onLabel() || taskCheck().enabled) {
     <div class="setting-actions">
       @if (confirmPending()) {
         <span id="task-check-paused" class="foot-status" i18n="@@taskCheck.paused"

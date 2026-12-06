@@ -259,6 +259,38 @@ describe('Task check settings, the Jira project picker and the audit (TC-3)', ()
     expect(without.json()).toMatchObject({ code: 'TASK_CHECK_NEEDS_REVIEW' });
   });
 
+  it('PUT enabled false while AI review is off switches a paused Task check off, keeping its consent and Jira list', async () => {
+    expect((await putTaskCheck(onBody({ jiraProjects: [QUAL] }))).statusCode).toBe(200);
+    const { consent } = reviewSettingsOf(await readLlmSettings(h.ctx.db), org).taskCheck;
+    expect(consent).not.toBeNull();
+    const reviewOff = await h.ctx.app.inject({
+      method: 'PUT',
+      url: `/api/v0/organizations/${org}/ai/review`,
+      headers: h.orgAdmin.headers,
+      payload: {
+        enabled: false,
+        scope: 'all',
+        projectIds: [],
+        budgets: { ...DEFAULT_REVIEW.budgets },
+      },
+    });
+    expect(reviewOff.statusCode, reviewOff.body).toBe(200);
+    // Paused: still enabled, not active.
+    expect(reviewOff.json().taskCheck).toMatchObject({ enabled: true, active: false });
+    const off = await putTaskCheck({ enabled: false, jiraProjects: [QUAL] });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.json().taskCheck).toMatchObject({
+      enabled: false,
+      active: false,
+      jiraProjects: [QUAL],
+    });
+    expect(reviewSettingsOf(await readLlmSettings(h.ctx.db), org).taskCheck).toEqual({
+      enabled: false,
+      consent,
+      jiraProjects: [QUAL],
+    });
+  });
+
   it('PUT stores the Jira projects once per id and audits their keys', async () => {
     const before = (await events()).length;
     const res = await putTaskCheck(
