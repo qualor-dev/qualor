@@ -119,8 +119,8 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   hides nothing new.
 - Any other marker's edit is new, such as a coverage comment's. So is the edit of a marker whose
   rules cannot be read with confidence.
-- A marker that moves word for word from a file the change deletes into a file it adds is not new.
-  Moved into a file that already existed, it is new.
+- A marker moved into a file the change adds is new, unless git sees the two files as a rename.
+  Then the file is compared with its old path.
 - When a file gains a copy of a marker it already had, the issue points at a copy on a line the
   change added, not at an older one.
 - A message shows the first 80 characters of each marker.
@@ -359,8 +359,6 @@ paths of the merge base and of the head both count, so a renamed or deleted file
   place reaches more. Examples: a `//nolint` moved from the end of a line to a line of its own, a
   range-opening comment moved up, `# noqa: E501` rewritten as `# ruff: noqa: E501`, a C# attribute
   given an `assembly:` target.
-- A marker moved from a file the change deletes into a file it adds is matched by its words alone,
-  so it may sit over other code there.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.

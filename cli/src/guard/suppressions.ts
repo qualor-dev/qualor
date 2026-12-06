@@ -482,30 +482,6 @@ export function addedMarkers(
   return byLine.filter((marker) => kept.has(marker));
 }
 
-/**
- * Rulings PF20, PF34: markers that move from a file the change deletes into a file it adds are not
- * new. The deleted files' markers offset the same texts among the added files' new markers, as one
- * multiset across the change: the added files in path order, each in line order. A marker moved
- * into a file the change keeps is new.
- */
-export function withoutMoved(
-  added: ReadonlyMap<string, readonly Marker[]>,
-  deleted: readonly Marker[],
-): Map<string, Marker[]> {
-  const remaining = textCounts(deleted);
-  const kept = new Map<string, Marker[]>();
-  for (const path of [...added.keys()].sort()) {
-    const markers: Marker[] = [];
-    for (const marker of added.get(path) ?? []) {
-      const left = remaining.get(marker.text) ?? 0;
-      if (left > 0) remaining.set(marker.text, left - 1);
-      else markers.push(marker);
-    }
-    kept.set(path, markers);
-  }
-  return kept;
-}
-
 /** What a marker hides, as its tool reads it: the directive, and the rules it names or `all`. */
 export interface Reach {
   directive: string;

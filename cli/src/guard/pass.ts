@@ -44,7 +44,6 @@ import {
   markersIn,
   proseMarkers,
   suppressionFinding,
-  withoutMoved,
   withoutNarrowed,
   type Marker,
 } from './suppressions';
@@ -198,31 +197,12 @@ interface MarkerChange {
 }
 
 /**
- * The markers of the files the change deletes, read at the merge base: from the texts read
- * already, the others read now. An unreadable file has none.
- */
-async function deletedMarkers(
-  sides: GuardSides,
-  parsers: Parsers,
-  baseTexts: Texts,
-): Promise<Marker[]> {
-  const paths = sides.changes.filter((c) => c.status === 'D').map((c) => c.path);
-  const unread = paths.filter((p) => !baseTexts.has(p));
-  const read =
-    unread.length === 0 ? new Map<string, string | TextSkip>() : await sides.texts('base', unread);
-  return paths.flatMap((p) => {
-    const text = baseTexts.get(p) ?? read.get(p);
-    return text === undefined || isSkip(text) ? [] : markersOf(parsers, p, text);
-  });
-}
-
-/**
  * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31, PF32, PF34,
- * PF37, PF38). A file gains the markers its head has more of than its base. When the base already
- * holds a marker's text, the file's diff decides which copies the change wrote. A gained marker is
- * not new when the same place of the same hunk, with the same text before the marker, removes a
- * marker that hides all it hides. Nor is a marker that moves word for word from a file the change
- * deletes into a file it adds. A marker moved into a file the change keeps is new.
+ * PF37, PF38, PF40). A file gains the markers its head has more of than its base. When the base
+ * already holds a marker's text, the file's diff decides which copies the change wrote. A gained
+ * marker is not new when the same place of the same hunk, with the same text before the marker,
+ * removes a marker that hides all it hides. A marker moved into another file is new, unless git
+ * pairs the two files as a rename: then the file is compared with its old path.
  */
 async function suppressionFindings(
   sides: GuardSides,
@@ -263,16 +243,6 @@ async function suppressionFindings(
       const lost = addedMarkers(f.head, f.base, (line) => removedAtBase(fileHunks, line));
       f.added = withoutNarrowed(added, lost, fileHunks);
     }
-  }
-
-  // The deleted files are read only when an added file has markers that may have moved.
-  const additions = files.filter((f) => f.change.status === 'A' && f.added.length > 0);
-  if (additions.length > 0) {
-    const kept = withoutMoved(
-      new Map(additions.map((f) => [f.change.path, f.added])),
-      await deletedMarkers(sides, parsers, o.baseTexts),
-    );
-    for (const f of additions) f.added = kept.get(f.change.path) ?? f.added;
   }
   return files.flatMap((f) => suppressionFinding(f.change.path, f.added, sides.headFiles) ?? []);
 }

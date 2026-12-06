@@ -592,7 +592,7 @@ describe('a test file made unreadable (Ruling P45)', () => {
   });
 });
 
-describe('suppressions in prose, moved between files or copied (Rulings PF17, PF20)', () => {
+describe('suppressions in prose, moved between files or copied (Rulings PF17, PF20, PF40)', () => {
   const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
   /** The paths each call of `texts` asked for. */
   const asked = (texts: ReturnType<typeof vi.fn>): unknown[] =>
@@ -637,7 +637,7 @@ describe('suppressions in prose, moved between files or copied (Rulings PF17, PF
     ]);
   });
 
-  it('an annotation moved from a deleted file into an added file is not new; a new one there is', async () => {
+  it('an annotation moved from a deleted file into an added file is new, like one written there (Ruling PF40)', async () => {
     const result = await guardFindings(
       sides({
         changes: [
@@ -671,49 +671,25 @@ describe('suppressions in prose, moved between files or copied (Rulings PF17, PF
       expect.objectContaining({
         ruleId: 'suppression-added',
         message:
-          'This change adds an annotation that hides findings: `@SuppressWarnings("rawtypes")`.',
-        location: { path: 'src/Fresh.java', startLine: 5 },
+          'This change adds 2 markers that hide findings: `@SuppressWarnings("unchecked")` and `@SuppressWarnings("rawtypes")`.',
+        location: { path: 'src/Fresh.java', startLine: 2 },
       }),
     ]);
   });
 
-  it('a deleted marker offsets one copy among the added files, in path order, and none in a modified file', async () => {
-    const marker = '// @ts-ignore';
-    const result = await guardFindings(
-      sides({
-        changes: [
-          { status: 'D', path: 'src/old.ts', from: null },
-          { status: 'A', path: 'src/a.ts', from: null },
-          { status: 'A', path: 'src/b.ts', from: null },
-          { status: 'M', path: 'src/c.ts', from: null },
-        ],
-        headFiles: new Set(['src/a.ts', 'src/b.ts', 'src/c.ts']),
-        base: { 'src/old.ts': rows(marker, 'f();'), 'src/c.ts': rows('g();') },
-        head: {
-          'src/a.ts': rows(marker, 'f();'),
-          'src/b.ts': rows(marker, 'h();'),
-          'src/c.ts': rows(marker, 'g();'),
-        },
-      }),
-      await testParsers(),
-    );
-    expect(result.findings.map((f) => f.location?.path)).toEqual(['src/b.ts', 'src/c.ts']);
-  });
-
-  it('reads a deleted file only when the change adds a file with markers', async () => {
+  it('reads no deleted file for its markers (Ruling PF40)', async () => {
     const over = sides({
       changes: [
         { status: 'D', path: 'src/old.ts', from: null },
-        { status: 'A', path: 'src/plain.ts', from: null },
-        { status: 'M', path: 'src/c.ts', from: null },
+        { status: 'A', path: 'src/fresh.ts', from: null },
       ],
-      headFiles: new Set(['src/plain.ts', 'src/c.ts']),
-      base: { 'src/old.ts': rows('// @ts-ignore', 'f();'), 'src/c.ts': rows('g();') },
-      head: { 'src/plain.ts': rows('h();'), 'src/c.ts': rows('// @ts-ignore', 'g();') },
+      headFiles: new Set(['src/fresh.ts']),
+      base: { 'src/old.ts': rows('// @ts-ignore', 'f();') },
+      head: { 'src/fresh.ts': rows('// @ts-ignore', 'f();') },
     });
     const texts = vi.fn(over.texts);
     const result = await guardFindings({ ...over, texts }, await testParsers());
-    expect(result.findings.map((f) => f.location?.path)).toEqual(['src/c.ts']);
+    expect(result.findings.map((f) => f.location?.path)).toEqual(['src/fresh.ts']);
     expect(asked(texts)).not.toContain('src/old.ts');
   });
 
@@ -809,38 +785,9 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
     const result = await guardFindings(prose(file, added), await testParsers());
     expect(result.findings).toEqual([]);
   });
-
-  it('a prose file moved by delete and add keeps the offset for gitleaks:allow; a new one there is reported', async () => {
-    const result = await guardFindings(
-      sides({
-        changes: [
-          { status: 'D', path: 'docs/old-setup.md', from: null },
-          { status: 'A', path: 'guide/setup.md', from: null },
-        ],
-        headFiles: new Set(['guide/setup.md']),
-        base: { 'docs/old-setup.md': rows('Sample settings', allow) },
-        head: {
-          'guide/setup.md': rows(
-            'Sample settings, reworded',
-            allow,
-            '',
-            'A second sample, also gitleaks:allow',
-          ),
-        },
-      }),
-      await testParsers(),
-    );
-    expect(result.findings).toEqual([
-      expect.objectContaining({
-        ruleId: 'suppression-added',
-        message: 'This change adds a marker that hides findings: `gitleaks:allow`.',
-        location: { path: 'guide/setup.md', startLine: 4 },
-      }),
-    ]);
-  });
 });
 
-describe('markers edited in place or moved into an existing file (Rulings PF29, PF31 to PF34, PF37, PF38)', () => {
+describe('markers edited in place or moved into another file (Rulings PF29, PF31 to PF34, PF37, PF38, PF40)', () => {
   const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
 
   /** Sides of modified files, each a base and a head text, with `-U0` hunks from git itself. */
@@ -1263,12 +1210,32 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
     ]);
   });
 
-  it("a file the change adds still takes a deleted file's marker by its text alone", async () => {
-    const reported = await moved({
-      deleted: { 'src/old.ts': fn('old', disable, "  console.log('old');") },
-      added: { 'src/fresh.ts': fn('fresh', disable, '  console.log(token);') },
+  it('a marker moved from a deleted file into an added file is new, over other code too (Ruling PF40)', async () => {
+    // The probe of the final review (I6): a blanket disable of a deleted file lands over new code.
+    const blanket = await moved({
+      deleted: { 'gen/old.js': rows('/* eslint-disable */', 'module.exports = 1;') },
+      added: { 'src/fresh.ts': rows('/* eslint-disable */', 'export const v = run(input);') },
     });
-    expect(reported).toEqual([]);
+    expect(blanket).toEqual([['src/fresh.ts', 1]]);
+    const same = await moved({
+      deleted: { 'src/old.ts': fn('old', disable, "  console.log('old');") },
+      added: { 'src/fresh.ts': fn('old', disable, "  console.log('old');") },
+    });
+    expect(same).toEqual([['src/fresh.ts', 2]]);
+  });
+
+  it('a file git pairs as a rename, its marker unchanged, reports nothing (Ruling PF40)', async () => {
+    const run = fn('run', disable, '  console.log(load());');
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'R', path: 'src/new.ts', from: 'src/old.ts' }],
+        headFiles: new Set(['src/new.ts']),
+        base: { 'src/old.ts': run },
+        head: { 'src/new.ts': run },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings).toEqual([]);
   });
 });
 

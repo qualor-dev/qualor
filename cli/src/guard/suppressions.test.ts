@@ -11,7 +11,6 @@ import {
   proseMarkers,
   reachOf,
   suppressionFinding,
-  withoutMoved,
   withoutNarrowed,
   type Marker,
 } from './suppressions';
@@ -433,7 +432,7 @@ describe('long markers match by their whole text', () => {
   });
 });
 
-describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
+describe('prose and copied markers (Rulings PF17, PF20)', () => {
   const marker = (text: string, line: number): Marker => ({
     text,
     line,
@@ -485,19 +484,6 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
     expect(addedMarkers([marker('noqa', 2)], [marker('noqa', 2)], (line) => line === 2)).toEqual(
       [],
     );
-  });
-
-  it('the markers of deleted files offset the same texts in the added files, in path order', () => {
-    const added = new Map([
-      ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
-      ['src/a.ts', [marker('noqa', 7)]],
-    ]);
-    const kept = withoutMoved(added, [marker('noqa', 1), marker('nosec', 3)]);
-    expect([...kept]).toEqual([
-      ['src/a.ts', []],
-      ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
-    ]);
-    expect(withoutMoved(added, [])).toEqual(added);
   });
 });
 
