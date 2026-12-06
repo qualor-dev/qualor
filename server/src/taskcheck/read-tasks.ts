@@ -15,9 +15,11 @@ import {
   jiraKeysFor,
   normalizeNewlines,
   TASK_BODY_CHARS,
+  TASK_KEY_CHARS,
   TASK_TITLE_CHARS,
 } from './text';
 import {
+  MAX_JIRA_KEYS,
   MAX_TASKS,
   type MergeRequestText,
   type NotReadTask,
@@ -85,9 +87,9 @@ type Outcome = { kind: 'task'; task: RawTask } | { kind: 'named'; task: NotReadT
  * The merge request's title and description and the tasks linked to it, read with the
  * organisation's connections under the access rules (design §7.2), every text cut and masked with
  * `deps.mask`. The provider's tasks come first, then the Jira keys; the first {@link MAX_TASKS} are
- * read. Any other linked task is named by its key with the reason it was not read, never with its
- * title. The read fails as a whole (ruling R8) when the project has no usable SCM connection, its
- * merge request cannot be read, or a text cannot be masked.
+ * read. Any other linked task is named by its key (cut at {@link TASK_KEY_CHARS}) with the reason
+ * it was not read, never with its title. The read fails as a whole (ruling R8) when the project has
+ * no usable SCM connection, its merge request cannot be read, or a text cannot be masked.
  */
 export async function readTaskSources(
   deps: TaskSourcesDeps,
@@ -141,9 +143,14 @@ export async function readTaskSources(
     kind: 'read',
     mergeRequest,
     tasks,
-    notRead: [...scm.named, ...jira.named, ...failed, ...overLimit],
+    notRead: [...scm.named, ...jira.named, ...failed, ...overLimit].map(boundedKey),
     problems: [scm.problem, jira.problem].filter((problem) => problem !== null),
   };
+}
+
+/** Ruling S25: a key is named cut at {@link TASK_KEY_CHARS}, whatever its source gave. */
+function boundedKey(task: NotReadTask): NotReadTask {
+  return { ...task, key: cutTo(task.key, TASK_KEY_CHARS).text };
 }
 
 /**
@@ -290,7 +297,8 @@ function mergeRequestOf(read: {
 
 /**
  * The Jira keys to read, only with Jira projects ticked: GitLab's external keys first, then the
- * ticked projects' keys in the source branch's name, the title and the description, once each. An
+ * ticked projects' keys in the source branch's name, the title and the description, once each.
+ * The first {@link MAX_JIRA_KEYS} are kept and the others left out without a name (ruling S25). An
  * external key of a project that is not ticked is named `jira_not_allowed`, and so is every
  * external key when none is ticked. Keys to read and no Jira connection to read them with: the
  * problem `no_jira_connection`, and GitLab's external keys are named for it.
@@ -313,7 +321,7 @@ async function jiraPlaces(
   const inText = [target.sourceBranch ?? '', scm.title, scm.description].flatMap((text) =>
     jiraKeysFor(text, ticked),
   );
-  const keys = [...new Set([...external, ...inText])];
+  const keys = [...new Set([...external, ...inText])].slice(0, MAX_JIRA_KEYS);
   if (keys.length === 0) return { places: [], named, problem: null };
   const reader = await jiraReader(deps.db, target.organizationId, deps.jira);
   if (reader === null) {

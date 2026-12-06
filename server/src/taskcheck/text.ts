@@ -1,5 +1,7 @@
 /** A task title is cut at this many characters. */
 export const TASK_TITLE_CHARS = 255;
+/** A key named among the tasks not read is cut at this many characters. */
+export const TASK_KEY_CHARS = 255;
 /** A task body is cut at this many characters. */
 export const TASK_BODY_CHARS = 12_000;
 /** The converter reads at most this many characters of HTML. */

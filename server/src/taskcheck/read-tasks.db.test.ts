@@ -565,6 +565,34 @@ describe('readTaskSources (Task check, TC-3 Task 8)', () => {
     ]);
   });
 
+  it('Jira: of more than 20 keys the first 20 count: 3 are read, 17 named over_limit, the rest left out', async () => {
+    const keys = Array.from({ length: 25 }, (_, i) => `PROJ-${i + 1}`);
+    gitlabMergeRequest(13, { title: 'Many keys', description: keys.join(' ') });
+    jira.clearRequests();
+    const result = readOf(await read(gitlabProject, '13', { allowedJiraProjects: [PROJ] }));
+    expect(result.tasks.map((task) => task.key)).toEqual(['PROJ-1', 'PROJ-2', 'PROJ-3']);
+    expect(result.notRead).toEqual(
+      keys.slice(3, 20).map((key) => ({ source: 'jira', key, reason: 'over_limit' })),
+    );
+    expect(issueReads()).toEqual([
+      '/rest/api/2/issue/PROJ-1',
+      '/rest/api/2/issue/PROJ-2',
+      '/rest/api/2/issue/PROJ-3',
+    ]);
+  });
+
+  it("GitLab: another tracker's over-long key is named cut to 255 characters", async () => {
+    const key = `#${'1'.repeat(299)}`;
+    gitlabMergeRequest(14, {
+      title: 'Redmine',
+      description: '',
+      closesIssues: [{ kind: 'external', key, title: 'A Redmine issue' }],
+    });
+    expect(readOf(await read(gitlabProject, '14', { allowedJiraProjects: [PROJ] })).notRead).toEqual(
+      [{ source: 'jira', key: key.slice(0, 255), reason: 'jira_not_allowed' }],
+    );
+  });
+
   it('Jira: a key whose issue moved to an unticked project is named and its title is not returned', async () => {
     jira.moveIssue('PROJ-5', 'SEC-1');
     gitlabMergeRequest(4, { title: 'Tighten the checks', description: '' });

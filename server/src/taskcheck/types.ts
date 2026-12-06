@@ -8,6 +8,12 @@ import type { ScmRuntime } from '../scm/runtime';
 /** At most this many tasks are read for one merge request; the others are named `over_limit`. */
 export const MAX_TASKS = 3;
 
+/**
+ * At most this many Jira keys of one merge request are candidates, in the order they are found;
+ * the others are left out without a name, as a provider's links past its first page are (S25).
+ */
+export const MAX_JIRA_KEYS = 20;
+
 export type TaskSourceKind = 'github' | 'gitlab' | 'azure' | 'jira';
 
 /** A task read under the access rules (design §7.2): its texts masked and cut. */

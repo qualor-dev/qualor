@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   HTML_INPUT_MAX_CHARS,
   TASK_BODY_CHARS,
+  TASK_KEY_CHARS,
   TASK_TITLE_CHARS,
   cutTo,
   htmlToText,
@@ -14,6 +15,8 @@ describe('caps', () => {
     expect(TASK_TITLE_CHARS).toBe(255);
     expect(TASK_BODY_CHARS).toBe(12_000);
     expect(HTML_INPUT_MAX_CHARS).toBe(262_144);
+    // Ruling S25.
+    expect(TASK_KEY_CHARS).toBe(255);
   });
 });
 
