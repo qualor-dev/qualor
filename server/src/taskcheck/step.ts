@@ -247,16 +247,16 @@ async function checkOutcome(
     masker: io.masker,
   });
   const allowance = checkAllowance(io.perReview, io.budgetLeft);
-  const built = await checkContext({
-    reader: io.reader,
-    files: io.files,
-    masker: io.masker,
-    policy,
-    excludePaths: settings.excludePaths,
-    allowance,
-    window: provider.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
-  });
   try {
+    const built = await checkContext({
+      reader: io.reader,
+      files: io.files,
+      masker: io.masker,
+      policy,
+      excludePaths: settings.excludePaths,
+      allowance,
+      window: provider.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
+    });
     const previous = await previousDoneTaskCheck(db, check.branchId, check.id, {
       warn: (message) => deps.logger.warn({ checkId: check.id }, message),
     });
@@ -286,8 +286,8 @@ async function checkOutcome(
       deadline: Date.now() + checkTimeBudgetMs(deps.config),
     });
   } finally {
-    // The replacements of the changes went with the check's context: the reviewers' context, built
-    // from the same masked files, reports them again.
+    // The replacements of the changes went with the check's context, whether or not it was built
+    // and sent: the reviewers' context, built from the same masked files, reports them again.
     for (const change of await io.reader.changes()) io.files.giveBack(change.path);
   }
 }
