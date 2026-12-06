@@ -44,10 +44,8 @@ import {
   markersIn,
   proseMarkers,
   suppressionFinding,
-  withCode,
   withoutMoved,
   withoutNarrowed,
-  type Coded,
   type Marker,
 } from './suppressions';
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
@@ -194,52 +192,37 @@ function markersOf(parsers: Parsers, filePath: string, text: string): Marker[] {
 /** One changed file's markers: both sides, and those the change adds. */
 interface MarkerChange {
   change: GuardChange;
-  /** The file's text at the head. */
-  text: string;
   base: Marker[];
   head: Marker[];
   added: Marker[];
 }
 
-/** Each marker of a file's text with the code under it (Ruling PF33). */
-function coded(filePath: string, text: string, markers: readonly Marker[]): Coded[] {
-  return withCode(text, isProse(filePath) ? 'prose' : languageOf(filePath).grammar, markers);
-}
-
 /**
- * The markers of the files the change deletes, read at the merge base, each with its code: from
- * the texts read already, the others read now. An unreadable file has none.
+ * The markers of the files the change deletes, read at the merge base: from the texts read
+ * already, the others read now. An unreadable file has none.
  */
 async function deletedMarkers(
   sides: GuardSides,
   parsers: Parsers,
   baseTexts: Texts,
-): Promise<Coded[]> {
+): Promise<Marker[]> {
   const paths = sides.changes.filter((c) => c.status === 'D').map((c) => c.path);
   const unread = paths.filter((p) => !baseTexts.has(p));
   const read =
     unread.length === 0 ? new Map<string, string | TextSkip>() : await sides.texts('base', unread);
   return paths.flatMap((p) => {
     const text = baseTexts.get(p) ?? read.get(p);
-    return text === undefined || isSkip(text) ? [] : coded(p, text, markersOf(parsers, p, text));
+    return text === undefined || isSkip(text) ? [] : markersOf(parsers, p, text);
   });
 }
 
-/** Added files first, then the others, each group in path order (Ruling PF31). */
-function addedFirst(a: MarkerChange, b: MarkerChange): number {
-  const added = Number(b.change.status === 'A') - Number(a.change.status === 'A');
-  if (added !== 0) return added;
-  if (a.change.path === b.change.path) return 0;
-  return a.change.path < b.change.path ? -1 : 1;
-}
-
 /**
- * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31 to PF33). A
- * file gains the markers its head has more of than its base. When the base already holds a
+ * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31, PF32, PF34).
+ * A file gains the markers its head has more of than its base. When the base already holds a
  * marker's text, the file's diff decides which copies the change wrote. A gained marker is not new
  * when the same place of the same hunk removes a marker that hides all it hides. Nor is a marker
- * that moves from a file the change deletes: by its text into a file the change adds, and into a
- * file the change keeps only a line marker, with its code.
+ * that moves word for word from a file the change deletes into a file it adds. A marker moved into
+ * a file the change keeps is new.
  */
 async function suppressionFindings(
   sides: GuardSides,
@@ -257,7 +240,7 @@ async function suppressionFindings(
     if (isSkip(baseText) || isSkip(headText)) continue;
     const base = markersOf(parsers, basePath, baseText);
     const head = markersOf(parsers, change.path, headText);
-    files.push({ change, text: headText, base, head, added: addedMarkers(base, head) });
+    files.push({ change, base, head, added: addedMarkers(base, head) });
   }
 
   // The diff only of the files that gain a marker whose text the base already holds, or that gain
@@ -282,19 +265,14 @@ async function suppressionFindings(
     }
   }
 
-  // The deleted files are read only when a file gains markers that may have moved.
-  const gaining = files.filter((f) => f.added.length > 0).sort(addedFirst);
-  const deleted = gaining.length > 0 ? await deletedMarkers(sides, parsers, o.baseTexts) : [];
-  if (deleted.length > 0) {
+  // The deleted files are read only when an added file has markers that may have moved.
+  const additions = files.filter((f) => f.change.status === 'A' && f.added.length > 0);
+  if (additions.length > 0) {
     const kept = withoutMoved(
-      gaining.map((f) => ({
-        path: f.change.path,
-        added: f.change.status === 'A',
-        markers: coded(f.change.path, f.text, f.added),
-      })),
-      deleted,
+      new Map(additions.map((f) => [f.change.path, f.added])),
+      await deletedMarkers(sides, parsers, o.baseTexts),
     );
-    for (const f of gaining) f.added = kept.get(f.change.path) ?? f.added;
+    for (const f of additions) f.added = kept.get(f.change.path) ?? f.added;
   }
   return files.flatMap((f) => suppressionFinding(f.change.path, f.added, sides.headFiles) ?? []);
 }

@@ -3,15 +3,13 @@ import type { ReportFinding } from '@qualor/shared';
 import { FAMILY_RULES, familyOf } from '../metrics/rules';
 import type { GrammarId } from '../parse/grammars';
 import { guardFinding, listed } from './findings';
-import { codeTokens, counts, dice, sourceOf, STRING_LITERAL, walkTree } from './tests/helpers';
+import { sourceOf, walkTree } from './tests/helpers';
 import type { Hunk } from './types';
 
 export interface Marker {
   /** The marker as written, blanks collapsed: base and head markers match by all of it. */
   text: string;
   line: number;
-  /** The last line of the comment, annotation or attribute that holds it, when that is later. */
-  lastLine?: number;
   kind: 'comment' | 'annotation' | 'attribute' | 'pragma';
   hides: 'findings' | 'coverage';
 }
@@ -155,16 +153,6 @@ function shown(text: string): string {
 const positions = (text: string, pattern: RegExp): number[] =>
   Array.from(text.matchAll(pattern), (m) => m.index);
 
-/** The line a source ends on, from the line it starts on: trailing blanks do not count. */
-function lastLineOf(source: string, firstLine: number): number {
-  return firstLine + source.trimEnd().split('\n').length - 1;
-}
-
-/** The marker with the last line of what holds it, when that is a later line (Ruling PF32). */
-function withLastLine(marker: Marker, lastLine: number): Marker {
-  return lastLine > marker.line ? { ...marker, lastLine } : marker;
-}
-
 /**
  * The markers inside one comment node (`node`) or one line read without a grammar. A marker's text
  * runs from its keyword to the next marker, the closing delimiter or the end, so the texts never
@@ -184,8 +172,6 @@ function commentMarkers(comment: string, firstLine: number, node: boolean): Mark
   if (starts.length === 0) return [];
   const closers = positions(comment, CLOSERS);
   const breaks = positions(comment, /\n/g);
-  // A comment node's markers end where the comment ends; a line read alone ends with the line.
-  const last = node ? lastLineOf(comment, firstLine) : firstLine;
   let closer = 0;
   let lines = 0;
   return starts.map(({ start, hides }, i) => {
@@ -193,13 +179,12 @@ function commentMarkers(comment: string, firstLine: number, node: boolean): Mark
     while ((breaks[lines] ?? Infinity) < start) lines++;
     const next = starts[i + 1]?.start ?? comment.length;
     const end = Math.min(next, closers[closer] ?? comment.length);
-    const marker: Marker = {
+    return {
       text: normalized(comment.slice(start, end)),
       line: firstLine + lines,
       kind: 'comment',
       hides,
     };
-    return withLastLine(marker, last);
   });
 }
 
@@ -233,39 +218,28 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
   if (grammar === 'java' && (node.type === 'annotation' || node.type === 'marker_annotation')) {
     const name = /^@\s*([\w.]+)/.exec(written)?.[1];
     if (name === undefined || !JAVA_SUPPRESS.has(simpleName(name))) return null;
-    const marker: Marker = {
-      text: normalized(written),
-      line,
-      kind: 'annotation',
-      hides: 'findings',
-    };
-    return withLastLine(marker, lastLineOf(written, line));
+    return { text: normalized(written), line, kind: 'annotation', hides: 'findings' };
   }
   if (grammar === 'kotlin' && node.type === 'annotation') {
     const name = /^@\s*(?:\w+:\s*)?([\w.]+)/.exec(written)?.[1];
     if (name === undefined || !KOTLIN_SUPPRESS.has(simpleName(name))) return null;
-    const annotation = annotationText(text, node);
-    const marker: Marker = {
-      text: normalized(annotation),
+    return {
+      text: normalized(annotationText(text, node)),
       line,
       kind: 'annotation',
       hides: 'findings',
     };
-    return withLastLine(marker, lastLineOf(annotation, line));
   }
   if (grammar === 'csharp' && node.type === 'attribute') {
     const name = /^([\w.]+)/.exec(written)?.[1];
     const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
     if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
-    const marker: Marker = {
+    return {
       text: normalized(`[${written}]`),
       line,
       kind: 'attribute',
       hides: simple === 'SuppressMessage' ? 'findings' : 'coverage',
     };
-    // The attribute ends with its list's `]`.
-    const list = node.parent?.type === 'attribute_list' ? node.parent : node;
-    return withLastLine(marker, lastLineOf(text.slice(node.startIndex, list.endIndex), line));
   }
   if (grammar === 'csharp' && node.type === 'preproc_pragma') {
     if (!/^#pragma\s+warning\s+disable\b/.test(written)) return null;
@@ -350,346 +324,28 @@ export function addedMarkers(
   return byLine.filter((marker) => kept.has(marker));
 }
 
-/** Ruling PF33: how much of its code must move with a marker into a file the change keeps. */
-export const MOVE_SIMILARITY = 0.8;
-
-/** How a file writes comments and annotations, for reading the code under a marker. */
-interface CodeSyntax {
-  /** Matches a string literal, captured and kept, or a comment, which is blanked. */
-  comments: RegExp | null;
-  /** Matches, where it is set to, the start of an annotation or an attribute. */
-  opener: RegExp | null;
-}
-
-const LINE_COMMENT = String.raw`//[^\n]*`;
-const BLOCK_COMMENT = String.raw`/\*[\s\S]*?(?:\*/|$)`;
-const HASH_COMMENT = String.raw`#[^\n]*`;
-const MARKUP_COMMENT = String.raw`<!--[\s\S]*?(?:-->|$)`;
-/** `@Name`, with a Kotlin use-site target; an argument list after it is read as a group. */
-const AT_ANNOTATION = String.raw`@\s*(?:\w+\s*:\s*)?[\w.]+`;
-
-const commentsOf = (patterns: readonly string[]): RegExp =>
-  new RegExp(`(${STRING_LITERAL})|${patterns.join('|')}`, 'g');
-const openerOf = (patterns: readonly string[]): RegExp => new RegExp(patterns.join('|'), 'y');
-
-const SLASH_SYNTAX: CodeSyntax = {
-  comments: commentsOf([LINE_COMMENT, BLOCK_COMMENT]),
-  opener: openerOf([AT_ANNOTATION]),
-};
-const SYNTAX: Readonly<Record<'prose' | 'none' | GrammarId, CodeSyntax>> = {
-  prose: { comments: null, opener: null },
-  // A file without a grammar: `//`, `/*` and `#` open a comment only at the start of a line or
-  // after a blank, so a URL keeps its `//`. `#[` opens an attribute, as in Rust.
-  none: {
-    comments: commentsOf([
-      String.raw`(?<!\S)//[^\n]*`,
-      String.raw`(?<!\S)/\*[\s\S]*?(?:\*/|$)`,
-      String.raw`(?<!\S)#(?!!?\[)[^\n]*`,
-      MARKUP_COMMENT,
-    ]),
-    opener: openerOf([AT_ANNOTATION, String.raw`#!?\[`]),
-  },
-  typescript: SLASH_SYNTAX,
-  tsx: SLASH_SYNTAX,
-  javascript: SLASH_SYNTAX,
-  java: SLASH_SYNTAX,
-  kotlin: SLASH_SYNTAX,
-  swift: SLASH_SYNTAX,
-  csharp: { comments: SLASH_SYNTAX.comments, opener: openerOf([String.raw`\[`]) },
-  go: { comments: SLASH_SYNTAX.comments, opener: null },
-  c: { comments: SLASH_SYNTAX.comments, opener: null },
-  cpp: { comments: SLASH_SYNTAX.comments, opener: null },
-  php: {
-    comments: commentsOf([LINE_COMMENT, BLOCK_COMMENT, String.raw`#(?!\[)[^\n]*`]),
-    opener: openerOf([String.raw`#\[`]),
-  },
-  python: { comments: commentsOf([HASH_COMMENT]), opener: openerOf([AT_ANNOTATION]) },
-  ruby: { comments: commentsOf([HASH_COMMENT]), opener: null },
-  html: { comments: commentsOf([MARKUP_COMMENT]), opener: null },
-  css: { comments: commentsOf([BLOCK_COMMENT]), opener: null },
-};
-
-/** The text with its comments blanked, line breaks kept, so every line and column stays put. */
-function blankComments(text: string, comments: RegExp): string {
-  return text.replace(comments, (all: string, literal: string | undefined) =>
-    literal === undefined ? all.replace(/[^\r\n]/g, ' ') : all,
-  );
-}
-
-/** The blanked text with the marker blanked too where it is still written, as code markers are. */
-function withoutMarker(written: string, blanked: string, text: string): string {
-  const m = new RegExp(escapeRegExp(text).replace(/ /g, String.raw`\s+`)).exec(written);
-  if (m === null) return blanked;
-  const end = m.index + m[0].length;
-  return `${blanked.slice(0, m.index)}${m[0].replace(/[^\r\n]/g, ' ')}${blanked.slice(end)}`;
-}
-
-const QUOTED = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/y;
-const ARGUMENTS = /\s*\(/y;
-
 /**
- * Where a bracket group open `depth` deep closes in a line, read from `from`: the index after its
- * closer, or, with `depth` above 0, the line's length and the depth still open. Strings are skipped.
- */
-function groupEnd(line: string, from: number, depth: number): { end: number; depth: number } {
-  let open = depth;
-  for (let i = from; i < line.length; i++) {
-    QUOTED.lastIndex = i;
-    const quoted = QUOTED.exec(line);
-    if (quoted !== null) {
-      i += quoted[0].length - 1;
-      continue;
-    }
-    const c = line.charAt(i);
-    if ('([{'.includes(c)) open++;
-    else if (')]}'.includes(c) && --open === 0) return { end: i + 1, depth: 0 };
-  }
-  return { end: line.length, depth: open };
-}
-
-/**
- * A line without the annotations and attributes at its start, and the depth of an argument list
- * left open at its end, which the next line goes on with (`depth`).
- */
-function afterAnnotations(
-  line: string,
-  opener: RegExp | null,
-  depth: number,
-): { code: string; depth: number } {
-  let at = 0;
-  let open = depth;
-  for (;;) {
-    if (open > 0) {
-      const group = groupEnd(line, at, open);
-      if (group.depth > 0) return { code: '', depth: group.depth };
-      at = group.end;
-      open = 0;
-    }
-    const rest = line.slice(at);
-    if (opener === null) return { code: rest, depth: 0 };
-    opener.lastIndex = at + rest.length - rest.trimStart().length;
-    const start = opener.exec(line);
-    if (start === null) return { code: rest, depth: 0 };
-    at = opener.lastIndex;
-    if (start[0].endsWith('[')) {
-      open = 1;
-      continue;
-    }
-    ARGUMENTS.lastIndex = at;
-    if (ARGUMENTS.exec(line) !== null) {
-      at = ARGUMENTS.lastIndex;
-      open = 1;
-    }
-  }
-}
-
-/** The code of each line of a file, and where the next code is (Ruling PF33). */
-interface CodeLines {
-  tokens: readonly (readonly string[])[];
-  /** For each line, the index of the first line from it on that holds code; -1 when none does. */
-  next: readonly number[];
-}
-
-/**
- * The code of every line once comments, annotations and attributes are gone, in one pass down the
- * file, and the next code from every line, in one pass up. So reading the code under many markers
- * stays linear.
- */
-function codeLines(blanked: readonly string[], opener: RegExp | null): CodeLines {
-  const tokens: string[][] = [];
-  let depth = 0;
-  for (const row of blanked) {
-    const line = afterAnnotations(row, opener, depth);
-    depth = line.depth;
-    tokens.push(codeTokens(line.code));
-  }
-  const next = new Array<number>(tokens.length + 1).fill(-1);
-  for (let i = tokens.length - 1; i >= 0; i--) {
-    next[i] = (tokens[i]?.length ?? 0) > 0 ? i : (next[i + 1] ?? -1);
-  }
-  return { tokens, next };
-}
-
-/**
- * Ruling PF33: the code of a marker, as tokens. The code on the marker's own lines, when they hold
- * any; otherwise the first line after them that holds code. Blank lines, punctuation, comments,
- * annotations and attributes are no code, so a stack of attributes is read through to the
- * declaration under it. Nothing after the marker gives no tokens.
- */
-function codeOf(
-  written: readonly string[],
-  blanked: readonly string[],
-  lines: CodeLines,
-  marker: Marker,
-  opener: RegExp | null,
-): readonly string[] {
-  const first = marker.line - 1;
-  const last = Math.max(first, (marker.lastLine ?? marker.line) - 1);
-  const own = withoutMarker(
-    written.slice(first, last + 1).join('\n'),
-    blanked.slice(first, last + 1).join('\n'),
-    marker.text,
-  ).split('\n');
-  let depth = 0;
-  for (const row of own) {
-    const line = afterAnnotations(row, opener, depth);
-    depth = line.depth;
-    const tokens = codeTokens(line.code);
-    if (tokens.length > 0) return tokens;
-  }
-  return lines.tokens[lines.next[last + 1] ?? -1] ?? [];
-}
-
-/** A marker and the code under it (Ruling PF33). */
-export interface Coded {
-  marker: Marker;
-  code: readonly string[];
-}
-
-/**
- * Each marker of a text with the code under it, read with the grammar's comments and annotations.
- * Prose has none. A file without a grammar is read with the common forms.
- */
-export function withCode(
-  text: string,
-  grammar: GrammarId | 'prose' | null,
-  markers: readonly Marker[],
-): Coded[] {
-  if (markers.length === 0) return [];
-  const syntax = SYNTAX[grammar ?? 'none'];
-  const written = text.split('\n');
-  const blanked =
-    syntax.comments === null ? written : blankComments(text, syntax.comments).split('\n');
-  const lines = codeLines(blanked, syntax.opener);
-  return markers.map((marker) => ({
-    marker,
-    code: codeOf(written, blanked, lines, marker, syntax.opener),
-  }));
-}
-
-/** Ruling PF33: the comment directives that reach one line, or the declaration under them. */
-const LINE_DIRECTIVES: ReadonlySet<string> = new Set([
-  'eslint-disable-line',
-  'eslint-disable-next-line',
-  'stylelint-disable-line',
-  'stylelint-disable-next-line',
-  'nolint',
-  'NOLINT',
-  'NOLINTNEXTLINE',
-  '@ts-ignore',
-  '@ts-expect-error',
-  'NOSONAR',
-  'NOPMD',
-  'nosec',
-  'nosemgrep',
-  'lint:ignore',
-  'gitleaks:allow',
-  'cppcheck-suppress',
-  '@phpstan-ignore',
-  '@phpstan-ignore-line',
-  '@phpstan-ignore-next-line',
-  'swiftlint:disable:next',
-  'swiftlint:disable:this',
-  'swiftlint:disable:previous',
-  'ast-grep-ignore',
-  'trivy:ignore',
-]);
-
-/**
- * Ruling PF33: whether a marker reaches one line or one declaration, so it may move with its code
- * into a file the change keeps. The comments of LINE_DIRECTIVES do. So do annotations and
- * attributes, except a Kotlin `@file:` annotation and a C# `[SuppressMessage]` with a `Scope` or a
- * `Target`. Every other marker reaches a range or the whole file, or cannot be read.
- */
-export function isLineMarker(marker: Marker): boolean {
-  const reach = reachOf(marker);
-  if (reach === null) return false;
-  if (marker.kind === 'comment') return LINE_DIRECTIVES.has(reach.directive);
-  if (marker.kind === 'annotation') return !reach.directive.startsWith('file:');
-  if (marker.kind === 'attribute') return !/\b(?:Scope|Target)=/.test(reach.directive);
-  return false;
-}
-
-/** The new markers of one file of the change, each with its code at the head. */
-export interface GainedMarkers {
-  path: string;
-  /** Whether the change adds the file: a marker moves into it by its text alone. */
-  added: boolean;
-  markers: readonly Coded[];
-}
-
-/**
- * Rulings PF20, PF31, PF32, PF33: markers that move from a file the change deletes into another
- * file of the change are not new. Each deleted marker offsets one new marker of its text, as one
- * multiset across the change: the files in the order given, each in line order. A file the change
- * adds takes a deleted marker by its text alone. A file the change keeps takes only a line marker
- * (`isLineMarker`), and only from a copy whose code is like its own: the Dice score of their tokens
- * reaches MOVE_SIMILARITY. Moves with their code go first, to the added files, then to the kept
- * files, each from the copy whose code is the most like its own. The added files then take what is
- * left.
+ * Rulings PF20, PF34: markers that move from a file the change deletes into a file it adds are not
+ * new. The deleted files' markers offset the same texts among the added files' new markers, as one
+ * multiset across the change: the added files in path order, each in line order. A marker moved
+ * into a file the change keeps is new.
  */
 export function withoutMoved(
-  files: readonly GainedMarkers[],
-  deleted: readonly Coded[],
+  added: ReadonlyMap<string, readonly Marker[]>,
+  deleted: readonly Marker[],
 ): Map<string, Marker[]> {
-  // The deleted markers left, by text, in the order given.
-  const left = new Map<string, Coded[]>();
-  for (const entry of deleted) {
-    const copies = left.get(entry.marker.text);
-    if (copies === undefined) left.set(entry.marker.text, [entry]);
-    else copies.push(entry);
+  const remaining = textCounts(deleted);
+  const kept = new Map<string, Marker[]>();
+  for (const path of [...added.keys()].sort()) {
+    const markers: Marker[] = [];
+    for (const marker of added.get(path) ?? []) {
+      const left = remaining.get(marker.text) ?? 0;
+      if (left > 0) remaining.set(marker.text, left - 1);
+      else markers.push(marker);
+    }
+    kept.set(path, markers);
   }
-  const bags = new Map<Coded, Map<string, number>>();
-  const bag = (entry: Coded): Map<string, number> => {
-    let found = bags.get(entry);
-    if (found === undefined) {
-      found = counts(entry.code);
-      bags.set(entry, found);
-    }
-    return found;
-  };
-  // The Dice score of two codes' tokens; no code is like only no code.
-  const likeness = (a: Coded, b: Coded): number =>
-    a.code.length === 0 || b.code.length === 0
-      ? Number(a.code.length === b.code.length)
-      : dice(bag(a), a.code.length, bag(b), b.code.length);
-  /** Takes the copy of the entry's text whose code is the most like its own; any with `anyCode`. */
-  const take = (entry: Coded, anyCode: boolean): boolean => {
-    const copies = left.get(entry.marker.text) ?? [];
-    let best = -1;
-    let score = 0;
-    for (const [i, copy] of copies.entries()) {
-      const s = anyCode ? 1 : likeness(entry, copy);
-      if (s >= MOVE_SIMILARITY && s > score) {
-        best = i;
-        score = s;
-      }
-    }
-    if (best < 0) return false;
-    copies.splice(best, 1);
-    return true;
-  };
-  const moved = new Set<Coded>();
-  const offset = (
-    group: readonly GainedMarkers[],
-    may: (entry: Coded) => boolean,
-    anyCode: boolean,
-  ): void => {
-    for (const entry of group.flatMap((file) => file.markers)) {
-      if (!moved.has(entry) && may(entry) && take(entry, anyCode)) moved.add(entry);
-    }
-  };
-  const added = files.filter((file) => file.added);
-  const kept = files.filter((file) => !file.added);
-  offset(added, () => true, false);
-  offset(kept, (entry) => isLineMarker(entry.marker), false);
-  offset(added, () => true, true);
-  return new Map(
-    files.map((file) => [
-      file.path,
-      file.markers.filter((entry) => !moved.has(entry)).map((entry) => entry.marker),
-    ]),
-  );
+  return kept;
 }
 
 /** What a marker hides, as its tool reads it: the directive, and the rules it names or `all`. */
