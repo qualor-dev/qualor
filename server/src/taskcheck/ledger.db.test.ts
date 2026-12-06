@@ -119,6 +119,7 @@ describe('the check ledger', () => {
         shouldStop: () => Promise.resolve(false),
         scm: 'github',
         contextWindowTokens: null,
+        contextRedactions: 3,
       });
       const turn = (usage: [number, number]) => ({
         prompt_tokens: usage[0],
@@ -148,6 +149,8 @@ describe('the check ledger', () => {
     expect(stored).toHaveLength(3);
     expect(stored.map((row) => row.feature)).toEqual(['task-check', 'task-check', 'task-check']);
     // The tier of each role: the listing runs on the fast model, the trace on the standard one.
+    // The context's 3 redactions go with the trace's first call; the listing's task text is not that context.
+    expect(stored.map((row) => row.redactions)).toEqual([0, 3, 0]);
     expect(stored.map((row) => row.model)).toEqual(['fake-fast', 'fake-model', 'fake-model']);
     expect(stored.map((row) => row.costMicroUsd)).toEqual([1_500, 9_000, 13_500]);
     // The stored prompt names the check, and so does the log line of each call.
@@ -197,6 +200,7 @@ describe('the check ledger', () => {
       shouldStop: () => Promise.resolve(false),
       scm: 'gitlab',
       contextWindowTokens: null,
+      contextRedactions: 3,
     });
     fake.say('{"requirements":[]}');
     await converse(call('task-requirements'));

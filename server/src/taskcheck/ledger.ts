@@ -69,12 +69,15 @@ export class CheckLedger {
     shouldStop: () => Promise<boolean>;
     scm: ScmProvider;
     contextWindowTokens: number | null;
+    /** The secrets masked in the context the trace is sent: they go with its first message. */
+    contextRedactions: number;
   }): Converse {
     const { deps } = this;
     return async (call) => {
       const tier = tierOfCall(call.role, null);
       const pricing = pricingFor(deps.settings.pricing, deps.provider, tier);
       const tally = new RedactionTally();
+      if (call.role === 'task-trace') tally.add(io.contextRedactions);
       const send = reviewSender({
         db: deps.db,
         runtime: deps.runtime,
