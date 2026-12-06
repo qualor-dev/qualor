@@ -331,6 +331,20 @@ export function failStartedCheck(
 }
 
 /**
+ * Skips the started check, `inactive`, under the guard of `endStartedCheck`: Task check is no
+ * longer on for the project, `detail` says why, and nothing of its outcome is stored (K42).
+ * Answers whether it did.
+ */
+export function skipStartedCheck(
+  db: Db,
+  check: StartedCheck,
+  ledger: CheckLedger,
+  detail: string,
+): Promise<boolean> {
+  return endStartedCheck(db, check, ledger, { status: 'skipped', reason: 'inactive', detail });
+}
+
+/**
  * Queues the decoration of the check's analysis, so that the summary shows how the check ended
  * (`decorateLatestAnalysis`: only while the analysis is the branch's newest). Once the end is
  * committed.

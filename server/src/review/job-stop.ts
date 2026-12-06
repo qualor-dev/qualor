@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
+import type { Executor } from '../db/client';
 import { branches, projects, reviewRuns } from '../db/schema';
-import { readLlmSettings } from '../llm/settings';
+import { readLlmSettings, type StoredLlmSettings } from '../llm/settings';
 import type { ReviewJobDeps } from './job';
 import type { Running } from './job-start';
 import { sameModels } from './model-tiers';
@@ -30,6 +31,29 @@ export const sameProvider = (a: ReviewProvider | null, b: ReviewProvider): boole
   a.host === b.host &&
   a.model === b.model &&
   sameModels(a.models, b.models);
+
+/**
+ * The settings as they are now, and the project as `reviewActive` and `taskCheckActive` ask them of
+ * it (null once it is deleted).
+ */
+export interface SettingsNow {
+  settings: StoredLlmSettings;
+  project: { id: string; organizationId: string; scmConnectionId: string | null } | null;
+}
+
+/** What a stop check reads before each call: this one, and the task check's (step.ts). */
+export async function settingsNow(db: Executor, projectId: string): Promise<SettingsNow> {
+  const settings = await readLlmSettings(db);
+  const [project] = await db
+    .select({
+      id: projects.id,
+      organizationId: projects.organizationId,
+      scmConnectionId: projects.scmConnectionId,
+    })
+    .from(projects)
+    .where(eq(projects.id, projectId));
+  return { settings, project: project ?? null };
+}
 
 /**
  * Asked before every call to the provider, and once more after the last: the server is stopping,
@@ -67,16 +91,8 @@ export function stopCheck(
     if (now?.status !== 'running' || now.newest !== run.analysisId) {
       state.stop = { kind: 'superseded' };
     } else {
-      const settings = await readLlmSettings(db);
-      const [project] = await db
-        .select({
-          id: projects.id,
-          organizationId: projects.organizationId,
-          scmConnectionId: projects.scmConnectionId,
-        })
-        .from(projects)
-        .where(eq(projects.id, run.projectId));
-      const active = project === undefined ? null : reviewActive(settings, project);
+      const { settings, project } = await settingsNow(db, run.projectId);
+      const active = project === null ? null : reviewActive(settings, project);
       if (!active?.active) {
         state.stop = { kind: 'inactive', detail: active?.reason ?? 'project_deleted' };
       } else if (!sameProvider(reviewProvider(settings), provider)) {

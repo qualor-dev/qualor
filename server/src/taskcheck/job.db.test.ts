@@ -157,6 +157,18 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
       taskCheck: o.taskCheck ?? true,
       ...(o.budgets === undefined ? {} : { budgets: o.budgets }),
     });
+  /**
+   * The organisation switches AI review off (and Task check with it), or only Task check;
+   * everything else stays as it is.
+   */
+  const switchOff = (what: 'review' | 'taskCheck') => {
+    const path = what === 'review' ? 'review,enabled' : 'review,taskCheck,enabled';
+    return h.ctx.db.execute(
+      sql`UPDATE instance_settings
+             SET value = jsonb_set(value, ${`{organizations,${h.organizationId},${path}}`}::text[], 'false')
+           WHERE key = 'llm'`,
+    );
+  };
   /** A merge request of its own that closes ISSUE: open, and no draft, unless `over` says so. */
   const mergeRequest = (over: Partial<FakeMergeRequest> = {}): number => {
     iid += 1;
@@ -218,6 +230,12 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
           sql`${jobs.payload} ->> 'analysisId' = ${analysisId}`,
         ),
       );
+  /** The lines the step logged for the check's end, once it ended the check itself. */
+  const endsLogged = (checkId: string) =>
+    logged.filter(
+      ([, fields, message]) =>
+        message === 'Task check ended' && (fields as { checkId?: unknown }).checkId === checkId,
+    );
   /** Forgets the decorations ingestion queued, so that only the job's are left to see. */
   const forgetDecorations = () => h.ctx.db.delete(jobs).where(eq(jobs.queue, SCM_QUEUE));
   /** The role of each call the provider received, from the `from`-th on. */
@@ -522,6 +540,136 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
       status: 'waiting',
       runId: (await runOf(newer!)).id,
     });
+  });
+
+  it('Task check switched off while the trace answers ends the check skipped inactive and the review goes on', async () => {
+    const mr = mergeRequest();
+    const analysisId = await analysisOf(mr);
+    await snapshotOf(analysisId, mr);
+    await forgetDecorations();
+    // The trace answers once the organisation has switched Task check off, review still on: after
+    // the check's last call. The quality reviewer, the next call, is held.
+    const quality = held('{"findings":[]}');
+    const from = llm.requests.length;
+    answering(4, {
+      ...CHECKED,
+      'task-trace': async () => {
+        await switchOff('taskCheck');
+        return TRACED;
+      },
+      quality: quality.answer,
+    });
+    let job: Promise<number> | undefined;
+    try {
+      job = runReviews();
+      await quality.reached;
+      const check = await checkOf(analysisId);
+      expect(check).toMatchObject({
+        status: 'skipped',
+        reason: 'inactive',
+        detail: 'task_check_off',
+        sources: null,
+        requirements: null,
+        rows: null,
+        diffDigest: null,
+        requirementsTotal: 0,
+        // What it spent stays on it.
+        modelCalls: 2,
+        providerHost: llm.host,
+      });
+      expect(check.finishedAt).not.toBeNull();
+      // The step ended it, and its end is decorated, as its other ends are, while the review goes on.
+      expect(endsLogged(check.id)).toEqual([
+        [
+          'info',
+          { checkId: check.id, status: 'skipped', reason: 'inactive', detail: 'task_check_off' },
+          'Task check ended',
+        ],
+      ]);
+      expect(await decorationsOf(analysisId)).toHaveLength(1);
+    } finally {
+      quality.release();
+      await Promise.allSettled([job]);
+    }
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace', 'quality', 'judge']);
+    expect(await runOf(analysisId)).toMatchObject({ status: 'done', modelCalls: 2 });
+  });
+
+  it('Task check switched off while the requirements answer makes no more calls of the check', async () => {
+    const mr = mergeRequest();
+    const analysisId = await analysisOf(mr);
+    await snapshotOf(analysisId, mr);
+    const from = llm.requests.length;
+    answering(3, {
+      ...CHECKED,
+      'task-requirements': async () => {
+        await switchOff('taskCheck');
+        return LISTED;
+      },
+    });
+    expect(await runReviews()).toBe(1);
+    // No trace: the check stopped before its call, and the reviewers went on.
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'quality', 'judge']);
+    expect(await checkOf(analysisId)).toMatchObject({
+      status: 'skipped',
+      reason: 'inactive',
+      detail: 'task_check_off',
+      requirements: null,
+      rows: null,
+      modelCalls: 1,
+    });
+    expect(await runOf(analysisId)).toMatchObject({ status: 'done', modelCalls: 2 });
+  });
+
+  it('review switched off while the trace answers ends the run and the check skipped inactive', async () => {
+    const mr = mergeRequest();
+    const older = await analysisOf(mr, 1);
+    await snapshotOf(older, mr);
+    answering(4, CHECKED);
+    expect(await runReviews()).toBe(1);
+    expect(await runOf(older)).toMatchObject({ status: 'done' });
+
+    // A push that changes no code, after the task was edited: had the review not stopped, its run
+    // would end unchanged, which leaves the check to its step.
+    const edited = 'The cart total adds every item and the tax.';
+    gitlab.updateMergeRequest(GITLAB_PROJECT, mr, {
+      closesIssues: [{ ...ISSUE, description: edited }],
+    });
+    const newer = await analysisOf(mr, 2);
+    await snapshotOf(newer, mr);
+    await forgetDecorations();
+    const from = llm.requests.length;
+    // The trace answers once the organisation has switched AI review off, and Task check with it.
+    answering(2, {
+      'task-requirements': listing(edited),
+      'task-trace': async () => {
+        await switchOff('review');
+        return tracing('r2');
+      },
+    });
+    expect(await runReviews()).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    // Both stop: the review's stop wins, and the run's end ends the check (R4).
+    expect(await runOf(newer)).toMatchObject({
+      status: 'skipped',
+      reason: 'inactive',
+      detail: 'review_disabled',
+    });
+    const check = await checkOf(newer);
+    expect(check).toMatchObject({
+      status: 'skipped',
+      reason: 'inactive',
+      detail: 'review_disabled',
+      sources: null,
+      requirements: null,
+      rows: null,
+      modelCalls: 2,
+    });
+    expect(check.finishedAt).not.toBeNull();
+    // The step left the check running, with what it spent, and logged no end of its own (K3).
+    expect(endsLogged(check.id)).toEqual([]);
+    // The run's end decorates the analysis, the check's end with it.
+    expect(await decorationsOf(newer)).toHaveLength(1);
   });
 
   it('a closed merge request ends the run and its waiting check as skipped closed', async () => {
