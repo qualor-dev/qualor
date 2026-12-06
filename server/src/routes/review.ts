@@ -463,6 +463,7 @@ export const reviewRoutes: FastifyPluginAsyncZod<{
           projectIds: ownProjectIds(requested, owners, organizationId),
           budgets: body.budgets,
           consent,
+          taskCheck: current.taskCheck,
         };
         // Nothing to save: the stored block already holds these values.
         if (sameReview(current, next)) return { settings, projectIds: next.projectIds };

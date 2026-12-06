@@ -141,7 +141,9 @@ describe('taskCheckActive', () => {
       const url = over.baseUrl ?? PROVIDER.baseUrl;
       const host = new URL(url).host;
       const model = over.model ?? PROVIDER.model;
-      const models = [...new Set([model, over.fastModel, over.strongModel].filter(Boolean))].sort();
+      const models = [...new Set([model, over.fastModel, over.strongModel])]
+        .filter((name): name is string => typeof name === 'string')
+        .sort();
       const reviewConsent = { ...CONSENT, providerUrl: url, providerHost: host, model, models };
       const settings = settingsWith(ON, { consent: reviewConsent }, provider);
       expect(taskCheckActive(settings, mapped), JSON.stringify(over)).toEqual({

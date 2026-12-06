@@ -623,6 +623,8 @@ describe('AI review settings, consent and the review context (6I-2, R10)', () =>
           ...answer.consent,
           models: ['fake-model'],
         },
+        // The save carries the stored Task check block (off by default) along.
+        taskCheck: DEFAULT_REVIEW.taskCheck,
       });
       // Nothing else of the settings changed.
       expect(stored.provider).toEqual(PROVIDER);
