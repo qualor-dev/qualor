@@ -102,6 +102,9 @@ Qualor records who confirmed the warning, when, and for which provider. With the
 (`audit-log`), each change of these settings is recorded as `organization.ai_review_changed`
 ([Roles and the audit log](./roles-and-audit.md#what-is-recorded)).
 
+[Task check](./task-check.md) adds the task linked to a merge request to the review. It has its own
+section in **Settings → AI** and its own confirmation.
+
 **A confirmation covers one provider and its models.** If an instance admin changes the provider's
 address or host, or adds, drops or changes a model, AI review stops until an organisation admin
 confirms again. The instance admin is asked first ("Pause AI review in Acme?"). The Status then

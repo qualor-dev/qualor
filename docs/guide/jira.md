@@ -248,6 +248,12 @@ No audit entry records an automatic Jira issue, because Qualor acts, not a perso
 Every change is in the [audit log](./roles-and-audit.md#what-is-recorded). The token and the email
 never are.
 
+## Task check
+
+[Task check](./task-check.md) reads the Jira issues of a merge request with this connection. It
+reads only the Jira projects ticked in its settings, which an organisation admin chooses in
+**Settings → AI**.
+
 ## Troubleshooting
 
 A problem shows under **Settings → Jira**, in the project's Jira panel, and in the result of

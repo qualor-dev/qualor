@@ -170,6 +170,9 @@ in `.*` (for example `issue.*`).
 - **[AI review](./ai-review.md):** an organisation's settings changed
   (`organization.ai_review_changed`, with whether it is on, its scope, how many projects it lists,
   whether this change confirmed the warning, and the provider's host and model).
+- **[Task check](./task-check.md):** an organisation's Task check settings changed
+  (`organization.task_check_changed`, with whether it is on, whether this change confirmed the
+  notice, the provider's host and model, and the keys of the Jira projects).
 - **Jira** ([Jira](./jira.md)): a connection created, changed (the names of the changed fields only) or deleted (`jira_connection.created`, `.updated`, `.deleted`, with the deployment, the site's address and, on delete, how many links it had); a project's mapping changed or removed (`project.jira_updated`); Jira issues requested (`jira_link.requested`, with how many and whether from issues or vulnerabilities) and a link removed (`jira_link.dismissed`, with the Jira key). The automatic rule's Jira issues are not recorded.
 - **Azure Boards** ([Azure Boards](./azure-devops.md#azure-boards)): a project's mapping changed or
   removed (`project.boards_updated`, with the names of the changed fields only); work items

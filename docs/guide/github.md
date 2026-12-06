@@ -224,7 +224,7 @@ needs two more:
 |---|---|---|
 | Checks | Read and write | the check run |
 | Contents | Read and write | resolving and reopening its own review conversations. GitHub lets an App do that only with this permission |
-| Issues | Read-only | GitHub sends the **Issue comment** event only to an App that can read issues |
+| Issues | Read-only | GitHub sends the **Issue comment** event only to an App that can read issues. [Task check](./task-check.md) reads the issue a pull request closes |
 | Metadata | Read-only | reading a person's role in the repository, for replies and commands |
 | Pull requests | Read and write | reading and writing the pull request's comments |
 

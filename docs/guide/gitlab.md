@@ -186,6 +186,7 @@ In Qualor, an **org admin** opens **Settings → GitLab**:
 
 About the token:
 
+- The scope `api` also lets [Task check](./task-check.md) read the issues a merge request closes.
 - The role **Developer** is enough for the comments, but GitLab refuses a Developer's commit status
   on a protected branch, such as the default branch.
 - A **project access token** of the GitLab project is best: it can reach nothing else. For many

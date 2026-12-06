@@ -93,7 +93,8 @@ This set of scopes covers every feature:
 | Project and Team | **Read** |
 | Identity | **Read** |
 
-**Code: Read** is enough for the test. **Code: Read & write** alone covers
+**Work Items: Read** lets [Task check](./task-check.md) read the work items linked to a pull
+request. **Code: Read** is enough for the test. **Code: Read & write** alone covers
 [comments and status on pull requests](#comments-and-status-on-pull-requests),
 [fix pull requests](#fix-pull-requests) and answers to replies.
 [CI setup](#add-repositories-and-set-up-ci), [Azure Boards](#azure-boards) and `qualor` commands

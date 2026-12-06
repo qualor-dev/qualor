@@ -1,0 +1,107 @@
+Task check is not released yet. It ships in Qualor 0.19.
+
+# Task check
+
+Task check reads the task linked to a merge request and sends its title and description to the AI
+provider, with the code [AI review](./ai-review.md) already sends. The task is a GitHub issue, a
+GitLab issue, an Azure Boards work item or a Jira issue. Qualor uses it to show which of the task's
+requirements the change implements and tests.
+
+It is off by default. An organisation admin switches it on in **Settings → AI**.
+
+## What it needs
+
+- [AI review](./ai-review.md) is on for the organisation. Task check cannot be switched on without
+  it. When AI review is switched off, Task check keeps its setting and stops. Its chip says
+  **Paused**.
+- The organisation's connection to the system the tasks live in: [GitHub](./github.md),
+  [GitLab](./gitlab.md), [Azure DevOps](./azure-devops.md) or [Jira](./jira.md).
+- The connection's permission to read tasks ([Where tasks come from](#where-tasks-come-from)).
+
+## Switching it on
+
+Task check is a section of **Settings → AI**, under AI review. Its chip says **Off**, **On** or
+**Paused**.
+
+1. Press **Switch on**. The button shows only while AI review is on.
+2. The dialog **Switch on Task check** shows what is sent and where
+   ([What is sent to the provider](#what-is-sent-to-the-provider)).
+3. With Jira connected, the dialog lists the Jira projects to read tasks from. Tick them. The
+   projects mapped to the organisation's Qualor projects are ticked at first.
+4. Press **Switch on and send task text to** the provider's host.
+
+The tick **Also switch on Task check** in the dialog that switches AI review on does both with one
+confirmation.
+
+- **Who may.** The permission `org.ai.manage`, held by an organisation admin.
+- **Switch off.** The button **Switch off** needs no confirmation.
+- **Jira projects.** **Change** edits the list without switching anything.
+- **A new provider.** A confirmation covers one provider and its models. When an instance admin
+  changes either, Task check pauses until an organisation admin presses **Confirm**. The tick
+  **Keep Task check on** in AI review's confirmation does the same.
+
+## Where tasks come from
+
+| Source | A task is linked when | Qualor reads | Permission it needs |
+|---|---|---|---|
+| GitHub issues | a pull request closes the issue: "Closes #12" in its description, or the issue in its Development list | the first 10 issues it closes | the App's **Issues: Read-only** ([GitHub](./github.md#create-it)) |
+| GitLab issues | a merge request closes the issue: "Closes #12" in its description | the first 20 issues it closes | the token's scope `api`, as the connection needs ([GitLab](./gitlab.md)) |
+| Azure Boards work items | a work item is linked to the pull request | the first 20 linked work items | the token's **Work Items: Read** ([Azure DevOps](./azure-devops.md#a-personal-access-token)) |
+| Jira issues | a key such as `PROJ-412` of a ticked Jira project is in the branch name, the title or the description of the merge request | the issues of the keys | the Jira account's right to browse the project ([Jira](./jira.md)) |
+| No task linked | none | the merge request's description. Qualor says so | none |
+
+- **Jira keys.** Up to 100 projects can be ticked. Qualor looks for the keys of the ticked projects, in any case. So `feature_proj-12`
+  finds `PROJ-12`, and `UTF-8` and `CVE-2026-1234` find nothing.
+- **GitLab and Jira.** A key in GitLab's own closing list counts too, when its Jira project is
+  ticked.
+- **Several sources.** One merge request can link tasks from its SCM and from Jira.
+- **Not read.** Comments and attachments.
+
+## Which tasks are read
+
+Qualor reads a task only when it belongs to the same place as the merge request.
+
+| Source | Read only when |
+|---|---|
+| GitHub | the issue is in the pull request's own repository |
+| GitLab | the issue is in the merge request's own project and is not confidential |
+| Azure DevOps | the work item is in the repository's own Azure DevOps project |
+| Jira | the issue is in a ticked Jira project, as Jira names the project of the issue |
+
+- **Outside the rules.** The task is named by its key, such as `acme/billing#7`, and its title is
+  never read. A GitHub issue in a repository the App's token cannot see, such as another private
+  repository, is left out without a name.
+- **At most 3 tasks.** The SCM's tasks come first, then the Jira keys. The others are named by their
+  key and not read.
+- **The text.** A title is cut at 255 characters and a description at 12 000.
+- **Text forms.** GitHub and GitLab Markdown and Jira's wiki markup are read as written. Azure
+  DevOps HTML becomes plain text. A work item's description comes first. Its **Acceptance
+  criteria** and **Repro steps** follow, under the headings `Acceptance criteria:` and
+  `Repro steps:`.
+
+## What is sent to the provider
+
+Whoever switches Task check on confirms this text, which the API returns too:
+
+> Task check sends the title and description of the task linked to a merge request to `<host>`
+> (`<models>`), with the code AI review already sends. Qualor reads the task from `<sources>` with
+> `<organisation>`'s connections. It does not read comments or attachments. Secrets in the text are
+> masked.
+
+- `<host>` and `<models>` are the provider's address and its models, as in
+  [AI review's warning](./ai-review.md#the-warning).
+- `<sources>` names the connected sources: GitHub, GitLab, Azure DevOps and Jira.
+- Every text is masked for secrets before it leaves Qualor. A text that cannot be masked stops the
+  check. It is never sent as it is.
+
+## Who sees the task
+
+The task's title and the requirements Qualor lists from it are shown in the merge request's comment
+and in Qualor, to everyone who can read them there.
+
+## The audit log
+
+With the audit log (`audit-log`), each change of these settings is recorded as
+`organization.task_check_changed`. Its details are whether Task check is on, whether this change
+confirmed the notice, the provider's host and model, and the keys of the Jira projects
+([Roles and the audit log](./roles-and-audit.md#what-is-recorded)).

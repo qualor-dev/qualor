@@ -40,6 +40,7 @@ const PAGES: Readonly<Record<string, () => Promise<{ default: string }>>> = {
   'sbom-upload': () => import('../../../../docs/guide/sbom-upload.md'),
   'sso-and-scim': () => import('../../../../docs/guide/sso-and-scim.md'),
   'support-bundle': () => import('../../../../docs/guide/support-bundle.md'),
+  'task-check': () => import('../../../../docs/guide/task-check.md'),
   telemetry: () => import('../../../../docs/guide/telemetry.md'),
   'test-protection': () => import('../../../../docs/guide/test-protection.md'),
   troubleshooting: () => import('../../../../docs/guide/troubleshooting.md'),
