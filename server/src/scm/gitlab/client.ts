@@ -174,6 +174,8 @@ const mergeRequest = z.looseObject({
   iid: z.number().int(),
   project_id: z.number().int(),
   title: z.string(),
+  /** The description in Markdown; null (or missing) for none. */
+  description: z.string().nullable().catch(null),
   state: z.string(),
   web_url: z.string(),
   source_branch: z.string(),
@@ -192,6 +194,39 @@ const mergeRequest = z.looseObject({
   work_in_progress: z.boolean().catch(false),
 });
 export type GitLabMergeRequest = z.infer<typeof mergeRequest>;
+
+/**
+ * An entry of "List issues that close on merge": an issue of a GitLab project, or one of an external
+ * tracker, whose `id` is its key as a string and which names nothing else but a title.
+ */
+const closingIssueEntry = z.union([
+  z.looseObject({ id: z.string(), title: z.string() }),
+  z.looseObject({
+    id: z.number().int(),
+    iid: z.number().int(),
+    project_id: z.number().int(),
+    title: z.string(),
+    description: z.string().nullable().catch(null),
+    confidential: z.boolean(),
+    web_url: z.string(),
+  }),
+]);
+
+/** An issue a merge request closes: a GitLab one with the project it is in, or an external key. */
+export type GitLabClosingIssue =
+  | {
+      kind: 'gitlab';
+      iid: number;
+      projectId: number;
+      title: string;
+      description: string | null;
+      confidential: boolean;
+      webUrl: string;
+    }
+  | { kind: 'external'; key: string; title: string };
+
+/** The entries of "List issues that close on merge" are read from its first page only. */
+const CLOSING_ISSUES_PER_PAGE = 20;
 
 const diff = z.looseObject({
   old_path: z.string(),
@@ -299,6 +334,7 @@ export const GITLAB_SHAPES = {
   project,
   mergeRequest,
   diffs: z.array(diff),
+  closesIssues: z.array(closingIssueEntry),
   note,
   discussions: z.array(discussion),
   discussion,
@@ -669,6 +705,32 @@ export class GitLabClient {
   async mergeRequest(ref: string, iid: string): Promise<GitLabMergeRequest> {
     const { json } = await this.call('GET', this.mergeRequestPath(ref, iid));
     return this.parse(mergeRequest, json);
+  }
+
+  /**
+   * The issues the merge request closes (its first page, {@link CLOSING_ISSUES_PER_PAGE}), those of
+   * an external tracker as keys. Whose they are is for the caller to check.
+   */
+  async closesIssues(ref: string, iid: string): Promise<GitLabClosingIssue[]> {
+    const { json } = await this.call(
+      'GET',
+      `${this.mergeRequestPath(ref, iid)}/closes_issues?per_page=${CLOSING_ISSUES_PER_PAGE}`,
+    );
+    return this.parse(GITLAB_SHAPES.closesIssues, json).map((entry): GitLabClosingIssue => {
+      if (typeof entry.id === 'string') {
+        return { kind: 'external', key: entry.id, title: entry.title };
+      }
+      const issue = entry as Extract<typeof entry, { iid: number }>;
+      return {
+        kind: 'gitlab',
+        iid: issue.iid,
+        projectId: issue.project_id,
+        title: issue.title,
+        description: issue.description,
+        confidential: issue.confidential,
+        webUrl: issue.web_url,
+      };
+    });
   }
 
   async mergeRequestDiffs(ref: string, iid: string, maxPages: number): Promise<Paged<GitLabDiff>> {

@@ -37,6 +37,9 @@ import { fileURLToPath } from 'node:url';
  *   "Get single MR"; `diff_refs` as that page documents it).
  * - `merge_request_diffs.json`: `GET /projects/:id/merge_requests/:iid/diffs`
  *   (doc/api/merge_requests.md, "List merge request diffs", GitLab 15.7+).
+ * - `closes_issues.json`, `closes_issues_external.json`: `GET /projects/:id/merge_requests/:iid/
+ *   closes_issues` (doc/api/merge_requests.md, "List issues that close on merge"; an issue of a
+ *   GitLab project, and an external tracker's entry, whose `id` is its key as a string).
  * - `note.json`: `POST /projects/:id/merge_requests/:iid/notes` (doc/api/notes.md, "Create new
  *   merge request note").
  * - `discussion.json`, `discussions.json`: `POST` and `GET /projects/:id/merge_requests/:iid/
@@ -71,8 +74,25 @@ export interface FakeDiff {
   deletedFile?: boolean;
 }
 
+/**
+ * An entry of a merge request's "List issues that close on merge": an issue of a GitLab project, or
+ * one of an external tracker (GitLab says its `id` as a string key and names nothing else).
+ */
+export type FakeClosingIssue =
+  | {
+      kind: 'gitlab';
+      iid: number;
+      projectId: number;
+      title: string;
+      description?: string | null;
+      confidential?: boolean;
+    }
+  | { kind: 'external'; key: string; title: string };
+
 export interface FakeMergeRequest {
   iid: number;
+  /** The issues the merge request closes, in GitLab's order; none when left out. */
+  closesIssues?: FakeClosingIssue[];
   title: string;
   state: 'opened' | 'closed' | 'merged';
   /** A draft merge request (GitLab's `draft`); false when left out. */
@@ -928,6 +948,27 @@ export async function createFakeGitLab(
       if (json['state_event'] === 'close') mr.state = 'closed';
       if (json['state_event'] === 'reopen') mr.state = 'opened';
       return send(res, 200, mrJson(project, mr));
+    }
+    if (req.method === 'GET' && tail[0] === 'closes_issues' && tail.length === 1) {
+      const issueShape = gitlabShape<Record<string, unknown>[]>('closes_issues')[0];
+      return paged(
+        res,
+        params,
+        (mr.closesIssues ?? []).map((issue) =>
+          issue.kind === 'external'
+            ? { id: issue.key, title: issue.title }
+            : {
+                ...issueShape,
+                id: 5000 + issue.projectId * 100 + issue.iid,
+                iid: issue.iid,
+                project_id: issue.projectId,
+                title: issue.title,
+                description: issue.description ?? null,
+                confidential: issue.confidential ?? false,
+                web_url: `${url}/${projects.get(issue.projectId)?.path ?? 'unknown'}/-/issues/${issue.iid}`,
+              },
+        ),
+      );
     }
     if (req.method === 'GET' && tail[0] === 'diffs' && tail.length === 1) {
       return paged(

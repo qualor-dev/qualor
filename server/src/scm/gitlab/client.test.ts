@@ -99,6 +99,8 @@ describe('GitLab client (scm.md §4.3) against the fake GitLab', () => {
       'project.json': 'project',
       'merge_request.json': 'mergeRequest',
       'merge_request_diffs.json': 'diffs',
+      'closes_issues.json': 'closesIssues',
+      'closes_issues_external.json': 'closesIssues',
       'note.json': 'note',
       'discussion.json': 'discussion',
       'discussions.json': 'discussions',
@@ -140,6 +142,123 @@ describe('GitLab client (scm.md §4.3) against the fake GitLab', () => {
       work_in_progress: true,
     });
     expect(parse({ draft: true }).data).toMatchObject({ draft: true });
+  });
+
+  describe('the task of a merge request', () => {
+    const mergeRequest = (
+      iid: number,
+      extra: Partial<FakeMergeRequest> = {},
+    ): FakeMergeRequest => ({
+      iid,
+      title: 'Refund limits',
+      state: 'opened',
+      sourceBranch: `feature/task-${iid}`,
+      targetBranch: 'main',
+      headSha: HEAD,
+      baseSha: BASE,
+      startSha: BASE,
+      diffs: [],
+      ...extra,
+    });
+
+    it('mergeRequest returns the description', async () => {
+      fake.addMergeRequest(7, mergeRequest(41, { description: 'Closes #6.\n\nAdds limits.' }));
+      fake.addMergeRequest(7, mergeRequest(42));
+      expect((await client().mergeRequest('7', '41')).description).toBe(
+        'Closes #6.\n\nAdds limits.',
+      );
+      expect((await client().mergeRequest('7', '42')).description).toBe('');
+    });
+
+    it('closesIssues maps GitLab issues with their project id and confidential flag', async () => {
+      fake.addMergeRequest(
+        7,
+        mergeRequest(43, {
+          closesIssues: [
+            { kind: 'gitlab', iid: 6, projectId: 7, title: 'Limit bug', description: 'Held.' },
+            {
+              kind: 'gitlab',
+              iid: 9,
+              projectId: 8,
+              title: 'Secret',
+              description: null,
+              confidential: true,
+            },
+          ],
+        }),
+      );
+      const issues = await client().closesIssues('7', '43');
+      expect(issues).toEqual([
+        {
+          kind: 'gitlab',
+          iid: 6,
+          projectId: 7,
+          title: 'Limit bug',
+          description: 'Held.',
+          confidential: false,
+          webUrl: `${fake.url}/acme/payments/api/-/issues/6`,
+        },
+        {
+          kind: 'gitlab',
+          iid: 9,
+          projectId: 8,
+          title: 'Secret',
+          description: null,
+          confidential: true,
+          webUrl: expect.stringMatching(/\/-\/issues\/9$/),
+        },
+      ]);
+    });
+
+    it("closesIssues maps an external tracker's entries to keys", async () => {
+      fake.addMergeRequest(
+        7,
+        mergeRequest(44, {
+          closesIssues: [
+            { kind: 'external', key: 'PROJECT-123', title: 'Title of this issue' },
+            { kind: 'gitlab', iid: 6, projectId: 7, title: 'Limit bug' },
+          ],
+        }),
+      );
+      expect(await client().closesIssues('7', '44')).toMatchObject([
+        { kind: 'external', key: 'PROJECT-123', title: 'Title of this issue' },
+        { kind: 'gitlab', iid: 6, projectId: 7 },
+      ]);
+    });
+
+    it('closesIssues reads the first page only, 20 entries', async () => {
+      fake.addMergeRequest(
+        7,
+        mergeRequest(45, {
+          closesIssues: Array.from({ length: 25 }, (_, i) => ({
+            kind: 'gitlab' as const,
+            iid: i + 1,
+            projectId: 7,
+            title: `Issue ${i + 1}`,
+          })),
+        }),
+      );
+      fake.clearRequests();
+      expect(await client().closesIssues('7', '45')).toHaveLength(20);
+      expect(fake.requests).toHaveLength(1);
+      expect(fake.requests[0]).toMatchObject({
+        path: '/projects/7/merge_requests/45/closes_issues',
+      });
+      expect(fake.requests[0]?.query).toContain('per_page=20');
+    });
+
+    it('a 403 on closes_issues is permission_missing', async () => {
+      fake.inject('GET', /^\/projects\/7\/merge_requests\/12\/closes_issues$/, { status: 403 });
+      expect(await failure(client().closesIssues('7', '12'))).toMatchObject({
+        kind: 'auth',
+        reason: 'permission_missing',
+        status: 403,
+      });
+    });
+
+    it('closesIssues checks the merge request id before putting it into a path', async () => {
+      expect((await failure(client().closesIssues('7', '12/../x'))).reason).toBe('invalid_input');
+    });
   });
 
   it('sends the token only in PRIVATE-TOKEN, never in the URL', async () => {
