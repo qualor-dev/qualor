@@ -213,6 +213,69 @@ describe('listRequirements', () => {
     expect(item?.quote).toBe(quote);
   });
 
+  it('a cut previous listing lists every task again when only some changed', async () => {
+    const previous: StoredRequirements = {
+      items: [{ id: 'r1', task: 'A-1', text: 'Old', quote: 'Names must not be empty' }],
+      more: true,
+      dropped: 0,
+      nextId: 2,
+    };
+    const { converse, calls } = scripted([
+      answer([{ text: 'Reject empty names', quote: 'Names must not be empty' }]),
+      answer([{ text: 'Second', quote: 'Second thing' }]),
+    ]);
+    const result = await listRequirements({
+      ...base,
+      tasks: [
+        task('A-1', 'Names must not be empty.', 'same'),
+        task('B-2', 'Second thing', 'edited'),
+      ],
+      previous,
+      previousShas: new Map([
+        ['A-1', 'same'],
+        ['B-2', 'old'],
+      ]),
+      converse,
+    });
+    expect(calls).toHaveLength(2);
+    expect(result.kind === 'listed' && result.requirements.more).toBe(false);
+    expect(result.kind === 'listed' && result.requirements.items.map((i) => i.id)).toEqual([
+      'r1',
+      'r2',
+    ]);
+  });
+
+  it('an uncut previous listing reuses unchanged tasks and counts only the new drops', async () => {
+    const previous: StoredRequirements = {
+      items: [{ id: 'r1', task: 'A-1', text: 'Reject', quote: 'Names must not be empty' }],
+      more: false,
+      dropped: 3,
+      nextId: 2,
+    };
+    const { converse, calls } = scripted([
+      answer([
+        { text: 'Second', quote: 'Second thing' },
+        { text: 'Invented', quote: 'Never said' },
+      ]),
+    ]);
+    const result = await listRequirements({
+      ...base,
+      tasks: [
+        task('A-1', 'Names must not be empty.', 'same'),
+        task('B-2', 'Second thing', 'edited'),
+      ],
+      previous,
+      previousShas: new Map([
+        ['A-1', 'same'],
+        ['B-2', 'old'],
+      ]),
+      converse,
+    });
+    expect(calls).toHaveLength(1);
+    expect(result.kind === 'listed' && result.requirements.dropped).toBe(1);
+    expect(result.kind === 'listed' && result.requirements.items).toHaveLength(2);
+  });
+
   it('maps failures and stops without a further call', async () => {
     const fail = (r: Partial<Extract<ConversationResult, { kind: 'failed' }>>): Converse => {
       return () => Promise.resolve({ kind: 'failed', reason: 'provider_error', ...COUNTS, ...r });

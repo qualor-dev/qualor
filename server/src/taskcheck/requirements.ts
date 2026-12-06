@@ -88,8 +88,14 @@ export async function listRequirements(input: {
   deadline: number;
 }): Promise<ListRequirementsResult> {
   const { tasks, previous, previousShas, converse, providerKey } = input;
-  const reused = (task: TaskText): boolean =>
+  const unchanged = (task: TaskText): boolean =>
     previous !== null && previousShas.get(task.key) === task.sha256;
+  // A cut listing (`more`) cannot tell which task was cut, so unless every task is unchanged all
+  // are listed again. `dropped` counts this listing's calls only: the stored shape has no per-task
+  // count, so a reused task's earlier drops are not kept.
+  const allUnchanged = tasks.every(unchanged);
+  const reused = (task: TaskText): boolean =>
+    unchanged(task) && (allUnchanged || previous?.more !== true);
   const calls = tasks.filter((task) => !reused(task)).length;
   const tokenBudget = Math.max(1, Math.floor(input.tokenBudget / Math.max(1, calls)));
 
