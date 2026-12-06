@@ -87,9 +87,10 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
 - In a language Qualor has a grammar for ([Languages](#languages)), only comments count, not
   strings or docstrings. Other files, and a file that takes too long to parse, are read line by
   line, so a marker inside a string counts too.
-- Prose files are not read: Markdown (`.md`, `.mdx`, `.markdown`), reStructuredText (`.rst`),
-  AsciiDoc (`.adoc`, `.asciidoc`) and text (`.txt`). A marker there documents a tool and hides
-  nothing.
+- Prose files count only `gitleaks:allow`: Markdown (`.md`, `.mdx`, `.markdown`),
+  reStructuredText (`.rst`), AsciiDoc (`.adoc`, `.asciidoc`) and text (`.txt`). Another marker
+  there documents a tool and hides nothing. Gitleaks scans every file and honours `gitleaks:allow`
+  on any line, so it still counts there.
 - A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
   collapsed. The rule counts the markers a file gains: a moved comment is not new, but a comment
   whose text changed is, wherever it changed.
@@ -279,8 +280,8 @@ Tests are read with the scanner's own grammars, so comments and strings do not c
 
 Suppressions added and Analysis narrowed work in every language. Qualor has a grammar for
 JavaScript, TypeScript, Python, Java, Kotlin, C#, Go, PHP, Ruby, Swift, C, C++, HTML and CSS. Other
-files, such as SCSS, YAML or shell scripts, are read line by line for suppressions. Prose files are
-not read for them ([Suppressions](#suppressions)).
+files, such as SCSS, YAML or shell scripts, are read line by line for suppressions. In prose files
+only `gitleaks:allow` counts ([Suppressions](#suppressions)).
 
 How a test is recognised:
 

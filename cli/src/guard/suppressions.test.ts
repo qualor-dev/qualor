@@ -5,6 +5,7 @@ import {
   addedMarkers,
   isProse,
   markersIn,
+  proseMarkers,
   suppressionFinding,
   withoutMoved,
   type Marker,
@@ -415,6 +416,19 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
     for (const p of ['a.ts', 'md', 'a.md.ts', 'b.txt.tmpl', 'c.yml', 'Dockerfile', 'd.textile']) {
       expect(isProse(p)).toBe(false);
     }
+  });
+
+  it('in prose only gitleaks:allow is read, line by line (Ruling PF25)', () => {
+    const text = lines(
+      'Write `# nosec` or `/* eslint-disable */` on the line before.',
+      'Use #trivy:ignore:<id> above a resource.',
+      'Mark the sample with gitleaks:allow at its end.',
+      'A plain sentence.',
+    );
+    expect(proseMarkers(text)).toEqual([
+      { text: 'gitleaks:allow at its end.', line: 3, kind: 'comment', hides: 'findings' },
+    ]);
+    expect(proseMarkers(lines('Write `# nosec` here.', 'And `// NOSONAR` there.'))).toEqual([]);
   });
 
   it('with the added lines known, a base marker takes a copy on an unchanged line first', () => {

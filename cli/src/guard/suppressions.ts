@@ -21,11 +21,14 @@ const MAX_ARGUMENTS = 400;
 const PROSE = /\.(?:md|mdx|markdown|rst|adoc|asciidoc|txt)$/i;
 
 /**
- * Whether a file is prose, which is not read for markers (Ruling PF17): Markdown, reStructuredText,
- * AsciiDoc and plain text. A marker there documents a tool, in a sentence or a table, and hides
- * nothing.
+ * Whether a file is prose, where only `gitleaks:allow` is read (Rulings PF17, PF25): Markdown,
+ * reStructuredText, AsciiDoc and plain text. Another marker there documents a tool, in a sentence
+ * or a table, and hides nothing.
  */
 export const isProse = (filePath: string): boolean => PROSE.test(filePath);
+
+/** The one marker of prose: Gitleaks scans every file and honours it on any line (Ruling PF25). */
+const PROSE_MARKER = /^gitleaks: ?allow/;
 
 /** Comment keywords from the tools' own documentation, as written there: case matters, blanks do not. */
 const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
@@ -268,6 +271,12 @@ export function markersIn(grammar: GrammarId | null, root: Node | null, text: st
     return undefined;
   });
   return found;
+}
+
+/** The markers of a prose file, read line by line: only `gitleaks:allow` (Rulings PF17, PF25). */
+export function proseMarkers(text: string): Marker[] {
+  if (!text.includes('gitleaks:')) return [];
+  return markersIn(null, null, text).filter((marker) => PROSE_MARKER.test(marker.text));
 }
 
 const NOUNS: Record<Marker['kind'], string> = {

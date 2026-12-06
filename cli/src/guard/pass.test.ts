@@ -539,17 +539,17 @@ describe('suppressions in prose, moved between files or copied (Rulings PF17, PF
     'docs/book.asciidoc',
     'NOTES.txt',
     'docs/SHOUT.MD',
-  ])('a marker documented in %s is not read', async (file) => {
-    const over = sides({
-      changes: [{ status: 'M', path: file, from: null }],
-      headFiles: new Set([file]),
-      base: { [file]: rows('Skipping a check') },
-      head: { [file]: rows('Skipping a check', '', 'End the line with `# nosec` to skip it.') },
-    });
-    const texts = vi.fn(over.texts);
-    const result = await guardFindings({ ...over, texts }, await testParsers());
+  ])('a marker documented in %s is not reported', async (file) => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'M', path: file, from: null }],
+        headFiles: new Set([file]),
+        base: { [file]: rows('Skipping a check') },
+        head: { [file]: rows('Skipping a check', '', 'End the line with `# nosec` to skip it.') },
+      }),
+      await testParsers(),
+    );
     expect(result.findings).toEqual([]);
-    expect(asked(texts)).not.toContain(file);
   });
 
   it('a Terraform file, which has no grammar, is still read line by line', async () => {
@@ -685,6 +685,75 @@ describe('suppressions in prose, moved between files or copied (Rulings PF17, PF
     ]);
     // The diff is read once, only for the files whose new marker the merge base already held.
     expect(hunks.mock.calls).toEqual([[['src/a.ts', 'src/d.ts', 'src/c.ts']]]);
+  });
+});
+
+describe('gitleaks:allow in prose files (Ruling PF25)', () => {
+  const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
+  const allow = 'Mark a sample line with gitleaks:allow to keep it out of the secret scan.';
+  const prose = (file: string, added: string) =>
+    sides({
+      changes: [{ status: 'M', path: file, from: null }],
+      headFiles: new Set([file]),
+      base: { [file]: rows('Sample settings') },
+      head: { [file]: rows('Sample settings', '', added) },
+    });
+
+  it.each(['docs/setup.md', 'notes/sample.txt'])(
+    '%s gaining gitleaks:allow is reported',
+    async (file) => {
+      const result = await guardFindings(prose(file, allow), await testParsers());
+      expect(result.findings).toEqual([
+        expect.objectContaining({
+          ruleId: 'suppression-added',
+          message:
+            'This change adds a comment that hides findings: `gitleaks:allow to keep it out of the secret scan.`.',
+          location: { path: file, startLine: 3 },
+        }),
+      ]);
+    },
+  );
+
+  it.each([
+    ['docs/setup.md', '#trivy:ignore:<id>'],
+    ['docs/setup.md', '# nosec'],
+    ['docs/setup.md', '/* eslint-disable */'],
+    ['notes/sample.txt', '#trivy:ignore:<id>'],
+    ['notes/sample.txt', '# nosec'],
+    ['notes/sample.txt', '/* eslint-disable */'],
+  ])('%s gaining `%s` is not reported', async (file, marker) => {
+    const added = `Write \`${marker}\` on the line before.`;
+    const result = await guardFindings(prose(file, added), await testParsers());
+    expect(result.findings).toEqual([]);
+  });
+
+  it('a prose file moved by delete and add keeps the offset for gitleaks:allow; a new one there is reported', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [
+          { status: 'D', path: 'docs/old-setup.md', from: null },
+          { status: 'A', path: 'guide/setup.md', from: null },
+        ],
+        headFiles: new Set(['guide/setup.md']),
+        base: { 'docs/old-setup.md': rows('Sample settings', allow) },
+        head: {
+          'guide/setup.md': rows(
+            'Sample settings, reworded',
+            allow,
+            '',
+            'A second sample, also gitleaks:allow',
+          ),
+        },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        ruleId: 'suppression-added',
+        message: 'This change adds a comment that hides findings: `gitleaks:allow`.',
+        location: { path: 'guide/setup.md', startLine: 4 },
+      }),
+    ]);
   });
 });
 

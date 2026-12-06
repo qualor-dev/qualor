@@ -41,6 +41,7 @@ import {
   addedMarkers,
   isProse,
   markersIn,
+  proseMarkers,
   suppressionFinding,
   withoutMoved,
   type Marker,
@@ -177,7 +178,7 @@ function testFileChange(
 }
 
 function markersOf(parsers: Parsers, filePath: string, text: string): Marker[] {
-  if (isProse(filePath)) return [];
+  if (isProse(filePath)) return proseMarkers(text);
   const grammar = languageOf(filePath).grammar;
   if (grammar === null) return markersIn(null, null, text);
   return (
@@ -203,9 +204,7 @@ async function deletedMarkers(
   parsers: Parsers,
   baseTexts: Texts,
 ): Promise<Marker[]> {
-  const paths = sides.changes
-    .filter((c) => c.status === 'D' && !isProse(c.path))
-    .map((c) => c.path);
+  const paths = sides.changes.filter((c) => c.status === 'D').map((c) => c.path);
   const unread = paths.filter((p) => !baseTexts.has(p));
   const read =
     unread.length === 0 ? new Map<string, string | TextSkip>() : await sides.texts('base', unread);
@@ -292,9 +291,7 @@ export async function guardFindings(
   const { changes, configs, headFiles } = sides;
   const isTest = testFileUnder(configs);
   const testChanges = changes.filter((c) => isTest(c.path) || (c.from !== null && isTest(c.from)));
-  const suppressionChanges = changes.filter(
-    (c) => c.status !== 'D' && headFiles.has(c.path) && !isProse(c.path),
-  );
+  const suppressionChanges = changes.filter((c) => c.status !== 'D' && headFiles.has(c.path));
   const configChanges = changes.filter((c) =>
     [c.path, c.from].some((p) => p !== null && (ROOT_FILES.has(p) || GITIGNORE.test(p))),
   );
