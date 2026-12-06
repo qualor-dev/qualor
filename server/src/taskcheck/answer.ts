@@ -5,10 +5,10 @@ import type { Executor } from '../db/client';
 import { projectJiraSettings, projects, scmConnections } from '../db/schema';
 import { connectionOf } from '../jira/connection';
 import type { StoredLlmSettings } from '../llm/settings';
-import { organizationSettings } from '../llm/settings';
 import { taskCheckJiraProjectSchema } from '../review/schema';
 import {
   consentMatches,
+  organizationReviewInactive,
   reviewConsentSchema,
   reviewProvider,
   type ReviewConsent,
@@ -46,7 +46,7 @@ export const taskCheckAnswerSchema = z.object({
   enabled: z.boolean(),
   active: z.boolean().meta({
     description:
-      "Task check runs for the organisation: it is enabled with a consent that names the provider configured now, and AI review is enabled with a current consent too. A project's own reason (not selected, not mapped) is not part of it",
+      "Task check runs for the organisation: AI review can run for it (a provider is configured, the organisation may use AI, review is enabled with a current consent) and Task check is enabled with a consent that names the provider configured now. A project's own reason (not selected, not mapped) is not part of it",
   }),
   /** Who acknowledged the Task check notice, for which host and model, and when; null before any. */
   consent: consentAnswerSchema.nullable(),
@@ -115,14 +115,15 @@ export async function taskCheckAnswer(
   organization: { id: string; name: string },
 ): Promise<TaskCheckAnswer> {
   const taskCheck = taskCheckOf(settings, organization.id);
-  const review = organizationSettings(settings, organization.id).review;
   const provider = reviewProvider(settings);
   const sources = await sourcesOf(db, organization.id);
   const current = consentMatches(settings, taskCheck.consent);
   return {
     enabled: taskCheck.enabled,
     active:
-      taskCheck.enabled && current && review.enabled && consentMatches(settings, review.consent),
+      organizationReviewInactive(settings, organization.id) === null &&
+      taskCheck.enabled &&
+      current,
     consent: consentAnswer(taskCheck.consent),
     consentCurrent: current,
     notice:

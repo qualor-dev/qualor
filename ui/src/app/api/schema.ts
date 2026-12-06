@@ -17322,7 +17322,7 @@ export interface paths {
                             };
                             taskCheck: {
                                 enabled: boolean;
-                                /** @description Task check runs for the organisation: it is enabled with a consent that names the provider configured now, and AI review is enabled with a current consent too. A project's own reason (not selected, not mapped) is not part of it */
+                                /** @description Task check runs for the organisation: AI review can run for it (a provider is configured, the organisation may use AI, review is enabled with a current consent) and Task check is enabled with a consent that names the provider configured now. A project's own reason (not selected, not mapped) is not part of it */
                                 active: boolean;
                                 consent: {
                                     providerHost: string;
@@ -17478,7 +17478,7 @@ export interface paths {
                             };
                             taskCheck: {
                                 enabled: boolean;
-                                /** @description Task check runs for the organisation: it is enabled with a consent that names the provider configured now, and AI review is enabled with a current consent too. A project's own reason (not selected, not mapped) is not part of it */
+                                /** @description Task check runs for the organisation: AI review can run for it (a provider is configured, the organisation may use AI, review is enabled with a current consent) and Task check is enabled with a consent that names the provider configured now. A project's own reason (not selected, not mapped) is not part of it */
                                 active: boolean;
                                 consent: {
                                     providerHost: string;
@@ -17654,7 +17654,7 @@ export interface paths {
                             };
                             taskCheck: {
                                 enabled: boolean;
-                                /** @description Task check runs for the organisation: it is enabled with a consent that names the provider configured now, and AI review is enabled with a current consent too. A project's own reason (not selected, not mapped) is not part of it */
+                                /** @description Task check runs for the organisation: AI review can run for it (a provider is configured, the organisation may use AI, review is enabled with a current consent) and Task check is enabled with a consent that names the provider configured now. A project's own reason (not selected, not mapped) is not part of it */
                                 active: boolean;
                                 consent: {
                                     providerHost: string;

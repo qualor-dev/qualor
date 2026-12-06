@@ -314,6 +314,21 @@ describe('Task check settings, the Jira project picker and the audit (TC-3)', ()
     expect(confirm.json()).toMatchObject({ code: 'TASK_CHECK_CONSENT_REQUIRED' });
   });
 
+  it('an organisation disabled for AI after both consents keeps Task check enabled but not active', async () => {
+    expect((await putTaskCheck(onBody())).statusCode).toBe(200);
+    const stored = await readLlmSettings(h.ctx.db);
+    await writeLlmSettings(h.ctx.db, {
+      ...stored,
+      organizations: {
+        ...stored.organizations,
+        [org]: { ...stored.organizations[org]!, enabled: false },
+      },
+    });
+    const answer = (await getReview()).json();
+    expect(answer.available).toBe(false);
+    expect(answer.taskCheck).toMatchObject({ enabled: true, consentCurrent: true, active: false });
+  });
+
   it('a member without org.ai.manage gets 403 on the GET, the PUT and the picker', async () => {
     for (const [method, url, payload] of [
       ['GET', '', undefined],
