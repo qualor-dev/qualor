@@ -193,7 +193,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
     first(await h.ctx.db.select().from(reviewRuns).where(eq(reviewRuns.analysisId, analysisId)));
   const checkOf = async (analysisId: string) =>
     first(await h.ctx.db.select().from(taskChecks).where(eq(taskChecks.analysisId, analysisId)));
-  const jobDeps = (): ReviewJobDeps => ({
+  const jobDeps = (over: Partial<ReviewJobDeps> = {}): ReviewJobDeps => ({
     db: h.ctx.db,
     config: h.ctx.config,
     logger,
@@ -202,13 +202,14 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
     scmRuntime: decorationDeps(h).runtime,
     jira: { secretKey: h.ctx.config.secretKey, internalHosts: h.ctx.config.jiraInternalHosts },
     shutdown: new AbortController().signal,
+    ...over,
   });
   /**
    * Runs the review worker's check-only and review jobs that are due, as its worker does. The
    * check's queue is tried first: only the jobs' shared key puts a review queued before it first.
    */
-  const runJobs = () => {
-    const deps = jobDeps();
+  const runJobs = (over: Partial<ReviewJobDeps> = {}) => {
+    const deps = jobDeps(over);
     return runUntilIdle(
       h.ctx.db,
       { ...taskCheckHandlers(deps), ...reviewHandlers(deps) },
@@ -227,6 +228,34 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       .from(jobs)
       .where(
         and(eq(jobs.queue, TASK_CHECK_QUEUE), sql`${jobs.payload} ->> 'checkId' = ${checkId}`),
+      );
+  /** The check's queued jobs: whether each comes later than now, with its key and its tries. */
+  const queuedCheckJobsOf = (checkId: string) =>
+    h.ctx.db
+      .select({
+        later: sql<boolean>`${jobs.runAt} > now()`,
+        concurrencyKey: jobs.concurrencyKey,
+        maxAttempts: jobs.maxAttempts,
+      })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.queue, TASK_CHECK_QUEUE),
+          eq(jobs.status, 'queued'),
+          sql`${jobs.payload} ->> 'checkId' = ${checkId}`,
+        ),
+      );
+  /** Makes the check's queued job due now, as the seconds it waits would. */
+  const checkJobDueNow = (checkId: string) =>
+    h.ctx.db
+      .update(jobs)
+      .set({ runAt: sql`now()` })
+      .where(
+        and(
+          eq(jobs.queue, TASK_CHECK_QUEUE),
+          eq(jobs.status, 'queued'),
+          sql`${jobs.payload} ->> 'checkId' = ${checkId}`,
+        ),
       );
   /** The decorations queued for the analysis. */
   const decorationsOf = (analysisId: string) =>
@@ -717,6 +746,62 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       ['info', { checkId, status: 'failed', reason: 'internal' }, 'Task check ended'],
     ]);
     expect(await decorationsOf(analysisId)).toHaveLength(1);
+  });
+
+  it('a Check again claimed while the server stops leaves the check waiting for its retry', async () => {
+    const { analysisId, branchId } = await reviewed();
+    expect(await checkAgain(branchId)).toBe('queued');
+    const { id: checkId } = await checkOf(analysisId);
+    await forgetDecorations();
+    // The server is stopping when its worker takes the job (K43): the check is not started, and
+    // the job asks its provider nothing.
+    const from = llm.requests.length;
+    gitlab.clearRequests();
+    expect(await runJobs({ shutdown: AbortSignal.abort() })).toBe(1);
+    expect(llm.requests).toHaveLength(from);
+    expect(gitlab.requests).toEqual([]);
+    expect(await checkOf(analysisId)).toMatchObject({
+      status: 'waiting',
+      requestedBy: 'alice',
+      startedAt: null,
+      finishedAt: null,
+    });
+    expect(loggedFor('Task check ended', checkId)).toEqual([]);
+    expect(await decorationsOf(analysisId)).toEqual([]);
+    // Its job comes again a few seconds on, for the server that is up then, and checks it.
+    expect(await queuedCheckJobsOf(checkId)).toEqual([
+      { later: true, concurrencyKey: reviewRunKey(branchId), maxAttempts: TASK_CHECK_MAX_ATTEMPTS },
+    ]);
+    await checkJobDueNow(checkId);
+    answering(2, CHECKED);
+    expect(await runJobs()).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    expect(await checkOf(analysisId)).toMatchObject({ status: 'done', requestedBy: 'alice' });
+  });
+
+  it('a server that starts stopping after the job took its check, before it started, gives it back too', async () => {
+    const { analysisId, branchId } = await reviewed();
+    expect(await checkAgain(branchId)).toBe('queued');
+    const { id: checkId } = await checkOf(analysisId);
+    // The stop comes while the job reads the merge request's state: the job took the check, and
+    // has not started it.
+    const stop = new AbortController();
+    gitlab.inject('GET', /\/merge_requests\/\d+$/, {
+      status: 200,
+      passThrough: true,
+      before: () => Promise.resolve(stop.abort()),
+    });
+    const from = llm.requests.length;
+    expect(await runJobs({ shutdown: stop.signal })).toBe(1);
+    expect(llm.requests).toHaveLength(from);
+    expect(await checkOf(analysisId)).toMatchObject({ status: 'waiting', startedAt: null });
+    expect(await queuedCheckJobsOf(checkId)).toEqual([
+      { later: true, concurrencyKey: reviewRunKey(branchId), maxAttempts: TASK_CHECK_MAX_ATTEMPTS },
+    ]);
+    await checkJobDueNow(checkId);
+    answering(2, CHECKED);
+    expect(await runJobs()).toBe(1);
+    expect(await checkOf(analysisId)).toMatchObject({ status: 'done', requestedBy: 'alice' });
   });
 
   it('a closed merge request skips a check-only job as closed; a draft is checked, as a person asked', async () => {

@@ -572,12 +572,25 @@ export async function requestTaskCheck(
       .set({ ...AFRESH, requestedBy })
       .where(eq(taskChecks.id, checkId));
   }
-  await enqueue(tx, {
-    queue: TASK_CHECK_QUEUE,
-    payload: { checkId },
-    concurrencyKey: reviewRunKey(branchId),
-    maxAttempts: TASK_CHECK_MAX_ATTEMPTS,
-  });
+  await queueCheckJob(tx, { id: checkId, branchId });
   await decorateCheck(tx, { id: checkId, analysisId, branchId }, logger);
   return 'queued';
+}
+
+/**
+ * Queues the check's own job (job.ts), at `runAt` (now when left out), with the concurrency key of
+ * its merge request's review jobs. By a transaction that holds the check's row.
+ */
+export async function queueCheckJob(
+  db: Executor,
+  check: { id: string; branchId: string },
+  runAt?: SQL,
+): Promise<void> {
+  await enqueue(db, {
+    queue: TASK_CHECK_QUEUE,
+    payload: { checkId: check.id },
+    concurrencyKey: reviewRunKey(check.branchId),
+    maxAttempts: TASK_CHECK_MAX_ATTEMPTS,
+    ...(runAt === undefined ? {} : { runAt }),
+  });
 }

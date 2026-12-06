@@ -22,7 +22,7 @@ import { deleteBranchSnapshots } from '../review/lifecycle';
 import { MaskedFiles } from '../review/masked-files';
 import { Masker } from '../review/masker';
 import { errorClass } from '../review/run-ends';
-import { liveJobOf } from '../review/runs';
+import { liveJobOf, REVIEW_AFTER_STOP_SECONDS } from '../review/runs';
 import {
   effectiveReviewBudgets,
   reviewActive,
@@ -39,6 +39,7 @@ import {
   endCheck,
   endFields,
   endWaitingCheck,
+  queueCheckJob,
   TASK_CHECK_QUEUE,
   waitingCheck,
   type CheckEnd,
@@ -52,13 +53,15 @@ import { logCheckEnd, runCheckStep, type CheckScope } from './step';
  * runs.ts), with the concurrency key of its merge request's review jobs. In order:
  * 1. a check that is not `waiting` is left as it is; one found `running` was left so by a try of
  *    this job that died, and ends `failed: internal` (K35);
- * 2. an analysis that is no longer its branch's newest: `superseded`;
+ * 2. an analysis that is no longer its branch's newest: `superseded`; the server stopping, the job
+ *    is queued again a few seconds on and the check waits for it, as the review job's run does (K43);
  * 3. the merge request as its provider says it is now: merged or closed, the branch's snapshots are
  *    deleted and the check is `skipped: closed`; a draft is checked, as a person asked for it (K37);
  *    no answer, the check goes on;
  * 4. no ready snapshot of the analysis: `skipped: no_snapshot`;
  * 5. the core of the review job's step (step.ts) on that snapshot, a masker and masked files of its
- *    own, with Tokens per review and what the day has left (R9, K40), and a fresh trace (K38).
+ *    own, with Tokens per review and what the day has left (R9, K40), and a fresh trace (K38); a
+ *    server that began to stop since step 2 leaves the check waiting there too, before it starts.
  *
  * The job's stop check (`checkOnlyStop`) is asked before each of the check's calls and once more
  * after the last. A stop ends the started check as K3 lists (`stopEnd`): superseded `superseded`;
@@ -83,8 +86,19 @@ type Decision =
   | { kind: 'none' };
 
 /**
+ * A waiting check its job did not start because the server is stopping (K43): its job comes again a
+ * few seconds on, for another replica, or for this server once it is up again, as the review job's
+ * run does (`queueAfterStop`, review/runs.ts). Not at once, so that a worker of the stopping server
+ * that is still polling does not take it straight back. By a transaction that holds the check's row.
+ */
+async function queueAfterStop(tx: Executor, check: CheckRef): Promise<void> {
+  await queueCheckJob(tx, check, sql`now() + make_interval(secs => ${REVIEW_AFTER_STOP_SECONDS})`);
+}
+
+/**
  * Steps 1 and 2, holding the check's row, and what the core needs of its merge request. A check
- * that ends here is decorated in the same transaction, unless it is superseded.
+ * that ends here is decorated in the same transaction, unless it is superseded. A stopping server
+ * leaves it waiting for its job, queued again (K43).
  */
 async function decide(deps: ReviewJobDeps, checkId: string, tx: Executor): Promise<Decision> {
   // A check's branch never changes. Its decoration lock is taken before the check's row, as the
@@ -125,6 +139,11 @@ async function decide(deps: ReviewJobDeps, checkId: string, tx: Executor): Promi
     .where(eq(branches.id, check.branchId));
   if (branch === undefined || branch.newest !== check.analysisId) {
     return ended({ status: 'superseded' });
+  }
+  if (deps.shutdown.aborted) {
+    // A stopping server starts no check: it waits for the server that takes its job next.
+    await queueAfterStop(tx, check);
+    return { kind: 'none' };
   }
   const [project] = await tx
     .select({
@@ -319,6 +338,7 @@ class CheckOnlyJob {
           waiting: (executor, o) => waitingCheck(executor, check.id, o),
           freshTrace: true,
           stopEnd: () => this.stopEnd(),
+          queueAfterStop,
         },
         { reader, masker, files, shouldStop, perReview, budgetLeft },
       );
@@ -370,7 +390,8 @@ class CheckOnlyJob {
  * The `task-check` queue's handler: main.ts runs it on the review worker, with the reviews' own
  * circuit (R40). A payload that does not parse never will: the job completes. The job fails into its
  * retry only for an error before its check started, and never on its last try; once the check
- * started, it ends however it ends and the job completes, so a check is never run twice.
+ * started, it ends however it ends and the job completes, so a check is never run twice. A server
+ * that stops before the check started completes the job, its next one queued (K43).
  */
 export function taskCheckHandlers(deps: ReviewJobDeps): JobHandlers {
   return {

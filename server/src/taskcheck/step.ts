@@ -45,7 +45,8 @@ import { previousDoneTaskCheck } from './view';
  * 1. the check, while it waits, and its row locked (none: nothing to do, and nothing ran);
  * 2. Task check no longer on for the project: `skipped: inactive`, the reason its detail; a provider
  *    whose key no longer decrypts: `failed: provider_error` (K11);
- * 3. the check is `running`, with its start and the head commit it checks;
+ * 3. the server stopping, a job of its own queues its job again and the check waits for it (K43);
+ *    else the check is `running`, with its start and the head commit it checks;
  * 4–7. the task is read, the check's own context built, and the check run (check.ts) on its share
  *    of Tokens per review (R9) in its own time (TASK_CHECK_TIME_BUDGET_MS);
  * 8. its outcome is stored while the check is still this start of it, running and of the branch's
@@ -124,6 +125,12 @@ export interface CheckTarget {
    * for its review run's end to end (R4).
    */
   stopEnd: () => CheckEnd | null;
+  /**
+   * The server is stopping before the check starts (K43): a job of its own queues its job again, in
+   * the opening's transaction, and the check waits for it. Left out (the review job), the check
+   * starts all the same, and the job's stop stops it (`stopEnd`).
+   */
+  queueAfterStop?: (tx: Executor, check: CheckRef) => Promise<void>;
 }
 
 /**
@@ -214,8 +221,9 @@ function endOf(outcome: Exclude<CheckOutcome, { kind: 'stopped' }>) {
 /**
  * Steps 1 to 3, in one transaction that takes the branch's decoration lock and then the check's
  * row, as the check's ends take them: the waiting check, ended when Task check is no longer on or
- * no call could be made, else started. The settings are read as they are now, so that the consent
- * is checked against the provider the check calls.
+ * no call could be made, left waiting for its job when the server is stopping and the target queues
+ * it again (K43), else started. The settings are read as they are now, so that the consent is
+ * checked against the provider the check calls.
  */
 async function openCheck(
   deps: ReviewJobDeps,
@@ -241,6 +249,10 @@ async function openCheck(
     // The key no longer decrypts (QUALOR_SECRET_KEY changed): no call could be made.
     if (!key.ok || settings.provider === null) {
       return ended({ status: 'failed', reason: 'provider_error' });
+    }
+    if (deps.shutdown.aborted && target.queueAfterStop !== undefined) {
+      await target.queueAfterStop(tx, check);
+      return { kind: 'none' };
     }
     const startedAt = await startTaskCheck(tx, check.id, headSha);
     if (startedAt === null) return { kind: 'none' };
