@@ -82,6 +82,7 @@ const TABLES = [
   'sso_group_mappings',
   'sso_states',
   'target_vulnerabilities',
+  'task_checks',
   'users',
   'version_dependencies',
   'vulndb_chunks',
