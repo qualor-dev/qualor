@@ -1915,6 +1915,7 @@ describe('qualor scan: test protection on a merge request', () => {
     '',
   ].join('\n');
   const SPEC_HEAD = SPEC_BASE.split('\n').slice(0, 4).join('\n') + '\n';
+  const SPEC_SKIPPED = SPEC_BASE.replace("it('subtracts'", "it.skip('subtracts'");
 
   /** main with one spec file; `feature` (the head, checked out) changes it and removes `remove`. */
   function mrRepo(change: Record<string, string>, remove: readonly string[] = []): string {
@@ -1957,14 +1958,14 @@ describe('qualor scan: test protection on a merge request', () => {
     return { code, stderr: c.stderr(), report: readReport(path.join(repo, 'out', 'r.json.gz')) };
   }
 
-  it('a merge request scan that removes a test reports the guard engine and a test-removed finding located in files[]', async () => {
-    const repo = mrRepo({ 'src/a.spec.ts': SPEC_HEAD });
+  it('a merge request scan that switches off a test reports the guard engine and a test-skipped finding located in files[]', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_SKIPPED });
     const { code, stderr, report } = await mrScan(repo);
     expect(code, stderr).toBe(0);
     expect(report.engines).toEqual([
       expect.objectContaining({ id: 'guard', kind: 'builtin', version: VERSION, status: 'ok' }),
     ]);
-    const finding = report.findings.find((f) => f.ruleId === 'test-removed');
+    const finding = report.findings.find((f) => f.ruleId === 'test-skipped');
     expect(finding).toMatchObject({
       engineId: 'guard',
       message: expect.stringContaining('subtracts') as string,
@@ -1975,11 +1976,11 @@ describe('qualor scan: test protection on a merge request', () => {
 
   const PYTHON_ONLY = 'version: 1\nlanguages: [python]\n';
 
-  it('a head qualor.yml with languages: [python] still reports a removed TypeScript test', async () => {
-    const repo = mrRepo({ 'src/a.spec.ts': SPEC_HEAD, 'qualor.yml': PYTHON_ONLY });
+  it('a head qualor.yml with languages: [python] still reports a switched-off TypeScript test', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_SKIPPED, 'qualor.yml': PYTHON_ONLY });
     const { code, stderr, report } = await mrScan(repo);
     expect(code, stderr).toBe(0);
-    expect(report.findings.filter((f) => f.ruleId === 'test-removed')).toEqual([
+    expect(report.findings.filter((f) => f.ruleId === 'test-skipped')).toEqual([
       expect.objectContaining({
         engineId: 'guard',
         message: expect.stringContaining('“subtracts”') as string,
@@ -1987,17 +1988,14 @@ describe('qualor scan: test protection on a merge request', () => {
     ]);
   });
 
-  it('a head qualor.yml with languages: [python] still reports a deleted spec file', async () => {
-    const repo = mrRepo({ 'qualor.yml': PYTHON_ONLY }, ['src/a.spec.ts']);
+  it('a deleted spec file gives no finding: 0.19 leaves test-removed out (Rulings PF21, PF30)', async () => {
+    const repo = mrRepo({}, ['src/a.spec.ts']);
     const { code, stderr, report } = await mrScan(repo);
     expect(code, stderr).toBe(0);
-    expect(report.findings.filter((f) => f.ruleId === 'test-removed')).toEqual([
-      expect.objectContaining({
-        engineId: 'guard',
-        message: 'This change deletes the test file `src/a.spec.ts` with its 2 tests.',
-        location: null,
-      }),
+    expect(report.engines.map((e) => [e.id, e.status, e.rules.map((r) => r.id)])).toEqual([
+      ['guard', 'ok', ['test-skipped', 'suppression-added', 'analysis-config-changed']],
     ]);
+    expect(report.findings).toEqual([]);
   });
 
   it('a branch scan has no guard engine', async () => {

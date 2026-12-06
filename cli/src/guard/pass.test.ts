@@ -9,7 +9,13 @@ import { createGit, type Git } from '../git/git';
 import { guardConfigs } from './config';
 import { guardFinding, guardIdentity } from './findings';
 import { removalHunks } from './git';
-import { guardFindings, maskGuardFindings, runGuardPass, type GuardSides } from './pass';
+import {
+  allGuardFindings,
+  guardFindings,
+  maskGuardFindings,
+  runGuardPass,
+  type GuardSides,
+} from './pass';
 import type { GuardChange, TextSkip } from './types';
 
 const tmp = useTempDirs();
@@ -79,6 +85,63 @@ describe('runGuardPass', () => {
       findings: [],
       warnings: [],
     });
+  });
+});
+
+describe('rules left out of 0.19 (Rulings PF21, PF30)', () => {
+  const before = [
+    "it('adds', () => {",
+    '  expect(1 + 1).toBe(2);',
+    '  expect(2 + 2).toBe(4);',
+    '});',
+    "it('subtracts', () => {",
+    '  expect(2 - 1).toBe(1);',
+    '});',
+    '',
+  ].join('\n');
+  const after = ["it('adds', () => {", '  expect(1 + 1).toBe(2);', '});', ''].join('\n');
+
+  it("a left-out rule is neither in the engine's rules nor among its findings", async () => {
+    const repo = tmp();
+    initRepo(repo);
+    writeTree(repo, { 'src/a.spec.ts': before });
+    const base = commitAll(repo, 'base');
+    // The change removes the test "subtracts" and one assertion of "adds".
+    writeTree(repo, { 'src/a.spec.ts': after });
+    const pass = await runGuardPass({
+      git: createGit(repo, GIT_TEST_ENV),
+      root: repo,
+      scm: scm({
+        mergeRequest: MR,
+        baseline: { revision: base, kind: 'merge_base', status: 'ok' },
+      }),
+      settings: settingsFor(repo),
+      env: {},
+      files: [{ path: 'src/a.spec.ts' }] as ScopeFile[],
+      ranEngines: new Set<string>(),
+      serverVersion: null,
+      parsers: await testParsers(),
+    });
+    expect(pass?.engine.status).toBe('ok');
+    expect(pass?.engine.rules.map((r) => r.id)).toEqual([
+      'test-skipped',
+      'suppression-added',
+      'analysis-config-changed',
+    ]);
+    expect(pass?.findings).toEqual([]);
+    // The code of the left-out rules still runs, for a later release.
+    const both = sides({
+      changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
+      headFiles: new Set(['src/a.spec.ts']),
+      base: { 'src/a.spec.ts': before },
+      head: { 'src/a.spec.ts': after },
+    });
+    const all = await allGuardFindings(both, await testParsers());
+    expect(all.findings.map((f) => f.ruleId).sort()).toEqual([
+      'assertions-removed',
+      'test-removed',
+    ]);
+    expect((await guardFindings(both, await testParsers())).findings).toEqual([]);
   });
 });
 
@@ -226,9 +289,11 @@ const SPEC = [
   '',
 ].join('\n');
 
+// test-removed is left out of 0.19 (Rulings PF21, PF30). Its code stays for a later release, so
+// these tests read every computed finding.
 describe('a test file that leaves protection (Rulings P47, P49)', () => {
   async function testRemoved(over: Parameters<typeof sides>[0]) {
-    const result = await guardFindings(sides(over), await testParsers());
+    const result = await allGuardFindings(sides(over), await testParsers());
     return result.findings.filter((f) => f.ruleId === 'test-removed');
   }
 
@@ -290,7 +355,7 @@ describe('a test file that leaves protection (Rulings P47, P49)', () => {
   });
 
   it('a test file renamed to another test file and edited stays silent', async () => {
-    const result = await guardFindings(
+    const result = await allGuardFindings(
       sides({
         changes: [{ status: 'R', path: 'src/b.spec.ts', from: 'src/a.spec.ts' }],
         headFiles: new Set(['src/b.spec.ts']),
@@ -348,7 +413,7 @@ describe('a test file that leaves protection (Rulings P47, P49)', () => {
   });
 
   it('a symbolic link replaced by a regular test file (T) adds tests and reports nothing', async () => {
-    const result = await guardFindings(
+    const result = await allGuardFindings(
       sides({
         changes: [{ status: 'T', path: 'src/a.spec.ts', from: null }],
         headFiles: new Set(['src/a.spec.ts']),
@@ -386,7 +451,7 @@ describe('a test file that leaves protection (Rulings P47, P49)', () => {
   });
 
   it('a renamed-out file whose base does not parse names no tests and warns about the base path', async () => {
-    const result = await guardFindings(
+    const result = await allGuardFindings(
       sides({
         changes: [{ status: 'R', path: 'src/a.ts', from: 'src/a.spec.ts' }],
         base: { 'src/a.spec.ts': "it('broken', () => {\n" },
@@ -416,6 +481,8 @@ describe('a test file that leaves protection (Rulings P47, P49)', () => {
   });
 });
 
+// test-removed is left out of 0.19 (Rulings PF21, PF30). Its code stays for a later release, so
+// these tests read every computed finding.
 describe('a test file made unreadable (Ruling P45)', () => {
   it.each([
     ['binary', 'binary'],
@@ -424,7 +491,7 @@ describe('a test file made unreadable (Ruling P45)', () => {
   ] as const)(
     'a %s head of a test file whose base had tests gives test-removed and keeps the warning',
     async (skip, words) => {
-      const result = await guardFindings(
+      const result = await allGuardFindings(
         sides({
           changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
           headFiles: new Set(['src/a.spec.ts']),
@@ -457,7 +524,7 @@ describe('a test file made unreadable (Ruling P45)', () => {
 
   it('a renamed test file made unreadable names its one test', async () => {
     const one = "it('only', () => {\n  expect(1).toBe(1);\n});\n";
-    const result = await guardFindings(
+    const result = await allGuardFindings(
       sides({
         changes: [{ status: 'R', path: 'src/b.spec.ts', from: 'src/a.spec.ts' }],
         base: { 'src/a.spec.ts': one },
@@ -471,7 +538,7 @@ describe('a test file made unreadable (Ruling P45)', () => {
   });
 
   it('a test file already unreadable at the merge base gives no finding', async () => {
-    const result = await guardFindings(
+    const result = await allGuardFindings(
       sides({
         changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
         headFiles: new Set(['src/a.spec.ts']),
@@ -490,7 +557,7 @@ describe('a test file made unreadable (Ruling P45)', () => {
   it('a test file whose parse times out is not said to have syntax errors', async () => {
     const parsers = await testParsers();
     const timingOut = { ...parsers, parse: () => null, delete: () => undefined };
-    const result = await guardFindings(
+    const result = await allGuardFindings(
       sides({
         changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
         base: { 'src/a.spec.ts': SPEC },
@@ -511,7 +578,7 @@ describe('a test file made unreadable (Ruling P45)', () => {
   });
 
   it('a head with syntax errors keeps R7: a warning and no finding', async () => {
-    const result = await guardFindings(
+    const result = await allGuardFindings(
       sides({
         changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
         headFiles: new Set(['src/a.spec.ts']),
@@ -990,7 +1057,7 @@ describe('a type change is read from its git modes (Rulings P55, P56)', () => {
     ]);
   });
 
-  it('a test file replaced by a link on a checkout without symlink support reports its tests removed', async () => {
+  it('a test file replaced by a link on a checkout without symlink support gives no finding in 0.19', async () => {
     const repo = tmp();
     initRepo(repo);
     gitSync(repo, 'config', 'core.symlinks', 'false');
@@ -1018,12 +1085,9 @@ describe('a type change is read from its git modes (Rulings P55, P56)', () => {
       parsers: await testParsers(),
     });
     expect(pass?.engine.status).toBe('ok');
-    expect(pass?.findings).toEqual([
-      expect.objectContaining({
-        ruleId: 'test-removed',
-        message:
-          'This change replaces the test file `src/a.spec.ts` with a symbolic link or a submodule: it held 2 tests.',
-      }),
-    ]);
+    expect(pass?.warnings).toEqual([]);
+    // The tests it held are test-removed's, which 0.19 leaves out (Rulings PF21, PF30). The modes
+    // are read in git.test.ts, and the finding's text in "a test file that leaves protection".
+    expect(pass?.findings).toEqual([]);
   });
 });

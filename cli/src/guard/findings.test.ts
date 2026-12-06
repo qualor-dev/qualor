@@ -1,6 +1,13 @@
 import { hex32 } from '@qualor/shared';
 import { describe, expect, it } from 'vitest';
-import { GUARD_RULES, guardFinding, guardIdentity, guardStatementOf, listed } from './findings';
+import {
+  GUARD_LEFT_OUT,
+  GUARD_RULES,
+  guardFinding,
+  guardIdentity,
+  guardStatementOf,
+  listed,
+} from './findings';
 
 const q = (s: string) => `“${s}”`;
 
@@ -67,14 +74,13 @@ describe('guard findings', () => {
     expect(f.message.length).toBeLessThanOrEqual(4000);
   });
 
-  it('the five rules carry the shared metadata', () => {
+  it('the rules that ship carry the shared metadata; two are left out (Rulings PF21, PF30)', () => {
     expect(GUARD_RULES.map((r) => r.id)).toEqual([
-      'test-removed',
       'test-skipped',
-      'assertions-removed',
       'suppression-added',
       'analysis-config-changed',
     ]);
+    expect([...GUARD_LEFT_OUT]).toEqual(['test-removed', 'assertions-removed']);
     for (const r of GUARD_RULES) {
       expect(r).toMatchObject({
         defaultSeverity: 'medium',

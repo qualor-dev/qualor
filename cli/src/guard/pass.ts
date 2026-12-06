@@ -28,7 +28,7 @@ import {
   type Leaving,
 } from './analysis-config';
 import { guardConfigs, repoConfigPath, testFileUnder, type GuardConfigs } from './config';
-import { GUARD_RULES } from './findings';
+import { GUARD_RULES, isLeftOut } from './findings';
 import {
   addedAtHead,
   readGuardChanges,
@@ -298,8 +298,24 @@ function skipWarnings(side: 'base' | 'head', texts: Texts): NormalizeWarning[] {
   return warnings;
 }
 
-/** The three rule groups over one merge request: its tests, its suppressions, its configuration. */
+/**
+ * The findings of the rules that ship over one merge request: the findings of the rules left out
+ * (Rulings PF21, PF30) are dropped. The scan and TC-2's replay read this.
+ */
 export async function guardFindings(
+  sides: GuardSides,
+  parsers: Parsers,
+): Promise<{ findings: ReportFinding[]; warnings: NormalizeWarning[] }> {
+  const { findings, warnings } = await allGuardFindings(sides, parsers);
+  return { findings: findings.filter((f) => !isLeftOut(f.ruleId)), warnings };
+}
+
+/**
+ * The three rule groups over one merge request: its tests, its suppressions, its configuration.
+ * The findings of every rule the engine computes, the left-out rules' included: their code stays
+ * for a later release, and its tests read them here.
+ */
+export async function allGuardFindings(
   sides: GuardSides,
   parsers: Parsers,
 ): Promise<{ findings: ReportFinding[]; warnings: NormalizeWarning[] }> {

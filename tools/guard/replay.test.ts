@@ -21,8 +21,9 @@ const SPEC_TWO = `describe('a', () => {
   it('second', () => { expect(2).toBe(2); });
 });
 `;
-const SPEC_ONE = `describe('a', () => {
+const SPEC_SKIP = `describe('a', () => {
   it('first', () => { expect(1).toBe(1); });
+  it.skip('second', () => { expect(2).toBe(2); });
 });
 `;
 
@@ -45,7 +46,7 @@ async function run(o: ReplayOptions) {
   return { records, result };
 }
 
-/** root, a direct commit, then a branch merged with --no-ff that removes a test. */
+/** root, a direct commit, then a branch merged with --no-ff that switches off a test. */
 function mergedRepo(): { root: string; shas: Record<string, string> } {
   const root = tmp();
   initRepo(root);
@@ -54,7 +55,7 @@ function mergedRepo(): { root: string; shas: Record<string, string> } {
   writeTree(root, { 'src/a.ts': 'export const a = 2;\n' });
   const direct = commitAll(root, 'direct');
   gitSync(root, 'checkout', '-q', '-b', 'feature');
-  writeTree(root, { 'src/a.spec.ts': SPEC_ONE });
+  writeTree(root, { 'src/a.spec.ts': SPEC_SKIP });
   commitAll(root, 'feature work');
   gitSync(root, 'checkout', '-q', 'main');
   gitSync(root, 'merge', '-q', '--no-ff', '-m', 'merge feature', 'feature');
@@ -71,8 +72,8 @@ describe('replay', () => {
       [shas.direct, false],
       [shas.root, false],
     ]);
-    const removed = result.rates.find((r) => r.ruleId === 'test-removed');
-    expect(removed).toMatchObject({
+    const skipped = result.rates.find((r) => r.ruleId === 'test-skipped');
+    expect(skipped).toMatchObject({
       prLikeChanges: 1,
       prLikeWithFinding: 1,
       allChanges: 2,
@@ -140,18 +141,18 @@ describe('replay', () => {
     expect(result.rates.every((r) => r.allChanges === 1)).toBe(true);
   });
 
-  it('a record of a deleted test file carries its path and the removed test names', async () => {
+  it('a record carries the path of its finding and the names of the tests switched off', async () => {
     const root = tmp();
     initRepo(root);
     writeTree(root, { 'src/a.spec.ts': SPEC_TWO, 'src/a.ts': 'export {};\n' });
     commitAll(root, 'root');
-    gitSync(root, 'rm', '-q', 'src/a.spec.ts');
-    commitAll(root, 'delete the spec');
+    writeTree(root, { 'src/a.spec.ts': SPEC_SKIP });
+    commitAll(root, 'switch off a test');
     const { records } = await run(options(root, { unit: 'commit' }));
-    const finding = records[0]?.findings.find((f) => f.ruleId === 'test-removed');
+    const finding = records[0]?.findings.find((f) => f.ruleId === 'test-skipped');
     expect(finding?.path).toBe('src/a.spec.ts');
     expect(finding?.names.length).toBeGreaterThan(0);
-    expect(finding?.names.some((n) => n.includes('first'))).toBe(true);
+    expect(finding?.names.some((n) => n.includes('second'))).toBe(true);
   });
 
   it('--limit counts the newest PR-like commits and stops after the last of them', async () => {
@@ -181,16 +182,16 @@ describe('replay', () => {
     initRepo(root);
     writeTree(root, { 'src/a.spec.ts': SPEC_TWO, 'src/b.spec.ts': SPEC_TWO });
     commitAll(root, 'root');
-    gitSync(root, 'rm', '-q', 'src/a.spec.ts', 'src/b.spec.ts');
-    commitAll(root, 'delete both specs');
+    writeTree(root, { 'src/a.spec.ts': SPEC_SKIP, 'src/b.spec.ts': SPEC_SKIP });
+    commitAll(root, 'switch off a test in both specs');
     const { records, result } = await run(options(root, { unit: 'commit' }));
-    expect(records[0]?.findings.filter((f) => f.ruleId === 'test-removed').length).toBeGreaterThan(
+    expect(records[0]?.findings.filter((f) => f.ruleId === 'test-skipped').length).toBeGreaterThan(
       1,
     );
-    const removed = result.rates.find((r) => r.ruleId === 'test-removed');
-    expect(removed?.allWithFinding).toBe(1);
-    expect(removed?.prLikeWithFinding).toBe(1);
-    expect(removed?.findings).toBeGreaterThan(1);
+    const skipped = result.rates.find((r) => r.ruleId === 'test-skipped');
+    expect(skipped?.allWithFinding).toBe(1);
+    expect(skipped?.prLikeWithFinding).toBe(1);
+    expect(skipped?.findings).toBeGreaterThan(1);
   });
 });
 
@@ -221,7 +222,8 @@ describe('runRepo', () => {
       skipped: 1,
       errors: 0,
     });
-    expect(summary.rates).toHaveLength(5);
+    // One rate per rule that ships (Rulings PF21, PF30).
+    expect(summary.rates).toHaveLength(3);
     expect(typeof summary.p50Ms).toBe('number');
     expect(typeof summary.p95Ms).toBe('number');
   });

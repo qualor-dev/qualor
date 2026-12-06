@@ -19,8 +19,9 @@ const SPEC_BEFORE = `describe('a', () => {
   it('second', () => { expect(2).toBe(2); });
 });
 `;
-const SPEC_AFTER = `describe('a', () => {
+const SPEC_SKIP = `describe('a', () => {
   it('first', () => { expect(1).toBe(1); });
+  it.skip('second', () => { expect(2).toBe(2); });
 });
 `;
 
@@ -51,7 +52,7 @@ describe('sidesAtCommits', () => {
     const base = commitAll(root, 'base');
     writeTree(root, {
       'qualor.yml': JSON.stringify(headConfig),
-      'src/a.spec.ts': SPEC_AFTER,
+      'src/a.spec.ts': SPEC_SKIP,
       'src/c.ts': '// eslint-disable-next-line no-unused-vars\nexport const c = 1;\n',
     });
     gitSync(root, 'rm', '-q', 'src/b.spec.ts');
@@ -91,7 +92,7 @@ describe('sidesAtCommits', () => {
 
     expect(scan?.engine.status).toBe('ok');
     const rules = new Set(replayed.findings.map((f) => f.ruleId));
-    expect(rules.has('test-removed')).toBe(true);
+    expect(rules.has('test-skipped')).toBe(true);
     expect(rules.has('suppression-added')).toBe(true);
     expect(rules.has('analysis-config-changed')).toBe(true);
     expect([...replayed.findings].sort(byRuleAndPath)).toEqual(
@@ -104,12 +105,12 @@ describe('sidesAtCommits', () => {
     initRepo(root);
     writeTree(root, { 'src/a.spec.ts': SPEC_BEFORE });
     const base = commitAll(root, 'base');
-    writeTree(root, { 'src/a.spec.ts': SPEC_AFTER });
+    writeTree(root, { 'src/a.spec.ts': SPEC_SKIP });
     const head = commitAll(root, 'head');
     writeTree(root, { 'src/a.spec.ts': '// scribbled over\n' });
     const sides = await sidesAtCommits(createGit(root, GIT_TEST_ENV), { base, head }, { env: {} });
     const { findings } = await guardFindings(sides, await testParsers());
-    expect(findings.map((f) => f.ruleId)).toEqual(['test-removed']);
+    expect(findings.map((f) => f.ruleId)).toEqual(['test-skipped']);
   });
 });
 

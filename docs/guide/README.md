@@ -46,9 +46,9 @@ guide of its own release, under **Docs** in the top bar (`/docs`, for signed-in 
 15. [Configuration reference](./configuration.md): `qualor.yml` and environment variables.
 16. [Quality gates, profiles and issues](./quality-gates.md): metrics, new code, gates, profiles and
     issue statuses.
-17. [Test protection](./test-protection.md): a merge request that removes or switches off tests,
-    removes assertions, adds suppressions or narrows the analysis fails the gate until a person
-    accepts it. Not released yet: it ships in Qualor 0.19.
+17. [Test protection](./test-protection.md): a merge request that switches off tests, adds
+    suppressions or narrows the analysis fails the gate until a person accepts it. Not released yet:
+    it ships in Qualor 0.19.
 18. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
     model.
 19. [AI review](./ai-review.md): a model reviews merge requests and answers replies.

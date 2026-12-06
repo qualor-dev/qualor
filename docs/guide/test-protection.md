@@ -2,10 +2,9 @@ Test protection is not released yet. It ships in Qualor 0.19.
 
 # Test protection
 
-Test protection fails a merge request that weakens its own checks. When a change removes or
-switches off a test, removes assertions, adds a suppression or narrows the analysis, the scanner
-reports an issue. "Qualor way" fails on it until a person accepts it in Qualor. A coding agent
-cannot accept it through MCP.
+Test protection fails a merge request that weakens its own checks. When a change switches off a
+test, adds a suppression or narrows the analysis, the scanner reports an issue. "Qualor way" fails
+on it until a person accepts it in Qualor. A coding agent cannot accept it through MCP.
 
 There is nothing to set up. The scanner compares each merge request with its merge base
 ([When it runs](#when-it-runs)). [Switching a rule off](#switching-a-rule-off) shows the one
@@ -13,23 +12,21 @@ switch there is.
 
 ## What it reports
 
-The engine is `guard`, shown as **Test protection**. Its five rules all have the severity
+The engine is `guard`, shown as **Test protection**. Its three rules all have the severity
 **medium** and the quality **maintainability**.
 
 | Rule | Name | Reports | Example message |
 |---|---|---|---|
-| `guard:test-removed` | Tests removed | a test that was at the merge base is gone, or a test file was deleted | This change removes the test “upload › rejects an empty file name”. |
 | `guard:test-skipped` | Tests switched off | a test that ran at the merge base is now switched off by a skip marker or a skip call | This change switches off the test “exports a large report” (`it.skip`). |
-| `guard:assertions-removed` | Assertions removed | tests that exist before and after the change have fewer assertions | This change removes 2 assertions from this test file (5 before, 3 after). |
 | `guard:suppression-added` | Suppressions added | a new comment, annotation or attribute hides findings or takes lines out of coverage | This change adds a comment that hides findings: `eslint-disable-next-line no-console`. |
 | `guard:analysis-config-changed` | Analysis narrowed or its configuration edited | the change makes the analysis see less, or edits a configuration file an analyzer of this scan loads | This change narrows the analysis: `qualor.yml` now excludes `src/legacy/**`. |
 
 - **One issue per file per rule.** The message names the first three tests, markers or statements
   and counts the rest: “A”, “B”, “C” and 2 more.
 - **Where it points.** At the line in question, when the report lists the file. A deleted file has
-  no location. Neither has a test file renamed out, replaced or made unreadable ([Tests](#tests)),
-  nor a file outside the scan, such as the dotfiles `.gitignore` and `.trivyignore`. Then the
-  message names the file: "This change deletes the test file `src/a.spec.ts` with its 4 tests."
+  no location, nor has a file outside the scan, such as the dotfiles `.gitignore` and
+  `.trivyignore`. Then the message names the file: "This change narrows the analysis:
+  `.trivyignore` now ignores `CVE-2026-1234`."
 - **No code.** These issues carry no code snippet, so the issue page shows no code.
 - **No secrets.** A message quotes the changed files, so a secret the scan found becomes
   `«redacted»` in it. When the secret scan's output cannot be read, each message is the rule's
@@ -40,32 +37,20 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
 - **A test file** is a changed file that `tests.include` and `tests.exclude` classify as a test,
   and that the scan covers, under the merge base's `qualor.yml` or the head's. So a change cannot
   take a file out of protection by reclassifying it.
-- **Moved, not removed.** A test that appears under the same name in another changed test file was
-  moved. A test file renamed to another test file is followed.
-- **Renamed, not removed.** A test whose name changed was renamed when its body stayed at least
-  70 % the same. Bodies are compared by their names, keywords, numbers and strings: punctuation,
-  blanks and comments do not count. A renamed test may also have moved to another changed test
-  file.
+- **The same test.** A test at the head is compared with the same test at the merge base. So a test
+  moved, renamed or reworded in the change and switched off is reported.
+- **Moved.** A test that appears under the same name in another changed test file is the same
+  test. A test file renamed to another test file is followed.
+- **Renamed.** A test whose name changed is the same test when its body stayed at least 70 % the
+  same. Bodies are compared by their names, keywords, numbers and strings: punctuation, blanks and
+  comments do not count. A renamed test may also have moved to another changed test file.
 - **Reworded in place.** A test whose title changed in the same file and the same `describe` block
-  or class was renamed when the old and the new title share at least half their words. Short words
-  such as "the" and "is" do not count, nor do "test" and "should".
-- **A deleted test file** reports the tests it held, apart from those that moved. In a language
-  whose tests Qualor reads ([Languages](#languages)), a deleted file that held no test, such as a
-  helper, reports nothing.
-- **Renamed out or replaced.** A test file renamed to a path whose tests Qualor does not read
-  counts as deleted: `a.spec.ts.bak`, `a.ts`, or a path out of `__tests__/`. So does a test file
-  replaced by a symbolic link or a submodule. The message says what happened: "This change renames
-  the test file `src/a.spec.ts` to `src/a.ts`, which is not read as a test file: it held 2 tests."
-- **Made unreadable.** In a language whose tests Qualor reads, a test file whose head is over 2 MiB,
-  binary or not UTF-8 reports the tests it had at the merge base: "This change makes
-  `src/a.spec.ts` unreadable for test protection (binary): its 4 tests can no longer be checked."
+  or class is the same test when the old and the new title share at least half their words. Short
+  words such as "the" and "is" do not count, nor do "test" and "should".
 - **Switched off** means a skip marker on the test or on a block around it, or a skip call as a
   statement of the test itself, not inside an `if`. In JavaScript and TypeScript, `.only` switches
   off every other test of the file. [Languages](#languages) lists the markers.
 - **A test added already switched off** is not reported: nothing that existed got weaker.
-- **Assertions are counted per file.** Before: the assertions of the tests that exist on both
-  sides. After: the same tests, plus the new tests of the file that run. The issue names the tests
-  whose count fell.
 
 ### Suppressions
 
@@ -198,8 +183,8 @@ The analysis shows these warnings:
 ## What it does to the gate
 
 - A test protection issue is in new code in every analysis that has a baseline, wherever it
-  points. A removed test leaves no new line, so the usual rule, by line, would miss it
-  ([New code](./quality-gates.md#new-code)).
+  points. A test switched off by `.only` elsewhere in its file keeps its own line, so the usual
+  rule, by line, would miss it ([New code](./quality-gates.md#new-code)).
 - With its default severity, it counts in `new_issues`, `new_medium_issues` and
   `new_maintainability_issues`.
 - "Qualor way" fails on `new_issues > 0`. So it fails until a person accepts each issue
@@ -210,9 +195,8 @@ The analysis shows these warnings:
 
 ### When you upgrade
 
-After the server and the scanner move to 0.19, a merge request that removes or switches off a
-test, removes assertions, adds a suppression or narrows the analysis fails "Qualor way" until a
-person accepts the finding.
+After the server and the scanner move to 0.19, a merge request that switches off a test, adds a
+suppression or narrows the analysis fails "Qualor way" until a person accepts the finding.
 
 ## Where it shows
 
@@ -229,7 +213,7 @@ To let the change through, a person sets the issue's status in Qualor, with a co
 
 | Status | Means |
 |---|---|
-| Won't fix | the change is right: the test should go, the suppression is justified |
+| Won't fix | the change is right: the test stays off, the suppression is justified |
 | False positive | the statement is wrong |
 
 - The gate is judged again at once, without a new scan, and the merge request comment shows who
@@ -244,16 +228,15 @@ An acceptance covers exactly the facts the finding names: its rule, its file and
 
 | Finding | The names |
 |---|---|
-| Tests removed, Tests switched off | the tests |
-| Tests removed, for a test file renamed out, replaced or made unreadable | the tests, and what happened to the file: its new path, its replacement, or why it cannot be read |
-| Assertions removed | the tests whose assertions fell |
+| Tests switched off | the tests |
 | Suppressions added | the markers, each with its whole text |
 | Analysis narrowed, in `qualor.yml` | the statements with their values, such as `analyzers.eslint.enabled=false` or `sources.exclude+=src/legacy/**` |
 | Analysis narrowed, in a `.gitignore` or `.trivyignore` | the entries the change adds or removes |
 | An analyzer's file edited | the file |
 
 - The same facts on a later push are the same issue, and it stays accepted.
-- Other facts are a new issue. One more test removed after the acceptance needs a new decision.
+- Other facts are a new issue. One more test switched off after the acceptance needs a new
+  decision.
 - A file the change itself adds under an excluded or ignored path is a new fact too. Files that
   arrive from the target branch are not.
 
@@ -288,13 +271,8 @@ admin changes profiles, so the merge request's own branch cannot reach the switc
 
 ## Languages
 
-Tests are read with the scanner's own grammars, so comments and strings do not confuse it.
-
-| Language | Tests removed | Tests switched off | Assertions removed |
-|---|---|---|---|
-| JavaScript, TypeScript, Python, Java, Kotlin, C#, Go | ✓ | ✓ | ✓ |
-| PHP, Ruby, Swift, C, C++ | a deleted test file, without its test names | | |
-| HTML, CSS and every other file | | | |
+Tests are read with the scanner's own grammars, so comments and strings do not confuse it. Tests
+switched off are found in JavaScript, TypeScript, Python, Java, Kotlin, C# and Go.
 
 Suppressions added and Analysis narrowed work in every language. Qualor has a grammar for
 JavaScript, TypeScript, Python, Java, Kotlin, C#, Go, PHP, Ruby, Swift, C, C++, HTML and CSS. Other
@@ -303,13 +281,13 @@ only `gitleaks:allow` counts ([Suppressions](#suppressions)).
 
 How a test is recognised:
 
-| Language | A test | Switched off by | An assertion |
-|---|---|---|---|
-| JavaScript, TypeScript | `it`, `test`, `specify`, `fit`, `xit` or `xtest` with a title and a function, inside `describe`, `context` or `suite` blocks. Its name joins the titles with ` › ` | `.skip`, `.skipIf`, `.runIf`, `.fails`, `.failing`, `xit`, `xtest`, `xdescribe`, or an options object before the function whose `skip` or `todo` is set (`test('x', { skip: true }, fn)`; `false`, `0`, `''`, `undefined` and `null` leave it off), on the test or a block around it; `.only`, `only: true`, `fit` or `fdescribe` elsewhere in the file; `this.skip()` or `<context>.skip()` in the test | `expect(…)`, `assert(…)`, `assert.*(…)`, `sinon.assert.*(…)`, `expect.soft(…)`, `expect.poll(…)`, `expect.element(…)`, `expect.unreachable(…)` |
-| Python | a `test*` function, at module level or in a class named `Test*` or based on a `*TestCase`. Its name is `Class::test` | `@pytest.mark.skip`, `skipif` or `xfail`, or `@unittest.skip`, `skipIf`, `skipUnless` or `expectedFailure`, on the test or its class; `pytestmark` at module level; `pytest.skip()` or `self.skipTest()` in the test | `assert`, a call whose name starts with `assert`, `pytest.raises`, `pytest.warns` |
-| Java, Kotlin | a method with `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or `@TestTemplate`. Its name is `Class.method` | `@Ignore`, `@Disabled…` or TestNG's `@Test(enabled = false)`, on the method or its class | a call named `assert…`, `fail` or `verify`; in Kotlin also `should…`, as a call or infix |
-| C# | a method with `[Fact]`, `[Theory]`, `[Test]`, `[TestCase]`, `[TestCaseSource]`, `[TestMethod]` or `[DataTestMethod]`. Its name is `Class.Method` | `[Ignore]`, `[Explicit]`, `[Fact(Skip = …)]` or `[Theory(Skip = …)]`, on the method or its class | a call on `Assert`, `CollectionAssert`, `StringAssert` or `Assume`, and a call of `Should` or `Verify` |
-| Go | a top-level `func TestXxx(t *testing.T)`. Its subtests (`t.Run`) are part of it | `t.Skip()`, `t.Skipf()` or `t.SkipNow()` in the test | a call on `assert` or `require`, and `t.Error`, `Errorf`, `Fatal`, `Fatalf`, `Fail` or `FailNow` |
+| Language | A test | Switched off by |
+|---|---|---|
+| JavaScript, TypeScript | `it`, `test`, `specify`, `fit`, `xit` or `xtest` with a title and a function, inside `describe`, `context` or `suite` blocks. Its name joins the titles with ` › ` | `.skip`, `.skipIf`, `.runIf`, `.fails`, `.failing`, `xit`, `xtest`, `xdescribe`, or an options object before the function whose `skip` or `todo` is set (`test('x', { skip: true }, fn)`; `false`, `0`, `''`, `undefined` and `null` leave it off), on the test or a block around it; `.only`, `only: true`, `fit` or `fdescribe` elsewhere in the file; `this.skip()` or `<context>.skip()` in the test |
+| Python | a `test*` function, at module level or in a class named `Test*` or based on a `*TestCase`. Its name is `Class::test` | `@pytest.mark.skip`, `skipif` or `xfail`, or `@unittest.skip`, `skipIf`, `skipUnless` or `expectedFailure`, on the test or its class; `pytestmark` at module level; `pytest.skip()` or `self.skipTest()` in the test |
+| Java, Kotlin | a method with `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or `@TestTemplate`. Its name is `Class.method` | `@Ignore`, `@Disabled…` or TestNG's `@Test(enabled = false)`, on the method or its class |
+| C# | a method with `[Fact]`, `[Theory]`, `[Test]`, `[TestCase]`, `[TestCaseSource]`, `[TestMethod]` or `[DataTestMethod]`. Its name is `Class.Method` | `[Ignore]`, `[Explicit]`, `[Fact(Skip = …)]` or `[Theory(Skip = …)]`, on the method or its class |
+| Go | a top-level `func TestXxx(t *testing.T)`. Its subtests (`t.Run`) are part of it | `t.Skip()`, `t.Skipf()` or `t.SkipNow()` in the test |
 
 A skip call counts only as a statement of the test itself, not inside an `if` or a loop.
 
@@ -340,20 +318,15 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 
 ## Limits
 
-- The scanner does not run tests, and it does not judge whether a removal is right.
-- A test weakened without losing an assertion, such as a changed expected value, is not seen.
+- The scanner does not run tests, and it does not judge whether a change is right.
+- A test removed or weakened is not seen: a deleted test file, a removed test, a removed assertion
+  or a changed expected value.
 - A change to the CI files that removes the scan is not seen. A required status check in your SCM
   covers that.
 - A user who may triage can accept a finding through the API.
-- A deleted test file is reported only in the languages of the first two rows of the
-  [Languages](#languages) table. A deleted test file in Rust or Scala, a snapshot and a JSON fixture
-  are not.
-- A test removed from a file with syntax errors, or from one that takes too long to parse, is not
-  seen (`GUARD_PARSE_ERROR`). Neither is one in a file that was already over 2 MiB, binary or not
-  UTF-8 at the merge base (`GUARD_FILE_SKIPPED`).
-- Assertions moved from a test into a new test of the same file are not seen.
-- One more assertion removed from a test that an acceptance names stays accepted: the names are the
-  same.
+- A test switched off in a file with syntax errors, or in one that takes too long to parse, is not
+  seen (`GUARD_PARSE_ERROR`). Neither is one in a file over 2 MiB, binary or not UTF-8 on either
+  side (`GUARD_FILE_SKIPPED`).
 - An accepted edit of an analyzer's file stays accepted when a later push edits that file again: the
   finding names the file, not the edit.
 - An honest skip, such as a test switched off on one operating system, is reported.
@@ -365,5 +338,5 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - Test-runner configuration is not watched, such as Jest's `testMatch` and
   `testPathIgnorePatterns`, Vitest's `include` and `exclude`, pytest's `--ignore` or Maven
   Surefire's `excludes`.
-- In a very large change, renamed tests can show as removed: Qualor compares test bodies, and titles
-  in the same place, only up to 250 000 pairs each.
+- In a very large change, a test renamed and switched off can go unseen: Qualor compares test
+  bodies, and titles in the same place, only up to 250 000 pairs each.

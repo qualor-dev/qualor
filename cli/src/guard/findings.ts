@@ -22,8 +22,21 @@ function rule(id: GuardRuleId, name: string, shortDescription: string): RuleMeta
   };
 }
 
-/** The five rules of the `guard` engine. */
-export const GUARD_RULES: readonly RuleMeta[] = [
+/**
+ * Rulings PF21, PF30: the rules 0.19 leaves out after the noise measurement. Their code stays, with
+ * its tests, for a later release. The engine neither lists them nor reports their findings.
+ */
+export const GUARD_LEFT_OUT: ReadonlySet<GuardRuleId> = new Set<GuardRuleId>([
+  'test-removed',
+  'assertions-removed',
+]);
+
+/** Whether a rule is left out. */
+export const isLeftOut = (ruleId: string): boolean =>
+  (GUARD_LEFT_OUT as ReadonlySet<string>).has(ruleId);
+
+/** The five rules the `guard` engine computes. */
+const COMPUTED_RULES: readonly RuleMeta[] = [
   rule(
     'test-removed',
     'Tests removed',
@@ -50,6 +63,9 @@ export const GUARD_RULES: readonly RuleMeta[] = [
     'The change makes the analysis see less, or edits a configuration file an analyzer of this scan loads.',
   ),
 ];
+
+/** The rules of the `guard` engine: those it computes, apart from the ones left out. */
+export const GUARD_RULES: readonly RuleMeta[] = COMPUTED_RULES.filter((r) => !isLeftOut(r.id));
 
 /** Identity of a finding: the rule, the file and the sorted names (duplicates stay). */
 export function guardIdentity(ruleId: GuardRuleId, path: string, names: readonly string[]): string {
