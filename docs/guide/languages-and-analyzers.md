@@ -26,7 +26,7 @@ C#.
 | [C++](#c-and-c-cppcheck-clang-tidy) | the same | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.h` … files exist |
 | [Security rules](#security-rules-qualor) | **Qualor's own rules** on OpenGrep, for JavaScript, TypeScript, Python, Java, Go and C# (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
 | [Code quality rules](#code-quality-rules-qualor) | **Qualor's own rules** on ast-grep 0.51.3, for C#, Java, Python, Go, JavaScript and TypeScript (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
-| [Test protection](#test-protection) | **Test protection**: removed or switched-off tests, removed assertions, new suppressions and a narrowed analysis. Not released yet: it ships in Qualor 0.19 | merge request scans with their merge base, against a 0.19 server |
+| [Test protection](#test-protection) | **Test protection**: switched-off tests, new suppressions and a narrowed analysis ([its limits](./test-protection.md#limits)). Not released yet: it ships in Qualor 0.19 | merge request scans with their merge base, against a 0.19 server |
 | [Security patterns (SAST)](#sast-patterns-opengrep-semgrep) | **OpenGrep** (or Semgrep), with rule files you keep in the repository; none are bundled | you name rule files in `qualor.yml` |
 | [Secrets](#secrets-gitleaks) | **Gitleaks** | always (`enabled: true` by default) |
 | [Vulnerable dependencies](#dependencies-trivy) | **Trivy** | lockfiles or manifests exist |
@@ -1315,9 +1315,10 @@ the engine is required (`enabled: true`), the scan fails instead
 ## Test protection
 
 Test protection is not released yet: it ships in Qualor 0.19. On a merge request scan, the
-scanner compares the tests and the analysis settings with the merge base. It reports removed or
-switched-off tests, removed assertions, new suppressions and a narrowed analysis as issues of the
-engine `guard`. Nothing in `qualor.yml` configures it. See [Test protection](./test-protection.md).
+scanner compares the tests and the analysis settings with the merge base. It reports switched-off
+tests, new suppressions and a narrowed analysis as issues of the engine `guard`. Nothing in
+`qualor.yml` configures it. See [Test protection](./test-protection.md), and its
+[Limits](./test-protection.md#limits) for what it does not see.
 
 ## SAST patterns (OpenGrep, Semgrep)
 

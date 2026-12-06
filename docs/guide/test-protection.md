@@ -364,9 +364,19 @@ paths of the merge base and of the head both count, so a renamed or deleted file
   further down, widens what a marker hides, and it is not reported.
 - A suppression that keeps its words is not new when it moves within a file, even when its new
   place reaches more. Examples: a `//nolint` moved from the end of a line to a line of its own, and
-  a range-opening comment moved up.
+  a range-opening comment moved up. Every `gitleaks:allow` has the same text, so one moved within a
+  file is not new.
+- Code edited under a marker that stays is not reported, since the marker is not new. This
+  includes the marker's own line. A line that keeps its `# noqa`, `// eslint-disable-line` or
+  `gitleaks:allow` while its code changes is not reported.
+- A directive that was dormant and is turned on without changing its own words is not seen.
+  Examples: `// note: eslint-disable-next-line x` to `// eslint-disable-next-line x`, and Go
+  `// nosec` to `// #nosec`.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
+- Deleting the only ESLint configuration, or leaving only a legacy `.eslintrc*`, switches ESLint
+  off in the scan with no statement. A SwiftLint configuration that SwiftLint refuses does the same
+  to SwiftLint.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.
 - Test-runner configuration is not watched, such as Jest's `testMatch` and
   `testPathIgnorePatterns`, Vitest's `include` and `exclude`, pytest's `--ignore` or Maven
