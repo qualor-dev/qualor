@@ -14,7 +14,8 @@ export const MAX_TASKS = 3;
  */
 export const MAX_JIRA_KEYS = 20;
 
-export type TaskSourceKind = 'github' | 'gitlab' | 'azure' | 'jira';
+export const TASK_SOURCE_KINDS = ['github', 'gitlab', 'azure', 'jira'] as const;
+export type TaskSourceKind = (typeof TASK_SOURCE_KINDS)[number];
 
 /** A task read under the access rules (design §7.2): its texts masked and cut. */
 export interface ReadTask {
@@ -33,18 +34,20 @@ export interface ReadTask {
   sha256: string;
 }
 
-export type NotReadReason =
-  | 'outside_repository'
-  | 'confidential'
+export const NOT_READ_REASONS = [
+  'outside_repository',
+  'confidential',
   /** The task's own visibility is narrower than the merge request's (Jira security level, GitLab issues access). */
-  | 'restricted'
-  | 'jira_not_allowed'
-  | 'no_jira_connection'
-  | 'over_limit'
-  | 'no_permission'
-  | 'not_found'
-  | 'timeout'
-  | 'unavailable';
+  'restricted',
+  'jira_not_allowed',
+  'no_jira_connection',
+  'over_limit',
+  'no_permission',
+  'not_found',
+  'timeout',
+  'unavailable',
+] as const;
+export type NotReadReason = (typeof NOT_READ_REASONS)[number];
 
 /** A linked task that was not read, named by its key only: never by its title. */
 export interface NotReadTask {
@@ -53,10 +56,18 @@ export interface NotReadTask {
   reason: NotReadReason;
 }
 
+export const SOURCE_PROBLEM_REASONS = [
+  'no_permission',
+  'timeout',
+  'unavailable',
+  'unsupported',
+  'no_jira_connection',
+] as const;
+
 /** Why a source's linked tasks could not be read at all. */
 export interface SourceProblem {
   source: TaskSourceKind;
-  reason: 'no_permission' | 'timeout' | 'unavailable' | 'unsupported' | 'no_jira_connection';
+  reason: (typeof SOURCE_PROBLEM_REASONS)[number];
 }
 
 /** The merge request's own title and description, masked and cut; '' when empty. */
