@@ -1,9 +1,12 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
 const COMPOSE_PATH = 'deploy/server/compose.yml';
+const RAW_COMPOSE_URL = `https://raw.githubusercontent.com/qualor-dev/qualor/main/${COMPOSE_PATH}`;
 const INSTALL_GUIDE_PATH = 'docs/guide/install-server.md';
+const QUICK_START_PATH = 'docs/guide/quick-start.md';
+const README_PATH = 'README.md';
 
 interface ComposeFile {
   name?: string;
@@ -90,5 +93,51 @@ describe('the canonical server compose template (deploy/server/compose.yml)', ()
     expect(server?.healthcheck?.test?.join(' ')).toContain('http://127.0.0.1:8080/readyz');
 
     expect(Object.keys(doc.volumes ?? {})).toEqual(['data', 'vulndb-cache']);
+  });
+
+  it('is downloaded in one copy-pasteable Quick start block in README.md', () => {
+    const repoPath = RAW_COMPOSE_URL.split('/main/')[1] ?? '';
+    expect(repoPath).toBe(COMPOSE_PATH);
+    expect(existsSync(repoPath)).toBe(true);
+
+    const section = extractSection(readLf(README_PATH), '## Quick start');
+    expect(section).toContain('`curl`');
+    expect(section).toContain('`openssl`');
+    expect(section).toContain('(deploy/server/compose.yml)');
+    expect(section).toContain('(docs/guide/install-server.md)');
+
+    const blocks = extractFencedBlocks(section, 'sh');
+    expect(blocks).toHaveLength(1);
+    const lines = (blocks[0] ?? '').split('\n');
+    expect(lines[0]).toBe(`curl -fsSLO ${RAW_COMPOSE_URL}`);
+    expect(blocks[0]).toContain('umask 077');
+    expect(blocks[0]).toContain('QUALOR_VERSION=');
+    expect(blocks[0]).toContain('QUALOR_SECRET_KEY=$(openssl rand -hex 32)');
+    expect(blocks[0]).toContain('QUALOR_BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 16)');
+    expect(blocks[0]).toContain('docker compose up -d');
+    expect(blocks[0]).toContain('docker compose ps');
+  });
+
+  it('is downloaded in one copy-pasteable Start the server block in docs/guide/quick-start.md', () => {
+    const guide = readLf(QUICK_START_PATH);
+    const intro = guide.slice(0, guide.indexOf('\n## '));
+    expect(intro).toContain('`curl`');
+    expect(intro).toContain('`openssl`');
+
+    const section = extractSection(guide, '## 1. Start the server');
+    expect(section).toContain('(./install-server.md#the-compose-file)');
+
+    const blocks = extractFencedBlocks(section, 'sh');
+    expect(blocks).toHaveLength(1);
+    const lines = (blocks[0] ?? '').split('\n');
+    expect(lines[0]).toBe('mkdir -p ~/qualor && cd ~/qualor');
+    expect(lines[1]).toBe(`curl -fsSLO ${RAW_COMPOSE_URL}`);
+    expect(blocks[0]).toContain('umask 077');
+    expect(blocks[0]).toContain('QUALOR_VERSION=');
+    expect(blocks[0]).toContain('QUALOR_SECRET_KEY=$(openssl rand -hex 32)');
+    expect(blocks[0]).toContain('QUALOR_BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 16)');
+    expect(blocks[0]).toContain('docker compose up -d');
+    expect(blocks[0]).toContain('docker compose ps');
+    expect(blocks[0]).toContain('grep BOOTSTRAP .env');
   });
 });

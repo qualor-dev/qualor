@@ -67,11 +67,10 @@ What each edition adds: [Editions](#editions).
 
 ## Quick start
 
-You need Docker with Compose v2. Save the compose file from
-[Install the server](docs/guide/install-server.md#the-compose-file) as `compose.yml` in an empty
-directory, then:
+You need Docker with Compose v2, `curl` and `openssl`. In an empty directory:
 
 ```sh
+curl -fsSLO https://raw.githubusercontent.com/qualor-dev/qualor/main/deploy/server/compose.yml
 umask 077
 cat > .env <<EOF
 QUALOR_VERSION=0.18
@@ -83,8 +82,9 @@ docker compose ps          # wait until the server is "healthy"
 ```
 
 Open <http://127.0.0.1:8080>, sign in as `admin` with the password from `.env`, and change it. The
-server is one container with its own PostgreSQL. For TLS, backups, upgrades and Kubernetes, see
-[Install the server](docs/guide/install-server.md).
+server is one container with its own PostgreSQL (see
+[`deploy/server/compose.yml`](deploy/server/compose.yml)). For TLS, backups, upgrades and
+Kubernetes, see [Install the server](docs/guide/install-server.md).
 
 Then create a project and a CI token: see [Quick start](docs/guide/quick-start.md).
 

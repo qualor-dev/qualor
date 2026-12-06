@@ -1,7 +1,7 @@
 # Quick start
 
 This page takes you from nothing to a first analysis in about 15 minutes. You need Linux, macOS or
-WSL, with Docker, Compose v2 and `openssl`. Everything runs from the `qualor/server` and
+WSL, with Docker, Compose v2, `curl` and `openssl`. Everything runs from the `qualor/server` and
 `qualor/scanner` images on Docker Hub.
 
 The fastest path is [Add repositories](#fastest-path-add-repositories): connect GitHub, GitLab or
@@ -10,16 +10,12 @@ follows it, for any other CI system or when you want to see each step.
 
 ## 1. Start the server
 
-Create a directory:
+Download [`compose.yml`](./install-server.md#the-compose-file), generate the secrets, and start the
+server:
 
 ```sh
 mkdir -p ~/qualor && cd ~/qualor
-```
-
-Save the compose file from [Install the server](./install-server.md#the-compose-file) there as
-`compose.yml`. Then create the settings with generated secrets, and start:
-
-```sh
+curl -fsSLO https://raw.githubusercontent.com/qualor-dev/qualor/main/deploy/server/compose.yml
 umask 077
 cat > .env <<EOF
 QUALOR_VERSION=0.18
