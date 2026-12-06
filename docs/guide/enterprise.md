@@ -88,7 +88,7 @@ Everything outside `enterprise/` is MIT.
 
 Prices are per server instance and year, in US dollars. They never depend on lines of code or on
 the number of users. Both plans use the same kind of key: a plan is the set of features its key
-lists. Two- and three-year terms and early customers get a discount on request.
+lists. Two- and three-year terms get a discount on request.
 
 Moving from SonarQube needs no plan: `qualor import sonarqube` is free in every edition
 ([Migrate from SonarQube](./migrate-from-sonarqube.md)).
