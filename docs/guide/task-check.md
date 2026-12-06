@@ -87,6 +87,67 @@ Qualor reads a task only when it belongs to the same place as the merge request.
   criteria** and **Repro steps** follow, under the headings `Acceptance criteria:` and
   `Repro steps:`.
 
+## How the check works
+
+Qualor lists what the task asks for, finds the code and tests that answer each requirement, and
+measures four facts about them. The AI only reads. Code decides what stays.
+
+1. **Requirements.** A fast model lists the requirements of each task, each with a short quote from
+   the task text. A requirement whose quote is not in the text is dropped.
+2. **Trace.** A standard model reads the change with the same read-only tools as
+   [AI review](./ai-review.md). For each requirement it names the code, at most 3 places of at most
+   40 lines each, and at most 3 tests. It also names parts of the change that no requirement asks for.
+3. **Verification.** Code measures what the model named ([What code checks](#what-code-checks)) and
+   lowers any status the facts do not support. It never raises one.
+
+### Statuses
+
+| Shown as              | Meaning                                                    |
+| --------------------- | ---------------------------------------------------------- |
+| Tested                | implemented, and a named test proves it                    |
+| Done, no test         | implemented, and no test proves it                         |
+| Partly done           | part of it is implemented. The reason says what is missing |
+| Not found             | nothing in the change implements it                        |
+| Can't check from code | code cannot decide it, such as a speed target or an approval |
+
+A row is **open** when it is Done, no test, Partly done or Not found.
+
+### What code checks
+
+| Fact                               | How it is measured                                                                                                                       | When it fails                                                                         |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| The cited code exists              | The path is a file of the merge request's snapshot and the lines are inside it                                                           | The citation is dropped. With no code left, the row becomes Not found                 |
+| The cited code is in this change   | A cited line is among the merge request's changed lines                                                                                  | The row is flagged. Code written before the merge request is allowed                  |
+| The named test exists              | The path is a test file ([`tests.include` and `tests.exclude`](./configuration.md)) and its text contains the test's name                | The test is dropped. A Tested row becomes Done, no test                               |
+| The cited lines are covered        | The coverage report the analysis uploaded, read for the cited lines                                                                      | A Tested row whose lines are uncovered or partly covered becomes Done, no test, and lists the lines |
+
+- **Coverage counts only for the analysis's own scan of the same file.** When the scanned file is not
+  the file of the merge request's head commit, or the report belongs to another analysis, coverage is
+  unknown. A Tested row stays Tested and says so.
+- **Qualor reads no test results.** Coverage shows that the test run executed the lines. It does not
+  show that the named test did, or that it passed.
+- **No coverage report.** Every Tested row says that Qualor checked that the tests exist, not that
+  they run this code.
+
+### Budget and models
+
+- **Budget.** A check uses up to 20 % of **Tokens per review**. The reviewers keep the rest. A check
+  that makes no model call takes nothing from them. The requirements get a quarter of the
+  allowance and the trace the rest.
+- **Day's budgets.** The check counts in the same daily budgets as AI review
+  ([Budgets and today's usage](./ai-review.md#budgets-and-todays-usage)). It is skipped while the
+  day's budget is spent.
+- **Models.** The requirements run on the provider's fast model and the trace on its standard model.
+  Where no fast model is set, both run on the standard model ([Model tiers](./ai-assistant.md#model-tiers)).
+
+### Between pushes
+
+- **Reuse.** A push that changes neither a task's text nor the diff reuses the last check's
+  requirements and rows and calls no model. A changed task text lists its requirements again.
+- **Check again.** It runs the check alone for the newest analysis, with a fresh trace. It runs on
+  a draft merge request and skips a closed one. Switching Task check off stops a running check at
+  its next call.
+
 ## What is sent to the provider
 
 Whoever switches Task check on confirms this text, which the API returns too:
