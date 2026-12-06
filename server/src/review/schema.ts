@@ -65,6 +65,32 @@ export const reviewConsentSchema = z.strictObject({
 });
 export type ReviewConsent = z.infer<typeof reviewConsentSchema>;
 
+/** The most Jira projects an organisation's Task check may name. */
+export const MAX_TASK_CHECK_JIRA_PROJECTS = 100;
+
+/** A Jira project Task check reads tasks from: its id and key, as the Jira project routes take them. */
+export const taskCheckJiraProjectSchema = z.strictObject({
+  id: z.string().regex(/^d{1,18}$/),
+  key: z.string().regex(/^[A-Z][A-Z0-9_]{0,254}$/i),
+});
+
+/**
+ * The organisation's Task check (design §7.9): off by default, with its own consent to the data
+ * sharing (the notice names the task sources) and the Jira projects it reads from (null: all).
+ * A consent that does not parse reads as none, as AI review's does.
+ */
+export const taskCheckSettingsSchema = z.strictObject({
+  enabled: z.boolean(),
+  consent: reviewConsentSchema.nullable().catch(null),
+  jiraProjects: z.array(taskCheckJiraProjectSchema).max(MAX_TASK_CHECK_JIRA_PROJECTS).nullable(),
+});
+export type TaskCheckSettings = z.infer<typeof taskCheckSettingsSchema>;
+
+/** A fresh, mutable copy of the Task check defaults: off, no consent, every Jira project. */
+export function defaultTaskCheck(): TaskCheckSettings {
+  return { enabled: false, consent: null, jiraProjects: null };
+}
+
 export const reviewSettingsSchema = z.strictObject({
   enabled: z.boolean(),
   scope: z.enum(REVIEW_SCOPES),
@@ -77,6 +103,8 @@ export const reviewSettingsSchema = z.strictObject({
    * review stops (`consent_outdated`) until the organisation admin acknowledges again. Fail closed.
    */
   consent: reviewConsentSchema.nullable().catch(null),
+  /** Task check, next to AI review: a block stored before it reads as off. */
+  taskCheck: taskCheckSettingsSchema.default(() => defaultTaskCheck()),
 });
 export type ReviewSettings = z.infer<typeof reviewSettingsSchema>;
 
@@ -88,6 +116,7 @@ export function defaultReview(): ReviewSettings {
     projectIds: [],
     budgets: { ...DEFAULT_REVIEW_BUDGETS },
     consent: null,
+    taskCheck: defaultTaskCheck(),
   };
 }
 
@@ -96,6 +125,7 @@ export const DEFAULT_REVIEW: Readonly<ReviewSettings> = (() => {
   const review = defaultReview();
   Object.freeze(review.projectIds);
   Object.freeze(review.budgets);
+  Object.freeze(review.taskCheck);
   return Object.freeze(review);
 })();
 
@@ -113,6 +143,9 @@ export function isDefaultReview(review: ReviewSettings): boolean {
     review.scope === DEFAULT_REVIEW.scope &&
     review.projectIds.length === 0 &&
     review.consent === null &&
-    sameReviewBudgets(review.budgets, DEFAULT_REVIEW_BUDGETS)
+    sameReviewBudgets(review.budgets, DEFAULT_REVIEW_BUDGETS) &&
+    !review.taskCheck.enabled &&
+    review.taskCheck.consent === null &&
+    review.taskCheck.jiraProjects === null
   );
 }

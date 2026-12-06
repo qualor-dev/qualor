@@ -12,7 +12,10 @@ import {
 import {
   acknowledgesProvider,
   consentCurrent,
+  consentMatches,
   consentModels,
+  defaultReview,
+  defaultTaskCheck,
   dataSharingNotice,
   DEFAULT_REVIEW,
   effectiveReviewBudgets,
@@ -110,8 +113,25 @@ describe('the review settings (6I-2, llm.md §3.3)', () => {
         maxTokensPerReview: 300_000,
       },
       consent: null,
+      taskCheck: { enabled: false, consent: null, jiraProjects: null },
     });
     expect(reviewSettingsSchema.safeParse(DEFAULT_REVIEW).success).toBe(true);
+  });
+
+  it('defaultReview() includes the default Task check and isDefaultReview stays true', () => {
+    expect(defaultReview().taskCheck).toEqual(defaultTaskCheck());
+    expect(isDefaultReview(defaultReview())).toBe(true);
+    const on = defaultReview();
+    on.taskCheck.enabled = true;
+    expect(isDefaultReview(on)).toBe(false);
+    const projects = defaultReview();
+    projects.taskCheck.jiraProjects = [];
+    expect(isDefaultReview(projects)).toBe(false);
+  });
+
+  it('reads a review block without taskCheck with Task check off', () => {
+    const { taskCheck: _omitted, ...old } = ON;
+    expect(reviewSettingsSchema.parse(old).taskCheck).toEqual(defaultTaskCheck());
   });
 
   it('reads a stored row written before them with the defaults', () => {
@@ -297,6 +317,59 @@ describe('reviewSettingsOf and withOrganizationReview', () => {
       review: ON,
     });
     expect(DEFAULT_LLM_SETTINGS.organizations).toEqual({});
+  });
+});
+
+describe('the Task check block of the review settings', () => {
+  const TASK_CHECK = {
+    enabled: true,
+    consent: CONSENT,
+    jiraProjects: [{ id: '10001', key: 'ACME' }],
+  };
+
+  it('withOrganizationReview keeps taskCheck', () => {
+    const after = withOrganizationReview(DEFAULT_LLM_SETTINGS, ORG, {
+      ...ON,
+      taskCheck: TASK_CHECK,
+    });
+    expect(reviewSettingsOf(after, ORG).taskCheck).toEqual(TASK_CHECK);
+  });
+
+  it('sameReview tells a taskCheck change apart', () => {
+    const base: ReviewSettings = { ...ON, taskCheck: TASK_CHECK };
+    expect(sameReview(base, { ...base, taskCheck: { ...TASK_CHECK } })).toBe(true);
+    expect(sameReview(base, { ...base, taskCheck: { ...TASK_CHECK, enabled: false } })).toBe(false);
+    expect(
+      sameReview(base, {
+        ...base,
+        taskCheck: { ...TASK_CHECK, consent: { ...CONSENT, at: '2027-02-01T00:00:00.000Z' } },
+      }),
+    ).toBe(false);
+    expect(sameReview(base, { ...base, taskCheck: { ...TASK_CHECK, consent: null } })).toBe(false);
+    expect(sameReview(base, { ...base, taskCheck: { ...TASK_CHECK, jiraProjects: null } })).toBe(
+      false,
+    );
+    expect(
+      sameReview(base, {
+        ...base,
+        taskCheck: { ...TASK_CHECK, jiraProjects: [{ id: '10001', key: 'OTHER' }] },
+      }),
+    ).toBe(false);
+  });
+
+  it('consentMatches names the provider like consentCurrent, for any consent', () => {
+    expect(consentMatches(settingsWith(), CONSENT)).toBe(true);
+    expect(consentMatches(settingsWith(), null)).toBe(false);
+    expect(consentMatches(settingsWith({}, {}, null), CONSENT)).toBe(false);
+    expect(consentMatches(settingsWith(), { ...CONSENT, model: 'other' })).toBe(false);
+  });
+
+  it('reads a Task check consent that does not parse as none', () => {
+    const parsed = reviewSettingsSchema.parse({
+      ...ON,
+      taskCheck: { enabled: true, consent: { providerHost: 'x' }, jiraProjects: null },
+    });
+    expect(parsed.taskCheck).toEqual({ enabled: true, consent: null, jiraProjects: null });
   });
 });
 

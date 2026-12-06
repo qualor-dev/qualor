@@ -6,24 +6,30 @@ import {
   type ReviewBudgets,
   type ReviewConsent,
   type ReviewSettings,
+  type TaskCheckSettings,
 } from './schema';
 
 export {
   DEFAULT_REVIEW,
   DEFAULT_REVIEW_BUDGETS,
   defaultReview,
+  defaultTaskCheck,
   isDefaultReview,
   MAX_REVIEW_PROJECT_IDS,
+  MAX_TASK_CHECK_JIRA_PROJECTS,
   MODEL_NAME_PATTERN,
   REVIEW_SCOPES,
   reviewBudgetsSchema,
   reviewConsentSchema,
   reviewSettingsSchema,
   sameReviewBudgets,
+  taskCheckJiraProjectSchema,
+  taskCheckSettingsSchema,
   type ReviewBudgets,
   type ReviewConsent,
   type ReviewScope,
   type ReviewSettings,
+  type TaskCheckSettings,
 } from './schema';
 
 /**
@@ -122,6 +128,14 @@ export function withOrganizationReview(
     projectIds: [...next.projectIds],
     budgets: { ...next.budgets },
     consent: next.consent === null ? null : { ...next.consent },
+    taskCheck: {
+      ...next.taskCheck,
+      consent: next.taskCheck.consent === null ? null : { ...next.taskCheck.consent },
+      jiraProjects:
+        next.taskCheck.jiraProjects === null
+          ? null
+          : next.taskCheck.jiraProjects.map((project) => ({ ...project })),
+    },
   };
   return {
     ...settings,
@@ -132,24 +146,38 @@ export function withOrganizationReview(
   };
 }
 
-/** Whether two review blocks hold the same values; the project lists are compared in order. */
-export function sameReview(a: ReviewSettings, b: ReviewSettings): boolean {
-  const consent = (x: ReviewSettings['consent'], y: ReviewSettings['consent']): boolean =>
-    x === null || y === null
-      ? x === y
-      : x.providerUrl === y.providerUrl &&
+function sameConsent(x: ReviewConsent | null, y: ReviewConsent | null): boolean {
+  return x === null || y === null
+    ? x === y
+    : x.providerUrl === y.providerUrl &&
         x.providerHost === y.providerHost &&
         x.model === y.model &&
         sameModels(consentModels(x), consentModels(y)) &&
         x.userId === y.userId &&
         x.at === y.at;
+}
+
+function sameTaskCheck(a: TaskCheckSettings, b: TaskCheckSettings): boolean {
+  const x = a.jiraProjects;
+  const y = b.jiraProjects;
+  const sameProjects =
+    x === null || y === null
+      ? x === y
+      : x.length === y.length &&
+        x.every((project, i) => project.id === y[i]!.id && project.key === y[i]!.key);
+  return a.enabled === b.enabled && sameConsent(a.consent, b.consent) && sameProjects;
+}
+
+/** Whether two review blocks hold the same values; the project lists are compared in order. */
+export function sameReview(a: ReviewSettings, b: ReviewSettings): boolean {
   return (
     a.enabled === b.enabled &&
     a.scope === b.scope &&
     a.projectIds.length === b.projectIds.length &&
     a.projectIds.every((id, i) => id === b.projectIds[i]) &&
     sameReviewBudgets(a.budgets, b.budgets) &&
-    consent(a.consent, b.consent)
+    sameConsent(a.consent, b.consent) &&
+    sameTaskCheck(a.taskCheck, b.taskCheck)
   );
 }
 
@@ -160,8 +188,15 @@ export function sameReview(a: ReviewSettings, b: ReviewSettings): boolean {
  * provider at all, is not current.
  */
 export function consentCurrent(settings: StoredLlmSettings, review: ReviewSettings): boolean {
+  return consentMatches(settings, review.consent);
+}
+
+/** Whether a consent (AI review's or Task check's) names the provider that is configured now. */
+export function consentMatches(
+  settings: StoredLlmSettings,
+  consent: ReviewConsent | null,
+): boolean {
   const provider = reviewProvider(settings);
-  const consent = review.consent;
   return (
     provider !== null &&
     consent !== null &&
