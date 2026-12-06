@@ -384,7 +384,8 @@ async function finishedTask(
 ): Promise<ReadTask | null> {
   const title = await finishedText(mask, task.title, TASK_TITLE_CHARS);
   if (title === null) return null;
-  const text = await finishedText(mask, bodyText(task.body), TASK_BODY_CHARS);
+  const body = bodyText(task.body);
+  const text = await finishedText(mask, body.text, TASK_BODY_CHARS);
   if (text === null) return null;
   return {
     source: task.source,
@@ -392,33 +393,45 @@ async function finishedTask(
     title: title.text,
     url: task.url,
     text: text.text,
-    cut: title.cut || text.cut,
+    cut: title.cut || body.cut || text.cut,
     sha256: createHash('sha256').update(`${title.text}\n${text.text}`, 'utf8').digest('hex'),
   };
 }
 
+/** A text and whether something of it was cut on the way. */
+interface Converted {
+  text: string;
+  cut: boolean;
+}
+
 /**
  * Ruling R7: text as written; a work item's HTML as plain text, its acceptance criteria and repro
- * steps after the description under fixed headings.
+ * steps after the description under fixed headings. `cut` when the converter's input cap took
+ * something of a field (ruling S27).
  */
-function bodyText(body: TaskBody): string {
-  if (body.kind === 'text') return body.text;
-  return [
+function bodyText(body: TaskBody): Converted {
+  if (body.kind === 'text') return { text: body.text, cut: false };
+  const parts = [
     plainText(body.description),
     section('Acceptance criteria:', body.acceptanceCriteria),
     section('Repro steps:', body.reproSteps),
-  ]
-    .filter((part) => part !== '')
-    .join('\n\n');
+  ];
+  return {
+    text: parts
+      .map((part) => part.text)
+      .filter((text) => text !== '')
+      .join('\n\n'),
+    cut: parts.some((part) => part.cut),
+  };
 }
 
-function plainText(html: string | null): string {
-  return html === null ? '' : htmlToText(html);
+function plainText(html: string | null): Converted {
+  return html === null ? { text: '', cut: false } : htmlToText(html);
 }
 
-function section(heading: string, html: string | null): string {
-  const text = plainText(html);
-  return text === '' ? '' : `${heading}\n${text}`;
+function section(heading: string, html: string | null): Converted {
+  const { text, cut } = plainText(html);
+  return { text: text === '' ? '' : `${heading}\n${text}`, cut };
 }
 
 /**

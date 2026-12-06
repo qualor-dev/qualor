@@ -94,10 +94,11 @@ function cleanCharacter(char: string): string {
 
 /**
  * HTML to plain text in one left-to-right pass: no nested or backtracking pattern, so the cost is
- * linear in the (capped) input whatever the nesting.
+ * linear in the (capped) input whatever the nesting. The input is cut at
+ * {@link HTML_INPUT_MAX_CHARS} first, never inside a surrogate pair; `cut` says it was (S27).
  */
-export function htmlToText(html: string): string {
-  const source = html.length > HTML_INPUT_MAX_CHARS ? html.slice(0, HTML_INPUT_MAX_CHARS) : html;
+export function htmlToText(html: string): { text: string; cut: boolean } {
+  const { text: source, cut } = cutTo(html, HTML_INPUT_MAX_CHARS);
   const parts: string[] = [];
   let last = '';
   const emit = (piece: string): void => {
@@ -133,10 +134,11 @@ export function htmlToText(html: string): string {
     .replaceAll(/[ \t]+/g, ' ')
     .split('\n')
     .map((line) => line.trim());
-  return lines
+  const text = lines
     .join('\n')
     .replaceAll(/\n{3,}/g, '\n\n')
     .trim();
+  return { text, cut };
 }
 
 function entityAt(source: string, start: number): { text: string; end: number } | null {

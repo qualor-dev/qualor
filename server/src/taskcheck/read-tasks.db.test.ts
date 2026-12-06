@@ -529,6 +529,19 @@ describe('readTaskSources (Task check, TC-3 Task 8)', () => {
     expect(task?.text).not.toMatch(/[<>]|script|iframe|alert|evil/);
   });
 
+  it('Azure: a description over the HTML input cap, mostly markup, gives a short text marked cut', async () => {
+    const markup = await workItem(payments, 'Task', {
+      'System.Title': 'Export the report',
+      // 280 024 characters: the converter reads the first 262 144, so "As CSV" is lost.
+      'System.Description': `<p>Export the report</p>${'<br>'.repeat(70_000)}<p>As CSV</p>`,
+    });
+    seedAzurePullRequest(azure, repositoryId, {
+      pullRequest: { id: 4, title: 'Export', workItemIds: [markup.id] },
+    });
+    const [task] = readOf(await read(azureProject, '4')).tasks;
+    expect(task).toMatchObject({ text: 'Export the report', cut: true });
+  });
+
   it('Jira: keys from the branch name, the title and the description in that order, ticked projects only, the fourth named over_limit', async () => {
     gitlabMergeRequest(3, {
       title: 'OPS-1: rotate, with PROJ-2',
@@ -588,9 +601,9 @@ describe('readTaskSources (Task check, TC-3 Task 8)', () => {
       description: '',
       closesIssues: [{ kind: 'external', key, title: 'A Redmine issue' }],
     });
-    expect(readOf(await read(gitlabProject, '14', { allowedJiraProjects: [PROJ] })).notRead).toEqual(
-      [{ source: 'jira', key: key.slice(0, 255), reason: 'jira_not_allowed' }],
-    );
+    expect(
+      readOf(await read(gitlabProject, '14', { allowedJiraProjects: [PROJ] })).notRead,
+    ).toEqual([{ source: 'jira', key: key.slice(0, 255), reason: 'jira_not_allowed' }]);
   });
 
   it('Jira: a key whose issue moved to an unticked project is named and its title is not returned', async () => {
@@ -872,5 +885,27 @@ describe('readTaskSources (Task check, TC-3 Task 8)', () => {
       notRead: [],
       problems: [],
     });
+  });
+
+  it('a secret that starts just before the body cap is masked whole, and the body is marked cut', async () => {
+    // The key starts at 11 995: a cut at 12 000 before masking would leave "AKIAI" unmasked.
+    const body = `${'word '.repeat(2_399)}${AWS_KEY} must go.`;
+    gitlabMergeRequest(15, {
+      title: 'Rotate the key',
+      description: '',
+      closesIssues: [
+        {
+          kind: 'gitlab',
+          iid: 15,
+          projectId: GITLAB_PROJECT,
+          title: 'Rotate the key',
+          description: body,
+        },
+      ],
+    });
+    const [task] = readOf(await read(gitlabProject, '15')).tasks;
+    expect(task?.cut).toBe(true);
+    expect(task?.text).toBe(redactLongText(body).text.slice(0, 12_000));
+    expect(task?.text).not.toContain(AWS_KEY.slice(0, 4));
   });
 });

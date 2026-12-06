@@ -46,63 +46,75 @@ describe('htmlToText', () => {
       htmlToText(
         '<p>Export&nbsp;<b>CSV</b></p><ul><li>UTF-8 &amp; BOM</li><li>header row</li></ul>',
       ),
-    ).toBe('Export CSV\n- UTF-8 & BOM\n- header row');
+    ).toEqual({ text: 'Export CSV\n- UTF-8 & BOM\n- header row', cut: false });
   });
 
   it('drops scripts and handles 256 KiB of nesting in under 200 ms', () => {
-    expect(htmlToText('<script>alert(1)</script><iframe src=x></iframe>ok')).toBe('ok');
+    expect(htmlToText('<script>alert(1)</script><iframe src=x></iframe>ok').text).toBe('ok');
     const started = performance.now();
-    const text = htmlToText('<div>'.repeat(40_000) + 'x');
+    const { text } = htmlToText('<div>'.repeat(40_000) + 'x');
     expect(performance.now() - started).toBeLessThan(200);
     expect(text).toBe('x');
   });
 
   it('drops style and comments with their content, keeps link text only', () => {
-    expect(htmlToText('a<style>p{color:red}</style><!-- hidden <b>x</b> -->b')).toBe('ab');
-    expect(htmlToText('see <a href="http://x/?a=1&b=2">the docs</a>.')).toBe('see the docs.');
-    expect(htmlToText('a<SCRIPT>x</ScRiPt >b')).toBe('ab');
-    expect(htmlToText('a<script>never closed')).toBe('a');
-    expect(htmlToText('a<!-- never closed')).toBe('a');
-    expect(htmlToText('a<!DOCTYPE html>b')).toBe('ab');
+    expect(htmlToText('a<style>p{color:red}</style><!-- hidden <b>x</b> -->b').text).toBe('ab');
+    expect(htmlToText('see <a href="http://x/?a=1&b=2">the docs</a>.').text).toBe('see the docs.');
+    expect(htmlToText('a<SCRIPT>x</ScRiPt >b').text).toBe('ab');
+    expect(htmlToText('a<script>never closed').text).toBe('a');
+    expect(htmlToText('a<!-- never closed').text).toBe('a');
+    expect(htmlToText('a<!DOCTYPE html>b').text).toBe('ab');
   });
 
   it('keeps a lone less-than sign and an unterminated tag does not hang', () => {
-    expect(htmlToText('1 < 2 and 3 > 2')).toBe('1 < 2 and 3 > 2');
-    expect(htmlToText('x<div')).toBe('x');
+    expect(htmlToText('1 < 2 and 3 > 2').text).toBe('1 < 2 and 3 > 2');
+    expect(htmlToText('x<div').text).toBe('x');
   });
 
   it('breaks lines for br and block ends, cells become spaces', () => {
-    expect(htmlToText('a<br>b<br/>c')).toBe('a\nb\nc');
-    expect(htmlToText('<h1>T</h1><blockquote>q</blockquote><pre>c</pre>')).toBe('T\nq\nc');
-    expect(htmlToText('<table><tr><td>a</td><th>b</th></tr><tr><td>c</td></tr></table>')).toBe(
+    expect(htmlToText('a<br>b<br/>c').text).toBe('a\nb\nc');
+    expect(htmlToText('<h1>T</h1><blockquote>q</blockquote><pre>c</pre>').text).toBe('T\nq\nc');
+    expect(htmlToText('<table><tr><td>a</td><th>b</th></tr><tr><td>c</td></tr></table>').text).toBe(
       'a b\nc',
     );
-    expect(htmlToText('intro<li>one<li>two')).toBe('intro\n- one\n- two');
+    expect(htmlToText('intro<li>one<li>two').text).toBe('intro\n- one\n- two');
   });
 
   it('collapses spaces and tabs, trims lines, caps blank lines at one', () => {
-    expect(htmlToText('  a \t  b  <br><br><br><br>  c  ')).toBe('a b\n\nc');
-    expect(htmlToText('a<p></p><p></p><p></p>b')).toBe('a\n\nb');
-    expect(htmlToText('a  b&nbsp;&nbsp;c')).toBe('a b c');
-    expect(htmlToText('a\r\nb\rc')).toBe('a\nb\nc');
+    expect(htmlToText('  a \t  b  <br><br><br><br>  c  ').text).toBe('a b\n\nc');
+    expect(htmlToText('a<p></p><p></p><p></p>b').text).toBe('a\n\nb');
+    expect(htmlToText('a  b&nbsp;&nbsp;c').text).toBe('a b c');
+    expect(htmlToText('a\r\nb\rc').text).toBe('a\nb\nc');
   });
 
   it('decodes the named and numeric entities', () => {
-    expect(htmlToText('&amp;&lt;&gt;&quot;&#39;&apos;')).toBe("&<>\"''");
-    expect(htmlToText('&#65;&#x42;&#X43;&#x1F600;')).toBe('ABC\u{1F600}');
-    expect(htmlToText('&lt;b&gt;')).toBe('<b>');
-    expect(htmlToText('&unknown; & &amp &#;')).toBe('&unknown; & &amp &#;');
+    expect(htmlToText('&amp;&lt;&gt;&quot;&#39;&apos;').text).toBe("&<>\"''");
+    expect(htmlToText('&#65;&#x42;&#X43;&#x1F600;').text).toBe('ABC\u{1F600}');
+    expect(htmlToText('&lt;b&gt;').text).toBe('<b>');
+    expect(htmlToText('&unknown; & &amp &#;').text).toBe('&unknown; & &amp &#;');
   });
 
   it('turns invalid code points into U+FFFD and drops control characters', () => {
-    expect(htmlToText('&#0;&#xD800;&#x110000;&#99999999999;')).toBe('����');
-    expect(htmlToText('a\u0000b\u0007c&#1;d&#127;e')).toBe('abcde');
-    expect(htmlToText('a&#9;b&#10;c')).toBe('a b\nc');
+    expect(htmlToText('&#0;&#xD800;&#x110000;&#99999999999;').text).toBe('����');
+    expect(htmlToText('a\u0000b\u0007c&#1;d&#127;e').text).toBe('abcde');
+    expect(htmlToText('a&#9;b&#10;c').text).toBe('a b\nc');
   });
 
-  it('cuts the input before converting', () => {
-    const html = 'a'.repeat(HTML_INPUT_MAX_CHARS) + 'b';
-    expect(htmlToText(html)).toBe('a'.repeat(HTML_INPUT_MAX_CHARS));
+  it('cuts the input before converting, and says so', () => {
+    const full = 'a'.repeat(HTML_INPUT_MAX_CHARS);
+    expect(htmlToText(full)).toEqual({ text: full, cut: false });
+    expect(htmlToText(`${full}b`)).toEqual({ text: full, cut: true });
+    // Mostly markup: the text is short, but the input lost its tail.
+    const markup = `<p>Export</p>${'<br>'.repeat(HTML_INPUT_MAX_CHARS / 4)}<p>As CSV</p>`;
+    expect(htmlToText(markup)).toEqual({ text: 'Export', cut: true });
+  });
+
+  it('never cuts the input inside a surrogate pair', () => {
+    const { text, cut } = htmlToText(`${'a'.repeat(HTML_INPUT_MAX_CHARS - 1)}\u{1F600}b`);
+    expect(cut).toBe(true);
+    // The pair straddles the cap: it goes whole, and no lone surrogate is left.
+    expect(text).toBe('a'.repeat(HTML_INPUT_MAX_CHARS - 1));
+    expect(text).not.toMatch(/[\uD800-\uDFFF]/);
   });
 
   it('stays linear on many ampersands and open angle brackets', () => {
