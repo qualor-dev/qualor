@@ -305,6 +305,23 @@ function annotationText(text: string, node: Node): string {
 /** Annotations that hide findings: SpotBugs reads `@SuppressFBWarnings`, detekt both Kotlin names. */
 const JAVA_SUPPRESS = new Set(['SuppressWarnings', 'SuppressFBWarnings']);
 const KOTLIN_SUPPRESS = new Set(['Suppress', 'SuppressWarnings']);
+/** The Kotlin nodes that hold annotations: one on a declaration, and one on the file (`@file:`). */
+const KOTLIN_ANNOTATIONS = new Set(['annotation', 'file_annotation']);
+
+/**
+ * Ruling PF42: the simple names of the annotations in a Kotlin annotation node. A plain one holds
+ * one name; `@[A B]`, `@get:[A B]` and `@file:[A B]` hold several, each a type with or without
+ * arguments.
+ */
+function kotlinNames(text: string, node: Node): string[] {
+  return node.namedChildren.flatMap((child) => {
+    const type =
+      child.type === 'constructor_invocation'
+        ? child.namedChildren.find((c) => c.type === 'user_type')
+        : child;
+    return type?.type === 'user_type' ? [simpleName(sourceOf(text, type).replace(/\s+/g, ''))] : [];
+  });
+}
 
 function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null {
   const line = node.startPosition.row + 1;
@@ -320,9 +337,9 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
       before: lineBefore(text, node),
     };
   }
-  if (grammar === 'kotlin' && node.type === 'annotation') {
-    const name = /^@\s*(?:\w+:\s*)?([\w.]+)/.exec(written)?.[1];
-    if (name === undefined || !KOTLIN_SUPPRESS.has(simpleName(name))) return null;
+  if (grammar === 'kotlin' && KOTLIN_ANNOTATIONS.has(node.type)) {
+    // The whole node is the marker, its use-site target and other annotations in brackets too.
+    if (!kotlinNames(text, node).some((name) => KOTLIN_SUPPRESS.has(name))) return null;
     return {
       text: normalized(annotationText(text, node)),
       line,

@@ -571,6 +571,66 @@ describe('block comments in files read line by line (Ruling PF44)', () => {
   });
 });
 
+describe('Kotlin file and bracketed annotations (Ruling PF42)', () => {
+  const annotation = (text: string, line: number, before: string): Marker => ({
+    text,
+    line,
+    kind: 'annotation',
+    hides: 'findings',
+    before,
+  });
+
+  it('a file annotation that names Suppress is a marker, also in brackets', async () => {
+    expect(
+      await scan('kotlin', lines('@file:Suppress("UNUSED_PARAMETER")', 'package demo')),
+    ).toEqual([annotation('@file:Suppress("UNUSED_PARAMETER")', 1, '')]);
+    expect(
+      await scan(
+        'kotlin',
+        lines('@file:[Suppress("MagicNumber") JvmName("DemoKt")]', 'package demo'),
+      ),
+    ).toEqual([annotation('@file:[Suppress("MagicNumber") JvmName("DemoKt")]', 1, '')]);
+  });
+
+  it('a bracketed annotation that names Suppress is a marker, with or without a use-site target', async () => {
+    expect(
+      await scan(
+        'kotlin',
+        lines('package demo', '', '@[Suppress("UNUSED_PARAMETER")]', 'fun run(unused: Int) {}'),
+      ),
+    ).toEqual([annotation('@[Suppress("UNUSED_PARAMETER")]', 3, '')]);
+    expect(
+      await scan(
+        'kotlin',
+        lines(
+          'class Demo {',
+          '  @get:[Suppress("MagicNumber") Inject]',
+          '  val size: Int = 1',
+          '}',
+        ),
+      ),
+    ).toEqual([annotation('@get:[Suppress("MagicNumber") Inject]', 2, '  ')]);
+  });
+
+  it('a file or bracketed annotation that names no suppression is no marker', async () => {
+    expect(
+      await scan(
+        'kotlin',
+        lines('@file:JvmName("DemoKt")', 'package demo', '', '@[JvmStatic]', 'fun run() {}'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('a file target is part of the directive; the rules of a bracketed annotation are not read', () => {
+    const plain = reachOf(annotation('@Suppress("UNUSED_PARAMETER", "MagicNumber")', 1, ''));
+    const file = reachOf(annotation('@file:Suppress("UNUSED_PARAMETER")', 1, ''));
+    expect(file?.directive).toBe('file:Suppress');
+    expect(plain !== null && file !== null && covers(plain, file)).toBe(false);
+    expect(reachOf(annotation('@[Suppress("UNUSED_PARAMETER")]', 1, ''))).toBeNull();
+    expect(reachOf(annotation('@get:[Suppress("MagicNumber") Inject]', 1, ''))).toBeNull();
+  });
+});
+
 describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
   const marker = (
     text: string,

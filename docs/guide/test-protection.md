@@ -59,7 +59,7 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 | findings, in a comment | `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `NOSONAR`, `noqa`, `type: ignore`, `nosec`, `NOPMD`, `nolint`, `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `@phpstan-ignore`, `nosemgrep`, `cppcheck-suppress`, `NOLINT`, `NOLINTNEXTLINE`, `NOLINTBEGIN`, `swiftlint:disable`, `stylelint-disable`, `ast-grep-ignore`, `trivy:ignore` |
 | findings, anywhere on a line | `gitleaks:allow` |
 | findings, by configuring a rule in a comment | an `eslint <rule>: …` configuration comment, whatever it sets, also in the form `eslint { … }`; an `htmlhint <rule>:false` comment |
-| findings, in code | Java `@SuppressWarnings` and `@SuppressFBWarnings`, Kotlin `@Suppress` and `@SuppressWarnings`, C# `[SuppressMessage]` and `#pragma warning disable` |
+| findings, in code | Java `@SuppressWarnings` and `@SuppressFBWarnings`, Kotlin `@Suppress` and `@SuppressWarnings`, also on the file (`@file:Suppress(…)`) or in brackets (`@[Suppress(…)]`), C# `[SuppressMessage]` and `#pragma warning disable` |
 | lines from coverage | `istanbul ignore`, `c8 ignore`, `v8 ignore`, `node:coverage ignore`, `node:coverage disable`, `pragma: no cover`, `@codeCoverageIgnore` in a comment, C# `[ExcludeFromCodeCoverage]` |
 
 - A keyword in a comment counts as a whole word, with its case as written in the table.
@@ -109,11 +109,13 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   with a wider directive: `eslint-disable-next-line` to `eslint-disable`.
 - A directive is compared as written, with its case and any blank after its colon. So
   `# type: ignore` to `# type:ignore` is new.
+- A Kotlin use-site target, such as `file:` or `get:`, is part of the directive. So
+  `@Suppress("A", "B")` to `@file:Suppress("A")` is new.
 - The rules are read from ESLint and stylelint disable comments, `nolint`, `NOLINT`,
   `NOLINTNEXTLINE`, `NOLINTBEGIN`, `type: ignore`, `noqa`, `nosec`, `nosemgrep`, `ast-grep-ignore`,
   `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `swiftlint:disable`,
-  `@phpstan-ignore`, `cppcheck-suppress`, `trivy:ignore`, the Java and Kotlin annotations, C#
-  `[SuppressMessage]` and `#pragma warning disable`.
+  `@phpstan-ignore`, `cppcheck-suppress`, `trivy:ignore`, the Java and Kotlin annotations but not
+  a bracketed Kotlin one, C# `[SuppressMessage]` and `#pragma warning disable`.
 - `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `NOSONAR`, `NOPMD`, `gitleaks:allow` and
   `[ExcludeFromCodeCoverage]` name no rule, so each hides everything. Editing the words after one
   hides nothing new.

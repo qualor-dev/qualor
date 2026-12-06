@@ -884,6 +884,59 @@ describe('markers edited in place or moved into another file (Rulings PF29, PF31
     expect(await found({ 'src/Demo.java': [one, both] })).toEqual([['src/Demo.java', 2]]);
   });
 
+  const kotlin = (top: string[], field: string[], method: string[]) =>
+    rows(
+      ...top,
+      'package demo',
+      '',
+      'class Demo {',
+      ...field,
+      '  val size: Int = 1',
+      ...method,
+      '  fun run(unused: Int) {}',
+      '}',
+    );
+
+  it.each([
+    [
+      '@file:Suppress("UNUSED_PARAMETER")',
+      kotlin(['@file:Suppress("UNUSED_PARAMETER")'], [], []),
+      1,
+    ],
+    [
+      '@file:[Suppress("MagicNumber") JvmName("DemoKt")]',
+      kotlin(['@file:[Suppress("MagicNumber") JvmName("DemoKt")]'], [], []),
+      1,
+    ],
+    ['@get:[Suppress("MagicNumber")]', kotlin([], ['  @get:[Suppress("MagicNumber")]'], []), 4],
+    ['@[Suppress("UNUSED_PARAMETER")]', kotlin([], [], ['  @[Suppress("UNUSED_PARAMETER")]']), 5],
+    // The control: a plain annotation was read before too.
+    ['@Suppress("UNUSED_PARAMETER")', kotlin([], [], ['  @Suppress("UNUSED_PARAMETER")']), 5],
+  ])('a Kotlin `%s` added is reported (Ruling PF42)', async (text, head, line) => {
+    const base = kotlin([], [], []);
+    const result = await guardFindings(
+      edited({ 'src/Demo.kt': [base, head] }),
+      await testParsers(),
+    );
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        ruleId: 'suppression-added',
+        message: `This change adds an annotation that hides findings: \`${text}\`.`,
+        location: { path: 'src/Demo.kt', startLine: line },
+      }),
+    ]);
+  });
+
+  it('a Kotlin @Suppress narrowed in place hides nothing new; given the file as its target, it is new (Ruling PF42)', async () => {
+    const fn = (annotation: string) => rows(annotation, 'fun run(unused: Int, spare: Int) {}');
+    const both = fn('@Suppress("UNUSED_PARAMETER", "MagicNumber")');
+    expect(await found({ 'src/Demo.kt': [both, fn('@Suppress("UNUSED_PARAMETER")')] })).toEqual([]);
+    // A use-site target is part of the directive (Ruling PF31): the same words reach the whole file.
+    expect(
+      await found({ 'src/Demo.kt': [both, fn('@file:Suppress("UNUSED_PARAMETER")')] }),
+    ).toEqual([['src/Demo.kt', 1]]);
+  });
+
   it('a C# pragma that disables fewer warnings is not new', async () => {
     const file = [
       rows('#pragma warning disable CS0618, CS1998', 'class Demo {}'),
