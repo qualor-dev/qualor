@@ -5,10 +5,12 @@ import {
   RENAME_SIMILARITY,
   SIMILARITY_MAX_COMPARISONS,
   testFindings,
+  TITLE_SIMILARITY,
   type TestFileChange,
   type TestSide,
 } from './test-rules';
 import type { TestUnit } from './tests';
+import { bodyTokens } from './tests/helpers';
 
 let nextLine = 1;
 function unit(name: string, over: Partial<TestUnit> = {}): TestUnit {
@@ -115,16 +117,23 @@ describe('test rules', () => {
 
   it('a test renamed with its body kept is paired by similarity, and a body under the threshold is reported', () => {
     expect(RENAME_SIMILARITY).toBe(0.7);
+    // The titles share no word, so only the bodies can pair the tests.
     const body = ['a();', 'b();', 'c();', 'd();', 'expect(a).toBe(1);'];
-    const kept = modified('a.spec.ts', [unit('old name', { body })], [unit('new name', { body })]);
+    const kept = modified(
+      'a.spec.ts',
+      [unit('loads the cache', { body })],
+      [unit('writes a report', { body })],
+    );
     expect(testFindings([kept], OPTS(['a.spec.ts'])).findings).toEqual([]);
     const changed = modified(
       'a.spec.ts',
-      [unit('old name', { body })],
-      [unit('new name', { body: ['x();', 'y();', 'z();', 'w();', 'expect(a).toBe(1);'] })],
+      [unit('loads the cache', { body })],
+      [unit('writes a report', { body: ['x();', 'y();', 'z();', 'w();', 'expect(a).toBe(1);'] })],
     );
     const { findings } = testFindings([changed], OPTS(['a.spec.ts']));
-    expect(findings.map((f) => f.message)).toEqual(['This change removes the test “old name”.']);
+    expect(findings.map((f) => f.message)).toEqual([
+      'This change removes the test “loads the cache”.',
+    ]);
   });
 
   it('two empty bodies are never similar', () => {
@@ -338,7 +347,7 @@ describe('test rules', () => {
     expect(run([unit('A', { line: 5 })])).not.toBe(one);
   });
 
-  it('600 removed and 600 added tests skip the similarity step', () => {
+  it('600 removed and 600 added tests skip the body and title steps', () => {
     expect(SIMILARITY_MAX_COMPARISONS).toBe(250_000);
     const body = ['a();', 'b();', 'expect(a).toBe(1);'];
     const base = Array.from({ length: 600 }, (_, i) => unit(`old ${i}`, { line: i + 1, body }));
@@ -436,5 +445,218 @@ describe('test rules', () => {
       grammar: 'typescript',
     };
     expect(testFindings([helper], OPTS([])).findings).toEqual([]);
+  });
+});
+
+describe('renamed tests whose titles or bodies were edited (Ruling PF20)', () => {
+  const messages = (files: TestFileChange[], paths: string[]): string[] =>
+    testFindings(files, OPTS(paths)).findings.map((f) => f.message);
+
+  it('a renamed test with every line of its body edited is paired by its tokens', () => {
+    const f = modified(
+      'a.spec.ts',
+      [
+        unit('orders › reads an order', {
+          body: [
+            "const order = await loadOrder(db, 'o-7');",
+            'expect(order.total).toBe(120);',
+            "expect(order.items).toEqual(['pen', 'ink']);",
+            'expect(order.paid).toBe(false);',
+          ],
+        }),
+      ],
+      [
+        unit('orders › fetches what was bought', {
+          body: [
+            "const order = await loadOrder(db, 'o-7', { fresh: true });",
+            "expect(order.total, 'total').toBe(120);",
+            "expect(order.items, 'items').toEqual(['pen', 'ink']);",
+            "expect(order.paid, 'paid').toBe(false);",
+          ],
+        }),
+      ],
+    );
+    expect(messages([f], ['a.spec.ts'])).toEqual([]);
+  });
+
+  it('a renamed test with its one-line body edited is paired by its tokens', () => {
+    const f = modified(
+      'a.spec.ts',
+      [unit('sums the prices', { body: ['expect(total([3, 4])).toBe(7);'] })],
+      [unit('adds up a basket', { body: ['expect(total([3, 4], euro)).toBe(7);'] })],
+    );
+    expect(messages([f], ['a.spec.ts'])).toEqual([]);
+  });
+
+  it('a test moved into another changed test file with a reworded title and an edited body is paired by its tokens', () => {
+    const body = (fn: string) => [
+      `expect(${fn}('a//', '/')).toBe('a');`,
+      `expect(${fn}('///', '/')).toBe('');`,
+      `expect(${fn}('', '/')).toBe('');`,
+    ];
+    const from = modified(
+      'src/strip.spec.ts',
+      [unit('strip › cuts the slashes at the end', { body: body('strip') })],
+      [],
+    );
+    const to = modified(
+      'src/text.spec.ts',
+      [],
+      [unit('text › trims a run of one character from the end', { body: body('trimEnd') })],
+    );
+    expect(messages([from, to], ['src/strip.spec.ts', 'src/text.spec.ts'])).toEqual([]);
+  });
+
+  it('a test whose title is reworded in place and whose body is rewritten is paired by its title', () => {
+    const f = modified(
+      'a.spec.ts',
+      [
+        unit('projects › archives a project, which its owner can restore', {
+          body: [
+            'const page = render(ProjectsPage);',
+            "page.press('Archive');",
+            "expect(page.banner).toBe('Archived');",
+          ],
+        }),
+      ],
+      [
+        unit('projects › archives a project from its settings, which its owner can restore later', {
+          body: [
+            'const project = await seedProject();',
+            'await settingsOf(project).archive();',
+            'expect(await restorable(project.id)).toBe(true);',
+          ],
+        }),
+      ],
+    );
+    expect(messages([f], ['a.spec.ts'])).toEqual([]);
+    expect(TITLE_SIMILARITY).toBe(0.5);
+  });
+
+  it('a test replaced in the same place by an unrelated test is still removed', () => {
+    const f = modified(
+      'a.spec.ts',
+      [
+        unit('cart › applies a discount code', {
+          body: [
+            'const cart = withItems(2);',
+            "cart.apply('SPRING');",
+            'expect(cart.total).toBe(90);',
+          ],
+        }),
+      ],
+      [
+        unit('cart › lists the shipping options', {
+          body: ["const options = await shippingFor('FI');", "expect(options).toContain('post');"],
+        }),
+      ],
+    );
+    expect(messages([f], ['a.spec.ts'])).toEqual([
+      'This change removes the test “cart › applies a discount code”.',
+    ]);
+  });
+
+  it('a test rewritten into a trivial one under a new title is still removed', () => {
+    const f = modified(
+      'a.spec.ts',
+      [
+        unit('cart › applies a discount code', {
+          assertions: 3,
+          body: [
+            'const cart = withItems(2);',
+            "cart.apply('SPRING');",
+            'expect(cart.total).toBe(90);',
+            'expect(cart.discount).toBe(10);',
+            "expect(cart.code).toBe('SPRING');",
+          ],
+        }),
+      ],
+      [unit('cart › works', { body: ['expect(true).toBe(true);'] })],
+    );
+    expect(messages([f], ['a.spec.ts'])).toEqual([
+      'This change removes the test “cart › applies a discount code”.',
+    ]);
+  });
+
+  it('a reworded title pairs only in the same file and the same describe block', () => {
+    const base = unit('cart › applies a discount code', { body: ["apply('SPRING');"] });
+    const elsewhere = modified(
+      'a.spec.ts',
+      [base],
+      [unit('checkout › applies a discount code twice', { body: ['twice();'] })],
+    );
+    expect(messages([elsewhere], ['a.spec.ts'])).toEqual([
+      'This change removes the test “cart › applies a discount code”.',
+    ]);
+    const from = modified('a.spec.ts', [base], []);
+    const to = modified(
+      'b.spec.ts',
+      [],
+      [unit('cart › applies the discount code again', { body: ['again();'] })],
+    );
+    expect(messages([from, to], ['a.spec.ts', 'b.spec.ts'])).toEqual([
+      'This change removes the test “cart › applies a discount code”.',
+    ]);
+  });
+
+  it('pairs the best title score first, and a tie by head line, then base line', () => {
+    const body = (word: string) => [`${word}();`];
+    const best = modified(
+      'a.spec.ts',
+      [
+        unit('reads the config', { line: 5, body: body('one') }),
+        unit('reads the config file', { line: 15, body: body('two') }),
+      ],
+      [unit('reads the config file from disk', { line: 5, body: body('three') })],
+    );
+    expect(messages([best], ['a.spec.ts'])).toEqual([
+      'This change removes the test “reads the config”.',
+    ]);
+    // Both heads score 0.8: the one on the earlier line takes the base, so its skip is reported.
+    const tie = modified(
+      'a.spec.ts',
+      [unit('checks the value', { line: 5, body: body('one') })],
+      [
+        unit('checks a value again', { line: 20, body: body('two') }),
+        unit('checks the value twice', { line: 10, body: body('three'), skip: 'it.skip' }),
+      ],
+    );
+    expect(messages([tie], ['a.spec.ts'])).toEqual([
+      'This change switches off the test “checks the value twice” (`it.skip`).',
+    ]);
+    // Both bases score 0.8 with the one head: the base on the earlier line takes it.
+    const bases = modified(
+      'a.spec.ts',
+      [
+        unit('checks the value', { line: 20, body: body('one') }),
+        unit('checks a value', { line: 10, body: body('two') }),
+      ],
+      [unit('checks the value twice', { line: 10, body: body('three') })],
+    );
+    expect(messages([bases], ['a.spec.ts'])).toEqual([
+      'This change removes the test “checks the value”.',
+    ]);
+  });
+
+  it('a body token is a name, a keyword, a number or a string; punctuation, blanks and comments are dropped', () => {
+    expect(
+      bodyTokens(
+        [
+          'const n = sum(1.5, 0x1F) // the total',
+          '/* a block',
+          'comment */ expect(`a ${n}`).toBe("x // y");',
+        ],
+        'typescript',
+      ),
+    ).toEqual(['const', 'n', 'sum', '1.5', '0x1F', 'expect', '`a ${n}`', 'toBe', '"x // y"']);
+    // Python comments start at `#`; `//` divides.
+    expect(bodyTokens(['assert a // 2 == 1  # floor', "s = '#'"], 'python')).toEqual([
+      'assert',
+      'a',
+      '2',
+      '1',
+      's',
+      "'#'",
+    ]);
   });
 });

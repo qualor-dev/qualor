@@ -1,4 +1,6 @@
 import type { Node } from 'web-tree-sitter';
+import { familyOf } from '../../metrics/rules';
+import type { GrammarId } from '../../parse/grammars';
 
 /** A child to visit, with the context it is visited in. */
 export interface Visit<C> {
@@ -52,4 +54,26 @@ export function bodyLines(value: string, braced = false): string[] {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '');
+}
+
+/**
+ * One body token: a string literal (triple-quoted, quoted or in backticks), a number, or a name,
+ * which is an identifier or a keyword.
+ */
+const TOKEN = String.raw`"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\x60(?:[^\x60\\]|\\[\s\S])*\x60|\d(?:\w|\.(?=\d))*|[\p{L}_$][\p{L}\p{N}_$]*`;
+/** A comment matches without the capture, so it is dropped; whatever matches nothing is skipped. */
+const SLASH_COMMENTS = new RegExp(String.raw`//[^\n]*|/\*[\s\S]*?(?:\*/|$)|(${TOKEN})`, 'gu');
+const HASH_COMMENTS = new RegExp(String.raw`#[^\n]*|(${TOKEN})`, 'gu');
+
+/**
+ * The tokens of a body's lines (what the similarity pairing compares): names, keywords, numbers and
+ * string literals, as written. Blanks, punctuation and comments are dropped. Python's comments
+ * start at `#`, the other languages' at `//` and `/*`.
+ */
+export function bodyTokens(lines: readonly string[], grammar: GrammarId | null): string[] {
+  const pattern =
+    grammar !== null && familyOf(grammar) === 'python' ? HASH_COMMENTS : SLASH_COMMENTS;
+  return Array.from(lines.join('\n').matchAll(pattern), (m) => m[1]).filter(
+    (token): token is string => token !== undefined,
+  );
 }

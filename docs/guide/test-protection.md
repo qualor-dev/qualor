@@ -41,8 +41,14 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
   and that the scan covers, under the merge base's `qualor.yml` or the head's. So a change cannot
   take a file out of protection by reclassifying it.
 - **Moved, not removed.** A test that appears under the same name in another changed test file was
-  moved. A test file renamed to another test file is followed. A test whose name changed while its
-  body stayed at least 70 % the same, line by line, was renamed.
+  moved. A test file renamed to another test file is followed.
+- **Renamed, not removed.** A test whose name changed was renamed when its body stayed at least
+  70 % the same. Bodies are compared by their names, keywords, numbers and strings: punctuation,
+  blanks and comments do not count. A renamed test may also have moved to another changed test
+  file.
+- **Reworded in place.** A test whose title changed in the same file and the same `describe` block
+  or class was renamed when the old and the new title share at least half their words. Short words
+  such as "the" and "is" do not count, nor do "test" and "should".
 - **A deleted test file** reports the tests it held, apart from those that moved. In a language
   whose tests Qualor reads ([Languages](#languages)), a deleted file that held no test, such as a
   helper, reports nothing.
@@ -332,5 +338,5 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - Test-runner configuration is not watched, such as Jest's `testMatch` and
   `testPathIgnorePatterns`, Vitest's `include` and `exclude`, pytest's `--ignore` or Maven
   Surefire's `excludes`.
-- In a very large change, renamed tests can show as removed: Qualor compares test bodies only up to
-  250 000 pairs.
+- In a very large change, renamed tests can show as removed: Qualor compares test bodies, and titles
+  in the same place, only up to 250 000 pairs each.

@@ -3,6 +3,7 @@ import type { GrammarId } from '../parse/grammars';
 import { guardFinding, listed } from './findings';
 import { mapBaseLine } from './git';
 import type { TestUnit } from './tests';
+import { bodyTokens } from './tests/helpers';
 import { UNREADABLE_WORDS, type GuardChange, type Hunk, type TextSkip } from './types';
 
 export interface TestSide {
@@ -34,11 +35,64 @@ export interface TestFileChange {
   leaves?: 'renamed' | 'type_changed';
 }
 
-/** Minimum Dice score for a base and a head test with different names to count as one test. */
+/** Minimum Dice score of the body tokens for two tests with different names to count as one test. */
 export const RENAME_SIMILARITY = 0.7;
 
-/** Step 3 of the pairing runs only when unpaired bases times unpaired heads stay within this. */
+/** Minimum Dice score of the title words for two tests in the same place to count as one test. */
+export const TITLE_SIMILARITY = 0.5;
+
+/**
+ * Steps 3 and 4 of the pairing each run only when their comparisons stay within this: step 3
+ * compares each unpaired base with each unpaired head, step 4 only those in the same place.
+ */
 export const SIMILARITY_MAX_COMPARISONS = 250_000;
+
+/**
+ * Words that tell nothing of what a test checks, so titles are compared without them: short
+ * function words, and `test` and `should`, which open many titles and method names.
+ */
+const STOPWORDS: ReadonlySet<string> = new Set([
+  'a',
+  'an',
+  'and',
+  'are',
+  'as',
+  'at',
+  'be',
+  'by',
+  'for',
+  'in',
+  'is',
+  'it',
+  'its',
+  'of',
+  'on',
+  'or',
+  'should',
+  'test',
+  'that',
+  'the',
+  'to',
+  'when',
+  'with',
+]);
+
+/** The words of a title, lowercase: split at non-alphanumerics and at camelCase boundaries. */
+function titleWords(title: string): string[] {
+  return title
+    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '' && !STOPWORDS.has(word));
+}
+
+/** The full name without the leaf: the suites or classes around the test, empty at the top level. */
+function parentOf(test: TestUnit): string {
+  return test.name.endsWith(test.leaf)
+    ? test.name.slice(0, test.name.length - test.leaf.length)
+    : test.name;
+}
 
 /**
  * R6: a test file gone in a language whose tests are not read is still reported, without its
@@ -56,6 +110,8 @@ interface Entry {
   /** Gone for the test rules (deleted, renamed out, a type change): never paired in its own file. */
   gone: boolean;
   test: TestUnit;
+  /** The grammar of the file, which says how its comments are written. */
+  grammar: GrammarId | null;
 }
 
 /** What took a file away from the test rules. */
@@ -91,10 +147,17 @@ function dice(
   return (2 * common) / (aSize + bSize);
 }
 
-function counts(lines: readonly string[]): Map<string, number> {
+function counts(items: readonly string[]): Map<string, number> {
   const m = new Map<string, number>();
-  for (const l of lines) m.set(l, (m.get(l) ?? 0) + 1);
+  for (const item of items) m.set(item, (m.get(item) ?? 0) + 1);
   return m;
+}
+
+/** A base and a head entry that may be one test, with their score. */
+interface Scored {
+  b: Entry;
+  h: Entry;
+  score: number;
 }
 
 /** R8: pairs base entries with head entries; returns base -> head. */
@@ -152,31 +215,72 @@ function pair(
     index((h) => h.test.leaf),
     (b) => b.test.leaf,
   );
-  // 3. body similarity, best score first.
+  /** Pairs the candidates best score first; a tie by head path and line, then base path and line. */
+  const assign = (scored: Scored[]): void => {
+    scored.sort(
+      (x, y) =>
+        y.score - x.score ||
+        byHead(x.h, y.h) ||
+        compare(x.b.basePath, y.b.basePath) ||
+        compare(x.b.test.line, y.b.test.line),
+    );
+    for (const { b, h } of scored) {
+      if (paired.has(b) || taken.has(h)) continue;
+      paired.set(b, h);
+      taken.add(h);
+    }
+  };
+  // 3. body similarity: the Dice score of the bodies' tokens.
   const left = bases.filter((b) => !paired.has(b) && b.test.body.length > 0);
   const right = heads.filter((h) => !taken.has(h) && h.test.body.length > 0);
-  if (left.length * right.length > SIMILARITY_MAX_COMPARISONS) return paired;
-  const withCounts = (e: Entry) => ({ e, lines: counts(e.test.body), size: e.test.body.length });
-  const rightCounts = right.map(withCounts);
-  const scored: { b: Entry; h: Entry; score: number }[] = [];
-  for (const b of left.map(withCounts)) {
-    for (const h of rightCounts) {
-      const score = dice(b.lines, b.size, h.lines, h.size);
-      if (score >= RENAME_SIMILARITY) scored.push({ b: b.e, h: h.e, score });
+  if (left.length * right.length <= SIMILARITY_MAX_COMPARISONS) {
+    const withCounts = (e: Entry) => {
+      const tokens = bodyTokens(e.test.body, e.grammar);
+      return { e, tokens: counts(tokens), size: tokens.length };
+    };
+    const rightCounts = right.map(withCounts);
+    const scored: Scored[] = [];
+    for (const b of left.map(withCounts)) {
+      for (const h of rightCounts) {
+        const score = dice(b.tokens, b.size, h.tokens, h.size);
+        if (score >= RENAME_SIMILARITY) scored.push({ b: b.e, h: h.e, score });
+      }
+    }
+    assign(scored);
+  }
+  // 4. a title reworded in place: the same file and parent, and the Dice score of the title words.
+  const placeOf = (e: Entry): string => inFile(e.headPath, parentOf(e.test));
+  const placed = new Map<string, Entry[]>();
+  for (const h of heads) {
+    if (taken.has(h)) continue;
+    const place = placeOf(h);
+    const list = placed.get(place);
+    if (list === undefined) placed.set(place, [h]);
+    else list.push(h);
+  }
+  const rest = bases.filter((b) => !paired.has(b) && sameFile(b));
+  const comparisons = rest.reduce((n, b) => n + (placed.get(placeOf(b))?.length ?? 0), 0);
+  if (comparisons > SIMILARITY_MAX_COMPARISONS) return paired;
+  const words = new Map<Entry, { counts: Map<string, number>; size: number }>();
+  const wordsOf = (e: Entry) => {
+    let found = words.get(e);
+    if (found === undefined) {
+      const list = titleWords(e.test.leaf);
+      found = { counts: counts(list), size: list.length };
+      words.set(e, found);
+    }
+    return found;
+  };
+  const scored: Scored[] = [];
+  for (const b of rest) {
+    const bw = wordsOf(b);
+    for (const h of placed.get(placeOf(b)) ?? []) {
+      const hw = wordsOf(h);
+      const score = dice(bw.counts, bw.size, hw.counts, hw.size);
+      if (score >= TITLE_SIMILARITY) scored.push({ b, h, score });
     }
   }
-  scored.sort(
-    (x, y) =>
-      y.score - x.score ||
-      byHead(x.h, y.h) ||
-      compare(x.b.basePath, y.b.basePath) ||
-      compare(x.b.test.line, y.b.test.line),
-  );
-  for (const { b, h } of scored) {
-    if (paired.has(b) || taken.has(h)) continue;
-    paired.set(b, h);
-    taken.add(h);
-  }
+  assign(scored);
   return paired;
 }
 
@@ -300,6 +404,7 @@ export function testFindings(
       basePath,
       gone,
       test,
+      grammar: f.grammar,
     });
     const failed = [f.base, f.head]
       .map((s) => s?.skipped)
