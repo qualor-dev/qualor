@@ -26,15 +26,18 @@ Task check is a section of **Settings → AI**, under AI review. Its chip says *
 1. Press **Switch on**. The button shows only while AI review is on.
 2. The dialog **Switch on Task check** shows what is sent and where
    ([What is sent to the provider](#what-is-sent-to-the-provider)).
-3. With Jira connected, the dialog lists the Jira projects to read tasks from. Tick them. The
-   projects mapped to the organisation's Qualor projects are ticked at first.
+3. With Jira connected, the dialog lists the Jira projects to read tasks from. Tick them. Until a
+   list is saved, the projects mapped to the organisation's Qualor projects are ticked at first.
 4. Press **Switch on and send task text to** the provider's host.
 
-The tick **Also switch on Task check** in the dialog that switches AI review on does both with one
-confirmation.
+The tick **Also switch on Task check**, in the dialog that switches AI review on, switches Task
+check on with the same confirmation. It keeps the saved list of Jira projects. At the first
+switch-on there is no list yet. No Jira task is read until an organisation admin saves a list with
+**Change**.
 
 - **Who may.** The permission `org.ai.manage`, held by an organisation admin.
-- **Switch off.** The button **Switch off** needs no confirmation.
+- **Switch off.** The button **Switch off** needs no confirmation. It is there whenever Task check
+  is on or paused, also while AI review is off.
 - **Jira projects.** **Change** edits the list without switching anything.
 - **A new provider.** A confirmation covers one provider and its models. When an instance admin
   changes either, Task check pauses until an organisation admin presses **Confirm**. The tick
@@ -47,7 +50,7 @@ confirmation.
 | GitHub issues | a pull request closes the issue: "Closes #12" in its description, or the issue in its Development list | the first 10 issues it closes | the App's **Issues: Read-only** ([GitHub](./github.md#create-it)) |
 | GitLab issues | a merge request closes the issue: "Closes #12" in its description | the first 20 issues it closes | the token's scope `api`, as the connection needs ([GitLab](./gitlab.md)) |
 | Azure Boards work items | a work item is linked to the pull request | the first 20 linked work items | the token's **Work Items: Read** ([Azure DevOps](./azure-devops.md#a-personal-access-token)) |
-| Jira issues | a key such as `PROJ-412` of a ticked Jira project is in the branch name, the title or the description of the merge request | the issues of the keys | the Jira account's right to browse the project ([Jira](./jira.md)) |
+| Jira issues | a key such as `PROJ-412` of a ticked Jira project is in the branch name, the title or the description of the merge request | the issues of the first 20 keys | the Jira account's right to browse the project ([Jira](./jira.md)) |
 | No task linked | none | the merge request's description. Qualor says so | none |
 
 - **Jira keys.** Qualor looks for the keys of the ticked projects, in any case. So `feature_proj-12`
@@ -69,9 +72,10 @@ Qualor reads a task only when it belongs to the same place as the merge request.
 | Azure DevOps | the work item is in the repository's own Azure DevOps project |
 | Jira | the issue is in a ticked Jira project, as Jira names the project of the issue |
 
-- **Outside the rules.** The task is named by its key, such as `acme/billing#7`, and its title is
-  never read. A GitHub issue in a repository the App's token cannot see, such as another private
-  repository, is left out without a name.
+- **Outside the rules.** The task is named by its key, such as `acme/billing#7`. Its title and
+  description arrive with the answer that says where the task belongs. Qualor never uses, stores,
+  sends or shows them. A GitHub issue in a repository the App's token cannot see, such as another
+  private repository, is left out without a name.
 - **At most 3 tasks.** The SCM's tasks come first, then the Jira keys. The others are named by their
   key and not read.
 - **The text.** A title is cut at 255 characters and a description at 12 000.
