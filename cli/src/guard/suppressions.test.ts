@@ -449,21 +449,23 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
     }
   });
 
-  it('in prose only gitleaks:allow is read, line by line (Ruling PF25)', () => {
+  it('in prose only gitleaks:allow is read, line by line, as those words alone (Rulings PF25, PF41)', () => {
     const text = lines(
       'Write `# nosec` or `/* eslint-disable */` on the line before.',
       'Use #trivy:ignore:<id> above a resource.',
       'Mark the sample with gitleaks:allow at its end.',
+      '| `gitleaks:allow` | a table cell |',
       'A plain sentence.',
     );
     expect(proseMarkers(text)).toEqual([
       {
-        text: 'gitleaks:allow at its end.',
+        text: 'gitleaks:allow',
         line: 3,
-        kind: 'comment',
+        kind: 'line',
         hides: 'findings',
         before: 'Mark the sample with ',
       },
+      { text: 'gitleaks:allow', line: 4, kind: 'line', hides: 'findings', before: '| `' },
     ]);
     expect(proseMarkers(lines('Write `# nosec` here.', 'And `// NOSONAR` there.'))).toEqual([]);
   });
@@ -496,6 +498,58 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
       ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
     ]);
     expect(withoutMoved(added, [])).toEqual(added);
+  });
+});
+
+describe('gitleaks:allow as Gitleaks reads it (Ruling PF41)', () => {
+  const allow = (line: number, before: string): Marker => ({
+    text: 'gitleaks:allow',
+    line,
+    kind: 'line',
+    hides: 'findings',
+    before,
+  });
+
+  it('is read anywhere on a line, inside a longer word too', async () => {
+    expect(await scan('typescript', 'export const t = "x"; // gitleaks:allowed')).toEqual([
+      allow(1, 'export const t = "x"; // '),
+    ]);
+    expect(await scan('python', 'token = "x"  # gitleaks:allowlist')).toEqual([
+      allow(1, 'token = "x"  # '),
+    ]);
+    expect(await scan('go', 'package demo\n\nvar t = "x" // xgitleaks:allow_x')).toEqual([
+      allow(3, 'var t = "x" // x'),
+    ]);
+  });
+
+  it('is read in code and strings too, in files with a grammar and without', async () => {
+    expect(await scan('typescript', 'const s = "gitleaks:allow";')).toEqual([
+      allow(1, 'const s = "'),
+    ]);
+    expect(await scan('python', 'MARK = """\ngitleaks:allow\n"""')).toEqual([allow(2, '')]);
+    expect(await scan(null, 'token: x # gitleaks:allow')).toEqual([allow(1, 'token: x # ')]);
+  });
+
+  it('is one marker in a comment, never two, and ends the text of a marker before it', async () => {
+    expect(await scan('typescript', 'a(); // gitleaks:allow')).toEqual([allow(1, 'a(); // ')]);
+    expect(await scan('typescript', '/* first\n   gitleaks:allow */')).toEqual([allow(2, '   ')]);
+    expect(await scan('python', 'x = "a"  # NOSONAR gitleaks:allow and why')).toEqual([
+      { text: 'NOSONAR', line: 1, kind: 'comment', hides: 'findings', before: 'x = "a"  # ' },
+      allow(1, 'x = "a"  # NOSONAR '),
+    ]);
+  });
+
+  it('with a blank after its colon it is no marker, as Gitleaks ignores it', async () => {
+    expect(await scan('typescript', 'export const t = "x"; // gitleaks: allow')).toEqual([]);
+    expect(await scan(null, 'token: x # gitleaks: allow')).toEqual([]);
+    expect(proseMarkers('Mark it with gitleaks: allow.')).toEqual([]);
+  });
+
+  it('a message calls it a marker, not a comment', () => {
+    const finding = suppressionFinding('src/a.ts', [allow(1, 'const s = "')], known);
+    expect(finding?.message).toBe(
+      'This change adds a marker that hides findings: `gitleaks:allow`.',
+    );
   });
 });
 
@@ -598,8 +652,7 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     ['@ts-ignore', '@ts-ignore', 'all'],
     ['NOSONAR the reason', 'NOSONAR', 'all'],
     ['NOPMD - the reason', 'NOPMD', 'all'],
-    ['gitleaks:allow sample value', 'gitleaks:allow', 'all'],
-    ['gitleaks: allow sample value', 'gitleaks: allow', 'all'],
+    ['gitleaks:allow', 'gitleaks:allow', 'all'],
   ])('the comment `%s` has the directive %s and the rules %j', (text, directive, rules) => {
     expect(read(marker(text))).toEqual({ directive, rules });
   });
@@ -721,9 +774,9 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     expect(covered('nolint:errcheck', 'nolint:all')).toBe(false);
     expect(covered('eslint-disable-next-line no-console', 'eslint-disable no-console')).toBe(false);
     expect(covered('noqa: E501', 'nosec')).toBe(false);
-    // Gitleaks honours only `gitleaks:allow`: neither spelling covers the other (Ruling PF37).
-    expect(covered('gitleaks: allow', 'gitleaks:allow')).toBe(false);
-    expect(covered('gitleaks:allow', 'gitleaks: allow')).toBe(false);
+    // A directive is compared as written: neither spelling covers the other (Ruling PF37).
+    expect(covered('lint: ignore SA1019 why', 'lint:ignore SA1019 why')).toBe(false);
+    expect(covered('lint:ignore SA1019 why', 'lint: ignore SA1019 why')).toBe(false);
     // Swapping the category and the check id names another check.
     const attribute = (category: string, check: string) =>
       reachOf(marker(`[SuppressMessage("${category}", "${check}")]`, 1, 'attribute'));

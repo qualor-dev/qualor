@@ -56,12 +56,13 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 
 | Hides | Markers |
 |---|---|
-| findings, in a comment | `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `NOSONAR`, `noqa`, `type: ignore`, `nosec`, `NOPMD`, `nolint`, `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `@phpstan-ignore`, `nosemgrep`, `cppcheck-suppress`, `NOLINT`, `NOLINTNEXTLINE`, `NOLINTBEGIN`, `swiftlint:disable`, `stylelint-disable`, `gitleaks:allow`, `ast-grep-ignore`, `trivy:ignore` |
+| findings, in a comment | `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `NOSONAR`, `noqa`, `type: ignore`, `nosec`, `NOPMD`, `nolint`, `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `@phpstan-ignore`, `nosemgrep`, `cppcheck-suppress`, `NOLINT`, `NOLINTNEXTLINE`, `NOLINTBEGIN`, `swiftlint:disable`, `stylelint-disable`, `ast-grep-ignore`, `trivy:ignore` |
+| findings, anywhere on a line | `gitleaks:allow` |
 | findings, by configuring a rule in a comment | an `eslint <rule>: …` configuration comment, whatever it sets, also in the form `eslint { … }`; an `htmlhint <rule>:false` comment |
 | findings, in code | Java `@SuppressWarnings` and `@SuppressFBWarnings`, Kotlin `@Suppress` and `@SuppressWarnings`, C# `[SuppressMessage]` and `#pragma warning disable` |
 | lines from coverage | `istanbul ignore`, `c8 ignore`, `v8 ignore`, `node:coverage ignore`, `node:coverage disable`, `pragma: no cover`, `@codeCoverageIgnore` in a comment, C# `[ExcludeFromCodeCoverage]` |
 
-- A keyword counts as a whole word, with its case as written in the table.
+- A keyword in a comment counts as a whole word, with its case as written in the table.
 - `noqa` and `pragma: no cover` count in any case, as Ruff, flake8 and coverage.py read them.
   `pragma: no cover` also counts at the start of a longer word: `# pragma: no coverage`.
 - A blank inside a keyword stands for any run of blanks, and the one after a colon may be missing:
@@ -72,13 +73,17 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - In a language Qualor has a grammar for ([Languages](#languages)), only comments count, not
   strings or docstrings. Other files, and a file that takes too long to parse, are read line by
   line, so a marker inside a string counts too.
+- `gitleaks:allow` counts on any line of any file, as Gitleaks reads it: in comments, code, strings
+  and prose. It also counts inside a longer word, such as `gitleaks:allowed`. `gitleaks: allow`,
+  with a blank, does not count: Gitleaks ignores it.
+- The message calls it a marker, since it may be no comment: "This change adds a marker that hides
+  findings: `gitleaks:allow`."
 - Prose files count only `gitleaks:allow`: Markdown (`.md`, `.mdx`, `.markdown`),
   reStructuredText (`.rst`), AsciiDoc (`.adoc`, `.asciidoc`) and text (`.txt`). Another marker
-  there documents a tool and hides nothing. Gitleaks scans every file and honours `gitleaks:allow`
-  on any line, so it still counts there.
+  there documents a tool and hides nothing.
 - A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
-  collapsed. The rule counts the markers a file gains, so a comment that moves within a file is not
-  new.
+  collapsed. A `gitleaks:allow` marker is those words alone, since Gitleaks reads nothing after
+  them. The rule counts the markers a file gains, so a comment that moves within a file is not new.
 - An edited marker is compared with the marker it replaces at the same place: the same line of the
   same block of changed lines, with the same text before it. It is new only when it hides more.
 - For a marker in a comment or in a C# attribute list, the text before it runs from the start of
@@ -96,7 +101,7 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - It hides more with a rule the old marker did not name, without the old marker's rule list, or
   with a wider directive: `eslint-disable-next-line` to `eslint-disable`.
 - A directive is compared as written, with its case and any blank after its colon. So
-  `gitleaks: allow`, which Gitleaks ignores, to `gitleaks:allow` is new.
+  `# type: ignore` to `# type:ignore` is new.
 - The rules are read from ESLint and stylelint disable comments, `nolint`, `NOLINT`,
   `NOLINTNEXTLINE`, `NOLINTBEGIN`, `type: ignore`, `noqa`, `nosec`, `nosemgrep`, `ast-grep-ignore`,
   `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `swiftlint:disable`,

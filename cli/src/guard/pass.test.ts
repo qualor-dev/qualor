@@ -768,19 +768,34 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
     });
 
   it.each(['docs/setup.md', 'notes/sample.txt'])(
-    '%s gaining gitleaks:allow is reported',
+    '%s gaining gitleaks:allow is reported, as a marker of those words alone (Ruling PF41)',
     async (file) => {
       const result = await guardFindings(prose(file, allow), await testParsers());
       expect(result.findings).toEqual([
         expect.objectContaining({
           ruleId: 'suppression-added',
-          message:
-            'This change adds a comment that hides findings: `gitleaks:allow to keep it out of the secret scan.`.',
+          message: 'This change adds a marker that hides findings: `gitleaks:allow`.',
           location: { path: file, startLine: 3 },
         }),
       ]);
     },
   );
+
+  it('a prose line whose words around a kept gitleaks:allow change hides nothing new (Ruling PF41)', async () => {
+    const file = 'docs/setup.md';
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'M', path: file, from: null }],
+        headFiles: new Set([file]),
+        base: { [file]: rows('Sample settings', allow) },
+        head: {
+          [file]: rows('Sample settings', 'In short: gitleaks:allow keeps a sample line out.'),
+        },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings).toEqual([]);
+  });
 
   it.each([
     ['docs/setup.md', '#trivy:ignore:<id>'],
@@ -818,7 +833,7 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
     expect(result.findings).toEqual([
       expect.objectContaining({
         ruleId: 'suppression-added',
-        message: 'This change adds a comment that hides findings: `gitleaks:allow`.',
+        message: 'This change adds a marker that hides findings: `gitleaks:allow`.',
         location: { path: 'guide/setup.md', startLine: 4 },
       }),
     ]);
@@ -1028,11 +1043,37 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
     expect(await found({ 'src/Demo.cs': edit })).toEqual([]);
   });
 
-  it('`gitleaks: allow`, which Gitleaks ignores, does not cover `gitleaks:allow` (Ruling PF37)', async () => {
+  it('`gitleaks: allow`, which Gitleaks ignores, is no marker: written as `gitleaks:allow` it is new (Rulings PF37, PF41)', async () => {
     const file = (comment: string) => rows('import os', `token = "not-a-secret" # ${comment}`);
     const edit = [file('gitleaks: allow'), file('gitleaks:allow')];
     expect(await found({ 'src/config.py': edit })).toEqual([['src/config.py', 2]]);
+    // Added on its own, it is no finding (M8).
+    expect(await found({ 'src/config.py': [file('a value'), file('gitleaks: allow')] })).toEqual(
+      [],
+    );
   });
+
+  it.each([
+    ['gitleaks:allowed', '// gitleaks:allowed'],
+    ['gitleaks:allowlist', '// gitleaks:allowlist'],
+    ['xgitleaks:allow', '// xgitleaks:allow'],
+    ['a string on a code line', 'const hint = "gitleaks:allow";'],
+  ])(
+    '%s, which Gitleaks honours, added to a code file is new (Ruling PF41)',
+    async (_label, added) => {
+      const file = (extra: string) => rows('export const token = "not-a-secret";', extra);
+      const result = await guardFindings(
+        edited({ 'src/config.ts': [file(''), file(added)] }),
+        await testParsers(),
+      );
+      expect(result.findings).toEqual([
+        expect.objectContaining({
+          message: 'This change adds a marker that hides findings: `gitleaks:allow`.',
+          location: { path: 'src/config.ts', startLine: 2 },
+        }),
+      ]);
+    },
+  );
 
   it('`// lint: ignore`, which staticcheck ignores, does not cover `//lint:ignore` (Ruling PF37)', async () => {
     // The directive is written another way, and so is the comment opener.

@@ -7,10 +7,14 @@ import { sourceOf, walkTree } from './tests/helpers';
 import type { Hunk } from './types';
 
 export interface Marker {
-  /** The marker as written, blanks collapsed: base and head markers match by all of it. */
+  /**
+   * The marker as written, blanks collapsed: base and head markers match by all of it. A
+   * `gitleaks:allow` marker is those words alone (Ruling PF41).
+   */
   text: string;
   line: number;
-  kind: 'comment' | 'annotation' | 'attribute' | 'pragma';
+  /** `line`: read anywhere on a line, in code and strings too, as Gitleaks reads `gitleaks:allow`. */
+  kind: 'comment' | 'annotation' | 'attribute' | 'pragma' | 'line';
   hides: 'findings' | 'coverage';
   /**
    * Rulings PF37, PF38: the text before the marker, as written, from the start of the line where
@@ -38,8 +42,11 @@ const PROSE = /\.(?:md|mdx|markdown|rst|adoc|asciidoc|txt)$/i;
  */
 export const isProse = (filePath: string): boolean => PROSE.test(filePath);
 
-/** The one marker of prose: Gitleaks scans every file and honours it on any line (Ruling PF25). */
-const PROSE_MARKER = /^gitleaks: ?allow/;
+/**
+ * Rulings PF25, PF41: Gitleaks scans every file and skips a finding on any line that holds these
+ * words, also inside a longer word or a string. It ignores `gitleaks: allow`, with a blank.
+ */
+const ALLOW = 'gitleaks:allow';
 
 /** Comment keywords from the tools' own documentation, as written there: case matters, blanks do not. */
 const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
@@ -65,7 +72,6 @@ const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
     'NOLINTBEGIN',
     'swiftlint:disable',
     'stylelint-disable',
-    'gitleaks:allow',
     'ast-grep-ignore',
     'trivy:ignore',
   ].map((keyword) => [keyword, 'findings'] as const),
@@ -147,7 +153,12 @@ const COMMENT_MARKERS: readonly CommentMarker[] = [
 // Whole tokens, where the tool reads whole words: NOLINTNEXTLINE is not NOLINT.
 const WORD_END = '(?![A-Za-z0-9_])';
 const ALTERNATIVES = COMMENT_MARKERS.map((m) => `(${m.pattern})${m.wholeWord ? WORD_END : ''}`);
-const COMMENT_PATTERN = new RegExp(`(?<![A-Za-z0-9_])(?:${ALTERNATIVES.join('|')})`, 'g');
+// The last group is `gitleaks:allow`, read on its own lines (`allowMarkers`): in a comment it only
+// ends the text of the marker before it.
+const COMMENT_PATTERN = new RegExp(
+  `(?<![A-Za-z0-9_])(?:${ALTERNATIVES.join('|')})|(${escapeRegExp(ALLOW)})`,
+  'g',
+);
 const CLOSERS = /\*\/|-->/g;
 
 /** The text with every blank run collapsed to one space, trimmed. */
@@ -210,9 +221,15 @@ function commentMarkers(
   node: boolean,
   lead: string | undefined = '',
 ): Marker[] {
-  const starts: { start: number; hides: Marker['hides'] }[] = [];
+  // `hides` is null for a `gitleaks:allow`, which only ends the text of the marker before it.
+  const starts: { start: number; hides: Marker['hides'] | null }[] = [];
   for (const match of comment.matchAll(COMMENT_PATTERN)) {
-    const marker = COMMENT_MARKERS[match.slice(1).findIndex((g) => g !== undefined)];
+    const group = match.slice(1).findIndex((g) => g !== undefined);
+    if (group === COMMENT_MARKERS.length) {
+      starts.push({ start: match.index, hides: null });
+      continue;
+    }
+    const marker = COMMENT_MARKERS[group];
     if (marker === undefined) continue;
     // A comment node holds one comment: a `/* eslint` after its start is comment text.
     if (node && marker.opensComment === true && comment.lastIndexOf('/*', match.index) !== 0) {
@@ -220,24 +237,49 @@ function commentMarkers(
     }
     starts.push({ start: match.index, hides: marker.hides });
   }
-  if (starts.length === 0) return [];
+  if (starts.every((s) => s.hides === null)) return [];
   const closers = positions(comment, CLOSERS);
   const breaks = positions(comment, /\n/g);
   let closer = 0;
   let lines = 0;
-  return starts.map(({ start, hides }, i) => {
+  return starts.flatMap(({ start, hides }, i): Marker[] => {
+    if (hides === null) return [];
     while ((closers[closer] ?? Infinity) < start) closer++;
     while ((breaks[lines] ?? Infinity) < start) lines++;
     const next = starts[i + 1]?.start ?? comment.length;
     const end = Math.min(next, closers[closer] ?? comment.length);
-    return {
-      text: normalized(comment.slice(start, end)),
-      line: firstLine + lines,
-      kind: 'comment',
-      hides,
-      before: lead === undefined ? undefined : lead + comment.slice(0, start),
-    };
+    return [
+      {
+        text: normalized(comment.slice(start, end)),
+        line: firstLine + lines,
+        kind: 'comment',
+        hides,
+        before: lead === undefined ? undefined : lead + comment.slice(0, start),
+      },
+    ];
   });
+}
+
+/**
+ * Ruling PF41: each `gitleaks:allow` of a text, on any line, as Gitleaks reads it: in comments,
+ * code, strings and prose, inside a longer word too. Its text is those words alone, as Gitleaks
+ * reads no arguments; `before` is its line up to it.
+ */
+function allowMarkers(text: string): Marker[] {
+  if (!text.includes(ALLOW)) return [];
+  const found: Marker[] = [];
+  text.split(/\r?\n/).forEach((row, index) => {
+    for (let at = row.indexOf(ALLOW); at !== -1; at = row.indexOf(ALLOW, at + ALLOW.length)) {
+      found.push({
+        text: ALLOW,
+        line: index + 1,
+        kind: 'line',
+        hides: 'findings',
+        before: row.slice(0, at),
+      });
+    }
+  });
+  return found;
 }
 
 function simpleName(qualified: string): string {
@@ -317,14 +359,21 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
 }
 
 /**
- * The suppression markers of one file side. A file with a grammar yields its comment nodes (not
- * strings, not docstrings), annotations, attributes and pragmas. Without a grammar the text is
- * scanned line by line.
+ * The suppression markers of one file side, in line order. A file with a grammar yields its comment
+ * nodes (not strings, not docstrings), annotations, attributes and pragmas. Without a grammar the
+ * text is scanned line by line. `gitleaks:allow` is read on every line (Ruling PF41).
  */
 export function markersIn(grammar: GrammarId | null, root: Node | null, text: string): Marker[] {
-  if (grammar === null || root === null) {
-    return text.split(/\r?\n/).flatMap((row, index) => commentMarkers(row, index + 1, false));
-  }
+  const found =
+    grammar === null || root === null
+      ? text.split(/\r?\n/).flatMap((row, index) => commentMarkers(row, index + 1, false))
+      : nodeMarkers(grammar, root, text);
+  const allowed = allowMarkers(text);
+  return allowed.length === 0 ? found : [...found, ...allowed].sort((a, b) => a.line - b.line);
+}
+
+/** The markers of the comment nodes, annotations, attributes and pragmas of a parsed file. */
+function nodeMarkers(grammar: GrammarId, root: Node, text: string): Marker[] {
   const comments = FAMILY_RULES[familyOf(grammar)].comments;
   const found: Marker[] = [];
   walkTree(root, null, (node) => {
@@ -345,8 +394,7 @@ export function markersIn(grammar: GrammarId | null, root: Node | null, text: st
 
 /** The markers of a prose file, read line by line: only `gitleaks:allow` (Rulings PF17, PF25). */
 export function proseMarkers(text: string): Marker[] {
-  if (!text.includes('gitleaks:')) return [];
-  return markersIn(null, null, text).filter((marker) => PROSE_MARKER.test(marker.text));
+  return allowMarkers(text);
 }
 
 const NOUNS: Record<Marker['kind'], string> = {
@@ -354,6 +402,8 @@ const NOUNS: Record<Marker['kind'], string> = {
   annotation: 'an annotation',
   attribute: 'an attribute',
   pragma: 'a pragma',
+  // A `gitleaks:allow` may sit in code or prose, which is no comment (Ruling PF41).
+  line: 'a marker',
 };
 
 function object(hides: ReadonlySet<Marker['hides']>): string {
@@ -492,8 +542,8 @@ function cppcheckReach(m: RegExpExecArray): Reach | null {
  * directive keeps the variant that changes its reach (`eslint-disable-next-line`). Any other
  * comment cannot be read, and neither can one that does not fit its syntax. Where a tool wants a
  * rule or a reason, a directive without one hides nothing there, so it is never `all`. The
- * directive is the keyword as written, with its case and any blank after a colon (Ruling PF37):
- * Gitleaks honours `gitleaks:allow` and ignores `gitleaks: allow`.
+ * directive is the keyword as written, with its case and any blank after a colon (Ruling PF37). A
+ * `gitleaks:allow` marker is read here too (Ruling PF41).
  */
 const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => Reach | null]> = [
   [
@@ -534,9 +584,10 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
   ],
   [/^nosec(?=$|[\s:])(.*)$/, (m) => nosecReach(m[1] ?? '')],
   [
-    /^(@ts-ignore|@ts-expect-error|@ts-nocheck|NOSONAR|NOPMD|gitleaks: ?allow)/,
+    /^(@ts-ignore|@ts-expect-error|@ts-nocheck|NOSONAR|NOPMD)/,
     (m) => ({ directive: m[1] ?? '', rules: 'all' }),
   ],
+  [new RegExp(`^${escapeRegExp(ALLOW)}$`), () => ({ directive: ALLOW, rules: 'all' })],
   [
     /^(lint: ?(?:file-ignore|ignore))\s+(\S+)\s+\S.*$/,
     (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /,/, CHECK)),
