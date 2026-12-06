@@ -164,7 +164,10 @@ function sameTaskCheck(a: TaskCheckSettings, b: TaskCheckSettings): boolean {
     x === null || y === null
       ? x === y
       : x.length === y.length &&
-        x.every((project, i) => project.id === y[i]!.id && project.key === y[i]!.key);
+        x.every((project, i) => {
+          const other = y[i];
+          return other !== undefined && project.id === other.id && project.key === other.key;
+        });
   return a.enabled === b.enabled && sameConsent(a.consent, b.consent) && sameProjects;
 }
 

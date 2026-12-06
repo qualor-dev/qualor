@@ -132,7 +132,8 @@ describe('the review settings (6I-2, llm.md §3.3)', () => {
   });
 
   it('reads a review block without taskCheck with Task check off', () => {
-    const { taskCheck: _omitted, ...old } = ON;
+    const old: Partial<ReviewSettings> = { ...ON };
+    delete old.taskCheck;
     expect(reviewSettingsSchema.parse(old).taskCheck).toEqual(defaultTaskCheck());
   });
 

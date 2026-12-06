@@ -82,7 +82,8 @@ const mapped = { id: PROJECT, organizationId: ORG, scmConnectionId: CONNECTION }
 
 describe('taskCheckOf', () => {
   it('an old settings row without taskCheck parses with Task check off', () => {
-    const { taskCheck: _omitted, ...oldReview } = REVIEW_ON;
+    const oldReview: Partial<ReviewSettings> = { ...REVIEW_ON };
+    delete oldReview.taskCheck;
     const stored = {
       ...DEFAULT_LLM_SETTINGS,
       organizations: { [ORG]: { ...ORG_ON, review: oldReview } },
