@@ -132,7 +132,8 @@ export const REVIEW_THREADS_QUERY = `query QualorReviewThreads($owner: String!, 
  * The issues a pull request closes, first `$first` of them, each with the database id and name of
  * its repository (the caller keeps only those of the pull request's own repository) and the
  * repository's own id. `closingIssuesReferences` is missing on an older GitHub Enterprise Server:
- * its answer is an `undefinedField` error (`graphqlFailure`).
+ * its answer is an `undefinedField` error (`graphqlFailure`). An issue the token cannot see is a
+ * null node with an error at its path (`hiddenClosingIssue`).
  */
 export const CLOSING_ISSUES_QUERY = `query QualorClosingIssues($owner: String!, $name: String!, $number: Int!, $first: Int!) {
   repository(owner: $owner, name: $name) {
@@ -330,10 +331,17 @@ const graphqlAnswer = z.looseObject({
         message: z.unknown().optional(),
         /** GitHub's validation errors name their kind here (`undefinedField`), with no `type`. */
         extensions: z.looseObject({ code: z.unknown().optional() }).nullish(),
+        /** Where in `data` the error is (fields and list indexes); one in another shape is none. */
+        path: z
+          .array(z.union([z.string(), z.number()]))
+          .optional()
+          .catch(undefined),
       }),
     )
     .optional(),
 });
+/** One entry of a GraphQL answer's `errors`. */
+type GraphqlError = NonNullable<z.infer<typeof graphqlAnswer>['errors']>[number];
 const closingIssueNode = z.looseObject({
   number: z.number().int(),
   title: z.string(),
@@ -356,6 +364,16 @@ const closingIssuesData = z.looseObject({
     })
     .nullable(),
 });
+/** An answer's closing-issue nodes, unread: whether the answer has them, and how many. */
+const closingIssuesNodes = z.looseObject({
+  repository: z.looseObject({
+    pullRequest: z.looseObject({
+      closingIssuesReferences: z.looseObject({ nodes: z.array(z.unknown()) }),
+    }),
+  }),
+});
+/** The `path` of the closing-issue nodes in `CLOSING_ISSUES_QUERY`'s answer. */
+const CLOSING_ISSUE_NODES_PATH = ['repository', 'pullRequest', 'closingIssuesReferences', 'nodes'];
 const reviewThreadNode = z.looseObject({
   id: z.string().min(1),
   isResolved: z.boolean(),
@@ -684,6 +702,24 @@ function undefinedField(error: { message?: unknown; extensions?: { code?: unknow
   return typeof error.message === 'string' && UNDEFINED_FIELD_MESSAGE.test(error.message);
 }
 const UNDEFINED_FIELD_MESSAGE = /^Field '[^']{1,100}' doesn't exist on type '[^']{1,100}'/;
+
+/**
+ * Ruling S17: the index of the closing issue `error` hides from the token, or null. GitHub answers
+ * an issue the token cannot see (one of a private repository outside the token's grant) as a null
+ * node, with a FORBIDDEN or NOT_FOUND error whose `path` names that node or a field under it, next
+ * to the other nodes. Only such an error, in an answer that has the nodes, hides a node; any other
+ * error fails the operation (`graphqlFailure`).
+ */
+function hiddenClosingIssue(error: GraphqlError, data: unknown): number | null {
+  if (error.type !== 'FORBIDDEN' && error.type !== 'NOT_FOUND') return null;
+  const path = error.path ?? [];
+  if (CLOSING_ISSUE_NODES_PATH.some((name, i) => path[i] !== name)) return null;
+  const index = path[CLOSING_ISSUE_NODES_PATH.length];
+  const answer = closingIssuesNodes.safeParse(data);
+  if (typeof index !== 'number' || !answer.success) return null;
+  const { nodes } = answer.data.repository.pullRequest.closingIssuesReferences;
+  return Number.isInteger(index) && index >= 0 && index < nodes.length ? index : null;
+}
 
 /**
  * Whether `err` is GraphQL's FORBIDDEN (`graphqlFailure`): the one `auth` failure that comes with
@@ -1050,14 +1086,17 @@ export class GitHubClient {
    * One GraphQL operation on the endpoint beside the base URL (ruling T5), as a repository call:
    * the budget, the pacing (a mutation only), the headers, the outbound rules, the HTTP errors and
    * the one token refresh are `call`'s and `repoCall`'s. A failed operation is HTTP 200 with
-   * `errors` (`graphqlFailure`); `data` next to an error is never used, so a failure is never
-   * read as an empty result.
+   * `errors` (`graphqlFailure`, by the first error); `data` next to an error is never used, so a
+   * failure is never read as an empty result. The one exception is an error the caller
+   * `tolerates` (asked with the answer's raw `data`): it fails nothing, the first other error
+   * decides, and leaving out what it names in `data` is the caller's part.
    */
   private async graphql<T>(
     document: string,
     variables: Record<string, unknown>,
     schema: z.ZodType<T>,
     mutation: boolean,
+    tolerates?: (error: GraphqlError, data: unknown) => boolean,
   ): Promise<T> {
     const { headers, json } = await this.repoCall(
       'POST',
@@ -1066,7 +1105,9 @@ export class GitHubClient {
       { mutation },
     );
     const answer = this.parse(graphqlAnswer, json);
-    const [failure] = answer.errors ?? [];
+    const [failure] = (answer.errors ?? []).filter(
+      (error) => tolerates?.(error, answer.data) !== true,
+    );
     if (failure !== undefined) {
       throw graphqlFailure(failure, [this.#token ?? '', this.#jwt ?? ''], headers, this.now());
     }
@@ -1872,9 +1913,10 @@ export class GitHubClient {
   /**
    * The issues the pull request closes, at most `first` (GraphQL `closingIssuesReferences`),
    * with the repository's own id. A pull request or repository that is not there is `not_found`.
-   * A failed operation keeps `graphqlFailure`'s distinctions: FORBIDDEN is `auth` with reason
-   * `permission_missing`, an older GitHub Enterprise Server without the field is `bad_answer`
-   * with reason `unsupported`.
+   * An issue the token cannot see is left out with the error that hides it (ruling S17,
+   * `hiddenClosingIssue`), and the visible ones are returned. Any other error keeps
+   * `graphqlFailure`'s distinctions: FORBIDDEN is `auth` with reason `permission_missing`, an older
+   * GitHub Enterprise Server without the field is `bad_answer` with reason `unsupported`.
    */
   async closingIssues(
     number: string,
@@ -1884,19 +1926,26 @@ export class GitHubClient {
     if (pull > GRAPHQL_MAX_INT) throw this.invalid(GITHUB_TEXT.prNumber);
     if (!Number.isInteger(first) || first < 1 || first > 100) throw this.invalid(GITHUB_TEXT.id);
     const { owner, repo } = this.repoRef();
+    const hidden = new Set<number>();
     const data = await this.graphql(
       CLOSING_ISSUES_QUERY,
       { owner, name: repo, number: pull, first },
       closingIssuesData,
       false,
+      (error, answered) => {
+        const index = hiddenClosingIssue(error, answered);
+        if (index !== null) hidden.add(index);
+        return index !== null;
+      },
     );
     const found = data.repository?.pullRequest?.closingIssuesReferences;
     if (found === undefined || data.repository === null) {
       throw new ScmError('not_found', GITHUB_TEXT.notFound, { status: 200, reason: 'http' });
     }
     const issues: GitHubClosingIssue[] = [];
-    for (const node of found.nodes) {
-      if (node === null || issues.length >= first) continue;
+    for (const [index, node] of found.nodes.entries()) {
+      // A hidden node is null as GitHub answers it, or holds only what the token may see.
+      if (node === null || hidden.has(index) || issues.length >= first) continue;
       issues.push({
         number: node.number,
         title: node.title,

@@ -144,6 +144,11 @@ export interface FakeClosingIssue {
   body: string;
   /** Another repository's issue: its database id and `owner/name`. */
   repository?: { id: number; nameWithOwner: string };
+  /**
+   * An issue the token cannot see (of a private repository outside its grant): its node is null,
+   * with a FORBIDDEN error whose `path` names it, next to the other nodes.
+   */
+  hidden?: boolean;
 }
 export interface FakePull {
   number: number;
@@ -1114,7 +1119,7 @@ export async function createFakeGitHub(
       const has = grant.permissions[permission];
       return has !== undefined && (access === 'read' || has === 'write');
     };
-    const forbidden = (path: string[]) => ({
+    const forbidden = (path: (string | number)[]) => ({
       type: 'FORBIDDEN',
       path,
       message: 'Resource not accessible by integration',
@@ -1202,7 +1207,8 @@ export async function createFakeGitHub(
 
   /**
    * The `QualorClosingIssues` operation: the issues a pull request closes. Needs `pull_requests`
-   * and `issues` read, as GitHub's, which answers FORBIDDEN without either.
+   * and `issues` read, as GitHub's, which answers FORBIDDEN without either. A `hidden` issue's node
+   * is null, with a FORBIDDEN error at its path, and the other nodes are answered as they are.
    */
   const closingIssuesOperation = (
     { answer, invalid }: ReturnType<typeof graphqlReplies>,
@@ -1240,28 +1246,38 @@ export async function createFakeGitHub(
       return answer(undefined, {
         message: `Requesting ${first} records on the closingIssuesReferences connection is not allowed.`,
       });
-    return answer({
-      repository: {
-        databaseId: repo.id,
-        pullRequest: {
-          closingIssuesReferences: {
-            nodes: (pull.closingIssues ?? []).slice(0, first).map((i) => {
-              const where = i.repository ?? {
-                id: repo.id,
-                nameWithOwner: `${repo.owner}/${repo.name}`,
-              };
-              return {
-                number: i.number,
-                title: i.title,
-                body: i.body,
-                url: `${webBase()}/${where.nameWithOwner}/issues/${i.number}`,
-                repository: { databaseId: where.id, nameWithOwner: where.nameWithOwner },
-              };
-            }),
+    const listed = (pull.closingIssues ?? []).slice(0, first);
+    const hidden = listed.flatMap((i, index) =>
+      i.hidden === true
+        ? [forbidden(['repository', 'pullRequest', 'closingIssuesReferences', 'nodes', index])]
+        : [],
+    );
+    return answer(
+      {
+        repository: {
+          databaseId: repo.id,
+          pullRequest: {
+            closingIssuesReferences: {
+              nodes: listed.map((i) => {
+                if (i.hidden === true) return null;
+                const where = i.repository ?? {
+                  id: repo.id,
+                  nameWithOwner: `${repo.owner}/${repo.name}`,
+                };
+                return {
+                  number: i.number,
+                  title: i.title,
+                  body: i.body,
+                  url: `${webBase()}/${where.nameWithOwner}/issues/${i.number}`,
+                  repository: { databaseId: where.id, nameWithOwner: where.nameWithOwner },
+                };
+              }),
+            },
           },
         },
       },
-    });
+      ...hidden,
+    );
   };
 
   /** The `QualorResolveThread` and `QualorUnresolveThread` operations. */

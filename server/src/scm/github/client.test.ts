@@ -330,6 +330,105 @@ describe('GitHub REST client (github.md §4–§6)', () => {
       const other = await failure(client.closingIssues('8', 10));
       expect([other.kind, other.reason]).toEqual(['bad_answer', 'bad_answer']);
     });
+
+    describe('a closing issue the token cannot see (ruling S17)', () => {
+      /** An issue of the pull request's own repository, as a node of the answer. */
+      const own = (number: number) => ({
+        number,
+        title: `Issue ${number}`,
+        body: '',
+        url: `https://github.example/acme/api/issues/${number}`,
+        repository: { databaseId: 424242, nameWithOwner: 'acme/api' },
+      });
+      const withNodes = (nodes: unknown[]) => ({
+        repository: { databaseId: 424242, pullRequest: { closingIssuesReferences: { nodes } } },
+      });
+      /** A path inside the answer's nodes. */
+      const atNode = (...rest: (string | number)[]) => [
+        'repository',
+        'pullRequest',
+        'closingIssuesReferences',
+        'nodes',
+        ...rest,
+      ];
+      const hiddenFrom = (path: (string | number)[]) => ({
+        type: 'FORBIDDEN',
+        path,
+        message: 'Resource not accessible by integration',
+      });
+      const answered = (body: unknown) => fake.inject('POST', GRAPHQL, { status: 200, body });
+
+      it('a partial answer with a FORBIDDEN node error returns the visible issues', async () => {
+        fake.addPull(424242, {
+          number: 11,
+          title: 'Refund limits, with a private task',
+          state: 'open',
+          headSha: SHA,
+          baseSha: 'b'.repeat(40),
+          body: 'Closes #12',
+          files: [],
+          closingIssues: [
+            {
+              number: 40,
+              title: 'Private plans',
+              body: 'Only for the private repository.',
+              repository: { id: 424300, nameWithOwner: 'acme/private' },
+              hidden: true,
+            },
+            { number: 12, title: 'Daily limit', body: 'Refunds above 500 EUR.' },
+          ],
+        });
+        const client = await reader();
+        const found = await client.closingIssues('11', 10);
+        expect(found.repositoryId).toBe(424242);
+        expect(found.issues.map((i) => [i.number, i.repositoryId, i.repository])).toEqual([
+          [12, 424242, 'acme/api'],
+        ]);
+      });
+
+      it('leaves out a node named by a NOT_FOUND, and one with an error under it', async () => {
+        const client = await reader();
+        answered({
+          data: withNodes([
+            own(12),
+            null,
+            { ...own(14), repository: { databaseId: null, nameWithOwner: 'acme/secret' } },
+          ]),
+          errors: [
+            { type: 'NOT_FOUND', path: atNode(1), message: 'Could not resolve to an Issue.' },
+            hiddenFrom(atNode(2, 'repository', 'databaseId')),
+          ],
+        });
+        const found = await client.closingIssues('8', 10);
+        expect(found.issues.map((i) => i.number)).toEqual([12]);
+      });
+
+      it('any other error keeps its meaning, also next to the nodes', async () => {
+        const client = await reader();
+        // FORBIDDEN outside the nodes.
+        answered({
+          data: withNodes([own(12)]),
+          errors: [hiddenFrom(['repository', 'pullRequest'])],
+        });
+        const outside = await failure(client.closingIssues('8', 10));
+        expect([outside.kind, outside.status, outside.reason]).toEqual([
+          'auth',
+          200,
+          'permission_missing',
+        ]);
+        // A node's path, but an answer without the connection.
+        answered({
+          data: { repository: { databaseId: 424242, pullRequest: null } },
+          errors: [hiddenFrom(atNode(0))],
+        });
+        const noNodes = await failure(client.closingIssues('8', 10));
+        expect([noNodes.kind, noNodes.reason]).toEqual(['auth', 'permission_missing']);
+        // An undefined field, after an error that alone would be left out.
+        answered({ data: withNodes([null]), errors: [hiddenFrom(atNode(0)), unsupportedField] });
+        const old = await failure(client.closingIssues('8', 10));
+        expect([old.kind, old.status, old.reason]).toEqual(['bad_answer', 200, 'unsupported']);
+      });
+    });
   });
 
   describe('what the installation grants the App (Contents: write, and the rest the Test lists)', () => {
