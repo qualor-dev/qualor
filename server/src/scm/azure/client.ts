@@ -76,6 +76,17 @@ export const WORK_ITEM_BATCH_FIELDS = [
   'System.Tags',
   'System.Description',
 ] as const;
+/** A pull request's linked work items: the first this many ids are read (Task check, TC-3). */
+export const MAX_PR_WORK_ITEMS = 20;
+/** The fields a task read asks for: the texts of a work item and where it lives (never `$expand`). */
+export const TASK_WORK_ITEM_FIELDS = [
+  'System.Title',
+  'System.Description',
+  'Microsoft.VSTS.Common.AcceptanceCriteria',
+  'Microsoft.VSTS.TCM.ReproSteps',
+  'System.TeamProject',
+  'System.WorkItemType',
+] as const;
 /** Server errors that are refusals, not outages: a long text field over 1,048,576 characters (30e). */
 const REFUSED_SERVER_ERRORS: ReadonlySet<string> = new Set([
   'WorkItemFieldMaxLongTextSizeExceededException',
@@ -188,6 +199,23 @@ export interface AzurePullRequest {
   repositoryId: string;
   /** The source branch is in a fork (`forkSource` is present). */
   fork: boolean;
+  /** The description as written (Markdown); null when the answer has none. */
+  description: string | null;
+  /** The repository's project: lower-case GUID and name; null when the answer names none. */
+  projectId: string | null;
+  projectName: string | null;
+}
+
+/** A work item's texts, as Azure DevOps keeps them: HTML, or null where a field is empty. */
+export interface AzureWorkItemText {
+  id: number;
+  title: string;
+  /** `System.TeamProject`; '' when the answer has none. */
+  projectName: string;
+  typeName: string;
+  descriptionHtml: string | null;
+  acceptanceCriteriaHtml: string | null;
+  reproStepsHtml: string | null;
 }
 
 export interface AzureIteration {
@@ -501,6 +529,10 @@ const errorBody = z.looseObject({ message: z.string() });
 /** An exception's type name, as Azure DevOps' error body keys it (`DefinitionExistsException`). */
 const errorTypeKey = z.looseObject({ typeKey: z.string().regex(/^[A-Za-z][A-Za-z0-9_.]{0,199}$/) });
 
+const repositoryProject = z.looseObject({
+  id: z.string().regex(AZURE_REPOSITORY_ID),
+  name: z.string().min(1),
+});
 const commitRef = z.looseObject({ commitId: z.string().min(1) });
 const pullRequestAnswer = z.looseObject({
   status: z.enum(['active', 'completed', 'abandoned']),
@@ -510,10 +542,12 @@ const pullRequestAnswer = z.looseObject({
   targetRefName: z.string(),
   mergeStatus: z.string().nullish(),
   forkSource: z.unknown().optional(),
+  description: z.string().nullish(),
   lastMergeSourceCommit: commitRef.nullish(),
   repository: z.looseObject({
     id: z.string().regex(AZURE_REPOSITORY_ID),
     webUrl: z.string().min(1),
+    project: repositoryProject.nullish(),
   }),
 });
 const pullRequestWithId = pullRequestAnswer.extend({ pullRequestId: z.number().int() });
@@ -523,6 +557,7 @@ const pullRequestListed = pullRequestAnswer.extend({
   repository: z.looseObject({
     id: z.string().regex(AZURE_REPOSITORY_ID),
     webUrl: z.string().min(1).optional(),
+    project: repositoryProject.nullish(),
   }),
 });
 const pullRequestList = z.looseObject({ value: z.array(pullRequestListed) });
@@ -749,6 +784,25 @@ const wiqlAnswer = z.looseObject({
 /** With `errorPolicy: 'omit'` a missing id is left out (30g); Microsoft documents a null entry. */
 const workItemBatch = z.looseObject({ value: z.array(workItemAnswer.nullable()) });
 
+/** `pullrequests/{id}/workitems`: each entry's `id` is a string (Microsoft's reference). */
+const pullRequestWorkItems = z.looseObject({
+  value: z.array(z.looseObject({ id: z.union([z.string(), z.number()]) })),
+});
+const workItemTextAnswer = z.looseObject({
+  id: z.number().int().positive(),
+  fields: z
+    .looseObject({
+      'System.Title': z.string().nullish(),
+      'System.Description': z.string().nullish(),
+      'Microsoft.VSTS.Common.AcceptanceCriteria': z.string().nullish(),
+      'Microsoft.VSTS.TCM.ReproSteps': z.string().nullish(),
+      'System.TeamProject': z.string().nullish(),
+      'System.WorkItemType': z.string().nullish(),
+    })
+    .nullish(),
+});
+const workItemTextBatch = z.looseObject({ value: z.array(workItemTextAnswer.nullable()) });
+
 /** For tests against the recorded shapes. */
 export const AZURE_SHAPES = {
   connectionData,
@@ -775,6 +829,8 @@ export const AZURE_SHAPES = {
   validatedWorkItem,
   wiqlAnswer,
   workItemBatch,
+  pullRequestWorkItems,
+  workItemTextBatch,
 } as const;
 
 /** The name of the category whose types the picker leaves out (probe item 30b). */
@@ -913,9 +969,10 @@ function pullRequestOf(
     | 'mergeStatus'
     | 'forkSource'
     | 'lastMergeSourceCommit'
+    | 'description'
   >,
   id: number,
-  repository: { id: string; webUrl: string },
+  repository: { id: string; webUrl: string; project?: z.infer<typeof repositoryProject> | null },
 ): AzurePullRequest {
   return {
     id,
@@ -929,6 +986,9 @@ function pullRequestOf(
     mergeStatus: answer.mergeStatus ?? null,
     repositoryId: repository.id.toLowerCase(),
     fork: answer.forkSource !== undefined && answer.forkSource !== null,
+    description: answer.description ?? null,
+    projectId: repository.project?.id.toLowerCase() ?? null,
+    projectName: repository.project?.name ?? null,
   };
 }
 
@@ -1217,7 +1277,11 @@ export class AzureDevOpsClient {
       answer.value.find((p) => p.repository.webUrl)?.repository.webUrl ??
       (await this.repository(repositoryId)).webUrl;
     return answer.value.map((p) =>
-      pullRequestOf(p, p.pullRequestId, { id: p.repository.id, webUrl }),
+      pullRequestOf(p, p.pullRequestId, {
+        id: p.repository.id,
+        webUrl,
+        project: p.repository.project,
+      }),
     );
   }
 
@@ -2196,6 +2260,61 @@ export class AzureDevOpsClient {
       },
     });
     return answer.value.filter((w) => w !== null).map(workItemOf);
+  }
+
+  /**
+   * The ids of the work items linked to a pull request: the first {@link MAX_PR_WORK_ITEMS} that
+   * are positive integers (Azure DevOps writes each id as a string; any other entry is dropped).
+   */
+  async pullRequestWorkItemIds(repositoryId: string, id: number): Promise<number[]> {
+    const answer = await this.#get(
+      `${this.#pullRequestPath(repositoryId, id)}/workitems`,
+      pullRequestWorkItems,
+    );
+    const ids: number[] = [];
+    for (const { id: raw } of answer.value) {
+      const parsed =
+        typeof raw === 'number' ? raw : /^[1-9][0-9]{0,9}$/.test(raw) ? Number(raw) : 0;
+      if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 2_147_483_647) ids.push(parsed);
+      if (ids.length === MAX_PR_WORK_ITEMS) break;
+    }
+    return ids;
+  }
+
+  /**
+   * The texts of up to {@link MAX_WORK_ITEM_BATCH} work items on the organisation route, with
+   * exactly {@link TASK_WORK_ITEM_FIELDS} and `errorPolicy: 'omit'`: a deleted, unknown or unreadable
+   * id is simply absent. The HTML is returned as Azure DevOps keeps it.
+   */
+  async workItemTexts(ids: readonly number[]): Promise<AzureWorkItemText[]> {
+    if (ids.length > MAX_WORK_ITEM_BATCH) {
+      throw new AzureError('refused', AZURE_TEXT.workItemBatch, { reason: 'invalid_input' });
+    }
+    for (const id of ids) checkWorkItemId(id);
+    if (ids.length === 0) return [];
+    const answer = await this.#call('POST', '/_apis/wit/workitemsbatch', {
+      schema: workItemTextBatch,
+      body: { ids: [...ids], fields: [...TASK_WORK_ITEM_FIELDS], errorPolicy: 'omit' },
+    });
+    return answer.value
+      .filter((w) => w !== null)
+      .map((w) => {
+        const fields = w.fields ?? {};
+        return {
+          id: w.id,
+          title: fields['System.Title'] ?? '',
+          projectName: fields['System.TeamProject'] ?? '',
+          typeName: fields['System.WorkItemType'] ?? '',
+          descriptionHtml: fields['System.Description'] ?? null,
+          acceptanceCriteriaHtml: fields['Microsoft.VSTS.Common.AcceptanceCriteria'] ?? null,
+          reproStepsHtml: fields['Microsoft.VSTS.TCM.ReproSteps'] ?? null,
+        };
+      });
+  }
+
+  /** The work item's page in the web interface (the project's name encoded as one segment). */
+  workItemWebUrl(projectName: string, id: number): string {
+    return `${this.#connection.baseUrl}/${encodeURIComponent(projectName)}/_workitems/edit/${id}`;
   }
 
   /** The answer of a GET as `schema` reads it; its error names the route ({@link azureRoute}). */

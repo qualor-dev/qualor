@@ -28,6 +28,7 @@ import {
   AzureError,
   MAX_AZURE_REQUESTS,
   MAX_AZURE_RESPONSE_BYTES,
+  TASK_WORK_ITEM_FIELDS,
   type AzureClientOptions,
   type AzureCredential,
   type AzureJsonPatch,
@@ -631,6 +632,9 @@ describe('pull requests, threads and statuses (sub-plan 4)', () => {
       mergeStatus: 'succeeded',
       repositoryId: repo().id,
       fork: false,
+      description: '',
+      projectId: repo().projectId,
+      projectName: 'Payments',
     });
     expect(rest(lastRequest())).toBe(`/pullrequests/${pullRequest.id}`);
     expect(apiVersion(lastRequest().query)).toBe('7.0');
@@ -3453,5 +3457,225 @@ describe('the Boards calls (sub-plan 8, task 2; probe items 13 and 30)', () => {
         }
       }
     });
+  });
+});
+
+describe("the task reads (plan TC-3, task 6): a pull request's text and its linked work items", () => {
+  let fake: FakeAzureDevOps;
+  let project: FakeAzureProject;
+  const repo = () => fake.repositories[0]!;
+  const lastRequest = () => fake.requests.at(-1)!;
+  const field = (name: string, value: unknown): AzureJsonPatch => ({
+    op: 'add',
+    path: `/fields/${name}`,
+    value,
+  });
+
+  beforeAll(async () => {
+    fake = await createFakeAzureDevOps({
+      deployment: 'services',
+      repositories: [{ name: 'api', projectName: 'Payments Team' }],
+    });
+    project = fake.addProject({ name: 'Payments Team', process: 'agile' });
+  });
+  afterAll(async () => {
+    await fake.close();
+  });
+  beforeEach(() => {
+    fake.clearRequests();
+  });
+
+  it("pullRequest returns the description and the repository's project", async () => {
+    const { pullRequest } = seedAzurePullRequest(fake, repo().id, {
+      pullRequest: { description: '<b>Fixes the login</b> #12' },
+    });
+    expect(await clientOf(fake).pullRequest(repo().id, pullRequest.id)).toMatchObject({
+      description: '<b>Fixes the login</b> #12',
+      projectId: project.id,
+      projectName: 'Payments Team',
+    });
+  });
+
+  it('pullRequest answers a null description and no project as null', async () => {
+    const { pullRequest } = seedAzurePullRequest(fake, repo().id);
+    const recorded = await fetch(
+      `${fake.url}/_apis/git/repositories/${repo().id}/pullrequests/${pullRequest.id}?api-version=7.0`,
+      {
+        headers: { authorization: `Basic ${Buffer.from(`:${fake.pat}`).toString('base64')}` },
+      },
+    ).then((r) => r.json() as Promise<{ repository: { project?: unknown } }>);
+    const { project: omitted, ...repository } = recorded.repository;
+    expect(omitted).toBeDefined();
+    fake.inject('GET', /\/pullrequests\/\d+$/, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: { ...recorded, description: null, repository },
+    });
+    expect(await clientOf(fake).pullRequest(repo().id, pullRequest.id)).toMatchObject({
+      description: null,
+      projectId: null,
+      projectName: null,
+    });
+  });
+
+  it('pullRequestWorkItemIds lists the linked ids, at most 20', async () => {
+    const ids = Array.from({ length: 25 }, (_, i) => 1000 + i);
+    const { pullRequest } = seedAzurePullRequest(fake, repo().id, {
+      pullRequest: { workItemIds: ids },
+    });
+    fake.clearRequests();
+    expect(await clientOf(fake).pullRequestWorkItemIds(repo().id, pullRequest.id)).toEqual(
+      ids.slice(0, 20),
+    );
+    expect(lastRequest().method).toBe('GET');
+    expect(lastRequest().path).toBe(
+      `/_apis/git/repositories/${repo().id}/pullrequests/${pullRequest.id}/workitems`,
+    );
+    expect(apiVersion(lastRequest().query)).toBe('7.0');
+  });
+
+  it('pullRequestWorkItemIds lists none for a pull request without links', async () => {
+    const { pullRequest } = seedAzurePullRequest(fake, repo().id);
+    expect(await clientOf(fake).pullRequestWorkItemIds(repo().id, pullRequest.id)).toEqual([]);
+  });
+
+  it('pullRequestWorkItemIds parses ids as positive integers and drops the others', async () => {
+    const { pullRequest } = seedAzurePullRequest(fake, repo().id);
+    const entry = (id: unknown) => ({ id, url: 'https://dev.azure.com/o/_apis/wit/workItems/1' });
+    fake.inject('GET', /\/workitems$/, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: {
+        count: 8,
+        value: ['7', 'abc', '0', '-3', '8.5', '9', '', '12abc'].map(entry),
+      },
+    });
+    expect(await clientOf(fake).pullRequestWorkItemIds(repo().id, pullRequest.id)).toEqual([7, 9]);
+  });
+
+  it('pullRequestWorkItemIds checks the repository id before sending', async () => {
+    expect(await failure(clientOf(fake).pullRequestWorkItemIds('../x', 1))).toMatchObject({
+      kind: 'refused',
+    });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('a 403 on the work item list is permission_missing', async () => {
+    const { pullRequest } = seedAzurePullRequest(fake, repo().id);
+    fake.inject('GET', /\/workitems$/, { status: 403, body: { message: MARKER } });
+    const err = await failure(clientOf(fake).pullRequestWorkItemIds(repo().id, pullRequest.id));
+    expect(err).toMatchObject({ kind: 'auth', reason: 'permission_missing', status: 403 });
+    expectNoLeak(err, fake);
+  });
+
+  it('the recorded list parses with the client schema', () => {
+    const { body } = azureShape<{ body: unknown }>('services', '32-pr-workitems');
+    expect(AZURE_SHAPES.pullRequestWorkItems.safeParse(body).success).toBe(true);
+  });
+
+  it("workItemTexts asks for exactly TASK_WORK_ITEM_FIELDS and maps a Bug's repro steps", async () => {
+    const client = clientOf(fake);
+    const bug = await client.createWorkItem(project.id, 'Bug', [
+      field('System.Title', 'Login fails'),
+      field('System.Description', '<p>Users cannot log in</p>'),
+      field('Microsoft.VSTS.TCM.ReproSteps', '<ol><li>Open the page</li></ol>'),
+    ]);
+    const story = await client.createWorkItem(project.id, 'Task', [
+      field('System.Title', 'Remember me'),
+      field('System.Description', '<p>Set a cookie</p>'),
+    ]);
+    const gone = await client.createWorkItem(project.id, 'Bug', [field('System.Title', 'gone')]);
+    fake.deleteWorkItem(gone.id);
+    fake.clearRequests();
+    const texts = await client.workItemTexts([bug.id, 999_999, gone.id, story.id]);
+    expect(lastRequest().method).toBe('POST');
+    expect(lastRequest().path).toBe('/_apis/wit/workitemsbatch');
+    expect(JSON.parse(lastRequest().body)).toEqual({
+      ids: [bug.id, 999_999, gone.id, story.id],
+      fields: [...TASK_WORK_ITEM_FIELDS],
+      errorPolicy: 'omit',
+    });
+    expect(texts).toEqual([
+      {
+        id: bug.id,
+        title: 'Login fails',
+        projectName: 'Payments Team',
+        typeName: 'Bug',
+        descriptionHtml: '<p>Users cannot log in</p>',
+        acceptanceCriteriaHtml: null,
+        reproStepsHtml: '<ol><li>Open the page</li></ol>',
+      },
+      {
+        id: story.id,
+        title: 'Remember me',
+        projectName: 'Payments Team',
+        typeName: 'Task',
+        descriptionHtml: '<p>Set a cookie</p>',
+        acceptanceCriteriaHtml: null,
+        reproStepsHtml: null,
+      },
+    ]);
+  });
+
+  it('workItemTexts skips a null entry and asks nothing for no ids', async () => {
+    fake.inject('POST', /workitemsbatch$/, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: {
+        count: 2,
+        value: [
+          null,
+          {
+            id: 5,
+            rev: 1,
+            fields: {
+              'System.TeamProject': 'Payments Team',
+              'System.WorkItemType': 'Task',
+              'Microsoft.VSTS.Common.AcceptanceCriteria': '<p>A cookie is set</p>',
+            },
+            url: `${fake.url}/_apis/wit/workItems/5`,
+          },
+        ],
+      },
+    });
+    expect(await clientOf(fake).workItemTexts([4, 5])).toEqual([
+      {
+        id: 5,
+        title: '',
+        projectName: 'Payments Team',
+        typeName: 'Task',
+        descriptionHtml: null,
+        acceptanceCriteriaHtml: '<p>A cookie is set</p>',
+        reproStepsHtml: null,
+      },
+    ]);
+    fake.clearRequests();
+    expect(await clientOf(fake).workItemTexts([])).toEqual([]);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('workItemTexts refuses a bad id before sending', async () => {
+    expect(await failure(clientOf(fake).workItemTexts([1, 0]))).toMatchObject({
+      kind: 'refused',
+      reason: 'invalid_input',
+    });
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('a 403 on the work items is permission_missing', async () => {
+    fake.inject('POST', /workitemsbatch$/, { status: 403, body: { message: MARKER } });
+    expect(await failure(clientOf(fake).workItemTexts([1]))).toMatchObject({
+      kind: 'auth',
+      reason: 'permission_missing',
+    });
+  });
+
+  it('workItemWebUrl is the organisation URL, the encoded project and the id', () => {
+    expect(clientOf(fake).workItemWebUrl('Payments Team', 42)).toBe(
+      `${fake.url}/Payments%20Team/_workitems/edit/42`,
+    );
+    expect(clientOf(fake).workItemWebUrl('A/B?#', 7)).toBe(
+      `${fake.url}/A%2FB%3F%23/_workitems/edit/7`,
+    );
   });
 });

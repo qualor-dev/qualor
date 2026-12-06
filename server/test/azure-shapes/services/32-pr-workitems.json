@@ -1,0 +1,17 @@
+{
+  "status": 200,
+  "contentType": "application/json; charset=utf-8; api-version=7.0",
+  "body": {
+    "count": 2,
+    "value": [
+      {
+        "id": "123",
+        "url": "https://dev.azure.com/probe-org/_apis/wit/workItems/123"
+      },
+      {
+        "id": "456",
+        "url": "https://dev.azure.com/probe-org/_apis/wit/workItems/456"
+      }
+    ]
+  }
+}

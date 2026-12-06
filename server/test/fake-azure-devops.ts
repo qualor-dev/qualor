@@ -55,6 +55,8 @@ import { TEST_SERVER_CERT_PEM, TEST_SERVER_KEY_PEM } from './tls';
  *   `addThread`, `addSystemThread`) and read back (`pullRequest()`, `commitStatuses`):
  *   - `pullrequests/{id}` (GET): the pull request object of `9-event-pr-updated` (`resource`), with
  *     the fake's id, status, title, refs, head commit and repository. The probe recorded no GET.
+ *   - `pullrequests/{id}/workitems` (GET): `{ count, value }` of the seeded `workItemIds` as `{ id, url }`,
+ *     the id a string, from Microsoft's reference (`32-pr-workitems`).
  *   - `pullrequests/{id}/iterations` (GET): `{ count, value }` of iterations with `id` and
  *     `sourceRefCommit` / `commonRefCommit` / `targetRefCommit` as `{ commitId }`; the probe read
  *     the list but recorded only the changes.
@@ -414,6 +416,8 @@ export interface FakeAzurePullRequestInput {
   description?: string;
   /** The source branch is in a fork (`forkSource` in the answer). Default false. */
   fork?: boolean;
+  /** The work items linked to the pull request, in the order the list answers them. Default none. */
+  workItemIds?: number[];
 }
 
 export interface FakeAzurePullRequest {
@@ -428,6 +432,8 @@ export interface FakeAzurePullRequest {
   mergeStatus: string | null;
   description: string;
   fork: boolean;
+  /** The linked work item ids (`pullrequests/{id}/workitems`). */
+  workItemIds: number[];
   iterations: FakeAzureIteration[];
   threads: FakeAzureThread[];
   /** Statuses posted without an iteration (accepted only without a status policy). */
@@ -1585,6 +1591,14 @@ export async function createFakeAzureDevOps(options: {
       if (typeof body.description === 'string') pr.description = body.description;
       if (body.status === 'abandoned' || body.status === 'active') pr.status = body.status;
       return answerJson(200, pullRequestJson(repository, pr));
+    }
+
+    if (sub === 'workitems' && method === 'GET') {
+      const value = pr.workItemIds.map((id) => ({
+        id: String(id),
+        url: `${url}/_apis/wit/workItems/${id}`,
+      }));
+      return answerJson(200, { count: value.length, value });
     }
 
     if (sub === 'iterations' && method === 'GET') {
@@ -3231,6 +3245,7 @@ export async function createFakeAzureDevOps(options: {
         mergeStatus: input.mergeStatus === undefined ? 'succeeded' : input.mergeStatus,
         description: input.description ?? '',
         fork: input.fork ?? false,
+        workItemIds: [...(input.workItemIds ?? [])],
         iterations: [],
         threads: [],
         statuses: [],
