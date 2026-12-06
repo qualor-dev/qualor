@@ -19,6 +19,20 @@ export type AiReviewScope = AiReviewBody['scope'];
  */
 export type AiReviewProvider = NonNullable<OrgAiReview['provider']>;
 /**
+ * The `taskCheck` block of that answer (TC-3): the switch, whether it runs, its consent, the
+ * notice, the Jira projects tasks are read from and the sources it lists.
+ */
+export type OrgTaskCheck = OrgAiReview['taskCheck'];
+/** What `PUT …/ai/review/task-check` stores: the switch, the Jira projects and the acknowledgement. */
+export type TaskCheckBody = RequestBody<'/api/v0/organizations/{id}/ai/review/task-check', 'put'>;
+/** A Jira project as the Task check list stores it: exactly its id and key. */
+export type TaskCheckJiraProject = NonNullable<OrgTaskCheck['jiraProjects']>[number];
+/** The Jira picker's answer: the projects found by a query, and those the organisation maps to. */
+export type JiraProjectChoices = ResponseBody<
+  '/api/v0/organizations/{id}/ai/review/jira-projects',
+  'get'
+>;
+/**
  * The organisation's assistant as the instance admin set it up (`GET /organizations/{id}/ai`,
  * `org.read`): the features on, today's use and the daily limits.
  */

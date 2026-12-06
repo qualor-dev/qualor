@@ -71,6 +71,7 @@ import {
   selectionSummary,
   summaryText,
 } from './org-ai/review-state';
+import { TaskCheckSection } from './org-ai/task-check-section';
 
 type Project = ItemOf<'/api/v0/projects'>;
 type Feature = keyof OrgAi['features'];
@@ -122,6 +123,9 @@ const FEATURES: readonly Feature[] = ['explain', 'triage', 'fix'];
  *   provider switched meanwhile is a 409 AI_REVIEW_PROVIDER_CHANGED, an acknowledgement the
  *   server wanted and did not get a 409 AI_REVIEW_CONSENT_REQUIRED: both read the settings again,
  *   keep the edits and ask again. Switching off asks first, and sends what is stored.
+ * - **Task check** (`q-task-check-section`), after AI review: reads the task linked to a merge
+ *   request. Its own switch-on has its own dialog; AI review's dialog may switch it on too (a tick,
+ *   checked by default) with a second `PUT` once AI review is saved.
  * - **Assistant**, read-only: the features, the projects never sent, the daily limits.
  * - **Automatic fix suggestions** (`q-fix-suggestions-section`), while the Enterprise feature
  *   `llm.auto-fix` is active; without it the status ends with one line that says they are part
@@ -146,6 +150,7 @@ const FEATURES: readonly Feature[] = ['explain', 'triage', 'fix'];
     RouterLink,
     SectionFoot,
     StatusList,
+    TaskCheckSection,
   ],
   templateUrl: './ai-review.page.html',
   styleUrl: './ai-review.page.css',
@@ -216,7 +221,6 @@ export class AiReviewPage implements LeaveGuarded {
     this.info.info() === null ? null : this.info.features().includes(AUTO_FIX_FEATURE),
   );
   private readonly fixSection = viewChild(FixSuggestionsSection);
-
   /** The settings as the server last answered: what the status says and what edits compare with. */
   protected readonly current = signal<OrgAiReview | null>(null);
   protected readonly loadError = signal<string | null>(null);
@@ -254,6 +258,8 @@ export class AiReviewPage implements LeaveGuarded {
   protected readonly error = signal<string | null>(null);
   /** The data-sharing dialog's question while it is open; null while it is closed. */
   protected readonly consent = signal<Consent | null>(null);
+  /** The dialog's tick: also switch Task check on (or keep it on) with this Confirm. */
+  protected readonly taskCheckTick = signal(true);
   /** The switch-off confirmation is open. */
   private readonly switchingOff = signal(false);
 
@@ -287,6 +293,27 @@ export class AiReviewPage implements LeaveGuarded {
     return settings === null || !this.projectsReady()
       ? null
       : selectionSummary(this.knownProjects(), settings.scope, settings.projectIds);
+  });
+  /** The projects the saved AI review reviews, which Task check runs for; null until they are in. */
+  protected readonly coveredProjects = computed(() => this.storedSummary()?.reviewable ?? null);
+  /**
+   * The dialog's tick, by its words: "Also switch on Task check" at the first switch-on (AI review
+   * off and never acknowledged, Task check off), "Keep Task check on" while Task check is on with
+   * a consent that no longer names the provider; null where there is nothing to tick.
+   */
+  protected readonly taskCheckTickText = computed(() => {
+    const settings = this.current();
+    if (settings === null || this.consent() === null) return null;
+    const taskCheck = settings.taskCheck;
+    if (taskCheck.notice === null) return null;
+    if (taskCheck.enabled) {
+      return taskCheck.consentCurrent
+        ? null
+        : $localize`:@@aiReview.taskCheck.keep:Keep Task check on`;
+    }
+    return !settings.enabled && settings.consent === null
+      ? $localize`:@@aiReview.taskCheck.also:Also switch on Task check`
+      : null;
   });
   /** What the edited scope and projects would give it; null until the projects are in. */
   private readonly draftSummary = computed(() =>
@@ -719,10 +746,56 @@ export class AiReviewPage implements LeaveGuarded {
   protected async confirmConsent(): Promise<void> {
     const asked = this.consent();
     if (!asked || this.busy()) return;
+    const alsoTaskCheck = this.taskCheckTickText() !== null && this.taskCheckTick();
     // Cleared first: the dialog's close event then finds nothing to cancel.
     this.consent.set(null);
     closeDialog(this.consentDialog());
-    await this.put(true, { host: asked.host, model: asked.model, models: asked.models }, 'switch');
+    const acknowledged = { host: asked.host, model: asked.model, models: asked.models };
+    const saved = await this.put(true, acknowledged, 'switch');
+    if (saved !== null && alsoTaskCheck) await this.switchTaskCheckOn(saved, acknowledged);
+  }
+
+  /**
+   * The second `PUT` of a ticked Confirm: Task check on, with the Jira projects as they are saved
+   * (never chosen stays so) and the provider the dialog showed. If it fails, AI review stays on and
+   * the page says Task check was not switched on.
+   */
+  private async switchTaskCheckOn(saved: OrgAiReview, acknowledged: AiReviewProvider) {
+    const id = this.org.currentId();
+    if (!id) return;
+    const generation = this.generation;
+    this.busy.set(true);
+    try {
+      const answer = await ok(
+        this.api.client.PUT('/api/v0/organizations/{id}/ai/review/task-check', {
+          params: { path: { id } },
+          body: {
+            enabled: true,
+            jiraProjects:
+              saved.taskCheck.jiraProjects?.map((p) => ({ id: p.id, key: p.key })) ?? null,
+            acknowledgeDataSharing: {
+              host: acknowledged.host,
+              model: acknowledged.model,
+              models: acknowledged.models,
+            },
+          },
+        }),
+      );
+      if (generation === this.generation) this.current.set(answer);
+    } catch (err) {
+      if (generation !== this.generation) return;
+      const message = problemMessage(err);
+      this.error.set(
+        $localize`:@@taskCheck.notSwitchedOn:Task check was not switched on: ${message}:message:`,
+      );
+      this.heading().nativeElement.focus();
+    } finally {
+      if (generation === this.generation) this.busy.set(false);
+    }
+  }
+
+  protected setTaskCheckTick(event: Event): void {
+    this.taskCheckTick.set(isChecked(event));
   }
 
   /** Cancel, Escape or the dialog closing otherwise: nothing is sent. */
@@ -800,6 +873,8 @@ export class AiReviewPage implements LeaveGuarded {
     // Projects ticked and not added yet join the selection first: the dialog names what its
     // confirm saves.
     this.picker()?.addPending();
+    // A dialog asked again after a changed provider keeps the tick as the person left it.
+    if (!changed) this.taskCheckTick.set(true);
     this.consent.set({
       host: settings.provider.host,
       model: settings.provider.model,
@@ -814,24 +889,27 @@ export class AiReviewPage implements LeaveGuarded {
     );
   }
 
-  /** The section's `PUT`; `acknowledged` is the provider of the dialog that was just confirmed. */
+  /**
+   * The section's `PUT`; `acknowledged` is the provider of the dialog that was just confirmed.
+   * Answers what the server saved, or null when nothing was.
+   */
   private async put(
     enabled: boolean,
     acknowledged: AiReviewProvider | null,
     origin: SaveOrigin,
-  ): Promise<void> {
+  ): Promise<OrgAiReview | null> {
     const id = this.org.currentId();
-    if (!id) return;
+    if (!id) return null;
     // Projects ticked and not added yet are part of the edits: they join the selection first.
     this.picker()?.addPending();
     const budgets = this.sendableBudgets();
-    if (budgets === null) return;
+    if (budgets === null) return null;
     const sent: SentEdits = {
       scope: this.scope(),
       selected: this.selected(),
       budgets: this.budgets(),
     };
-    await this.send(
+    return this.send(
       id,
       {
         enabled,
@@ -856,14 +934,14 @@ export class AiReviewPage implements LeaveGuarded {
   /**
    * Sends a `PUT`; the answer is the new saved copy, and the edits too when they were sent
    * (`edits`, as they were then). `origin` says where a refusal is told: Save AI review's foot, or
-   * the page's head for a switch.
+   * the page's head for a switch. Answers the saved copy, or null when nothing was saved.
    */
   private async send(
     id: string,
     body: AiReviewBody,
     edits: SentEdits | null,
     origin: SaveOrigin,
-  ): Promise<void> {
+  ): Promise<OrgAiReview | null> {
     const generation = this.generation;
     this.busy.set(true);
     this.error.set(null);
@@ -875,7 +953,7 @@ export class AiReviewPage implements LeaveGuarded {
           body,
         }),
       );
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return null;
       this.current.set(saved);
       if (edits) this.showSaved(saved, edits);
       this.savedAt.set(new Date());
@@ -886,9 +964,11 @@ export class AiReviewPage implements LeaveGuarded {
         () => this.reviewHeading()?.nativeElement,
         () => this.heading().nativeElement,
       );
+      return saved;
     } catch (err) {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return null;
       await this.refused(err, id, generation, origin);
+      return null;
     } finally {
       this.busy.set(false);
     }

@@ -1,0 +1,257 @@
+<section id="task-check" class="card panel" aria-labelledby="task-check-heading">
+  <div class="panel-head">
+    <div class="sec-title">
+      <h3 id="task-check-heading" tabindex="-1">{{ texts.title }}</h3>
+      <p class="sec-purpose" i18n="@@taskCheck.purpose">
+        Reads the task linked to each merge request and shows which of its requirements the change
+        implements and tests.
+      </p>
+    </div>
+    <div class="sec-chips">
+      <span class="badge {{ chip().badge }}"
+        ><q-icon [name]="chip().icon" />{{ chip().state }}</span
+      >
+    </div>
+  </div>
+
+  @if (error(); as message) {
+    <div class="setting-row full-row">
+      <p class="alert alert-error" role="alert">{{ message }}</p>
+    </div>
+  }
+
+  <!-- Without AI review on there is nothing to switch: it says so, and offers no button. -->
+  @if (!reviewOn()) {
+    <div class="setting-row full-row">
+      <p id="task-check-needs-review" class="hint" i18n="@@taskCheck.needsReview">
+        Task check works where AI review is on. Switch on AI review first.
+      </p>
+    </div>
+  } @else if (confirmPending() || onLabel() || taskCheck().enabled) {
+    <div class="setting-actions">
+      @if (confirmPending()) {
+        <span id="task-check-paused" class="foot-status" i18n="@@taskCheck.paused"
+          >The AI provider changed. Confirm to keep Task check on.</span
+        >
+      }
+      @if (onLabel(); as label) {
+        <button
+          type="button"
+          class="btn btn-primary"
+          [attr.aria-disabled]="busy() ? true : null"
+          (click)="askSwitchOn()"
+        >
+          {{ label }}
+        </button>
+      }
+      @if (taskCheck().enabled) {
+        <button
+          type="button"
+          class="btn"
+          [attr.aria-disabled]="busy() ? true : null"
+          (click)="switchOff()"
+          i18n="@@taskCheck.action.switchOff"
+        >
+          Switch off
+        </button>
+      }
+    </div>
+  }
+
+  <div class="setting-row">
+    <div class="setting-text">
+      <span class="setting-name" i18n="@@taskCheck.projects.title">Projects and budgets</span>
+    </div>
+    <div class="setting-field">
+      <p class="hint" i18n="@@taskCheck.projects.text">
+        The projects AI review covers, within its budgets. A check uses part of the merge request's
+        review budget.
+      </p>
+    </div>
+  </div>
+
+  <div class="setting-row">
+    <div class="setting-text">
+      <span class="setting-name" i18n="@@taskCheck.sources.title">Where tasks come from</span>
+      <p i18n="@@taskCheck.sources.text">
+        Qualor reads the task's title and description. It does not read comments or attachments.
+      </p>
+    </div>
+    <div class="setting-field">
+      <ul class="sources">
+        @for (row of sourceRows(); track row.key) {
+          <li [attr.data-source]="row.key">
+            <span class="source-name">{{ row.name }}</span
+            >&ngsp;<span class="badge {{ row.badge }}"
+              ><q-icon [name]="row.icon" />{{ row.state }}</span
+            >&ngsp;
+            <p class="hint">{{ row.text }}</p>
+          </li>
+        }
+      </ul>
+      @if (jiraConnected()) {
+        <div class="jira-line">
+          @if (jiraKeys(); as keys) {
+            <span id="task-check-jira-line" i18n="@@taskCheck.jira.keys"
+              >Tasks are read from: {{ keys }}</span
+            >
+          } @else {
+            <span id="task-check-jira-line" i18n="@@taskCheck.jira.none"
+              >No Jira project selected</span
+            >
+          }
+          @if (reviewOn() && !confirmPending()) {
+            <button
+              type="button"
+              class="btn"
+              [attr.aria-disabled]="busy() ? true : null"
+              (click)="askJira()"
+              i18n="@@taskCheck.action.change"
+            >
+              Change
+            </button>
+          }
+        </div>
+      }
+    </div>
+  </div>
+
+  @if (review().provider; as provider) {
+    <div class="setting-row">
+      <div class="setting-text">
+        <span class="setting-name" i18n="@@taskCheck.sent.title">Sent to the provider</span>
+      </div>
+      <div class="setting-field">
+        <p class="hint" i18n="@@taskCheck.sent.text">
+          The task's title and description go to {{ provider.host }} with the code AI review already
+          sends. Secrets in the text are masked.
+        </p>
+      </div>
+    </div>
+  }
+
+  <dialog
+    #dialog
+    id="task-check-dialog"
+    class="dialog"
+    aria-labelledby="task-check-dialog-title"
+    (close)="cancel()"
+  >
+    @if (mode() === 'on') {
+      <div class="dialog-head">
+        <h2 id="task-check-dialog-title" i18n="@@taskCheck.dialog.title">Switch on Task check</h2>
+      </div>
+      <div class="dialog-body">
+        @if (asked(); as question) {
+          @if (question.changed) {
+            <p class="alert alert-warn" i18n="@@aiReview.dialogChanged">
+              The AI provider changed while this was open. This is the notice for the new one.
+            </p>
+          }
+          <p id="task-check-notice" class="notice">{{ question.notice }}</p>
+        }
+        @if (covered(); as projects) {
+          <p id="task-check-projects">
+            <span i18n="@@taskCheck.dialog.projects">{projects.count, plural,
+              =1 {It runs for the one project AI review covers.}
+              other {It runs for the {{ projects.text }} projects AI review covers.}
+            }</span>
+          </p>
+        }
+        <p id="task-check-shown" i18n="@@taskCheck.dialog.shown">
+          The task's title and the requirements Qualor lists from it are shown in the merge
+          request's comment and in Qualor, to everyone who can read them there.
+        </p>
+        @if (jiraConnected()) {
+          <p id="task-check-jira-help" i18n="@@taskCheck.dialog.jira">
+            Jira tasks are read only from the projects ticked here.
+          </p>
+          <ng-container *ngTemplateOutlet="picker" />
+        }
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" autofocus (click)="cancel()" i18n="@@dialog.cancel">
+          Cancel
+        </button>
+        @if (asked(); as question) {
+          <button
+            type="button"
+            class="btn btn-primary"
+            [attr.aria-disabled]="busy() || pickerLoading() ? true : null"
+            (click)="confirmOn()"
+            i18n="@@taskCheck.dialog.confirm"
+          >
+            Switch on and send task text to {{ question.host }}
+          </button>
+        }
+      </div>
+    } @else if (mode() === 'jira') {
+      <div class="dialog-head">
+        <h2 id="task-check-dialog-title" i18n="@@taskCheck.jiraDialog.title">
+          Jira projects for Task check
+        </h2>
+      </div>
+      <div class="dialog-body">
+        <ng-container *ngTemplateOutlet="picker" />
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" autofocus (click)="cancel()" i18n="@@dialog.cancel">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          [attr.aria-disabled]="busy() || pickerLoading() ? true : null"
+          (click)="saveJira()"
+          i18n="@@taskCheck.jiraDialog.save"
+        >
+          Save
+        </button>
+      </div>
+    }
+  </dialog>
+
+  <!-- The Jira projects to tick, in both dialogs. A failed read says why in place of the list. -->
+  <ng-template #picker>
+    <div class="picker">
+      <label class="lbl" for="task-check-jira-search">{{ texts.searchLabel }}</label>
+      <input
+        id="task-check-jira-search"
+        type="search"
+        autocomplete="off"
+        [value]="query()"
+        (input)="search($event)"
+      />
+      @if (pickerError(); as message) {
+        <p id="task-check-jira-error" class="alert alert-error" role="alert">{{ message }}</p>
+      } @else if (pickerLoading() && pickerRows().length === 0) {
+        <p class="hint" i18n="@@orgAi.loading">Loading…</p>
+      } @else {
+        <ul id="task-check-jira-list" class="jira-list">
+          @for (item of pickerRows(); track item.id) {
+            <li>
+              <label class="row">
+                <input
+                  type="checkbox"
+                  [checked]="isTicked(item.id)"
+                  (change)="toggle(item, $event)"
+                />
+                <span
+                  ><code>{{ item.key }}</code>
+                  @if (item.name) {
+                    &ngsp;<span class="muted">{{ item.name }}</span>
+                  }
+                </span>
+              </label>
+            </li>
+          }
+        </ul>
+      }
+      @if (ticked().length === 0) {
+        <p id="task-check-jira-empty" class="hint" i18n="@@taskCheck.dialog.noneTicked">
+          No Jira project selected: no Jira task is read.
+        </p>
+      }
+    </div>
+  </ng-template>
+</section>

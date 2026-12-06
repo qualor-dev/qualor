@@ -30,6 +30,8 @@ import {
   type AiReviewScope,
   DEFAULT_AI_REVIEW_BUDGETS,
   type OrgAiReview,
+  type TaskCheckBody,
+  type TaskCheckJiraProject,
 } from '../app/settings/ai-review';
 import { type AutoFix, DEFAULT_AUTO_FIX } from '../app/settings/auto-fix';
 import type {
@@ -921,6 +923,36 @@ export interface FakeAiReviewOptions {
     string,
     Partial<Omit<FakeStoredReview, 'consent'>> & { consentFor?: AiReviewProvider | null }
   >;
+  /** Stored Task check blocks by organisation id; `consentFor` records an acknowledgement. */
+  taskChecks?: Record<
+    string,
+    Partial<Omit<FakeStoredTaskCheck, 'consent'>> & { consentFor?: AiReviewProvider | null }
+  >;
+  /** The SCM sources the organisations have a connection for (all of them, in the answer's order). */
+  scmSources?: readonly FakeScmSource[];
+  /** The host of the Jira connection; null: Jira is not connected. */
+  jiraSite?: string | null;
+  /** The Jira projects the connection can see, which the picker searches. */
+  jiraProjects?: readonly FakeJiraProject[];
+  /** The Jira projects the organisations' Qualor projects are mapped to. */
+  mappedJiraProjects?: readonly FakeJiraProject[];
+  /** The organisation's name, as the Task check notice says it. */
+  organizationName?: string;
+}
+
+/** The SCM providers a task can be read from, in the order the answer lists them. */
+export type FakeScmSource = 'github' | 'gitlab' | 'azure';
+export interface FakeJiraProject {
+  id: string;
+  key: string;
+  name: string;
+}
+
+/** An organisation's stored Task check, as a {@link FakeAiReview} keeps it. */
+export interface FakeStoredTaskCheck {
+  enabled: boolean;
+  jiraProjects: TaskCheckJiraProject[] | null;
+  consent: FakeStoredReview['consent'];
 }
 
 /** A list of models as a set, as the server compares them: each once, sorted. */
@@ -953,6 +985,34 @@ function fakeNotice(provider: AiReviewProvider, days: number): string {
   );
 }
 
+const SCM_SOURCE_NAMES: Record<FakeScmSource, string> = {
+  github: 'GitHub',
+  gitlab: 'GitLab',
+  azure: 'Azure DevOps',
+};
+
+/** The Task check notice (design §7.9), word for word, as `taskCheckNotice` builds it. */
+function fakeTaskCheckNotice(
+  provider: AiReviewProvider,
+  sources: readonly string[],
+  organizationName: string,
+): string {
+  const names =
+    sources.length <= 1
+      ? sources.join('')
+      : `${sources.slice(0, -1).join(', ')} and ${sources[sources.length - 1]}`;
+  const from = sources.length === 0 ? '' : ` from ${names}`;
+  return (
+    `Task check sends the title and description of the task linked to a merge request to ${provider.host} (${provider.models.join(', ')}), ` +
+    `with the code AI review already sends. ` +
+    `Qualor reads the task${from} with ${organizationName}'s connections. ` +
+    `It does not read comments or attachments. Secrets in the text are masked.`
+  );
+}
+
+const ORG_TASK_CHECK = /^\/api\/v0\/organizations\/([^/]+)\/ai\/review\/task-check$/;
+const ORG_JIRA_PROJECTS = /^\/api\/v0\/organizations\/([^/]+)\/ai\/review\/jira-projects$/;
+
 /**
  * The organisation AI review routes (6I-2, `GET`/`PUT /organizations/{id}/ai/review`) over in-memory
  * settings, with the server's consent rules (R10 amended): switching on from off, or while the
@@ -980,6 +1040,17 @@ export class FakeAiReview {
   readonly organizations: Record<string, FakeStoredReview> = {};
   /** Project ids of another organisation: a save that lists one is refused. */
   readonly foreignProjects = new Set<string>();
+  /** Stored Task check blocks by organisation id; one not listed reads as off. */
+  readonly taskChecks: Record<string, FakeStoredTaskCheck> = {};
+  /** The SCM sources the organisations have connections for. */
+  scmSources: readonly FakeScmSource[];
+  /** The host of the Jira connection; null: not connected (the picker answers 409). */
+  jiraSite: string | null;
+  /** The Jira projects the picker searches; set `jiraUnavailable` to make it fail instead. */
+  jiraProjects: readonly FakeJiraProject[];
+  mappedJiraProjects: readonly FakeJiraProject[];
+  jiraUnavailable = false;
+  organizationName: string;
 
   /** Answers the AI review routes on `server`. */
   static install(server: FakeServer, options: FakeAiReviewOptions = {}): FakeAiReview {
@@ -1004,10 +1075,32 @@ export class FakeAiReview {
       const { consentFor, ...rest } = given;
       this.organizations[id] = { ...this.of(id), ...rest, consent: this.consentOf(consentFor) };
     }
+    this.scmSources = options.scmSources ?? [];
+    this.jiraSite = options.jiraSite ?? null;
+    this.jiraProjects = options.jiraProjects ?? [];
+    this.mappedJiraProjects = options.mappedJiraProjects ?? [];
+    this.organizationName = options.organizationName ?? 'Default';
+    for (const [id, given] of Object.entries(options.taskChecks ?? {})) {
+      const { consentFor, ...rest } = given;
+      this.taskChecks[id] = {
+        ...this.taskCheckOf(id),
+        ...rest,
+        consent: this.consentOf(consentFor),
+      };
+    }
     server.on('GET', ORG_AI_REVIEW, (r) => ({
       body: this.answer(ORG_AI_REVIEW.exec(r.path)?.[1] ?? ''),
     }));
     server.on('PUT', ORG_AI_REVIEW, (r) => this.put(ORG_AI_REVIEW.exec(r.path)?.[1] ?? '', r));
+    server.on('PUT', ORG_TASK_CHECK, (r) =>
+      this.putTaskCheck(ORG_TASK_CHECK.exec(r.path)?.[1] ?? '', r),
+    );
+    server.on('GET', ORG_JIRA_PROJECTS, (r) => this.searchJira(r));
+  }
+
+  /** The stored Task check of an organisation, or the default (off, no Jira project chosen). */
+  taskCheckOf(organizationId: string): FakeStoredTaskCheck {
+    return this.taskChecks[organizationId] ?? { enabled: false, jiraProjects: null, consent: null };
   }
 
   /** The stored block of an organisation, or the defaults (off, selected projects, none). */
@@ -1062,15 +1155,114 @@ export class FakeAiReview {
         ...this.providerTest,
         modelsWithoutTools: [...this.providerTest.modelsWithoutTools],
       },
-      // Task check is off here; the UI task that uses it extends the fake.
-      taskCheck: {
-        enabled: false,
-        active: false,
-        consent: null,
-        consentCurrent: false,
-        notice: null,
-        jiraProjects: null,
-        sources: [{ kind: 'jira', state: 'not_connected', site: null }],
+      taskCheck: this.taskCheckAnswer(organizationId, stored),
+    };
+  }
+
+  /** The `taskCheck` block: the server's `active`, notice and sources rules (S9, S11). */
+  private taskCheckAnswer(
+    organizationId: string,
+    review: FakeStoredReview,
+  ): OrgAiReview['taskCheck'] {
+    const stored = this.taskCheckOf(organizationId);
+    const current = this.consentCurrentOf(stored.consent);
+    const sources: OrgAiReview['taskCheck']['sources'] = [
+      ...this.scmSources.map((kind) => ({ kind, state: 'ready' as const, site: null })),
+      this.jiraSite === null
+        ? { kind: 'jira' as const, state: 'not_connected' as const, site: null }
+        : { kind: 'jira' as const, state: 'ready' as const, site: this.jiraSite },
+    ];
+    const names = [
+      ...this.scmSources.map((kind) => SCM_SOURCE_NAMES[kind]),
+      ...(this.jiraSite === null ? [] : ['Jira']),
+    ];
+    return {
+      enabled: stored.enabled,
+      active:
+        this.provider !== null &&
+        this.organizationEnabled &&
+        review.enabled &&
+        this.consentCurrent(review) &&
+        stored.enabled &&
+        current,
+      consent: stored.consent === null ? null : consentAnswer(stored.consent),
+      consentCurrent: current,
+      notice:
+        this.provider === null
+          ? null
+          : fakeTaskCheckNotice(this.provider, names, this.organizationName),
+      jiraProjects: stored.jiraProjects?.map((p) => ({ id: p.id, key: p.key })) ?? null,
+      sources,
+    };
+  }
+
+  private consentCurrentOf(consent: FakeStoredReview['consent']): boolean {
+    return (
+      this.provider !== null &&
+      consent !== null &&
+      consent.providerHost === this.provider.host &&
+      consent.model === this.provider.model &&
+      sameModels(consent.models, this.provider.models)
+    );
+  }
+
+  /** `PUT …/ai/review/task-check`: the server's order of refusals (S10). */
+  private putTaskCheck(organizationId: string, request: RecordedRequest): FakeReply {
+    const body = request.body as TaskCheckBody;
+    const review = this.of(organizationId);
+    const stored = this.taskCheckOf(organizationId);
+    if (body.jiraProjects !== null && body.jiraProjects.length > 100) {
+      return {
+        status: 422,
+        body: problem(422, 'VALIDATION_FAILED', [
+          { path: 'body.jiraProjects', message: 'At most 100 projects' },
+        ]),
+      };
+    }
+    if (body.enabled && !review.enabled) {
+      return { status: 422, body: problem(422, 'TASK_CHECK_NEEDS_REVIEW') };
+    }
+    let consent = stored.consent;
+    if (body.enabled && (!stored.enabled || !this.consentCurrentOf(stored.consent))) {
+      if (this.provider === null || !this.organizationEnabled) {
+        return { status: 409, body: problem(409, 'AI_DISABLED') };
+      }
+      const acknowledged = body.acknowledgeDataSharing;
+      if (acknowledged === undefined) {
+        return { status: 409, body: problem(409, 'TASK_CHECK_CONSENT_REQUIRED') };
+      }
+      if (
+        acknowledged.host.toLowerCase() !== this.provider.host.toLowerCase() ||
+        acknowledged.model !== this.provider.model ||
+        !sameModels(acknowledged.models ?? [acknowledged.model], this.provider.models)
+      ) {
+        return { status: 409, body: problem(409, 'TASK_CHECK_PROVIDER_CHANGED') };
+      }
+      consent = this.consentOf(this.provider);
+    }
+    // Each Jira project once, by id: the first entry stays.
+    const jiraProjects =
+      body.jiraProjects === null
+        ? null
+        : body.jiraProjects.filter((p, i, all) => all.findIndex((q) => q.id === p.id) === i);
+    this.taskChecks[organizationId] = { enabled: body.enabled, jiraProjects, consent };
+    return { body: this.answer(organizationId) };
+  }
+
+  /** `GET …/ai/review/jira-projects?query=`: at most 50 whose key or name contains the query. */
+  private searchJira(request: RecordedRequest): FakeReply {
+    if (this.jiraSite === null) return { status: 409, body: problem(409, 'JIRA_NOT_CONNECTED') };
+    if (this.jiraUnavailable) return { status: 502, body: problem(502, 'JIRA_UNAVAILABLE') };
+    const query = (request.query.get('query') ?? '').toLowerCase();
+    const items = this.jiraProjects
+      .filter((p) => p.key.toLowerCase().includes(query) || p.name.toLowerCase().includes(query))
+      .slice(0, 50);
+    return {
+      body: {
+        items: items.map((p) => ({ ...p })),
+        mapped: [...this.mappedJiraProjects]
+          .sort((a, b) => compareCodeUnits(a.key, b.key))
+          .map((p) => ({ ...p })),
       },
     };
   }

@@ -66,6 +66,11 @@
   border-radius: var(--radius);
   background: var(--surface-2);
 }
+/* The tick that switches Task check on with AI review, and the notice it acknowledges. */
+.task-check-tick {
+  display: grid;
+  gap: 8px;
+}
 .dialog-body p {
   margin: 0;
   /* The notice names the provider's host, which may have no break point. */

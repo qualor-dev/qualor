@@ -39,6 +39,15 @@
       }}</a>
       <a
         [routerLink]="[]"
+        fragment="task-check"
+        [replaceUrl]="true"
+        (click)="go('task-check', $event)"
+        i18n="@@taskCheck.title"
+      >
+        Task check
+      </a>
+      <a
+        [routerLink]="[]"
         fragment="assistant"
         [replaceUrl]="true"
         (click)="go('assistant', $event)"
@@ -512,6 +521,14 @@
         <q-section-foot [outcome]="footOutcome()" [saveLabel]="texts.save" (save)="saveReview()" />
       </section>
 
+      <q-task-check-section
+        [organizationId]="org.currentId() ?? ''"
+        [organizationName]="orgName()"
+        [review]="settings"
+        [coveredProjects]="coveredProjects()"
+        (changed)="current.set($event)"
+      />
+
       <section id="assistant" class="card panel" aria-labelledby="ai-assistant-heading">
         <div class="panel-head">
           <div class="sec-title">
@@ -608,6 +625,21 @@
       }
       @if (noToolsText(); as warning) {
         <q-requirement noteId="ai-review-no-tools" [text]="warning" place="ai-provider" />
+      }
+      <!-- Task check goes on with the same Confirm: its notice stands under the tick. -->
+      @if (taskCheckTickText(); as tickText) {
+        <div class="task-check-tick">
+          <label class="row" for="ai-review-task-check-tick">
+            <input
+              id="ai-review-task-check-tick"
+              type="checkbox"
+              [checked]="taskCheckTick()"
+              (change)="setTaskCheckTick($event)"
+            />
+            <span>{{ tickText }}</span>
+          </label>
+          <p id="ai-review-task-check-notice" class="notice">{{ settings.taskCheck.notice }}</p>
+        </div>
       }
     </div>
     <div class="dialog-actions">

@@ -269,6 +269,7 @@ describe('AiReviewPage (AI settings redesign, Task 5)', () => {
     expect([...root.querySelectorAll('section.card h3')].map((h) => text(h))).toEqual([
       'Status',
       'AI review',
+      'Task check',
       'Assistant',
     ]);
     // The section's head repeats the state as a chip.
@@ -1804,6 +1805,7 @@ describe('AiReviewPage (AI settings redesign, Task 5)', () => {
       // The index leads to the two sections the page has.
       expect(indexLinks(root)).toEqual([
         ['AI review', '#review'],
+        ['Task check', '#task-check'],
         ['Assistant', '#assistant'],
       ]);
     });
@@ -1830,6 +1832,7 @@ describe('AiReviewPage (AI settings redesign, Task 5)', () => {
       expect([...root.querySelectorAll('section.card h3')].map((h) => text(h))).toEqual([
         'Status',
         'AI review',
+        'Task check',
         'Assistant',
         'Automatic fix suggestions',
       ]);
@@ -1846,6 +1849,7 @@ describe('AiReviewPage (AI settings redesign, Task 5)', () => {
       );
       expect(indexLinks(root)).toEqual([
         ['AI review', '#review'],
+        ['Task check', '#task-check'],
         ['Assistant', '#assistant'],
         ['Automatic fix suggestions', '#fix-suggestions'],
       ]);
@@ -1919,6 +1923,7 @@ describe('AiReviewPage (AI settings redesign, Task 5)', () => {
         [...root.querySelectorAll('nav.page-index a')].map((a) => a.getAttribute('href')),
       ).toEqual([
         '/settings/ai-review#review',
+        '/settings/ai-review#task-check',
         '/settings/ai-review#assistant',
         '/settings/ai-review#fix-suggestions',
       ]);
@@ -2345,6 +2350,134 @@ describe('AiReviewPage (AI settings redesign, Task 5)', () => {
       expect(foot(root)).toBe(
         'A selected project belongs to another organization. Reload the page and select the projects again.',
       );
+    });
+  });
+
+  describe('Task check beside AI review (TC-3 Task 9)', () => {
+    const TASK_ROUTE = `${ROUTE}/task-check`;
+    const NOTICE_TASK_A =
+      "Task check sends the title and description of the task linked to a merge request to llm.example.com (gpt-review), with the code AI review already sends. Qualor reads the task from GitHub with Default's connections. It does not read comments or attachments. Secrets in the text are masked.";
+    const TICK = 'ai-review-task-check-tick';
+    const WITH_SCM: FakeAiReviewOptions = {
+      scmSources: ['github'],
+      organizations: { [ORG_ID]: { projectIds: [PAYMENTS] } },
+    };
+
+    it('shows the section after AI review, with its index link, over the saved answer', async () => {
+      setup('orgAdmin', WITH_SCM);
+      const { root } = await render();
+      expect(indexLinks(root).slice(0, 2)).toEqual([
+        ['AI review', '#review'],
+        ['Task check', '#task-check'],
+      ]);
+      expect(
+        [...root.querySelectorAll('section.card')].map((s) => s.getAttribute('id')).slice(0, 3),
+      ).toEqual([null, 'review', 'task-check']);
+      // AI review is off: Task check says so and has no button.
+      const taskCheck = root.querySelector<HTMLElement>('section#task-check')!;
+      expect(text(taskCheck.querySelector('#task-check-needs-review'))).toBe(
+        'Task check works where AI review is on. Switch on AI review first.',
+      );
+      expect(buttons(taskCheck)).toEqual([]);
+    });
+
+    it("the AI review dialog's tick switches Task check on after AI review; an unticked box sends nothing", async () => {
+      const { server } = setup('orgAdmin', WITH_SCM);
+      const { fixture, root } = await render();
+      await act(fixture, root, 'Switch on AI review…');
+      const dialog = consentDialog(root);
+      const tick = field(root, TICK);
+      expect(tick.checked).toBe(true);
+      expect(text(tick.closest('label'))).toBe('Also switch on Task check');
+      expect(text(field(root, 'ai-review-task-check-notice'))).toBe(NOTICE_TASK_A);
+      await click(fixture, button(dialog, CONFIRM_A));
+      // AI review first, then Task check with the saved list (never chosen: null) and the same acknowledgement.
+      const puts = server.requests.filter((r) => r.method === 'PUT').map((r) => r.path);
+      expect(puts).toEqual([ROUTE, TASK_ROUTE]);
+      expect(server.requestsTo('PUT', TASK_ROUTE)[0]?.body).toEqual({
+        enabled: true,
+        jiraProjects: null,
+        acknowledgeDataSharing: A,
+      });
+      const taskCheck = root.querySelector<HTMLElement>('section#task-check')!;
+      expect(text(taskCheck.querySelector('.sec-chips .badge'))).toBe('On');
+      expect(root.querySelector('.alert-error')).toBeNull();
+    });
+
+    it('an unticked box sends no Task check request', async () => {
+      const { server } = setup('orgAdmin', WITH_SCM);
+      const { fixture, root } = await render();
+      await act(fixture, root, 'Switch on AI review…');
+      await click(fixture, field(root, TICK));
+      expect(field(root, TICK).checked).toBe(false);
+      await click(fixture, button(consentDialog(root), CONFIRM_A));
+      expect(server.requestsTo('PUT', ROUTE)).toHaveLength(1);
+      expect(server.requestsTo('PUT', TASK_ROUTE)).toHaveLength(0);
+      const taskCheck = root.querySelector<HTMLElement>('section#task-check')!;
+      expect(text(taskCheck.querySelector('.sec-chips .badge'))).toBe('Off');
+    });
+
+    it('sends the saved Jira projects unchanged, as id and key alone', async () => {
+      const { server } = setup('orgAdmin', {
+        ...WITH_SCM,
+        jiraSite: 'acme.atlassian.net',
+        taskChecks: { [ORG_ID]: { jiraProjects: [{ id: '10001', key: 'PAY' }] } },
+      });
+      const { fixture, root } = await render();
+      await act(fixture, root, 'Switch on AI review…');
+      await click(fixture, button(consentDialog(root), CONFIRM_A));
+      expect(server.requestsTo('PUT', TASK_ROUTE)[0]?.body).toEqual({
+        enabled: true,
+        jiraProjects: [{ id: '10001', key: 'PAY' }],
+        acknowledgeDataSharing: A,
+      });
+    });
+
+    it('a failed second PUT shows that Task check was not switched on, with AI review on', async () => {
+      const { server } = setup('orgAdmin', WITH_SCM);
+      server.on('PUT', TASK_ROUTE, { status: 500, body: problem(500, 'BROKEN') });
+      const { fixture, root } = await render();
+      await act(fixture, root, 'Switch on AI review…');
+      await click(fixture, button(consentDialog(root), CONFIRM_A));
+      expect(text(root.querySelector(':scope > p.alert-error'))).toBe(
+        'Task check was not switched on: The request failed (HTTP 500, BROKEN).',
+      );
+      expect(text(line(root, 'review').querySelector('.badge'))).toBe('On');
+      const taskCheck = root.querySelector<HTMLElement>('section#task-check')!;
+      expect(text(taskCheck.querySelector('.sec-chips .badge'))).toBe('Off');
+    });
+
+    it('offers "Keep Task check on" while Task check is on with an outdated consent', async () => {
+      const { server } = setup('orgAdmin', {
+        provider: B,
+        scmSources: ['github'],
+        organizations: { [ORG_ID]: { enabled: true, consentFor: A } },
+        taskChecks: { [ORG_ID]: { enabled: true, consentFor: A } },
+      });
+      const { fixture, root } = await render();
+      await act(fixture, root, 'Review and confirm…');
+      const tick = field(root, TICK);
+      expect(tick.checked).toBe(true);
+      expect(text(tick.closest('label'))).toBe('Keep Task check on');
+      await click(fixture, button(consentDialog(root), CONFIRM_B));
+      expect(server.requestsTo('PUT', TASK_ROUTE)[0]?.body).toEqual({
+        enabled: true,
+        jiraProjects: null,
+        acknowledgeDataSharing: B,
+      });
+      const taskCheck = root.querySelector<HTMLElement>('section#task-check')!;
+      expect(text(taskCheck.querySelector('.sec-chips .badge'))).toBe('On');
+    });
+
+    it('has no first-switch-on tick once AI review was acknowledged before', async () => {
+      // Off, but AI review was acknowledged before: switching it on again is no first switch-on.
+      setup('orgAdmin', {
+        ...WITH_SCM,
+        organizations: { [ORG_ID]: { enabled: false, consentFor: A } },
+      });
+      const { fixture, root } = await render();
+      await act(fixture, root, 'Switch on AI review…');
+      expect(root.querySelector(`#${TICK}`)).toBeNull();
     });
   });
 });
