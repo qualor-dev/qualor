@@ -825,7 +825,7 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
   });
 });
 
-describe('markers edited in place or moved into an existing file (Rulings PF29, PF31 to PF34)', () => {
+describe('markers edited in place or moved into an existing file (Rulings PF29, PF31 to PF34, PF37)', () => {
   const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
 
   /** Sides of modified files, each a base and a head text, with `-U0` hunks from git itself. */
@@ -985,6 +985,73 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
       ts('/* istanbul ignore next: covered elsewhere */'),
     ];
     expect(await found({ 'src/run.ts': file })).toEqual([['src/run.ts', 2]]);
+  });
+
+  it('a nolint moved from the end of its line to a line of its own, over new code, is new (Ruling PF37)', async () => {
+    const after = rows(
+      'package demo',
+      '',
+      'func run() {',
+      '\t//nolint:errcheck',
+      '\tfor _, f := range files {',
+      '\t\tf.Close()',
+      '\t}',
+      '}',
+    );
+    expect(await found({ 'demo/run.go': [go('//nolint:errcheck,gosec'), after] })).toEqual([
+      ['demo/run.go', 4],
+    ]);
+  });
+
+  it('a noqa rewritten in place as a file-wide `ruff: noqa` is new (Ruling PF37)', async () => {
+    const file = (line: string) => rows('import os', line, 'print(os.sep)');
+    const edit = [file('x = 1  # noqa: E501, W291'), file('# ruff: noqa: E501')];
+    expect(await found({ 'src/demo.py': edit })).toEqual([['src/demo.py', 2]]);
+  });
+
+  /** A C# attribute over a top-level type. */
+  const csType = (attribute: string) => rows(attribute, 'class Demo {}');
+
+  it('a C# attribute given an assembly target in place is new (Ruling PF37)', async () => {
+    const edit = [
+      csType('[SuppressMessage("Design", "CA1062", Justification = "a")]'),
+      csType('[assembly: SuppressMessage("Design", "CA1062", Justification = "b")]'),
+    ];
+    expect(await found({ 'src/Demo.cs': edit })).toEqual([['src/Demo.cs', 1]]);
+  });
+
+  it('a C# attribute whose justification changed hides nothing new (Ruling PF37)', async () => {
+    const edit = [
+      csType('[SuppressMessage("Design", "CA1062", Justification = "a")]'),
+      csType('[SuppressMessage("Design", "CA1062", Justification = "b")]'),
+    ];
+    expect(await found({ 'src/Demo.cs': edit })).toEqual([]);
+  });
+
+  it('`gitleaks: allow`, which Gitleaks ignores, does not cover `gitleaks:allow` (Ruling PF37)', async () => {
+    const file = (comment: string) => rows('import os', `token = "not-a-secret" # ${comment}`);
+    const edit = [file('gitleaks: allow'), file('gitleaks:allow')];
+    expect(await found({ 'src/config.py': edit })).toEqual([['src/config.py', 2]]);
+  });
+
+  it('`// lint: ignore`, which staticcheck ignores, does not cover `//lint:ignore` (Ruling PF37)', async () => {
+    // The directive is written another way, and so is the comment opener.
+    const edit = [go('// lint: ignore SA1019 reason'), go('//lint:ignore SA1019 reason')];
+    expect(await found({ 'demo/run.go': edit })).toEqual([['demo/run.go', 4]]);
+  });
+
+  it('a `lint:ignore` after `// `, which staticcheck ignores, does not cover one after `//` (Ruling PF37)', async () => {
+    // The same directive and rule with a new reason: only the text before the marker differs.
+    const edit = [go('// lint:ignore SA1019 old reason'), go('//lint:ignore SA1019 new reason')];
+    expect(await found({ 'demo/run.go': edit })).toEqual([['demo/run.go', 4]]);
+  });
+
+  it('an ESLint directive that does not open its comment does not cover one that does (Ruling PF37)', async () => {
+    const edit = [
+      ts('// note: eslint-disable-next-line no-console, no-alert'),
+      ts('// eslint-disable-next-line no-console'),
+    ];
+    expect(await found({ 'src/run.ts': edit })).toEqual([['src/run.ts', 2]]);
   });
 
   it('a marker moved between two files the change keeps is new', async () => {

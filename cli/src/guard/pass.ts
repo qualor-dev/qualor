@@ -217,12 +217,12 @@ async function deletedMarkers(
 }
 
 /**
- * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31, PF32, PF34).
- * A file gains the markers its head has more of than its base. When the base already holds a
- * marker's text, the file's diff decides which copies the change wrote. A gained marker is not new
- * when the same place of the same hunk removes a marker that hides all it hides. Nor is a marker
- * that moves word for word from a file the change deletes into a file it adds. A marker moved into
- * a file the change keeps is new.
+ * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31, PF32, PF34,
+ * PF37). A file gains the markers its head has more of than its base. When the base already holds
+ * a marker's text, the file's diff decides which copies the change wrote. A gained marker is not
+ * new when the same place of the same hunk, with the same text before it on its line, removes a
+ * marker that hides all it hides. Nor is a marker that moves word for word from a file the change
+ * deletes into a file it adds. A marker moved into a file the change keeps is new.
  */
 async function suppressionFindings(
   sides: GuardSides,

@@ -79,9 +79,12 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
   collapsed. The rule counts the markers a file gains, so a comment that moves within a file is not
   new.
-- An edited marker is compared with the marker removed at the same place: the same line of the same
-  block of changed lines. It is new only when it hides more. A narrower marker on another line of
-  that block is new.
+- An edited marker is compared with the marker it replaces at the same place: the same line of the
+  same block of changed lines, with the same text before it on that line. It is new only when it
+  hides more.
+- A narrower marker on another line of that block is new. So is one with other text before it on
+  its line, even if only the indentation differs: `_ = load() //nolint:errcheck,gosec` to
+  `//nolint:errcheck` on a line of its own, or `# noqa: E501, W291` to `# ruff: noqa: E501`.
 - It hides nothing new with fewer rules, a new reason, or a rule list where it had none:
   `//nolint:golint,staticcheck // why` to `//nolint:staticcheck // why`, or `//nolint` to
   `//nolint:errcheck`.
@@ -89,6 +92,8 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   the tools read it. So `//nolint:all` to `//nolint:errcheck` hides nothing new.
 - It hides more with a rule the old marker did not name, without the old marker's rule list, or
   with a wider directive: `eslint-disable-next-line` to `eslint-disable`.
+- A directive is compared as written, with its case and any blank after its colon. So
+  `gitleaks: allow`, which Gitleaks ignores, to `gitleaks:allow` is new.
 - The rules are read from ESLint and stylelint disable comments, `nolint`, `NOLINT`,
   `NOLINTNEXTLINE`, `NOLINTBEGIN`, `type: ignore`, `noqa`, `nosec`, `nosemgrep`, `ast-grep-ignore`,
   `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `swiftlint:disable`,
@@ -335,6 +340,12 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - A comment that ends a range is not a marker: `eslint-enable`, `stylelint-enable`, `NOLINTEND`,
   `rubocop:enable`, `swiftlint:enable`, `#pragma warning restore`. Removing one, or moving it
   further down, widens what a marker hides, and it is not reported.
+- A suppression that keeps its words is not new when it moves within a file, even when its new
+  place reaches more. Examples: a `//nolint` moved from the end of a line to a line of its own, a
+  range-opening comment moved up, `# noqa: E501` rewritten as `# ruff: noqa: E501`, a C# attribute
+  given an `assembly:` target.
+- A marker moved from a file the change deletes into a file it adds is matched by its words alone,
+  so it may sit over other code there.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.

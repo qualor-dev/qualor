@@ -12,6 +12,12 @@ export interface Marker {
   line: number;
   kind: 'comment' | 'annotation' | 'attribute' | 'pragma';
   hides: 'findings' | 'coverage';
+  /**
+   * Ruling PF37: everything on the marker's first line before its first character, as written.
+   * That is the code before it, the comment opener and any words before the keyword, or the text
+   * before an annotation's or attribute's node. Undefined when the place is not known.
+   */
+  before?: string;
 }
 
 /** How much of a marker's text a message shows. */
@@ -154,11 +160,30 @@ const positions = (text: string, pattern: RegExp): number[] =>
   Array.from(text.matchAll(pattern), (m) => m.index);
 
 /**
+ * Ruling PF37: the text on a node's first line before the node, found from the node's column.
+ * Undefined when that column does not lead back to the start of a line.
+ */
+export function lineBefore(
+  text: string,
+  node: Pick<Node, 'startIndex' | 'startPosition'>,
+): string | undefined {
+  const start = node.startIndex - node.startPosition.column;
+  if (start < 0 || (start > 0 && text[start - 1] !== '\n')) return undefined;
+  return text.slice(start, node.startIndex);
+}
+
+/**
  * The markers inside one comment node (`node`) or one line read without a grammar. A marker's text
  * runs from its keyword to the next marker, the closing delimiter or the end, so the texts never
- * overlap and many markers on one line stay linear.
+ * overlap and many markers on one line stay linear. `lead` is the text before the comment on its
+ * first line: with the comment's own text before a marker, it is the marker's `before`.
  */
-function commentMarkers(comment: string, firstLine: number, node: boolean): Marker[] {
+function commentMarkers(
+  comment: string,
+  firstLine: number,
+  node: boolean,
+  lead: string | undefined = '',
+): Marker[] {
   const starts: { start: number; hides: Marker['hides'] }[] = [];
   for (const match of comment.matchAll(COMMENT_PATTERN)) {
     const marker = COMMENT_MARKERS[match.slice(1).findIndex((g) => g !== undefined)];
@@ -179,11 +204,16 @@ function commentMarkers(comment: string, firstLine: number, node: boolean): Mark
     while ((breaks[lines] ?? Infinity) < start) lines++;
     const next = starts[i + 1]?.start ?? comment.length;
     const end = Math.min(next, closers[closer] ?? comment.length);
+    // The comment's first line starts with the text before the comment; a later line starts after
+    // the last line break before the marker.
+    const prefix = lines === 0 ? lead : '';
+    const lineStart = lines === 0 ? 0 : (breaks[lines - 1] ?? 0) + 1;
     return {
       text: normalized(comment.slice(start, end)),
       line: firstLine + lines,
       kind: 'comment',
       hides,
+      before: prefix === undefined ? undefined : prefix + comment.slice(lineStart, start),
     };
   });
 }
@@ -218,7 +248,13 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
   if (grammar === 'java' && (node.type === 'annotation' || node.type === 'marker_annotation')) {
     const name = /^@\s*([\w.]+)/.exec(written)?.[1];
     if (name === undefined || !JAVA_SUPPRESS.has(simpleName(name))) return null;
-    return { text: normalized(written), line, kind: 'annotation', hides: 'findings' };
+    return {
+      text: normalized(written),
+      line,
+      kind: 'annotation',
+      hides: 'findings',
+      before: lineBefore(text, node),
+    };
   }
   if (grammar === 'kotlin' && node.type === 'annotation') {
     const name = /^@\s*(?:\w+:\s*)?([\w.]+)/.exec(written)?.[1];
@@ -228,22 +264,32 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
       line,
       kind: 'annotation',
       hides: 'findings',
+      before: lineBefore(text, node),
     };
   }
   if (grammar === 'csharp' && node.type === 'attribute') {
     const name = /^([\w.]+)/.exec(written)?.[1];
     const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
     if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
+    // The text is the attribute alone. An `assembly:` target, or another attribute before it in
+    // its list, is in `before`.
     return {
       text: normalized(`[${written}]`),
       line,
       kind: 'attribute',
       hides: simple === 'SuppressMessage' ? 'findings' : 'coverage',
+      before: lineBefore(text, node),
     };
   }
   if (grammar === 'csharp' && node.type === 'preproc_pragma') {
     if (!/^#pragma\s+warning\s+disable\b/.test(written)) return null;
-    return { text: normalized(written), line, kind: 'pragma', hides: 'findings' };
+    return {
+      text: normalized(written),
+      line,
+      kind: 'pragma',
+      hides: 'findings',
+      before: lineBefore(text, node),
+    };
   }
   return null;
 }
@@ -261,7 +307,8 @@ export function markersIn(grammar: GrammarId | null, root: Node | null, text: st
   const found: Marker[] = [];
   walkTree(root, null, (node) => {
     if (comments.has(node.type)) {
-      found.push(...commentMarkers(sourceOf(text, node), node.startPosition.row + 1, true));
+      const row = node.startPosition.row + 1;
+      found.push(...commentMarkers(sourceOf(text, node), row, true, lineBefore(text, node)));
       return [];
     }
     const marker = nodeMarker(grammar, node, text);
@@ -422,7 +469,9 @@ function cppcheckReach(m: RegExpExecArray): Reach | null {
  * Ruling PF31: the comment directives whose rules are read, from the tools' own syntax. A
  * directive keeps the variant that changes its reach (`eslint-disable-next-line`). Any other
  * comment cannot be read, and neither can one that does not fit its syntax. Where a tool wants a
- * rule or a reason, a directive without one hides nothing there, so it is never `all`.
+ * rule or a reason, a directive without one hides nothing there, so it is never `all`. The
+ * directive is the keyword as written, with its case and any blank after a colon (Ruling PF37):
+ * Gitleaks honours `gitleaks:allow` and ignores `gitleaks: allow`.
  */
 const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => Reach | null]> = [
   [
@@ -446,37 +495,37 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
       ),
   ],
   [
-    /^type: ?ignore(?:\[([^\]]*)\])?(?:\s*#.*)?$/,
+    /^(type: ?ignore)(?:\[([^\]]*)\])?(?:\s*#.*)?$/,
     (m) =>
       reach(
-        'type: ignore',
-        bareOr(m[1], (list) => namesOf(list, /,/, LINTER)),
+        m[1] ?? '',
+        bareOr(m[2], (list) => namesOf(list, /,/, LINTER)),
       ),
   ],
   [
-    /^noqa(?::\s*(.*))?$/i,
+    /^(noqa)(?::\s*(.*))?$/i,
     (m) =>
       reach(
-        'noqa',
-        bareOr(m[1], (list) => namesOf(list, /[\s,]+/, CODE)),
+        m[1] ?? '',
+        bareOr(m[2], (list) => namesOf(list, /[\s,]+/, CODE)),
       ),
   ],
   [/^nosec(?=$|[\s:])(.*)$/, (m) => nosecReach(m[1] ?? '')],
   [
     /^(@ts-ignore|@ts-expect-error|@ts-nocheck|NOSONAR|NOPMD|gitleaks: ?allow)/,
-    (m) => ({ directive: (m[1] ?? '').replace(': ', ':'), rules: 'all' }),
+    (m) => ({ directive: m[1] ?? '', rules: 'all' }),
   ],
   [
-    /^lint: ?(file-ignore|ignore)\s+(\S+)\s+\S.*$/,
-    (m) => reach(`lint:${m[1]}`, namesOf(m[2] ?? '', /,/, CHECK)),
+    /^(lint: ?(?:file-ignore|ignore))\s+(\S+)\s+\S.*$/,
+    (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /,/, CHECK)),
   ],
   [
-    /^rubocop: ?(disable|todo)\s+(.*)$/,
-    (m) => reach(`rubocop:${m[1]}`, namesOf(m[2] ?? '', /,/, COP, true)),
+    /^(rubocop: ?(?:disable|todo))\s+(.*)$/,
+    (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /,/, COP, true)),
   ],
   [
-    /^swiftlint: ?disable(:next|:this|:previous)?\s+(.*)$/,
-    (m) => reach(`swiftlint:disable${m[1] ?? ''}`, namesOf(m[2] ?? '', /\s+/, WORD, true)),
+    /^(swiftlint: ?disable(?::next|:this|:previous)?)\s+(.*)$/,
+    (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /\s+/, WORD, true)),
   ],
   [/^@phpstan-ignore(-next-line|-line)?(?:\s+(.*))?$/, (m) => phpstanReach(m[1], m[2])],
   [
@@ -488,10 +537,7 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
       ),
   ],
   [/^cppcheck-suppress(-[a-z]+)?(?:\[([^\]]*)\]|\s+(\w+))?$/, cppcheckReach],
-  [
-    /^trivy: ?ignore:([\w-]+)$/,
-    (m) => ({ directive: 'trivy:ignore', rules: new Set([m[1] ?? '']) }),
-  ],
+  [/^(trivy: ?ignore):([\w-]+)$/, (m) => ({ directive: m[1] ?? '', rules: new Set([m[2] ?? '']) })],
 ];
 
 const ANNOTATION = /^@\s*(?:(\w+)\s*:\s*)?([\w.]+)\s*(?:\(([\s\S]*)\))?$/;
@@ -596,10 +642,11 @@ export function covers(old: Reach, edited: Reach): boolean {
 }
 
 /**
- * Rulings PF31, PF32: the gained markers left once each removed marker covers, one for one in line
- * order, the gained marker of its kind at its place that hides nothing new. The place is the same
- * hunk and the same offset from its start: the removed marker in the old lines, the gained one in
- * the new lines. Without hunks, nothing is covered.
+ * Rulings PF31, PF32, PF37: the gained markers left once each removed marker covers, one for one in
+ * line order, the gained marker of its kind at its place that hides nothing new. The place is the
+ * same hunk and the same offset from its start (the removed marker in the old lines, the gained
+ * one in the new lines), with the same text before each on its line. Without hunks, nothing is
+ * covered.
  */
 export function withoutNarrowed(
   added: readonly Marker[],
@@ -620,6 +667,10 @@ export function withoutNarrowed(
       if (line >= hunk.oldStart + hunk.oldCount) return true;
       const old = removed.find((m) => {
         if (used.has(m) || m.kind !== marker.kind || m.line !== line) return false;
+        // Ruling PF37: what a marker reaches can also depend on what precedes it on its line: code,
+        // the comment opener, a `ruff:` prefix, an `assembly:` target. Character for character;
+        // a marker whose place is not known is not covered.
+        if (m.before === undefined || m.before !== marker.before) return false;
         const was = reachOf(m);
         return was !== null && covers(was, edited);
       });

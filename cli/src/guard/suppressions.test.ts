@@ -5,6 +5,7 @@ import {
   addedMarkers,
   covers,
   isProse,
+  lineBefore,
   markersIn,
   proseMarkers,
   reachOf,
@@ -73,7 +74,9 @@ describe('suppressionFinding', () => {
     expect(await scan('typescript', 'const s = "// eslint-disable-next-line";')).toEqual([]);
     expect(
       await scan('python', 's = "# noqa"\n"""# nosec\ndocs"""\nx = 1  # noqa: E501\n'),
-    ).toEqual([{ text: 'noqa: E501', line: 4, kind: 'comment', hides: 'findings' }]);
+    ).toEqual([
+      { text: 'noqa: E501', line: 4, kind: 'comment', hides: 'findings', before: 'x = 1  # ' },
+    ]);
   });
 
   it('a keyword matches as a whole token, longest form first', async () => {
@@ -88,10 +91,16 @@ describe('suppressionFinding', () => {
     expect(
       await scan('java', 'class A {\n  @SuppressWarnings("unchecked")\n  void f() {}\n}'),
     ).toEqual([
-      { text: '@SuppressWarnings("unchecked")', line: 2, kind: 'annotation', hides: 'findings' },
+      {
+        text: '@SuppressWarnings("unchecked")',
+        line: 2,
+        kind: 'annotation',
+        hides: 'findings',
+        before: '  ',
+      },
     ]);
     expect(await scan('kotlin', '@Suppress("UNUSED")\nfun f() {}')).toEqual([
-      { text: '@Suppress("UNUSED")', line: 1, kind: 'annotation', hides: 'findings' },
+      { text: '@Suppress("UNUSED")', line: 1, kind: 'annotation', hides: 'findings', before: '' },
     ]);
     const cs = await scan(
       'csharp',
@@ -102,12 +111,19 @@ describe('suppressionFinding', () => {
       ),
     );
     expect(cs).toEqual([
-      { text: '#pragma warning disable CS0168', line: 1, kind: 'pragma', hides: 'findings' },
+      {
+        text: '#pragma warning disable CS0168',
+        line: 1,
+        kind: 'pragma',
+        hides: 'findings',
+        before: '',
+      },
       {
         text: '[SuppressMessage("Style", "IDE0060")]',
         line: 2,
         kind: 'attribute',
         hides: 'findings',
+        before: '[',
       },
     ]);
     const pragma = suppressionFinding('src/a.ts', [cs[0] as Marker], known);
@@ -127,7 +143,13 @@ describe('suppressionFinding', () => {
   it('coverage markers say "lines from coverage" and a mix says "findings or coverage"', async () => {
     const cs = await scan('csharp', '[ExcludeFromCodeCoverage]\nclass A {}');
     expect(cs).toEqual([
-      { text: '[ExcludeFromCodeCoverage]', line: 1, kind: 'attribute', hides: 'coverage' },
+      {
+        text: '[ExcludeFromCodeCoverage]',
+        line: 1,
+        kind: 'attribute',
+        hides: 'coverage',
+        before: '[',
+      },
     ]);
     const cov = await compare('typescript', '', '/* istanbul ignore next */\nfoo();');
     expect(cov?.message).toBe(
@@ -146,8 +168,8 @@ describe('suppressionFinding', () => {
   it('a YAML or shell file is scanned line by line', async () => {
     const yaml = await scan(null, lines('a: 1', 'b: 2 # nosemgrep: rule', 'echo hi # NOSONAR'));
     expect(yaml).toEqual([
-      { text: 'nosemgrep: rule', line: 2, kind: 'comment', hides: 'findings' },
-      { text: 'NOSONAR', line: 3, kind: 'comment', hides: 'findings' },
+      { text: 'nosemgrep: rule', line: 2, kind: 'comment', hides: 'findings', before: 'b: 2 # ' },
+      { text: 'NOSONAR', line: 3, kind: 'comment', hides: 'findings', before: 'echo hi # ' },
     ]);
     const finding = await compare(null, 'a: 1', lines('a: 1', 'b: 2 # nosec'), 'src/b.ts');
     expect(finding?.location).toEqual({ path: 'src/b.ts', startLine: 2 });
@@ -274,6 +296,7 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
         line: 2,
         kind: 'annotation',
         hides: 'findings',
+        before: '  ',
       },
     ]);
   });
@@ -285,6 +308,7 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
         line: 1,
         kind: 'annotation',
         hides: 'findings',
+        before: '',
       },
     ]);
   });
@@ -362,14 +386,17 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
 
   // B1b: coverage.py searches for its pragma; it needs no word boundary after it.
   it.each([
-    ['# pragma: no coverage', 'x = 1  # pragma: no coverage', 'pragma: no coverage'],
-    ['#pragma:no cover', 'x = 1  #pragma:no cover', 'pragma:no cover'],
-    ['# PRAGMA: NO COVER', 'x = 1  # PRAGMA: NO COVER', 'PRAGMA: NO COVER'],
-  ])('the coverage.py pragma %s hides lines from coverage', async (_label, source, text) => {
-    expect(await scan('python', source)).toEqual([
-      { text, line: 1, kind: 'comment', hides: 'coverage' },
-    ]);
-  });
+    ['# pragma: no coverage', 'x = 1  # pragma: no coverage', 'pragma: no coverage', 'x = 1  # '],
+    ['#pragma:no cover', 'x = 1  #pragma:no cover', 'pragma:no cover', 'x = 1  #'],
+    ['# PRAGMA: NO COVER', 'x = 1  # PRAGMA: NO COVER', 'PRAGMA: NO COVER', 'x = 1  # '],
+  ])(
+    'the coverage.py pragma %s hides lines from coverage',
+    async (_label, source, text, before) => {
+      expect(await scan('python', source)).toEqual([
+        { text, line: 1, kind: 'comment', hides: 'coverage', before },
+      ]);
+    },
+  );
 });
 
 // B1f: base and head markers match by their whole text; only the message cuts it at 80 characters.
@@ -429,7 +456,13 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
       'A plain sentence.',
     );
     expect(proseMarkers(text)).toEqual([
-      { text: 'gitleaks:allow at its end.', line: 3, kind: 'comment', hides: 'findings' },
+      {
+        text: 'gitleaks:allow at its end.',
+        line: 3,
+        kind: 'comment',
+        hides: 'findings',
+        before: 'Mark the sample with ',
+      },
     ]);
     expect(proseMarkers(lines('Write `# nosec` here.', 'And `// NOSONAR` there.'))).toEqual([]);
   });
@@ -465,12 +498,18 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
   });
 });
 
-describe('what an edited marker hides (Rulings PF29, PF31)', () => {
-  const marker = (text: string, line = 1, kind: Marker['kind'] = 'comment'): Marker => ({
+describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
+  const marker = (
+    text: string,
+    line = 1,
+    kind: Marker['kind'] = 'comment',
+    before = '',
+  ): Marker => ({
     text,
     line,
     kind,
     hides: 'findings',
+    before,
   });
   /** The reach with its rules sorted, or null when the rules cannot be read. */
   const read = (m: Marker) => {
@@ -510,11 +549,13 @@ describe('what an edited marker hides (Rulings PF29, PF31)', () => {
     ['NOLINT', 'NOLINT', 'all'],
     ['NOLINTBEGIN(readability-*)', 'NOLINTBEGIN', ['readability-*']],
     ['type: ignore[attr-defined, misc]', 'type: ignore', ['attr-defined', 'misc']],
-    ['type:ignore', 'type: ignore', 'all'],
+    // The directive is the keyword as written, a blank after its colon and its case included
+    // (Ruling PF37).
+    ['type:ignore', 'type:ignore', 'all'],
     ['type: ignore[misc] # why', 'type: ignore', ['misc']],
     ['noqa: E501, W291', 'noqa', ['E501', 'W291']],
     ['noqa:E501 F401', 'noqa', ['E501', 'F401']],
-    ['NOQA', 'noqa', 'all'],
+    ['NOQA', 'NOQA', 'all'],
     ['nosec G101 G102 -- reviewed', 'nosec', ['G101', 'G102']],
     ['nosec B101', 'nosec', ['B101']],
     ['nosec', 'nosec', 'all'],
@@ -526,18 +567,21 @@ describe('what an edited marker hides (Rulings PF29, PF31)', () => {
     ['nosemgrep', 'nosemgrep', 'all'],
     ['ast-grep-ignore: no-demo-call', 'ast-grep-ignore', ['no-demo-call']],
     ['lint:ignore SA1019 the old call is needed', 'lint:ignore', ['SA1019']],
+    ['lint: ignore SA1019 the old call is needed', 'lint: ignore', ['SA1019']],
     ['lint:file-ignore ST1000,ST1003 generated', 'lint:file-ignore', ['ST1000', 'ST1003']],
     [
       'rubocop:disable Style/DemoCop, Layout/DemoWidth',
       'rubocop:disable',
       ['Layout/DemoWidth', 'Style/DemoCop'],
     ],
+    ['rubocop: disable Style/DemoCop', 'rubocop: disable', ['Style/DemoCop']],
     ['rubocop:todo all', 'rubocop:todo', 'all'],
     [
       'swiftlint:disable:next force_cast line_length',
       'swiftlint:disable:next',
       ['force_cast', 'line_length'],
     ],
+    ['swiftlint: disable:next force_cast', 'swiftlint: disable:next', ['force_cast']],
     ['swiftlint:disable all', 'swiftlint:disable', 'all'],
     [
       '@phpstan-ignore argument.type (why), method.notFound',
@@ -548,11 +592,13 @@ describe('what an edited marker hides (Rulings PF29, PF31)', () => {
     ['cppcheck-suppress nullPointer', 'cppcheck-suppress', ['nullPointer']],
     ['cppcheck-suppress[nullPointer,uninitvar]', 'cppcheck-suppress', ['nullPointer', 'uninitvar']],
     ['trivy:ignore:AVD-DEMO-0001', 'trivy:ignore', ['AVD-DEMO-0001']],
+    ['trivy: ignore:AVD-DEMO-0001', 'trivy: ignore', ['AVD-DEMO-0001']],
     ['@ts-expect-error any words', '@ts-expect-error', 'all'],
     ['@ts-ignore', '@ts-ignore', 'all'],
     ['NOSONAR the reason', 'NOSONAR', 'all'],
     ['NOPMD - the reason', 'NOPMD', 'all'],
     ['gitleaks:allow sample value', 'gitleaks:allow', 'all'],
+    ['gitleaks: allow sample value', 'gitleaks: allow', 'all'],
   ])('the comment `%s` has the directive %s and the rules %j', (text, directive, rules) => {
     expect(read(marker(text))).toEqual({ directive, rules });
   });
@@ -674,6 +720,9 @@ describe('what an edited marker hides (Rulings PF29, PF31)', () => {
     expect(covered('nolint:errcheck', 'nolint:all')).toBe(false);
     expect(covered('eslint-disable-next-line no-console', 'eslint-disable no-console')).toBe(false);
     expect(covered('noqa: E501', 'nosec')).toBe(false);
+    // Gitleaks honours only `gitleaks:allow`: neither spelling covers the other (Ruling PF37).
+    expect(covered('gitleaks: allow', 'gitleaks:allow')).toBe(false);
+    expect(covered('gitleaks:allow', 'gitleaks: allow')).toBe(false);
     // Swapping the category and the check id names another check.
     const attribute = (category: string, check: string) =>
       reachOf(marker(`[SuppressMessage("${category}", "${check}")]`, 1, 'attribute'));
@@ -723,5 +772,85 @@ describe('what an edited marker hides (Rulings PF29, PF31)', () => {
     expect(withoutNarrowed([marker('nolint:errcheck', 5)], there, [grows, next])).toEqual([
       marker('nolint:errcheck', 5),
     ]);
+  });
+
+  it('a removed marker covers a gained one only with the same text before each on its line (Ruling PF37)', () => {
+    const hunk = { oldStart: 4, oldCount: 1, newStart: 4, newCount: 1 };
+    const was = marker('nolint:errcheck,gosec', 4, 'comment', '\t_ = load() //');
+    const same = marker('nolint:errcheck', 4, 'comment', '\t_ = load() //');
+    expect(withoutNarrowed([same], [was], [hunk])).toEqual([]);
+    // Alone on its line, behind a blank, after other code or indented otherwise, it is new.
+    for (const before of ['\t//', '\t_ = load() // ', '\t_ = save() //', '    _ = load() //']) {
+      const gained = marker('nolint:errcheck', 4, 'comment', before);
+      expect(withoutNarrowed([gained], [was], [hunk])).toEqual([gained]);
+    }
+    // A marker whose place in its line is not known neither covers nor is covered.
+    const unknown: Marker = { ...same, before: undefined };
+    const lostUnknown: Marker = { ...was, before: undefined };
+    expect(withoutNarrowed([unknown], [lostUnknown], [hunk])).toEqual([unknown]);
+    expect(withoutNarrowed([same], [lostUnknown], [hunk])).toEqual([same]);
+    expect(withoutNarrowed([unknown], [was], [hunk])).toEqual([unknown]);
+  });
+
+  it('each marker carries the text before it on its first line (Ruling PF37)', async () => {
+    const before = async (grammar: GrammarId | null, source: string) =>
+      (await scan(grammar, source)).map((m) => m.before);
+    // After code and the comment opener, and after words in the comment.
+    expect(
+      await before(
+        'go',
+        lines('package demo', '', 'func run() {', '\t_ = load() //nolint:errcheck', '}'),
+      ),
+    ).toEqual(['\t_ = load() //']);
+    expect(await before('python', lines('import os', '# ruff: noqa: E501'))).toEqual(['# ruff: ']);
+    expect(await before('typescript', '// note: eslint-disable-next-line no-console')).toEqual([
+      '// note: ',
+    ]);
+    // Two markers in one comment, and a marker on a later line of a block comment.
+    expect(await before('typescript', 'a(); // NOSONAR and NOPMD')).toEqual([
+      'a(); // ',
+      'a(); // NOSONAR and ',
+    ]);
+    expect(await before('typescript', lines('a(); /* first', '   NOSONAR */'))).toEqual(['   ']);
+    // Characters outside ASCII count as JavaScript counts them.
+    expect(await before('typescript', 'const s = "é𝒳"; // NOSONAR')).toEqual([
+      'const s = "é𝒳"; // ',
+    ]);
+    // A line read without a grammar.
+    expect(await before(null, 'key: 1 # nosec')).toEqual(['key: 1 # ']);
+    // Annotations, attributes and pragmas: the text before the node.
+    expect(
+      await before(
+        'java',
+        lines('class A {', '  @Deprecated @SuppressWarnings("unchecked")', '  void f() {}', '}'),
+      ),
+    ).toEqual(['  @Deprecated ']);
+    expect(
+      await before('kotlin', lines('class A {', '    @Suppress("UNUSED") fun f() {}', '}')),
+    ).toEqual(['    ']);
+    expect(
+      await before(
+        'csharp',
+        lines(
+          '[assembly: SuppressMessage("Design", "CA1062")]',
+          'class A {',
+          '  [Obsolete, SuppressMessage("Style", "IDE0060")]',
+          '  void F() {}',
+          '  #pragma warning disable CS0168',
+          '}',
+        ),
+      ),
+    ).toEqual(['[assembly: ', '  [Obsolete, ', '  ']);
+  });
+
+  it('the text before a node is read from its column; a column that leads to no line start gives no place', () => {
+    const text = 'ab\ncd ef';
+    const at = (startIndex: number, column: number) =>
+      lineBefore(text, { startIndex, startPosition: { row: 1, column } });
+    expect(at(6, 3)).toBe('cd ');
+    expect(at(3, 0)).toBe('');
+    expect(at(6, 4)).toBeUndefined();
+    expect(at(6, 7)).toBeUndefined();
+    expect(lineBefore('ab', { startIndex: 1, startPosition: { row: 0, column: 1 } })).toBe('a');
   });
 });
