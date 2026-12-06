@@ -17320,6 +17320,33 @@ export interface paths {
                                 /** @description The models that did not call the tool in the Test, once each and sorted */
                                 modelsWithoutTools: string[];
                             };
+                            taskCheck: {
+                                enabled: boolean;
+                                /** @description Task check runs for the organisation: it is enabled with a consent that names the provider configured now, and AI review is enabled with a current consent too. A project's own reason (not selected, not mapped) is not part of it */
+                                active: boolean;
+                                consent: {
+                                    providerHost: string;
+                                    model: string;
+                                    /** Format: uuid */
+                                    userId: string;
+                                    /** Format: date-time */
+                                    at: string;
+                                } | null;
+                                consentCurrent: boolean;
+                                notice: string | null;
+                                jiraProjects: {
+                                    id: string;
+                                    key: string;
+                                }[] | null;
+                                sources: {
+                                    /** @enum {string} */
+                                    kind: "github" | "gitlab" | "azure" | "jira";
+                                    /** @enum {string} */
+                                    state: "ready" | "not_connected";
+                                    /** @description The Jira connection's host; null for the other sources */
+                                    site: string | null;
+                                }[];
+                            };
                         };
                     };
                 };
@@ -17449,6 +17476,33 @@ export interface paths {
                                 /** @description The models that did not call the tool in the Test, once each and sorted */
                                 modelsWithoutTools: string[];
                             };
+                            taskCheck: {
+                                enabled: boolean;
+                                /** @description Task check runs for the organisation: it is enabled with a consent that names the provider configured now, and AI review is enabled with a current consent too. A project's own reason (not selected, not mapped) is not part of it */
+                                active: boolean;
+                                consent: {
+                                    providerHost: string;
+                                    model: string;
+                                    /** Format: uuid */
+                                    userId: string;
+                                    /** Format: date-time */
+                                    at: string;
+                                } | null;
+                                consentCurrent: boolean;
+                                notice: string | null;
+                                jiraProjects: {
+                                    id: string;
+                                    key: string;
+                                }[] | null;
+                                sources: {
+                                    /** @enum {string} */
+                                    kind: "github" | "gitlab" | "azure" | "jira";
+                                    /** @enum {string} */
+                                    state: "ready" | "not_connected";
+                                    /** @description The Jira connection's host; null for the other sources */
+                                    site: string | null;
+                                }[];
+                            };
                         };
                     };
                 };
@@ -17499,6 +17553,288 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v0/organizations/{id}/ai/review/task-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set the organisation's Task check (org.ai.manage): it reads the task linked to a merge request and sends its title and description to the AI provider with the review. Switching it on needs AI review enabled and acknowledgeDataSharing, the provider the Task check notice named, which records the provider's base URL, host, model and models, the user and the time. The AI review settings are not touched. Answers like GET /organizations/{id}/ai/review */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                        /** @description The Jira projects tasks are read from, once per id (the first entry of an id stays); null: none chosen, which reads as none */
+                        jiraProjects: {
+                            id: string;
+                            key: string;
+                        }[] | null;
+                        /** @description The provider the Task check notice named: the `provider` of the GET answer. Needed to switch Task check on from off, and while taskCheck.consentCurrent is false; ignored otherwise. Absent: 409 TASK_CHECK_CONSENT_REQUIRED. A host, model or set of models other than the provider configured now: 409 TASK_CHECK_PROVIDER_CHANGED (nothing is stored) */
+                        acknowledgeDataSharing?: {
+                            host: string;
+                            model: string;
+                            /** @description Absent: the model alone */
+                            models?: string[];
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            available: boolean;
+                            unavailableReason: ("no_provider" | "organization_disabled") | null;
+                            provider: {
+                                host: string;
+                                model: string;
+                                models: string[];
+                            } | null;
+                            notice: string | null;
+                            enabled: boolean;
+                            /** @enum {string} */
+                            scope: "all" | "selected";
+                            projectIds: string[];
+                            budgets: {
+                                tokensPerDay: number;
+                                costPerDayUsd: number | null;
+                                perProjectTokensPerDay: number | null;
+                                maxTokensPerReview: number;
+                            };
+                            consent: {
+                                providerHost: string;
+                                model: string;
+                                /** Format: uuid */
+                                userId: string;
+                                /** Format: date-time */
+                                at: string;
+                            } | null;
+                            consentCurrent: boolean;
+                            instanceCeiling: {
+                                tokensPerDay: number | null;
+                            };
+                            usage: {
+                                tokensToday: number;
+                                costTodayUsd: number | null;
+                                reviewsToday: number;
+                            };
+                            /** @description From the instance admin's last Test of the provider (`POST /system/llm/test`): whether its models can call tools, which AI review needs */
+                            providerTest: {
+                                /** @description When the Test ran; null while there is no Test of the provider as it is configured now */
+                                at: string | null;
+                                /**
+                                 * @description supported: every model of the provider called the tool. not_supported: the models of modelsWithoutTools did not. unknown: the provider has not been tested since it changed (another address, model or setting, or the key set again), or the Test could not tell for one of its models
+                                 * @enum {string}
+                                 */
+                                toolCalling: "supported" | "not_supported" | "unknown";
+                                /** @description The models that did not call the tool in the Test, once each and sorted */
+                                modelsWithoutTools: string[];
+                            };
+                            taskCheck: {
+                                enabled: boolean;
+                                /** @description Task check runs for the organisation: it is enabled with a consent that names the provider configured now, and AI review is enabled with a current consent too. A project's own reason (not selected, not mapped) is not part of it */
+                                active: boolean;
+                                consent: {
+                                    providerHost: string;
+                                    model: string;
+                                    /** Format: uuid */
+                                    userId: string;
+                                    /** Format: date-time */
+                                    at: string;
+                                } | null;
+                                consentCurrent: boolean;
+                                notice: string | null;
+                                jiraProjects: {
+                                    id: string;
+                                    key: string;
+                                }[] | null;
+                                sources: {
+                                    /** @enum {string} */
+                                    kind: "github" | "gitlab" | "azure" | "jira";
+                                    /** @enum {string} */
+                                    state: "ready" | "not_connected";
+                                    /** @description The Jira connection's host; null for the other sources */
+                                    site: string | null;
+                                }[];
+                            };
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Not found, or not visible to the caller */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description AI_DISABLED (switching it on needs the AI provider configured, in an organisation that may use AI), TASK_CHECK_CONSENT_REQUIRED (switching it on, from off or while taskCheck.consentCurrent is false, needs acknowledgeDataSharing), or TASK_CHECK_PROVIDER_CHANGED (the acknowledgement names another host, model or set of models than the provider configured now; nothing is stored); AUDIT_CHAIN_ANCHOR_MALFORMED: the audit-chain instance setting is malformed while no audit event is stored; an administrator must restore it (a retry does not help) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description VALIDATION_FAILED, or TASK_CHECK_NEEDS_REVIEW (enabled while AI review is off) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v0/organizations/{id}/ai/review/jira-projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Jira project picker of Task check (org.ai.manage): at most 50 Jira projects the connection can see whose key or name contains `query`, and the Jira projects the organisation's Qualor projects are mapped to */
+        get: {
+            parameters: {
+                query?: {
+                    query?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                id: string;
+                                key: string;
+                                name: string;
+                            }[];
+                            /** @description The Jira projects that Qualor projects of the organisation are mapped to, once each, sorted by key */
+                            mapped: {
+                                id: string;
+                                key: string;
+                                name: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Not found, or not visible to the caller */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description JIRA_NOT_CONNECTED: the organisation has no Jira connection */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Validation failed (VALIDATION_FAILED; errors[] names each field) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description JIRA_UNAVAILABLE: the Jira call failed; `detail` is the fixed text of its problem code, never Jira's own words */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;

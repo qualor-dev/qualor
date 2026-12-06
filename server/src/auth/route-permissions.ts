@@ -86,6 +86,9 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RouteRule>> = Object.fre
   // 6I-2: AI review's settings and data-sharing consent, and what the scanner asks before it uploads.
   'GET /organizations/:id/ai/review': 'org.ai.manage',
   'PUT /organizations/:id/ai/review': 'org.ai.manage',
+  // Task check (0.19): its own switch and consent, and the Jira project picker of its list.
+  'PUT /organizations/:id/ai/review/task-check': 'org.ai.manage',
+  'GET /organizations/:id/ai/review/jira-projects': 'org.ai.manage',
   'GET /organizations/:id/setup-checklist': 'org.projects.create',
   'PUT /organizations/:id/setup-checklist': 'org.projects.create',
   'GET /organizations/:id/jira': 'org.jira.manage',

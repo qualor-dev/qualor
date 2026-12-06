@@ -11,12 +11,13 @@ import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf } from '../audit/recorder';
 import { accessOf, requireOrganizationAccess, requirePrincipal, requireUser } from '../auth/access';
+import type { Executor } from '../db/client';
 import { analyses, organizations } from '../db/schema';
 import { retentionSettings } from '../housekeeping/run';
 import { continueUnlessUpload, sendContinue } from '../http/expect-continue';
 import { closeAfterRefusal } from '../http/lingering-close';
 import { conflict, notFound, ProblemError, type FieldError } from '../http/problem';
-import { idParams } from '../http/schemas';
+import { idParams, noNul } from '../http/schemas';
 import {
   readGzipUpload,
   TransferSlots,
@@ -38,23 +39,33 @@ import { queueSnapshotPurge } from '../review/jobs';
 import {
   acknowledgesProvider,
   consentCurrent,
+  consentMatches,
   dataSharingNotice,
   MAX_REVIEW_PROJECT_IDS,
+  MAX_TASK_CHECK_JIRA_PROJECTS,
   REVIEW_INACTIVE_REASONS,
   REVIEW_SCOPES,
   reviewActive,
   reviewBudgetsSchema,
-  reviewConsentSchema,
   reviewProvider,
   reviewSettingsOf,
   sameReview,
+  taskCheckJiraProjectSchema,
   withOrganizationReview,
-  type ReviewConsent,
   type ReviewSettings,
 } from '../review/settings';
 import { lastReviewedCommit } from '../review/runs';
 import { hasSnapshot, snapshotExists, storeSnapshotUpload } from '../review/snapshot-store';
 import { reviewUsageToday, type ReviewUsage } from '../review/usage';
+import {
+  consentAnswer,
+  consentAnswerSchema,
+  mappedJiraProjects,
+  taskCheckAnswer,
+  taskCheckAnswerSchema,
+  type TaskCheckAnswer,
+} from '../taskcheck/answer';
+import { jiraCalls, jiraProjectRef } from './jira-projects';
 
 /**
  * The project DTO's `aiReview` (6I-2): whether AI review is on for the project, whether its
@@ -80,31 +91,6 @@ export const projectAiReviewSchema = z.object({
       "Why AI review does not run for the project: the first condition that fails, in the order the values are listed; null while it runs. no_provider: no AI provider is configured; organization_disabled: AI is not enabled for the organisation; review_disabled: the organisation has not switched AI review on; consent_outdated: the organisation's consent does not cover the provider configured now; project_not_selected: the organisation does not review this project; not_mapped: the project is not mapped to a repository",
   }),
 });
-
-/**
- * The consent as the organisation's answers show it: who acknowledged the notice, for which host
- * and model, and when. Not the provider's base URL: a gateway's path can hold a tenant or account
- * id, which organisation admins otherwise never see (`GET /organizations/{id}/ai` shows the host
- * only), and not its list of models (the answer's `provider` has them, and `consentCurrent` says
- * whether the consent covers them). The stored consent keeps both, and `consentCurrent` still
- * compares them.
- */
-const consentAnswerSchema = reviewConsentSchema.omit({ providerUrl: true, models: true });
-type ConsentAnswer = z.infer<typeof consentAnswerSchema>;
-
-/**
- * The stored consent as answered, field by field: a field added to the record is not shown by
- * default.
- */
-function consentAnswer(consent: ReviewConsent | null): ConsentAnswer | null {
-  if (consent === null) return null;
-  return {
-    providerHost: consent.providerHost,
-    model: consent.model,
-    userId: consent.userId,
-    at: consent.at,
-  };
-}
 
 /** What the organisation's reviews have used since the UTC day began. */
 const reviewUsageSchema = z.object({
@@ -174,6 +160,8 @@ export const organizationReviewSchema = z.object({
   usage: reviewUsageSchema,
   /** Whether the provider's models can call tools, so that switching AI review on can warn. */
   providerTest: providerTestSchema,
+  /** Task check (design §7.9): its switch, its own consent, its sources and the Jira projects it reads. */
+  taskCheck: taskCheckAnswerSchema,
 });
 type OrganizationReview = z.infer<typeof organizationReviewSchema>;
 
@@ -202,6 +190,30 @@ const reviewBody = z.strictObject({
   acknowledgeDataSharing: acknowledgementSchema.optional().meta({
     description:
       'The provider the notice named: the `provider` of the GET answer. Needed to switch review on from off, and while consentCurrent is false; ignored otherwise. Absent: 409 AI_REVIEW_CONSENT_REQUIRED. A host, model or set of models other than the provider configured now: 409 AI_REVIEW_PROVIDER_CHANGED (nothing is stored)',
+  }),
+});
+
+const taskCheckBody = z.strictObject({
+  enabled: z.boolean(),
+  jiraProjects: z
+    .array(taskCheckJiraProjectSchema)
+    .max(MAX_TASK_CHECK_JIRA_PROJECTS)
+    .nullable()
+    .meta({
+      description:
+        'The Jira projects tasks are read from, once per id (the first entry of an id stays); null: none chosen, which reads as none',
+    }),
+  acknowledgeDataSharing: acknowledgementSchema.optional().meta({
+    description:
+      'The provider the Task check notice named: the `provider` of the GET answer. Needed to switch Task check on from off, and while taskCheck.consentCurrent is false; ignored otherwise. Absent: 409 TASK_CHECK_CONSENT_REQUIRED. A host, model or set of models other than the provider configured now: 409 TASK_CHECK_PROVIDER_CHANGED (nothing is stored)',
+  }),
+});
+
+const jiraProjectsAnswer = z.object({
+  items: z.array(jiraProjectRef),
+  mapped: z.array(jiraProjectRef).meta({
+    description:
+      'The Jira projects that Qualor projects of the organisation are mapped to, once each, sorted by key',
   }),
 });
 
@@ -285,6 +297,7 @@ function organizationReview(
   projectIds: readonly string[],
   spent: ReviewUsage,
   test: StoredTest | null,
+  taskCheck: TaskCheckAnswer,
 ): OrganizationReview {
   const provider = reviewProvider(settings);
   const organization = organizationSettings(settings, organizationId);
@@ -308,6 +321,7 @@ function organizationReview(
     instanceCeiling: { tokensPerDay: settings.budgets.reviewTokensPerOrganizationPerDay },
     usage: usageAnswer(settings, spent),
     providerTest: providerTestOf(settings, test),
+    taskCheck,
   };
 }
 
@@ -326,7 +340,49 @@ export const reviewRoutes: FastifyPluginAsyncZod<{
   app.addContentTypeParser(REVIEW_SNAPSHOT_CONTENT_TYPE, (_request, payload, done) => {
     done(null, payload);
   });
+  const jira = jiraCalls(deps);
   const slots = uploadSlots ?? new TransferSlots(deps.config.maxConcurrentUploads);
+
+  /** llm.md §3.3: the projects of the review that still exist; the id of a deleted one is left out. */
+  const existingProjectIds = async (
+    db: Executor,
+    settings: StoredLlmSettings,
+    organizationId: string,
+  ): Promise<string[]> => {
+    const listed = reviewSettingsOf(settings, organizationId).projectIds;
+    const owners = await projectOwners(db, listed);
+    return listed.filter((id) => owners.get(id) === organizationId);
+  };
+
+  /** The answer of the GET and of both PUTs, read after the settings are committed. */
+  const answerOf = async (
+    settings: StoredLlmSettings,
+    organizationId: string,
+    projectIds: readonly string[],
+  ): Promise<OrganizationReview> => {
+    const [retention, spent, test, [row]] = await Promise.all([
+      retentionSettings(deps.db),
+      reviewUsageToday(deps.db, organizationId),
+      readStoredTest(deps.db),
+      deps.db
+        .select({ name: organizations.name })
+        .from(organizations)
+        .where(eq(organizations.id, organizationId)),
+    ]);
+    const taskCheck = await taskCheckAnswer(deps.db, settings, {
+      id: organizationId,
+      name: row?.name ?? '',
+    });
+    return organizationReview(
+      settings,
+      organizationId,
+      retention.reviewSnapshotsDays,
+      projectIds,
+      spent,
+      test,
+      taskCheck,
+    );
+  };
 
   app.get(
     '/organizations/:id/ai/review',
@@ -343,22 +399,11 @@ export const reviewRoutes: FastifyPluginAsyncZod<{
       const principal = requireUser(request);
       const organizationId = request.params.id;
       await requireOrganizationAccess(accessOf(deps), principal, organizationId, 'org.ai.manage');
-      const [settings, retention, spent, test] = await Promise.all([
-        readLlmSettings(deps.db),
-        retentionSettings(deps.db),
-        reviewUsageToday(deps.db, organizationId),
-        readStoredTest(deps.db),
-      ]);
-      // llm.md §3.3: the id of a project deleted since is left out.
-      const listed = reviewSettingsOf(settings, organizationId).projectIds;
-      const owners = await projectOwners(deps.db, listed);
-      return organizationReview(
+      const settings = await readLlmSettings(deps.db);
+      return answerOf(
         settings,
         organizationId,
-        retention.reviewSnapshotsDays,
-        listed.filter((id) => owners.get(id) === organizationId),
-        spent,
-        test,
+        await existingProjectIds(deps.db, settings, organizationId),
       );
     },
   );
@@ -394,7 +439,6 @@ export const reviewRoutes: FastifyPluginAsyncZod<{
         'org.ai.manage',
       );
       const body = request.body;
-      const retentionDays = (await retentionSettings(deps.db)).reviewSnapshotsDays;
       // The settings the answer shows, and the projects of the review among them.
       const shown = await deps.db.transaction(async (tx) => {
         const settings = await lockLlmSettings(tx);
@@ -498,18 +542,157 @@ export const reviewRoutes: FastifyPluginAsyncZod<{
         return { settings: saved, projectIds: next.projectIds };
       });
       // Read after the commit, so that the settings lock is held for the write alone.
-      const [spent, test] = await Promise.all([
-        reviewUsageToday(deps.db, organizationId),
-        readStoredTest(deps.db),
-      ]);
-      return organizationReview(
-        shown.settings,
+      return answerOf(shown.settings, organizationId, shown.projectIds);
+    },
+  );
+
+  app.put(
+    '/organizations/:id/ai/review/task-check',
+    {
+      config: {
+        openapi: {
+          problems: [409],
+          problemDescriptions: {
+            409: 'AI_DISABLED (switching it on needs the AI provider configured, in an organisation that may use AI), TASK_CHECK_CONSENT_REQUIRED (switching it on, from off or while taskCheck.consentCurrent is false, needs acknowledgeDataSharing), or TASK_CHECK_PROVIDER_CHANGED (the acknowledgement names another host, model or set of models than the provider configured now; nothing is stored)',
+            422: 'VALIDATION_FAILED, or TASK_CHECK_NEEDS_REVIEW (enabled while AI review is off)',
+          },
+        },
+      },
+      schema: {
+        tags: ['ai'],
+        summary:
+          "Set the organisation's Task check (org.ai.manage): it reads the task linked to a merge request and sends its title and description to the AI provider with the review. Switching it on needs AI review enabled and acknowledgeDataSharing, the provider the Task check notice named, which records the provider's base URL, host, model and models, the user and the time. The AI review settings are not touched. Answers like GET /organizations/{id}/ai/review",
+        params: idParams,
+        body: taskCheckBody,
+        response: { 200: organizationReviewSchema },
+      },
+    },
+    async (request) => {
+      const principal = requireUser(request);
+      const organizationId = request.params.id;
+      const organization = await requireOrganizationAccess(
+        accessOf(deps),
+        principal,
         organizationId,
-        retentionDays,
-        shown.projectIds,
-        spent,
-        test,
+        'org.ai.manage',
       );
+      const body = request.body;
+      const shown = await deps.db.transaction(async (tx) => {
+        const settings = await lockLlmSettings(tx);
+        const current = reviewSettingsOf(settings, organizationId);
+        const stored = current.taskCheck;
+        // R3: Task check runs on top of AI review. Checked before the provider and the consent.
+        if (body.enabled && !current.enabled) {
+          throw new ProblemError(
+            422,
+            'TASK_CHECK_NEEDS_REVIEW',
+            'Task check needs AI review switched on',
+          );
+        }
+        const provider = reviewProvider(settings);
+        const switchingOn =
+          body.enabled && (!stored.enabled || !consentMatches(settings, stored.consent));
+        let consent = stored.consent;
+        if (switchingOn) {
+          if (provider === null || !organizationSettings(settings, organizationId).enabled) {
+            throw conflict(
+              'AI_DISABLED',
+              'Task check needs the AI provider configured, in an organisation that may use AI',
+            );
+          }
+          const acknowledged = body.acknowledgeDataSharing;
+          if (acknowledged === undefined) {
+            throw conflict(
+              'TASK_CHECK_CONSENT_REQUIRED',
+              'Switching Task check on needs the data-sharing notice acknowledged',
+            );
+          }
+          if (!acknowledgesProvider(provider, acknowledged)) {
+            throw conflict(
+              'TASK_CHECK_PROVIDER_CHANGED',
+              'The AI provider changed since the notice was shown; read the new notice and confirm again',
+            );
+          }
+          consent = {
+            providerUrl: provider.url,
+            providerHost: provider.host,
+            model: provider.model,
+            models: provider.models,
+            userId: principal.user.id,
+            at: new Date().toISOString(),
+          };
+        }
+        // Each Jira project once, by id: the first entry stays.
+        const jiraProjects =
+          body.jiraProjects === null
+            ? null
+            : body.jiraProjects.filter(
+                (project, i, all) => all.findIndex((p) => p.id === project.id) === i,
+              );
+        const next: ReviewSettings = {
+          ...current,
+          taskCheck: { enabled: body.enabled, consent, jiraProjects },
+        };
+        // Nothing to save: the stored block already holds these values.
+        if (sameReview(current, next)) {
+          return { settings, projectIds: await existingProjectIds(tx, settings, organizationId) };
+        }
+        const saved = withOrganizationReview(settings, organizationId, next);
+        await writeLlmSettings(tx, saved);
+        if (deps.audit.active()) {
+          const [row] = await tx
+            .select({ name: organizations.name })
+            .from(organizations)
+            .where(eq(organizations.id, organizationId));
+          await deps.audit.record(tx, actorOf(request), [
+            {
+              action: 'organization.task_check_changed',
+              organization: { id: organizationId, key: organization.organizationKey },
+              target: { type: 'organization', id: organizationId, label: row?.name ?? null },
+              details: {
+                enabled: next.taskCheck.enabled,
+                consentGiven: switchingOn,
+                providerHost: provider?.host ?? null,
+                model: provider?.model ?? null,
+                jiraProjects: (next.taskCheck.jiraProjects ?? []).map((project) => project.key),
+              },
+            },
+          ]);
+        }
+        return { settings: saved, projectIds: await existingProjectIds(tx, saved, organizationId) };
+      });
+      return answerOf(shown.settings, organizationId, shown.projectIds);
+    },
+  );
+
+  app.get(
+    '/organizations/:id/ai/review/jira-projects',
+    {
+      config: {
+        openapi: {
+          problems: [409, 502],
+          problemDescriptions: {
+            409: 'JIRA_NOT_CONNECTED: the organisation has no Jira connection',
+            502: "JIRA_UNAVAILABLE: the Jira call failed; `detail` is the fixed text of its problem code, never Jira's own words",
+          },
+        },
+      },
+      schema: {
+        tags: ['ai'],
+        summary:
+          "The Jira project picker of Task check (org.ai.manage): at most 50 Jira projects the connection can see whose key or name contains `query`, and the Jira projects the organisation's Qualor projects are mapped to",
+        params: idParams,
+        querystring: z.strictObject({ query: noNul(z.string().max(100)).default('') }),
+        response: { 200: jiraProjectsAnswer },
+      },
+    },
+    async (request) => {
+      const principal = requireUser(request);
+      const organizationId = request.params.id;
+      await requireOrganizationAccess(accessOf(deps), principal, organizationId, 'org.ai.manage');
+      const { row, client } = await jira.clientFor(organizationId);
+      const items = await jira.asked(row, () => client.searchProjects(request.query.query));
+      return { items, mapped: await mappedJiraProjects(deps.db, organizationId) };
     },
   );
 

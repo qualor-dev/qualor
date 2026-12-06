@@ -760,6 +760,13 @@ export async function runAuditScenario(
     acknowledgeDataSharing: { host: new URL(llm.openAiBaseUrl).host, model: 'fake-model' },
   });
 
+  // organization.task_check_changed: Task check on, with its own acknowledgement and one Jira project
+  await call('PUT', `/organizations/${org}/ai/review/task-check`, 200, {
+    enabled: true,
+    jiraProjects: [{ id: '10000', key: 'QUAL' }],
+    acknowledgeDataSharing: { host: new URL(llm.openAiBaseUrl).host, model: 'fake-model' },
+  });
+
   // mail.settings_updated (with a password) and mail.test_sent (refused: nothing listens there)
   await call('PUT', '/system/mail', 200, {
     server: {

@@ -862,6 +862,19 @@ export const AUDIT_CATALOGUE = {
       model: str.nullable(),
     }),
   },
+  // Task check (0.19): PUT /organizations/:id/ai/review/task-check changed the switch, the consent or
+  // the Jira projects. `consentGiven`: the change recorded the data-sharing acknowledgement;
+  // `jiraProjects` are the ticked keys (at most 100).
+  'organization.task_check_changed': {
+    target: 'organization',
+    details: z.strictObject({
+      enabled: z.boolean(),
+      consentGiven: z.boolean(),
+      providerHost: str.nullable(),
+      model: str.nullable(),
+      jiraProjects: z.array(str).max(100),
+    }),
+  },
   // 6M §5: PUT /organizations/:id/license-policy changed the policy; `null` is no policy.
   'organization.license_policy_changed': {
     target: 'organization',

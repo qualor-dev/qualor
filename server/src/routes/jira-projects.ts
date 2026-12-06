@@ -51,7 +51,7 @@ const JIRA_KEY = /^[A-Z][A-Z0-9_]{0,254}$/i;
 const CREDENTIAL_CODES: ReadonlySet<string> = new Set(CREDENTIAL_PROBLEM_CODES);
 
 const jiraId = z.string().regex(JIRA_ID, { message: 'A Jira id is 1-18 digits' });
-const jiraProjectRef = z.object({ id: z.string(), key: z.string(), name: z.string() });
+export const jiraProjectRef = z.object({ id: z.string(), key: z.string(), name: z.string() });
 const namedId = z.object({ id: z.string(), name: z.string() });
 const severity = z.enum(['blocker', 'high', 'medium', 'low', 'info']);
 
@@ -237,14 +237,14 @@ async function lockUnmoved(tx: Executor, row: JiraConnectionRow): Promise<void> 
 }
 
 /**
- * spec §6.2, §6.8: a project's Jira mapping: the picker, the issue types and the automatic rule
- * (project admins, `project.settings`). Jira's own words never reach the answer: a failed call is
- * 502 JIRA_UNAVAILABLE with the fixed text of its problem code.
+ * The Jira calls of the routes that ask the organisation's connection: its client (409 without a
+ * connection, 502 when it is unusable) and the mapping of a failed call to the 502 with the fixed
+ * text of its problem code, which also records a credential failure on the connection.
  */
-export const jiraProjectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
-  app,
-  { deps },
-) => {
+export function jiraCalls(deps: RouteDeps): {
+  clientFor: (organizationId: string) => Promise<{ row: JiraConnectionRow; client: JiraClient }>;
+  asked: <T>(row: JiraConnectionRow, call: () => Promise<T>) => Promise<T>;
+} {
   const jiraDeps = {
     secretKey: deps.config.secretKey,
     internalHosts: deps.config.jiraInternalHosts,
@@ -268,11 +268,10 @@ export const jiraProjectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = asy
     });
   };
 
-  /** The organisation's connection and a client for it: 409 without one, 502 when it is unusable. */
-  const clientOf = async (
-    project: ProjectRow,
+  const clientFor = async (
+    organizationId: string,
   ): Promise<{ row: JiraConnectionRow; client: JiraClient }> => {
-    const row = await connectionOf(deps.db, project.organizationId);
+    const row = await connectionOf(deps.db, organizationId);
     if (!row) throw conflict('JIRA_NOT_CONNECTED', 'The organisation has no Jira connection');
     const found = jiraClientFor(row, jiraDeps);
     if ('problem' in found) return unavailable(row, found.problem, found.problem);
@@ -288,6 +287,21 @@ export const jiraProjectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = asy
       throw err;
     }
   };
+
+  return { clientFor, asked };
+}
+
+/**
+ * spec §6.2, §6.8: a project's Jira mapping: the picker, the issue types and the automatic rule
+ * (project admins, `project.settings`). Jira's own words never reach the answer: a failed call is
+ * 502 JIRA_UNAVAILABLE with the fixed text of its problem code.
+ */
+export const jiraProjectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
+  app,
+  { deps },
+) => {
+  const { clientFor, asked } = jiraCalls(deps);
+  const clientOf = (project: ProjectRow) => clientFor(project.organizationId);
 
   const answer = async (db: Executor, project: ProjectRow) => {
     const [mapping, connection, monitoring] = await Promise.all([

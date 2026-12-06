@@ -1062,6 +1062,16 @@ export class FakeAiReview {
         ...this.providerTest,
         modelsWithoutTools: [...this.providerTest.modelsWithoutTools],
       },
+      // Task check is off here; the UI task that uses it extends the fake.
+      taskCheck: {
+        enabled: false,
+        active: false,
+        consent: null,
+        consentCurrent: false,
+        notice: null,
+        jiraProjects: null,
+        sources: [{ kind: 'jira', state: 'not_connected', site: null }],
+      },
     };
   }
 

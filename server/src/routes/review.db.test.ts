@@ -43,6 +43,7 @@ import {
   type ReviewSettings,
 } from '../review/settings';
 import { recordReviewCall } from '../review/usage';
+import { taskCheckNotice } from '../taskcheck/settings';
 
 const NOW = new Date('2027-01-01T00:00:00Z');
 const MiB = 1024 * 1024;
@@ -290,6 +291,23 @@ describe('AI review settings, consent and the review context (6I-2, R10)', () =>
           instanceCeiling: { tokensPerDay: null },
           usage: { tokensToday: 0, costTodayUsd: null, reviewsToday: 0 },
           providerTest: { at: null, toolCalling: 'unknown', modelsWithoutTools: [] },
+          taskCheck: {
+            enabled: false,
+            active: false,
+            consent: null,
+            consentCurrent: false,
+            notice: taskCheckNotice({
+              host: 'llm.example',
+              models: ['fake-model'],
+              sources: ['GitLab'],
+              organizationName: 'Default',
+            }),
+            jiraProjects: null,
+            sources: [
+              { kind: 'gitlab', state: 'ready', site: null },
+              { kind: 'jira', state: 'not_connected', site: null },
+            ],
+          },
         });
       }
       for (const s of [member, viewer, grantee]) {
