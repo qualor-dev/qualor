@@ -325,6 +325,42 @@ describe('readTaskSources (Task check, TC-3 Task 8)', () => {
     expect(github.requests.some((r) => r.path === '/api/graphql')).toBe(false);
   });
 
+  it('GitHub: a closing issue the token cannot see is left out and the own issue is read', async () => {
+    githubPull(API_REPO, 3, {
+      title: 'Refund limits',
+      body: 'Closes #12 and acme/private#41.',
+      closingIssues: [
+        {
+          number: 41,
+          title: 'Private plans',
+          body: 'Only for the private repository.',
+          repository: { id: 9_898, nameWithOwner: 'acme/private' },
+          hidden: true,
+        },
+        { number: 12, title: 'Daily limit', body: 'Refunds above 500 EUR are refused.' },
+      ],
+    });
+    expect(await read(githubProject, '3')).toEqual({
+      kind: 'read',
+      mergeRequest: {
+        title: 'Refund limits',
+        description: 'Closes #12 and acme/private#41.',
+        cut: false,
+      },
+      tasks: [
+        readTask(
+          'github',
+          '#12',
+          'Daily limit',
+          githubIssue(12),
+          'Refunds above 500 EUR are refused.',
+        ),
+      ],
+      notRead: [],
+      problems: [],
+    });
+  });
+
   it("GitLab: keeps an issue of the merge request's project, names a confidential one and one of another project", async () => {
     gitlabMergeRequest(1, {
       title: 'Refund limits',
