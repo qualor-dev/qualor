@@ -612,6 +612,13 @@ describe('Kotlin file and bracketed annotations (Ruling PF42)', () => {
     ).toEqual([annotation('@get:[Suppress("MagicNumber") Inject]', 2, '  ')]);
   });
 
+  it('a Suppress written without arguments is a marker too, alone or in brackets', async () => {
+    const texts = async (...rows: string[]) =>
+      (await scan('kotlin', lines(...rows))).map((m) => m.text);
+    expect(await texts('@Suppress', 'fun run() {}')).toEqual(['@Suppress']);
+    expect(await texts('@[Suppress Inject]', 'fun run() {}')).toEqual(['@[Suppress Inject]']);
+  });
+
   it('a file or bracketed annotation that names no suppression is no marker', async () => {
     expect(
       await scan(
