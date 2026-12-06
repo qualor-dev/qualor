@@ -17,18 +17,13 @@ import { readLlmSettings } from '../llm/settings';
 import type { JobHandlers, WorkerLogger } from '../queue/worker';
 import type { ReviewJobDeps } from '../review/job';
 import { changesReadOnce, checkTokensLeft } from '../review/job-context';
-import { sameProvider, settingsNow, type StopReason, type StopState } from '../review/job-stop';
+import { sameProvider, stopLadder, type StopReason, type StopState } from '../review/job-stop';
 import { deleteBranchSnapshots } from '../review/lifecycle';
 import { MaskedFiles } from '../review/masked-files';
 import { Masker } from '../review/masker';
 import { errorClass } from '../review/run-ends';
 import { liveJobOf, REVIEW_AFTER_STOP_SECONDS } from '../review/runs';
-import {
-  effectiveReviewBudgets,
-  reviewActive,
-  reviewProvider,
-  type ReviewProvider,
-} from '../review/settings';
+import { effectiveReviewBudgets, reviewProvider, type ReviewProvider } from '../review/settings';
 import { openSnapshotReader } from '../review/snapshot-reader';
 import { readMergeRequestState } from '../scm/mr-state';
 import { lockBranchQueue, tryLockBranchQueue } from '../scm/queue';
@@ -63,11 +58,12 @@ import { logCheckEnd, runCheckStep, type CheckScope } from './step';
  *    own, with Tokens per review and what the day has left (R9, K40), and a fresh trace (K38); a
  *    server that began to stop since step 2 leaves the check waiting there too, before it starts.
  *
- * The job's stop check (`checkOnlyStop`) is asked before each of the check's calls and once more
- * after the last. A stop ends the started check as K3 lists (`stopEnd`): superseded `superseded`;
- * review switched off or the provider changed `skipped: inactive`; the snapshot gone `skipped:
- * no_snapshot`, or `superseded` when the analysis is no longer the newest; the server stopping
- * `failed: internal`. Task check's own switch-off is the core's (K42).
+ * The job's stop check (`checkOnlyStop`, the review job's stop ladder, K46) is asked before each of
+ * the check's calls and once more after the last. A stop ends the started check as K3 lists
+ * (`stopEnd`): superseded `superseded`; review switched off or the provider changed `skipped:
+ * inactive`; the snapshot gone `skipped: no_snapshot`, or `superseded` when the analysis is no
+ * longer the newest; the server stopping `failed: internal`. Task check's own switch-off is the
+ * core's (K42).
  *
  * Every end but `superseded` queues the decoration of the analysis. An exception before the core
  * (steps 1 to 4, and what step 5 reads before it) leaves the check waiting and fails the job into
@@ -175,12 +171,12 @@ async function decide(deps: ReviewJobDeps, checkId: string, tx: Executor): Promi
 }
 
 /**
- * The job's stop check, asked of the started check before each of its calls to the provider and
- * once more after the last: the server is stopping; the check is no longer this start of it or no
- * longer running (the sweep ended it, say), or its analysis is no longer the branch's newest
- * (superseded); review is no longer on for the project, or the provider is no longer the one the
- * job began with (inactive, R10); or the snapshot the job opened is gone (a newer push, or the merge
- * request merged or closed, R16). The masker's signal is aborted with the stop.
+ * The job's stop check: the review job's stop ladder (`stopLadder`, review/job-stop.ts, K46), asked
+ * of the started check before each of its calls to the provider and once more after the last. Three
+ * things are the check's own. It reads the check's row, which the sweep may have ended. It looks for
+ * the snapshot the job opened by its id, as a check keeps no reference to it (a newer push, or the
+ * merge request merged or closed, deletes it, R16). A job that began with no provider takes any
+ * provider now for another one.
  */
 function checkOnlyStop(
   deps: ReviewJobDeps,
@@ -194,38 +190,30 @@ function checkOnlyStop(
   state: StopState,
 ): (check: StartedCheck) => Promise<boolean> {
   const { db } = deps;
-  return async (check) => {
-    if (state.stop !== null) return true;
-    if (deps.shutdown.aborted) {
-      state.stop = { kind: 'shutdown' };
-      controller.abort();
-      return true;
-    }
-    const [now] = await db
-      .select({
-        status: taskChecks.status,
-        newest: branches.lastAnalysisId,
-        snapshot: sql<boolean>`EXISTS (SELECT 1 FROM ${reviewSnapshots} WHERE ${reviewSnapshots.id} = ${of.snapshotId})`,
-      })
-      .from(taskChecks)
-      .innerJoin(branches, eq(branches.id, taskChecks.branchId))
-      .where(and(eq(taskChecks.id, check.id), checkStartedAtIs(check.startedAt)));
-    if (now?.status !== 'running' || now.newest !== of.analysisId) {
-      state.stop = { kind: 'superseded' };
-    } else {
-      const { settings, project } = await settingsNow(db, of.projectId);
-      const active = project === null ? null : reviewActive(settings, project);
-      if (!active?.active) {
-        state.stop = { kind: 'inactive', detail: active?.reason ?? 'project_deleted' };
-      } else if (of.provider === null || !sameProvider(reviewProvider(settings), of.provider)) {
-        state.stop = { kind: 'inactive', detail: 'provider_changed' };
-      } else if (!now.snapshot) {
-        state.stop = { kind: 'snapshot_deleted' };
-      }
-    }
-    if (state.stop !== null) controller.abort();
-    return state.stop !== null;
-  };
+  const { provider } = of;
+  return (check) =>
+    stopLadder(
+      deps,
+      {
+        analysisId: of.analysisId,
+        projectId: of.projectId,
+        row: async () => {
+          const [now] = await db
+            .select({
+              status: taskChecks.status,
+              newest: branches.lastAnalysisId,
+              snapshot: sql<boolean>`EXISTS (SELECT 1 FROM ${reviewSnapshots} WHERE ${reviewSnapshots.id} = ${of.snapshotId})`,
+            })
+            .from(taskChecks)
+            .innerJoin(branches, eq(branches.id, taskChecks.branchId))
+            .where(and(eq(taskChecks.id, check.id), checkStartedAtIs(check.startedAt)));
+          return now;
+        },
+        providerChanged: (now) => provider === null || !sameProvider(now, provider),
+      },
+      controller,
+      state,
+    );
 }
 
 class CheckOnlyJob {

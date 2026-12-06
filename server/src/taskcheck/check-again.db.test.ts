@@ -9,6 +9,7 @@ import {
 } from '../../test/fake-gitlab';
 import { createFakeLlm, type FakeLlm } from '../../test/fake-llm';
 import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
+import { configuredProvider } from '../../test/llm';
 import { reportWith } from '../../test/reports';
 import {
   reviewResponder,
@@ -598,12 +599,14 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
     await reconcileStuckTaskChecks(h.ctx.db, logger);
     expect(await checkOf(analysisId)).toMatchObject({ status: 'waiting' });
     await forgetDecorations();
-    const trace = held(TRACED);
-    answering(2, { ...CHECKED, 'task-trace': trace.answer });
+    const from = llm.requests.length;
+    // The requirements answer is held: the trace call would come after it.
+    const listed = held(LISTED);
+    answering(1, { ...CHECKED, 'task-requirements': listed.answer });
     let job: Promise<number> | undefined;
     try {
       job = runJobs();
-      await trace.reached;
+      await listed.reached;
       // Running in its job: the sweep leaves it.
       await reconcileStuckTaskChecks(h.ctx.db, logger);
       expect(await checkOf(analysisId)).toMatchObject({ status: 'running' });
@@ -627,16 +630,18 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       ]);
       expect(await decorationsOf(analysisId)).toHaveLength(1);
     } finally {
-      trace.release();
+      listed.release();
       await Promise.allSettled([job]);
     }
-    // The job, still alive, stores nothing over the sweep's end: only what it spent.
+    // The job, still alive, finds the check no longer running at its next stop check (K46): it
+    // makes no further call, and stores nothing over the sweep's end, only what it spent.
+    expect(rolesFrom(from)).toEqual(['task-requirements']);
     expect(await checkOf(analysisId)).toMatchObject({
       status: 'failed',
       reason: 'internal',
       requirements: null,
       rows: null,
-      modelCalls: 2,
+      modelCalls: 1,
     });
   });
 
@@ -904,5 +909,157 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
         'Task check ended',
       ],
     ]);
+  });
+
+  it('a newer analysis while Check again traces ends the check superseded', async () => {
+    const { mr, analysisId, branchId } = await reviewed();
+    expect(await checkAgain(branchId)).toBe('queued');
+    const { id: checkId } = await checkOf(analysisId);
+    await forgetDecorations();
+    const from = llm.requests.length;
+    // A push while the trace answers: its ingestion supersedes the check and deletes the snapshot
+    // the job opened (R16), and the newer analysis gets a run of its own.
+    answering(2, {
+      ...CHECKED,
+      'task-trace': async () => {
+        await analysisOf(mr, 2);
+        return TRACED;
+      },
+    });
+    // The newer run's job is not due: it waits for the newer snapshot.
+    expect(await runJobs()).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    // Nothing of its outcome is stored, and what it spent stays on it (K3).
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
+      status: 'superseded',
+      reason: null,
+      detail: null,
+      sources: null,
+      requirements: null,
+      rows: null,
+      modelCalls: 2,
+    });
+    expect(check.finishedAt).not.toBeNull();
+    expect(loggedFor('Task check ended', checkId)).toEqual([]);
+    expect(await decorationsOf(analysisId)).toEqual([]);
+  });
+
+  it('review switched off while Check again traces ends the check skipped inactive', async () => {
+    const { analysisId, branchId } = await reviewed();
+    expect(await checkAgain(branchId)).toBe('queued');
+    const { id: checkId } = await checkOf(analysisId);
+    await forgetDecorations();
+    const from = llm.requests.length;
+    answering(2, {
+      ...CHECKED,
+      'task-trace': async () => {
+        await switchOff('review');
+        return TRACED;
+      },
+    });
+    expect(await runJobs()).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    // The job's stop check (K3), asked before Task check's own (K42), gives review's reason.
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
+      status: 'skipped',
+      reason: 'inactive',
+      detail: 'review_disabled',
+      requirements: null,
+      rows: null,
+      modelCalls: 2,
+    });
+    expect(check.finishedAt).not.toBeNull();
+    expect(loggedFor('Task check ended', checkId)).toEqual([
+      [
+        'info',
+        { checkId, status: 'skipped', reason: 'inactive', detail: 'review_disabled' },
+        'Task check ended',
+      ],
+    ]);
+    expect(await decorationsOf(analysisId)).toHaveLength(1);
+  });
+
+  it('a provider changed while Check again traces ends the check skipped inactive', async () => {
+    const { analysisId, branchId } = await reviewed();
+    expect(await checkAgain(branchId)).toBe('queued');
+    const { id: checkId } = await checkOf(analysisId);
+    await forgetDecorations();
+    const from = llm.requests.length;
+    // The instance moves to another model while the trace answers, with consents that name it:
+    // review and Task check are still on, but not with the provider the job began with (R10).
+    answering(2, {
+      ...CHECKED,
+      'task-trace': async () => {
+        await switchReviewOn(h.ctx.db, {
+          secretKey: h.ctx.config.secretKey,
+          fake: llm,
+          organizationId: h.organizationId,
+          userId: h.ctx.adminId,
+          taskCheck: true,
+          over: {
+            pricing: null,
+            provider: { ...configuredProvider(h.ctx.config.secretKey, llm), model: 'other-model' },
+          },
+        });
+        return TRACED;
+      },
+    });
+    expect(await runJobs()).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
+      status: 'skipped',
+      reason: 'inactive',
+      detail: 'provider_changed',
+      requirements: null,
+      rows: null,
+      modelCalls: 2,
+    });
+    expect(loggedFor('Task check ended', checkId)).toEqual([
+      [
+        'info',
+        { checkId, status: 'skipped', reason: 'inactive', detail: 'provider_changed' },
+        'Task check ended',
+      ],
+    ]);
+  });
+
+  it('a server stop after Check again started ends the check failed internal', async () => {
+    const { analysisId, branchId } = await reviewed();
+    expect(await checkAgain(branchId)).toBe('queued');
+    const { id: checkId } = await checkOf(analysisId);
+    await forgetDecorations();
+    const from = llm.requests.length;
+    // The server starts stopping while the trace answers, once the check has started (K43).
+    const stop = new AbortController();
+    answering(2, {
+      ...CHECKED,
+      'task-trace': () => {
+        stop.abort();
+        return TRACED;
+      },
+    });
+    expect(await runJobs({ shutdown: stop.signal })).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    // The check did not finish (K3): it is not left running, and no job comes again for it.
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
+      status: 'failed',
+      reason: 'internal',
+      detail: null,
+      requirements: null,
+      rows: null,
+    });
+    expect(check.startedAt).not.toBeNull();
+    expect(check.finishedAt).not.toBeNull();
+    expect(loggedFor('Task check ended', checkId)).toEqual([
+      ['info', { checkId, status: 'failed', reason: 'internal' }, 'Task check ended'],
+    ]);
+    // The stop's end, not an error's.
+    expect(loggedFor('Task check failed', checkId)).toEqual([]);
+    expect(await queuedCheckJobsOf(checkId)).toEqual([]);
+    expect(await decorationsOf(analysisId)).toHaveLength(1);
   });
 });
