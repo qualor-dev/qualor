@@ -226,7 +226,9 @@ export class TaskCheckSection {
       this.organizationId();
       untracked(() => {
         this.generation++;
+        // A read still in flight is dropped, and its end no longer resets the loading.
         this.pickerReads++;
+        this.pickerLoading.set(false);
         this.mode.set(null);
         this.asked.set(null);
         this.error.set(null);

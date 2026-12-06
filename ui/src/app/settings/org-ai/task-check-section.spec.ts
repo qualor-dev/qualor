@@ -19,6 +19,7 @@ import { TaskCheckSection } from './task-check-section';
 
 const ROUTE = `/api/v0/organizations/${ORG_ID}/ai/review/task-check`;
 const JIRA_ROUTE = `/api/v0/organizations/${ORG_ID}/ai/review/jira-projects`;
+const OTHER_ID = '0190a6c2-0000-7000-8000-000000000002';
 
 const A = { host: 'llm.example.com', model: 'gpt-review', models: ['gpt-review'] };
 const B = { host: 'llm2.example.com:8443', model: 'gpt-next', models: ['gpt-next'] };
@@ -509,6 +510,40 @@ describe('TaskCheckSection (Task check, TC-3 Task 9)', () => {
     await click(fixture, button(dialog(root), 'Switch on and send task text to llm.example.com'));
     expect(dialog(root).open).toBe(true);
     expect(dialog(root).querySelector('.alert-warn')).toBeNull();
+  });
+
+  it('a Jira read still loading when the organisation changes leaves the next dialog confirmable', async () => {
+    const { server, fake } = setup({
+      ...OPTIONS,
+      organizations: {
+        [ORG_ID]: { enabled: true, consentFor: A },
+        [OTHER_ID]: { enabled: true, consentFor: A },
+      },
+    });
+    // Default's read of its Jira projects is held back until the organisation has changed.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.on('GET', JIRA_ROUTE, async () => {
+      await held;
+      return { body: { items: [], mapped: [] } };
+    });
+    const { fixture, root } = await render(fake);
+    await click(fixture, button(root, 'Switch on'));
+    // The other organisation has no Jira connection: its dialog reads no Jira projects.
+    fake.jiraSite = null;
+    fixture.componentRef.setInput('organizationId', OTHER_ID);
+    fixture.componentRef.setInput('review', fake.answer(OTHER_ID));
+    await settle(fixture);
+    // Default's answer comes in late, for an organisation no longer shown.
+    release();
+    await settle(fixture);
+    await click(fixture, button(root, 'Switch on'));
+    const confirm = button(dialog(root), 'Switch on and send task text to llm.example.com');
+    expect(confirm?.getAttribute('aria-disabled')).toBeNull();
+    await click(fixture, confirm);
+    expect(
+      server.requestsTo('PUT', `/api/v0/organizations/${OTHER_ID}/ai/review/task-check`),
+    ).toHaveLength(1);
   });
 
   it('names the AI settings problem when AI is no longer allowed', async () => {
