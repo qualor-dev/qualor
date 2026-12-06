@@ -509,6 +509,7 @@ export function problemCode(err: ScmError): TestProblemCode {
     case 'stale':
     case 'other':
     case 'not_installed':
+    case 'unsupported':
       return 'http_error';
   }
 }

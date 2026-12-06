@@ -22,6 +22,7 @@ import {
   MAX_THREAD_PAGES,
   RESOLVE_THREAD_MUTATION,
   REVIEW_THREADS_QUERY,
+  TASK_READ_PERMISSIONS,
   UNRESOLVE_THREAD_MUTATION,
   type GitHubClientOptions,
 } from './client';
@@ -137,6 +138,41 @@ describe('GitHub REST client (github.md §4–§6)', () => {
         patch: '@@ -0,0 +1 @@\n+x',
       })),
     });
+    fake.addRepository({
+      id: 12,
+      owner: 'acme',
+      name: 'noissues',
+      installationId: 782,
+      permissions: { checks: 'write', metadata: 'read', pull_requests: 'write' },
+    });
+    fake.addPull(424242, {
+      number: 9,
+      title: 'No description',
+      state: 'open',
+      headSha: SHA,
+      baseSha: 'b'.repeat(40),
+      body: null,
+      files: [],
+    });
+    fake.addPull(424242, {
+      number: 8,
+      title: 'Refund limits, with a task',
+      state: 'open',
+      headSha: SHA,
+      baseSha: 'b'.repeat(40),
+      body: 'Closes #12',
+      files: [],
+      closingIssues: [
+        { number: 12, title: 'Daily limit', body: 'Refunds above 500 EUR.' },
+        { number: 13, title: 'Weekly limit', body: '' },
+        {
+          number: 31,
+          title: 'Document it',
+          body: 'In the docs repository.',
+          repository: { id: 424299, nameWithOwner: 'acme/docs' },
+        },
+      ],
+    });
   });
   afterAll(() => fake.close());
   beforeEach(() => fake.clearRequests());
@@ -165,6 +201,135 @@ describe('GitHub REST client (github.md §4–§6)', () => {
       'GET /repos/acme/api/installation',
       'GET /repos/acme/api',
     ]);
+  });
+
+  describe('the task read (the text and closing issues of a pull request)', () => {
+    /** The permissions each token request of the requests so far asked for. */
+    const asked = () =>
+      fake.requests
+        .filter((r) => r.path.endsWith('/access_tokens'))
+        .map((r) => (JSON.parse(r.body) as { permissions?: unknown }).permissions);
+    const GRAPHQL = /^\/api\/graphql$/;
+    const reader = async () => {
+      const client = clientFor();
+      await client.useRepository(REPO, { taskRead: true });
+      return client;
+    };
+    const unsupportedField = {
+      message: "Field 'closingIssuesReferences' doesn't exist on type 'PullRequest'",
+      extensions: {
+        code: 'undefinedField',
+        typeName: 'PullRequest',
+        fieldName: 'closingIssuesReferences',
+      },
+    };
+
+    it('a task-read token asks for metadata, pull requests and issues read only', async () => {
+      await reader();
+      expect(asked()).toEqual([{ metadata: 'read', pull_requests: 'read', issues: 'read' }]);
+      expect(TASK_READ_PERMISSIONS).toEqual({
+        metadata: 'read',
+        pull_requests: 'read',
+        issues: 'read',
+      });
+    });
+
+    it('the decoration token never asks for issues', async () => {
+      await clientFor().useRepository(REPO);
+      await clientFor().useRepository(REPO, { ciSetup: true });
+      const requests = asked();
+      expect(requests).toHaveLength(2);
+      for (const permissions of requests) expect(permissions).not.toHaveProperty('issues');
+    });
+
+    it('an installation without Issues answers the task-read token with permission_missing', async () => {
+      const refused = await failure(
+        clientFor().useRepository({ owner: 'acme', repo: 'noissues' }, { taskRead: true }),
+      );
+      expect([refused.kind, refused.status, refused.reason]).toEqual([
+        'auth',
+        422,
+        'permission_missing',
+      ]);
+      // The decoration token of the same installation still works.
+      const repo = await clientFor().useRepository({ owner: 'acme', repo: 'noissues' });
+      expect(repo.id).toBe(12);
+    });
+
+    it('caches the task-read token under its own key, apart from the decoration token', async () => {
+      const tokens = new InstallationTokenCache(() => clock);
+      await clientFor({ tokens }).useRepository(REPO);
+      await clientFor({ tokens }).useRepository(REPO, { taskRead: true });
+      await clientFor({ tokens }).useRepository(REPO, { taskRead: true });
+      await clientFor({ tokens }).useRepository(REPO);
+      expect(asked()).toEqual([{ ...BASE_PERMISSIONS, contents: 'write' }, TASK_READ_PERMISSIONS]);
+    });
+
+    it('closingIssues returns each node with its repository id and name, at most first', async () => {
+      const client = await reader();
+      fake.clearRequests();
+      const all = await client.closingIssues('8', 10);
+      expect(all.repositoryId).toBe(424242);
+      expect(all.issues.map((i) => [i.number, i.repositoryId, i.repository])).toEqual([
+        [12, 424242, 'acme/api'],
+        [13, 424242, 'acme/api'],
+        [31, 424299, 'acme/docs'],
+      ]);
+      expect(all.issues[0]).toEqual({
+        number: 12,
+        title: 'Daily limit',
+        body: 'Refunds above 500 EUR.',
+        url: expect.stringMatching(/\/acme\/api\/issues\/12$/),
+        repositoryId: 424242,
+        repository: 'acme/api',
+      });
+      const two = await client.closingIssues('8', 2);
+      expect(two.issues.map((i) => i.number)).toEqual([12, 13]);
+      const [first] = fake.requests;
+      expect(JSON.parse(first!.body)).toMatchObject({
+        variables: { owner: 'acme', name: 'api', number: 8, first: 10 },
+      });
+      expect(first?.body).toContain('query QualorClosingIssues');
+    });
+
+    it('closingIssues is not_found for a pull request that is not there, and refuses a bad id', async () => {
+      const client = await reader();
+      expect((await failure(client.closingIssues('999', 10))).kind).toBe('not_found');
+      expect((await failure(client.closingIssues('x', 10))).reason).toBe('invalid_input');
+    });
+
+    it('pullRequest returns the body, null when GitHub sends none', async () => {
+      const client = clientFor();
+      await client.useRepository(REPO);
+      expect((await client.pullRequest('8')).body).toBe('Closes #12');
+      expect((await client.pullRequest('9')).body).toBeNull();
+      // Left out of the fake's pull request: the recorded answer's.
+      expect((await client.pullRequest('7')).body).toBe('Adds refund limits.');
+    });
+
+    it('tells FORBIDDEN, an undefined field and anything else apart', async () => {
+      const client = await reader();
+      const answered = (error: Record<string, unknown>) =>
+        fake.inject('POST', GRAPHQL, { status: 200, body: { errors: [error] } });
+      answered({ type: 'FORBIDDEN', message: 'Resource not accessible by integration' });
+      const forbidden = await failure(client.closingIssues('8', 10));
+      expect([forbidden.kind, forbidden.status, forbidden.reason]).toEqual([
+        'auth',
+        200,
+        'permission_missing',
+      ]);
+      // An older GitHub Enterprise Server: no closingIssuesReferences, an error without a type.
+      answered(unsupportedField);
+      const old = await failure(client.closingIssues('8', 10));
+      expect([old.kind, old.status, old.reason]).toEqual(['bad_answer', 200, 'unsupported']);
+      // The same without extensions: recognised by the message.
+      answered({ message: unsupportedField.message });
+      expect((await failure(client.closingIssues('8', 10))).reason).toBe('unsupported');
+      // Any other error is as before.
+      answered({ message: 'Something else went wrong' });
+      const other = await failure(client.closingIssues('8', 10));
+      expect([other.kind, other.reason]).toEqual(['bad_answer', 'bad_answer']);
+    });
   });
 
   describe('what the installation grants the App (Contents: write, and the rest the Test lists)', () => {
@@ -2359,6 +2524,7 @@ describe('recorded shapes', () => {
       reviewCommentReply: 'pull_request_review_comment_reply',
       review: 'pull_request_review',
       reviewThreads: 'graphql_review_threads',
+      closingIssues: 'graphql_closing_issues',
       resolveThread: 'graphql_resolve_thread',
       collaboratorPermission: 'collaborator_permission',
     }),

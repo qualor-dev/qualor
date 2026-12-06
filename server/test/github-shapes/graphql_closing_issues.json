@@ -1,0 +1,27 @@
+{
+  "data": {
+    "repository": {
+      "databaseId": 424242,
+      "pullRequest": {
+        "closingIssuesReferences": {
+          "nodes": [
+            {
+              "number": 12,
+              "title": "Refunds above the daily limit go through",
+              "body": "Steps to reproduce:\n1. Refund 600 EUR twice in one day.\n\nExpected: the second refund is refused.",
+              "url": "https://github.com/acme/api/issues/12",
+              "repository": { "databaseId": 424242, "nameWithOwner": "acme/api" }
+            },
+            {
+              "number": 31,
+              "title": "Document the refund limit",
+              "body": "",
+              "url": "https://github.com/acme/docs/issues/31",
+              "repository": { "databaseId": 424299, "nameWithOwner": "acme/docs" }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

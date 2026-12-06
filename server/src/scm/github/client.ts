@@ -64,6 +64,17 @@ const CONTENTS_WRITE = { contents: 'write' } as const;
  * asked only where the installation grants it, like Contents.
  */
 const CI_PERMISSIONS = ['workflows', 'secrets'] as const;
+/**
+ * What the task read asks for (`useRepository(ref, { taskRead: true })`): read access to a pull
+ * request and to the issues it closes, and nothing else. It is a token of its own, never merged
+ * with {@link INSTALLATION_PERMISSIONS}, which never asks for `issues`: an App installed before
+ * the guide asked for Issues: read keeps decorating, and only the task read answers 422.
+ */
+export const TASK_READ_PERMISSIONS = {
+  metadata: 'read',
+  pull_requests: 'read',
+  issues: 'read',
+} as const;
 /** What a token needs to list the repositories of an installation. */
 const LISTING_PERMISSIONS = { metadata: 'read' } as const;
 
@@ -113,6 +124,22 @@ export const REVIEW_THREADS_QUERY = `query QualorReviewThreads($owner: String!, 
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes { id isResolved resolvedBy { login } comments(first: 1) { nodes { id } } }
+      }
+    }
+  }
+}`;
+/**
+ * The issues a pull request closes, first `$first` of them, each with the database id and name of
+ * its repository (the caller keeps only those of the pull request's own repository) and the
+ * repository's own id. `closingIssuesReferences` is missing on an older GitHub Enterprise Server:
+ * its answer is an `undefinedField` error (`graphqlFailure`).
+ */
+export const CLOSING_ISSUES_QUERY = `query QualorClosingIssues($owner: String!, $name: String!, $number: Int!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: $first) {
+        nodes { number title body url repository { databaseId nameWithOwner } }
       }
     }
   }
@@ -215,6 +242,8 @@ const pullRequest = z.looseObject({
   number: z.number().int(),
   state: z.string(),
   title: z.string(),
+  /** The description; null when the pull request has none. */
+  body: z.string().nullable().default(null),
   html_url: z.string(),
   head: z.looseObject({ sha, ref: z.string() }),
   base: z.looseObject({ ref: z.string() }),
@@ -295,8 +324,37 @@ const errorBody = z.looseObject({ message: z.unknown().optional() });
 const graphqlAnswer = z.looseObject({
   data: z.unknown().optional(),
   errors: z
-    .array(z.looseObject({ type: z.string().optional(), message: z.unknown().optional() }))
+    .array(
+      z.looseObject({
+        type: z.string().optional(),
+        message: z.unknown().optional(),
+        /** GitHub's validation errors name their kind here (`undefinedField`), with no `type`. */
+        extensions: z.looseObject({ code: z.unknown().optional() }).nullish(),
+      }),
+    )
     .optional(),
+});
+const closingIssueNode = z.looseObject({
+  number: z.number().int(),
+  title: z.string(),
+  body: z.string().nullable(),
+  url: z.string(),
+  repository: z.looseObject({
+    databaseId: z.number().int().nullish(),
+    nameWithOwner: z.string(),
+  }),
+});
+const closingIssuesData = z.looseObject({
+  repository: z
+    .looseObject({
+      databaseId: z.number().int().nullish(),
+      pullRequest: z
+        .looseObject({
+          closingIssuesReferences: z.looseObject({ nodes: z.array(closingIssueNode.nullable()) }),
+        })
+        .nullable(),
+    })
+    .nullable(),
 });
 const reviewThreadNode = z.looseObject({
   id: z.string().min(1),
@@ -350,8 +408,22 @@ export const GITHUB_SHAPES = {
   review,
   reviewThreads: z.looseObject({ data: reviewThreadsData }),
   resolveThread: z.looseObject({ data: resolveThreadData }),
+  closingIssues: z.looseObject({ data: closingIssuesData }),
   collaboratorPermission,
 } as const;
+
+/** An issue a pull request closes, as the task read has it. */
+export interface GitHubClosingIssue {
+  number: number;
+  title: string;
+  /** Empty when GitHub has none. */
+  body: string;
+  url: string;
+  /** The database id of the issue's repository; null when GitHub names none. */
+  repositoryId: number | null;
+  /** The issue's repository as `owner/name`. */
+  repository: string;
+}
 
 /** A pull request's review thread as Qualor reads it (ruling R6). */
 export interface GitHubReviewThread {
@@ -567,7 +639,7 @@ function githubMessage(body: Buffer, secrets: readonly string[]): string | null 
  * (`providerMessage`).
  */
 function graphqlFailure(
-  error: { type?: string; message?: unknown },
+  error: { type?: string; message?: unknown; extensions?: { code?: unknown } | null },
   secrets: readonly string[],
   headers: IncomingHttpHeaders,
   nowMs: number,
@@ -594,9 +666,24 @@ function graphqlFailure(
         providerMessage,
       });
     default:
-      return new ScmError('bad_answer', GITHUB_TEXT.badAnswer, { status: 200, providerMessage });
+      return new ScmError('bad_answer', GITHUB_TEXT.badAnswer, {
+        status: 200,
+        ...(undefinedField(error) ? { reason: 'unsupported' as const } : {}),
+        providerMessage,
+      });
   }
 }
+
+/**
+ * A field the GraphQL schema lacks (an older GitHub Enterprise Server without
+ * `closingIssuesReferences`): HTTP 200 and an error with no `type` but `extensions.code`
+ * `undefinedField`, or, without `extensions`, the message "Field 'x' doesn't exist on type 'Y'".
+ */
+function undefinedField(error: { message?: unknown; extensions?: { code?: unknown } | null }) {
+  if (error.extensions?.code !== undefined) return error.extensions.code === 'undefinedField';
+  return typeof error.message === 'string' && UNDEFINED_FIELD_MESSAGE.test(error.message);
+}
+const UNDEFINED_FIELD_MESSAGE = /^Field '[^']{1,100}' doesn't exist on type '[^']{1,100}'/;
 
 /**
  * Whether `err` is GraphQL's FORBIDDEN (`graphqlFailure`): the one `auth` failure that comes with
@@ -1027,11 +1114,14 @@ export class GitHubClient {
    * (cached), then `GET /repos/{owner}/{repo}`. The token asks for Contents (write) too where the
    * installation grants it, never elsewhere: GitHub would refuse the token. Every later call of
    * this client is on this repository. With `ciSetup` it asks for Workflows and Secrets (write)
-   * too, where the installation grants them; without it the request is as it always was.
+   * too, where the installation grants them; without it the request is as it always was. With
+   * `taskRead` the token asks for exactly {@link TASK_READ_PERMISSIONS}, never merged with the
+   * rest and cached under its own key: an installation without Issues refuses it (a 422, reason
+   * `permission_missing`), and the client cannot resolve threads.
    */
   async useRepository(
     ref: GitHubRepoRef,
-    options: { ciSetup?: boolean } = {},
+    options: { ciSetup?: boolean; taskRead?: boolean } = {},
   ): Promise<GitHubRepository> {
     // Checked here too, not only where the mapping is saved: no dot segment or slash reaches a path.
     const dotSegment = (part: string) => part === '.' || part === '..';
@@ -1061,27 +1151,29 @@ export class GitHubClient {
     }
     this.#installationId = found.id;
     this.#access = installationAccessOf(found);
-    this.#contents = this.#access.permissions['contents'] === 'write';
+    this.#contents = options.taskRead !== true && this.#access.permissions['contents'] === 'write';
     const granted = this.#access.permissions;
-    this.#permissions = {
-      ...INSTALLATION_PERMISSIONS,
-      ...(this.#contents ? CONTENTS_WRITE : {}),
-      ...(options.ciSetup
-        ? Object.fromEntries(
-            CI_PERMISSIONS.filter((name) => granted[name] === 'write').map((name) => [
-              name,
-              'write',
-            ]),
-          )
-        : {}),
-    };
+    this.#permissions = options.taskRead
+      ? { ...TASK_READ_PERMISSIONS }
+      : {
+          ...INSTALLATION_PERMISSIONS,
+          ...(this.#contents ? CONTENTS_WRITE : {}),
+          ...(options.ciSetup
+            ? Object.fromEntries(
+                CI_PERMISSIONS.filter((name) => granted[name] === 'write').map((name) => [
+                  name,
+                  'write',
+                ]),
+              )
+            : {}),
+        };
     this.#tokenKey = tokenCacheKey({
       connectionId: this.#connection.connectionId,
       credentials: this.#connection.credentials,
       installationId: found.id,
       repo: `${ref.owner}/${ref.repo}`,
       contents: this.#contents,
-      ...(options.ciSetup ? { permissions: this.#permissions } : {}),
+      ...(options.ciSetup || options.taskRead ? { permissions: this.#permissions } : {}),
     });
     this.#token = this.tokens.get(this.#tokenKey);
     if (this.#token === null) await this.issueToken();
@@ -1775,6 +1867,46 @@ export class GitHubClient {
       if (positionRefused(err)) return 'position_rejected';
       throw err;
     }
+  }
+
+  /**
+   * The issues the pull request closes, at most `first` (GraphQL `closingIssuesReferences`),
+   * with the repository's own id. A pull request or repository that is not there is `not_found`.
+   * A failed operation keeps `graphqlFailure`'s distinctions: FORBIDDEN is `auth` with reason
+   * `permission_missing`, an older GitHub Enterprise Server without the field is `bad_answer`
+   * with reason `unsupported`.
+   */
+  async closingIssues(
+    number: string,
+    first: number,
+  ): Promise<{ repositoryId: number | null; issues: GitHubClosingIssue[] }> {
+    const pull = Number(this.number(number));
+    if (pull > GRAPHQL_MAX_INT) throw this.invalid(GITHUB_TEXT.prNumber);
+    if (!Number.isInteger(first) || first < 1 || first > 100) throw this.invalid(GITHUB_TEXT.id);
+    const { owner, repo } = this.repoRef();
+    const data = await this.graphql(
+      CLOSING_ISSUES_QUERY,
+      { owner, name: repo, number: pull, first },
+      closingIssuesData,
+      false,
+    );
+    const found = data.repository?.pullRequest?.closingIssuesReferences;
+    if (found === undefined || data.repository === null) {
+      throw new ScmError('not_found', GITHUB_TEXT.notFound, { status: 200, reason: 'http' });
+    }
+    const issues: GitHubClosingIssue[] = [];
+    for (const node of found.nodes) {
+      if (node === null || issues.length >= first) continue;
+      issues.push({
+        number: node.number,
+        title: node.title,
+        body: node.body ?? '',
+        url: node.url,
+        repositoryId: node.repository.databaseId ?? null,
+        repository: node.repository.nameWithOwner,
+      });
+    }
+    return { repositoryId: data.repository.databaseId ?? null, issues };
   }
 
   /** One page of a pull request's review threads, after the cursor `after`. */

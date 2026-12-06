@@ -137,9 +137,21 @@ export interface FakeFile {
   /** Absent for a binary or too-large file. */
   patch?: string;
 }
+/** An issue a pull request closes (`closingIssuesReferences`), of the pull request's repository unless said. */
+export interface FakeClosingIssue {
+  number: number;
+  title: string;
+  body: string;
+  /** Another repository's issue: its database id and `owner/name`. */
+  repository?: { id: number; nameWithOwner: string };
+}
 export interface FakePull {
   number: number;
   title: string;
+  /** What `GET /pulls/{n}` says as `body`: the recorded one when left out, null for none. */
+  body?: string | null;
+  /** The issues the pull request closes, in the order GitHub lists them; none when left out. */
+  closingIssues?: FakeClosingIssue[];
   state: 'open' | 'closed';
   /** A draft pull request; false when left out. */
   draft?: boolean;
@@ -1188,6 +1200,70 @@ export async function createFakeGitHub(
     });
   };
 
+  /**
+   * The `QualorClosingIssues` operation: the issues a pull request closes. Needs `pull_requests`
+   * and `issues` read, as GitHub's, which answers FORBIDDEN without either.
+   */
+  const closingIssuesOperation = (
+    { answer, invalid }: ReturnType<typeof graphqlReplies>,
+    { visible, may, forbidden }: ReturnType<typeof graphqlAccess>,
+    variables: Record<string, unknown>,
+  ) => {
+    const { owner, name, number, first } = variables;
+    if (!isText(owner)) return invalid('owner', 'String!', owner);
+    if (!isText(name)) return invalid('name', 'String!', name);
+    if (!isInt(number)) return invalid('number', 'Int!', number);
+    if (!isInt(first)) return invalid('first', 'Int!', first);
+    const repo = repos.get(`${owner}/${name}`.toLowerCase());
+    if (!visible(repo))
+      return answer(
+        { repository: null },
+        {
+          type: 'NOT_FOUND',
+          path: ['repository'],
+          message: `Could not resolve to a Repository with the name '${owner}/${name}'.`,
+        },
+      );
+    if (!may('pull_requests', 'read') || !may('issues', 'read'))
+      return answer({ repository: null }, forbidden(['repository']));
+    const pull = pulls.get(`${repo.id}#${number}`);
+    if (!pull)
+      return answer(
+        { repository: { databaseId: repo.id, pullRequest: null } },
+        {
+          type: 'NOT_FOUND',
+          path: ['repository', 'pullRequest'],
+          message: `Could not resolve to a PullRequest with the number of ${number}.`,
+        },
+      );
+    if (first < 1 || first > 100)
+      return answer(undefined, {
+        message: `Requesting ${first} records on the closingIssuesReferences connection is not allowed.`,
+      });
+    return answer({
+      repository: {
+        databaseId: repo.id,
+        pullRequest: {
+          closingIssuesReferences: {
+            nodes: (pull.closingIssues ?? []).slice(0, first).map((i) => {
+              const where = i.repository ?? {
+                id: repo.id,
+                nameWithOwner: `${repo.owner}/${repo.name}`,
+              };
+              return {
+                number: i.number,
+                title: i.title,
+                body: i.body,
+                url: `${webBase()}/${where.nameWithOwner}/issues/${i.number}`,
+                repository: { databaseId: where.id, nameWithOwner: where.nameWithOwner },
+              };
+            }),
+          },
+        },
+      },
+    });
+  };
+
   /** The `QualorResolveThread` and `QualorUnresolveThread` operations. */
   const threadResolutionOperation = (
     { answer, invalid }: ReturnType<typeof graphqlReplies>,
@@ -1263,7 +1339,9 @@ export async function createFakeGitHub(
     const access = graphqlAccess(grant);
     const operation = /^\s*(?:query|mutation)\s+(\w+)/.exec(query)?.[1];
     // GitHub validates the whole document first: a field the schema lacks fails it, with no data.
-    const unknownField = UNKNOWN_COMMENT_FIELD.exec(query)?.[1];
+    // (A comment's id fields: the closing issues document asks for a repository's `databaseId`.)
+    const unknownField =
+      operation === 'QualorClosingIssues' ? undefined : UNKNOWN_COMMENT_FIELD.exec(query)?.[1];
     if (unknownField !== undefined)
       return answer(undefined, {
         message: `Field '${unknownField}' doesn't exist on type 'PullRequestReviewComment'`,
@@ -1275,6 +1353,9 @@ export async function createFakeGitHub(
       });
     if (operation === 'QualorReviewThreads') {
       return reviewThreadsOperation(replies, access, query, variables);
+    }
+    if (operation === 'QualorClosingIssues') {
+      return closingIssuesOperation(replies, access, variables);
     }
     if (operation === 'QualorResolveThread' || operation === 'QualorUnresolveThread') {
       return threadResolutionOperation(replies, access, operation, variables);
@@ -1986,6 +2067,7 @@ export async function createFakeGitHub(
         ...githubShape('pull_request'),
         number: pull.number,
         title: pull.title,
+        ...(pull.body === undefined ? {} : { body: pull.body }),
         state: pull.state,
         draft: pull.draft ?? false,
         merged: pull.merged ?? false,

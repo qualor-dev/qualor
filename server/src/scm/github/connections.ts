@@ -81,6 +81,7 @@ function problemCode(err: ScmError): TestProblemCode {
     case 'token_endpoint_error':
     case 'sign_in_required':
     case 'html_answer':
+    case 'unsupported':
       return 'http_error';
   }
 }

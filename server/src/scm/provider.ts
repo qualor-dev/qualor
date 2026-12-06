@@ -18,7 +18,8 @@ export type ScmErrorKind =
  * `token_endpoint_timeout` and `token_endpoint_error` (its token request failed in transport, ran
  * out of time, or got an error answer), `sign_in_required` (TF401444: the
  * identity is not a member of the organisation or has no access level), `html_answer` (a 3xx, or
- * a 2xx HTML page: a sign-in page, so the credential was refused).
+ * a 2xx HTML page: a sign-in page, so the credential was refused). GitHub only: `unsupported` (a
+ * GraphQL field the server's schema lacks, an older GitHub Enterprise Server: the answer is `bad_answer`).
  */
 export type ScmErrorReason =
   | 'not_public'
@@ -37,6 +38,7 @@ export type ScmErrorReason =
   | 'token_endpoint_error'
   | 'sign_in_required'
   | 'html_answer'
+  | 'unsupported'
   | 'stale'
   | 'other';
 
