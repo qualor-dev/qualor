@@ -523,7 +523,6 @@
 
       <q-task-check-section
         [organizationId]="org.currentId() ?? ''"
-        [organizationName]="orgName()"
         [review]="settings"
         [coveredProjects]="coveredProjects()"
         (changed)="current.set($event)"

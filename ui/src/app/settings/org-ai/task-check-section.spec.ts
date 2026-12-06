@@ -66,7 +66,6 @@ function setup(options: FakeAiReviewOptions = OPTIONS): { server: FakeServer; fa
 async function render(fake: FakeAiReview, covered: number | null = 2) {
   const fixture = TestBed.createComponent(TaskCheckSection);
   fixture.componentRef.setInput('organizationId', ORG_ID);
-  fixture.componentRef.setInput('organizationName', 'Default');
   fixture.componentRef.setInput('review', fake.answer(ORG_ID));
   fixture.componentRef.setInput('coveredProjects', covered);
   const emitted: OrgAiReview[] = [];

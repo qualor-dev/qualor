@@ -82,7 +82,6 @@ export class TaskCheckSection {
   private readonly locale = inject(LOCALE_ID);
 
   readonly organizationId = input.required<string>();
-  readonly organizationName = input.required<string>();
   /** The saved `GET /ai/review` answer, never unsaved edits. */
   readonly review = input.required<OrgAiReview>();
   /** The projects AI review runs for (those it can review); null until the page knows them. */
