@@ -1,5 +1,5 @@
 import { compareCodeUnits } from '@qualor/shared';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Executor } from '../db/client';
 import { projectJiraSettings, projects, scmConnections } from '../db/schema';
@@ -141,21 +141,28 @@ export async function taskCheckAnswer(
 }
 
 /**
- * The Jira projects that Qualor projects of the organisation are mapped to, once each, sorted by
- * key: what the Task check dialog pre-ticks while the list was never chosen (R9).
+ * The Jira projects that Qualor projects of the organisation are mapped to, once each by id, sorted
+ * by key: what the Task check dialog pre-ticks while the list was never chosen (R9). Two mappings
+ * of one Jira project may name it differently (saved before and after a rename in Jira): the one
+ * saved last gives its key and name.
  */
 export async function mappedJiraProjects(
   db: Executor,
   organizationId: string,
 ): Promise<{ id: string; key: string; name: string }[]> {
   const rows = await db
-    .selectDistinct({
+    .selectDistinctOn([projectJiraSettings.jiraProjectId], {
       id: projectJiraSettings.jiraProjectId,
       key: projectJiraSettings.jiraProjectKey,
       name: projectJiraSettings.jiraProjectName,
     })
     .from(projectJiraSettings)
     .innerJoin(projects, eq(projects.id, projectJiraSettings.projectId))
-    .where(eq(projects.organizationId, organizationId));
+    .where(eq(projects.organizationId, organizationId))
+    .orderBy(
+      projectJiraSettings.jiraProjectId,
+      desc(projectJiraSettings.updatedAt),
+      projectJiraSettings.projectId,
+    );
   return rows.sort((a, b) => compareCodeUnits(a.key, b.key) || compareCodeUnits(a.id, b.id));
 }

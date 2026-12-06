@@ -379,6 +379,27 @@ describe('Task check settings, the Jira project picker and the audit (TC-3)', ()
         });
       }
     });
+
+    it('lists a Jira project once when two Qualor projects stored different names for it', async () => {
+      fake.addProject({ id: '10003', key: 'DEF', name: 'Delta' });
+      await connectJira(h, fake);
+      try {
+        const four = await h.project('TC-FOUR');
+        const five = await h.project('TC-FIVE');
+        await mapJira(h, four.id, { jiraProject: { id: '10003', key: 'DEF', name: 'Delta' } });
+        // Saved later, once the project was renamed in Jira: the latest mapping names it.
+        await mapJira(h, five.id, { jiraProject: { id: '10003', key: 'DEF', name: 'Delta Ops' } });
+        const res = await call('GET', '/jira-projects?query=DEF');
+        expect(res.statusCode, res.body).toBe(200);
+        expect(res.json().mapped).toEqual([{ id: '10003', key: 'DEF', name: 'Delta Ops' }]);
+      } finally {
+        await h.ctx.app.inject({
+          method: 'DELETE',
+          url: `/api/v0/organizations/${org}/jira`,
+          headers: h.orgAdmin.headers,
+        });
+      }
+    });
   });
 
   it('a PUT that changes nothing records no audit event', async () => {
