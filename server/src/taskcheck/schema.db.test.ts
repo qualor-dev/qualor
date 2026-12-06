@@ -39,6 +39,7 @@ function reasonsAllowedFor(status: TaskCheckStatus): readonly (string | null)[] 
 
 describe('task_checks (migration 0039_task_checks)', () => {
   let t: TestDatabase;
+  let organizationId: string;
   let projectId: string;
   let branchId: string;
 
@@ -70,7 +71,7 @@ describe('task_checks (migration 0039_task_checks)', () => {
 
   beforeAll(async () => {
     t = await createTestDatabase();
-    const organizationId = first(
+    organizationId = first(
       await t.db.insert(organizations).values({ key: 'tc', name: 'TC' }).returning(),
     ).id;
     projectId = first(
@@ -159,12 +160,56 @@ describe('task_checks (migration 0039_task_checks)', () => {
     );
     const linked = await check({ runId: reviewRun.id });
     const carrying = await check({ carriedFrom: linked.id });
+    expect(linked.runId).toBe(reviewRun.id);
     await t.db.delete(reviewRuns).where(eq(reviewRuns.id, reviewRun.id));
+    const keptRows = await t.db.select().from(taskChecks).where(eq(taskChecks.id, linked.id));
+    expect(first(keptRows).runId).toBeNull();
     await t.db.delete(taskChecks).where(eq(taskChecks.id, linked.id));
     const rows = await t.db.select().from(taskChecks).where(eq(taskChecks.id, carrying.id));
     expect(first(rows).carriedFrom).toBeNull();
-    const kept = await check({ runId: null });
-    expect(kept.runId).toBeNull();
+  });
+
+  it('deleting the branch, or the project, deletes its checks', async () => {
+    const idsOf = async (ids: string[]) =>
+      (await t.db.select({ id: taskChecks.id }).from(taskChecks).where(inArray(taskChecks.id, ids)))
+        .map((row) => row.id)
+        .sort();
+    const own = first(
+      await t.db
+        .insert(projects)
+        .values({ organizationId, key: 'tc/own', name: 'own' })
+        .returning(),
+    ).id;
+    const ownBranch = first(
+      await t.db
+        .insert(branches)
+        .values({ projectId: own, kind: 'merge_request', name: '1' })
+        .returning(),
+    ).id;
+    const otherBranch = first(
+      await t.db
+        .insert(branches)
+        .values({ projectId: own, kind: 'merge_request', name: '2' })
+        .returning(),
+    ).id;
+    const make = async (branch: string) => {
+      const analysis = first(await t.db.insert(analyses).values({ projectId: own }).returning()).id;
+      return first(
+        await t.db
+          .insert(taskChecks)
+          .values({ projectId: own, branchId: branch, analysisId: analysis })
+          .returning(),
+      ).id;
+    };
+    const onFirst = await make(ownBranch);
+    const onSecond = await make(otherBranch);
+    expect(await idsOf([onFirst, onSecond])).toEqual([onFirst, onSecond].sort());
+
+    await t.db.delete(branches).where(eq(branches.id, ownBranch));
+    expect(await idsOf([onFirst, onSecond])).toEqual([onSecond]);
+
+    await t.db.delete(projects).where(eq(projects.id, own));
+    expect(await idsOf([onFirst, onSecond])).toEqual([]);
   });
 
   it('detail over 200 characters is refused', async () => {
