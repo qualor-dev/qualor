@@ -631,6 +631,88 @@ describe('Kotlin file and bracketed annotations (Ruling PF42)', () => {
   });
 });
 
+describe('a tool prefix and a list target in the marker text (Ruling PF45)', () => {
+  const placed = async (grammar: GrammarId, source: string) =>
+    (await scan(grammar, source)).map((m) => [m.text, m.before]);
+
+  it('a noqa marker starts at a `ruff:` or `flake8:` prefix right before it', async () => {
+    expect(await scan('python', lines('import os', 'x = 1  # ruff: noqa: E501'))).toEqual([
+      {
+        text: 'ruff: noqa: E501',
+        line: 2,
+        kind: 'comment',
+        hides: 'findings',
+        before: 'x = 1  # ',
+      },
+    ]);
+    expect(await placed('python', '# flake8:noqa')).toEqual([['flake8:noqa', '# ']]);
+    // In any case, as the keyword.
+    expect(await placed('python', '# Ruff: NOQA')).toEqual([['Ruff: NOQA', '# ']]);
+    // Words between the prefix and the keyword, or a prefix inside a longer word, leave it out.
+    expect(await placed('python', '# ruff: see noqa')).toEqual([['noqa', '# ruff: see ']]);
+    expect(await placed('python', '# myruff: noqa')).toEqual([['noqa', '# myruff: ']]);
+  });
+
+  it("a C# attribute's text holds its list's target", async () => {
+    const texts = async (...rows: string[]) =>
+      (await scan('csharp', lines(...rows))).map((m) => m.text);
+    expect(await texts('[assembly: SuppressMessage("Design", "CA1062")]', 'class Demo {}')).toEqual(
+      ['[assembly: SuppressMessage("Design", "CA1062")]'],
+    );
+    expect(
+      await texts('[module:', '    SuppressMessage("Design", "CA1062")]', 'class Demo {}'),
+    ).toEqual(['[module: SuppressMessage("Design", "CA1062")]']);
+    expect(
+      await texts(
+        'class Demo {',
+        '  [return: Obsolete, SuppressMessage("Style", "IDE0060")]',
+        '  int Run() => 1;',
+        '}',
+      ),
+    ).toEqual(['[return: SuppressMessage("Style", "IDE0060")]']);
+    expect(await texts('[SuppressMessage("Design", "CA1062")]', 'class Demo {}')).toEqual([
+      '[SuppressMessage("Design", "CA1062")]',
+    ]);
+  });
+
+  it('a prefix or a target is part of the directive', () => {
+    const comment = (text: string): Marker => ({
+      text,
+      line: 1,
+      kind: 'comment',
+      hides: 'findings',
+    });
+    const attribute = (text: string): Marker => ({
+      text,
+      line: 1,
+      kind: 'attribute',
+      hides: 'findings',
+    });
+    expect(reachOf(comment('ruff: noqa: E501, W291'))).toEqual({
+      directive: 'ruff: noqa',
+      rules: new Set(['E501', 'W291']),
+    });
+    expect(reachOf(comment('flake8: noqa'))).toEqual({ directive: 'flake8: noqa', rules: 'all' });
+    expect(reachOf(attribute('[assembly: SuppressMessage("Design", "CA1062")]'))).toEqual({
+      directive: 'assembly:SuppressMessage',
+      rules: new Set(['Design:CA1062']),
+    });
+    expect(reachOf(attribute('[return: ExcludeFromCodeCoverage]'))).toEqual({
+      directive: 'return:ExcludeFromCodeCoverage',
+      rules: 'all',
+    });
+    const covered = (old: Marker, edited: Marker) => {
+      const a = reachOf(old);
+      const b = reachOf(edited);
+      return a !== null && b !== null && covers(a, b);
+    };
+    expect(covered(comment('ruff: noqa: E501, W291'), comment('ruff: noqa: E501'))).toBe(true);
+    expect(covered(comment('noqa: E501, W291'), comment('ruff: noqa: E501'))).toBe(false);
+    const attr = 'SuppressMessage("Design", "CA1062")';
+    expect(covered(attribute(`[${attr}]`), attribute(`[assembly: ${attr}]`))).toBe(false);
+  });
+});
+
 describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
   const marker = (
     text: string,
@@ -954,7 +1036,8 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
         lines('package demo', '', 'func run() {', '\t_ = load() //nolint:errcheck', '}'),
       ),
     ).toEqual(['\t_ = load() //']);
-    expect(await before('python', lines('import os', '# ruff: noqa: E501'))).toEqual(['# ruff: ']);
+    // A `ruff:` prefix is part of the marker, not of the text before it (Ruling PF45).
+    expect(await before('python', lines('import os', '# ruff: noqa: E501'))).toEqual(['# ']);
     expect(await before('typescript', '// note: eslint-disable-next-line no-console')).toEqual([
       '// note: ',
     ]);

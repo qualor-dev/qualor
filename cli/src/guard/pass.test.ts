@@ -1059,6 +1059,30 @@ describe('markers edited in place or moved into another file (Rulings PF29, PF31
     expect(await found({ 'src/Demo.cs': edit })).toEqual([['src/Demo.cs', 1]]);
   });
 
+  it('a noqa given a `ruff:` prefix, its words the same, is new (Ruling PF45)', async () => {
+    const file = (comment: string) => rows('import os', `PATH = os.sep  ${comment}`);
+    const edit = [file('# noqa: E501'), file('# ruff: noqa: E501')];
+    const result = await guardFindings(edited({ 'src/demo.py': edit }), await testParsers());
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        message: 'This change adds a comment that hides findings: `ruff: noqa: E501`.',
+        location: { path: 'src/demo.py', startLine: 2 },
+      }),
+    ]);
+  });
+
+  it('a C# attribute given an assembly target, its words the same, is new (Ruling PF45)', async () => {
+    const attribute = 'SuppressMessage("Design", "CA1062")';
+    const edit = [csType(`[${attribute}]`), csType(`[assembly: ${attribute}]`)];
+    const result = await guardFindings(edited({ 'src/Demo.cs': edit }), await testParsers());
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        message: `This change adds an attribute that hides findings: \`[assembly: ${attribute}]\`.`,
+        location: { path: 'src/Demo.cs', startLine: 1 },
+      }),
+    ]);
+  });
+
   it('a C# attribute whose justification changed hides nothing new (Ruling PF37)', async () => {
     const edit = [
       csType('[SuppressMessage("Design", "CA1062", Justification = "a")]'),

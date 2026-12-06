@@ -9,7 +9,9 @@ import type { Hunk } from './types';
 export interface Marker {
   /**
    * The marker as written, blanks collapsed: base and head markers match by all of it. A
-   * `gitleaks:allow` marker is those words alone (Ruling PF41).
+   * `gitleaks:allow` marker is those words alone (Ruling PF41). A `noqa` marker starts at a `ruff:`
+   * or `flake8:` prefix, and a C# attribute is written with its list's target, as
+   * `[assembly: SuppressMessage(…)]` (Ruling PF45).
    */
   text: string;
   line: number;
@@ -114,10 +116,16 @@ interface CommentMarker {
   opensComment?: boolean;
 }
 
+/**
+ * Ruling PF45: a `ruff:` or `flake8:` right before `noqa` makes it file-wide, so it is part of the
+ * marker. Read in any case, as the keyword; the blank after its colon may be missing.
+ */
+const NOQA_PREFIX = String.raw`(?:${anyCase('ruff')}|${anyCase('flake8')}):\s*`;
+
 /** Markers whose spelling varies, from the tools' own documentation. */
 const COMMENT_PATTERNS: readonly CommentMarker[] = [
   // Ruff and flake8 read `noqa` in any case.
-  { pattern: anyCase('noqa'), hides: 'findings', wholeWord: true },
+  { pattern: `(?:${NOQA_PREFIX})?${anyCase('noqa')}`, hides: 'findings', wholeWord: true },
   // coverage.py searches each line for `#\s*(pragma|PRAGMA)[:\s]?\s*(no|NO)\s*(cover|COVER)`.
   {
     pattern: String.raw`${anyCase('pragma')}[:\s]?\s*${anyCase('no')}\s*${anyCase('cover')}`,
@@ -206,6 +214,21 @@ export function listBefore(
   if (list === null || !ATTRIBUTE_LISTS.has(list.type)) return undefined;
   const lead = lineBefore(text, list);
   return lead === undefined ? undefined : lead + text.slice(list.startIndex, attribute.startIndex);
+}
+
+/**
+ * Ruling PF45: the target of a C# attribute's list, as `assembly` in `[assembly: …]` or `return` in
+ * `[return: …]`. Undefined when the list has none.
+ */
+function listTarget(text: string, attribute: Node): string | undefined {
+  const list = attribute.parent;
+  if (list?.type === 'global_attribute') {
+    const target = list.children.find((c) => c.type === 'assembly' || c.type === 'module');
+    return target === undefined ? undefined : sourceOf(text, target);
+  }
+  if (list?.type !== 'attribute_list') return undefined;
+  const specifier = list.namedChildren.find((c) => c.type === 'attribute_target_specifier');
+  return specifier === undefined ? undefined : sourceOf(text, specifier).replace(/\s*:$/, '');
 }
 
 /**
@@ -352,10 +375,12 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
     const name = /^([\w.]+)/.exec(written)?.[1];
     const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
     if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
-    // The text is the attribute alone. An `assembly:` target, or another attribute before it in
-    // its list, is in `before`, on the attribute's line or above it.
+    // Ruling PF45: the text is the attribute with its list's target, `[assembly: …]`, which widens
+    // what it hides. Another attribute before it in its list is in `before`, with the target, on
+    // the attribute's line or above it.
+    const target = listTarget(text, node);
     return {
-      text: normalized(`[${written}]`),
+      text: normalized(target === undefined ? `[${written}]` : `[${target}: ${written}]`),
       line,
       kind: 'attribute',
       hides: simple === 'SuppressMessage' ? 'findings' : 'coverage',
@@ -615,7 +640,8 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
       ),
   ],
   [
-    /^(noqa)(?::\s*(.*))?$/i,
+    // A `ruff:` or `flake8:` prefix is part of the directive (Ruling PF45).
+    /^((?:(?:ruff|flake8):\s*)?noqa)(?::\s*(.*))?$/i,
     (m) =>
       reach(
         m[1] ?? '',
@@ -681,7 +707,7 @@ function annotationReach(text: string): Reach | null {
   return rules.size === 0 ? null : { directive, rules };
 }
 
-const ATTRIBUTE = /^\[\s*([\w.]+)\s*(?:\(([\s\S]*)\))?\s*\]$/;
+const ATTRIBUTE = /^\[\s*(?:(\w+)\s*:\s*)?([\w.]+)\s*(?:\(([\s\S]*)\))?\s*\]$/;
 const CS_STRING = String.raw`"(?:[^"\\]|\\.)*"|@"(?:[^"]|"")*"`;
 const ATTRIBUTE_TOKEN = new RegExp(
   String.raw`\s+|,|(\w+)\s*=\s*(${CS_STRING})|(${CS_STRING})`,
@@ -695,15 +721,17 @@ const unquote = (literal: string): string =>
 
 /**
  * C#: `[SuppressMessage]` hides one check, its category and check id as one rule (`Design:CA1062`);
- * `[ExcludeFromCodeCoverage]` hides all.
+ * `[ExcludeFromCodeCoverage]` hides all. A list's target, as `assembly:`, is part of the directive
+ * (Ruling PF45).
  */
 function attributeReach(text: string): Reach | null {
   const m = ATTRIBUTE.exec(text);
   if (m === null) return null;
-  const name = simpleName(m[1] ?? '').replace(/Attribute$/, '');
-  if (name === 'ExcludeFromCodeCoverage') return { directive: name, rules: 'all' };
+  const target = m[1] === undefined ? '' : `${m[1]}:`;
+  const name = simpleName(m[2] ?? '').replace(/Attribute$/, '');
+  if (name === 'ExcludeFromCodeCoverage') return { directive: `${target}${name}`, rules: 'all' };
   if (name !== 'SuppressMessage') return null;
-  const args = m[2] ?? '';
+  const args = m[3] ?? '';
   const positional: string[] = [];
   const place: string[] = [];
   ATTRIBUTE_TOKEN.lastIndex = 0;
@@ -718,7 +746,7 @@ function attributeReach(text: string): Reach | null {
   }
   const [category, check] = positional;
   if (positional.length !== 2 || category === undefined || check === undefined) return null;
-  const directive = place.length === 0 ? name : `${name}(${place.sort().join(', ')})`;
+  const directive = `${target}${place.length === 0 ? name : `${name}(${place.sort().join(', ')})`}`;
   return { directive, rules: new Set([`${category}:${check.split(':')[0] ?? check}`]) };
 }
 
@@ -781,9 +809,9 @@ export function withoutNarrowed(
       const old = removed.find((m) => {
         if (used.has(m) || m.kind !== marker.kind || m.line !== line) return false;
         // Rulings PF37, PF38: what a marker reaches can also depend on what precedes it: code, the
-        // comment opener, a `ruff:` prefix, an `assembly:` target, also on an earlier line of its
-        // comment or attribute list. Character for character; a marker whose place is not known
-        // is not covered.
+        // comment opener, words before it in its comment, an `assembly:` target, also on an
+        // earlier line of its comment or attribute list. Character for character; a marker whose
+        // place is not known is not covered.
         if (m.before === undefined || m.before !== marker.before) return false;
         const was = reachOf(m);
         return was !== null && covers(was, edited);

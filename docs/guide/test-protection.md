@@ -84,6 +84,9 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
   collapsed. A `gitleaks:allow` marker is those words alone, since Gitleaks reads nothing after
   them. The rule counts the markers a file gains, so a comment that moves within a file is not new.
+- A `noqa` marker starts at a `ruff:` or `flake8:` right before it. A C# attribute is written with
+  its list's target, as `[assembly: SuppressMessage(…)]`. So adding a prefix or a target to a
+  marker gives a new marker.
 - An edited marker is compared with the marker it replaces at the same place: the same line of the
   same block of changed lines, with the same text before it. It is new only when it hides more.
 - In a file with a grammar, the text before a marker in a comment or in a C# attribute list runs
@@ -95,7 +98,7 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   no place. So its edit is always new.
 - A narrower marker on another line of that block is new. So is one with other text before it,
   even if only the indentation differs: `_ = load() //nolint:errcheck,gosec` to
-  `//nolint:errcheck` on a line of its own, or `# noqa: E501, W291` to `# ruff: noqa: E501`.
+  `//nolint:errcheck` on a line of its own.
 - It hides nothing new with fewer rules, a new reason, or a rule list where it had none:
   `//nolint:golint,staticcheck // why` to `//nolint:staticcheck // why`, or `//nolint` to
   `//nolint:errcheck`.
@@ -109,8 +112,10 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   with a wider directive: `eslint-disable-next-line` to `eslint-disable`.
 - A directive is compared as written, with its case and any blank after its colon. So
   `# type: ignore` to `# type:ignore` is new.
-- A Kotlin use-site target, such as `file:` or `get:`, is part of the directive. So
-  `@Suppress("A", "B")` to `@file:Suppress("A")` is new.
+- A target or a tool prefix is part of the directive: a Kotlin use-site target such as `file:` or
+  `get:`, a C# list's target such as `assembly:`, and `ruff:` or `flake8:` before `noqa`. So
+  `@Suppress("A", "B")` to `@file:Suppress("A")` is new. So is `# noqa: E501, W291` to
+  `# ruff: noqa: E501`.
 - The rules are read from ESLint and stylelint disable comments, `nolint`, `NOLINT`,
   `NOLINTNEXTLINE`, `NOLINTBEGIN`, `type: ignore`, `noqa`, `nosec`, `nosemgrep`, `ast-grep-ignore`,
   `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `swiftlint:disable`,
@@ -358,9 +363,8 @@ paths of the merge base and of the head both count, so a renamed or deleted file
   `rubocop:enable`, `swiftlint:enable`, `#pragma warning restore`. Removing one, or moving it
   further down, widens what a marker hides, and it is not reported.
 - A suppression that keeps its words is not new when it moves within a file, even when its new
-  place reaches more. Examples: a `//nolint` moved from the end of a line to a line of its own, a
-  range-opening comment moved up, `# noqa: E501` rewritten as `# ruff: noqa: E501`, a C# attribute
-  given an `assembly:` target.
+  place reaches more. Examples: a `//nolint` moved from the end of a line to a line of its own, and
+  a range-opening comment moved up.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.
