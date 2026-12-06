@@ -815,14 +815,37 @@ describe('readTaskSources (Task check, TC-3 Task 8)', () => {
         problems: [],
       });
       expect(JSON.stringify(result)).not.toContain('Refunds above');
-      // The project rule comes first: a secured issue of an unticked project stays jira_not_allowed.
+      // The project rule comes first: a secured issue moved to an unticked project is jira_not_allowed.
+      jira.moveIssue('PROJ-2', 'SEC-9');
+      gitlabMergeRequest(31, { title: 'Daily limit', description: '' });
       expect(
         readOf(
-          await read(gitlabProject, '20', { allowedJiraProjects: [OPS] }, 'feature/OPS-1-x'),
-        ).tasks.map((task) => task.key),
-      ).toEqual(['OPS-1']);
+          await read(gitlabProject, '31', { allowedJiraProjects: [PROJ] }, 'feature/PROJ-2-limit'),
+        ).notRead,
+      ).toEqual([{ source: 'jira', key: 'PROJ-2', reason: 'jira_not_allowed' }]);
     } finally {
+      if (jira.issue('SEC-9')) jira.moveIssue('SEC-9', 'PROJ-2');
       jira.setSecurity('PROJ-2', null);
+    }
+  });
+
+  it('a Jira answer that leaves out the security field is named restricted and not read', async () => {
+    jira.setSecurity('PROJ-3', 'absent');
+    try {
+      gitlabMergeRequest(32, { title: 'Weekly limit', description: '' });
+      const result = await read(
+        gitlabProject,
+        '32',
+        { allowedJiraProjects: [PROJ] },
+        'feature/PROJ-3-limit',
+      );
+      expect(readOf(result)).toMatchObject({
+        tasks: [],
+        notRead: [{ source: 'jira', key: 'PROJ-3', reason: 'restricted' }],
+      });
+      expect(JSON.stringify(result)).not.toContain('At most 2 000');
+    } finally {
+      jira.setSecurity('PROJ-3', null);
     }
   });
 

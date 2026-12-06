@@ -490,11 +490,15 @@ describe('Jira client (spec §6.7) against the fake Jira', () => {
       const client = clientOf(fake);
       await client.createIssue(bug('Open to all'));
       await client.createIssue(bug('Staff only'));
-      // `fields.security` is the issue's security level (REST v2: "Get issue"), absent or null for none.
+      await client.createIssue(bug('Field hidden'));
+      // `fields.security` is the issue's security level (REST v2: "Get issue"); null for none.
+      fake.setSecurity('QUAL-3', 'absent');
       fake.setSecurity('QUAL-2', { id: '10500', name: 'Staff only' });
       fake.clearRequests();
       expect((await client.issueText('QUAL-1')).secured).toBe(false);
       expect((await client.issueText('QUAL-2')).secured).toBe(true);
+      // Absent (a hidden field can still guard the issue): restricted, as a level is.
+      expect((await client.issueText('QUAL-3')).secured).toBe(true);
       for (const request of fake.requests) {
         expect(new URLSearchParams(request.query).get('fields')).toBe(
           'summary,description,project,security',

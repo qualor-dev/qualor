@@ -161,7 +161,11 @@ export interface JiraIssueText {
   /** Jira wiki markup as written (REST v2), or null when the issue has none. */
   description: string | null;
   project: JiraProjectRef;
-  /** `fields.security` is set: an issue security level hides the issue from some people. */
+  /**
+   * An issue security level may hide the issue from some people. False only when `fields.security`
+   * is present and null; a level, or an answer that leaves the field out (a hidden Security Level
+   * field can still guard the issue), is true.
+   */
   secured: boolean;
 }
 
@@ -276,7 +280,7 @@ const issueText = z.looseObject({
     summary: z.string(),
     description: z.string().nullable().optional(),
     project,
-    /** The issue's security level; null or absent when it has none. */
+    /** The issue's security level; null when it has none, absent when the field is hidden. */
     security: z.unknown().optional(),
   }),
 });
@@ -679,7 +683,7 @@ export class JiraClient {
       summary,
       description: description ?? null,
       project: { id: home.id, key: home.key, name: home.name },
-      secured: security !== null && security !== undefined,
+      secured: security !== null,
     };
   }
 

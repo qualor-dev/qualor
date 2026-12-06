@@ -99,8 +99,8 @@ export interface FakeJiraIssue {
   projectId: string;
   /** The keys the issue had before it was moved, oldest first. */
   formerKeys: string[];
-  /** The issue's security level (`fields.security`); null: none. */
-  security: { id: string; name: string } | null;
+  /** The issue's security level (`fields.security`); null: none, 'absent': the answer leaves the field out. */
+  security: { id: string; name: string } | null | 'absent';
 }
 
 export interface FakeJira {
@@ -124,7 +124,7 @@ export interface FakeJira {
    */
   moveIssue(key: string, newKey: string): void;
   /** Sets an issue's security level, which hides it from some people; null clears it. */
-  setSecurity(key: string, level: { id: string; name: string } | null): void;
+  setSecurity(key: string, level: { id: string; name: string } | null | 'absent'): void;
   deleteIssue(key: string): void;
   /** From now on, an issue is found by search only this many milliseconds after it was made. */
   searchLag(ms: number): void;
@@ -359,7 +359,7 @@ export async function createFakeJira(options: {
       summary: issue.fields['summary'] ?? '',
       description: issue.fields['description'] ?? null,
       project: project ? projectJson(project) : null,
-      security: issue.security,
+      ...(issue.security === 'absent' ? {} : { security: issue.security }),
       status: statusJson(issue.status),
       labels: issue.fields['labels'] ?? [],
     };
