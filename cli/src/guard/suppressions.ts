@@ -213,13 +213,13 @@ export function listBefore(
  * runs from its keyword to the next marker, the closing delimiter or the end, so the texts never
  * overlap and many markers on one line stay linear. `lead` is the text before the comment on its
  * first line. With the comment's text up to a marker, its earlier lines included, it is the
- * marker's `before` (Ruling PF38).
+ * marker's `before` (Ruling PF38). Undefined when the place is not known: then no marker has one.
  */
 function commentMarkers(
   comment: string,
   firstLine: number,
   node: boolean,
-  lead: string | undefined = '',
+  lead: string | undefined,
 ): Marker[] {
   // `hides` is null for a `gitleaks:allow`, which only ends the text of the marker before it.
   const starts: { start: number; hides: Marker['hides'] | null }[] = [];
@@ -365,11 +365,50 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
  */
 export function markersIn(grammar: GrammarId | null, root: Node | null, text: string): Marker[] {
   const found =
-    grammar === null || root === null
-      ? text.split(/\r?\n/).flatMap((row, index) => commentMarkers(row, index + 1, false))
-      : nodeMarkers(grammar, root, text);
+    grammar === null || root === null ? lineMarkers(text) : nodeMarkers(grammar, root, text);
   const allowed = allowMarkers(text);
   return allowed.length === 0 ? found : [...found, ...allowed].sort((a, b) => a.line - b.line);
+}
+
+const BLOCK_OPENER = /\/\*|<!--/g;
+
+/**
+ * The closer a block comment open at the end of `row` waits for (`*\/` or `-->`), null when none is
+ * open, given the one open at its start. A closer ends the comment at its first match, as in CSS
+ * and HTML. An opener inside a string or a line comment is taken as one: its lines then have no
+ * place, which reports more, never less.
+ */
+function openAfter(row: string, open: string | null): string | null {
+  let closer = open;
+  let at = 0;
+  for (;;) {
+    if (closer === null) {
+      BLOCK_OPENER.lastIndex = at;
+      const opener = BLOCK_OPENER.exec(row);
+      if (opener === null) return null;
+      closer = opener[0] === '/*' ? '*/' : '-->';
+      at = opener.index + opener[0].length;
+    } else {
+      const end = row.indexOf(closer, at);
+      if (end === -1) return closer;
+      at = end + closer.length;
+      closer = null;
+    }
+  }
+}
+
+/**
+ * The markers of a text read line by line. Ruling PF44: the reader follows block comments across
+ * lines (`/* … *\/`, `<!-- … -->`), and a marker on a line that starts inside one has no place, so
+ * it is never covered.
+ */
+function lineMarkers(text: string): Marker[] {
+  let open: string | null = null;
+  return text.split(/\r?\n/).flatMap((row, index) => {
+    const lead = open === null ? '' : undefined;
+    open = openAfter(row, open);
+    return commentMarkers(row, index + 1, false, lead);
+  });
 }
 
 /** The markers of the comment nodes, annotations, attributes and pragmas of a parsed file. */

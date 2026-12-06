@@ -553,6 +553,38 @@ describe('gitleaks:allow as Gitleaks reads it (Ruling PF41)', () => {
   });
 });
 
+describe('block comments in files read line by line (Ruling PF44)', () => {
+  const before = async (source: string) => (await scan(null, source)).map((m) => m.before);
+
+  it('a marker on a line that starts inside a block comment has no place', async () => {
+    expect(await before(lines('/* note:', '   stylelint-disable a, b */', 'a {}'))).toEqual([
+      undefined,
+    ]);
+    // Its own opener does not help: the comment opened above is still open.
+    expect(await before(lines('/* note:', '/* stylelint-disable a, b */'))).toEqual([undefined]);
+    expect(await before(lines('<!--', '  eslint-disable-next-line vue/no-v-html', '-->'))).toEqual([
+      undefined,
+    ]);
+    // The comment stays open over lines without markers.
+    expect(await before(lines('/* a', '', 'b', '   stylelint-disable a */'))).toEqual([undefined]);
+    // A closer needs a `*` of its own: `/*/` opens a comment and leaves it open.
+    expect(await before(lines('/*/', '   stylelint-disable a */'))).toEqual([undefined]);
+  });
+
+  it('a comment closed before its line ends leaves the next line its place', async () => {
+    expect(await before(lines('/* note: */', '/* stylelint-disable a */'))).toEqual(['/* ']);
+    expect(await before(lines('/* a', 'b */', 'key: 1 # nosec'))).toEqual(['key: 1 # ']);
+    expect(
+      await before(lines('<!-- a --> b', '<!-- eslint-disable-next-line vue/no-v-html -->')),
+    ).toEqual(['<!-- ']);
+    // A marker on the line its comment opens keeps its place.
+    expect(await before('/* note: stylelint-disable a */')).toEqual(['/* note: ']);
+    expect(await before(lines('a {}', '/* note:', '   b */', '/* stylelint-disable a */'))).toEqual(
+      ['/* '],
+    );
+  });
+});
+
 describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
   const marker = (
     text: string,

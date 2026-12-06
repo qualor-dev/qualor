@@ -1157,6 +1157,37 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
     expect(await found({ 'src/run.ts': edit })).toEqual([]);
   });
 
+  /** An SCSS file, read line by line: two lines of comments over one rule. */
+  const scss = (first: string, second: string) => rows(first, second, 'a { color: #fff; }');
+
+  it('in a file read line by line, a directive on a later line of a block comment is new when narrowed (Ruling PF44)', async () => {
+    const edit = [
+      scss('/* note:', '   stylelint-disable color-no-hex, max-nesting-depth */'),
+      scss('/*', '   stylelint-disable color-no-hex */'),
+    ];
+    expect(await found({ 'src/demo.scss': edit })).toEqual([['src/demo.scss', 2]]);
+    // The first line unchanged does not help: the line starts inside the comment.
+    const kept = [
+      scss('/*', '   stylelint-disable color-no-hex, max-nesting-depth */'),
+      scss('/*', '   stylelint-disable color-no-hex */'),
+    ];
+    expect(await found({ 'src/demo.scss': kept })).toEqual([['src/demo.scss', 2]]);
+  });
+
+  it('in a file read line by line, a directive with its own opener inside a comment opened above is new when narrowed (Ruling PF44)', async () => {
+    const edit = [
+      scss('/* note:', '/* stylelint-disable color-no-hex, max-nesting-depth */'),
+      scss('/* note: */', '/* stylelint-disable color-no-hex */'),
+    ];
+    expect(await found({ 'src/demo.scss': edit })).toEqual([['src/demo.scss', 2]]);
+    // Outside any comment, a narrowed directive hides nothing new.
+    const outside = [
+      scss('/* note: */', '/* stylelint-disable color-no-hex, max-nesting-depth */'),
+      scss('/* note: */', '/* stylelint-disable color-no-hex */'),
+    ];
+    expect(await found({ 'src/demo.scss': outside })).toEqual([]);
+  });
+
   it('a marker moved between two files the change keeps is new', async () => {
     const result = await guardFindings(
       sides({
