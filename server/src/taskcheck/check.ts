@@ -1,0 +1,267 @@
+import { createHash } from 'node:crypto';
+import type { ReviewContext } from '../review/context';
+import { REVIEW_OUTPUT_TOKENS } from '../review/pipeline';
+import type { FileFacts } from './facts';
+import { listRequirements, type Converse, type TaskText } from './requirements';
+import type { StoredRequirements, StoredRow, StoredSources } from './stored';
+import { traceData, traceRequirements, type TraceClaim } from './trace';
+import type { TaskSources } from './types';
+import { verifyClaims, type VerifyInput } from './verify';
+import type { TaskCheckView } from './view';
+
+/** What the check needs of the world to judge the claims: the snapshot, the changes and the scan. */
+export interface VerifyIo {
+  snapshotText: VerifyInput['snapshotText'];
+  changedLines: VerifyInput['changedLines'];
+  /** Asked once, for the cited code and test paths. */
+  facts(paths: readonly string[]): Promise<ReadonlyMap<string, FileFacts>>;
+  coverageKnown: boolean;
+}
+
+export interface CheckInput {
+  sources: TaskSources;
+  /** Jira projects were ticked; stored as `sources.jira`. */
+  jiraTicked: boolean;
+  /** The merge request's previous check that is done, if any. */
+  previous: TaskCheckView | null;
+  /** The check's own context (`checkContext`). */
+  context: ReviewContext;
+  diffDigest: string;
+  verify: VerifyIo;
+  converse: Converse;
+  tokenBudget: number;
+  providerKey: string | null;
+  deadline: number;
+}
+
+export type CheckOutcome =
+  | {
+      kind: 'done';
+      sources: StoredSources;
+      requirements: StoredRequirements;
+      rows: StoredRow[];
+      outside: { path: string; text: string }[];
+      carriedFrom: string | null;
+      /** The digest of the checked changes and whether coverage was known: the next check compares them. */
+      diffDigest: string;
+      coverageKnown: boolean;
+    }
+  | {
+      kind: 'skipped';
+      reason: 'nothing_to_check' | 'task_names_nothing' | 'task_not_read' | 'budget_spent';
+      detail: string | null;
+      sources: StoredSources | null;
+    }
+  | {
+      kind: 'failed';
+      reason:
+        | 'provider_error'
+        | 'bad_answer'
+        | 'time_limit'
+        | 'masking_failed'
+        | 'no_connection'
+        | 'merge_request_unreadable';
+      sources: StoredSources | null;
+    }
+  /** The server is stopping: the check is neither done nor failed. */
+  | { kind: 'stopped' };
+
+const MAX_STORED_NOT_READ = 20;
+const MAX_STORED_PROBLEMS = 4;
+
+/** The hash of a task as the sources are read: its title and its text. */
+const hashOf = (title: string, text: string): string =>
+  createHash('sha256').update(`${title}\n${text}`, 'utf8').digest('hex');
+
+/** The hash of each text the previous check read, by key ('' for the description). */
+function previousShas(previous: TaskCheckView | null): Map<string, string> {
+  const shas = new Map<string, string>();
+  const sources = previous?.sources ?? null;
+  if (sources === null) return shas;
+  for (const task of sources.tasks) shas.set(task.key, task.sha256);
+  if (sources.subject === 'description' && sources.description !== null) {
+    shas.set('', sources.description.sha256);
+  }
+  return shas;
+}
+
+/** The previous check's claims, rebuilt from its rows, when this check asks the same of the same diff (N7). */
+function reusableTrace(
+  previous: TaskCheckView | null,
+  requirements: StoredRequirements,
+  diffDigest: string,
+): { claims: TraceClaim[]; outside: { path: string; text: string }[] } | null {
+  const before = previous?.requirements ?? null;
+  if (previous === null || previous.status !== 'done' || before === null) return null;
+  if (previous.diffDigest !== diffDigest) return null;
+  const same =
+    before.items.length === requirements.items.length &&
+    before.items.every(
+      (item, i) =>
+        item.id === requirements.items[i]?.id && item.quote === requirements.items[i]?.quote,
+    );
+  if (!same) return null;
+  const claims: TraceClaim[] = [];
+  for (const item of requirements.items) {
+    const row = previous.rows.find((candidate) => candidate.id === item.id);
+    if (row === undefined) return null;
+    claims.push({
+      id: row.id,
+      status: row.claim.status,
+      code: row.claim.code,
+      tests: row.claim.tests,
+      reason: row.claim.reason,
+      answered: !row.notes.includes('not_answered'),
+    });
+  }
+  return { claims, outside: previous.outside };
+}
+
+/** The paths a verification reads facts of: the cited code and the named tests. */
+function citedPaths(claims: readonly TraceClaim[]): string[] {
+  const paths = new Set<string>();
+  for (const claim of claims) {
+    for (const cited of claim.code) paths.add(cited.path);
+    for (const named of claim.tests) paths.add(named.path);
+  }
+  return [...paths];
+}
+
+/**
+ * A task check from the sources read to its outcome. The order: a failed read fails; the subject is
+ * the read tasks, else (no task was read, and either a linked task is named as not read or a source
+ * reported a problem other than `unsupported`) a skip, because falling back to the description
+ * would hide a broken connection (R11), else the description, else nothing to check; a budget too
+ * small for one answer skips; the requirements are listed with a quarter of the budget and the
+ * trace gets the rest, unless the previous check's is reused (N7); then the claims are verified.
+ */
+export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
+  const { sources, previous } = input;
+  if (sources.kind === 'failed') return { kind: 'failed', reason: sources.code, sources: null };
+
+  const shas = previousShas(previous);
+  const { mergeRequest } = sources;
+  const stored = (subject: StoredSources['subject'], described: boolean): StoredSources => ({
+    subject,
+    tasks:
+      subject === 'tasks'
+        ? sources.tasks.map((task) => ({
+            source: task.source,
+            key: task.key,
+            title: task.title,
+            url: task.url,
+            sha256: task.sha256,
+            cut: task.cut,
+            edited: shas.has(task.key) && shas.get(task.key) !== task.sha256,
+          }))
+        : [],
+    notRead: sources.notRead.slice(0, MAX_STORED_NOT_READ),
+    problems: sources.problems.slice(0, MAX_STORED_PROBLEMS),
+    description: described
+      ? { sha256: hashOf(mergeRequest.title, mergeRequest.description), cut: mergeRequest.cut }
+      : null,
+    jira: input.jiraTicked,
+  });
+
+  let subject: StoredSources['subject'];
+  let texts: TaskText[];
+  if (sources.tasks.length > 0) {
+    subject = 'tasks';
+    texts = sources.tasks.map((task) => ({
+      key: task.key,
+      title: task.title,
+      text: task.text,
+      sha256: task.sha256,
+      source: 'task',
+    }));
+  } else {
+    const broken = sources.problems.find((problem) => problem.reason !== 'unsupported');
+    if (sources.notRead.length > 0 || broken !== undefined) {
+      return {
+        kind: 'skipped',
+        reason: 'task_not_read',
+        detail: sources.notRead[0]?.reason ?? broken?.reason ?? null,
+        sources: stored('tasks', false),
+      };
+    }
+    if (mergeRequest.description.trim() === '') {
+      return {
+        kind: 'skipped',
+        reason: 'nothing_to_check',
+        detail: null,
+        sources: stored('description', false),
+      };
+    }
+    subject = 'description';
+    texts = [
+      {
+        key: '',
+        title: mergeRequest.title,
+        text: mergeRequest.description,
+        sha256: hashOf(mergeRequest.title, mergeRequest.description),
+        source: 'description',
+      },
+    ];
+  }
+  const described = subject === 'description';
+  const kept = stored(subject, described);
+
+  if (input.tokenBudget < REVIEW_OUTPUT_TOKENS['task-requirements']) {
+    return { kind: 'skipped', reason: 'budget_spent', detail: null, sources: kept };
+  }
+
+  const listingBudget = Math.floor(input.tokenBudget / 4);
+  const listed = await listRequirements({
+    tasks: texts,
+    previous: previous?.requirements ?? null,
+    previousShas: shas,
+    converse: input.converse,
+    tokenBudget: listingBudget,
+    providerKey: input.providerKey,
+    deadline: input.deadline,
+  });
+  if (listed.kind === 'stopped') return { kind: 'stopped' };
+  if (listed.kind === 'failed') return { kind: 'failed', reason: listed.reason, sources: kept };
+  const { requirements } = listed;
+  if (requirements.items.length === 0) {
+    return { kind: 'skipped', reason: 'task_names_nothing', detail: null, sources: kept };
+  }
+
+  const reused = reusableTrace(previous, requirements, input.diffDigest);
+  let claims: TraceClaim[];
+  let outside: { path: string; text: string }[];
+  if (reused !== null) {
+    ({ claims, outside } = reused);
+  } else {
+    const traced = await traceRequirements({
+      data: traceData(input.context, requirements),
+      converse: input.converse,
+      tokenBudget: input.tokenBudget - listingBudget,
+      providerKey: input.providerKey,
+      deadline: input.deadline,
+    });
+    if (traced.kind === 'stopped') return { kind: 'stopped' };
+    if (traced.kind === 'failed') return { kind: 'failed', reason: traced.reason, sources: kept };
+    ({ claims, outside } = traced);
+  }
+
+  const { verify } = input;
+  const facts = await verify.facts(citedPaths(claims));
+  const rows = await verifyClaims({
+    claims,
+    snapshotText: verify.snapshotText,
+    changedLines: verify.changedLines,
+    facts,
+    coverageKnown: verify.coverageKnown,
+  });
+  return {
+    kind: 'done',
+    sources: kept,
+    requirements,
+    rows,
+    outside,
+    carriedFrom: reused !== null && previous !== null ? previous.id : null,
+    diffDigest: input.diffDigest,
+    coverageKnown: verify.coverageKnown,
+  };
+}
