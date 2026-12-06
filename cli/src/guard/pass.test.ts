@@ -906,6 +906,30 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
     expect(await found(file('//nolint:errcheck', '//nolint:all'))).toEqual([['demo/run.go', 4]]);
   });
 
+  it('a nosec list is read only when it holds gosec ids alone (I1)', async () => {
+    const file = (from: string, to: string) => ({ 'demo/run.go': [go(from), go(to)] });
+    expect(await found(file('// #nosec G104 G304', '// #nosec G104'))).toEqual([]);
+    // gosec reads no id in `G10`, so the narrowed comment hides every rule.
+    expect(await found(file('// #nosec G104 G10', '// #nosec G10'))).toEqual([['demo/run.go', 4]]);
+    // Only Bandit's own table tells its ids: `B999` drops out, and the comment hides every test.
+    const py = (comment: string) => rows('import subprocess', `run(command)  ${comment}`);
+    const bandit = [py('# nosec B602 B999'), py('# nosec B999')];
+    expect(await found({ 'src/demo.py': bandit })).toEqual([['src/demo.py', 2]]);
+  });
+
+  it('RuboCop reads `all` only as the whole list (I2)', async () => {
+    const rb = (comment: string) => rows('def run', `  x = 1 ${comment}`, 'end');
+    const file = (from: string, to: string) => ({ 'lib/demo.rb': [rb(from), rb(to)] });
+    expect(await found(file('# rubocop:disable all', '# rubocop:disable Metrics/AbcSize'))).toEqual(
+      [],
+    );
+    expect(
+      await found(
+        file('# rubocop:disable Style/DemoCop, all', '# rubocop:disable Metrics/AbcSize'),
+      ),
+    ).toEqual([['lib/demo.rb', 2]]);
+  });
+
   it('a Java annotation that names fewer warnings is not new; one that names more is', async () => {
     const both = java('@SuppressWarnings({"unchecked", "rawtypes"})');
     const one = java('@SuppressWarnings("unchecked")');

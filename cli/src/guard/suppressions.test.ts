@@ -611,8 +611,9 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     ['noqa: E501, W291', 'noqa', ['E501', 'W291']],
     ['noqa:E501 F401', 'noqa', ['E501', 'F401']],
     ['NOQA', 'NOQA', 'all'],
+    // Only a list of gosec ids is read (I1).
     ['nosec G101 G102 -- reviewed', 'nosec', ['G101', 'G102']],
-    ['nosec B101', 'nosec', ['B101']],
+    ['nosec: G304', 'nosec', ['G304']],
     ['nosec', 'nosec', 'all'],
     [
       'nosemgrep: demo.rules.shell-call, demo.rules.eval',
@@ -630,7 +631,11 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
       ['Layout/DemoWidth', 'Style/DemoCop'],
     ],
     ['rubocop: disable Style/DemoCop', 'rubocop: disable', ['Style/DemoCop']],
+    // RuboCop reads `all` only as the whole list (I2).
     ['rubocop:todo all', 'rubocop:todo', 'all'],
+    ['rubocop:disable all', 'rubocop:disable', 'all'],
+    ['rubocop:disable Style/DemoCop, all', 'rubocop:disable', ['Style/DemoCop', 'all']],
+    ['rubocop:todo all, Style/DemoCop', 'rubocop:todo', ['Style/DemoCop', 'all']],
     [
       'swiftlint:disable:next force_cast line_length',
       'swiftlint:disable:next',
@@ -638,6 +643,7 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     ],
     ['swiftlint: disable:next force_cast', 'swiftlint: disable:next', ['force_cast']],
     ['swiftlint:disable all', 'swiftlint:disable', 'all'],
+    ['swiftlint:disable force_cast all', 'swiftlint:disable', 'all'],
     [
       '@phpstan-ignore argument.type (why), method.notFound',
       '@phpstan-ignore',
@@ -668,6 +674,14 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     'noqa: E501 the line is long',
     'eslint-disable-next-line no-console because',
     'nosec because',
+    // A nosec list that is not all gosec ids: gosec reads only `G` and three digits, and only
+    // Bandit's own table tells its ids (I1).
+    'nosec B101',
+    'nosec G104 G10',
+    'nosec B307 B999',
+    'nosec G1040',
+    'nosec g104',
+    'nosec G104 B101',
     'trivy:ignore:AVD-DEMO-0001[exp:2030-01-01]',
     // ESLint takes a description only after `--` with blanks on both sides.
     'eslint-disable-next-line no-console --',
@@ -772,6 +786,12 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     expect(covered('nolint', 'nolint // why')).toBe(true);
     expect(covered('nolint:all', 'nolint:errcheck')).toBe(true);
     expect(covered('nolint:errcheck', 'nolint:all')).toBe(false);
+    expect(covered('rubocop:disable all', 'rubocop:disable Style/DemoCop')).toBe(true);
+    expect(covered('rubocop:disable Style/DemoCop, all', 'rubocop:disable Metrics/DemoSize')).toBe(
+      false,
+    );
+    expect(covered('nosec G104 G304', 'nosec G104')).toBe(true);
+    expect(covered('nosec G104 G10', 'nosec G10')).toBe(false);
     expect(covered('eslint-disable-next-line no-console', 'eslint-disable no-console')).toBe(false);
     expect(covered('noqa: E501', 'nosec')).toBe(false);
     // A directive is compared as written: neither spelling covers the other (Ruling PF37).

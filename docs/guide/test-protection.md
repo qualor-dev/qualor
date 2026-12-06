@@ -96,8 +96,12 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - It hides nothing new with fewer rules, a new reason, or a rule list where it had none:
   `//nolint:golint,staticcheck // why` to `//nolint:staticcheck // why`, or `//nolint` to
   `//nolint:errcheck`.
-- `all` names every rule in `nolint`, `rubocop:disable`, `rubocop:todo` and `swiftlint:disable`, as
-  the tools read it. So `//nolint:all` to `//nolint:errcheck` hides nothing new.
+- `all` names every rule in `nolint` and `swiftlint:disable`, anywhere in the list. In
+  `rubocop:disable` and `rubocop:todo` it does so only as the whole list, as RuboCop reads it. So
+  `//nolint:all` to `//nolint:errcheck` hides nothing new. `# rubocop:disable Style/A, all` to
+  `# rubocop:disable Metrics/AbcSize` is new.
+- The ids of a `nosec` comment are read only when each is a gosec id: `G` and three digits. Any
+  other list cannot be read, Bandit's included, since only Bandit's own table tells its ids.
 - It hides more with a rule the old marker did not name, without the old marker's rule list, or
   with a wider directive: `eslint-disable-next-line` to `eslint-disable`.
 - A directive is compared as written, with its case and any blank after its colon. So

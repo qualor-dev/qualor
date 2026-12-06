@@ -477,7 +477,9 @@ export interface Reach {
 const RULE = /^[@\w./-]+$/; // ESLint, stylelint, Semgrep, ast-grep
 const LINTER = /^[\w-]+$/; // golangci-lint, mypy
 const CHECK = /^[\w.*-]+$/; // clang-tidy and staticcheck, with globs
-const CODE = /^[A-Z]+\d+$/; // flake8 and Ruff, Bandit, gosec
+const CODE = /^[A-Z]+\d+$/; // flake8 and Ruff
+/** gosec reads only these ids. Bandit's are read nowhere: only its own table tells them (I1). */
+const GOSEC = /^G\d{3}$/;
 const COP = /^[A-Za-z][\w/]*$/; // RuboCop
 const IDENTIFIER = /^[\w.]+$/; // PHPStan
 const WORD = /^\w+$/; // SwiftLint, cppcheck, C# warning codes
@@ -488,20 +490,22 @@ const JUSTIFICATION = /(?:^|\s)-{2,}(?:\s|$)/;
 
 /**
  * The rules a list names, each matching `name`: null when one does not or the list is empty. With
- * `allWord`, `all` names every rule, as RuboCop, SwiftLint and golangci-lint read it.
+ * `all`, the word `all` names every rule: `anywhere` in the list, as golangci-lint and SwiftLint
+ * read it, or only `alone`, as the whole list, as RuboCop reads it (I2).
  */
 function namesOf(
   list: string,
   separator: RegExp,
   name: RegExp,
-  allWord = false,
+  all?: 'anywhere' | 'alone',
 ): Reach['rules'] | null {
   const items = list
     .trim()
     .split(separator)
     .map((item) => item.trim());
   if (!items.every((item) => name.test(item))) return null;
-  return allWord && items.includes('all') ? 'all' : new Set(items);
+  const everyRule = all === 'alone' ? items.length === 1 : all === 'anywhere';
+  return everyRule && items.includes('all') ? 'all' : new Set(items);
 }
 
 /** A directive that names no rule hides everything its tool hides with it. */
@@ -518,9 +522,13 @@ function eslintReach(directive: string, rest: string | undefined): Reach | null 
   return reach(directive, list === '' ? 'all' : namesOf(list, /,/, RULE));
 }
 
+/**
+ * I1: a nosec list is read only when it holds gosec ids alone. gosec hides every rule when no id
+ * is valid, and Bandit drops the ids it does not know, so any other list cannot be read.
+ */
 function nosecReach(rest: string): Reach | null {
   const ids = (rest.replace(/^\s*:/, '').split(JUSTIFICATION)[0] ?? '').trim();
-  return reach('nosec', ids === '' ? 'all' : namesOf(ids, /[\s,]+/, CODE));
+  return reach('nosec', ids === '' ? 'all' : namesOf(ids, /[\s,]+/, GOSEC));
 }
 
 function phpstanReach(variant: string | undefined, rest: string | undefined): Reach | null {
@@ -555,7 +563,7 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
     (m) =>
       reach(
         'nolint',
-        bareOr(m[1], (list) => namesOf(list, /,/, LINTER, true)),
+        bareOr(m[1], (list) => namesOf(list, /,/, LINTER, 'anywhere')),
       ),
   ],
   [
@@ -594,11 +602,11 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
   ],
   [
     /^(rubocop: ?(?:disable|todo))\s+(.*)$/,
-    (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /,/, COP, true)),
+    (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /,/, COP, 'alone')),
   ],
   [
     /^(swiftlint: ?disable(?::next|:this|:previous)?)\s+(.*)$/,
-    (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /\s+/, WORD, true)),
+    (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /\s+/, WORD, 'anywhere')),
   ],
   [/^@phpstan-ignore(-next-line|-line)?(?:\s+(.*))?$/, (m) => phpstanReach(m[1], m[2])],
   [
