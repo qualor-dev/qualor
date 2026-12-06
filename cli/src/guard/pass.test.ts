@@ -8,6 +8,7 @@ import type { ScopeFile } from '../discovery/discover';
 import { createGit, type Git } from '../git/git';
 import { guardConfigs } from './config';
 import { guardFinding, guardIdentity } from './findings';
+import { removalHunks } from './git';
 import { guardFindings, maskGuardFindings, runGuardPass, type GuardSides } from './pass';
 import type { GuardChange, TextSkip } from './types';
 
@@ -609,30 +610,45 @@ describe('suppressions in prose, moved between files or copied (Rulings PF17, PF
     ]);
   });
 
-  it('a deleted marker offsets one copy among the added files, in path order, and none in a modified file', async () => {
-    const marker = '// @ts-ignore';
-    const result = await guardFindings(
-      sides({
-        changes: [
-          { status: 'D', path: 'src/old.ts', from: null },
-          { status: 'A', path: 'src/a.ts', from: null },
-          { status: 'A', path: 'src/b.ts', from: null },
-          { status: 'M', path: 'src/c.ts', from: null },
-        ],
-        headFiles: new Set(['src/a.ts', 'src/b.ts', 'src/c.ts']),
-        base: { 'src/old.ts': rows(marker, 'f();'), 'src/c.ts': rows('g();') },
-        head: {
-          'src/a.ts': rows(marker, 'f();'),
-          'src/b.ts': rows(marker, 'h();'),
-          'src/c.ts': rows(marker, 'g();'),
-        },
-      }),
-      await testParsers(),
-    );
-    expect(result.findings.map((f) => f.location?.path)).toEqual(['src/b.ts', 'src/c.ts']);
-  });
+  it.each([
+    [1, ['src/a.ts', 'src/c.ts', 'src/d.ts']],
+    [2, ['src/a.ts', 'src/c.ts']],
+    [3, ['src/c.ts']],
+  ])(
+    '%i deleted copies offset the added files first, then the others, each in path order (Ruling PF31)',
+    async (copies, reported) => {
+      const marker = '// @ts-ignore';
+      const deleted = Array.from({ length: copies }, (_, i) => [marker, `f${i}();`]).flat();
+      const result = await guardFindings(
+        sides({
+          changes: [
+            { status: 'D', path: 'src/old.ts', from: null },
+            { status: 'M', path: 'src/c.ts', from: null },
+            { status: 'A', path: 'src/d.ts', from: null },
+            { status: 'M', path: 'src/a.ts', from: null },
+            { status: 'A', path: 'src/b.ts', from: null },
+          ],
+          headFiles: new Set(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']),
+          base: {
+            'src/old.ts': rows(...deleted),
+            'src/a.ts': rows('a();'),
+            'src/c.ts': rows('c();'),
+          },
+          head: {
+            'src/a.ts': rows(marker, 'a();'),
+            'src/b.ts': rows(marker, 'b();'),
+            'src/c.ts': rows(marker, 'c();'),
+            'src/d.ts': rows(marker, 'd();'),
+          },
+        }),
+        await testParsers(),
+      );
+      // The copies go to src/b.ts and src/d.ts (added), then to src/a.ts and src/c.ts.
+      expect(result.findings.map((f) => f.location?.path).sort()).toEqual(reported);
+    },
+  );
 
-  it('reads a deleted file only when the change adds a file with markers', async () => {
+  it('reads a deleted file only when a file gains markers', async () => {
     const over = sides({
       changes: [
         { status: 'D', path: 'src/old.ts', from: null },
@@ -641,11 +657,11 @@ describe('suppressions in prose, moved between files or copied (Rulings PF17, PF
       ],
       headFiles: new Set(['src/plain.ts', 'src/c.ts']),
       base: { 'src/old.ts': rows('// @ts-ignore', 'f();'), 'src/c.ts': rows('g();') },
-      head: { 'src/plain.ts': rows('h();'), 'src/c.ts': rows('// @ts-ignore', 'g();') },
+      head: { 'src/plain.ts': rows('h();'), 'src/c.ts': rows('g();', 'k();') },
     });
     const texts = vi.fn(over.texts);
     const result = await guardFindings({ ...over, texts }, await testParsers());
-    expect(result.findings.map((f) => f.location?.path)).toEqual(['src/c.ts']);
+    expect(result.findings).toEqual([]);
     expect(asked(texts)).not.toContain('src/old.ts');
   });
 
@@ -754,6 +770,179 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
         location: { path: 'guide/setup.md', startLine: 4 },
       }),
     ]);
+  });
+});
+
+describe('markers edited in place or moved into an existing file (Rulings PF29, PF31)', () => {
+  const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
+
+  /** Sides of modified files, each a base and a head text, with `-U0` hunks from git itself. */
+  function edited(files: Record<string, readonly string[]>): GuardSides {
+    const root = tmp();
+    initRepo(root);
+    const side = (i: 0 | 1) =>
+      Object.fromEntries(Object.entries(files).map(([p, texts]) => [p, texts[i] ?? '']));
+    writeTree(root, side(0));
+    const base = commitAll(root, 'base');
+    writeTree(root, side(1));
+    const head = commitAll(root, 'head');
+    const git = createGit(root, GIT_TEST_ENV);
+    return sides({
+      changes: Object.keys(files).map((p) => ({ status: 'M' as const, path: p, from: null })),
+      headFiles: new Set(Object.keys(files)),
+      base: side(0),
+      head: side(1),
+      hunks: (paths) => removalHunks(git, base, head, paths),
+    });
+  }
+  const found = async (files: Record<string, readonly string[]>) =>
+    (await guardFindings(edited(files), await testParsers())).findings.map((f) => [
+      f.location?.path,
+      f.location?.startLine,
+    ]);
+
+  const go = (comment: string) =>
+    rows('package demo', '', 'func run() {', `\t_ = load() ${comment}`, '}');
+  const ts = (comment: string) =>
+    rows('export function run(): void {', `  ${comment}`, "  console.log('x');", '}');
+  const java = (annotation: string) =>
+    rows('class Demo {', `  ${annotation}`, '  void run() {}', '}');
+
+  it('a nolint narrowed in place hides nothing new', async () => {
+    const file = [go('//nolint:golint,staticcheck // why'), go('//nolint:staticcheck // why')];
+    expect(await found({ 'demo/run.go': file })).toEqual([]);
+  });
+
+  it('a nolint widened in place is new', async () => {
+    const file = [go('//nolint:staticcheck'), go('//nolint:golint,staticcheck')];
+    expect(await found({ 'demo/run.go': file })).toEqual([['demo/run.go', 4]]);
+  });
+
+  it('an ESLint comment whose reason changed hides nothing new', async () => {
+    const file = [
+      ts('// eslint-disable-next-line no-console -- old reason'),
+      ts('// eslint-disable-next-line no-console -- new reason'),
+    ];
+    expect(await found({ 'src/run.ts': file })).toEqual([]);
+  });
+
+  it('a bare nolint given a rule list is narrower; a rule list made bare is new', async () => {
+    expect(await found({ 'demo/run.go': [go('//nolint'), go('//nolint:errcheck')] })).toEqual([]);
+    expect(await found({ 'demo/run.go': [go('//nolint:errcheck'), go('//nolint')] })).toEqual([
+      ['demo/run.go', 4],
+    ]);
+  });
+
+  it('a Java annotation that names fewer warnings is not new; one that names more is', async () => {
+    const both = java('@SuppressWarnings({"unchecked", "rawtypes"})');
+    const one = java('@SuppressWarnings("unchecked")');
+    expect(await found({ 'src/Demo.java': [both, one] })).toEqual([]);
+    expect(await found({ 'src/Demo.java': [one, both] })).toEqual([['src/Demo.java', 2]]);
+  });
+
+  it('a C# pragma that disables fewer warnings is not new', async () => {
+    const file = [
+      rows('#pragma warning disable CS0618, CS1998', 'class Demo {}'),
+      rows('#pragma warning disable CS0618', 'class Demo {}'),
+    ];
+    expect(await found({ 'src/Demo.cs': file })).toEqual([]);
+  });
+
+  it('an ESLint comment turned into a wider directive is new', async () => {
+    const file = [
+      ts('// eslint-disable-next-line no-console'),
+      ts('/* eslint-disable no-console */'),
+    ];
+    expect(await found({ 'src/run.ts': file })).toEqual([['src/run.ts', 2]]);
+  });
+
+  it('a @ts-expect-error whose words changed hides nothing new', async () => {
+    const file = [ts('// @ts-expect-error old words'), ts('// @ts-expect-error new words')];
+    expect(await found({ 'src/run.ts': file })).toEqual([]);
+  });
+
+  it('a narrower marker added far from the removed one is new', async () => {
+    const before = rows(
+      'package demo',
+      '',
+      'func run() {',
+      '\t_ = load() //nolint:errcheck,gosec',
+      '\ta()',
+      '\tb()',
+      '\tc()',
+      '\td()',
+      '\t_ = save()',
+      '}',
+    );
+    const after = rows(
+      'package demo',
+      '',
+      'func run() {',
+      '\t_ = load()',
+      '\ta()',
+      '\tb()',
+      '\tc()',
+      '\td()',
+      '\t_ = save() //nolint:errcheck',
+      '}',
+    );
+    expect(await found({ 'demo/run.go': [before, after] })).toEqual([['demo/run.go', 9]]);
+  });
+
+  it('an edited coverage comment, whose rules are not read, is new', async () => {
+    const file = [
+      ts('/* istanbul ignore next: slow path */'),
+      ts('/* istanbul ignore next: covered elsewhere */'),
+    ];
+    expect(await found({ 'src/run.ts': file })).toEqual([['src/run.ts', 2]]);
+  });
+
+  it('a marker moved word for word from a deleted file into a modified file is not new; another is', async () => {
+    const attribute = '[SuppressMessage("Design", "CA1062", Justification = "checked")]';
+    const result = await guardFindings(
+      sides({
+        changes: [
+          { status: 'D', path: 'src/Old.cs', from: null },
+          { status: 'M', path: 'src/Keep.cs', from: null },
+          { status: 'M', path: 'src/Other.cs', from: null },
+        ],
+        headFiles: new Set(['src/Keep.cs', 'src/Other.cs']),
+        base: {
+          'src/Old.cs': rows('class Old {', `  ${attribute}`, '  void Run(object o) {}', '}'),
+          'src/Keep.cs': rows('class Keep {', '}'),
+          'src/Other.cs': rows('class Other {', '}'),
+        },
+        head: {
+          'src/Keep.cs': rows('class Keep {', `  ${attribute}`, '  void Run(object o) {}', '}'),
+          'src/Other.cs': rows(
+            'class Other {',
+            '  [SuppressMessage("Design", "CA1031", Justification = "checked")]',
+            '  void Run() {}',
+            '}',
+          ),
+        },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings.map((f) => [f.location?.path, f.location?.startLine])).toEqual([
+      ['src/Other.cs', 2],
+    ]);
+  });
+
+  it('a marker moved between two files the change keeps is new', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [
+          { status: 'M', path: 'src/from.ts', from: null },
+          { status: 'M', path: 'src/to.ts', from: null },
+        ],
+        headFiles: new Set(['src/from.ts', 'src/to.ts']),
+        base: { 'src/from.ts': rows('// @ts-ignore', 'f();'), 'src/to.ts': rows('g();') },
+        head: { 'src/from.ts': rows('f();'), 'src/to.ts': rows('// @ts-ignore', 'g();') },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings.map((f) => f.location?.path)).toEqual(['src/to.ts']);
   });
 });
 

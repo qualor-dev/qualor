@@ -3,11 +3,14 @@ import { testParsers } from '../../test/parsers';
 import type { GrammarId } from '../parse/grammars';
 import {
   addedMarkers,
+  covers,
   isProse,
   markersIn,
   proseMarkers,
+  reachOf,
   suppressionFinding,
   withoutMoved,
+  withoutNarrowed,
   type Marker,
 } from './suppressions';
 
@@ -448,16 +451,248 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
     );
   });
 
-  it('the markers of deleted files offset the same texts in the added files, in path order', () => {
+  it('the markers of deleted files offset the same texts in the files that gain them, in the order given', () => {
     const added = new Map([
       ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
       ['src/a.ts', [marker('noqa', 7)]],
     ]);
     const kept = withoutMoved(added, [marker('noqa', 1), marker('nosec', 3)]);
     expect([...kept]).toEqual([
-      ['src/a.ts', []],
-      ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
+      ['src/b.ts', [marker('NOSONAR', 5)]],
+      ['src/a.ts', [marker('noqa', 7)]],
     ]);
     expect(withoutMoved(added, [])).toEqual(added);
+  });
+});
+
+describe('what an edited marker hides (Rulings PF29, PF31)', () => {
+  const marker = (text: string, line = 1, kind: Marker['kind'] = 'comment'): Marker => ({
+    text,
+    line,
+    kind,
+    hides: 'findings',
+  });
+  /** The reach with its rules sorted, or null when the rules cannot be read. */
+  const read = (m: Marker) => {
+    const reach = reachOf(m);
+    if (reach === null) return null;
+    return {
+      directive: reach.directive,
+      rules: reach.rules === 'all' ? 'all' : [...reach.rules].sort(),
+    };
+  };
+
+  it.each([
+    ['eslint-disable-next-line no-console -- why', 'eslint-disable-next-line', ['no-console']],
+    ['eslint-disable-line', 'eslint-disable-line', 'all'],
+    ['eslint-disable-next-line -- only a reason', 'eslint-disable-next-line', 'all'],
+    [
+      'eslint-disable no-alert, @typescript-eslint/no-explicit-any',
+      'eslint-disable',
+      ['@typescript-eslint/no-explicit-any', 'no-alert'],
+    ],
+    [
+      'stylelint-disable-next-line color-no-hex -- brand colour',
+      'stylelint-disable-next-line',
+      ['color-no-hex'],
+    ],
+    ['nolint:golint,staticcheck // why', 'nolint', ['golint', 'staticcheck']],
+    ['nolint', 'nolint', 'all'],
+    ['nolint // why', 'nolint', 'all'],
+    [
+      'NOLINTNEXTLINE(bugprone-demo-check, cert-demo)',
+      'NOLINTNEXTLINE',
+      ['bugprone-demo-check', 'cert-demo'],
+    ],
+    ['NOLINT', 'NOLINT', 'all'],
+    ['NOLINTBEGIN(readability-*)', 'NOLINTBEGIN', ['readability-*']],
+    ['type: ignore[attr-defined, misc]', 'type: ignore', ['attr-defined', 'misc']],
+    ['type:ignore', 'type: ignore', 'all'],
+    ['type: ignore[misc] # why', 'type: ignore', ['misc']],
+    ['noqa: E501, W291', 'noqa', ['E501', 'W291']],
+    ['noqa:E501 F401', 'noqa', ['E501', 'F401']],
+    ['NOQA', 'noqa', 'all'],
+    ['nosec G101 G102 -- reviewed', 'nosec', ['G101', 'G102']],
+    ['nosec B101', 'nosec', ['B101']],
+    ['nosec', 'nosec', 'all'],
+    [
+      'nosemgrep: demo.rules.shell-call, demo.rules.eval',
+      'nosemgrep',
+      ['demo.rules.eval', 'demo.rules.shell-call'],
+    ],
+    ['nosemgrep', 'nosemgrep', 'all'],
+    ['ast-grep-ignore: no-demo-call', 'ast-grep-ignore', ['no-demo-call']],
+    ['lint:ignore SA1019 the old call is needed', 'lint:ignore', ['SA1019']],
+    ['lint:file-ignore ST1000,ST1003 generated', 'lint:file-ignore', ['ST1000', 'ST1003']],
+    [
+      'rubocop:disable Style/DemoCop, Layout/DemoWidth',
+      'rubocop:disable',
+      ['Layout/DemoWidth', 'Style/DemoCop'],
+    ],
+    ['rubocop:todo all', 'rubocop:todo', 'all'],
+    [
+      'swiftlint:disable:next force_cast line_length',
+      'swiftlint:disable:next',
+      ['force_cast', 'line_length'],
+    ],
+    ['swiftlint:disable all', 'swiftlint:disable', 'all'],
+    [
+      '@phpstan-ignore argument.type (why), method.notFound',
+      '@phpstan-ignore',
+      ['argument.type', 'method.notFound'],
+    ],
+    ['@phpstan-ignore-next-line', '@phpstan-ignore-next-line', 'all'],
+    ['cppcheck-suppress nullPointer', 'cppcheck-suppress', ['nullPointer']],
+    ['cppcheck-suppress[nullPointer,uninitvar]', 'cppcheck-suppress', ['nullPointer', 'uninitvar']],
+    ['trivy:ignore:AVD-DEMO-0001', 'trivy:ignore', ['AVD-DEMO-0001']],
+    ['@ts-expect-error any words', '@ts-expect-error', 'all'],
+    ['@ts-ignore', '@ts-ignore', 'all'],
+    ['NOSONAR the reason', 'NOSONAR', 'all'],
+    ['NOPMD - the reason', 'NOPMD', 'all'],
+    ['gitleaks:allow sample value', 'gitleaks:allow', 'all'],
+  ])('the comment `%s` has the directive %s and the rules %j', (text, directive, rules) => {
+    expect(read(marker(text))).toEqual({ directive, rules });
+  });
+
+  it.each([
+    'eslint no-console: off',
+    'htmlhint attr-lowercase:false',
+    'istanbul ignore next',
+    'c8 ignore next',
+    'pragma: no cover',
+    '@codeCoverageIgnore',
+    'nolint because',
+    'noqa: E501 the line is long',
+    'eslint-disable-next-line no-console because',
+    'nosec because',
+    'trivy:ignore:AVD-DEMO-0001[exp:2030-01-01]',
+    // ESLint takes a description only after `--` with blanks on both sides.
+    'eslint-disable-next-line no-console --',
+    'noqa:',
+    // Malformed where the tool wants a rule or a reason: it hides nothing, so it is never "all".
+    'lint:ignore',
+    'lint:ignore SA1019',
+    'rubocop:disable',
+    'swiftlint:disable',
+    'swiftlint:disable:next force_cast - why',
+    '@phpstan-ignore',
+    'cppcheck-suppress',
+    'trivy:ignore',
+  ])('the rules of `%s` cannot be read', (text) => {
+    expect(read(marker(text))).toBeNull();
+  });
+
+  it.each([
+    '@Suppress',
+    '@SuppressWarnings()',
+    '@SuppressWarnings({})',
+    '@Suppress("")',
+    '@Suppress("$DEMO_RULE")',
+    '@SuppressWarnings(Names.ALL)',
+  ])('the rules of the annotation `%s` cannot be read', (text) => {
+    expect(read(marker(text, 1, 'annotation'))).toBeNull();
+  });
+
+  it('annotations, attributes and pragmas have their rules read too', () => {
+    expect(read(marker('@SuppressWarnings({"unchecked", "rawtypes"})', 1, 'annotation'))).toEqual({
+      directive: 'SuppressWarnings',
+      rules: ['rawtypes', 'unchecked'],
+    });
+    expect(
+      read(
+        marker(
+          '@SuppressFBWarnings(value = "NP_DEMO", justification = "checked")',
+          1,
+          'annotation',
+        ),
+      ),
+    ).toEqual({ directive: 'SuppressFBWarnings', rules: ['NP_DEMO'] });
+    expect(read(marker('@file:Suppress("UNUSED")', 1, 'annotation'))).toEqual({
+      directive: 'file:Suppress',
+      rules: ['UNUSED'],
+    });
+    expect(read(marker('@Suppress(names = ["UNUSED", "DEMO"])', 1, 'annotation'))).toEqual({
+      directive: 'Suppress',
+      rules: ['DEMO', 'UNUSED'],
+    });
+    // The category and the check id are one pair: `CA1062:Name` is the id CA1062.
+    expect(
+      read(
+        marker(
+          '[SuppressMessage("Style", "IDE0060:Remove unused parameter", Justification = "API")]',
+          1,
+          'attribute',
+        ),
+      ),
+    ).toEqual({ directive: 'SuppressMessage', rules: ['Style:IDE0060'] });
+    expect(
+      read(
+        marker(
+          '[SuppressMessage("Design", "CA1062", Scope = "member", Target = "~M:Demo.Run")]',
+          1,
+          'attribute',
+        ),
+      ),
+    ).toEqual({
+      directive: 'SuppressMessage(Scope=member, Target=~M:Demo.Run)',
+      rules: ['Design:CA1062'],
+    });
+    expect(
+      read(marker('[ExcludeFromCodeCoverage(Justification = "demo")]', 1, 'attribute')),
+    ).toEqual({
+      directive: 'ExcludeFromCodeCoverage',
+      rules: 'all',
+    });
+    expect(read(marker('#pragma warning disable CS0618, CS1998 // old call', 1, 'pragma'))).toEqual(
+      {
+        directive: '#pragma warning disable',
+        rules: ['CS0618', 'CS1998'],
+      },
+    );
+    expect(read(marker('#pragma warning disable', 1, 'pragma'))).toEqual({
+      directive: '#pragma warning disable',
+      rules: 'all',
+    });
+  });
+
+  it('an old reach covers a new one with the same directive and no rule it did not name', () => {
+    const reach = (text: string) => reachOf(marker(text));
+    const covered = (old: string, edited: string) => {
+      const a = reach(old);
+      const b = reach(edited);
+      return a !== null && b !== null && covers(a, b);
+    };
+    expect(covered('nolint:golint,staticcheck', 'nolint:staticcheck')).toBe(true);
+    expect(covered('nolint:staticcheck', 'nolint:golint,staticcheck')).toBe(false);
+    expect(covered('nolint', 'nolint:errcheck')).toBe(true);
+    expect(covered('nolint:errcheck', 'nolint')).toBe(false);
+    expect(covered('nolint', 'nolint // why')).toBe(true);
+    expect(covered('eslint-disable-next-line no-console', 'eslint-disable no-console')).toBe(false);
+    expect(covered('noqa: E501', 'nosec')).toBe(false);
+    // Swapping the category and the check id names another check.
+    const attribute = (category: string, check: string) =>
+      reachOf(marker(`[SuppressMessage("${category}", "${check}")]`, 1, 'attribute'));
+    const old = attribute('CA1001', 'CA1002');
+    const swapped = attribute('CA1002', 'CA1001');
+    expect(old !== null && swapped !== null && covers(old, swapped)).toBe(false);
+  });
+
+  it('a removed marker covers one narrower marker of the same hunk, in line order', () => {
+    const hunk = { oldStart: 4, oldCount: 1, newStart: 4, newCount: 2 };
+    const lost = [marker('nolint:errcheck,gosec', 4)];
+    const gained = [marker('nolint:errcheck', 4), marker('nolint:gosec', 5)];
+    expect(withoutNarrowed(gained, lost, [hunk])).toEqual([marker('nolint:gosec', 5)]);
+    // A gained marker outside the removed marker's hunk is new.
+    const far = [hunk, { oldStart: 9, oldCount: 0, newStart: 11, newCount: 1 }];
+    expect(withoutNarrowed([marker('nolint:errcheck', 11)], lost, far)).toEqual([
+      marker('nolint:errcheck', 11),
+    ]);
+    // With no hunks, nothing is covered.
+    expect(withoutNarrowed([marker('nolint:errcheck', 4)], lost, [])).toEqual([
+      marker('nolint:errcheck', 4),
+    ]);
+    // A comment never covers an annotation, whatever their directives read.
+    const annotation = marker('@NOSONAR("demo")', 4, 'annotation');
+    expect(withoutNarrowed([annotation], [marker('NOSONAR', 4)], [hunk])).toEqual([annotation]);
   });
 });

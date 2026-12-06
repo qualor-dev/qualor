@@ -11,6 +11,7 @@ import {
   readWorkingText,
   regularFilesAt,
   removalHunks,
+  removedAtBase,
 } from './git';
 import { GUARD_MAX_FILE_BYTES } from './types';
 
@@ -267,6 +268,23 @@ describe('addedAtHead', () => {
       { oldStart: 10, oldCount: 2, newStart: 11, newCount: 0 },
     ];
     expect([1, 2, 4, 5, 11, 12].map((line) => addedAtHead(h, line))).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+});
+
+describe('removedAtBase', () => {
+  it('tells the base lines inside the old lines of a hunk; an insertion removes none', () => {
+    const h = [
+      { oldStart: 2, oldCount: 2, newStart: 2, newCount: 1 },
+      { oldStart: 10, oldCount: 0, newStart: 9, newCount: 2 },
+    ];
+    expect([1, 2, 3, 4, 10, 11].map((line) => removedAtBase(h, line))).toEqual([
       false,
       true,
       true,

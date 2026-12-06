@@ -36,6 +36,7 @@ import {
   readWorkingText,
   regularFilesAt,
   removalHunks,
+  removedAtBase,
 } from './git';
 import {
   addedMarkers,
@@ -44,6 +45,7 @@ import {
   proseMarkers,
   suppressionFinding,
   withoutMoved,
+  withoutNarrowed,
   type Marker,
 } from './suppressions';
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
@@ -214,11 +216,20 @@ async function deletedMarkers(
   });
 }
 
+/** Added files first, then the others, each group in path order (Ruling PF31). */
+function addedFirst(a: MarkerChange, b: MarkerChange): number {
+  const added = Number(b.change.status === 'A') - Number(a.change.status === 'A');
+  if (added !== 0) return added;
+  if (a.change.path === b.change.path) return 0;
+  return a.change.path < b.change.path ? -1 : 1;
+}
+
 /**
- * The suppression findings of the changed files of the scan (Rulings PF17, PF20). A file gains the
- * markers its head has more of than its base. When the base already holds a marker's text, the
- * file's diff decides which copies the change wrote. A marker that moves from a file the change
- * deletes into a file it adds is not new.
+ * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31). A file
+ * gains the markers its head has more of than its base. When the base already holds a marker's
+ * text, the file's diff decides which copies the change wrote. A gained marker is not new when the
+ * same hunk removes a marker that hides all it hides. Nor is a marker that moves word for word from
+ * a file the change deletes.
  */
 async function suppressionFindings(
   sides: GuardSides,
@@ -239,32 +250,36 @@ async function suppressionFindings(
     files.push({ change, base, head, added: addedMarkers(base, head) });
   }
 
-  // The diff only of the files that gain a marker whose text the base already holds.
-  const copied = files.filter((f) => {
+  // The diff only of the files that gain a marker whose text the base already holds, or that gain
+  // and lose markers, which may be one marker edited.
+  const diffed = files.filter((f) => {
+    if (f.added.length === 0) return false;
     const texts = new Set(f.base.map((m) => m.text));
-    return f.added.some((m) => texts.has(m.text));
+    return f.added.some((m) => texts.has(m.text)) || addedMarkers(f.head, f.base).length > 0;
   });
-  if (copied.length > 0) {
+  if (diffed.length > 0) {
     const hunks = await sides.hunks(
-      copied.flatMap(({ change }) =>
+      diffed.flatMap(({ change }) =>
         change.from === null ? [change.path] : [change.path, change.from],
       ),
     );
-    for (const f of copied) {
+    for (const f of diffed) {
       const fileHunks = hunks.get(f.change.path);
       if (fileHunks === undefined) continue;
-      f.added = addedMarkers(f.base, f.head, (line) => addedAtHead(fileHunks, line));
+      const added = addedMarkers(f.base, f.head, (line) => addedAtHead(fileHunks, line));
+      const lost = addedMarkers(f.head, f.base, (line) => removedAtBase(fileHunks, line));
+      f.added = withoutNarrowed(added, lost, fileHunks);
     }
   }
 
-  // The deleted files are read only when an added file has markers that may have moved.
-  const additions = files.filter((f) => f.change.status === 'A' && f.added.length > 0);
-  if (additions.length > 0) {
+  // The deleted files are read only when a file gains markers that may have moved.
+  const gaining = files.filter((f) => f.added.length > 0).sort(addedFirst);
+  if (gaining.length > 0) {
     const kept = withoutMoved(
-      new Map(additions.map((f) => [f.change.path, f.added])),
+      new Map(gaining.map((f) => [f.change.path, f.added])),
       await deletedMarkers(sides, parsers, o.baseTexts),
     );
-    for (const f of additions) f.added = kept.get(f.change.path) ?? f.added;
+    for (const f of gaining) f.added = kept.get(f.change.path) ?? f.added;
   }
   return files.flatMap((f) => suppressionFinding(f.change.path, f.added, sides.headFiles) ?? []);
 }

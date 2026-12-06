@@ -256,6 +256,11 @@ export function addedAtHead(hunks: readonly Hunk[], line: number): boolean {
   return hunks.some((h) => line >= h.newStart && line < h.newStart + h.newCount);
 }
 
+/** Whether the change removed a base line: it lies in the old lines of one of the file's hunks. */
+export function removedAtBase(hunks: readonly Hunk[], line: number): boolean {
+  return hunks.some((h) => line >= h.oldStart && line < h.oldStart + h.oldCount);
+}
+
 /**
  * Where a base line lands at the head, from the `-U0` hunks of the file (in order). A line before
  * every hunk keeps its number, one after a hunk shifts by `newCount - oldCount`, and one inside a

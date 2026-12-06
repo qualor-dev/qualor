@@ -92,10 +92,28 @@ The engine is `guard`, shown as **Test protection**. Its five rules all have the
   there documents a tool and hides nothing. Gitleaks scans every file and honours `gitleaks:allow`
   on any line, so it still counts there.
 - A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
-  collapsed. The rule counts the markers a file gains: a moved comment is not new, but a comment
-  whose text changed is, wherever it changed.
-- A comment that moves with its text from a file the change deletes into a file it adds is not new
-  either. Moved into a file that already existed, it is new.
+  collapsed. The rule counts the markers a file gains, so a comment that moves within a file is not
+  new.
+- An edited marker is new only when it hides more than the marker it replaced in the same part of
+  the diff.
+- It hides nothing new with fewer rules, a new reason, or a rule list where it had none:
+  `//nolint:golint,staticcheck // why` to `//nolint:staticcheck // why`, or `//nolint` to
+  `//nolint:errcheck`.
+- It hides more with a rule the old marker did not name, without the old marker's rule list, or
+  with a wider directive: `eslint-disable-next-line` to `eslint-disable`.
+- The rules are read from ESLint and stylelint disable comments, `nolint`, `NOLINT`,
+  `NOLINTNEXTLINE`, `NOLINTBEGIN`, `type: ignore`, `noqa`, `nosec`, `nosemgrep`, `ast-grep-ignore`,
+  `lint:ignore`, `lint:file-ignore`, `rubocop:disable`, `rubocop:todo`, `swiftlint:disable`,
+  `@phpstan-ignore`, `cppcheck-suppress`, `trivy:ignore`, the Java and Kotlin annotations, C#
+  `[SuppressMessage]` and `#pragma warning disable`.
+- `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `NOSONAR`, `NOPMD`, `gitleaks:allow` and
+  `[ExcludeFromCodeCoverage]` name no rule, so each hides everything. Editing the words after one
+  hides nothing new.
+- Any other marker's edit is new, such as a coverage comment's. So is the edit of a marker whose
+  rules cannot be read with confidence.
+- A comment that moves word for word from a file the change deletes into any other file of the
+  change is not new.
+- A comment moved between two files the change keeps is new.
 - When a file gains a copy of a marker it already had, the issue points at a copy on a line the
   change added, not at an older one.
 - A message shows the first 80 characters of each marker.

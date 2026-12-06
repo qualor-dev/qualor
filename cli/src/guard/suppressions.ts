@@ -4,6 +4,7 @@ import { FAMILY_RULES, familyOf } from '../metrics/rules';
 import type { GrammarId } from '../parse/grammars';
 import { guardFinding, listed } from './findings';
 import { sourceOf, walkTree } from './tests/helpers';
+import type { Hunk } from './types';
 
 export interface Marker {
   /** The marker as written, blanks collapsed: base and head markers match by all of it. */
@@ -324,9 +325,10 @@ export function addedMarkers(
 }
 
 /**
- * Ruling PF20: markers that move from a file the change deletes into a file it adds are not new.
- * The deleted files' markers offset the same texts among the added files' new markers, as one
- * multiset across the change: the added files in path order, each in line order.
+ * Rulings PF20, PF31: markers that move from a file the change deletes into another file of the
+ * change are not new. The deleted files' markers offset the same texts among the new markers of
+ * the files that gain them, as one multiset across the change: the files in the order given, each
+ * in line order.
  */
 export function withoutMoved(
   added: ReadonlyMap<string, readonly Marker[]>,
@@ -334,7 +336,7 @@ export function withoutMoved(
 ): Map<string, Marker[]> {
   const remaining = textCounts(deleted);
   const kept = new Map<string, Marker[]>();
-  for (const path of [...added.keys()].sort()) {
+  for (const path of added.keys()) {
     const markers: Marker[] = [];
     for (const marker of added.get(path) ?? []) {
       const left = remaining.get(marker.text) ?? 0;
@@ -344,6 +346,284 @@ export function withoutMoved(
     kept.set(path, markers);
   }
   return kept;
+}
+
+/** What a marker hides, as its tool reads it: the directive, and the rules it names or `all`. */
+export interface Reach {
+  directive: string;
+  rules: ReadonlySet<string> | 'all';
+}
+
+// Rule names as the tools write them.
+const RULE = /^[@\w./-]+$/; // ESLint, stylelint, Semgrep, ast-grep
+const LINTER = /^[\w-]+$/; // golangci-lint, mypy
+const CHECK = /^[\w.*-]+$/; // clang-tidy and staticcheck, with globs
+const CODE = /^[A-Z]+\d+$/; // flake8 and Ruff, Bandit, gosec
+const COP = /^[A-Za-z][\w/]*$/; // RuboCop
+const IDENTIFIER = /^[\w.]+$/; // PHPStan
+const WORD = /^\w+$/; // SwiftLint, cppcheck, C# warning codes
+/** ESLint and stylelint read a description after `--` with blanks on both sides. */
+const DESCRIPTION = /\s-{2,}\s/;
+/** Bandit and gosec read a justification after `--`. */
+const JUSTIFICATION = /(?:^|\s)-{2,}(?:\s|$)/;
+
+/**
+ * The rules a list names, each matching `name`: null when one does not or the list is empty. With
+ * `allWord`, `all` names every rule, as RuboCop and SwiftLint read it.
+ */
+function namesOf(
+  list: string,
+  separator: RegExp,
+  name: RegExp,
+  allWord = false,
+): Reach['rules'] | null {
+  const items = list
+    .trim()
+    .split(separator)
+    .map((item) => item.trim());
+  if (!items.every((item) => name.test(item))) return null;
+  return allWord && items.includes('all') ? 'all' : new Set(items);
+}
+
+/** A directive that names no rule hides everything its tool hides with it. */
+const bareOr = (
+  list: string | undefined,
+  read: (list: string) => Reach['rules'] | null,
+): Reach['rules'] | null => (list === undefined ? 'all' : read(list));
+
+const reach = (directive: string, rules: Reach['rules'] | null): Reach | null =>
+  rules === null ? null : { directive, rules };
+
+function eslintReach(directive: string, rest: string | undefined): Reach | null {
+  const list = ` ${rest ?? ''}`.split(DESCRIPTION)[0]?.trim() ?? '';
+  return reach(directive, list === '' ? 'all' : namesOf(list, /,/, RULE));
+}
+
+function nosecReach(rest: string): Reach | null {
+  const ids = (rest.replace(/^\s*:/, '').split(JUSTIFICATION)[0] ?? '').trim();
+  return reach('nosec', ids === '' ? 'all' : namesOf(ids, /[\s,]+/, CODE));
+}
+
+function phpstanReach(variant: string | undefined, rest: string | undefined): Reach | null {
+  if (variant !== undefined) return { directive: `@phpstan-ignore${variant}`, rules: 'all' };
+  // PHPStan wants identifiers, each with an optional comment: `@phpstan-ignore a.b (why), c.d`.
+  const list = rest?.replace(/\([^()]*\)/g, '');
+  if (list === undefined || /[()]/.test(list)) return null;
+  return reach('@phpstan-ignore', namesOf(list, /,/, IDENTIFIER));
+}
+
+function cppcheckReach(m: RegExpExecArray): Reach | null {
+  const directive = `cppcheck-suppress${m[1] ?? ''}`;
+  if (m[2] !== undefined) return reach(directive, namesOf(m[2], /,/, WORD));
+  return m[3] === undefined ? null : { directive, rules: new Set([m[3]]) };
+}
+
+/**
+ * Ruling PF31: the comment directives whose rules are read, from the tools' own syntax. A
+ * directive keeps the variant that changes its reach (`eslint-disable-next-line`). Any other
+ * comment cannot be read, and neither can one that does not fit its syntax. Where a tool wants a
+ * rule or a reason, a directive without one hides nothing there, so it is never `all`.
+ */
+const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => Reach | null]> = [
+  [
+    /^((?:eslint|stylelint)-disable(?:-next-line|-line)?)(?:\s+(.*))?$/,
+    (m) => eslintReach(m[1] ?? '', m[2]),
+  ],
+  [
+    /^nolint(?::([^\s/]+))?(?:\s*\/\/.*)?$/,
+    (m) =>
+      reach(
+        'nolint',
+        bareOr(m[1], (list) => namesOf(list, /,/, LINTER)),
+      ),
+  ],
+  [
+    /^(NOLINTNEXTLINE|NOLINTBEGIN|NOLINT)(?:\(([^()]*)\))?(?!\()/,
+    (m) =>
+      reach(
+        m[1] ?? '',
+        bareOr(m[2], (list) => namesOf(list, /,/, CHECK)),
+      ),
+  ],
+  [
+    /^type: ?ignore(?:\[([^\]]*)\])?(?:\s*#.*)?$/,
+    (m) =>
+      reach(
+        'type: ignore',
+        bareOr(m[1], (list) => namesOf(list, /,/, LINTER)),
+      ),
+  ],
+  [
+    /^noqa(?::\s*(.*))?$/i,
+    (m) =>
+      reach(
+        'noqa',
+        bareOr(m[1], (list) => namesOf(list, /[\s,]+/, CODE)),
+      ),
+  ],
+  [/^nosec(?=$|[\s:])(.*)$/, (m) => nosecReach(m[1] ?? '')],
+  [
+    /^(@ts-ignore|@ts-expect-error|@ts-nocheck|NOSONAR|NOPMD|gitleaks: ?allow)/,
+    (m) => ({ directive: (m[1] ?? '').replace(': ', ':'), rules: 'all' }),
+  ],
+  [
+    /^lint: ?(file-ignore|ignore)\s+(\S+)\s+\S.*$/,
+    (m) => reach(`lint:${m[1]}`, namesOf(m[2] ?? '', /,/, CHECK)),
+  ],
+  [
+    /^rubocop: ?(disable|todo)\s+(.*)$/,
+    (m) => reach(`rubocop:${m[1]}`, namesOf(m[2] ?? '', /,/, COP, true)),
+  ],
+  [
+    /^swiftlint: ?disable(:next|:this|:previous)?\s+(.*)$/,
+    (m) => reach(`swiftlint:disable${m[1] ?? ''}`, namesOf(m[2] ?? '', /\s+/, WORD, true)),
+  ],
+  [/^@phpstan-ignore(-next-line|-line)?(?:\s+(.*))?$/, (m) => phpstanReach(m[1], m[2])],
+  [
+    /^(nosemgrep|ast-grep-ignore)(?::\s*(.*))?$/,
+    (m) =>
+      reach(
+        m[1] ?? '',
+        bareOr(m[2], (list) => namesOf(list, /,/, RULE)),
+      ),
+  ],
+  [/^cppcheck-suppress(-[a-z]+)?(?:\[([^\]]*)\]|\s+(\w+))?$/, cppcheckReach],
+  [
+    /^trivy: ?ignore:([\w-]+)$/,
+    (m) => ({ directive: 'trivy:ignore', rules: new Set([m[1] ?? '']) }),
+  ],
+];
+
+const ANNOTATION = /^@\s*(?:(\w+)\s*:\s*)?([\w.]+)\s*(?:\(([\s\S]*)\))?$/;
+/** An annotation's arguments: string literals, braces, `value =`; `justification` is no rule. */
+const ANNOTATION_TOKEN =
+  /\s+|,|[{}[\]]|(?:value|names)\s*=|justification\s*=\s*"(?:[^"\\]|\\.)*"|"((?:[^"\\]|\\.)*)"/y;
+
+/**
+ * Java and Kotlin: the string literals; a Kotlin use-site target is part of the directive. Without
+ * a name the annotation cannot be read: Kotlin's `@Suppress` then hides nothing. Neither can an
+ * empty name or a Kotlin template, whose text is not its value.
+ */
+function annotationReach(text: string): Reach | null {
+  const m = ANNOTATION.exec(text);
+  if (m === null) return null;
+  const directive = `${m[1] === undefined ? '' : `${m[1]}:`}${simpleName(m[2] ?? '')}`;
+  const args = m[3] ?? '';
+  const rules = new Set<string>();
+  ANNOTATION_TOKEN.lastIndex = 0;
+  while (ANNOTATION_TOKEN.lastIndex < args.length) {
+    const token = ANNOTATION_TOKEN.exec(args);
+    if (token === null) return null;
+    const name = token[1];
+    if (name === undefined) continue;
+    if (name === '' || name.includes('$')) return null;
+    rules.add(name);
+  }
+  return rules.size === 0 ? null : { directive, rules };
+}
+
+const ATTRIBUTE = /^\[\s*([\w.]+)\s*(?:\(([\s\S]*)\))?\s*\]$/;
+const CS_STRING = String.raw`"(?:[^"\\]|\\.)*"|@"(?:[^"]|"")*"`;
+const ATTRIBUTE_TOKEN = new RegExp(
+  String.raw`\s+|,|(\w+)\s*=\s*(${CS_STRING})|(${CS_STRING})`,
+  'y',
+);
+/** The named arguments that narrow where `[SuppressMessage]` applies: part of its directive. */
+const ATTRIBUTE_PLACE = new Set(['Scope', 'Target', 'MessageId']);
+
+const unquote = (literal: string): string =>
+  literal.startsWith('@') ? literal.slice(2, -1) : literal.slice(1, -1);
+
+/**
+ * C#: `[SuppressMessage]` hides one check, its category and check id as one rule (`Design:CA1062`);
+ * `[ExcludeFromCodeCoverage]` hides all.
+ */
+function attributeReach(text: string): Reach | null {
+  const m = ATTRIBUTE.exec(text);
+  if (m === null) return null;
+  const name = simpleName(m[1] ?? '').replace(/Attribute$/, '');
+  if (name === 'ExcludeFromCodeCoverage') return { directive: name, rules: 'all' };
+  if (name !== 'SuppressMessage') return null;
+  const args = m[2] ?? '';
+  const positional: string[] = [];
+  const place: string[] = [];
+  ATTRIBUTE_TOKEN.lastIndex = 0;
+  while (ATTRIBUTE_TOKEN.lastIndex < args.length) {
+    const token = ATTRIBUTE_TOKEN.exec(args);
+    if (token === null) return null;
+    const [, key, value, literal] = token;
+    if (literal !== undefined) positional.push(unquote(literal));
+    else if (key !== undefined && value !== undefined && ATTRIBUTE_PLACE.has(key)) {
+      place.push(`${key}=${unquote(value)}`);
+    } else if (key !== undefined && key !== 'Justification') return null;
+  }
+  const [category, check] = positional;
+  if (positional.length !== 2 || category === undefined || check === undefined) return null;
+  const directive = place.length === 0 ? name : `${name}(${place.sort().join(', ')})`;
+  return { directive, rules: new Set([`${category}:${check.split(':')[0] ?? check}`]) };
+}
+
+function pragmaReach(text: string): Reach | null {
+  const m = /^#pragma\s+warning\s+disable\b(.*)$/.exec(text);
+  if (m === null) return null;
+  const codes = ((m[1] ?? '').split('//')[0] ?? '').trim();
+  return reach('#pragma warning disable', codes === '' ? 'all' : namesOf(codes, /,/, WORD));
+}
+
+/** What a marker hides (Ruling PF31); null when its rules cannot be read with confidence. */
+export function reachOf(marker: Marker): Reach | null {
+  if (marker.kind === 'annotation') return annotationReach(marker.text);
+  if (marker.kind === 'attribute') return attributeReach(marker.text);
+  if (marker.kind === 'pragma') return pragmaReach(marker.text);
+  for (const [pattern, read] of COMMENT_READERS) {
+    const m = pattern.exec(marker.text);
+    if (m !== null) return read(m);
+  }
+  return null;
+}
+
+/**
+ * Ruling PF29: whether the old marker hides everything the edited one hides. The directive is the
+ * same, and the edited marker names no rule the old one did not: `all` holds every rule, and a new
+ * `all` is held only by an old `all`.
+ */
+export function covers(old: Reach, edited: Reach): boolean {
+  if (old.directive !== edited.directive) return false;
+  if (old.rules === 'all') return true;
+  if (edited.rules === 'all') return false;
+  const held = old.rules;
+  return [...edited.rules].every((rule) => held.has(rule));
+}
+
+/**
+ * Ruling PF31: the gained markers left once each removed marker covers, one for one in line order,
+ * a gained marker of its kind in the same hunk that hides nothing new. A removed marker sits in a
+ * hunk's old lines, the gained one in the same hunk's new lines. Without hunks, nothing is covered.
+ */
+export function withoutNarrowed(
+  added: readonly Marker[],
+  lost: readonly Marker[],
+  hunks: readonly Hunk[],
+): Marker[] {
+  const removed = [...lost].sort((a, b) => a.line - b.line);
+  const used = new Set<Marker>();
+  const inOld = (line: number, h: Hunk) => line >= h.oldStart && line < h.oldStart + h.oldCount;
+  const inNew = (line: number, h: Hunk) => line >= h.newStart && line < h.newStart + h.newCount;
+  return [...added]
+    .sort((a, b) => a.line - b.line)
+    .filter((marker) => {
+      const edited = reachOf(marker);
+      const hunk = hunks.find((h) => inNew(marker.line, h));
+      if (edited === null || hunk === undefined) return true;
+      const old = removed.find((m) => {
+        if (used.has(m) || m.kind !== marker.kind || !inOld(m.line, hunk)) return false;
+        const was = reachOf(m);
+        return was !== null && covers(was, edited);
+      });
+      if (old === undefined) return true;
+      used.add(old);
+      return false;
+    });
 }
 
 /** The finding of the markers a file gains, in head order; null when it gains none. */
