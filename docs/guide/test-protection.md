@@ -80,10 +80,13 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   collapsed. The rule counts the markers a file gains, so a comment that moves within a file is not
   new.
 - An edited marker is compared with the marker it replaces at the same place: the same line of the
-  same block of changed lines, with the same text before it on that line. It is new only when it
-  hides more.
-- A narrower marker on another line of that block is new. So is one with other text before it on
-  its line, even if only the indentation differs: `_ = load() //nolint:errcheck,gosec` to
+  same block of changed lines, with the same text before it. It is new only when it hides more.
+- For a marker in a comment or in a C# attribute list, the text before it runs from the start of
+  the line where the comment or list begins. So an `assembly:` target on the line above an
+  attribute is part of it. For any other marker, the text before it runs from the start of its own
+  line.
+- A narrower marker on another line of that block is new. So is one with other text before it,
+  even if only the indentation differs: `_ = load() //nolint:errcheck,gosec` to
   `//nolint:errcheck` on a line of its own, or `# noqa: E501, W291` to `# ruff: noqa: E501`.
 - It hides nothing new with fewer rules, a new reason, or a rule list where it had none:
   `//nolint:golint,staticcheck // why` to `//nolint:staticcheck // why`, or `//nolint` to

@@ -6,6 +6,7 @@ import {
   covers,
   isProse,
   lineBefore,
+  listBefore,
   markersIn,
   proseMarkers,
   reachOf,
@@ -774,7 +775,7 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     ]);
   });
 
-  it('a removed marker covers a gained one only with the same text before each on its line (Ruling PF37)', () => {
+  it('a removed marker covers a gained one only with the same text before each (Rulings PF37, PF38)', () => {
     const hunk = { oldStart: 4, oldCount: 1, newStart: 4, newCount: 1 };
     const was = marker('nolint:errcheck,gosec', 4, 'comment', '\t_ = load() //');
     const same = marker('nolint:errcheck', 4, 'comment', '\t_ = load() //');
@@ -784,7 +785,7 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
       const gained = marker('nolint:errcheck', 4, 'comment', before);
       expect(withoutNarrowed([gained], [was], [hunk])).toEqual([gained]);
     }
-    // A marker whose place in its line is not known neither covers nor is covered.
+    // A marker whose place is not known neither covers nor is covered.
     const unknown: Marker = { ...same, before: undefined };
     const lostUnknown: Marker = { ...was, before: undefined };
     expect(withoutNarrowed([unknown], [lostUnknown], [hunk])).toEqual([unknown]);
@@ -792,7 +793,7 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     expect(withoutNarrowed([unknown], [was], [hunk])).toEqual([unknown]);
   });
 
-  it('each marker carries the text before it on its first line (Ruling PF37)', async () => {
+  it('each marker carries the text before it, from the first line of its comment or attribute list (Rulings PF37, PF38)', async () => {
     const before = async (grammar: GrammarId | null, source: string) =>
       (await scan(grammar, source)).map((m) => m.before);
     // After code and the comment opener, and after words in the comment.
@@ -806,19 +807,22 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     expect(await before('typescript', '// note: eslint-disable-next-line no-console')).toEqual([
       '// note: ',
     ]);
-    // Two markers in one comment, and a marker on a later line of a block comment.
+    // Two markers in one comment. A marker on a later line of a block comment carries the comment's
+    // earlier lines and the text before the comment (Ruling PF38).
     expect(await before('typescript', 'a(); // NOSONAR and NOPMD')).toEqual([
       'a(); // ',
       'a(); // NOSONAR and ',
     ]);
-    expect(await before('typescript', lines('a(); /* first', '   NOSONAR */'))).toEqual(['   ']);
+    expect(await before('typescript', lines('a(); /* first', '   NOSONAR */'))).toEqual([
+      'a(); /* first\n   ',
+    ]);
     // Characters outside ASCII count as JavaScript counts them.
     expect(await before('typescript', 'const s = "é𝒳"; // NOSONAR')).toEqual([
       'const s = "é𝒳"; // ',
     ]);
     // A line read without a grammar.
     expect(await before(null, 'key: 1 # nosec')).toEqual(['key: 1 # ']);
-    // Annotations, attributes and pragmas: the text before the node.
+    // Annotations and pragmas: the text before the node on its line.
     expect(
       await before(
         'java',
@@ -828,19 +832,42 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     expect(
       await before('kotlin', lines('class A {', '    @Suppress("UNUSED") fun f() {}', '}')),
     ).toEqual(['    ']);
+    // An attribute: the text from the first line of its list, a target and earlier attributes
+    // included, also from the lines above (Ruling PF38).
     expect(
       await before(
         'csharp',
         lines(
           '[assembly: SuppressMessage("Design", "CA1062")]',
+          '[module:',
+          '    SuppressMessage("Design", "CA1063")]',
           'class A {',
           '  [Obsolete, SuppressMessage("Style", "IDE0060")]',
           '  void F() {}',
+          '  [Obsolete,',
+          '   SuppressMessage("Style", "IDE0061")]',
+          '  void G() {}',
           '  #pragma warning disable CS0168',
           '}',
         ),
       ),
-    ).toEqual(['[assembly: ', '  [Obsolete, ', '  ']);
+    ).toEqual(['[assembly: ', '[module:\n    ', '  [Obsolete, ', '  [Obsolete,\n   ', '  ']);
+  });
+
+  it('an attribute outside an attribute list has no place (Ruling PF38)', () => {
+    const text = 'x [assembly: Demo]';
+    const list = { type: 'global_attribute', startIndex: 2, startPosition: { row: 0, column: 2 } };
+    expect(listBefore(text, { startIndex: 13, parent: list })).toBe('x [assembly: ');
+    expect(listBefore(text, { startIndex: 13, parent: { ...list, type: 'attribute_list' } })).toBe(
+      'x [assembly: ',
+    );
+    expect(
+      listBefore(text, { startIndex: 13, parent: { ...list, type: 'ERROR' } }),
+    ).toBeUndefined();
+    expect(listBefore(text, { startIndex: 13, parent: null })).toBeUndefined();
+    // A list whose column leads to no line start gives no place either.
+    const lost = { ...list, startPosition: { row: 0, column: 1 } };
+    expect(listBefore(text, { startIndex: 13, parent: lost })).toBeUndefined();
   });
 
   it('the text before a node is read from its column; a column that leads to no line start gives no place', () => {

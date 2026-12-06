@@ -825,7 +825,7 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
   });
 });
 
-describe('markers edited in place or moved into an existing file (Rulings PF29, PF31 to PF34, PF37)', () => {
+describe('markers edited in place or moved into an existing file (Rulings PF29, PF31 to PF34, PF37, PF38)', () => {
   const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
 
   /** Sides of modified files, each a base and a head text, with `-U0` hunks from git itself. */
@@ -1052,6 +1052,44 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
       ts('// eslint-disable-next-line no-console'),
     ];
     expect(await found({ 'src/run.ts': edit })).toEqual([['src/run.ts', 2]]);
+  });
+
+  /** A C# attribute list whose opening line is `opener`, over a top-level type. */
+  const csList = (opener: string, justification: string) =>
+    rows(
+      opener,
+      `    SuppressMessage("Design", "CA1062", Justification = "${justification}")]`,
+      'class Demo {}',
+    );
+
+  it('an attribute list given an assembly target on the line above its attribute is new (Ruling PF38)', async () => {
+    const edit = [csList('[', 'a'), csList('[assembly:', 'b')];
+    expect(await found({ 'src/Demo.cs': edit })).toEqual([['src/Demo.cs', 2]]);
+  });
+
+  it('an attribute edited on a later line of its list, the earlier lines unchanged, hides nothing new (Ruling PF38)', async () => {
+    const edit = [csList('[', 'a'), csList('[', 'b')];
+    expect(await found({ 'src/Demo.cs': edit })).toEqual([]);
+  });
+
+  /** A block comment whose first line is `opener` and whose second line holds `directive`. */
+  const block = (opener: string, directive: string) =>
+    rows(opener, `   ${directive} */`, "console.log('x');");
+
+  it('a block comment that drops the words before its directive on the line above is new (Ruling PF38)', async () => {
+    const edit = [
+      block('/* note:', 'eslint-disable no-console, no-alert'),
+      block('/*', 'eslint-disable no-console'),
+    ];
+    expect(await found({ 'src/run.ts': edit })).toEqual([['src/run.ts', 2]]);
+  });
+
+  it('a directive narrowed on a later line of a block comment, the earlier lines unchanged, hides nothing new (Ruling PF38)', async () => {
+    const edit = [
+      block('/*', 'eslint-disable no-console, no-alert'),
+      block('/*', 'eslint-disable no-console'),
+    ];
+    expect(await found({ 'src/run.ts': edit })).toEqual([]);
   });
 
   it('a marker moved between two files the change keeps is new', async () => {

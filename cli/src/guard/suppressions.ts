@@ -13,9 +13,13 @@ export interface Marker {
   kind: 'comment' | 'annotation' | 'attribute' | 'pragma';
   hides: 'findings' | 'coverage';
   /**
-   * Ruling PF37: everything on the marker's first line before its first character, as written.
-   * That is the code before it, the comment opener and any words before the keyword, or the text
-   * before an annotation's or attribute's node. Undefined when the place is not known.
+   * Rulings PF37, PF38: the text before the marker, as written, from the start of the line where
+   * the construct that holds it begins. In a comment that is the code before the comment, the
+   * opener and the comment's text up to the keyword, its earlier lines included. For a C# attribute
+   * it is the text before its list, then the list up to the attribute: the `[`, a target such as
+   * `assembly:`, the attributes before it. For an annotation or a pragma it is the text before the
+   * node on its line, and for a line read without a grammar the line up to the keyword. Undefined
+   * when the place is not known.
    */
   before?: string;
 }
@@ -172,11 +176,33 @@ export function lineBefore(
   return text.slice(start, node.startIndex);
 }
 
+/** The C# nodes that hold attributes: a list, and a list with an `assembly:` or `module:` target. */
+const ATTRIBUTE_LISTS = new Set(['attribute_list', 'global_attribute']);
+
+/**
+ * Ruling PF38: a C# attribute's `before`. It runs from the start of the line where the attribute's
+ * list begins, across lines, to the attribute: the text before the list, the `[`, a target and the
+ * attributes before it. Undefined when the attribute is in no list, or the list's place is not
+ * known.
+ */
+export function listBefore(
+  text: string,
+  attribute: Pick<Node, 'startIndex'> & {
+    parent: Pick<Node, 'type' | 'startIndex' | 'startPosition'> | null;
+  },
+): string | undefined {
+  const list = attribute.parent;
+  if (list === null || !ATTRIBUTE_LISTS.has(list.type)) return undefined;
+  const lead = lineBefore(text, list);
+  return lead === undefined ? undefined : lead + text.slice(list.startIndex, attribute.startIndex);
+}
+
 /**
  * The markers inside one comment node (`node`) or one line read without a grammar. A marker's text
  * runs from its keyword to the next marker, the closing delimiter or the end, so the texts never
  * overlap and many markers on one line stay linear. `lead` is the text before the comment on its
- * first line: with the comment's own text before a marker, it is the marker's `before`.
+ * first line. With the comment's text up to a marker, its earlier lines included, it is the
+ * marker's `before` (Ruling PF38).
  */
 function commentMarkers(
   comment: string,
@@ -204,16 +230,12 @@ function commentMarkers(
     while ((breaks[lines] ?? Infinity) < start) lines++;
     const next = starts[i + 1]?.start ?? comment.length;
     const end = Math.min(next, closers[closer] ?? comment.length);
-    // The comment's first line starts with the text before the comment; a later line starts after
-    // the last line break before the marker.
-    const prefix = lines === 0 ? lead : '';
-    const lineStart = lines === 0 ? 0 : (breaks[lines - 1] ?? 0) + 1;
     return {
       text: normalized(comment.slice(start, end)),
       line: firstLine + lines,
       kind: 'comment',
       hides,
-      before: prefix === undefined ? undefined : prefix + comment.slice(lineStart, start),
+      before: lead === undefined ? undefined : lead + comment.slice(0, start),
     };
   });
 }
@@ -272,13 +294,13 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
     const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
     if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
     // The text is the attribute alone. An `assembly:` target, or another attribute before it in
-    // its list, is in `before`.
+    // its list, is in `before`, on the attribute's line or above it.
     return {
       text: normalized(`[${written}]`),
       line,
       kind: 'attribute',
       hides: simple === 'SuppressMessage' ? 'findings' : 'coverage',
-      before: lineBefore(text, node),
+      before: listBefore(text, node),
     };
   }
   if (grammar === 'csharp' && node.type === 'preproc_pragma') {
@@ -642,11 +664,11 @@ export function covers(old: Reach, edited: Reach): boolean {
 }
 
 /**
- * Rulings PF31, PF32, PF37: the gained markers left once each removed marker covers, one for one in
- * line order, the gained marker of its kind at its place that hides nothing new. The place is the
- * same hunk and the same offset from its start (the removed marker in the old lines, the gained
- * one in the new lines), with the same text before each on its line. Without hunks, nothing is
- * covered.
+ * Rulings PF31, PF32, PF37, PF38: the gained markers left once each removed marker covers, one for
+ * one in line order, the gained marker of its kind at its place that hides nothing new. The place
+ * is the same hunk and the same offset from its start (the removed marker in the old lines, the
+ * gained one in the new lines), with the same text before each (`Marker.before`). Without hunks,
+ * nothing is covered.
  */
 export function withoutNarrowed(
   added: readonly Marker[],
@@ -667,9 +689,10 @@ export function withoutNarrowed(
       if (line >= hunk.oldStart + hunk.oldCount) return true;
       const old = removed.find((m) => {
         if (used.has(m) || m.kind !== marker.kind || m.line !== line) return false;
-        // Ruling PF37: what a marker reaches can also depend on what precedes it on its line: code,
-        // the comment opener, a `ruff:` prefix, an `assembly:` target. Character for character;
-        // a marker whose place is not known is not covered.
+        // Rulings PF37, PF38: what a marker reaches can also depend on what precedes it: code, the
+        // comment opener, a `ruff:` prefix, an `assembly:` target, also on an earlier line of its
+        // comment or attribute list. Character for character; a marker whose place is not known
+        // is not covered.
         if (m.before === undefined || m.before !== marker.before) return false;
         const was = reachOf(m);
         return was !== null && covers(was, edited);
