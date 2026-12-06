@@ -73,6 +73,14 @@ export function decorationKey(branchId: string): string {
 }
 
 /**
+ * The jobs of one merge request's review runs (review/runs.ts), and of its task checks that run in
+ * a job of their own (taskcheck/job.ts), run one at a time, in the order they were queued.
+ */
+export function reviewRunKey(branchId: string): string {
+  return `ai-review:branch:${branchId}`;
+}
+
+/**
  * scm.md §4.3: the delay before retry `attempt` (1 = the first retry): 1, 2, 4, 8, 16 minutes.
  */
 export function decorationRetryDelaySeconds(attempt: number): number {

@@ -267,19 +267,21 @@ export async function reviewUsageToday(
  * (`taskCheckAllowance`) less what it has spent. A check inside a running review job is not
  * reserved again, the run's reservation covers it; for a minute it may be reserved twice, which errs
  * on the side of spending less. No day filter: what a run still spends lands today, however long ago it started. A run that ended
- * reserves nothing, and so does one the sweep ended.
+ * reserves nothing, and so does one the sweep ended. Without `exceptRunId` (a check of its own job,
+ * which runs in no review) every running review is counted.
  */
 export async function reservedReviewTokens(
   db: Executor,
   o: {
     organizationId: string;
     projectId?: string;
-    exceptRunId: string;
+    exceptRunId?: string;
     perReview: number;
     exceptCheckId?: string;
   },
 ): Promise<number> {
   const project = o.projectId === undefined ? sql`` : sql`AND r.project_id = ${o.projectId}`;
+  const exceptRun = o.exceptRunId === undefined ? sql`` : sql`AND r.id <> ${o.exceptRunId}`;
   const checkProject = o.projectId === undefined ? sql`` : sql`AND c.project_id = ${o.projectId}`;
   const exceptCheck = o.exceptCheckId === undefined ? sql`` : sql`AND c.id <> ${o.exceptCheckId}`;
   const allowance = taskCheckAllowance(o.perReview);
@@ -291,7 +293,7 @@ export async function reservedReviewTokens(
        WHERE p.organization_id = ${o.organizationId}
          ${project}
          AND r.status = 'running'
-         AND r.id <> ${o.exceptRunId}
+         ${exceptRun}
     ) + (
       SELECT coalesce(sum(greatest(0, ${allowance}::bigint - (c.input_tokens + c.output_tokens))), 0)
         FROM task_checks c

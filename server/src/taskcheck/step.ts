@@ -1,4 +1,6 @@
+import type { ScmProvider } from '@qualor/shared';
 import { eq } from 'drizzle-orm';
+import type { Executor } from '../db/client';
 import { pgErrorCode } from '../db/errors';
 import { branches } from '../db/schema';
 import { providerApiKey, type StoredLlmSettings, type StoredProvider } from '../llm/settings';
@@ -19,6 +21,8 @@ import { CheckLedger } from './ledger';
 import { readTaskSources } from './read-tasks';
 import {
   decorateCheck,
+  endFields,
+  endStoppedCheck,
   endWaitingCheck,
   failStartedCheck,
   skipStartedCheck,
@@ -26,6 +30,8 @@ import {
   storeCheckOutcome,
   waitingCheckOf,
   writeCheckSpend,
+  type CheckEnd,
+  type CheckRef,
   type StartedCheck,
   type WaitingEnd,
 } from './runs';
@@ -33,9 +39,10 @@ import { taskCheckActive, taskCheckOf } from './settings';
 import { previousDoneTaskCheck } from './view';
 
 /*
- * The task check's step in the `ai-review` job (TC-4, R1): before the reviewers, on the snapshot,
- * the masker and the masked files the job opened for them. In order:
- * 1. the run's check, while it waits, and its row locked (none: nothing to do, and nothing ran);
+ * The task check's step (TC-4, R1): in the `ai-review` job before the reviewers (`taskCheckStep`),
+ * or alone in a job of its own after "Check again" (job.ts); either way on the snapshot, the masker
+ * and the masked files the job opened (`runCheckStep`, the core both run). In order:
+ * 1. the check, while it waits, and its row locked (none: nothing to do, and nothing ran);
  * 2. Task check no longer on for the project: `skipped: inactive`, the reason its detail; a provider
  *    whose key no longer decrypts: `failed: provider_error` (K11);
  * 3. the check is `running`, with its start and the head commit it checks;
@@ -46,11 +53,12 @@ import { previousDoneTaskCheck } from './view';
  * 9. the analysis is decorated.
  *
  * Before each of its calls, once more before its outcome is stored, and after an error, the started
- * check asks whether it stops (`checkStopper`). A stop of the review (a newer push, review switched
- * off, its snapshot deleted, the server stopping) stops it where it is: it stays running, with what
- * it spent, and the run's end ends it (R4, K3). Task check switched off for the project, review
+ * check asks whether it stops (`checkStopper`). A stop of the job it runs in (a newer push, review
+ * switched off, its snapshot deleted, the server stopping) stops it where it is: in the review job
+ * it stays running, with what it spent, and the run's end ends it (R4, K3); a job of its own ends
+ * it as its stop says (`CheckTarget.stopEnd`). Task check switched off for the project, review
  * still on, ends it `skipped: inactive` as step 2 does, with what it spent and nothing of its
- * outcome, and the review goes on (K42). When both stop it, the review's stop wins. Any other error
+ * outcome, and the review goes on (K42). When both stop it, the job's stop wins. Any other error
  * fails it `internal`. The step never throws: the review goes on however the check ended. Nothing
  * the model said and no text of a task is logged: ids and codes.
  */
@@ -90,17 +98,46 @@ export interface TaskCheckIo {
   budgetLeft: number;
 }
 
-type Logger = ReviewJobDeps['logger'];
-
-/** A check of the run's analysis, by its row. */
-interface CheckRef {
-  id: string;
-  analysisId: string;
+/** Whose check the step runs: what its reads, its ledger and its log lines name. */
+export interface CheckScope {
+  organizationId: string;
+  projectId: string;
+  /** The merge request's branch: its decoration lock is taken before the check's row. */
   branchId: string;
+  /** The merge request's id: its branch's name. */
+  mergeRequestId: string;
+  /** The SCM provider of the merge request: the nouns of the prompts. */
+  scm: ScmProvider;
+  /** The review run the check runs in, for its error line; null in a job of its own. */
+  runId: string | null;
 }
 
-/** Why a started check stops: the review stops (K3), or Task check is no longer on (K42). */
-type CheckStop = { kind: 'review' } | { kind: 'inactive'; detail: string };
+/** The check the core runs, and what its caller decides of it. */
+export interface CheckTarget {
+  scope: CheckScope;
+  /** The check while it waits for the step; with `lock`, its row held to the end of `db`'s transaction. */
+  waiting: (db: Executor, o: { lock: boolean }) => Promise<CheckRef | null>;
+  /** Trace again even when the previous check's trace could be reused: "Check again" (K38). */
+  freshTrace: boolean;
+  /**
+   * How a stop of the job (K3) ends the started check: null leaves it running, with what it spent,
+   * for its review run's end to end (R4).
+   */
+  stopEnd: () => CheckEnd | null;
+}
+
+/**
+ * What the core works with: as `TaskCheckIo`, the job's stop check asked of the started check, and
+ * `budgetLeft` what the job may spend now (`checkTokensLeft` in a job of its own).
+ */
+export interface CheckIo extends Omit<TaskCheckIo, 'shouldStop'> {
+  shouldStop: (check: StartedCheck) => Promise<boolean>;
+}
+
+type Logger = ReviewJobDeps['logger'];
+
+/** Why a started check stops: the job it runs in stops (K3), or Task check is no longer on (K42). */
+type CheckStop = { kind: 'job' } | { kind: 'inactive'; detail: string };
 
 /** A started check's stop: why it stops now, if it does, and whether it does, which its calls ask. */
 interface CheckStopper {
@@ -131,22 +168,26 @@ function inactiveReason({ settings, project }: SettingsNow): string | null {
 }
 
 /**
- * The started check's stop. The review's is asked first, and wins: the job's stop check, or the
+ * The started check's stop. The job's is asked first, and wins: the job's stop check, or the
  * server stopping. Then Task check, as the opening asks it, on the settings as they are now, read
  * as the review's stop check reads them; once found off, it stays off for the check.
  */
-function checkStopper(deps: ReviewJobDeps, running: Running, io: TaskCheckIo): CheckStopper {
+function checkStopper(
+  deps: ReviewJobDeps,
+  projectId: string,
+  jobStops: () => Promise<boolean>,
+): CheckStopper {
   let inactive: string | null = null;
   const reason = async (): Promise<CheckStop | null> => {
-    if (deps.shutdown.aborted || (await io.shouldStop())) return { kind: 'review' };
-    inactive ??= inactiveReason(await settingsNow(deps.db, running.run.projectId));
+    if (deps.shutdown.aborted || (await jobStops())) return { kind: 'job' };
+    inactive ??= inactiveReason(await settingsNow(deps.db, projectId));
     return inactive === null ? null : { kind: 'inactive', detail: inactive };
   };
   return { reason, shouldStop: async () => (await reason()) !== null };
 }
 
 /** The log line of a check's end, once it is committed: its id, status, reason and detail (codes). */
-function logCheckEnd(
+export function logCheckEnd(
   logger: Logger,
   checkId: string,
   end: { status: string; reason: string | null; detail?: string | null },
@@ -172,17 +213,21 @@ function endOf(outcome: Exclude<CheckOutcome, { kind: 'stopped' }>) {
 
 /**
  * Steps 1 to 3, in one transaction that takes the branch's decoration lock and then the check's
- * row, as the check's ends take them: the run's waiting check, ended when Task check is no longer
- * on or no call could be made, else started. The settings are read as they are now, so that the
- * consent is checked against the provider the check calls.
+ * row, as the check's ends take them: the waiting check, ended when Task check is no longer on or
+ * no call could be made, else started. The settings are read as they are now, so that the consent
+ * is checked against the provider the check calls.
  */
-async function openCheck(deps: ReviewJobDeps, running: Running, headSha: string): Promise<Opening> {
-  const { run } = running;
+async function openCheck(
+  deps: ReviewJobDeps,
+  target: CheckTarget,
+  headSha: string,
+): Promise<Opening> {
+  const { scope } = target;
   return deps.db.transaction(async (tx): Promise<Opening> => {
-    await lockBranchQueue(tx, run.branchId);
-    const check = await waitingCheckOf(tx, run.id, { lock: true });
+    await lockBranchQueue(tx, scope.branchId);
+    const check = await target.waiting(tx, { lock: true });
     if (check === null) return { kind: 'none' };
-    const now = await settingsNow(tx, run.projectId);
+    const now = await settingsNow(tx, scope.projectId);
     const { settings } = now;
     const ended = async (end: WaitingEnd): Promise<Opening> => {
       await endWaitingCheck(tx, check.id, end);
@@ -202,7 +247,7 @@ async function openCheck(deps: ReviewJobDeps, running: Running, headSha: string)
     const [branch] = await tx
       .select({ sourceBranch: branches.mrSourceBranch })
       .from(branches)
-      .where(eq(branches.id, run.branchId));
+      .where(eq(branches.id, scope.branchId));
     return {
       kind: 'started',
       started: {
@@ -221,7 +266,7 @@ async function openCheck(deps: ReviewJobDeps, running: Running, headSha: string)
  * Read, never sent: replacements this hands out are given back, for the call that sends the file.
  */
 async function snapshotText(
-  io: TaskCheckIo,
+  io: CheckIo,
   budget: MaskBudget,
   path: string,
 ): Promise<{ stored: string; masked: MaskedText } | null> {
@@ -236,14 +281,14 @@ async function snapshotText(
 /** Steps 4 to 7: the task read, the check's own context, and the check on them. */
 async function checkOutcome(
   deps: ReviewJobDeps,
-  running: Running,
-  io: TaskCheckIo,
+  target: CheckTarget,
+  io: CheckIo,
   started: Started,
 ): Promise<CheckOutcome> {
   const { db } = deps;
-  const { run } = running;
+  const { scope } = target;
   const { check, settings, provider, ledger } = started;
-  const allowedJiraProjects = taskCheckOf(settings, running.organizationId).jiraProjects ?? [];
+  const allowedJiraProjects = taskCheckOf(settings, scope.organizationId).jiraProjects ?? [];
   const sources = await readTaskSources(
     {
       db,
@@ -255,9 +300,9 @@ async function checkOutcome(
       signal: deps.shutdown,
     },
     {
-      organizationId: running.organizationId,
-      projectId: run.projectId,
-      mergeRequestId: running.mergeRequestId,
+      organizationId: scope.organizationId,
+      projectId: scope.projectId,
+      mergeRequestId: scope.mergeRequestId,
       sourceBranch: started.sourceBranch,
     },
   );
@@ -297,7 +342,7 @@ async function checkOutcome(
         reader: io.reader,
         policy,
         shouldStop: started.stop.shouldStop,
-        scm: running.scm,
+        scm: scope.scm,
         contextWindowTokens: provider.contextWindowTokens,
         contextRedactions: built.context.redactions,
       }),
@@ -305,6 +350,7 @@ async function checkOutcome(
       providerKey: started.providerKey,
       // The ledger's conversations keep Date.now's time.
       deadline: Date.now() + checkTimeBudgetMs(deps.config),
+      freshTrace: target.freshTrace,
     });
   } finally {
     // The replacements of the changes went with the check's context, whether or not it was built
@@ -331,9 +377,32 @@ async function endInactive(
   return { ran: ledger.spend().modelCalls > 0 };
 }
 
+/**
+ * The job the check runs in stops (K3): the review job leaves the check running, with what it
+ * spent, for its run's end (R4); a job of its own ends it as its stop says (`stopEnd`), with what it
+ * spent, under the guard of its other ends, and decorates unless it was superseded. Answers that the
+ * check ran.
+ */
+async function endByJob(
+  deps: ReviewJobDeps,
+  target: CheckTarget,
+  started: Started,
+): Promise<{ ran: boolean }> {
+  const { check, ledger } = started;
+  const end = target.stopEnd();
+  if (end === null) {
+    await writeCheckSpend(deps.db, check, ledger);
+  } else if (await endStoppedCheck(deps.db, check, ledger, end)) {
+    if (end.status !== 'superseded') await decorateCheck(deps.db, check, deps.logger);
+    logCheckEnd(deps.logger, check.id, endFields(end));
+  }
+  return { ran: true };
+}
+
 /** Steps 8 and 9: the outcome stored and decorated, unless the check stops. */
 async function finishCheck(
   deps: ReviewJobDeps,
+  target: CheckTarget,
   started: Started,
   outcome: CheckOutcome,
 ): Promise<{ ran: boolean }> {
@@ -342,11 +411,7 @@ async function finishCheck(
   // stores nothing either.
   const stop = await started.stop.reason();
   if (stop?.kind === 'inactive') return endInactive(deps, started, stop.detail);
-  if (stop !== null || outcome.kind === 'stopped') {
-    // The review's stop is the run's to end (K3).
-    await writeCheckSpend(deps.db, check, ledger);
-    return { ran: true };
-  }
+  if (stop !== null || outcome.kind === 'stopped') return endByJob(deps, target, started);
   if (await storeCheckOutcome(deps.db, check, outcome, ledger)) {
     await decorateCheck(deps.db, check, deps.logger);
     logCheckEnd(deps.logger, check.id, endOf(outcome));
@@ -357,15 +422,15 @@ async function finishCheck(
 
 /**
  * What a thrown error leaves of the step, which never throws. When the started check stops, the
- * error is the stop's: the review's leaves it running, with what it spent (K3); Task check switched
- * off ends it `skipped: inactive` (K42). Otherwise the error is logged, and the check fails
- * `internal`: the started one while it is still this start of it and running, the one that waited
- * while it waits. Answers whether the check ran: it did once it was started, but when Task check
- * ended it, only if it made a call.
+ * error is the stop's: the job's ends it as `endByJob` does (K3); Task check switched off ends it
+ * `skipped: inactive` (K42). Otherwise the error is logged, and the check fails `internal`: the
+ * started one while it is still this start of it and running, the one that waited while it waits.
+ * Answers whether the check ran: it did once it was started, but when Task check ended it, only if
+ * it made a call.
  */
 async function afterError(
   deps: ReviewJobDeps,
-  running: Running,
+  target: CheckTarget,
   at: { waiting: CheckRef | null; started: Started | null },
   err: unknown,
 ): Promise<{ ran: boolean }> {
@@ -373,7 +438,7 @@ async function afterError(
   const { waiting, started } = at;
   const fields = {
     checkId: waiting?.id ?? null,
-    runId: running.run.id,
+    runId: target.scope.runId,
     errorClass: errorClass(err),
     code: pgErrorCode(err) ?? null,
   };
@@ -381,10 +446,7 @@ async function afterError(
     if (started !== null) {
       const stop = await started.stop.reason().catch(() => null);
       if (stop?.kind === 'inactive') return await endInactive(deps, started, stop.detail);
-      if (stop !== null) {
-        await writeCheckSpend(db, started.check, started.ledger);
-        return { ran: true };
-      }
+      if (stop !== null) return await endByJob(deps, target, started);
     }
     logger.error(fields, 'Task check failed');
     if (started !== null) {
@@ -414,14 +476,14 @@ async function afterError(
 }
 
 /**
- * The run's task check, before its reviewers (R1): see the steps above. Answers whether the check
- * ran (K32): it made a call to the provider, or the review stopped it or it failed once it was
- * started. The job then takes the check's allowance from the reviewers (R9). Never throws.
+ * The step's core (K40): `target`'s check, on the snapshot, masking, stop check and budgets of the
+ * job it runs in (see the steps above). Answers whether the check ran (K32): it made a call to the
+ * provider, or the job stopped it or it failed once it was started. Never throws.
  */
-export async function taskCheckStep(
+export async function runCheckStep(
   deps: ReviewJobDeps,
-  running: Running,
-  io: TaskCheckIo,
+  target: CheckTarget,
+  io: CheckIo,
 ): Promise<{ ran: boolean }> {
   const at: { waiting: CheckRef | null; started: Started | null } = {
     waiting: null,
@@ -429,9 +491,9 @@ export async function taskCheckStep(
   };
   try {
     // Asked without a lock first: a run with no check (Task check off) takes nothing more.
-    at.waiting = await waitingCheckOf(deps.db, running.run.id, { lock: false });
+    at.waiting = await target.waiting(deps.db, { lock: false });
     if (at.waiting === null) return { ran: false };
-    const opening = await openCheck(deps, running, io.reader.meta.headSha);
+    const opening = await openCheck(deps, target, io.reader.meta.headSha);
     if (opening.kind === 'none') return { ran: false };
     if (opening.kind === 'ended') {
       await decorateCheck(deps.db, opening.check, deps.logger);
@@ -447,16 +509,46 @@ export async function taskCheckStep(
         runtime: { circuit: deps.llmCircuit },
         settings,
         provider,
-        projectId: running.run.projectId,
+        projectId: target.scope.projectId,
         checkId: check.id,
         signal: deps.shutdown,
         logger: deps.logger,
       }),
-      stop: checkStopper(deps, running, io),
+      stop: checkStopper(deps, target.scope.projectId, () => io.shouldStop(check)),
     };
-    const outcome = await checkOutcome(deps, running, io, at.started);
-    return await finishCheck(deps, at.started, outcome);
+    const outcome = await checkOutcome(deps, target, io, at.started);
+    return await finishCheck(deps, target, at.started, outcome);
   } catch (err) {
-    return afterError(deps, running, at, err);
+    return afterError(deps, target, at, err);
   }
+}
+
+/**
+ * The run's task check, before its reviewers (R1): the core on the run's waiting check, which a
+ * stop of the review leaves to the run's end (K3). Answers whether the check ran (K32); the job then
+ * takes the check's allowance from the reviewers (R9). Never throws.
+ */
+export function taskCheckStep(
+  deps: ReviewJobDeps,
+  running: Running,
+  io: TaskCheckIo,
+): Promise<{ ran: boolean }> {
+  const { run } = running;
+  return runCheckStep(
+    deps,
+    {
+      scope: {
+        organizationId: running.organizationId,
+        projectId: run.projectId,
+        branchId: run.branchId,
+        mergeRequestId: running.mergeRequestId,
+        scm: running.scm,
+        runId: run.id,
+      },
+      waiting: (db, o) => waitingCheckOf(db, run.id, o),
+      freshTrace: false,
+      stopEnd: () => null,
+    },
+    io,
+  );
 }

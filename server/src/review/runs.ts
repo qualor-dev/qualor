@@ -4,7 +4,7 @@ import { uuidv7 } from '../db/ids';
 import { branches, jobs, reviewRuns, reviewSnapshots, type ReviewRunStatus } from '../db/schema';
 import { enqueue } from '../queue/queue';
 import type { WorkerLogger } from '../queue/worker';
-import { tryLockBranchQueue } from '../scm/queue';
+import { reviewRunKey, tryLockBranchQueue } from '../scm/queue';
 import { decorateRun, endRun, errorClass, type RunEnd } from './run-ends';
 
 /*
@@ -45,11 +45,6 @@ export const REVIEW_SNAPSHOT_WAIT_SECONDS = 900;
  */
 export const AI_REVIEW_MAX_ATTEMPTS = 2;
 
-/** The jobs of one merge request's runs run one at a time, in the order they were queued. */
-export function reviewRunKey(branchId: string): string {
-  return `ai-review:branch:${branchId}`;
-}
-
 /** The deadline of a run that starts to wait now, on the database clock. */
 const deadlineFromNow = (): SQL =>
   sql`now() + make_interval(secs => ${REVIEW_SNAPSHOT_WAIT_SECONDS})`;
@@ -77,9 +72,10 @@ const queuedJobsOf = (runIds: readonly string[]): SQL | undefined =>
 
 /**
  * Whether a job of the run `runId` (an id, or the column of an outer query) is queued or running:
- * one will decide the run. Compared as text, so that a malformed payload never fails the query.
+ * one will decide the run. Compared as text, so that a malformed payload never fails the query. A
+ * null id has none. The sweep of task checks asks it too (taskcheck/job.ts).
  */
-const liveJobOf = (runId: SQL): SQL =>
+export const liveJobOf = (runId: SQL): SQL =>
   sql`EXISTS (SELECT 1 FROM ${jobs}
                WHERE ${jobs.queue} = ${AI_REVIEW_QUEUE}
                  AND ${jobs.status} IN ('queued', 'running')

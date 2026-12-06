@@ -3,15 +3,23 @@ import type { Db, Executor, Tx } from '../db/client';
 import { first } from '../db/rows';
 import {
   branches,
+  projects,
+  reviewSnapshots,
   taskChecks,
+  type ReviewRunStatus,
   type ReviewSkipReason,
+  type TaskCheckFailureReason,
   type TaskCheckSkipReason,
+  type TaskCheckStatus,
 } from '../db/schema';
+import { readLlmSettings } from '../llm/settings';
+import { enqueue } from '../queue/queue';
 import type { WorkerLogger } from '../queue/worker';
 import type { RunEnd } from '../review/run-ends';
-import { decorateLatestAnalysis, lockBranchQueue } from '../scm/queue';
+import { decorateLatestAnalysis, lockBranchQueue, reviewRunKey } from '../scm/queue';
 import type { CheckOutcome } from './check';
 import type { CheckLedger } from './ledger';
+import { taskCheckActive } from './settings';
 import {
   rowCounts,
   storedOutsideSchema,
@@ -22,13 +30,16 @@ import {
 } from './stored';
 
 /*
- * The rows of the task checks the AI review job runs (TC-4, R1, R4, R10). The ingestion stage makes
- * one `waiting` next to each review run it makes while Task check is on, and supersedes the
- * branch's older checks that still wait or run. The job's step (step.ts) starts it and stores its
- * outcome while it is still the start of it the step made, still `running`, and of the branch's
- * newest analysis: a check of an older analysis ends `superseded`, with nothing stored and nothing
- * decorated. A run that ends while its check waits or runs ends the check with it (`endChecksOfRun`,
- * which `endRun` calls). Every end sets `finished_at`.
+ * The rows of the task checks (TC-4, R1, R2, R4, R10). The ingestion stage makes one `waiting` next
+ * to each review run it makes while Task check is on, and supersedes the branch's older checks that
+ * still wait or run. The AI review job's step (step.ts) starts it and stores its outcome while it is
+ * still the start of it the step made, still `running`, and of the branch's newest analysis: a
+ * check of an older analysis ends `superseded`, with nothing stored and nothing decorated. A run
+ * that ends while its check waits or runs ends the check with it (`endChecksOfRun`, which `endRun`
+ * calls). Every end sets `finished_at`.
+ *
+ * "Check again" (`requestTaskCheck`) starts the newest analysis' check afresh, of no run, and
+ * queues a job of its own (job.ts), which runs the same step.
  *
  * A check's end that stores takes the branch's decoration lock first and then the check's row, as
  * ingestion and a review run's end take them (run-ends.ts).
@@ -36,8 +47,17 @@ import {
 
 type Logger = Pick<WorkerLogger, 'warn'>;
 
+/** The queue of a check's own job: "Check again" (job.ts). */
+export const TASK_CHECK_QUEUE = 'task-check';
+/**
+ * A check's own job is tried twice at most. The second try is for an error before the check
+ * started, or for a lease that expired: it finds the check running and ends it failed (K35), so a
+ * check is never run twice into more spend.
+ */
+export const TASK_CHECK_MAX_ATTEMPTS = 2;
+
 /** The statuses of a check that has not ended. */
-const ACTIVE = ['waiting', 'running'] as const;
+const ACTIVE = ['waiting', 'running'] as const satisfies readonly TaskCheckStatus[];
 
 /** The skip reasons of a run its check ends with (R4); a run skipped for any other leaves it alone. */
 const PASSED_ON = [
@@ -48,8 +68,15 @@ const PASSED_ON = [
   'draft',
 ] as const satisfies readonly (TaskCheckSkipReason & ReviewSkipReason)[];
 
-const passedOn = (reason: ReviewSkipReason): reason is (typeof PASSED_ON)[number] =>
-  (PASSED_ON as readonly string[]).includes(reason);
+const passedOn = (reason: string | null): reason is (typeof PASSED_ON)[number] =>
+  reason !== null && (PASSED_ON as readonly string[]).includes(reason);
+
+/** A check of an analysis, by its row: what its ends and its decoration name. */
+export interface CheckRef {
+  id: string;
+  analysisId: string;
+  branchId: string;
+}
 
 /** A check the step started: its `started_at` names that start of it. */
 export interface StartedCheck {
@@ -57,17 +84,45 @@ export interface StartedCheck {
   startedAt: Date;
 }
 
+/** How a check ends without an outcome of its own. */
+export type CheckEnd =
+  | { status: 'superseded' }
+  | { status: 'skipped'; reason: TaskCheckSkipReason; detail?: string | null }
+  | { status: 'failed'; reason: TaskCheckFailureReason };
+
+/** The columns of an end, as its log line names them too. */
+export function endFields(end: CheckEnd): {
+  status: CheckEnd['status'];
+  reason: TaskCheckSkipReason | TaskCheckFailureReason | null;
+  detail: string | null;
+} {
+  return {
+    status: end.status,
+    reason: end.status === 'superseded' ? null : end.reason,
+    detail: end.status === 'skipped' ? (end.detail ?? null) : null,
+  };
+}
+
 /**
  * The check is the start of it the step made, as `startedAtIs` asks it of a run (run-ends.ts): a
  * check started again since ("Check again") is another job's, and nothing of this one goes on it.
  */
-const checkStartedAtIs = (startedAt: Date): SQL =>
+export const checkStartedAtIs = (startedAt: Date): SQL =>
   sql`date_trunc('milliseconds', ${taskChecks.startedAt}) = ${startedAt.toISOString()}::timestamptz`;
 
-/** The analysis' check, `waiting` next to its review run. In the ingestion's transaction. */
+/**
+ * The analysis' check, `waiting`: next to its review run, in the ingestion's transaction, or of no
+ * run, for the person who asked for it ("Check again").
+ */
 export async function createTaskCheck(
   tx: Tx,
-  input: { analysisId: string; projectId: string; branchId: string; runId: string | null },
+  input: {
+    analysisId: string;
+    projectId: string;
+    branchId: string;
+    runId: string | null;
+    requestedBy?: string;
+  },
 ): Promise<string> {
   const created = await tx
     .insert(taskChecks)
@@ -101,36 +156,46 @@ export async function supersedeTaskChecks(
 }
 
 /**
- * The run ended: its check, while it waits or runs, ends with it (R4). A run skipped as `inactive`,
- * `snapshot_rejected`, `no_snapshot`, `closed` or `draft` skips the check for the same reason, with
- * the run's detail; a run that failed, for any reason, fails it `internal`; a superseded run
- * supersedes it. Any other end leaves it to its step: an empty or unchanged diff, or a day spent
- * for the reviewers, says nothing of the task. A check that ended keeps its end. In the transaction
+ * How a check ends with its run (R4, K14): a run skipped as `inactive`, `snapshot_rejected`,
+ * `no_snapshot`, `closed` or `draft` skips the check for the same reason, with the run's detail; a
+ * run that failed, for any reason, fails it `internal`; a superseded run supersedes it. Null for any
+ * other end, and for a run that has not ended: an empty or unchanged diff, or a day spent for the
+ * reviewers, says nothing of the task. Asked of an end, or of a run's row as it is now (the sweep).
+ */
+export function checkEndOfRun(run: {
+  status: ReviewRunStatus;
+  reason?: string | null;
+  detail?: string | null;
+}): CheckEnd | null {
+  if (run.status === 'superseded') return { status: 'superseded' };
+  if (run.status === 'failed') return { status: 'failed', reason: 'internal' };
+  const reason = run.reason ?? null;
+  if (run.status === 'skipped' && passedOn(reason)) {
+    return { status: 'skipped', reason, detail: run.detail ?? null };
+  }
+  return null;
+}
+
+/**
+ * The run ended: its check, while it waits or runs, ends with it, as `checkEndOfRun` maps the run's
+ * end; any other end leaves it to its step. A check that ended keeps its end. In the transaction
  * that ended the run, which decorates the analysis for both.
  */
 export async function endChecksOfRun(tx: Executor, runId: string, end: RunEnd): Promise<void> {
-  let ending: Pick<typeof taskChecks.$inferInsert, 'status' | 'reason' | 'detail'>;
-  if (end.status === 'superseded') {
-    ending = { status: 'superseded', reason: null, detail: null };
-  } else if (end.status === 'failed') {
-    ending = { status: 'failed', reason: 'internal', detail: null };
-  } else if (passedOn(end.reason)) {
-    ending = { status: 'skipped', reason: end.reason, detail: end.detail ?? null };
-  } else {
-    return;
-  }
+  const ending = checkEndOfRun(end);
+  if (ending === null) return;
   await tx
     .update(taskChecks)
-    .set({ ...ending, finishedAt: sql`now()` })
+    .set({ ...endFields(ending), finishedAt: sql`now()` })
     .where(and(eq(taskChecks.runId, runId), inArray(taskChecks.status, [...ACTIVE])));
 }
 
-/** The run's check that waits for the step, if any; with `lock`, its row is held to the end of `db`'s transaction. */
-export async function waitingCheckOf(
+/** The check `where` names while it waits, if it does; with `lock`, its row is held to the end of `db`'s transaction. */
+async function waitingWhere(
   db: Executor,
-  runId: string,
+  where: SQL,
   o: { lock: boolean },
-): Promise<{ id: string; analysisId: string; branchId: string } | null> {
+): Promise<CheckRef | null> {
   const query = db
     .select({
       id: taskChecks.id,
@@ -138,10 +203,28 @@ export async function waitingCheckOf(
       branchId: taskChecks.branchId,
     })
     .from(taskChecks)
-    .where(and(eq(taskChecks.runId, runId), eq(taskChecks.status, 'waiting')))
+    .where(and(where, eq(taskChecks.status, 'waiting')))
     .limit(1);
   const [found] = o.lock ? await query.for('update') : await query;
   return found ?? null;
+}
+
+/** The run's check that waits for the step, if any; with `lock`, its row is held to the end of `db`'s transaction. */
+export function waitingCheckOf(
+  db: Executor,
+  runId: string,
+  o: { lock: boolean },
+): Promise<CheckRef | null> {
+  return waitingWhere(db, eq(taskChecks.runId, runId), o);
+}
+
+/** The check `checkId` while it waits for its own job (job.ts), as `waitingCheckOf` finds a run's. */
+export function waitingCheck(
+  db: Executor,
+  checkId: string,
+  o: { lock: boolean },
+): Promise<CheckRef | null> {
+  return waitingWhere(db, eq(taskChecks.id, checkId), o);
 }
 
 /** How a check the step does not start ends. */
@@ -149,23 +232,27 @@ export type WaitingEnd =
   | { status: 'skipped'; reason: 'inactive'; detail: string }
   | { status: 'failed'; reason: 'provider_error' | 'internal' };
 
-/** Ends the check while it waits, as `end`. Answers whether it did: the caller decorates. */
-export async function endWaitingCheck(
+/**
+ * Ends the check while it is in one of `from`, as `end`; what it spent stays as it is. Answers
+ * whether it did: the caller decorates.
+ */
+export async function endCheck(
   tx: Executor,
   checkId: string,
-  end: WaitingEnd,
+  from: readonly TaskCheckStatus[],
+  end: CheckEnd,
 ): Promise<boolean> {
   const ended = await tx
     .update(taskChecks)
-    .set({
-      status: end.status,
-      reason: end.reason,
-      detail: end.status === 'skipped' ? end.detail : null,
-      finishedAt: sql`now()`,
-    })
-    .where(and(eq(taskChecks.id, checkId), eq(taskChecks.status, 'waiting')))
+    .set({ ...endFields(end), finishedAt: sql`now()` })
+    .where(and(eq(taskChecks.id, checkId), inArray(taskChecks.status, [...from])))
     .returning({ id: taskChecks.id });
   return ended.length > 0;
+}
+
+/** Ends the check while it waits, as `end`. Answers whether it did: the caller decorates. */
+export function endWaitingCheck(tx: Executor, checkId: string, end: CheckEnd): Promise<boolean> {
+  return endCheck(tx, checkId, ['waiting'], end);
 }
 
 /**
@@ -301,10 +388,11 @@ async function endStartedCheck(
 /**
  * Stores the check's outcome under the guard of `endStartedCheck` (still this start, still
  * running, the analysis still the newest). What is stored passes the schemas the reader parses it
- * with, and the counters are the rows' (`rowCounts`). A stopped outcome stores nothing: the check
- * stays running, with its spend, for its run's end to end (R4). Answers whether it stored.
+ * with, and the counters are the rows' (`rowCounts`): a value that does not pass rejects, and
+ * nothing is stored. A stopped outcome stores nothing: the check stays running, with its spend, for
+ * its run's end to end (R4). Answers whether it stored.
  */
-export function storeCheckOutcome(
+export async function storeCheckOutcome(
   db: Db,
   check: StartedCheck,
   outcome: CheckOutcome,
@@ -316,6 +404,20 @@ export function storeCheckOutcome(
     ledger,
     outcome.kind === 'stopped' ? null : outcomeColumns(outcome),
   );
+}
+
+/**
+ * Ends the started check as the stop of its own job says (K3, job.ts), with what it spent, under
+ * the guard of `endStartedCheck`: one whose analysis is no longer the newest ends `superseded`
+ * instead. Answers whether it ended it as `end`.
+ */
+export function endStoppedCheck(
+  db: Db,
+  check: StartedCheck,
+  ledger: CheckLedger,
+  end: CheckEnd,
+): Promise<boolean> {
+  return endStartedCheck(db, check, ledger, endFields(end));
 }
 
 /**
@@ -347,17 +449,135 @@ export function skipStartedCheck(
 /**
  * Queues the decoration of the check's analysis, so that the summary shows how the check ended
  * (`decorateLatestAnalysis`: only while the analysis is the branch's newest). Once the end is
- * committed.
+ * committed, or in its transaction.
  */
-export async function decorateCheck(
-  db: Executor,
-  check: { id: string; analysisId: string; branchId: string },
-  logger: Logger,
-): Promise<void> {
+export async function decorateCheck(db: Executor, check: CheckRef, logger: Logger): Promise<void> {
   await decorateLatestAnalysis(
     db,
     { analysisId: check.analysisId, branchId: check.branchId },
     { name: 'Task check', ids: { checkId: check.id } },
     logger,
   );
+}
+
+/** What "Check again" did: queued the check, or why it did not (TC-5's route answers by it). */
+export type CheckRequest =
+  'queued' | 'in_progress' | 'no_snapshot' | 'inactive' | 'not_merge_request';
+
+/**
+ * A check "Check again" starts afresh (R2, K36): waiting for its own job, of no run (the run's end
+ * no longer ends it), with every result, end, start and spend of the earlier check cleared. What
+ * the earlier check spent stays in its `llm_requests` rows, which the day's budget counts.
+ */
+const AFRESH = {
+  status: 'waiting',
+  runId: null,
+  carriedFrom: null,
+  reason: null,
+  detail: null,
+  headSha: null,
+  diffDigest: null,
+  sources: null,
+  requirements: null,
+  rows: null,
+  outside: null,
+  requirementsTotal: 0,
+  tested: 0,
+  doneNoTest: 0,
+  partlyDone: 0,
+  notFound: 0,
+  cantCheck: 0,
+  coverageKnown: false,
+  providerHost: null,
+  model: null,
+  modelCalls: 0,
+  toolCalls: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  costMicroUsd: null,
+  startedAt: null,
+  finishedAt: null,
+} as const satisfies Partial<typeof taskChecks.$inferInsert>;
+
+/**
+ * "Check again" (R2): the task check of the branch's newest analysis starts afresh for
+ * `requestedBy`, in a job of its own (job.ts), with the merge request's review jobs' concurrency
+ * key, so it runs after a review job queued before it and never beside one. In order: a branch that
+ * is no merge request's answers `not_merge_request`; Task check not on for the project, `inactive`;
+ * a check that waits or runs, `in_progress`; no ready snapshot of the analysis, `no_snapshot`.
+ * Otherwise the analysis' check is reset (`AFRESH`), or made when it has none, its job is queued and
+ * the analysis' decoration with it, so that the summary says the check is in progress instead of
+ * how the earlier one ended: `queued`.
+ *
+ * In the caller's transaction, which takes the branch's decoration lock here and then the check's
+ * row: the reset and its job are one step (K39), so the sweep never finds the check waiting without
+ * a job, and a request that fails keeps the earlier result.
+ */
+export async function requestTaskCheck(
+  tx: Tx,
+  input: { branchId: string; requestedBy: string },
+  logger: Logger,
+): Promise<CheckRequest> {
+  const { branchId, requestedBy } = input;
+  await lockBranchQueue(tx, branchId);
+  const [branch] = await tx
+    .select({
+      kind: branches.kind,
+      projectId: branches.projectId,
+      analysisId: branches.lastAnalysisId,
+    })
+    .from(branches)
+    .where(eq(branches.id, branchId));
+  if (branch?.kind !== 'merge_request') return 'not_merge_request';
+  const [project] = await tx
+    .select({
+      id: projects.id,
+      organizationId: projects.organizationId,
+      scmConnectionId: projects.scmConnectionId,
+    })
+    .from(projects)
+    .where(eq(projects.id, branch.projectId));
+  if (project === undefined || !taskCheckActive(await readLlmSettings(tx), project).active) {
+    return 'inactive';
+  }
+  const { analysisId } = branch;
+  if (analysisId === null) return 'no_snapshot';
+  const [existing] = await tx
+    .select({ id: taskChecks.id, status: taskChecks.status })
+    .from(taskChecks)
+    .where(eq(taskChecks.analysisId, analysisId))
+    .for('update');
+  if (existing !== undefined && (ACTIVE as readonly TaskCheckStatus[]).includes(existing.status)) {
+    return 'in_progress';
+  }
+  const [snapshot] = await tx
+    .select({ id: reviewSnapshots.id })
+    .from(reviewSnapshots)
+    .where(and(eq(reviewSnapshots.analysisId, analysisId), eq(reviewSnapshots.status, 'ready')));
+  if (snapshot === undefined) return 'no_snapshot';
+
+  let checkId: string;
+  if (existing === undefined) {
+    checkId = await createTaskCheck(tx, {
+      analysisId,
+      projectId: branch.projectId,
+      branchId,
+      runId: null,
+      requestedBy,
+    });
+  } else {
+    checkId = existing.id;
+    await tx
+      .update(taskChecks)
+      .set({ ...AFRESH, requestedBy })
+      .where(eq(taskChecks.id, checkId));
+  }
+  await enqueue(tx, {
+    queue: TASK_CHECK_QUEUE,
+    payload: { checkId },
+    concurrencyKey: reviewRunKey(branchId),
+    maxAttempts: TASK_CHECK_MAX_ATTEMPTS,
+  });
+  await decorateCheck(tx, { id: checkId, analysisId, branchId }, logger);
+  return 'queued';
 }

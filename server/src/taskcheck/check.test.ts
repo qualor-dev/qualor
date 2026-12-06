@@ -161,6 +161,7 @@ async function input(over: Partial<CheckInput> = {}): Promise<CheckInput> {
     tokenBudget: 40_000,
     providerKey: null,
     deadline: 0,
+    freshTrace: false,
     ...over,
   };
 }
@@ -356,6 +357,29 @@ describe('runTaskCheck', () => {
       kind: 'done',
       carriedFrom: 'prev-check',
       rows: [{ id: 'r1', status: 'done_no_test', notes: ['lines_not_covered'] }],
+    });
+  });
+
+  it('a fresh trace traces an unchanged task and diff again, and keeps the requirements whole', async () => {
+    const first = await runTaskCheck(
+      await input({
+        converse: scripted([requirementsAnswer([EXPORT_REQUIREMENT]), traceAnswer([row('r1')])])
+          .converse,
+      }),
+    );
+    const { converse, calls } = scripted([
+      traceAnswer([row('r1', { status: 'done_no_test', tests: [] })]),
+    ]);
+    const again = await runTaskCheck(
+      await input({ previous: viewOf(first), freshTrace: true, converse }),
+    );
+    // "Check again" (K38): the requirements of the unchanged task are reused (R5), the trace is not.
+    expect(calls.map((c) => c.role)).toEqual(['task-trace']);
+    expect(again).toMatchObject({
+      kind: 'done',
+      carriedFrom: null,
+      requirements: { items: [{ id: 'r1', quote: 'export as CSV' }] },
+      rows: [{ id: 'r1', status: 'done_no_test' }],
     });
   });
 

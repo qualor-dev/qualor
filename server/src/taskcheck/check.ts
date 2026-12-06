@@ -32,6 +32,11 @@ export interface CheckInput {
   tokenBudget: number;
   providerKey: string | null;
   deadline: number;
+  /**
+   * Trace again even when the previous check asked the same of the same diff: "Check again"
+   * (taskcheck/job.ts). The requirements of an unchanged task are still reused (R5).
+   */
+  freshTrace: boolean;
 }
 
 export type CheckOutcome =
@@ -133,7 +138,8 @@ function citedPaths(claims: readonly TraceClaim[]): string[] {
  * reported a problem other than `unsupported`) a skip, because falling back to the description
  * would hide a broken connection (R11), else the description, else nothing to check; a budget too
  * small for one answer skips; the requirements are listed with a quarter of the budget and the
- * trace gets the rest, unless the previous check's is reused (N7); then the claims are verified.
+ * trace gets the rest, unless the previous check's is reused (N7, never for `freshTrace`); then the
+ * claims are verified.
  */
 export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
   const { sources, previous } = input;
@@ -227,7 +233,7 @@ export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
     return { kind: 'skipped', reason: 'task_names_nothing', detail: null, sources: kept };
   }
 
-  const reused = reusableTrace(previous, requirements, input.diffDigest);
+  const reused = input.freshTrace ? null : reusableTrace(previous, requirements, input.diffDigest);
   let claims: TraceClaim[];
   let outside: { path: string; text: string }[];
   if (reused !== null) {

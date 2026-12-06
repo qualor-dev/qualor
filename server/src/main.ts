@@ -58,6 +58,7 @@ import { createScmRuntime } from './scm/runtime';
 import { supportBundleCommand } from './support/command';
 import { readSignInSettings } from './sso/sign-in-policy';
 import { databaseStartupError, formatStartupError } from './startup-error';
+import { reconcileStuckTaskChecks, taskCheckHandlers } from './taskcheck/job';
 import {
   cancelTelemetry,
   ensureTelemetryScheduled,
@@ -509,8 +510,13 @@ async function main(): Promise<void> {
   const reviewWorker = startWorker({
     db: database.db,
     // The worker tries the queues in this order: an answer to a reply, which is short, never
-    // waits behind a review.
-    handlers: { ...replyHandlers(reviewDeps), ...reviewHandlers(reviewDeps) },
+    // waits behind a review, nor does a task check of its own job ("Check again", TC-4), though
+    // it never runs beside a review job of its merge request (their concurrency key).
+    handlers: {
+      ...replyHandlers(reviewDeps),
+      ...taskCheckHandlers(reviewDeps),
+      ...reviewHandlers(reviewDeps),
+    },
     concurrency: config.reviewWorkerConcurrency,
     leaseMs: REVIEW_LEASE_MS,
     logger,
@@ -520,6 +526,10 @@ async function main(): Promise<void> {
       if (swept.ended > 0 || swept.queued > 0) {
         logger.warn(swept, 'reconciled AI review runs whose job was lost');
       }
+      // So is a task check no job will look at again (TC-4 K34): after the runs, whose ends end
+      // their checks.
+      const checks = await reconcileStuckTaskChecks(db, logger);
+      if (checks > 0) logger.warn({ ended: checks }, 'ended task checks whose job was lost');
       // So is an answer to a reply that its job left running: the line names each row it ended
       // and the outcome the row kept.
       const replies = await reconcileStuckReplies(db);

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import type { Executor } from '../db/client';
 import { reviewRuns } from '../db/schema';
-import { excludedPathMatcher } from '../llm/settings';
+import { excludedPathMatcher, type StoredLlmSettings } from '../llm/settings';
 import {
   analyzerFindings,
   buildReviewContext,
@@ -160,27 +160,29 @@ export async function runContext(
   return { kind: 'built', context };
 }
 
+/** Whose spend is left out of the reservations: the caller's own run, or its own task check. */
+type OwnSpend = { exceptRunId: string } | { exceptCheckId: string };
+
 /**
- * What the review may spend: the smallest of its own ceiling and what the day has left (C2), less
- * what the other running reviews of the organisation (and of the project) may still spend (R45).
+ * The smallest of Tokens per review and what the day has left (C2), less what the other running
+ * reviews and task checks of the organisation (and of the project) may still spend (R45, R9).
  */
-export async function reviewTokensLeft(db: Executor, running: Running): Promise<number> {
-  const { organizationId, run, settings } = running;
+async function tokensLeft(
+  db: Executor,
+  of: { organizationId: string; projectId: string; settings: StoredLlmSettings },
+  own: OwnSpend,
+): Promise<number> {
+  const { organizationId, projectId, settings } = of;
   const budgets = effectiveReviewBudgets(settings, organizationId);
   const perReview = budgets.maxTokensPerReview;
   const [organization, project, reservedOrganization, reservedProject] = await Promise.all([
     reviewUsageToday(db, organizationId),
-    reviewUsageToday(db, organizationId, run.projectId),
-    reservedReviewTokens(db, { organizationId, exceptRunId: run.id, perReview }),
+    reviewUsageToday(db, organizationId, projectId),
+    reservedReviewTokens(db, { organizationId, perReview, ...own }),
     // Without a budget of its own the project's reservation cannot change the answer.
     budgets.perProjectTokensPerDay === null
       ? 0
-      : reservedReviewTokens(db, {
-          organizationId,
-          projectId: run.projectId,
-          exceptRunId: run.id,
-          perReview,
-        }),
+      : reservedReviewTokens(db, { organizationId, projectId, perReview, ...own }),
   ]);
   return remainingReviewTokens(
     budgets,
@@ -189,4 +191,29 @@ export async function reviewTokensLeft(db: Executor, running: Running): Promise<
     settings.provider,
     { organization: reservedOrganization, project: reservedProject },
   );
+}
+
+/**
+ * What the review may spend: the smallest of its own ceiling and what the day has left (C2), less
+ * what the other running reviews of the organisation (and of the project) may still spend (R45).
+ */
+export function reviewTokensLeft(db: Executor, running: Running): Promise<number> {
+  const { organizationId, run, settings } = running;
+  return tokensLeft(
+    db,
+    { organizationId, projectId: run.projectId, settings },
+    { exceptRunId: run.id },
+  );
+}
+
+/**
+ * What a task check of its own job ("Check again", taskcheck/job.ts) may spend, as a review would:
+ * every running review is reserved, and so is every other running check of its own job, never this
+ * check itself (R9).
+ */
+export function checkTokensLeft(
+  db: Executor,
+  of: { organizationId: string; projectId: string; settings: StoredLlmSettings; checkId: string },
+): Promise<number> {
+  return tokensLeft(db, of, { exceptCheckId: of.checkId });
 }
