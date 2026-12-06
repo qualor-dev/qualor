@@ -1,0 +1,18 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "10001",
+  "self": "https://acme.atlassian.net/rest/api/2/issue/10001",
+  "key": "QUAL-1",
+  "fields": {
+    "summary": "Login fails after the token expires",
+    "description": "h2. Problem\nThe session ends with *no* message.\n\n* Sign in\n* Wait for the token to expire\n\n{code}GET /api/me -> 401{code}",
+    "project": {
+      "self": "https://acme.atlassian.net/rest/api/2/project/10000",
+      "id": "10000",
+      "key": "QUAL",
+      "name": "Qualor findings",
+      "projectTypeKey": "software",
+      "simplified": false
+    }
+  }
+}

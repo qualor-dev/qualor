@@ -153,6 +153,16 @@ export interface CreatedIssue {
  */
 export type BulkOutcome = ({ created: CreatedIssue } | { failed: JiraError })[];
 
+/** One issue's text and the project Jira says it belongs to now (Task check). */
+export interface JiraIssueText {
+  id: string;
+  key: string;
+  summary: string;
+  /** Jira wiki markup as written (REST v2), or null when the issue has none. */
+  description: string | null;
+  project: JiraProjectRef;
+}
+
 export interface JiraIssueState {
   id: string;
   key: string;
@@ -253,6 +263,19 @@ const dcSearchPage = z.looseObject({
   issues: z.array(searchedIssue),
   total: z.number().int().nonnegative(),
 });
+/**
+ * `GET issue/{key}?fields=summary,description,project`. `key` is the key of the issue found: after
+ * a move it is the new key, and `project` the new project.
+ */
+const issueText = z.looseObject({
+  id: z.string().regex(ISSUE_ID),
+  key: issueKey,
+  fields: z.looseObject({
+    summary: z.string(),
+    description: z.string().nullable().optional(),
+    project,
+  }),
+});
 /** Jira's ErrorCollection; a part of another type is left out, not refused. */
 const errorBody = z.looseObject({
   errorMessages: z.array(z.unknown()).optional().catch(undefined),
@@ -267,6 +290,7 @@ export const JIRA_SHAPES = {
   projects: z.array(project),
   createmetaPage,
   createdIssue,
+  issueText,
   bulkAnswer,
   cloudSearchPage,
   dcSearchPage,
@@ -629,6 +653,29 @@ export class JiraClient {
       .filter((p) => p.key.toLowerCase().includes(lower) || p.name.toLowerCase().includes(lower))
       .slice(0, JIRA_PICKER_MAX)
       .map(ref);
+  }
+
+  /**
+   * An issue's summary, description and project by key (`GET issue/{key}`). Jira finds a moved
+   * issue by its old key and answers with it, not a redirect: the key and project returned are
+   * the current ones, so the caller checks those, not the key it asked for. A key not of Jira's
+   * form is `not_found` without a request.
+   */
+  async issueText(key: string): Promise<JiraIssueText> {
+    if (!isJiraIssueKey(key)) throw new JiraError('not_found');
+    const issue = await this.call(
+      issueText,
+      'GET',
+      `/rest/api/2/issue/${encodeURIComponent(key)}?fields=summary,description,project`,
+    );
+    const { summary, description, project: home } = issue.fields;
+    return {
+      id: issue.id,
+      key: issue.key,
+      summary,
+      description: description ?? null,
+      project: { id: home.id, key: home.key, name: home.name },
+    };
   }
 
   /**

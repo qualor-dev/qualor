@@ -95,6 +95,10 @@ export interface FakeJiraIssue {
   comments: string[];
   /** The fake's clock when the issue was made. */
   createdAt: number;
+  /** The id of the project the issue belongs to now (a move changes it). */
+  projectId: string;
+  /** The keys the issue had before it was moved, oldest first. */
+  formerKeys: string[];
 }
 
 export interface FakeJira {
@@ -112,7 +116,10 @@ export interface FakeJira {
   issue(key: string): FakeJiraIssue | undefined;
   /** A status change made in Jira. */
   setStatus(key: string, name: string, category: JiraStatusCategory): void;
-  /** The issue moved to another project: a new key, the same id. */
+  /**
+   * The issue moved to another project: a new key, the same id. It joins the registered project
+   * whose key starts the new key; the old key still finds it, as in Jira.
+   */
   moveIssue(key: string, newKey: string): void;
   deleteIssue(key: string): void;
   /** From now on, an issue is found by search only this many milliseconds after it was made. */
@@ -302,6 +309,7 @@ export async function createFakeJira(options: {
   const issueShape = searchShape.issues[0]!;
   const statusShape = (issueShape['fields'] as { status: Record<string, unknown> }).status;
   const commentShape = jiraShape('comment');
+  const issueReadShape = jiraShape('issue');
 
   const projects = new Map<string, FakeProject>();
   const issues: FakeJiraIssue[] = [];
@@ -340,6 +348,20 @@ export async function createFakeJira(options: {
     self: self(`issue/${issue.id}`),
     fields: { status: statusJson(issue.status), labels: issue.fields['labels'] ?? [] },
   });
+  /** The `fields` of an issue read by key: only those asked for (none named: all of them). */
+  const issueFieldsJson = (issue: FakeJiraIssue, asked: string | null) => {
+    const project = [...projects.values()].find((p) => p.id === issue.projectId);
+    const all: Record<string, unknown> = {
+      summary: issue.fields['summary'] ?? '',
+      description: issue.fields['description'] ?? null,
+      project: project ? projectJson(project) : null,
+      status: statusJson(issue.status),
+      labels: issue.fields['labels'] ?? [],
+    };
+    if (asked === null) return all;
+    const wanted = new Set(asked.split(',').map((f) => f.trim()));
+    return Object.fromEntries(Object.entries(all).filter(([name]) => wanted.has(name)));
+  };
   const projectJson = (p: FakeProject) => ({
     ...projectShape,
     id: p.id,
@@ -462,6 +484,8 @@ export async function createFakeJira(options: {
       status: { name: 'To Do', category: 'new' },
       comments: [],
       createdAt: now(),
+      projectId: result.project.id,
+      formerKeys: [],
     };
     issues.push(issue);
     return issue;
@@ -597,6 +621,26 @@ export async function createFakeJira(options: {
           total: all.length,
           isLast: startAt + page.length >= all.length,
           values: page.map(projectJson),
+        },
+      };
+    }
+    if (method === 'GET' && resource === 'issue' && rest.length === 1 && rest[0] !== 'createmeta') {
+      // Jira finds an issue by id or key, then case-insensitively, then by a key it had before a
+      // move, and answers with the issue (never a redirect) under its current key.
+      const wanted = (rest[0] ?? '').toUpperCase();
+      const issue =
+        issues.find((i) => i.id === rest[0] || i.key === rest[0]) ??
+        issues.find((i) => i.key.toUpperCase() === wanted) ??
+        issues.find((i) => i.formerKeys.some((k) => k.toUpperCase() === wanted));
+      if (!issue) return NOT_FOUND;
+      return {
+        status: 200,
+        body: {
+          ...issueReadShape,
+          id: issue.id,
+          key: issue.key,
+          self: self(`issue/${issue.id}`),
+          fields: issueFieldsJson(issue, params.get('fields')),
         },
       };
     }
@@ -789,7 +833,11 @@ export async function createFakeJira(options: {
       issueByKey(key).status = { name, category };
     },
     moveIssue(key, newKey) {
-      issueByKey(key).key = newKey;
+      const issue = issueByKey(key);
+      issue.formerKeys.push(issue.key);
+      issue.key = newKey;
+      const project = projectOf(newKey.slice(0, newKey.lastIndexOf('-')));
+      if (project) issue.projectId = project.id;
     },
     deleteIssue(key) {
       issues.splice(issues.indexOf(issueByKey(key)), 1);

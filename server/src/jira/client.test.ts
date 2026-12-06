@@ -101,6 +101,7 @@ describe('the recorded shapes (server/test/jira-shapes/)', () => {
       'createmeta-fields.cloud.json': 'createmetaPage',
       'createmeta-fields.dc.json': 'createmetaPage',
       'issue-created.json': 'createdIssue',
+      'issue.json': 'issueText',
       'bulk-partial.json': 'bulkAnswer',
       'search-jql.cloud.json': 'cloudSearchPage',
       'search.dc.json': 'dcSearchPage',
@@ -454,6 +455,86 @@ describe('Jira client (spec §6.7) against the fake Jira', () => {
       expect(new URLSearchParams(cloud.requests[0]?.query).get('maxResults')).toBe('1');
       const dc = await fakeJira('data_center');
       expect(await clientOf(dc).projectsVisible()).toBe(1);
+    });
+  });
+
+  describe('issueText (Task check)', () => {
+    const WIKI = 'h2. Problem\nThe *login* fails.\n\n* step one\n* step two';
+
+    it.each(['cloud', 'data_center'] as const)(
+      'issueText reads summary, description and project on %s',
+      async (deployment) => {
+        const fake = await fakeJira(deployment);
+        const client = clientOf(fake);
+        const { id } = await client.createIssue(bug('Login fails', { description: WIKI }));
+        fake.clearRequests();
+        expect(await client.issueText('QUAL-1')).toEqual({
+          id,
+          key: 'QUAL-1',
+          summary: 'Login fails',
+          description: WIKI,
+          project: QUAL,
+        });
+        expect(fake.requests).toHaveLength(1);
+        expect(fake.requests[0]?.method).toBe('GET');
+        expect(fake.requests[0]?.path).toBe('/rest/api/2/issue/QUAL-1');
+        expect(new URLSearchParams(fake.requests[0]?.query).get('fields')).toBe(
+          'summary,description,project',
+        );
+      },
+    );
+
+    it('an issue without a description has a null one', async () => {
+      const fake = await fakeJira('cloud');
+      const client = clientOf(fake);
+      await client.createIssue(bug('No words'));
+      expect((await client.issueText('QUAL-1')).description).toBeNull();
+    });
+
+    it('issueText refuses a malformed key without a request', async () => {
+      const fake = await fakeJira('cloud');
+      const client = clientOf(fake);
+      for (const key of ['', '1-1', 'QUAL', '../project', 'QUAL-1/comment', 'QUAL-1?x=1']) {
+        expect((await failure(client.issueText(key))).code, key).toBe('not_found');
+      }
+      expect(fake.requests).toHaveLength(0);
+    });
+
+    it.each(['cloud', 'data_center'] as const)(
+      'a moved issue comes back under its new key and project on %s',
+      async (deployment) => {
+        const fake = await fakeJira(deployment);
+        fake.addProject({ id: '10050', key: 'SEC', name: 'Security' });
+        const client = clientOf(fake);
+        const { id } = await client.createIssue(bug('moved', { description: WIKI }));
+        fake.moveIssue('QUAL-1', 'SEC-7');
+        for (const asked of ['QUAL-1', 'SEC-7']) {
+          expect(await client.issueText(asked), asked).toEqual({
+            id,
+            key: 'SEC-7',
+            summary: 'moved',
+            description: WIKI,
+            project: { id: '10050', key: 'SEC', name: 'Security' },
+          });
+        }
+      },
+    );
+
+    it('404 is not_found, 403 permission_missing, 401 token_refused', async () => {
+      const fake = await fakeJira('data_center');
+      const client = clientOf(fake);
+      expect((await failure(client.issueText('QUAL-99'))).code).toBe('not_found');
+      fake.inject('GET', /\/issue\/QUAL-1$/, { status: 403 });
+      expect((await failure(client.issueText('QUAL-1'))).code).toBe('permission_missing');
+      fake.inject('GET', /\/issue\/QUAL-1$/, { status: 401 });
+      expect((await failure(client.issueText('QUAL-1'))).code).toBe('token_refused');
+    });
+
+    it('an answer without a summary is a bad answer', async () => {
+      const fake = await fakeJira('cloud');
+      await clientOf(fake).createIssue(bug('x'));
+      fake.inject('GET', /\/issue\/QUAL-1$/, { status: 200, body: { id: '10001', key: 'QUAL-1' } });
+      expect((await failure(clientOf(fake).issueText('QUAL-1'))).code).toBe('bad_answer');
     });
   });
 
