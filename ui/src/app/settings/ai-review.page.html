@@ -42,10 +42,8 @@
         fragment="task-check"
         [replaceUrl]="true"
         (click)="go('task-check', $event)"
-        i18n="@@taskCheck.title"
+        >{{ texts.taskCheckTitle }}</a
       >
-        Task check
-      </a>
       <a
         [routerLink]="[]"
         fragment="assistant"

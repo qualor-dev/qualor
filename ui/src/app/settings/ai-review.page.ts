@@ -171,6 +171,8 @@ export class AiReviewPage implements LeaveGuarded {
 
   protected readonly texts = {
     reviewTitle: $localize`:@@orgAi.review.title:AI review`,
+    /** The section's own title (`q-task-check-section`), word for word: one id, one text. */
+    taskCheckTitle: $localize`:@@taskCheck.title:Task check`,
     fixTitle: $localize`:@@orgAi.fix.title:Automatic fix suggestions`,
     save: $localize`:@@orgAi.save:Save AI review`,
     switchOff: $localize`:@@orgAi.action.switchOff:Switch off AI review`,
