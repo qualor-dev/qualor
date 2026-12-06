@@ -36,6 +36,8 @@ export interface ReadTask {
 export type NotReadReason =
   | 'outside_repository'
   | 'confidential'
+  /** The task's own visibility is narrower than the merge request's (Jira security level, GitLab issues access). */
+  | 'restricted'
   | 'jira_not_allowed'
   | 'no_jira_connection'
   | 'over_limit'
@@ -95,6 +97,8 @@ export interface TaskSourcesDeps {
   allowedJiraProjects: readonly { id: string; key: string }[];
   /** The review job's masker. */
   mask(text: string): Promise<MaskResult>;
+  /** The review job's signal: every SCM client the read builds gives up its requests when it aborts. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -112,4 +116,15 @@ export function scmProblem(source: TaskSourceKind, reason: ScmErrorReason): Sour
     default:
       return { source, reason: 'unavailable' };
   }
+}
+
+/** The connection dependencies with the job's signal given to every client built from them. */
+export function withSignal(scm: ScmDeps, signal: AbortSignal | undefined): ScmDeps {
+  if (!signal) return scm;
+  return {
+    ...scm,
+    clientOptions: { ...scm.clientOptions, signal },
+    githubClientOptions: { ...scm.githubClientOptions, signal },
+    azureClientOptions: { ...scm.azureClientOptions, signal },
+  };
 }

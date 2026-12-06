@@ -261,6 +261,26 @@ describe('GitLab client (scm.md §4.3) against the fake GitLab', () => {
     });
   });
 
+  it('project reads the visibility and the issues and merge requests access levels', async () => {
+    // GET /projects/:id (doc/api/projects.md, "Get a single project"): `visibility`,
+    // `issues_access_level` and `merge_requests_access_level`, each `disabled`, `private` or `enabled`.
+    fake.setProjectAccess(7, {
+      visibility: 'internal',
+      issuesAccessLevel: 'private',
+      mergeRequestsAccessLevel: 'enabled',
+    });
+    expect(await client().project('7')).toMatchObject({
+      visibility: 'internal',
+      issues_access_level: 'private',
+      merge_requests_access_level: 'enabled',
+    });
+    // An answer without them still parses: they are optional.
+    fake.setProjectAccess(7, { issuesAccessLevel: null, mergeRequestsAccessLevel: null });
+    const bare = await client().project('7');
+    expect(bare.issues_access_level).toBeUndefined();
+    expect(bare.merge_requests_access_level).toBeUndefined();
+  });
+
   it('sends the token only in PRIVATE-TOKEN, never in the URL', async () => {
     const user = await client().currentUser();
     expect(user).toMatchObject({ id: fake.botUserId });

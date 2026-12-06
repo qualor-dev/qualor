@@ -189,11 +189,24 @@ export interface FakeVariable {
   protected: boolean;
 }
 
+/**
+ * Who may see a project and its features (doc/api/projects.md, "Get a single project":
+ * `visibility`, `issues_access_level`, `merge_requests_access_level`). A null access level is
+ * left out of the answer, as an older GitLab does.
+ */
+export interface FakeProjectAccess {
+  visibility: 'private' | 'internal' | 'public';
+  issuesAccessLevel: 'disabled' | 'private' | 'enabled' | null;
+  mergeRequestsAccessLevel: 'disabled' | 'private' | 'enabled' | null;
+}
+
 interface FakeProject {
   id: number;
   path: string;
   defaultBranch: string | null;
   archived: boolean;
+  /** `GET /projects/:id` answers these; a null access level is left out of the answer. */
+  access: FakeProjectAccess;
   languages: Record<string, number>;
   /** The project's CI/CD configuration file (`ci_config_path`); null: GitLab's default. */
   ciConfigPath: string | null;
@@ -252,7 +265,11 @@ export interface FakeGitLab {
     archived?: boolean;
     languages?: Record<string, number>;
     ciConfigPath?: string | null;
+    /** Private, with issues and merge requests `enabled`, unless set. */
+    access?: Partial<FakeProjectAccess>;
   }): void;
+  /** Changes who may see the project and its features, as its maintainers would. */
+  setProjectAccess(projectId: number, access: Partial<FakeProjectAccess>): void;
   /** A branch of the project, empty or at the head of `from` (the same commit). */
   addBranch(projectId: number, name: string, from?: string): void;
   /** One new commit on the branch with the file set (author `fake`). */
@@ -686,6 +703,13 @@ export async function createFakeGitLab(
         web_url: `${url}/${project.path}`,
         default_branch: project.defaultBranch,
         archived: project.archived,
+        visibility: project.access.visibility,
+        ...(project.access.issuesAccessLevel === null
+          ? {}
+          : { issues_access_level: project.access.issuesAccessLevel }),
+        ...(project.access.mergeRequestsAccessLevel === null
+          ? {}
+          : { merge_requests_access_level: project.access.mergeRequestsAccessLevel }),
         ci_config_path: project.ciConfigPath,
         permissions: {
           project_access: { access_level: accessLevel, notification_level: 3 },
@@ -1122,13 +1146,27 @@ export async function createFakeGitLab(
     },
     requests,
     statuses,
-    addProject({ id, path: projectPath, defaultBranch, archived, languages, ciConfigPath }) {
+    addProject({
+      id,
+      path: projectPath,
+      defaultBranch,
+      archived,
+      languages,
+      ciConfigPath,
+      access,
+    }) {
       const branch = defaultBranch === undefined ? 'main' : defaultBranch;
       projects.set(id, {
         id,
         path: projectPath,
         defaultBranch: branch,
         archived: archived ?? false,
+        access: {
+          visibility: 'private',
+          issuesAccessLevel: 'enabled',
+          mergeRequestsAccessLevel: 'enabled',
+          ...access,
+        },
         languages: languages ?? {},
         ciConfigPath: ciConfigPath ?? null,
         commits: new Map(),
@@ -1143,6 +1181,10 @@ export async function createFakeGitLab(
         const created = projects.get(id)!;
         created.heads.set(branch, addCommit(created, null, new Map(), 'fake'));
       }
+    },
+    setProjectAccess(projectId, access) {
+      const project = projectOf(projectId);
+      project.access = { ...project.access, ...access };
     },
     addBranch(projectId, name, from) {
       const project = projectOf(projectId);

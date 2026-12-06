@@ -99,6 +99,8 @@ export interface FakeJiraIssue {
   projectId: string;
   /** The keys the issue had before it was moved, oldest first. */
   formerKeys: string[];
+  /** The issue's security level (`fields.security`); null: none. */
+  security: { id: string; name: string } | null;
 }
 
 export interface FakeJira {
@@ -121,6 +123,8 @@ export interface FakeJira {
    * whose key starts the new key; the old key still finds it, as in Jira.
    */
   moveIssue(key: string, newKey: string): void;
+  /** Sets an issue's security level, which hides it from some people; null clears it. */
+  setSecurity(key: string, level: { id: string; name: string } | null): void;
   deleteIssue(key: string): void;
   /** From now on, an issue is found by search only this many milliseconds after it was made. */
   searchLag(ms: number): void;
@@ -355,6 +359,7 @@ export async function createFakeJira(options: {
       summary: issue.fields['summary'] ?? '',
       description: issue.fields['description'] ?? null,
       project: project ? projectJson(project) : null,
+      security: issue.security,
       status: statusJson(issue.status),
       labels: issue.fields['labels'] ?? [],
     };
@@ -486,6 +491,7 @@ export async function createFakeJira(options: {
       createdAt: now(),
       projectId: result.project.id,
       formerKeys: [],
+      security: null,
     };
     issues.push(issue);
     return issue;
@@ -831,6 +837,9 @@ export async function createFakeJira(options: {
     issue: (key) => issues.find((i) => i.key === key),
     setStatus(key, name, category) {
       issueByKey(key).status = { name, category };
+    },
+    setSecurity(key, level) {
+      issueByKey(key).security = level;
     },
     moveIssue(key, newKey) {
       const issue = issueByKey(key);

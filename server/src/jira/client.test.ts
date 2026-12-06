@@ -474,15 +474,33 @@ describe('Jira client (spec §6.7) against the fake Jira', () => {
           summary: 'Login fails',
           description: WIKI,
           project: QUAL,
+          secured: false,
         });
         expect(fake.requests).toHaveLength(1);
         expect(fake.requests[0]?.method).toBe('GET');
         expect(fake.requests[0]?.path).toBe('/rest/api/2/issue/QUAL-1');
         expect(new URLSearchParams(fake.requests[0]?.query).get('fields')).toBe(
-          'summary,description,project',
+          'summary,description,project,security',
         );
       },
     );
+
+    it('issueText asks for the security field and says when an issue has a level', async () => {
+      const fake = await fakeJira('cloud');
+      const client = clientOf(fake);
+      await client.createIssue(bug('Open to all'));
+      await client.createIssue(bug('Staff only'));
+      // `fields.security` is the issue's security level (REST v2: "Get issue"), absent or null for none.
+      fake.setSecurity('QUAL-2', { id: '10500', name: 'Staff only' });
+      fake.clearRequests();
+      expect((await client.issueText('QUAL-1')).secured).toBe(false);
+      expect((await client.issueText('QUAL-2')).secured).toBe(true);
+      for (const request of fake.requests) {
+        expect(new URLSearchParams(request.query).get('fields')).toBe(
+          'summary,description,project,security',
+        );
+      }
+    });
 
     it('an issue without a description has a null one', async () => {
       const fake = await fakeJira('cloud');
@@ -515,6 +533,7 @@ describe('Jira client (spec §6.7) against the fake Jira', () => {
             summary: 'moved',
             description: WIKI,
             project: { id: '10050', key: 'SEC', name: 'Security' },
+            secured: false,
           });
         }
       },

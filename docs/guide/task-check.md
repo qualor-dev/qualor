@@ -45,13 +45,13 @@ switch-on there is no list yet. No Jira task is read until an organisation admin
 
 ## Where tasks come from
 
-| Source | A task is linked when | Qualor reads | Permission it needs |
-|---|---|---|---|
-| GitHub issues | a pull request closes the issue: "Closes #12" in its description, or the issue in its Development list | the first 10 issues it closes | the App's **Issues: Read-only** ([GitHub](./github.md#create-it)) |
-| GitLab issues | a merge request closes the issue: "Closes #12" in its description | the first 20 issues it closes | the token's scope `api`, as the connection needs ([GitLab](./gitlab.md)) |
-| Azure Boards work items | a work item is linked to the pull request | the first 20 linked work items | the token's **Work Items: Read** ([Azure DevOps](./azure-devops.md#a-personal-access-token)) |
-| Jira issues | a key such as `PROJ-412` of a ticked Jira project is in the branch name, the title or the description of the merge request | the issues of the first 20 keys | the Jira account's right to browse the project ([Jira](./jira.md)) |
-| No task linked | none | the merge request's description. Qualor says so | none |
+| Source                  | A task is linked when                                                                                                      | Qualor reads                                    | Permission it needs                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| GitHub issues           | a pull request closes the issue: "Closes #12" in its description, or the issue in its Development list                     | the first 10 issues it closes                   | the App's **Issues: Read-only** ([GitHub](./github.md#create-it))                            |
+| GitLab issues           | a merge request closes the issue: "Closes #12" in its description                                                          | the first 20 issues it closes                   | the token's scope `api`, as the connection needs ([GitLab](./gitlab.md))                     |
+| Azure Boards work items | a work item is linked to the pull request                                                                                  | the first 20 linked work items                  | the token's **Work Items: Read** ([Azure DevOps](./azure-devops.md#a-personal-access-token)) |
+| Jira issues             | a key such as `PROJ-412` of a ticked Jira project is in the branch name, the title or the description of the merge request | the issues of the first 20 keys                 | the Jira account's right to browse the project ([Jira](./jira.md))                           |
+| No task linked          | none                                                                                                                       | the merge request's description. Qualor says so | none                                                                                         |
 
 - **Jira keys.** Qualor looks for the keys of the ticked projects, in any case. So `feature_proj-12`
   finds `PROJ-12`, and `UTF-8` and `CVE-2026-1234` find nothing.
@@ -65,17 +65,20 @@ switch-on there is no list yet. No Jira task is read until an organisation admin
 
 Qualor reads a task only when it belongs to the same place as the merge request.
 
-| Source | Read only when |
-|---|---|
-| GitHub | the issue is in the pull request's own repository |
-| GitLab | the issue is in the merge request's own project and is not confidential |
-| Azure DevOps | the work item is in the repository's own Azure DevOps project |
-| Jira | the issue is in a ticked Jira project, as Jira names the project of the issue |
+| Source       | Read only when                                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub       | the issue is in the pull request's own repository                                                                                                 |
+| GitLab       | the issue is in the merge request's own project, is not confidential, and the project shows its issues to everyone who can see its merge requests |
+| Azure DevOps | the work item is in the repository's own Azure DevOps project                                                                                     |
+| Jira         | the issue is in a ticked Jira project, as Jira names the project of the issue, and the issue has no security level                                |
 
 - **Outside the rules.** The task is named by its key, such as `acme/billing#7`. Its title and
   description arrive with the answer that says where the task belongs. Qualor never uses, stores,
   sends or shows them. A GitHub issue in a repository the App's token cannot see, such as another
   private repository, is left out without a name.
+- **Restricted tasks.** A GitLab issue in a project whose issues are visible to fewer people than
+  its merge requests, and a Jira issue with a security level, are named by their key and not read.
+  Qualor also names a GitLab issue this way when it cannot read the project's settings.
 - **At most 3 tasks.** The SCM's tasks come first, then the Jira keys. The others are named by their
   key and not read.
 - **The text.** A title is cut at 255 characters and a description at 12 000.
@@ -103,6 +106,11 @@ Whoever switches Task check on confirms this text, which the API returns too:
 
 The task's title and the requirements Qualor lists from it are shown in the merge request's comment
 and in Qualor, to everyone who can read them there.
+
+Qualor checks the task's own visibility where the provider says it cheaply: a GitLab project's issue
+access and a Jira issue's security level. It does not check Azure DevOps area paths. A work item
+that an area path hides from some people, in the repository's own project, is read. Its title is
+shown to everyone who can read the comment.
 
 ## The audit log
 

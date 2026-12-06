@@ -5,6 +5,7 @@ import { parseRepoRef } from '../scm/github/url';
 import { ScmError } from '../scm/provider';
 import {
   scmProblem,
+  withSignal,
   type SourceProblem,
   type TaskSourcesDeps,
   type TaskSourcesFailure,
@@ -38,13 +39,13 @@ export async function readGitHub(
   connection: ScmConnectionRow,
   ref: string,
   number: string,
-  deps: Pick<TaskSourcesDeps, 'scm' | 'scmRuntime'>,
+  deps: Pick<TaskSourcesDeps, 'scm' | 'scmRuntime' | 'signal'>,
 ): Promise<GitHubRead | TaskSourcesFailure> {
   const repository = parseRepoRef(ref);
   if (repository === null || !GITHUB_PR_NUMBER.test(number)) {
     return { kind: 'failed', code: 'merge_request_unreadable' };
   }
-  const found = githubClientFor(connection, deps.scm, deps.scmRuntime);
+  const found = githubClientFor(connection, withSignal(deps.scm, deps.signal), deps.scmRuntime);
   if ('problem' in found) return { kind: 'failed', code: 'no_connection' };
   const { client } = found;
   let problem: SourceProblem | null = null;

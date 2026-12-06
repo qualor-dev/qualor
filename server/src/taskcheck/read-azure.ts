@@ -4,6 +4,7 @@ import type { ScmConnectionRow } from '../scm/connections';
 import { ScmError } from '../scm/provider';
 import {
   scmProblem,
+  withSignal,
   type SourceProblem,
   type TaskSourcesDeps,
   type TaskSourcesFailure,
@@ -36,10 +37,10 @@ export async function readAzure(
   connection: ScmConnectionRow,
   ref: string,
   id: string,
-  deps: Pick<TaskSourcesDeps, 'scm' | 'scmRuntime'>,
+  deps: Pick<TaskSourcesDeps, 'scm' | 'scmRuntime' | 'signal'>,
 ): Promise<AzureRead | TaskSourcesFailure> {
   if (!AZURE_PR_ID.test(id)) return { kind: 'failed', code: 'merge_request_unreadable' };
-  const found = azureClientFor(connection, deps.scm, deps.scmRuntime);
+  const found = azureClientFor(connection, withSignal(deps.scm, deps.signal), deps.scmRuntime);
   if ('problem' in found) return { kind: 'failed', code: 'no_connection' };
   const { client } = found;
   const pull = await client.pullRequest(ref, Number(id));
