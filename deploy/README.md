@@ -69,9 +69,10 @@ the .NET SDK is MIT and Roslynator is Apache-2.0), whose source is in the combin
 ## docker compose
 
 `deploy/docker-compose.yml` runs the server against an external PostgreSQL 18 (the development and
-test stack). Users run the image alone, with its embedded PostgreSQL on a volume: the compose file
-of `docs/guide/install-server.md`; `pnpm deploy:embedded-check [image]` checks that mode end to end
-(start, restart, a second container refused, backup and `restore`).
+test stack). Users run the image alone, with its embedded PostgreSQL on a volume:
+`deploy/server/compose.yml` (documented in `docs/guide/install-server.md`);
+`pnpm deploy:embedded-check [image]` checks that mode end to end (start, restart, a second
+container refused, backup and `restore`).
 
 `deploy/docker-compose.yml`:
 

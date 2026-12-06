@@ -67,7 +67,8 @@ Create a directory for Qualor, for example `/opt/qualor`, with two files in it.
 
 ### The compose file
 
-`compose.yml`:
+Download [`deploy/server/compose.yml`](../../deploy/server/compose.yml) as `compose.yml`, or save
+this copy:
 
 ```yaml
 name: qualor

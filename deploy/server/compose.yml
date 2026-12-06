@@ -1,0 +1,48 @@
+name: qualor
+
+services:
+  server:
+    image: ${QUALOR_IMAGE_PREFIX:-qualor}/server:${QUALOR_VERSION:?set QUALOR_VERSION in .env}
+    restart: unless-stopped
+    environment:
+      # Empty: the server runs its own PostgreSQL on the volume below.
+      DATABASE_URL: ${DATABASE_URL:-}
+      QUALOR_SECRET_KEY: ${QUALOR_SECRET_KEY:?set QUALOR_SECRET_KEY in .env}
+      QUALOR_BOOTSTRAP_ADMIN_USERNAME: ${QUALOR_BOOTSTRAP_ADMIN_USERNAME:-admin}
+      QUALOR_BOOTSTRAP_ADMIN_PASSWORD: ${QUALOR_BOOTSTRAP_ADMIN_PASSWORD:?set QUALOR_BOOTSTRAP_ADMIN_PASSWORD in .env}
+      QUALOR_PUBLIC_URL: ${QUALOR_PUBLIC_URL:-}
+      QUALOR_TRUST_PROXY: ${QUALOR_TRUST_PROXY:-}
+      QUALOR_SCM_INTERNAL_HOSTS: ${QUALOR_SCM_INTERNAL_HOSTS:-}
+      QUALOR_LLM_INTERNAL_HOSTS: ${QUALOR_LLM_INTERNAL_HOSTS:-}
+      QUALOR_SSO_INTERNAL_HOSTS: ${QUALOR_SSO_INTERNAL_HOSTS:-}
+      QUALOR_JIRA_INTERNAL_HOSTS: ${QUALOR_JIRA_INTERNAL_HOSTS:-}
+      QUALOR_FORCE_PASSWORD_SIGN_IN: ${QUALOR_FORCE_PASSWORD_SIGN_IN:-}
+      # Email (email.md), if you send it: the SMTP server and the sender.
+      # QUALOR_SMTP_URL: ${QUALOR_SMTP_URL}
+      # QUALOR_SMTP_FROM: ${QUALOR_SMTP_FROM}
+      QUALOR_WORKER_CONCURRENCY: ${QUALOR_WORKER_CONCURRENCY:-1}
+      QUALOR_LOG_LEVEL: ${QUALOR_LOG_LEVEL:-info}
+    volumes:
+      - data:/var/lib/qualor
+      - vulndb-cache:/var/cache/qualor/vulndb # the vulnerability database copy
+    ports:
+      - '${QUALOR_BIND_ADDRESS:-127.0.0.1}:${QUALOR_PORT:-8080}:8080'
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    stop_grace_period: 60s # time for the database to shut down cleanly
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/node
+        - -e
+        - "fetch('http://127.0.0.1:8080/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+volumes:
+  data:
+  vulndb-cache:
