@@ -70,7 +70,7 @@ export const MAX_TASK_CHECK_JIRA_PROJECTS = 100;
 
 /** A Jira project Task check reads tasks from: its id and key, as the Jira project routes take them. */
 export const taskCheckJiraProjectSchema = z.strictObject({
-  id: z.string().regex(/^d{1,18}$/),
+  id: z.string().regex(/^\d{1,18}$/),
   key: z.string().regex(/^[A-Z][A-Z0-9_]{0,254}$/i),
 });
 

@@ -21,6 +21,7 @@ import {
   effectiveReviewBudgets,
   isDefaultReview,
   MAX_REVIEW_PROJECT_IDS,
+  MAX_TASK_CHECK_JIRA_PROJECTS,
   MODEL_NAME_PATTERN,
   organizationReviewInactive,
   projectAiReview,
@@ -32,6 +33,7 @@ import {
   reviewSettingsOf,
   reviewSettingsSchema,
   sameReview,
+  taskCheckSettingsSchema,
   withOrganizationReview,
   type ReviewInactiveReason,
   type ReviewSettings,
@@ -362,6 +364,36 @@ describe('the Task check block of the review settings', () => {
     expect(consentMatches(settingsWith(), null)).toBe(false);
     expect(consentMatches(settingsWith({}, {}, null), CONSENT)).toBe(false);
     expect(consentMatches(settingsWith(), { ...CONSENT, model: 'other' })).toBe(false);
+  });
+
+  describe('the Jira projects of Task check', () => {
+    const parseProjects = (jiraProjects: unknown) =>
+      taskCheckSettingsSchema.safeParse({ enabled: false, consent: null, jiraProjects });
+
+    it('accepts a numeric id and a key', () => {
+      expect(parseProjects([{ id: '10001', key: 'ACME' }]).success).toBe(true);
+      expect(parseProjects([{ id: '1', key: 'a_1' }]).success).toBe(true);
+      expect(parseProjects([{ id: '9'.repeat(18), key: 'ACME' }]).success).toBe(true);
+    });
+
+    it.each([
+      ['a non-numeric id', { id: 'abc', key: 'ACME' }],
+      ['an empty id', { id: '', key: 'ACME' }],
+      ['a 19-digit id', { id: '1'.repeat(19), key: 'ACME' }],
+      ['a key that starts with a digit', { id: '10001', key: '1ACME' }],
+      ['an empty key', { id: '10001', key: '' }],
+      ['a key with a dash', { id: '10001', key: 'AC-ME' }],
+    ])('rejects %s', (_name, project) => {
+      expect(parseProjects([project]).success).toBe(false);
+    });
+
+    it('caps the list at 100 entries', () => {
+      const entries = (n: number) =>
+        Array.from({ length: n }, (_, i) => ({ id: String(i + 1), key: 'ACME' }));
+      expect(MAX_TASK_CHECK_JIRA_PROJECTS).toBe(100);
+      expect(parseProjects(entries(100)).success).toBe(true);
+      expect(parseProjects(entries(101)).success).toBe(false);
+    });
   });
 
   it('reads a Task check consent that does not parse as none', () => {
