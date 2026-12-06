@@ -50,8 +50,9 @@ confirmation.
 | Jira issues | a key such as `PROJ-412` of a ticked Jira project is in the branch name, the title or the description of the merge request | the issues of the keys | the Jira account's right to browse the project ([Jira](./jira.md)) |
 | No task linked | none | the merge request's description. Qualor says so | none |
 
-- **Jira keys.** Up to 100 projects can be ticked. Qualor looks for the keys of the ticked projects, in any case. So `feature_proj-12`
+- **Jira keys.** Qualor looks for the keys of the ticked projects, in any case. So `feature_proj-12`
   finds `PROJ-12`, and `UTF-8` and `CVE-2026-1234` find nothing.
+- **Ticked projects.** Up to 100 Jira projects can be ticked.
 - **GitLab and Jira.** A key in GitLab's own closing list counts too, when its Jira project is
   ticked.
 - **Several sources.** One merge request can link tasks from its SCM and from Jira.
