@@ -76,7 +76,8 @@ export const taskCheckJiraProjectSchema = z.strictObject({
 
 /**
  * The organisation's Task check (design §7.9): off by default, with its own consent to the data
- * sharing (the notice names the task sources) and the Jira projects it reads from (null: all).
+ * sharing (the notice names the task sources) and the Jira projects it reads from. A Jira list of
+ * null was never chosen and reads as no project ticked (R9).
  * A consent that does not parse reads as none, as AI review's does.
  */
 export const taskCheckSettingsSchema = z.strictObject({
@@ -86,7 +87,7 @@ export const taskCheckSettingsSchema = z.strictObject({
 });
 export type TaskCheckSettings = z.infer<typeof taskCheckSettingsSchema>;
 
-/** A fresh, mutable copy of the Task check defaults: off, no consent, every Jira project. */
+/** A fresh, mutable copy of the Task check defaults: off, no consent, no Jira list chosen (R9). */
 export function defaultTaskCheck(): TaskCheckSettings {
   return { enabled: false, consent: null, jiraProjects: null };
 }
