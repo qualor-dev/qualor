@@ -74,7 +74,8 @@ export async function readGitLab(
 
 /** An issue of the merge request's own project that is not confidential. */
 function ownOpenIssue(issue: GitLabClosingIssue, projectId: number): boolean {
-  return issue.kind === 'gitlab' && issue.projectId === projectId && !issue.confidential;
+  const gitlabIssue = issue.kind === 'gitlab'; // provider-guard: a closing issue's tag, not the SCM provider
+  return gitlabIssue && issue.projectId === projectId && !issue.confidential;
 }
 
 /**
