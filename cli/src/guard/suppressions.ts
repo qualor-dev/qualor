@@ -10,6 +10,8 @@ export interface Marker {
   /** The marker as written, blanks collapsed: base and head markers match by all of it. */
   text: string;
   line: number;
+  /** The last line of the comment, annotation or attribute that holds it, when that is later. */
+  lastLine?: number;
   kind: 'comment' | 'annotation' | 'attribute' | 'pragma';
   hides: 'findings' | 'coverage';
 }
@@ -153,6 +155,16 @@ function shown(text: string): string {
 const positions = (text: string, pattern: RegExp): number[] =>
   Array.from(text.matchAll(pattern), (m) => m.index);
 
+/** The line a source ends on, from the line it starts on: trailing blanks do not count. */
+function lastLineOf(source: string, firstLine: number): number {
+  return firstLine + source.trimEnd().split('\n').length - 1;
+}
+
+/** The marker with the last line of what holds it, when that is a later line (Ruling PF32). */
+function withLastLine(marker: Marker, lastLine: number): Marker {
+  return lastLine > marker.line ? { ...marker, lastLine } : marker;
+}
+
 /**
  * The markers inside one comment node (`node`) or one line read without a grammar. A marker's text
  * runs from its keyword to the next marker, the closing delimiter or the end, so the texts never
@@ -172,6 +184,8 @@ function commentMarkers(comment: string, firstLine: number, node: boolean): Mark
   if (starts.length === 0) return [];
   const closers = positions(comment, CLOSERS);
   const breaks = positions(comment, /\n/g);
+  // A comment node's markers end where the comment ends; a line read alone ends with the line.
+  const last = node ? lastLineOf(comment, firstLine) : firstLine;
   let closer = 0;
   let lines = 0;
   return starts.map(({ start, hides }, i) => {
@@ -179,12 +193,13 @@ function commentMarkers(comment: string, firstLine: number, node: boolean): Mark
     while ((breaks[lines] ?? Infinity) < start) lines++;
     const next = starts[i + 1]?.start ?? comment.length;
     const end = Math.min(next, closers[closer] ?? comment.length);
-    return {
+    const marker: Marker = {
       text: normalized(comment.slice(start, end)),
       line: firstLine + lines,
       kind: 'comment',
       hides,
     };
+    return withLastLine(marker, last);
   });
 }
 
@@ -218,28 +233,39 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
   if (grammar === 'java' && (node.type === 'annotation' || node.type === 'marker_annotation')) {
     const name = /^@\s*([\w.]+)/.exec(written)?.[1];
     if (name === undefined || !JAVA_SUPPRESS.has(simpleName(name))) return null;
-    return { text: normalized(written), line, kind: 'annotation', hides: 'findings' };
-  }
-  if (grammar === 'kotlin' && node.type === 'annotation') {
-    const name = /^@\s*(?:\w+:\s*)?([\w.]+)/.exec(written)?.[1];
-    if (name === undefined || !KOTLIN_SUPPRESS.has(simpleName(name))) return null;
-    return {
-      text: normalized(annotationText(text, node)),
+    const marker: Marker = {
+      text: normalized(written),
       line,
       kind: 'annotation',
       hides: 'findings',
     };
+    return withLastLine(marker, lastLineOf(written, line));
+  }
+  if (grammar === 'kotlin' && node.type === 'annotation') {
+    const name = /^@\s*(?:\w+:\s*)?([\w.]+)/.exec(written)?.[1];
+    if (name === undefined || !KOTLIN_SUPPRESS.has(simpleName(name))) return null;
+    const annotation = annotationText(text, node);
+    const marker: Marker = {
+      text: normalized(annotation),
+      line,
+      kind: 'annotation',
+      hides: 'findings',
+    };
+    return withLastLine(marker, lastLineOf(annotation, line));
   }
   if (grammar === 'csharp' && node.type === 'attribute') {
     const name = /^([\w.]+)/.exec(written)?.[1];
     const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
     if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
-    return {
+    const marker: Marker = {
       text: normalized(`[${written}]`),
       line,
       kind: 'attribute',
       hides: simple === 'SuppressMessage' ? 'findings' : 'coverage',
     };
+    // The attribute ends with its list's `]`.
+    const list = node.parent?.type === 'attribute_list' ? node.parent : node;
+    return withLastLine(marker, lastLineOf(text.slice(node.startIndex, list.endIndex), line));
   }
   if (grammar === 'csharp' && node.type === 'preproc_pragma') {
     if (!/^#pragma\s+warning\s+disable\b/.test(written)) return null;
@@ -325,27 +351,82 @@ export function addedMarkers(
 }
 
 /**
- * Rulings PF20, PF31: markers that move from a file the change deletes into another file of the
- * change are not new. The deleted files' markers offset the same texts among the new markers of
- * the files that gain them, as one multiset across the change: the files in the order given, each
- * in line order.
+ * Ruling PF32: where a marker sits in its file. Its own line and the next line that is not blank
+ * after its last line, both trimmed; at the end of the file, its own line alone. A trailing
+ * comment's line holds its code.
+ */
+export function placeOf(lines: readonly string[], marker: Marker): string {
+  const own = (lines[marker.line - 1] ?? '').trim();
+  for (let i = marker.lastLine ?? marker.line; i < lines.length; i++) {
+    const next = (lines[i] ?? '').trim();
+    if (next !== '') return `${own}\n${next}`;
+  }
+  return own;
+}
+
+/** A marker and its place in its file (Ruling PF32). */
+export interface Placed {
+  marker: Marker;
+  place: string;
+}
+
+/** The new markers of one file of the change, each with its place at the head. */
+export interface GainedMarkers {
+  path: string;
+  /** Whether the change adds the file: a marker moves into it by its text alone. */
+  added: boolean;
+  markers: readonly Placed[];
+}
+
+/**
+ * Rulings PF20, PF31, PF32: markers that move from a file the change deletes into another file of
+ * the change are not new. Each deleted marker offsets one new marker of its text, as one multiset
+ * across the change: the files in the order given, each in line order. A file the change keeps
+ * takes a deleted marker only from the same place, so the code moved with it; a file the change
+ * adds takes one by its text alone. Moves with their place go first, to the added files, then to
+ * the kept files. The added files then take what is left.
  */
 export function withoutMoved(
-  added: ReadonlyMap<string, readonly Marker[]>,
-  deleted: readonly Marker[],
+  files: readonly GainedMarkers[],
+  deleted: readonly Placed[],
 ): Map<string, Marker[]> {
-  const remaining = textCounts(deleted);
-  const kept = new Map<string, Marker[]>();
-  for (const path of added.keys()) {
-    const markers: Marker[] = [];
-    for (const marker of added.get(path) ?? []) {
-      const left = remaining.get(marker.text) ?? 0;
-      if (left > 0) remaining.set(marker.text, left - 1);
-      else markers.push(marker);
-    }
-    kept.set(path, markers);
+  // The deleted markers left, by text, then by place.
+  const left = new Map<string, Map<string, number>>();
+  for (const { marker, place } of deleted) {
+    const places = left.get(marker.text) ?? new Map<string, number>();
+    places.set(place, (places.get(place) ?? 0) + 1);
+    left.set(marker.text, places);
   }
-  return kept;
+  /** Takes a deleted marker of the text: from the place given, or from any with null. */
+  const take = (text: string, place: string | null): boolean => {
+    const places = left.get(text);
+    const from = place ?? places?.keys().next().value;
+    if (places === undefined || from === undefined) return false;
+    const count = places.get(from) ?? 0;
+    if (count === 0) return false;
+    if (count === 1) places.delete(from);
+    else places.set(from, count - 1);
+    return true;
+  };
+  const moved = new Set<Placed>();
+  const offset = (group: readonly GainedMarkers[], anywhere: boolean): void => {
+    for (const entry of group.flatMap((file) => file.markers)) {
+      if (!moved.has(entry) && take(entry.marker.text, anywhere ? null : entry.place)) {
+        moved.add(entry);
+      }
+    }
+  };
+  const added = files.filter((file) => file.added);
+  const kept = files.filter((file) => !file.added);
+  offset(added, false);
+  offset(kept, false);
+  offset(added, true);
+  return new Map(
+    files.map((file) => [
+      file.path,
+      file.markers.filter((entry) => !moved.has(entry)).map((entry) => entry.marker),
+    ]),
+  );
 }
 
 /** What a marker hides, as its tool reads it: the directive, and the rules it names or `all`. */
@@ -596,9 +677,10 @@ export function covers(old: Reach, edited: Reach): boolean {
 }
 
 /**
- * Ruling PF31: the gained markers left once each removed marker covers, one for one in line order,
- * a gained marker of its kind in the same hunk that hides nothing new. A removed marker sits in a
- * hunk's old lines, the gained one in the same hunk's new lines. Without hunks, nothing is covered.
+ * Rulings PF31, PF32: the gained markers left once each removed marker covers, one for one in line
+ * order, the gained marker of its kind at its place that hides nothing new. The place is the same
+ * hunk and the same offset from its start: the removed marker in the old lines, the gained one in
+ * the new lines. Without hunks, nothing is covered.
  */
 export function withoutNarrowed(
   added: readonly Marker[],
@@ -607,7 +689,6 @@ export function withoutNarrowed(
 ): Marker[] {
   const removed = [...lost].sort((a, b) => a.line - b.line);
   const used = new Set<Marker>();
-  const inOld = (line: number, h: Hunk) => line >= h.oldStart && line < h.oldStart + h.oldCount;
   const inNew = (line: number, h: Hunk) => line >= h.newStart && line < h.newStart + h.newCount;
   return [...added]
     .sort((a, b) => a.line - b.line)
@@ -615,8 +696,11 @@ export function withoutNarrowed(
       const edited = reachOf(marker);
       const hunk = hunks.find((h) => inNew(marker.line, h));
       if (edited === null || hunk === undefined) return true;
+      // The old line at the gained marker's offset, when the hunk's old lines reach that far.
+      const line = hunk.oldStart + (marker.line - hunk.newStart);
+      if (line >= hunk.oldStart + hunk.oldCount) return true;
       const old = removed.find((m) => {
-        if (used.has(m) || m.kind !== marker.kind || !inOld(m.line, hunk)) return false;
+        if (used.has(m) || m.kind !== marker.kind || m.line !== line) return false;
         const was = reachOf(m);
         return was !== null && covers(was, edited);
       });

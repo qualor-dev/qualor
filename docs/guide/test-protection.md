@@ -79,8 +79,9 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
   collapsed. The rule counts the markers a file gains, so a comment that moves within a file is not
   new.
-- An edited marker is new only when it hides more than the marker it replaced in the same part of
-  the diff.
+- An edited marker is compared with the marker removed at the same place: the same line of the same
+  block of changed lines. It is new only when it hides more. A narrower marker on another line of
+  that block is new.
 - It hides nothing new with fewer rules, a new reason, or a rule list where it had none:
   `//nolint:golint,staticcheck // why` to `//nolint:staticcheck // why`, or `//nolint` to
   `//nolint:errcheck`.
@@ -96,9 +97,12 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   hides nothing new.
 - Any other marker's edit is new, such as a coverage comment's. So is the edit of a marker whose
   rules cannot be read with confidence.
-- A comment that moves word for word from a file the change deletes into any other file of the
-  change is not new.
-- A comment moved between two files the change keeps is new.
+- A marker that moves word for word from a file the change deletes into a file the change adds is
+  not new.
+- A marker that moves from a deleted file into a file the change keeps must bring its code with it.
+  The deleted file must hold the marker's line and, after the marker, the next line that is not
+  blank. Otherwise the marker is new.
+- A marker moved between two files the change keeps is new.
 - When a file gains a copy of a marker it already had, the issue points at a copy on a line the
   change added, not at an older one.
 - A message shows the first 80 characters of each marker.
@@ -330,8 +334,9 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - An accepted edit of an analyzer's file stays accepted when a later push edits that file again: the
   finding names the file, not the edit.
 - An honest skip, such as a test switched off on one operating system, is reported.
-- Removing a closing directive, such as `eslint-enable`, `rubocop:enable` or `NOLINTEND`, widens a
-  suppression that was already there, and it is not reported.
+- A comment that ends a range is not a marker: `eslint-enable`, `stylelint-enable`, `NOLINTEND`,
+  `rubocop:enable`, `swiftlint:enable`, `#pragma warning restore`. Removing one, or moving it
+  further down, widens what a marker hides, and it is not reported.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.

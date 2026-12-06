@@ -677,43 +677,65 @@ describe('suppressions in prose, moved between files or copied (Rulings PF17, PF
     ]);
   });
 
+  /**
+   * The files reported when the change deletes src/old.ts, keeps src/a.ts and src/c.ts, and adds
+   * src/b.ts and src/d.ts.
+   */
+  async function fourFiles(deleted: readonly string[], head: Record<string, string>) {
+    const result = await guardFindings(
+      sides({
+        changes: [
+          { status: 'D', path: 'src/old.ts', from: null },
+          { status: 'M', path: 'src/c.ts', from: null },
+          { status: 'A', path: 'src/d.ts', from: null },
+          { status: 'M', path: 'src/a.ts', from: null },
+          { status: 'A', path: 'src/b.ts', from: null },
+        ],
+        headFiles: new Set(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']),
+        base: {
+          'src/old.ts': rows(...deleted),
+          'src/a.ts': rows('a();'),
+          'src/c.ts': rows('c();'),
+        },
+        head,
+      }),
+      await testParsers(),
+    );
+    return result.findings.map((f) => f.location?.path).sort();
+  }
+
   it.each([
     [1, ['src/a.ts', 'src/c.ts', 'src/d.ts']],
     [2, ['src/a.ts', 'src/c.ts']],
     [3, ['src/c.ts']],
   ])(
-    '%i deleted copies offset the added files first, then the others, each in path order (Ruling PF31)',
+    '%i deleted copies offset the added files first, then the others, each in path order (Rulings PF31, PF32)',
     async (copies, reported) => {
       const marker = '// @ts-ignore';
-      const deleted = Array.from({ length: copies }, (_, i) => [marker, `f${i}();`]).flat();
-      const result = await guardFindings(
-        sides({
-          changes: [
-            { status: 'D', path: 'src/old.ts', from: null },
-            { status: 'M', path: 'src/c.ts', from: null },
-            { status: 'A', path: 'src/d.ts', from: null },
-            { status: 'M', path: 'src/a.ts', from: null },
-            { status: 'A', path: 'src/b.ts', from: null },
-          ],
-          headFiles: new Set(['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts']),
-          base: {
-            'src/old.ts': rows(...deleted),
-            'src/a.ts': rows('a();'),
-            'src/c.ts': rows('c();'),
-          },
-          head: {
-            'src/a.ts': rows(marker, 'a();'),
-            'src/b.ts': rows(marker, 'b();'),
-            'src/c.ts': rows(marker, 'c();'),
-            'src/d.ts': rows(marker, 'd();'),
-          },
-        }),
-        await testParsers(),
-      );
+      // Each copy moves with its code, which a file the change keeps needs (Ruling PF32).
+      const deleted = Array.from({ length: copies }, () => [marker, 'moved();']).flat();
+      const head = {
+        'src/a.ts': rows('a();', marker, 'moved();'),
+        'src/b.ts': rows(marker, 'moved();'),
+        'src/c.ts': rows('c();', marker, 'moved();'),
+        'src/d.ts': rows(marker, 'moved();'),
+      };
       // The copies go to src/b.ts and src/d.ts (added), then to src/a.ts and src/c.ts.
-      expect(result.findings.map((f) => f.location?.path).sort()).toEqual(reported);
+      expect(await fourFiles(deleted, head)).toEqual(reported);
     },
   );
+
+  it('deleted copies over other code offset only the files the change adds (Ruling PF32)', async () => {
+    const marker = '// @ts-ignore';
+    const deleted = Array.from({ length: 3 }, (_, i) => [marker, `f${i}();`]).flat();
+    const head = {
+      'src/a.ts': rows(marker, 'a();'),
+      'src/b.ts': rows(marker, 'b();'),
+      'src/c.ts': rows(marker, 'c();'),
+      'src/d.ts': rows(marker, 'd();'),
+    };
+    expect(await fourFiles(deleted, head)).toEqual(['src/a.ts', 'src/c.ts']);
+  });
 
   it('reads a deleted file only when a file gains markers', async () => {
     const over = sides({
@@ -840,7 +862,7 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
   });
 });
 
-describe('markers edited in place or moved into an existing file (Rulings PF29, PF31)', () => {
+describe('markers edited in place or moved into an existing file (Rulings PF29, PF31, PF32)', () => {
   const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
 
   /** Sides of modified files, each a base and a head text, with `-U0` hunks from git itself. */
@@ -956,6 +978,38 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
     expect(await found({ 'demo/run.go': [before, after] })).toEqual([['demo/run.go', 9]]);
   });
 
+  it('an annotation narrowed while the line after it is edited too hides nothing new', async () => {
+    const before = java('@SuppressWarnings({"unchecked", "rawtypes"})');
+    const after = rows(
+      'class Demo {',
+      '  @SuppressWarnings("unchecked")',
+      '  void run(int times) {}',
+      '}',
+    );
+    expect(await found({ 'src/Demo.java': [before, after] })).toEqual([]);
+  });
+
+  it('a narrower marker on another line of the same hunk is new (Ruling PF32)', async () => {
+    const before = rows(
+      'export function run(): void {',
+      '  // eslint-disable-next-line no-console, no-alert',
+      "  console.log('a');",
+      "  alert('b');",
+      '  done();',
+      '}',
+    );
+    // Git gives one hunk for lines 2 to 5: the narrower marker sits two lines below the old one.
+    const after = rows(
+      'export function run(): void {',
+      '  const left = count();',
+      '  const right = total();',
+      '  // eslint-disable-next-line no-console',
+      '  console.log(left, right);',
+      '}',
+    );
+    expect(await found({ 'src/run.ts': [before, after] })).toEqual([['src/run.ts', 4]]);
+  });
+
   it('an edited coverage comment, whose rules are not read, is new', async () => {
     const file = [
       ts('/* istanbul ignore next: slow path */'),
@@ -964,7 +1018,7 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
     expect(await found({ 'src/run.ts': file })).toEqual([['src/run.ts', 2]]);
   });
 
-  it('a marker moved word for word from a deleted file into a modified file is not new; another is', async () => {
+  it('a marker moved with its method from a deleted file into a modified file is not new; another is', async () => {
     const attribute = '[SuppressMessage("Design", "CA1062", Justification = "checked")]';
     const result = await guardFindings(
       sides({
@@ -1010,6 +1064,88 @@ describe('markers edited in place or moved into an existing file (Rulings PF29, 
       await testParsers(),
     );
     expect(result.findings.map((f) => f.location?.path)).toEqual(['src/to.ts']);
+  });
+
+  /** Where the issues point when the change deletes, keeps (base and head texts) and adds files. */
+  async function moved(o: {
+    deleted: Record<string, string>;
+    kept?: Record<string, readonly string[]>;
+    added?: Record<string, string>;
+  }) {
+    const kept = Object.entries(o.kept ?? {});
+    const added = o.added ?? {};
+    const result = await guardFindings(
+      sides({
+        changes: [
+          ...Object.keys(o.deleted).map((path) => ({ status: 'D' as const, path, from: null })),
+          ...kept.map(([path]) => ({ status: 'M' as const, path, from: null })),
+          ...Object.keys(added).map((path) => ({ status: 'A' as const, path, from: null })),
+        ],
+        headFiles: new Set([...kept.map(([path]) => path), ...Object.keys(added)]),
+        base: {
+          ...o.deleted,
+          ...Object.fromEntries(kept.map(([p, texts]) => [p, texts[0] ?? ''])),
+        },
+        head: { ...added, ...Object.fromEntries(kept.map(([p, texts]) => [p, texts[1] ?? ''])) },
+      }),
+      await testParsers(),
+    );
+    return result.findings.map((f) => [f.location?.path, f.location?.startLine]);
+  }
+
+  const fn = (name: string, ...body: string[]) =>
+    rows(`export function ${name}(): void {`, ...body, '}');
+  const disable = '  // eslint-disable-next-line no-console';
+
+  it("a deleted file's marker over other code in a kept file is new (Ruling PF32)", async () => {
+    const reported = await moved({
+      deleted: { 'src/old.ts': fn('old', disable, "  console.log('old');") },
+      kept: { 'src/keep.ts': [fn('keep'), fn('keep', disable, '  console.log(token);')] },
+    });
+    expect(reported).toEqual([['src/keep.ts', 2]]);
+  });
+
+  it("a file the change adds still takes a deleted file's marker by its text alone", async () => {
+    const reported = await moved({
+      deleted: { 'src/old.ts': fn('old', disable, "  console.log('old');") },
+      added: { 'src/fresh.ts': fn('fresh', disable, '  console.log(token);') },
+    });
+    expect(reported).toEqual([]);
+  });
+
+  it('an annotation moved with its method into a kept file is not new', async () => {
+    const annotated = ['  @SuppressWarnings("unchecked")', '  void read() {}'];
+    const reported = await moved({
+      deleted: { 'src/Old.java': rows('class Old {', ...annotated, '}') },
+      kept: {
+        'src/Keep.java': [rows('class Keep {', '}'), rows('class Keep {', ...annotated, '}')],
+      },
+    });
+    expect(reported).toEqual([]);
+  });
+
+  it('a trailing comment brings its code: moved with its line it is not new, on other code it is (Ruling PF32)', async () => {
+    const deleted = { 'demo/old.go': go('//nolint:errcheck') };
+    const keep = (line: string) => ({
+      'demo/keep.go': [
+        rows('package demo', '', 'func keep() {', '}'),
+        rows('package demo', '', 'func keep() {', line, '}'),
+      ],
+    });
+    expect(await moved({ deleted, kept: keep('\t_ = load() //nolint:errcheck') })).toEqual([]);
+    expect(await moved({ deleted, kept: keep('\t_ = save() //nolint:errcheck') })).toEqual([
+      ['demo/keep.go', 4],
+    ]);
+  });
+
+  it('an attribute over two lines moved into a kept file needs the method under it (Ruling PF32)', async () => {
+    const wrapped = ['  [SuppressMessage("Design", "CA1031",', '    Justification = "logged")]'];
+    const deleted = { 'src/Old.cs': rows('class Old {', ...wrapped, '  void Run() {}', '}') };
+    const keep = (method: string) => ({
+      'src/Keep.cs': [rows('class Keep {', '}'), rows('class Keep {', ...wrapped, method, '}')],
+    });
+    expect(await moved({ deleted, kept: keep('  void Run() {}') })).toEqual([]);
+    expect(await moved({ deleted, kept: keep('  void Other() {}') })).toEqual([['src/Keep.cs', 2]]);
   });
 });
 

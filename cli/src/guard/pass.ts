@@ -42,11 +42,13 @@ import {
   addedMarkers,
   isProse,
   markersIn,
+  placeOf,
   proseMarkers,
   suppressionFinding,
   withoutMoved,
   withoutNarrowed,
   type Marker,
+  type Placed,
 } from './suppressions';
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
 import { extractTests, TEST_GRAMMARS } from './tests';
@@ -192,27 +194,35 @@ function markersOf(parsers: Parsers, filePath: string, text: string): Marker[] {
 /** One changed file's markers: both sides, and those the change adds. */
 interface MarkerChange {
   change: GuardChange;
+  /** The file's text at the head. */
+  text: string;
   base: Marker[];
   head: Marker[];
   added: Marker[];
 }
 
+/** Each marker with its place in the text (Ruling PF32). */
+function placed(text: string, markers: readonly Marker[]): Placed[] {
+  const lines = text.split(/\r?\n/);
+  return markers.map((marker) => ({ marker, place: placeOf(lines, marker) }));
+}
+
 /**
- * The markers of the files the change deletes, read at the merge base: from the texts read
- * already, the others read now. An unreadable file has none.
+ * The markers of the files the change deletes, read at the merge base, each with its place: from
+ * the texts read already, the others read now. An unreadable file has none.
  */
 async function deletedMarkers(
   sides: GuardSides,
   parsers: Parsers,
   baseTexts: Texts,
-): Promise<Marker[]> {
+): Promise<Placed[]> {
   const paths = sides.changes.filter((c) => c.status === 'D').map((c) => c.path);
   const unread = paths.filter((p) => !baseTexts.has(p));
   const read =
     unread.length === 0 ? new Map<string, string | TextSkip>() : await sides.texts('base', unread);
   return paths.flatMap((p) => {
     const text = baseTexts.get(p) ?? read.get(p);
-    return text === undefined || isSkip(text) ? [] : markersOf(parsers, p, text);
+    return text === undefined || isSkip(text) ? [] : placed(text, markersOf(parsers, p, text));
   });
 }
 
@@ -225,11 +235,12 @@ function addedFirst(a: MarkerChange, b: MarkerChange): number {
 }
 
 /**
- * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31). A file
- * gains the markers its head has more of than its base. When the base already holds a marker's
- * text, the file's diff decides which copies the change wrote. A gained marker is not new when the
- * same hunk removes a marker that hides all it hides. Nor is a marker that moves word for word from
- * a file the change deletes.
+ * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31, PF32). A
+ * file gains the markers its head has more of than its base. When the base already holds a
+ * marker's text, the file's diff decides which copies the change wrote. A gained marker is not new
+ * when the same place of the same hunk removes a marker that hides all it hides. Nor is a marker
+ * that moves from a file the change deletes: by its text into a file the change adds, with its
+ * place into a file the change keeps.
  */
 async function suppressionFindings(
   sides: GuardSides,
@@ -247,7 +258,7 @@ async function suppressionFindings(
     if (isSkip(baseText) || isSkip(headText)) continue;
     const base = markersOf(parsers, basePath, baseText);
     const head = markersOf(parsers, change.path, headText);
-    files.push({ change, base, head, added: addedMarkers(base, head) });
+    files.push({ change, text: headText, base, head, added: addedMarkers(base, head) });
   }
 
   // The diff only of the files that gain a marker whose text the base already holds, or that gain
@@ -274,10 +285,15 @@ async function suppressionFindings(
 
   // The deleted files are read only when a file gains markers that may have moved.
   const gaining = files.filter((f) => f.added.length > 0).sort(addedFirst);
-  if (gaining.length > 0) {
+  const deleted = gaining.length > 0 ? await deletedMarkers(sides, parsers, o.baseTexts) : [];
+  if (deleted.length > 0) {
     const kept = withoutMoved(
-      new Map(gaining.map((f) => [f.change.path, f.added])),
-      await deletedMarkers(sides, parsers, o.baseTexts),
+      gaining.map((f) => ({
+        path: f.change.path,
+        added: f.change.status === 'A',
+        markers: placed(f.text, f.added),
+      })),
+      deleted,
     );
     for (const f of gaining) f.added = kept.get(f.change.path) ?? f.added;
   }

@@ -6,12 +6,14 @@ import {
   covers,
   isProse,
   markersIn,
+  placeOf,
   proseMarkers,
   reachOf,
   suppressionFinding,
   withoutMoved,
   withoutNarrowed,
   type Marker,
+  type Placed,
 } from './suppressions';
 
 async function scan(grammar: GrammarId | null, source: string): Promise<Marker[]> {
@@ -452,16 +454,132 @@ describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
   });
 
   it('the markers of deleted files offset the same texts in the files that gain them, in the order given', () => {
-    const added = new Map([
-      ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
-      ['src/a.ts', [marker('noqa', 7)]],
-    ]);
-    const kept = withoutMoved(added, [marker('noqa', 1), marker('nosec', 3)]);
+    // Every file here is one the change adds, where a marker moves by its text alone.
+    const placed = (m: Marker): Placed => ({ marker: m, place: 'anywhere' });
+    const into = (path: string, ...markers: Marker[]) => ({
+      path,
+      added: true,
+      markers: markers.map(placed),
+    });
+    const files = [
+      into('src/b.ts', marker('noqa', 2), marker('NOSONAR', 5)),
+      into('src/a.ts', marker('noqa', 7)),
+    ];
+    const kept = withoutMoved(files, [placed(marker('noqa', 1)), placed(marker('nosec', 3))]);
     expect([...kept]).toEqual([
       ['src/b.ts', [marker('NOSONAR', 5)]],
       ['src/a.ts', [marker('noqa', 7)]],
     ]);
-    expect(withoutMoved(added, [])).toEqual(added);
+    expect([...withoutMoved(files, [])]).toEqual([
+      ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
+      ['src/a.ts', [marker('noqa', 7)]],
+    ]);
+  });
+});
+
+describe('markers moved with their code (Ruling PF32)', () => {
+  const marker = (text: string, line: number): Marker => ({
+    text,
+    line,
+    kind: 'comment',
+    hides: 'findings',
+  });
+  const at = (m: Marker, place: string): Placed => ({ marker: m, place });
+  const into = (path: string, added: boolean, ...markers: Placed[]) => ({ path, added, markers });
+
+  it("a place is the marker's line and the next line that is not blank after it, trimmed", () => {
+    const rows = ['  x = 1  # noqa: E501', '', '   ', '\ty = 2 ', 'z = 3'];
+    expect(placeOf(rows, marker('noqa: E501', 1))).toBe('x = 1  # noqa: E501\ny = 2');
+    // At the end of the file the place is the marker's line alone.
+    expect(placeOf(['a = 0', 'b = 1  # noqa', '', ''], marker('noqa', 2))).toBe('b = 1  # noqa');
+    // A marker over several lines is followed by the line after its last one.
+    const wrapped = [
+      '[SuppressMessage("Design", "CA1031",',
+      '  Justification = "logged")]',
+      '',
+      'void Run() {}',
+    ];
+    const attribute: Marker = { ...marker('[SuppressMessage]', 1), kind: 'attribute', lastLine: 2 };
+    expect(placeOf(wrapped, attribute)).toBe('[SuppressMessage("Design", "CA1031",\nvoid Run() {}');
+  });
+
+  it('a marker over several lines knows its last line', async () => {
+    const span = (markers: Marker[]) => markers.map((m) => [m.line, m.lastLine]);
+    const cs = await scan(
+      'csharp',
+      lines(
+        'class A {',
+        '  [SuppressMessage("Design", "CA1031",',
+        '    Justification = "logged")]',
+        '  void Run() {}',
+        '  [ExcludeFromCodeCoverage',
+        '  ]',
+        '  void Walk() {}',
+        '}',
+      ),
+    );
+    // An attribute ends with its list's `]`.
+    expect(span(cs)).toEqual([
+      [2, 3],
+      [5, 6],
+    ]);
+    const ts = await scan(
+      'typescript',
+      lines('/* eslint-disable no-console', ' */', 'f();', '// NOSONAR'),
+    );
+    expect(span(ts)).toEqual([
+      [1, 2],
+      [4, undefined],
+    ]);
+    const java = lines(
+      'class A {',
+      '  @SuppressWarnings({',
+      '      "unchecked", "rawtypes"})',
+      '  void run() {}',
+      '}',
+    );
+    expect(span(await scan('java', java))).toEqual([[2, 3]]);
+    const kotlin = lines('@Suppress(', '    "UNUSED",', ')', 'fun f() {}');
+    expect(span(await scan('kotlin', kotlin))).toEqual([[1, 3]]);
+  });
+
+  it('a kept file takes a deleted marker only at its place; an added file by its text alone', () => {
+    const deleted = [at(marker('noqa', 1), 'a = 1  # noqa\nb = 2')];
+    const elsewhere = at(marker('noqa', 4), 'c = 3  # noqa\nb = 2');
+    const same = at(marker('noqa', 4), 'a = 1  # noqa\nb = 2');
+    expect([...withoutMoved([into('k.py', false, elsewhere)], deleted)]).toEqual([
+      ['k.py', [marker('noqa', 4)]],
+    ]);
+    expect([...withoutMoved([into('k.py', false, same)], deleted)]).toEqual([['k.py', []]]);
+    expect([...withoutMoved([into('n.py', true, elsewhere)], deleted)]).toEqual([['n.py', []]]);
+  });
+
+  it('moves with their code go to added files first, then to kept files; added files take what is left by text', () => {
+    const deleted = [at(marker('noqa', 1), 'P1'), at(marker('noqa', 5), 'P2')];
+    // The added file's copy sits over other code, the kept file's at P1: both are offset.
+    const both = withoutMoved(
+      [
+        into('n.py', true, at(marker('noqa', 3), 'P3')),
+        into('k.py', false, at(marker('noqa', 8), 'P1')),
+      ],
+      deleted,
+    );
+    expect([...both]).toEqual([
+      ['n.py', []],
+      ['k.py', []],
+    ]);
+    // One copy at P1, wanted by an added and a kept file: the added file has it (Ruling PF31).
+    const one = withoutMoved(
+      [
+        into('n.py', true, at(marker('noqa', 3), 'P1')),
+        into('k.py', false, at(marker('noqa', 8), 'P1')),
+      ],
+      deleted.slice(0, 1),
+    );
+    expect([...one]).toEqual([
+      ['n.py', []],
+      ['k.py', [marker('noqa', 8)]],
+    ]);
   });
 });
 
@@ -694,5 +812,29 @@ describe('what an edited marker hides (Rulings PF29, PF31)', () => {
     // A comment never covers an annotation, whatever their directives read.
     const annotation = marker('@NOSONAR("demo")', 4, 'annotation');
     expect(withoutNarrowed([annotation], [marker('NOSONAR', 4)], [hunk])).toEqual([annotation]);
+  });
+
+  it('a removed marker covers a gained one only at the same offset in the same hunk (Ruling PF32)', () => {
+    // One hunk replaces lines 3 to 6 with four new lines.
+    const hunk = { oldStart: 3, oldCount: 4, newStart: 3, newCount: 4 };
+    const lost = [marker('nolint:errcheck,gosec', 3)];
+    expect(withoutNarrowed([marker('nolint:errcheck', 3)], lost, [hunk])).toEqual([]);
+    expect(withoutNarrowed([marker('nolint:errcheck', 5)], lost, [hunk])).toEqual([
+      marker('nolint:errcheck', 5),
+    ]);
+    // The offset counts from each side's first line, wherever the hunk sits.
+    const lower = { oldStart: 3, oldCount: 2, newStart: 8, newCount: 2 };
+    const old = [marker('nolint:errcheck,gosec', 4)];
+    expect(withoutNarrowed([marker('nolint:errcheck', 9)], old, [lower])).toEqual([]);
+    expect(withoutNarrowed([marker('nolint:errcheck', 8)], old, [lower])).toEqual([
+      marker('nolint:errcheck', 8),
+    ]);
+    // A hunk that grows has no old line past its old ones: the next hunk's removed line is not it.
+    const grows = { oldStart: 3, oldCount: 1, newStart: 3, newCount: 3 };
+    const next = { oldStart: 5, oldCount: 1, newStart: 7, newCount: 1 };
+    const there = [marker('nolint:errcheck,gosec', 5)];
+    expect(withoutNarrowed([marker('nolint:errcheck', 5)], there, [grows, next])).toEqual([
+      marker('nolint:errcheck', 5),
+    ]);
   });
 });
