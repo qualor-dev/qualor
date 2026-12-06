@@ -4,6 +4,7 @@ import { commitAll, gitSync, initRepo, GIT_TEST_ENV } from '../../test/git';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import { createGit } from '../git/git';
 import {
+  addedAtHead,
   mapBaseLine,
   readGuardChanges,
   readTextsAt,
@@ -256,5 +257,22 @@ describe('mapBaseLine', () => {
     expect(mapBaseLine(h, 5)).toBe(7);
     expect(mapBaseLine(h, 30)).toBe(30);
     expect(mapBaseLine([{ oldStart: 1, oldCount: 2, newStart: 0, newCount: 0 }], 1)).toBe(1);
+  });
+});
+
+describe('addedAtHead', () => {
+  it('tells the head lines inside the new lines of a hunk; a removal adds none', () => {
+    const h = [
+      { oldStart: 2, oldCount: 1, newStart: 2, newCount: 3 },
+      { oldStart: 10, oldCount: 2, newStart: 11, newCount: 0 },
+    ];
+    expect([1, 2, 4, 5, 11, 12].map((line) => addedAtHead(h, line))).toEqual([
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
   });
 });

@@ -18,6 +18,15 @@ const MAX_TEXT = 80;
 /** How far an annotation's argument list is followed when the grammar leaves it outside the node. */
 const MAX_ARGUMENTS = 400;
 
+const PROSE = /\.(?:md|mdx|markdown|rst|adoc|asciidoc|txt)$/i;
+
+/**
+ * Whether a file is prose, which is not read for markers (Ruling PF17): Markdown, reStructuredText,
+ * AsciiDoc and plain text. A marker there documents a tool, in a sentence or a table, and hides
+ * nothing.
+ */
+export const isProse = (filePath: string): boolean => PROSE.test(filePath);
+
 /** Comment keywords from the tools' own documentation, as written there: case matters, blanks do not. */
 const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
   ...[
@@ -273,21 +282,67 @@ function object(hides: ReadonlySet<Marker['hides']>): string {
   return hides.has('coverage') ? 'lines from coverage' : 'findings';
 }
 
-/** The markers of the head that the base does not have (a multiset difference), in head order. */
-export function suppressionFinding(
-  path: string,
-  base: Marker[],
-  head: Marker[],
-  knownPaths: ReadonlySet<string>,
-): ReportFinding | null {
-  const remaining = new Map<string, number>();
-  for (const marker of base) remaining.set(marker.text, (remaining.get(marker.text) ?? 0) + 1);
-  const added: Marker[] = [];
-  for (const marker of [...head].sort((a, b) => a.line - b.line)) {
+function textCounts(markers: readonly Marker[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const marker of markers) counts.set(marker.text, (counts.get(marker.text) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * The markers of the head that the base does not have (a multiset difference), in head order.
+ * Each base marker takes a head marker of its text, the earliest first. With `addedLine`, which
+ * tells the head lines the change added, it takes one on an unchanged line first (Ruling PF20), so
+ * the markers left sit on lines the change added.
+ */
+export function addedMarkers(
+  base: readonly Marker[],
+  head: readonly Marker[],
+  addedLine?: (line: number) => boolean,
+): Marker[] {
+  const remaining = textCounts(base);
+  const byLine = [...head].sort((a, b) => a.line - b.line);
+  const order =
+    addedLine === undefined
+      ? byLine
+      : [...byLine.filter((m) => !addedLine(m.line)), ...byLine.filter((m) => addedLine(m.line))];
+  const kept = new Set<Marker>();
+  for (const marker of order) {
     const left = remaining.get(marker.text) ?? 0;
     if (left > 0) remaining.set(marker.text, left - 1);
-    else added.push(marker);
+    else kept.add(marker);
   }
+  return byLine.filter((marker) => kept.has(marker));
+}
+
+/**
+ * Ruling PF20: markers that move from a file the change deletes into a file it adds are not new.
+ * The deleted files' markers offset the same texts among the added files' new markers, as one
+ * multiset across the change: the added files in path order, each in line order.
+ */
+export function withoutMoved(
+  added: ReadonlyMap<string, readonly Marker[]>,
+  deleted: readonly Marker[],
+): Map<string, Marker[]> {
+  const remaining = textCounts(deleted);
+  const kept = new Map<string, Marker[]>();
+  for (const path of [...added.keys()].sort()) {
+    const markers: Marker[] = [];
+    for (const marker of added.get(path) ?? []) {
+      const left = remaining.get(marker.text) ?? 0;
+      if (left > 0) remaining.set(marker.text, left - 1);
+      else markers.push(marker);
+    }
+    kept.set(path, markers);
+  }
+  return kept;
+}
+
+/** The finding of the markers a file gains, in head order; null when it gains none. */
+export function suppressionFinding(
+  path: string,
+  added: readonly Marker[],
+  knownPaths: ReadonlySet<string>,
+): ReportFinding | null {
   const first = added[0];
   if (first === undefined) return null;
 

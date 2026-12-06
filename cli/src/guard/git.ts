@@ -251,6 +251,11 @@ export async function regularFilesAt(git: Git, rev: string | null): Promise<stri
   return [...files];
 }
 
+/** Whether the change added a head line: it lies in the new lines of one of the file's `-U0` hunks. */
+export function addedAtHead(hunks: readonly Hunk[], line: number): boolean {
+  return hunks.some((h) => line >= h.newStart && line < h.newStart + h.newCount);
+}
+
 /**
  * Where a base line lands at the head, from the `-U0` hunks of the file (in order). A line before
  * every hunk keeps its number, one after a hunk shifts by `newCount - oldCount`, and one inside a

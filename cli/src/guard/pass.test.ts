@@ -524,6 +524,170 @@ describe('a test file made unreadable (Ruling P45)', () => {
   });
 });
 
+describe('suppressions in prose, moved between files or copied (Rulings PF17, PF20)', () => {
+  const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
+  /** The paths each call of `texts` asked for. */
+  const asked = (texts: ReturnType<typeof vi.fn>): unknown[] =>
+    texts.mock.calls.flatMap((call) => call[1] as string[]);
+
+  it.each([
+    'docs/guide.md',
+    'docs/page.mdx',
+    'README.markdown',
+    'docs/index.rst',
+    'docs/manual.adoc',
+    'docs/book.asciidoc',
+    'NOTES.txt',
+    'docs/SHOUT.MD',
+  ])('a marker documented in %s is not read', async (file) => {
+    const over = sides({
+      changes: [{ status: 'M', path: file, from: null }],
+      headFiles: new Set([file]),
+      base: { [file]: rows('Skipping a check') },
+      head: { [file]: rows('Skipping a check', '', 'End the line with `# nosec` to skip it.') },
+    });
+    const texts = vi.fn(over.texts);
+    const result = await guardFindings({ ...over, texts }, await testParsers());
+    expect(result.findings).toEqual([]);
+    expect(asked(texts)).not.toContain(file);
+  });
+
+  it('a Terraform file, which has no grammar, is still read line by line', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'M', path: 'infra/main.tf', from: null }],
+        headFiles: new Set(['infra/main.tf']),
+        base: { 'infra/main.tf': rows('resource "demo_bucket" "logs" {}') },
+        head: {
+          'infra/main.tf': rows('#trivy:ignore:demo-check', 'resource "demo_bucket" "logs" {}'),
+        },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings).toMatchObject([
+      { ruleId: 'suppression-added', location: { path: 'infra/main.tf', startLine: 1 } },
+    ]);
+  });
+
+  it('an annotation moved from a deleted file into an added file is not new; a new one there is', async () => {
+    const result = await guardFindings(
+      sides({
+        changes: [
+          { status: 'D', path: 'src/Old.java', from: null },
+          { status: 'A', path: 'src/Fresh.java', from: null },
+        ],
+        headFiles: new Set(['src/Fresh.java']),
+        base: {
+          'src/Old.java': rows(
+            'class Old {',
+            '  @SuppressWarnings("unchecked")',
+            '  void read() {}',
+            '}',
+          ),
+        },
+        head: {
+          'src/Fresh.java': rows(
+            'class Fresh {',
+            '  @SuppressWarnings("unchecked")',
+            '  void read() {}',
+            '',
+            '  @SuppressWarnings("rawtypes")',
+            '  void write() {}',
+            '}',
+          ),
+        },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        ruleId: 'suppression-added',
+        message:
+          'This change adds an annotation that hides findings: `@SuppressWarnings("rawtypes")`.',
+        location: { path: 'src/Fresh.java', startLine: 5 },
+      }),
+    ]);
+  });
+
+  it('a deleted marker offsets one copy among the added files, in path order, and none in a modified file', async () => {
+    const marker = '// @ts-ignore';
+    const result = await guardFindings(
+      sides({
+        changes: [
+          { status: 'D', path: 'src/old.ts', from: null },
+          { status: 'A', path: 'src/a.ts', from: null },
+          { status: 'A', path: 'src/b.ts', from: null },
+          { status: 'M', path: 'src/c.ts', from: null },
+        ],
+        headFiles: new Set(['src/a.ts', 'src/b.ts', 'src/c.ts']),
+        base: { 'src/old.ts': rows(marker, 'f();'), 'src/c.ts': rows('g();') },
+        head: {
+          'src/a.ts': rows(marker, 'f();'),
+          'src/b.ts': rows(marker, 'h();'),
+          'src/c.ts': rows(marker, 'g();'),
+        },
+      }),
+      await testParsers(),
+    );
+    expect(result.findings.map((f) => f.location?.path)).toEqual(['src/b.ts', 'src/c.ts']);
+  });
+
+  it('reads a deleted file only when the change adds a file with markers', async () => {
+    const over = sides({
+      changes: [
+        { status: 'D', path: 'src/old.ts', from: null },
+        { status: 'A', path: 'src/plain.ts', from: null },
+        { status: 'M', path: 'src/c.ts', from: null },
+      ],
+      headFiles: new Set(['src/plain.ts', 'src/c.ts']),
+      base: { 'src/old.ts': rows('// @ts-ignore', 'f();'), 'src/c.ts': rows('g();') },
+      head: { 'src/plain.ts': rows('h();'), 'src/c.ts': rows('// @ts-ignore', 'g();') },
+    });
+    const texts = vi.fn(over.texts);
+    const result = await guardFindings({ ...over, texts }, await testParsers());
+    expect(result.findings.map((f) => f.location?.path)).toEqual(['src/c.ts']);
+    expect(asked(texts)).not.toContain('src/old.ts');
+  });
+
+  it('a copy of a marker the file already had is reported on the line the change added', async () => {
+    const marker = '// eslint-disable-next-line no-console';
+    const before = rows('const total = sum(prices);', marker, 'console.log(total);');
+    // The change inserts lines 2 and 3; the older copy moves down to line 4.
+    const after = rows(
+      'const total = sum(prices);',
+      marker,
+      'console.log(prices.length);',
+      marker,
+      'console.log(total);',
+    );
+    const inserted = [{ oldStart: 1, oldCount: 0, newStart: 2, newCount: 2 }];
+    const hunks = vi.fn((paths: readonly string[]) =>
+      Promise.resolve(new Map(paths.map((p) => [p, inserted]))),
+    );
+    const result = await guardFindings(
+      sides({
+        changes: [
+          { status: 'M', path: 'src/a.ts', from: null },
+          { status: 'M', path: 'src/b.ts', from: null },
+          { status: 'R', path: 'src/d.ts', from: 'src/c.ts' },
+        ],
+        headFiles: new Set(['src/a.ts', 'src/b.ts', 'src/d.ts']),
+        base: { 'src/a.ts': before, 'src/b.ts': rows('f();'), 'src/c.ts': before },
+        head: { 'src/a.ts': after, 'src/b.ts': rows('// NOSONAR', 'f();'), 'src/d.ts': after },
+        hunks,
+      }),
+      await testParsers(),
+    );
+    expect(result.findings.map((f) => [f.location?.path, f.location?.startLine])).toEqual([
+      ['src/a.ts', 2],
+      ['src/b.ts', 1],
+      ['src/d.ts', 2],
+    ]);
+    // The diff is read once, only for the files whose new marker the merge base already held.
+    expect(hunks.mock.calls).toEqual([[['src/a.ts', 'src/d.ts', 'src/c.ts']]]);
+  });
+});
+
 describe('maskGuardFindings', () => {
   const secret = 'Zx9Qe4Lr8Tn2Vb7Mk';
   const finding = guardFinding({

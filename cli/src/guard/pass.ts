@@ -30,13 +30,21 @@ import {
 import { guardConfigs, repoConfigPath, testFileUnder, type GuardConfigs } from './config';
 import { GUARD_RULES } from './findings';
 import {
+  addedAtHead,
   readGuardChanges,
   readTextsAt,
   readWorkingText,
   regularFilesAt,
   removalHunks,
 } from './git';
-import { markersIn, suppressionFinding, type Marker } from './suppressions';
+import {
+  addedMarkers,
+  isProse,
+  markersIn,
+  suppressionFinding,
+  withoutMoved,
+  type Marker,
+} from './suppressions';
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
 import { extractTests, TEST_GRAMMARS } from './tests';
 import { UNREADABLE_WORDS, type GuardChange, type Hunk, type TextSkip } from './types';
@@ -169,12 +177,97 @@ function testFileChange(
 }
 
 function markersOf(parsers: Parsers, filePath: string, text: string): Marker[] {
+  if (isProse(filePath)) return [];
   const grammar = languageOf(filePath).grammar;
   if (grammar === null) return markersIn(null, null, text);
   return (
     withTree(parsers, grammar, text, (root) => markersIn(grammar, root, text)) ??
     markersIn(null, null, text)
   );
+}
+
+/** One changed file's markers: both sides, and those the change adds. */
+interface MarkerChange {
+  change: GuardChange;
+  base: Marker[];
+  head: Marker[];
+  added: Marker[];
+}
+
+/**
+ * The markers of the files the change deletes, read at the merge base: from the texts read
+ * already, the others read now. An unreadable file has none.
+ */
+async function deletedMarkers(
+  sides: GuardSides,
+  parsers: Parsers,
+  baseTexts: Texts,
+): Promise<Marker[]> {
+  const paths = sides.changes
+    .filter((c) => c.status === 'D' && !isProse(c.path))
+    .map((c) => c.path);
+  const unread = paths.filter((p) => !baseTexts.has(p));
+  const read =
+    unread.length === 0 ? new Map<string, string | TextSkip>() : await sides.texts('base', unread);
+  return paths.flatMap((p) => {
+    const text = baseTexts.get(p) ?? read.get(p);
+    return text === undefined || isSkip(text) ? [] : markersOf(parsers, p, text);
+  });
+}
+
+/**
+ * The suppression findings of the changed files of the scan (Rulings PF17, PF20). A file gains the
+ * markers its head has more of than its base. When the base already holds a marker's text, the
+ * file's diff decides which copies the change wrote. A marker that moves from a file the change
+ * deletes into a file it adds is not new.
+ */
+async function suppressionFindings(
+  sides: GuardSides,
+  parsers: Parsers,
+  o: { changes: readonly GuardChange[]; baseTexts: Texts; headTexts: Texts },
+): Promise<ReportFinding[]> {
+  const files: MarkerChange[] = [];
+  for (const change of o.changes) {
+    const basePath = change.from ?? change.path;
+    // A type change from a link or a submodule has no base text: compared as an addition (P56).
+    let baseText = change.status === 'A' ? '' : o.baseTexts.get(basePath);
+    if (change.status === 'T' && baseText === 'missing') baseText = '';
+    const headText = o.headTexts.get(change.path);
+    if (baseText === undefined || headText === undefined) continue;
+    if (isSkip(baseText) || isSkip(headText)) continue;
+    const base = markersOf(parsers, basePath, baseText);
+    const head = markersOf(parsers, change.path, headText);
+    files.push({ change, base, head, added: addedMarkers(base, head) });
+  }
+
+  // The diff only of the files that gain a marker whose text the base already holds.
+  const copied = files.filter((f) => {
+    const texts = new Set(f.base.map((m) => m.text));
+    return f.added.some((m) => texts.has(m.text));
+  });
+  if (copied.length > 0) {
+    const hunks = await sides.hunks(
+      copied.flatMap(({ change }) =>
+        change.from === null ? [change.path] : [change.path, change.from],
+      ),
+    );
+    for (const f of copied) {
+      const fileHunks = hunks.get(f.change.path);
+      if (fileHunks === undefined) continue;
+      f.added = addedMarkers(f.base, f.head, (line) => addedAtHead(fileHunks, line));
+    }
+  }
+
+  // The deleted files are read only when an added file has markers that may have moved.
+  const additions = files.filter((f) => f.change.status === 'A' && f.added.length > 0);
+  if (additions.length > 0) {
+    const kept = withoutMoved(
+      new Map(additions.map((f) => [f.change.path, f.added])),
+      await deletedMarkers(sides, parsers, o.baseTexts),
+    );
+    for (const f of additions) f.added = kept.get(f.change.path) ?? f.added;
+  }
+  return files.flatMap((f) => suppressionFinding(f.change.path, f.added, sides.headFiles) ?? []);
 }
 
 function skipWarnings(side: 'base' | 'head', texts: Texts): NormalizeWarning[] {
@@ -199,7 +292,9 @@ export async function guardFindings(
   const { changes, configs, headFiles } = sides;
   const isTest = testFileUnder(configs);
   const testChanges = changes.filter((c) => isTest(c.path) || (c.from !== null && isTest(c.from)));
-  const suppressionChanges = changes.filter((c) => c.status !== 'D' && headFiles.has(c.path));
+  const suppressionChanges = changes.filter(
+    (c) => c.status !== 'D' && headFiles.has(c.path) && !isProse(c.path),
+  );
   const configChanges = changes.filter((c) =>
     [c.path, c.from].some((p) => p !== null && (ROOT_FILES.has(p) || GITIGNORE.test(p))),
   );
@@ -258,22 +353,13 @@ export async function guardFindings(
   warnings.push(...tests.warnings);
 
   // 2. Suppressions, in the changed files of the scan.
-  for (const change of suppressionChanges) {
-    const basePath = change.from ?? change.path;
-    // A type change from a link or a submodule has no base text: compared as an addition (P56).
-    let baseText = change.status === 'A' ? '' : baseTexts.get(basePath);
-    if (change.status === 'T' && baseText === 'missing') baseText = '';
-    const headText = headTexts.get(change.path);
-    if (baseText === undefined || headText === undefined) continue;
-    if (isSkip(baseText) || isSkip(headText)) continue;
-    const finding = suppressionFinding(
-      change.path,
-      markersOf(parsers, basePath, baseText),
-      markersOf(parsers, change.path, headText),
-      headFiles,
-    );
-    if (finding !== null) findings.push(finding);
-  }
+  findings.push(
+    ...(await suppressionFindings(sides, parsers, {
+      changes: suppressionChanges,
+      baseTexts,
+      headTexts,
+    })),
+  );
 
   // 3. Configuration. Listing every tracked file is the pass's largest cost: only when needed.
   let leaving: Leaving = { byQualorYml: [], byGitignore: new Map() };

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { testParsers } from '../../test/parsers';
 import type { GrammarId } from '../parse/grammars';
-import { markersIn, suppressionFinding, type Marker } from './suppressions';
+import {
+  addedMarkers,
+  isProse,
+  markersIn,
+  suppressionFinding,
+  withoutMoved,
+  type Marker,
+} from './suppressions';
 
 async function scan(grammar: GrammarId | null, source: string): Promise<Marker[]> {
   if (grammar === null) return markersIn(null, null, source);
@@ -24,7 +31,8 @@ async function compare(
   head: string,
   path = 'src/a.ts',
 ): Promise<ReturnType<typeof suppressionFinding>> {
-  return suppressionFinding(path, await scan(grammar, base), await scan(grammar, head), known);
+  const added = addedMarkers(await scan(grammar, base), await scan(grammar, head));
+  return suppressionFinding(path, added, known);
 }
 
 describe('suppressionFinding', () => {
@@ -98,15 +106,14 @@ describe('suppressionFinding', () => {
         hides: 'findings',
       },
     ]);
-    const pragma = suppressionFinding('src/a.ts', [], [cs[0] as Marker], known);
+    const pragma = suppressionFinding('src/a.ts', [cs[0] as Marker], known);
     expect(pragma?.message).toBe(
       'This change adds a pragma that hides findings: `#pragma warning disable CS0168`.',
     );
-    const attr = suppressionFinding('src/a.ts', [], [cs[1] as Marker], known);
+    const attr = suppressionFinding('src/a.ts', [cs[1] as Marker], known);
     expect(attr?.message).toContain('adds an attribute that hides findings');
     const ann = suppressionFinding(
       'src/a.ts',
-      [],
       [{ text: '@Suppress("x")', line: 1, kind: 'annotation', hides: 'findings' }],
       known,
     );
@@ -145,9 +152,9 @@ describe('suppressionFinding', () => {
   it('a renamed file compares with its old path', async () => {
     const base = await scan('typescript', '// eslint-disable-next-line\nfoo();');
     const head = await scan('typescript', '\n// eslint-disable-next-line\nfoo();');
-    expect(suppressionFinding('src/b.ts', base, head, known)).toBeNull();
+    expect(suppressionFinding('src/b.ts', addedMarkers(base, head), known)).toBeNull();
     const added = await scan('typescript', '// eslint-disable-next-line\n// NOSONAR\nfoo();');
-    const finding = suppressionFinding('src/b.ts', base, added, known);
+    const finding = suppressionFinding('src/b.ts', addedMarkers(base, added), known);
     expect(finding).toMatchObject({ location: { path: 'src/b.ts', startLine: 2 } });
   });
 
@@ -157,8 +164,8 @@ describe('suppressionFinding', () => {
     expect((await compare('typescript', '', `// ${written}`))?.message).toBe(
       `This change adds a comment that hides findings: \`${written.slice(0, 80)}\`.`,
     );
-    const a = suppressionFinding('src/a.ts', [], await scan('typescript', '// noqa'), known);
-    const b = suppressionFinding('src/a.ts', [], await scan('typescript', '\n\n// noqa'), known);
+    const a = suppressionFinding('src/a.ts', await scan('typescript', '// noqa'), known);
+    const b = suppressionFinding('src/a.ts', await scan('typescript', '\n\n// noqa'), known);
     expect(a?.lineHash).toBe(b?.lineHash);
     expect(a?.location?.startLine).toBe(1);
   });
@@ -391,5 +398,52 @@ describe('long markers match by their whole text', () => {
     expect(
       await compare('typescript', lines(comment, 'a();', 'b();'), lines('a();', comment, 'b();')),
     ).toBeNull();
+  });
+});
+
+describe('prose, moved and copied markers (Rulings PF17, PF20)', () => {
+  const marker = (text: string, line: number): Marker => ({
+    text,
+    line,
+    kind: 'comment',
+    hides: 'findings',
+  });
+
+  it('prose files are known by their extension, in any case', () => {
+    const prose = ['README.md', 'a/b.mdx', 'c.markdown', 'd.rst', 'e.adoc', 'f.asciidoc', 'g.txt'];
+    for (const p of [...prose, 'SHOUT.MD']) expect(isProse(p)).toBe(true);
+    for (const p of ['a.ts', 'md', 'a.md.ts', 'b.txt.tmpl', 'c.yml', 'Dockerfile', 'd.textile']) {
+      expect(isProse(p)).toBe(false);
+    }
+  });
+
+  it('with the added lines known, a base marker takes a copy on an unchanged line first', () => {
+    const head = [marker('noqa', 9), marker('noqa', 1), marker('noqa', 6), marker('noqa', 4)];
+    const base = [marker('noqa', 1), marker('noqa', 3)];
+    // Without the diff the earliest copies count as the old ones.
+    expect(addedMarkers(base, head)).toEqual([marker('noqa', 6), marker('noqa', 9)]);
+    // Lines 4 and 9 are new: the copies on lines 1 and 6 are the old ones.
+    const added = (line: number) => line === 4 || line === 9;
+    expect(addedMarkers(base, head, added)).toEqual([marker('noqa', 4), marker('noqa', 9)]);
+  });
+
+  it('a marker kept on an edited line is not new', () => {
+    // `x = 1  # noqa` became `x = 2  # noqa`: line 2 is an added line, and the base has the text.
+    expect(addedMarkers([marker('noqa', 2)], [marker('noqa', 2)], (line) => line === 2)).toEqual(
+      [],
+    );
+  });
+
+  it('the markers of deleted files offset the same texts in the added files, in path order', () => {
+    const added = new Map([
+      ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
+      ['src/a.ts', [marker('noqa', 7)]],
+    ]);
+    const kept = withoutMoved(added, [marker('noqa', 1), marker('nosec', 3)]);
+    expect([...kept]).toEqual([
+      ['src/a.ts', []],
+      ['src/b.ts', [marker('noqa', 2), marker('NOSONAR', 5)]],
+    ]);
+    expect(withoutMoved(added, [])).toEqual(added);
   });
 });
