@@ -1051,6 +1051,7 @@ export function createReplyHarness() {
     llmCircuit: createLlmRuntime().circuit,
     scm: scmDeps(),
     scmRuntime: githubDeps(h).runtime,
+    jira: { secretKey: h.ctx.config.secretKey, internalHosts: h.ctx.config.jiraInternalHosts },
     shutdown: new AbortController().signal,
     audit: recorder,
     ...over,

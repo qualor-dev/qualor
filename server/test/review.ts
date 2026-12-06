@@ -225,7 +225,8 @@ export const HOSTILE_TEXT = Array.from({ length: 50 }, () => 'eyJ'.repeat(1_333)
 /**
  * Turns the AI assistant and AI review on for one organisation against the fake provider: every
  * project in scope, a consent that names the provider configured (R10), and the review budgets as
- * given over the defaults. That organisation is the only one in the settings; the other instance
+ * given over the defaults. With `taskCheck`, Task check is on too, with the same consent and no
+ * Jira project ticked. That organisation is the only one in the settings; the other instance
  * settings (prices, excluded paths, …) come from `over`.
  */
 export async function switchReviewOn(
@@ -239,6 +240,8 @@ export async function switchReviewOn(
     /** When the consent was given: now unless given. */
     consentAt?: Date;
     budgets?: Partial<ReviewBudgets>;
+    /** Task check on as well; off unless given. */
+    taskCheck?: boolean;
     over?: Partial<StoredLlmSettings>;
   },
 ): Promise<void> {
@@ -249,6 +252,15 @@ export async function switchReviewOn(
   };
   const provider = reviewProvider(base);
   if (provider === null) throw new Error('the fake provider has no address');
+  const consent = {
+    providerUrl: provider.url,
+    providerHost: provider.host,
+    model: provider.model,
+    models: provider.models,
+    userId: o.userId,
+    at: (o.consentAt ?? new Date()).toISOString(),
+  };
+  const review = defaultReview();
   await writeLlmSettings(db, {
     ...base,
     organizations: {
@@ -259,18 +271,15 @@ export async function switchReviewOn(
         autoFix: { ...DEFAULT_AUTO_FIX },
         autoFixDisabledProjectIds: [],
         review: {
-          ...defaultReview(),
+          ...review,
           enabled: true,
           scope: 'all',
           budgets: { ...DEFAULT_REVIEW_BUDGETS, ...o.budgets },
-          consent: {
-            providerUrl: provider.url,
-            providerHost: provider.host,
-            model: provider.model,
-            models: provider.models,
-            userId: o.userId,
-            at: (o.consentAt ?? new Date()).toISOString(),
-          },
+          consent,
+          taskCheck:
+            o.taskCheck === true
+              ? { enabled: true, consent: { ...consent }, jiraProjects: [] }
+              : review.taskCheck,
         },
       },
     },
@@ -281,10 +290,13 @@ export async function switchReviewOn(
 
 /** What a role answers: the model's text, or a function of the request that makes it. */
 export type ReviewAnswer = string | ((request: RecordedLlmRequest) => string | Promise<string>);
-/** The answer of each role; a role left out answers that it found nothing. */
-export type ReviewScript = Partial<Record<ReviewRole, ReviewAnswer>>;
 /** The roles of a task check, which the fake model also answers, by their first lines. */
 export type TaskCheckRole = 'task-requirements' | 'task-trace';
+/**
+ * The answer of each role, a task check's among them; a role left out answers that it found
+ * nothing (a task check's, that it found no requirement and no row).
+ */
+export type ReviewScript = Partial<Record<ReviewRole | TaskCheckRole, ReviewAnswer>>;
 
 /** The tokens every scripted answer reports, so that a run has counts to add up. */
 export const REVIEW_CALL_USAGE = { input: 1_000, output: 100 } as const;
@@ -330,7 +342,7 @@ export function reviewRoleOf(request: RecordedLlmRequest): ReviewRole | null {
 }
 
 /** The role a task check call is made for: `Qualor task check: <role>`. Null for any other call. */
-function taskCheckRoleOf(request: RecordedLlmRequest): TaskCheckRole | null {
+export function taskCheckRoleOf(request: RecordedLlmRequest): TaskCheckRole | null {
   const role = TASK_ROLE_LINE.exec(systemFirstLine(request))?.[1];
   return role === undefined ? null : (`task-${role}` as TaskCheckRole);
 }
@@ -349,16 +361,16 @@ function systemFirstLine(request: RecordedLlmRequest): string {
 }
 
 /**
- * A provider's answer to one review call, by the role its system prompt names: the script's text
- * for that role, or that it found nothing. Each answer reports REVIEW_CALL_USAGE. One responder
- * answers one call (the fake takes a reply per request): enqueue as many as the review makes.
+ * A provider's answer to one review or task check call, by the role its system prompt names: the
+ * script's text for that role, or that it found nothing. Each answer reports REVIEW_CALL_USAGE. One
+ * responder answers one call (the fake takes a reply per request): enqueue as many as the review
+ * and its check make.
  */
 export function reviewResponder(script: ReviewScript = {}): LlmResponder {
   return async (request) => {
     const role = reviewRoleOf(request) ?? taskCheckRoleOf(request);
     if (role === null) return { status: 400, body: { error: 'not a review call' } };
-    // A task check call is answered with its empty answer: the script is the review roles'.
-    const answer = role === 'task-requirements' || role === 'task-trace' ? undefined : script[role];
+    const answer = script[role];
     const text =
       typeof answer === 'function' ? await answer(request) : (answer ?? NOTHING_FOUND[role]);
     const { input, output } = REVIEW_CALL_USAGE;

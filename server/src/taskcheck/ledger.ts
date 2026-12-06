@@ -135,8 +135,23 @@ export class CheckLedger {
     };
   }
 
-  /** Writes what the check has spent on its row. */
+  /**
+   * What the check has spent, as its row's columns, and where its calls went once it made one: the
+   * provider's host and its configured model, as a review run names them (job-spend.ts), whichever
+   * tier each role ran on.
+   */
+  spendColumns(): CheckSpend & { providerHost?: string; model?: string } {
+    const spend = this.spend();
+    if (spend.modelCalls === 0) return spend;
+    const { provider } = this.deps;
+    return { ...spend, providerHost: new URL(provider.baseUrl).host, model: provider.model };
+  }
+
+  /** Writes what the check has spent on its row (`spendColumns`). */
   async writeSpend(tx: Executor): Promise<void> {
-    await tx.update(taskChecks).set(this.spend()).where(eq(taskChecks.id, this.deps.checkId));
+    await tx
+      .update(taskChecks)
+      .set(this.spendColumns())
+      .where(eq(taskChecks.id, this.deps.checkId));
   }
 }

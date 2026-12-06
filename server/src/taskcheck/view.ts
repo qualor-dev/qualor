@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import type { Executor } from '../db/client';
 import { branches, taskChecks, type TaskCheckStatus } from '../db/schema';
 import {
@@ -100,4 +100,33 @@ export async function newestTaskCheck(
     .from(branches)
     .where(eq(branches.id, branchId));
   return branch?.newest ? loadTaskCheck(db, branch.newest, logger) : null;
+}
+
+/**
+ * The branch's check that was done last, but `exceptCheckId` (the one running now): by when it
+ * finished, then by when it was made. Null when the branch has none.
+ */
+export async function previousDoneTaskCheck(
+  db: Executor,
+  branchId: string,
+  exceptCheckId: string,
+  logger?: ViewLogger,
+): Promise<TaskCheckView | null> {
+  const [row] = await db
+    .select()
+    .from(taskChecks)
+    .where(
+      and(
+        eq(taskChecks.branchId, branchId),
+        eq(taskChecks.status, 'done'),
+        ne(taskChecks.id, exceptCheckId),
+      ),
+    )
+    .orderBy(
+      sql`${taskChecks.finishedAt} DESC NULLS LAST`,
+      desc(taskChecks.createdAt),
+      desc(taskChecks.id),
+    )
+    .limit(1);
+  return row ? viewOf(row, logger) : null;
 }

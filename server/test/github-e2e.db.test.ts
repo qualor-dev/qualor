@@ -229,6 +229,7 @@ async function runReplies(): Promise<number> {
       llmCircuit: createLlmRuntime().circuit,
       scm,
       scmRuntime: runtime,
+      jira: { secretKey: ctx.config.secretKey, internalHosts: ctx.config.jiraInternalHosts },
       shutdown: new AbortController().signal,
     }),
     ctx.app.log,

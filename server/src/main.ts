@@ -501,6 +501,8 @@ async function main(): Promise<void> {
     ...reviewCircuitDeps(modelRuntimes),
     scm: scmDepsOf(config),
     scmRuntime,
+    // TC-4: a review's task check reads the linked Jira tasks as the Jira routes do.
+    jira: { secretKey: config.secretKey, internalHosts: config.jiraInternalHosts },
     shutdown: reviewShutdown.signal,
     audit,
   };

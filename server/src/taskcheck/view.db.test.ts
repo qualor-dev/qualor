@@ -4,7 +4,7 @@ import { createTestDatabase, type TestDatabase } from '../../test/db';
 import { first } from '../db/rows';
 import { analyses, branches, organizations, projects, taskChecks } from '../db/schema';
 import type { StoredRequirements, StoredRow, StoredSources } from './stored';
-import { loadTaskCheck, newestTaskCheck } from './view';
+import { loadTaskCheck, newestTaskCheck, previousDoneTaskCheck } from './view';
 
 const SOURCES: StoredSources = {
   subject: 'tasks',
@@ -154,5 +154,41 @@ describe('task check reader', () => {
       analysisId: newer,
       status: 'waiting',
     });
+  });
+
+  it("previousDoneTaskCheck takes the branch's check that was done last, but the one given", async () => {
+    const own = first(
+      await t.db
+        .insert(branches)
+        .values({ projectId, kind: 'merge_request', name: '8' })
+        .returning(),
+    ).id;
+    const check = async (status: 'done' | 'failed' | 'running', finishedAt: string | null) =>
+      first(
+        await t.db
+          .insert(taskChecks)
+          .values({
+            projectId,
+            branchId: own,
+            analysisId: await newAnalysis(),
+            status,
+            ...(status === 'failed' ? { reason: 'bad_answer' as const } : {}),
+            finishedAt: finishedAt === null ? null : new Date(finishedAt),
+          })
+          .returning(),
+      ).id;
+    const current = await check('running', null);
+    expect(await previousDoneTaskCheck(t.db, own, current)).toBeNull();
+    const earlier = await check('done', '2026-12-06T10:00:00Z');
+    const later = await check('done', '2026-12-06T11:00:00Z');
+    // A check that failed later is not the previous done one, nor is the current one.
+    await check('failed', '2026-12-06T12:00:00Z');
+    expect(await previousDoneTaskCheck(t.db, own, current)).toMatchObject({ id: later });
+    expect(await previousDoneTaskCheck(t.db, own, later)).toMatchObject({ id: earlier });
+    // Two done at the same time: the one made last.
+    const twin = await check('done', '2026-12-06T11:00:00Z');
+    expect(await previousDoneTaskCheck(t.db, own, current)).toMatchObject({ id: twin });
+    // Another branch's checks are not this one's.
+    expect((await previousDoneTaskCheck(t.db, branchId, current))?.id).not.toBe(twin);
   });
 });

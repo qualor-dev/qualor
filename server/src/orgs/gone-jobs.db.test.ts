@@ -260,6 +260,7 @@ const reviewDeps = (logger: Logger): ReviewJobDeps => ({
   llmCircuit: createLlmRuntime().circuit,
   scm,
   scmRuntime: createScmRuntime(),
+  jira: { secretKey: config.secretKey, internalHosts: config.jiraInternalHosts },
   shutdown: new AbortController().signal,
 });
 
