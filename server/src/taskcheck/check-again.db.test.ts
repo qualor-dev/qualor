@@ -1,5 +1,5 @@
 import type { SnapshotLine } from '@qualor/shared';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   createFakeGitLab,
@@ -33,7 +33,6 @@ import { claimJob, reapExpiredLeases } from '../queue/queue';
 import { runUntilIdle } from '../queue/worker';
 import { reviewHandlers, type ReviewJobDeps } from '../review/job';
 import { deleteBranchSnapshots } from '../review/lifecycle';
-import { endRun } from '../review/run-ends';
 import { AI_REVIEW_QUEUE, requestReviewRun } from '../review/runs';
 import { lockBranchQueue, reviewRunKey, SCM_QUEUE } from '../scm/queue';
 import { parseInternalHosts } from '../scm/url';
@@ -516,39 +515,49 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
     const mr = mergeRequest();
     const analysisId = await analysisOf(mr);
     const run = await runOf(analysisId);
-    // Its deadline passed without a snapshot: the run ends skipped, and its check with it (R4).
-    expect(
-      await endRun(h.ctx.db, run, ['waiting'], { status: 'skipped', reason: 'no_snapshot' }),
-    ).toBe(true);
-    expect(await checkOf(analysisId)).toMatchObject({ status: 'skipped', reason: 'no_snapshot' });
-    // The snapshot comes after all: the run waits again, its job due now.
     await snapshotOf(analysisId, mr);
-    expect(await runOf(analysisId)).toMatchObject({ status: 'waiting' });
-    expect(await checkAgain(run.branchId)).toBe('queued');
-    // Two queued jobs of the merge request's key: the review's first, then the check's.
-    const queued = await h.ctx.db
-      .select({ queue: jobs.queue })
-      .from(jobs)
-      .where(and(eq(jobs.concurrencyKey, reviewRunKey(run.branchId)), eq(jobs.status, 'queued')))
-      .orderBy(jobs.id);
-    expect(queued.map((job) => job.queue)).toEqual([AI_REVIEW_QUEUE, TASK_CHECK_QUEUE]);
-
+    // The review job runs the check to its end; then its quality reviewer is held.
     const quality = held('{"findings":[]}');
     const from = llm.requests.length;
-    answering(4, { ...CHECKED, quality: quality.answer });
+    answering(6, { ...CHECKED, quality: quality.answer });
     let worker: Promise<number> | undefined;
     try {
       worker = runJobs();
       await quality.reached;
+      expect(await checkOf(analysisId)).toMatchObject({ status: 'done', runId: run.id });
+      // Check again while the reviewers still run: the check's job is queued behind the review's,
+      // which holds the merge request's key.
+      expect(await checkAgain(run.branchId)).toBe('queued');
+      const keyed = await h.ctx.db
+        .select({ queue: jobs.queue, status: jobs.status })
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.concurrencyKey, reviewRunKey(run.branchId)),
+            inArray(jobs.status, ['queued', 'running']),
+          ),
+        )
+        .orderBy(jobs.id);
+      expect(keyed).toEqual([
+        { queue: AI_REVIEW_QUEUE, status: 'running' },
+        { queue: TASK_CHECK_QUEUE, status: 'queued' },
+      ]);
       // While the review runs, a second worker finds nothing it may take: the check waits.
       expect(await runJobs()).toBe(0);
-      expect(await checkOf(analysisId)).toMatchObject({ status: 'waiting' });
+      expect(await checkOf(analysisId)).toMatchObject({ status: 'waiting', runId: null });
     } finally {
       quality.release();
       await Promise.allSettled([worker]);
     }
     expect(await worker).toBe(2);
-    expect(rolesFrom(from)).toEqual(['quality', 'judge', 'task-requirements', 'task-trace']);
+    expect(rolesFrom(from)).toEqual([
+      'task-requirements',
+      'task-trace',
+      'quality',
+      'judge',
+      'task-requirements',
+      'task-trace',
+    ]);
     expect(await runOf(analysisId)).toMatchObject({ status: 'done' });
     expect(await checkOf(analysisId)).toMatchObject({
       status: 'done',

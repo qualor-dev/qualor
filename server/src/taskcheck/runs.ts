@@ -36,7 +36,8 @@ import {
  * still the start of it the step made, still `running`, and of the branch's newest analysis: a
  * check of an older analysis ends `superseded`, with nothing stored and nothing decorated. A run
  * that ends while its check waits or runs ends the check with it (`endChecksOfRun`, which `endRun`
- * calls). Every end sets `finished_at`.
+ * calls). Every end sets `finished_at`. A run that waits again for a late snapshot takes its check
+ * back to `waiting` with it (`restartCheckOfRun`).
  *
  * "Check again" (`requestTaskCheck`) starts the newest analysis' check afresh, of no run, and
  * queues a job of its own (job.ts), which runs the same step.
@@ -188,6 +189,25 @@ export async function endChecksOfRun(tx: Executor, runId: string, end: RunEnd): 
     .update(taskChecks)
     .set({ ...endFields(ending), finishedAt: sql`now()` })
     .where(and(eq(taskChecks.runId, runId), inArray(taskChecks.status, [...ACTIVE])));
+}
+
+/**
+ * The run waits again for a snapshot that came after all (`wakeReviewRun`): its check, which ended
+ * with it for want of a snapshot, waits again too, so that the run's step runs it. Only a check
+ * that ended `skipped: no_snapshot`; any other end stays. In the transaction that restarts the run,
+ * after the run's row.
+ */
+export async function restartCheckOfRun(tx: Executor, runId: string): Promise<void> {
+  await tx
+    .update(taskChecks)
+    .set({ status: 'waiting', reason: null, detail: null, finishedAt: null })
+    .where(
+      and(
+        eq(taskChecks.runId, runId),
+        eq(taskChecks.status, 'skipped'),
+        eq(taskChecks.reason, 'no_snapshot'),
+      ),
+    );
 }
 
 /** The check `where` names while it waits, if it does; with `lock`, its row is held to the end of `db`'s transaction. */

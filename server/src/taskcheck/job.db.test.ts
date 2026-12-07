@@ -41,6 +41,7 @@ import { MaskedFiles } from '../review/masked-files';
 import { Masker } from '../review/masker';
 import { REVIEW_OUTPUT_TOKENS, reviewFits, reviewLimits } from '../review/pipeline';
 import { endRun, type RunEnd } from '../review/run-ends';
+import { AI_REVIEW_QUEUE } from '../review/runs';
 import { DEFAULT_REVIEW_BUDGETS, type ReviewBudgets } from '../review/settings';
 import { openSnapshotReader } from '../review/snapshot-reader';
 import { newToolPolicy } from '../review/tool-conversation';
@@ -206,7 +207,7 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
   const checksOf = (analysisId: string) =>
     h.ctx.db.select().from(taskChecks).where(eq(taskChecks.analysisId, analysisId));
   const checkOf = async (analysisId: string) => first(await checksOf(analysisId));
-  const jobDeps = (): ReviewJobDeps => ({
+  const jobDeps = (over: Partial<ReviewJobDeps> = {}): ReviewJobDeps => ({
     db: h.ctx.db,
     config: h.ctx.config,
     logger,
@@ -215,9 +216,27 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
     scmRuntime: decorationDeps(h).runtime,
     jira: { secretKey: h.ctx.config.secretKey, internalHosts: h.ctx.config.jiraInternalHosts },
     shutdown: new AbortController().signal,
+    ...over,
   });
   /** Runs the `ai-review` jobs that are due, as its worker does. */
-  const runReviews = () => runUntilIdle(h.ctx.db, reviewHandlers(jobDeps()), silentLogger);
+  const runReviews = (over: Partial<ReviewJobDeps> = {}) =>
+    runUntilIdle(h.ctx.db, reviewHandlers(jobDeps(over)), silentLogger);
+  /** The run's queued job is due now (as if its deadline had come). */
+  const dueNow = (runId: string) =>
+    h.ctx.db
+      .update(jobs)
+      .set({ runAt: sql`now()` })
+      .where(and(eq(jobs.queue, AI_REVIEW_QUEUE), sql`${jobs.payload} ->> 'runId' = ${runId}`));
+  /** The run of the analysis ends at its deadline, with no snapshot: its check ends with it (R4). */
+  const deadlinePassed = async (analysisId: string) => {
+    const run = await runOf(analysisId);
+    await dueNow(run.id);
+    const late = new Date(run.deadlineAt.getTime() + 1_000);
+    expect(await runReviews({ now: () => late })).toBe(1);
+    expect(await runOf(analysisId)).toMatchObject({ status: 'skipped', reason: 'no_snapshot' });
+    expect(await checkOf(analysisId)).toMatchObject({ status: 'skipped', reason: 'no_snapshot' });
+    return run;
+  };
   /** The decorations queued for the analysis. */
   const decorationsOf = (analysisId: string) =>
     h.ctx.db
@@ -691,6 +710,78 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
     expect(check.finishedAt).not.toBeNull();
     // The run's end decorates the analysis, the check's end with it.
     expect(await decorationsOf(analysisId)).toHaveLength(1);
+  });
+
+  it("a late snapshot starts the check again with its run: it ends done, and the reviewers get Tokens per review less the check's allowance", async () => {
+    const mr = mergeRequest();
+    const analysisId = await analysisOf(mr);
+    const run = await deadlinePassed(analysisId);
+
+    // The snapshot comes after all: the run waits again, and its check with it.
+    await snapshotOf(analysisId, mr);
+    expect(await runOf(analysisId)).toMatchObject({ status: 'waiting', reason: null });
+    expect(await checkOf(analysisId)).toMatchObject({
+      status: 'waiting',
+      reason: null,
+      detail: null,
+      runId: run.id,
+      finishedAt: null,
+    });
+
+    // Tokens per review that the change just fits: what the check's allowance leaves is too little.
+    const least = await leastFittingBudget(analysisId);
+    expect(taskCheckAllowance(least)).toBeGreaterThanOrEqual(
+      REVIEW_OUTPUT_TOKENS['task-requirements'],
+    );
+    await reviewOn({ budgets: { maxTokensPerReview: least } });
+    const from = llm.requests.length;
+    answering(2, CHECKED);
+    expect(await runReviews()).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
+      status: 'done',
+      reason: null,
+      runId: run.id,
+      requirementsTotal: 1,
+      doneNoTest: 1,
+      modelCalls: 2,
+    });
+    expect(check.finishedAt).not.toBeNull();
+    expect(await runOf(analysisId)).toMatchObject({
+      status: 'skipped',
+      reason: 'budget_spent',
+      detail: 'too_large',
+    });
+  });
+
+  it('a late snapshot that is refused ends the check with its run as snapshot_rejected', async () => {
+    const mr = mergeRequest();
+    const analysisId = await analysisOf(mr);
+    await deadlinePassed(analysisId);
+
+    // A snapshot of another merge request comes after all, and is refused.
+    await expect(
+      storeTestSnapshot(h.ctx.db, analysisId, CHANGE, {
+        mergeRequest: { id: String(mr + 1_000), title: null, description: null },
+      }),
+    ).rejects.toThrow(/did not unpack \(rejected\)/);
+    const from = llm.requests.length;
+    expect(await runReviews()).toBe(1);
+    expect(llm.requests).toHaveLength(from);
+    expect(await runOf(analysisId)).toMatchObject({
+      status: 'skipped',
+      reason: 'snapshot_rejected',
+      detail: 'SNAPSHOT_INVALID',
+    });
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
+      status: 'skipped',
+      reason: 'snapshot_rejected',
+      detail: 'SNAPSHOT_INVALID',
+      startedAt: null,
+    });
+    expect(check.finishedAt).not.toBeNull();
   });
 
   it('the check spends its share, then the reviewers find the day spent', async () => {

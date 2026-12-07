@@ -39,7 +39,8 @@ export { sameProvider } from './job-stop';
  * 2. an analysis that is no longer its branch's newest is `superseded`;
  * 3. review no longer on for the project: `skipped: inactive`;
  * 4. no snapshot yet: before the deadline the job comes back at it; at or after it,
- *    `skipped: no_snapshot` (a snapshot that comes later starts the run again, runs.ts); a refused
+ *    `skipped: no_snapshot` (a snapshot that comes later starts the run again, and its task check
+ *    with it, runs.ts); a refused
  *    one, `skipped: snapshot_rejected`;
  * 5. the run is `running`, with its snapshot, head and last reviewed commit;
  * 6. the merge request as its provider says it is now: merged or closed, the branch's snapshots

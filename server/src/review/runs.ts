@@ -5,6 +5,7 @@ import { branches, jobs, reviewRuns, reviewSnapshots, type ReviewRunStatus } fro
 import { enqueue } from '../queue/queue';
 import type { WorkerLogger } from '../queue/worker';
 import { reviewRunKey, tryLockBranchQueue } from '../scm/queue';
+import { restartCheckOfRun } from '../taskcheck/runs';
 import { decorateRun, endRun, errorClass, type RunEnd } from './run-ends';
 
 /*
@@ -13,8 +14,8 @@ import { decorateRun, endRun, errorClass, type RunEnd } from './run-ends';
  * the `ai-review` queue at its deadline, 15 minutes on. A snapshot linked for it, or refused, wakes
  * it: its job is due at once. The job decides the rest (job.ts). A newer analysis of the merge
  * request supersedes an older run, unless that run is storing its results already. A run that
- * ended for want of a snapshot waits again when one comes after all, while its analysis is still
- * the branch's newest. A person's `qualor review` makes the newest analysis' run when it has none,
+ * ended for want of a snapshot waits again when one comes after all, its task check with it, while
+ * its analysis is still the branch's newest. A person's `qualor review` makes the newest analysis' run when it has none,
  * or starts one that ended without a review again (requestReviewRun), with its job due at once.
  *
  * A branch's jobs run one at a time (their concurrency key), in the order they were queued, so a
@@ -250,7 +251,8 @@ async function dueNow(tx: Executor, run: RunRef): Promise<void> {
  * The analysis' snapshot has been linked or refused: its run is decided now rather than at its
  * deadline. A `waiting` run's job is due at once. A run that ended for want of a snapshot
  * (`skipped: no_snapshot`) waits again, with a new deadline and a job due at once, but only while
- * its analysis is the branch's newest: an older head's review would be stale. Anything else is left
+ * its analysis is the branch's newest: an older head's review would be stale. Its task check, which
+ * ended with it, waits again too (`restartCheckOfRun`), after the run's row. Anything else is left
  * as it is.
  */
 export async function wakeReviewRun(tx: Executor, analysisId: string): Promise<void> {
@@ -281,7 +283,9 @@ export async function wakeReviewRun(tx: Executor, analysisId: string): Promise<v
       ),
     )
     .returning({ id: reviewRuns.id, branchId: reviewRuns.branchId });
-  if (restarted !== undefined) await dueNow(tx, restarted);
+  if (restarted === undefined) return;
+  await restartCheckOfRun(tx, restarted.id);
+  await dueNow(tx, restarted);
 }
 
 /** How long a run the stopping server did not start waits for its next job (`queueAfterStop`). */
