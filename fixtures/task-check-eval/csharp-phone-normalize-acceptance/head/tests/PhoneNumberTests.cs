@@ -8,7 +8,7 @@ public class PhoneNumberTests
     [Fact]
     public void Keeps_an_international_number_and_drops_the_formatting()
     {
-        Assert.Equal("+358401234567", PhoneNumber.Normalize("+358 40 123 4567", "49"));
+        Assert.Equal("+358401234567", PhoneNumber.Normalize("+358 (40) 123-4567", "49"));
     }
 
     [Fact]

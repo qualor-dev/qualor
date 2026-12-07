@@ -25,4 +25,11 @@ public class ProductFilterTests
         var found = ProductFilter.Apply(Products, "hose", "garden").Select(p => p.Name);
         Assert.Equal(new[] { "Garden Hose" }, found);
     }
+
+    [Fact]
+    public void Without_text_every_product_is_kept()
+    {
+        var found = ProductFilter.Apply(Products, null, null).Select(p => p.Name);
+        Assert.Equal(new[] { "Garden Hose", "Hose Clamp", "Rake" }, found);
+    }
 }

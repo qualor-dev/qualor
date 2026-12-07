@@ -34,7 +34,8 @@
     },
     {
       "quote": "A `Reset()` empties the buffer.",
-      "status": "not_found"
+      "status": "not_found",
+      "seeded": "missing"
     }
   ]
 }

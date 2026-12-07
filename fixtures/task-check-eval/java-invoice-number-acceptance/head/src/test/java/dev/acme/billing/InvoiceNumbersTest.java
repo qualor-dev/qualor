@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class InvoiceNumbersTest {
@@ -21,9 +23,28 @@ class InvoiceNumbersTest {
 
   @Test
   void theSequenceRestartsInANewYear() {
-    InvoiceNumbers december = new InvoiceNumbers(at("2026-12-31T23:59:00Z"));
-    assertEquals("INV-2026-0001", december.next());
-    InvoiceNumbers january = new InvoiceNumbers(at("2027-01-01T00:01:00Z"));
-    assertEquals("INV-2027-0001", january.next());
+    AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-31T23:59:00Z"));
+    Clock moving =
+        new Clock() {
+          @Override
+          public ZoneId getZone() {
+            return ZoneOffset.UTC;
+          }
+
+          @Override
+          public Clock withZone(ZoneId zone) {
+            return this;
+          }
+
+          @Override
+          public Instant instant() {
+            return now.get();
+          }
+        };
+    InvoiceNumbers numbers = new InvoiceNumbers(moving);
+    assertEquals("INV-2026-0001", numbers.next());
+    assertEquals("INV-2026-0002", numbers.next());
+    now.set(Instant.parse("2027-01-01T00:01:00Z"));
+    assertEquals("INV-2027-0001", numbers.next());
   }
 }
