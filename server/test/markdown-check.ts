@@ -4,6 +4,7 @@
  */
 
 import { AI_SECTION_MARKUP_LINES } from '../src/review/render';
+import { AGENT_PROMPT_MARKUP_LINES, PROMPT_CLOSE, PROMPT_OPEN } from '../src/scm/agent-prompt';
 import { TASK_CHECK_MARKUP_LINES } from '../src/taskcheck/render';
 
 /** Where the next run of exactly as many backticks as `fence` starts, from `from`; -1 when none. */
@@ -124,7 +125,10 @@ const FINDINGS_LINE = /^\*\*Findings:\*\* \d+ high · \d+ medium · \d+ low$/;
 const FINDING_START = /^- \*\*(?:High|Medium|Low|Unknown)\*\* · /;
 /** Qualor's link in the section: its fixed label, over https to the base the tests give Qualor. */
 const SECTION_LINK = /^\[View in Qualor\]\(https:\/\/q\.example\/[A-Za-z0-9/-]*\)$/;
-const MARKUP_LINES: ReadonlySet<string> = new Set(AI_SECTION_MARKUP_LINES);
+const MARKUP_LINES: ReadonlySet<string> = new Set([
+  ...AI_SECTION_MARKUP_LINES,
+  ...AGENT_PROMPT_MARKUP_LINES,
+]);
 
 // ─── The Task check section (server/src/taskcheck/render.ts) ─────────────────
 //
@@ -304,14 +308,15 @@ export function checkSectionLine(line: string): boolean {
   return checkProse(line);
 }
 
-/** The tags of the prompt block, each a line of its own. */
-const PROMPT_OPEN = '<details><summary>Prompt for an AI agent</summary>';
-const PROMPT_CLOSE = '</details>';
 /** The fence that opens the prompt block's text, and the language it names. */
 const PROMPT_FENCE = /^(`{3,})text$/;
-/** Qualor's fixed lines in the prompt block's text: its opening words and its count of the rest. */
+/**
+ * Qualor's fixed lines in the prompt block's text, each accepted as a whole line inside the block:
+ * the opening words of its check part and of its review part, and the counts of the rest. The tags
+ * of the block are the ones of server/src/scm/agent-prompt.ts.
+ */
 const PROMPT_FIXED_LINE =
-  /^(?:Fix the problems below, which an AI review found in this (?:merge|pull) request\.|The review can be wrong: read the code first and skip a finding that does not hold\.|Keep each change small and run the tests afterwards\.|And \d+ more open (?:finding is|findings are) in Qualor\.)$/;
+  /^(?:Finish the requirements below, which Task check found open in this (?:merge|pull) request\.|Task check is an AI reading of the task and can be wrong: read the task and the code first\.|Close a requirement by implementing it and adding a test\. Never edit the task or remove a test to close it\.|Fix the problems below, which an AI review found in this (?:merge|pull) request\.|The review can be wrong: read the code first and skip a finding that does not hold\.|Keep each change small and run the tests afterwards\.|And \d+ more open (?:finding is|findings are|requirement is|requirements are) in Qualor\.)$/;
 /** A line of a finding in the prompt block: its number, or the indent of its body and a word. */
 const PROMPT_FINDING_LINE = /^(?:\d+\. | {3}\S)/;
 

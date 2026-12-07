@@ -815,196 +815,6 @@ describe('the first note of an AI review thread', () => {
   });
 });
 
-describe('the prompt for an AI agent', () => {
-  const prompt = (state: Done, maxBytes?: number): string[] => {
-    const lines = section(state, 'gitlab', maxBytes);
-    const from = lines.indexOf('<details><summary>Prompt for an AI agent</summary>');
-    return from < 0 ? [] : lines.slice(from);
-  };
-
-  it('lists the open findings in a fenced text block inside a details block, last', () => {
-    const lines = section(
-      done({
-        counts: { high: 1, medium: 1, low: 0 },
-        fixPrompt: [promptFinding(1), promptFinding(2, { title: 'Second `thing`' })],
-      }),
-    );
-    expect(lines.slice(-14)).toEqual([
-      '<details><summary>Prompt for an AI agent</summary>',
-      '',
-      '```text',
-      'Fix the problems below, which an AI review found in this merge request.',
-      'The review can be wrong: read the code first and skip a finding that does not hold.',
-      'Keep each change small and run the tests afterwards.',
-      '',
-      '1. src/file1.ts:1 Finding number 1',
-      '   The call in file 1 can fail when the input is empty, so check it first.',
-      '2. src/file2.ts:2 Second `thing`',
-      '   The call in file 2 can fail when the input is empty, so check it first.',
-      '```',
-      '',
-      '</details>',
-    ]);
-    // It follows the commit line after a blank line.
-    expect(lines.at(-15)).toBe('');
-    expect(lines.at(-16)).toBe('Reviewed commit: ` aaaaaaaaaaaa `');
-    // The block is opened and closed, and the fence is a block of its own.
-    expect(lines.filter((line) => line === '```text')).toHaveLength(1);
-    expect(lines.filter((line) => line === '```')).toHaveLength(1);
-  });
-
-  it('says it in GitHub’s words for GitHub', () => {
-    const lines = section(done({ fixPrompt: [promptFinding(1)] }), 'github');
-    expect(lines).toContain(
-      'Fix the problems below, which an AI review found in this pull request.',
-    );
-  });
-
-  it('writes the model’s words in the block as they were written, cleaned, and the place plain', () => {
-    const lines = prompt(
-      done({
-        counts: { high: 1, medium: 0, low: 0 },
-        fixPrompt: [
-          promptFinding(1, {
-            path: 'src/orders/discounts.js',
-            line: 12,
-            title: 'Throws `CheckoutError`s at @all',
-            body: 'Use `try`/`catch` (see x.y).\n\n\n- once\n/close\r\nok\u202eevil\u200bhidden   ',
-          }),
-        ],
-      }),
-    );
-    expect(lines.slice(7, -3)).toEqual([
-      '1. src/orders/discounts.js:12 Throws `CheckoutError`s at @all',
-      '   Use `try`/`catch` (see x.y).',
-      '',
-      '   - once',
-      '   /close',
-      '   ok evil hidden',
-    ]);
-    // The place is plain too, and one line: a line break or a bidirectional control in it is a space.
-    const odd = prompt(
-      done({
-        fixPrompt: [promptFinding(1, { path: 'src/a\n/close\u202e.ts', line: 3, title: '' })],
-      }),
-    );
-    expect(odd).toContain('1. src/a /close .ts:3');
-  });
-
-  it('gives the block a fence longer than the backticks the model wrote', () => {
-    const lines = prompt(done({ fixPrompt: [promptFinding(1, { title: 'A ``` fence' })] }));
-    expect(lines[2]).toBe('````text');
-    expect(lines).toContain('1. src/file1.ts:1 A ``` fence');
-    expect(lines.at(-3)).toBe('````');
-    // Three backticks are the shortest fence, and a longer run makes it longer still.
-    expect(prompt(done({ fixPrompt: [promptFinding(1)] }))[2]).toBe('```text');
-    const long = prompt(done({ fixPrompt: [promptFinding(1, { body: `x ${'`'.repeat(9)} y` })] }));
-    expect(long[2]).toBe(`${'`'.repeat(10)}text`);
-    expect(long).toContain(`   x ${'`'.repeat(9)} y`);
-  });
-
-  it('writes the threads’ and the rest of the section’s words through safeProse, as before', () => {
-    const words = 'Use `try`/`catch` (see x.y).';
-    const lines = section(
-      done({
-        verdict: words,
-        walkthrough: [words],
-        unplaced: [finding(1, { title: words })],
-        fixPrompt: [promptFinding(1, { title: words, body: words })],
-      }),
-    );
-    const prose = 'Use ` try `/` catch ` (see ` x.y `).';
-    expect(lines[2]).toBe(prose);
-    expect(lines).toContain(`- ${prose}`);
-    expect(lines.find((line) => line.startsWith('- **Medium**'))).toContain(` · ${prose} · `);
-    // In the block the same words are as the model wrote them.
-    expect(lines).toContain(`1. src/file1.ts:1 ${words}`);
-    expect(lines).toContain(`   ${words}`);
-    const thread = aiThreadBody({
-      provider: 'gitlab',
-      issueId: '01920000-0000-7000-8000-000000000001',
-      severity: 'high',
-      category: 'logic',
-      confidence: 'high',
-      ruleKey: 'ai:logic',
-      title: words,
-      body: words,
-      assumption: null,
-      verification: null,
-      suggestion: null,
-      issueUrl: null,
-    });
-    expect(thread.split('\n').slice(3)).toEqual([`**${prose}**`, '', prose]);
-  });
-
-  it('uses a fence longer than any run of backticks inside it', () => {
-    const lines = prompt(
-      done({
-        fixPrompt: [
-          promptFinding(1, { body: `Use \`${'`'.repeat(5)}\` and ${'`'.repeat(7)} here` }),
-          promptFinding(2, { path: `src/${'`'.repeat(40)}.ts`, title: '```' }),
-        ],
-      }),
-    );
-    const content = lines.slice(3, lines.lastIndexOf('</details>') - 2);
-    const longest = Math.max(
-      ...content.flatMap((line) => line.match(/`+/g) ?? []).map((run) => run.length),
-    );
-    const fence = lines[2]!;
-    expect(fence).toMatch(/^`+text$/);
-    expect(fence.length - 'text'.length).toBeGreaterThan(longest);
-    expect(lines.at(-3)).toBe('`'.repeat(fence.length - 'text'.length));
-  });
-
-  it('says how many open findings it leaves out, when it lists fewer than there are', () => {
-    const lines = prompt(
-      done({
-        counts: { high: 2, medium: 2, low: 1 },
-        fixPrompt: [promptFinding(1), promptFinding(2)],
-      }),
-    );
-    expect(lines).toContain('And 3 more open findings are in Qualor.');
-    const one = prompt(
-      done({ counts: { high: 1, medium: 1, low: 0 }, fixPrompt: [promptFinding(1)] }),
-    );
-    expect(one).toContain('And 1 more open finding is in Qualor.');
-    expect(
-      prompt(
-        done({
-          counts: { high: 1, medium: 1, low: 0 },
-          fixPrompt: [promptFinding(1), promptFinding(2)],
-        }),
-      ).join('\n'),
-    ).not.toContain('more open');
-  });
-
-  it('has no block at all without a finding to list', () => {
-    expect(section(done()).join('\n')).not.toContain('<details>');
-  });
-
-  it('is cut down to the findings that fit, and left out when none does', () => {
-    const state = done({
-      counts: { high: 4, medium: 8, low: 0 },
-      fixPrompt: Array.from({ length: 12 }, (_, i) =>
-        promptFinding(i + 1, { body: 'word '.repeat(150) }),
-      ),
-    });
-    const whole = section(state);
-    expect(bytesOf(whole)).toBeLessThanOrEqual(AI_SECTION_MAX_BYTES);
-    const listed = whole.filter((line) => /^\d+\. src\//.test(line)).length;
-    expect(listed).toBeGreaterThan(0);
-    expect(listed).toBeLessThan(12);
-    // The ones it lists are the first, and it says how many it leaves out.
-    for (let n = 1; n <= listed; n += 1)
-      expect(whole).toContain(`${n}. src/file${n}.ts:${n} Finding number ${n}`);
-    expect(whole).toContain(`And ${12 - listed} more open findings are in Qualor.`);
-    // With less room than the first finding takes, the whole block goes and the rest stays.
-    const withoutPrompt = section({ ...state, fixPrompt: [] });
-    expect(section(state, 'gitlab', bytesOf(withoutPrompt) + 200)).toEqual(withoutPrompt);
-    expect(withoutPrompt.join('\n')).not.toContain('<details>');
-  });
-});
-
 describe('what the section drops when space runs out', () => {
   const full = done({
     verdict:
@@ -1026,7 +836,6 @@ describe('what the section drops when space runs out', () => {
     const text = lines.join('\n');
     return {
       lines,
-      prompt: text.includes('<details>'),
       walkthrough: text.includes('- Walkthrough item number 6'),
       anyWalkthrough: text.includes('- Walkthrough item'),
       unplaced: lines.filter((line) => line.startsWith('- **Medium**')).length,
@@ -1038,12 +847,11 @@ describe('what the section drops when space runs out', () => {
     };
   };
 
-  it('drops the prompt, then the walkthrough, then the tail of the list, then cuts the verdict', () => {
+  it('drops the walkthrough, then the tail of the list, then cuts the verdict', () => {
     const fullBytes = bytesOf(section(full));
     expect(fullBytes).toBeLessThanOrEqual(AI_SECTION_MAX_BYTES);
     let previous = parts(fullBytes);
     expect(previous).toMatchObject({
-      prompt: true,
       walkthrough: true,
       unplaced: 10,
       verdict: true,
@@ -1055,7 +863,6 @@ describe('what the section drops when space runs out', () => {
       expect(bytesOf(now.lines), `${maxBytes}`).toBeLessThanOrEqual(maxBytes);
       if (now.lines.length === 0) break;
       // Each part is there only while every part dropped before it is.
-      if (now.prompt) expect(now.walkthrough, `${maxBytes}`).toBe(true);
       if (now.walkthrough) expect(now.unplaced, `${maxBytes}`).toBe(10);
       if (now.anyWalkthrough) expect(now.unplaced, `${maxBytes}`).toBe(10);
       if (now.unplaced === 10 || now.unplaced > 0)
@@ -1065,17 +872,16 @@ describe('what the section drops when space runs out', () => {
       // The list only gets shorter, and what is left of it is its head.
       expect(now.unplaced, `${maxBytes}`).toBeLessThanOrEqual(previous.unplaced);
       expect(now.commit, `${maxBytes}`).toBe(true);
-      seen.add(`${now.prompt}|${now.anyWalkthrough}|${now.unplaced === 10}|${now.verdict}`);
+      seen.add(`${now.anyWalkthrough}|${now.unplaced === 10}|${now.verdict}`);
       previous = now;
     }
     // Every step of the order was passed through.
     expect([...seen]).toEqual(
       expect.arrayContaining([
-        'true|true|true|true',
-        'false|true|true|true',
-        'false|false|true|true',
-        'false|false|false|true',
-        'false|false|false|false',
+        'true|true|true',
+        'false|true|true',
+        'false|false|true',
+        'false|false|false',
       ]),
     );
   });
@@ -1158,9 +964,9 @@ describe('model text in the section is inert', () => {
     expect(markerOf(body)).toBeNull();
     expect(bytesOf(lines)).toBeLessThanOrEqual(AI_SECTION_MAX_BYTES);
     expect(badSectionLine(lines)).toBeNull();
-    // The prompt is there, with the model's words in it: the check read its block.
-    expect(lines).toContain('<details><summary>Prompt for an AI agent</summary>');
-    // Nothing is a link but Qualor's own, and the details block is the one block there is.
+    // The prompt for an agent is a part of its own: the section holds none of it, whatever the state does.
+    expect(lines).not.toContain('<details><summary>Prompt for an AI agent</summary>');
+    // Nothing is a link but Qualor's own.
     const html = marked.parse(body, { async: false, gfm: true, breaks: false });
     for (const [, href] of html.matchAll(/<a [^>]*href="([^"]*)"/g)) {
       expect(href).toMatch(/^https:\/\/q\.example\//);
@@ -1168,8 +974,7 @@ describe('model text in the section is inert', () => {
     expect(html).not.toMatch(/<(?:img|script|style|iframe|input|blockquote|table)\b/);
     // The one heading is the section's own.
     expect(html.match(/<h[1-6]\b/g) ?? []).toHaveLength(1);
-    expect(html.match(/<details>/g) ?? []).toHaveLength(1);
-    expect(html.match(/<\/details>/g) ?? []).toHaveLength(1);
+    expect(html.match(/<details>/g) ?? []).toHaveLength(0);
   });
 
   it('holds only fixed text and Qualor’s links outside what the model wrote', () => {
@@ -1187,7 +992,7 @@ describe('model text in the section is inert', () => {
         provider,
       );
       expect(badSectionLine(lines)).toBeNull();
-      expect(lines.some((line) => line.startsWith('```'))).toBe(true);
+      expect(lines.some((line) => line.startsWith('```'))).toBe(false);
     }
     for (const state of [
       { kind: 'pending' },

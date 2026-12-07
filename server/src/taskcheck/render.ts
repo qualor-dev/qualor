@@ -110,7 +110,8 @@ export const TASK_CHECK_MARKUP_LINES: readonly string[] = [
   DETAILS_CLOSE,
 ];
 
-const STATUS_LABEL: Record<RowStatus, string> = {
+/** The label of each status, as the section and the prompt for an agent write it. */
+export const STATUS_LABEL: Record<RowStatus, string> = {
   tested: 'Tested',
   done_no_test: 'Done, no test',
   partly_done: 'Partly done',

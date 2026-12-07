@@ -5,8 +5,6 @@ import {
   issueMarker,
   linesWithinBytes,
   MAX_PATH_CHARS,
-  plainProse,
-  plainValue,
   qualorLink,
   replyMarker,
   safeProse,
@@ -22,15 +20,12 @@ import { ANSWER_LIMITS, type ReviewNote } from './schemas';
  * skipped or failed, for each note it makes of itself), a number, a code in a code span, Qualor's
  * own link, or the model's words through `safeProse`: its verdict, the items of its walkthrough,
  * the titles and bodies of its findings. A path is a code span. Nothing the model or the
- * repository wrote is anything but a word to GitLab or GitHub. The prompt for an agent is the one
- * place they are plain: a fenced block, which renders none of its text and which nothing in it can
- * end, holds the findings' places and the model's words cleaned (`plainProse`), as an agent reads
- * them.
+ * repository wrote is anything but a word to GitLab or GitHub. (The prompt for an agent, the one
+ * place they are plain, is a part of its own: server/src/scm/agent-prompt.ts.)
  *
  * The section has its own bound (AI_SECTION_MAX_BYTES) and gives way to the room the note has, by
- * whole lines: it drops the prompt for an agent first (or lists fewer findings in it), then the
- * walkthrough, then the tail of the findings not on changed lines, then cuts the verdict; and shows
- * nothing when even that does not fit.
+ * whole lines: it drops the walkthrough first, then the tail of the findings not on changed lines,
+ * then cuts the verdict; and shows nothing when even that does not fit.
  *
  * The first note of a finding's thread (aiThreadNote) is made of the same pieces, and of the one
  * text no model word goes through `safeProse` in: the lines of its one-click suggestion, code that a
@@ -45,8 +40,6 @@ export const AI_SECTION_MAX_BYTES = 6 * 1024;
 export const UNPLACED_LISTED = 10;
 /** The open findings the prompt for an agent may list, and what it keeps of the body of each. */
 export const PROMPT_FINDINGS = 20;
-const PROMPT_BODY_CHARS = 600;
-const PROMPT_BODY_LINES = 8;
 
 /** What the section says: the state of the review of the analysis' merge request. */
 export type ReviewSummaryState =
@@ -94,6 +87,8 @@ export type ReviewSummaryState =
       fixPrompt: { path: string; line: number; title: string; body: string }[];
     };
 type Done = Extract<ReviewSummaryState, { kind: 'done' }>;
+/** An open finding the prompt for an AI agent lists. */
+export type FixPromptFinding = Done['fixPrompt'][number];
 
 /** The state with the merge request's head as the provider says it is now, when the review is done. */
 export function withMergeRequestHead(
@@ -240,26 +235,13 @@ const SEVERITY_OTHER = '**Unknown**';
 const SEPARATOR = ' · ';
 const MORE_PREFIX = '…and';
 const REVIEWED = 'Reviewed commit:';
-const PROMPT_OPEN = '<details><summary>Prompt for an AI agent</summary>';
-const PROMPT_CLOSE = '</details>';
-const PROMPT_INTRO = (words: Words): string[] => [
-  `Fix the problems below, which an AI review found in this ${words.request}.`,
-  'The review can be wrong: read the code first and skip a finding that does not hold.',
-  'Keep each change small and run the tests afterwards.',
-];
-
 /**
  * The fixed lines of the section that hold markup, each written whole on a line of its own: its
  * heading, the label of its list of findings and the two tags of its prompt block. Its other fixed
  * texts are prose, or sit in lines of a shape the checks of server/test/markdown-check.ts know (the
  * count line, the line of a finding).
  */
-export const AI_SECTION_MARKUP_LINES: readonly string[] = [
-  HEADING,
-  UNPLACED,
-  PROMPT_OPEN,
-  PROMPT_CLOSE,
-];
+export const AI_SECTION_MARKUP_LINES: readonly string[] = [HEADING, UNPLACED];
 
 // ─── Pieces ──────────────────────────────────────────────────────────────────
 
@@ -359,63 +341,6 @@ function reviewedLine(state: Done, words: Words): string | null {
   return `${reviewed}; the ${words.request} is now at ${codeSpan(head.slice(0, 12))}; the next ${words.run} reviews the new commits.`;
 }
 
-// ─── The prompt for an AI agent ──────────────────────────────────────────────
-
-/**
- * A finding of the prompt: its place, its title and a part of its body, indented under it. The
- * block renders none of it, so they are plain, as an agent reads them: the place `path:line` and
- * the model's words cleaned (`plainProse`), not code-spanned. Each line starts with Qualor's own
- * text, the finding's number or the indent of its body.
- */
-function promptItem(finding: Done['fixPrompt'][number], index: number): string[] {
-  const where = plainValue(location(finding.path, finding.line), MAX_PATH_CHARS);
-  const title = plainProse(finding.title, { maxChars: ANSWER_LIMITS.titleChars, maxLines: 1 });
-  const body = plainProse(finding.body, {
-    maxChars: PROMPT_BODY_CHARS,
-    maxLines: PROMPT_BODY_LINES,
-  });
-  const heading = title === '' ? where : `${where} ${title}`;
-  return [
-    `${index + 1}. ${heading}`,
-    ...(body === '' ? [] : body.split('\n').map((line) => (line === '' ? '' : `   ${line}`))),
-  ];
-}
-
-/**
- * The block: a fence longer than any run of backticks inside it (its content as it is written), so
- * that nothing in it can end it, and its text renders as code.
- */
-function promptBlock(content: readonly string[]): string[] {
-  let longest = 0;
-  for (const line of content) {
-    for (const run of line.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
-  }
-  const fence = '`'.repeat(Math.max(3, longest + 1));
-  return [PROMPT_OPEN, '', `${fence}text`, ...content, fence, '', PROMPT_CLOSE];
-}
-
-/**
- * The prompt for an agent that lists the open findings: as many, from the most severe, as fit in
- * `budget` bytes, and how many it leaves out; null when not even one fits (or there is none).
- */
-function promptFor(state: Done, words: Words, budget: number): string[] | null {
-  const items = state.fixPrompt.slice(0, PROMPT_FINDINGS).map(promptItem);
-  const open = count(state.counts.high) + count(state.counts.medium) + count(state.counts.low);
-  for (let listed = items.length; listed >= 1; listed -= 1) {
-    const left = Math.max(0, open - listed);
-    const block = promptBlock([
-      ...PROMPT_INTRO(words),
-      '',
-      ...items.slice(0, listed).flat(),
-      ...(left > 0
-        ? ['', `And ${left} more open ${left === 1 ? 'finding is' : 'findings are'} in Qualor.`]
-        : []),
-    ]);
-    if (bytesOf(block) <= budget) return block;
-  }
-  return null;
-}
-
 // ─── The section ─────────────────────────────────────────────────────────────
 
 /** What of a finished review's section is kept when space is short. */
@@ -474,8 +399,8 @@ function doneSection(state: Done, words: Words, maxBytes: number): string[] {
     return [HEADING, ...blocks.flatMap((block) => ['', ...block])];
   };
 
-  // In the order space gives way: the prompt, the walkthrough, the findings from the end of the
-  // list, the verdict.
+  // In the order space gives way: the walkthrough, the findings from the end of the list, the
+  // verdict.
   const verdictChars = ANSWER_LIMITS.verdictChars;
   const plans: Plan[] = [{ verdictChars, walkthrough: true, unplaced: items.length }];
   if (current) {
@@ -487,14 +412,9 @@ function doneSection(state: Done, words: Words, maxBytes: number): string[] {
   for (let chars = verdictChars >> 1; chars >= 25; chars >>= 1) {
     plans.push({ verdictChars: chars, walkthrough: false, unplaced: 0 });
   }
-  for (const [index, plan] of plans.entries()) {
+  for (const plan of plans) {
     const lines = assemble(plan);
-    const size = bytesOf(lines);
-    if (size > maxBytes) continue;
-    if (index > 0 || !current) return lines;
-    // Whatever room the whole of it leaves is the prompt's: its two newlines are the blank line.
-    const prompt = promptFor(state, words, maxBytes - size - 2);
-    return prompt === null ? lines : [...lines, '', ...prompt];
+    if (bytesOf(lines) <= maxBytes) return lines;
   }
   return [];
 }
