@@ -37,7 +37,8 @@ switch-on there is no list yet. No Jira task is read until an organisation admin
 
 - **Who may.** The permission `org.ai.manage`, held by an organisation admin.
 - **Switch off.** The button **Switch off** needs no confirmation. It is there whenever Task check
-  is on or paused, also while AI review is off.
+  is on or paused, also while AI review is off. A running check stops: it makes no more model calls
+  and stores no result.
 - **Jira projects.** **Change** edits the list without switching anything.
 - **A new provider.** A confirmation covers one provider and its models. When an instance admin
   changes either, Task check pauses until an organisation admin presses **Confirm**. The tick
@@ -131,8 +132,9 @@ A row is **open** when it is Done, no test, Partly done or Not found.
   unknown. A Tested row stays Tested and says so.
 - **Qualor reads no test results.** Coverage shows that the test run executed the lines. It does not
   show that the named test did, or that it passed.
-- **No coverage report.** Every Tested row says that Qualor checked that the tests exist, not that
-  they run this code.
+- **No coverage of the cited code.** Without a coverage report, or when the report measures none
+  of the cited places, a Tested row says that Qualor checked that the tests exist, not that they
+  run this code.
 
 ### Budget and models
 
@@ -149,11 +151,12 @@ A row is **open** when it is Done, no test, Partly done or Not found.
 
 ### Between pushes
 
-- **Reuse.** A push that changes neither a task's text nor the diff reuses the last check's
-  requirements and rows and calls no model. A changed task text lists its requirements again.
+- **Reuse.** A push that changes neither a task's text, nor the diff, nor a file the last check
+  cites reuses that check's requirements and trace, and calls no model. Code checks the reused rows
+  again on the new push ([What code checks](#what-code-checks)). A changed task text lists its
+  requirements again.
 - **Check again.** It runs the check alone for the newest analysis, with a fresh trace. It runs on
-  a draft merge request and skips a closed one. Switching Task check off stops a running check at
-  its next call.
+  a draft merge request and skips a closed one.
 
 ## What is sent to the provider
 
