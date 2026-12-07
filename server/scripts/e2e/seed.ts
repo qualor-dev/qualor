@@ -1425,7 +1425,7 @@ export async function seedTaskCheck(databaseUrl: string): Promise<void> {
           },
         ],
         tests: [],
-        notes: ['test_not_found'],
+        notes: [],
         reason: 'The writer puts the mark first, but no test reads the first bytes of the file.',
       },
       {
@@ -1434,7 +1434,7 @@ export async function seedTaskCheck(databaseUrl: string): Promise<void> {
         claim: { status: 'not_found' as const, code: [], tests: [], reason: null },
         code: [],
         tests: [],
-        notes: ['code_not_found'],
+        notes: [],
         reason: null,
       },
       tested('r4', 'src/export/csv-writer.ts', 52, {

@@ -32,8 +32,10 @@ test('the merge request page shows the seeded Task check and a row expands', asy
     for (const [index, text] of TASK_CHECK.rowTexts.entries()) {
       await expect(rows.nth(index).locator('.req-text')).toHaveText(text);
     }
+    // A claimed "done without a test" carries no note the verifier would not write (F6).
+    await expect(rows.nth(1).locator('.measured')).toHaveText('Lines not covered');
     await expect(card.locator('.outside li')).toContainText(TASK_CHECK.outside);
-    // Qualor's own rules for the people who may not press it: the admin may, so the button is there.
+    // The seed leaves Task check off for acme (U32), so the page shows no Check again button.
     await expectAccessible(page);
   });
 
