@@ -12,7 +12,7 @@ import { planFindings, type PlannedFinding } from '../../server/src/review/findi
 import { renderFinding } from '../../server/src/review/findings-render';
 import { MaskedFiles } from '../../server/src/review/masked-files';
 import { Masker } from '../../server/src/review/masker';
-import type { ModelTier } from '../../server/src/review/model-tiers';
+import type { ConversationRole, ModelTier } from '../../server/src/review/model-tiers';
 import { parsePatch } from '../../server/src/review/patch';
 import {
   reviewFits,
@@ -381,9 +381,13 @@ export function loadCases(dir: string): EvalCase[] {
 
 // ─── Reviewing a case ────────────────────────────────────────────────────────
 
-/** One call to the model, as the reviewer measured it: how long it took, and what it used. */
+/**
+ * One call to the model, as the reviewer measured it: how long it took, and what it used. The role
+ * is any conversation's, so that the evaluation of Task check (tools/taskcheck/eval.ts) records
+ * its calls in the same shape.
+ */
 export interface CallRecord {
-  role: ReviewRole;
+  role: ConversationRole;
   /** Milliseconds from sending the call to its answer. */
   ms: number;
   /** Every prompt token of the call, the cached ones among them. */
@@ -478,7 +482,7 @@ function pricesOf(prices: EvalDeps['prices']): PricesOf | null {
 }
 
 /** The cost so far with one more conversation, as the server prices it; unknown without prices. */
-function withCall(
+export function withCall(
   costUsd: number | null,
   prices: PricePair | null,
   usage: {
@@ -874,7 +878,7 @@ function callSpread(values: readonly number[]): EvalReport['callLatencyMs'] {
 }
 
 /** Why no further review starts, or null: the cost cap is reached, or a cost came back unknown. */
-function stopBeforeReview(
+export function stopBeforeReview(
   cap: number | null,
   done: number,
   costUsd: number | null,

@@ -83,6 +83,7 @@
     "sonar:live": "vitest run --project sonar-live",
     "llm:live": "vitest run --project llm-live",
     "review:live": "vitest run --project review-live",
+    "taskcheck:live": "vitest run --project taskcheck-live",
     "chat:live": "vitest run --project chat-live",
     "jira:live": "vitest run --project jira-live",
     "fix:live": "vitest run --project fix-live",

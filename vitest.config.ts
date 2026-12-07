@@ -28,7 +28,9 @@ const liveLlm =
  * Plan 6I-3 Task 14 (spec §12): the opt-in evaluation of the AI review against a real provider,
  * which scores the evaluation set (fixtures/review-eval) and costs real tokens. Never part of
  * `pnpm test` or CI (the unit project excludes `*.live.test.ts`): it exists only when both
- * variables are set by hand, and runs through `pnpm review:live`.
+ * variables are set by hand, and runs through `pnpm review:live`. Plan TC-6 Task 3: the evaluation
+ * of Task check (fixtures/task-check-eval) calls the same provider, so its project
+ * (`taskcheck-live`, run through `pnpm taskcheck:live`) exists on the same two variables.
  */
 const liveReview =
   (process.env.QUALOR_LIVE_REVIEW_URL ?? '') !== '' &&
@@ -207,6 +209,15 @@ export default defineConfig({
                 include: ['tools/review/review.live.test.ts'],
                 // Up to 5 runs of every case: about five calls and their tool turns each, with a
                 // slow model.
+                testTimeout: 7_200_000,
+              },
+            },
+            {
+              test: {
+                name: 'taskcheck-live',
+                include: ['tools/taskcheck/taskcheck.live.test.ts'],
+                // Up to 5 runs of every case: two calls each, the trace's with its tool turns, with
+                // a slow model.
                 testTimeout: 7_200_000,
               },
             },

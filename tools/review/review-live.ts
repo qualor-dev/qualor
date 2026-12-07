@@ -35,7 +35,6 @@ import {
   loadCases,
   runEval,
   type CallRecord,
-  type EvalCase,
   type EvalDeps,
   type EvalReport,
 } from './eval';
@@ -83,7 +82,7 @@ const MAX_RUNS = 5;
 /** The most USD `QUALOR_LIVE_REVIEW_MAX_USD` may name. */
 const MAX_COST_CAP_USD = 1000;
 
-type Env = Readonly<Record<string, string | undefined>>;
+export type Env = Readonly<Record<string, string | undefined>>;
 
 export interface LiveOptions {
   /** The provider's base URL. */
@@ -220,12 +219,15 @@ function readAuth(env: Env): 'bearer' | 'api-key' {
   return auth;
 }
 
-/** The reviews of each case (`QUALOR_LIVE_REVIEW_RUNS`); one when empty. */
-function readRuns(env: Env): number {
-  const rawRuns = env.QUALOR_LIVE_REVIEW_RUNS ?? '';
-  const runs = rawRuns === '' ? 1 : Number(rawRuns);
+/**
+ * The runs of each case in the variable `name` (`QUALOR_LIVE_REVIEW_RUNS`, the reviews of each
+ * case); `fallback` (one) when empty.
+ */
+export function readRuns(env: Env, name = 'QUALOR_LIVE_REVIEW_RUNS', fallback = 1): number {
+  const rawRuns = env[name] ?? '';
+  const runs = rawRuns === '' ? fallback : Number(rawRuns);
   if (!Number.isInteger(runs) || runs < 1 || runs > MAX_RUNS) {
-    throw new Error(`QUALOR_LIVE_REVIEW_RUNS must be a whole number from 1 to ${MAX_RUNS}`);
+    throw new Error(`${name} must be a whole number from 1 to ${MAX_RUNS}`);
   }
   return runs;
 }
@@ -247,20 +249,27 @@ function readContextWindow(env: Env): number | null {
   return window;
 }
 
-/** The cost cap in USD (`QUALOR_LIVE_REVIEW_MAX_USD`); null when empty. */
-function readCostCap(env: Env): number | null {
+/** The cost cap in USD in the variable `name` (`QUALOR_LIVE_REVIEW_MAX_USD`); null when empty. */
+export function readCostCap(env: Env, name = 'QUALOR_LIVE_REVIEW_MAX_USD'): number | null {
   // Trimmed; a plain decimal only: no hex, no exponent, no sign.
-  const rawCap = (env.QUALOR_LIVE_REVIEW_MAX_USD ?? '').trim();
+  const rawCap = (env[name] ?? '').trim();
   const maxCostUsd = rawCap === '' ? null : Number(rawCap);
   if (
     maxCostUsd !== null &&
     !(/^\d+(\.\d+)?$/.test(rawCap) && maxCostUsd > 0 && maxCostUsd <= MAX_COST_CAP_USD)
   ) {
-    throw new Error(
-      `QUALOR_LIVE_REVIEW_MAX_USD must be a number of USD above 0 and up to ${MAX_COST_CAP_USD}`,
-    );
+    throw new Error(`${name} must be a number of USD above 0 and up to ${MAX_COST_CAP_USD}`);
   }
   return maxCostUsd;
+}
+
+/** The case names in the variable `name` (`QUALOR_LIVE_REVIEW_CASES`), comma-separated; null: all. */
+export function readCaseNames(env: Env, name = 'QUALOR_LIVE_REVIEW_CASES'): string[] | null {
+  const names = (env[name] ?? '')
+    .split(',')
+    .map((caseName) => caseName.trim())
+    .filter((caseName) => caseName !== '');
+  return names.length === 0 ? null : names;
 }
 
 export function readLiveEnv(env: Env): LiveOptions {
@@ -303,10 +312,6 @@ export function readLiveEnv(env: Env): LiveOptions {
   if (maxCostUsd !== null) {
     requireCapPrices({ model, strongModel, fastModel, prices, strongPrices, fastPrices });
   }
-  const names = (env.QUALOR_LIVE_REVIEW_CASES ?? '')
-    .split(',')
-    .map((name) => name.trim())
-    .filter((name) => name !== '');
   return {
     url,
     model,
@@ -316,7 +321,7 @@ export function readLiveEnv(env: Env): LiveOptions {
     auth: known === 'anthropic' ? 'bearer' : auth,
     workspaceId: known === 'anthropic' && workspace !== '' ? workspace : null,
     runs,
-    cases: names.length === 0 ? null : names,
+    cases: readCaseNames(env),
     strongModel,
     fastModel,
     prices,
@@ -387,12 +392,20 @@ export function providerOf(
   };
 }
 
-function chosen(all: readonly EvalCase[], names: readonly string[] | null): EvalCase[] {
+/**
+ * The cases `names` names, in the set's order; all of them for null. Throws for a name that is no
+ * case, naming the variable the names came from.
+ */
+export function chosen<T extends { id: string }>(
+  all: readonly T[],
+  names: readonly string[] | null,
+  variable = 'QUALOR_LIVE_REVIEW_CASES',
+): T[] {
   if (names === null) return [...all];
   const unknown = names.filter((name) => !all.some((c) => c.id === name));
   if (unknown.length > 0) {
     throw new Error(
-      `QUALOR_LIVE_REVIEW_CASES names no such case: ${unknown.join(', ')} (the cases are ${all.map((c) => c.id).join(', ')})`,
+      `${variable} names no such case: ${unknown.join(', ')} (the cases are ${all.map((c) => c.id).join(', ')})`,
     );
   }
   return all.filter((c) => names.includes(c.id));
@@ -405,7 +418,7 @@ export interface LiveResult {
 }
 
 /** What a call of `role` that took `ms` is recorded as, once the turn is known. */
-function recorder(
+export function recorder(
   role: CallRecord['role'],
   recordCall: (call: CallRecord) => void,
 ): (turn: LlmTurn, ms: number) => void {
@@ -420,33 +433,64 @@ function recorder(
     });
 }
 
+/** The models of the tiers, as the AI settings name them. */
+const tierModelsOf = (o: Pick<LiveOptions, 'model' | 'strongModel' | 'fastModel'>) => ({
+  model: o.model,
+  strongModel: o.strongModel,
+  fastModel: o.fastModel,
+});
+
 /**
- * Reviews the chosen cases with the provider, one review after the other and each `runs` times.
- * Throws before any call when the URL is refused or a case is unknown, and refuses to return a
- * text that holds the key.
+ * The prices of the calls that go to the model of each tier, as the AI settings would hold them: of
+ * the model, and of each tier that has a model of its own; null: that model has none.
  */
-export async function runLive(
-  o: LiveOptions,
-  /** Told after each review: how many are done, of how many, and the tokens spent so far. */
-  progress?: EvalDeps['progress'],
-): Promise<LiveResult> {
-  const { config, http } = providerOf(o);
-  // Whoever built the options, a cap is never run without the prices to keep it.
-  if (o.maxCostUsd !== null) requireCapPrices(o);
-  const cases = chosen(loadCases(EVAL_DIR), o.cases);
-  const models = { model: o.model, strongModel: o.strongModel, fastModel: o.fastModel };
-  /** The prices as the AI settings would hold them: of the model, and of each tier that has its own. */
+export function livePrices(
+  o: Pick<
+    LiveOptions,
+    'model' | 'strongModel' | 'fastModel' | 'prices' | 'strongPrices' | 'fastPrices'
+  >,
+): (tier: ModelTier) => PricePair | null {
+  const models = tierModelsOf(o);
   const pricing: StoredPricing =
     o.prices === null ? null : { ...o.prices, strong: o.strongPrices, fast: o.fastPrices };
-  /** How the provider's calls failed, by the fixed word of the failure. */
-  const failures: Record<string, number> = {};
+  return (tier) => pricingFor(pricing, models, tier);
+}
+
+/** A call to the model of one tier: `timed` is told the turn and how long it took, once answered. */
+export type LiveSender = (
+  conversation: LlmConversation,
+  timed: (turn: LlmTurn, ms: number) => void,
+) => Promise<LlmTurn>;
+
+/**
+ * The calls to the provider, one sender for each model tier: each goes to the model of its tier,
+ * streamed as the server streams a review's calls, and what the model said is used without the
+ * provider's key, as the job's sender returns it. A call that fails is counted in `failures` by the
+ * fixed word of its failure. Throws, before any call, for a URL `providerOf` refuses.
+ */
+export function liveSenders(
+  o: Pick<
+    LiveOptions,
+    | 'url'
+    | 'model'
+    | 'kind'
+    | 'api'
+    | 'auth'
+    | 'workspaceId'
+    | 'apiKey'
+    | 'strongModel'
+    | 'fastModel'
+  >,
+  failures: Record<string, number>,
+): Record<ModelTier, LiveSender> {
+  const { config, http } = providerOf(o);
+  const models = tierModelsOf(o);
   /** The call to the model of `tier`. */
   const sendTo =
-    (tier: ModelTier) =>
-    async (conversation: LlmConversation, timed: (turn: LlmTurn, ms: number) => void) => {
+    (tier: ModelTier): LiveSender =>
+    async (conversation, timed) => {
       const started = performance.now();
       try {
-        // What the model said is used without the provider's key, as the job's sender returns it.
         const turn = scrubTurn(
           await converse(
             { ...config, model: modelFor(models, tier) },
@@ -463,17 +507,56 @@ export async function runLive(
         throw err;
       }
     };
-  const senders: Record<
-    ModelTier,
-    (conversation: LlmConversation, timed: (turn: LlmTurn, ms: number) => void) => Promise<LlmTurn>
-  > = {
-    strong: sendTo('strong'),
-    standard: sendTo('standard'),
-    fast: sendTo('fast'),
-  };
+  return { strong: sendTo('strong'), standard: sendTo('standard'), fast: sendTo('fast') };
+}
+
+/**
+ * What a live run prints: the models it ran on, the report (`body`, aggregates only) and, if any
+ * call failed, how. Throws, and so prints nothing, when the text would hold the key.
+ */
+export function liveText(
+  o: Pick<LiveOptions, 'model' | 'kind' | 'strongModel' | 'fastModel' | 'apiKey'>,
+  body: string,
+  failures: Readonly<Record<string, number>>,
+): string {
+  const models = tierModelsOf(o);
+  const failed = Object.entries(failures).sort(([a], [b]) => compareText(a, b));
+  // With a model of its own for a tier, every tier's model is named: the one it runs on.
+  const ownTiers = ownModel(models, 'strong') !== null || ownModel(models, 'fast') !== null;
+  const tiers = ownTiers
+    ? `, strong ${modelFor(models, 'strong')}, fast ${modelFor(models, 'fast')}`
+    : '';
+  const failureText = failed.map(([failure, n]) => `${failure} ${n}`).join(', ');
+  const text = [
+    `model: ${o.model} (${o.kind})${tiers}`,
+    body,
+    ...(failed.length === 0 ? [] : [`provider failures: ${failureText}`]),
+  ].join('\n');
+  if (o.apiKey !== null && text.includes(o.apiKey)) {
+    throw new Error('The live report would hold the API key; not printed');
+  }
+  return text;
+}
+
+/**
+ * Reviews the chosen cases with the provider, one review after the other and each `runs` times.
+ * Throws before any call when the URL is refused or a case is unknown, and refuses to return a
+ * text that holds the key.
+ */
+export async function runLive(
+  o: LiveOptions,
+  /** Told after each review: how many are done, of how many, and the tokens spent so far. */
+  progress?: EvalDeps['progress'],
+): Promise<LiveResult> {
+  /** How the provider's calls failed, by the fixed word of the failure. */
+  const failures: Record<string, number> = {};
+  const senders = liveSenders(o, failures);
+  // Whoever built the options, a cap is never run without the prices to keep it.
+  if (o.maxCostUsd !== null) requireCapPrices(o);
+  const cases = chosen(loadCases(EVAL_DIR), o.cases);
   const report = await runEval(cases, {
     runs: o.runs,
-    prices: (tier) => pricingFor(pricing, models, tier),
+    prices: livePrices(o),
     maxCostUsd: o.maxCostUsd,
     progress,
     contextWindowTokens: o.contextWindowTokens,
@@ -492,20 +575,5 @@ export async function runLive(
         ),
     }),
   });
-  const failed = Object.entries(failures).sort(([a], [b]) => compareText(a, b));
-  // With a model of its own for a tier, every tier's model is named: the one it runs on.
-  const ownTiers = ownModel(models, 'strong') !== null || ownModel(models, 'fast') !== null;
-  const tiers = ownTiers
-    ? `, strong ${modelFor(models, 'strong')}, fast ${modelFor(models, 'fast')}`
-    : '';
-  const failureText = failed.map(([failure, n]) => `${failure} ${n}`).join(', ');
-  const text = [
-    `model: ${o.model} (${o.kind})${tiers}`,
-    formatReport(report),
-    ...(failed.length === 0 ? [] : [`provider failures: ${failureText}`]),
-  ].join('\n');
-  if (o.apiKey !== null && text.includes(o.apiKey)) {
-    throw new Error('The live report would hold the API key; not printed');
-  }
-  return { report, text };
+  return { report, text: liveText(o, formatReport(report), failures) };
 }

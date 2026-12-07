@@ -443,9 +443,10 @@ function section(heading: string, html: string | null): Converted {
 
 /**
  * A text with its line ends normalised, cut and masked (ruling S14); `cut` when either cut took
- * something. Null when the masker gives up on it (a time-out, its budget).
+ * something. Null when the masker gives up on it (a time-out, its budget). The evaluation of Task
+ * check reads its cases' tasks through it too (tools/taskcheck/eval.ts).
  */
-async function finishedText(
+export async function finishedText(
   mask: TaskSourcesDeps['mask'],
   text: string,
   max: number,
