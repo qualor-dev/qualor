@@ -863,6 +863,52 @@ describe('TaskCheckCard', () => {
         expect(text(message(root))).toContain('Try again in 60 minutes');
       });
 
+      it('a press whose POST does not answer frees the button when the card moves to another merge request', async () => {
+        const reply: { release: () => void } = { release: () => undefined };
+        const gate = new Promise<void>((resolve) => (reply.release = resolve));
+        server.on('POST', POST_PATH, async () => {
+          await gate;
+          return { status: 202, body: taskCheckResult({ status: 'pending' }) };
+        });
+        const { root, fixture } = await render(done({ canCheckAgain: true }));
+        checks.results['a-other'] = done({ canCheckAgain: true, commit: 'eeeeeeeeeeee' });
+        againButton(root)!.click();
+        await settle(fixture);
+        expect(againButton(root)!.disabled).toBe(true);
+        fixture.componentRef.setInput('branchId', 'b-other');
+        fixture.componentRef.setInput('analysisId', 'a-other');
+        await settle(fixture);
+        expect(againButton(root)!.disabled).toBe(false);
+        reply.release();
+        await settle(fixture);
+      });
+
+      it('the first press answering does not free the second press', async () => {
+        const gates: (() => void)[] = [];
+        const answerLater = async () => {
+          await new Promise<void>((resolve) => gates.push(resolve));
+          return { status: 202, body: taskCheckResult({ status: 'pending' }) };
+        };
+        server.on('POST', POST_PATH, answerLater);
+        server.on('POST', '/api/v0/branches/b-other/task-check', answerLater);
+        const { root, fixture } = await render(done({ canCheckAgain: true }));
+        checks.results['a-other'] = done({ canCheckAgain: true, commit: 'eeeeeeeeeeee' });
+        againButton(root)!.click();
+        await settle(fixture);
+        fixture.componentRef.setInput('branchId', 'b-other');
+        fixture.componentRef.setInput('analysisId', 'a-other');
+        await settle(fixture);
+        againButton(root)!.click();
+        await settle(fixture);
+        expect(gates).toHaveLength(2);
+        gates[0]!();
+        await settle(fixture);
+        expect(againButton(root)!.disabled).toBe(true);
+        gates[1]!();
+        await settle(fixture);
+        expect(againButton(root)?.disabled ?? false).toBe(false);
+      });
+
       it('a new press clears the message, and a success shows Running', async () => {
         checks.checkAgain = 'no_snapshot';
         const { root, fixture } = await press();

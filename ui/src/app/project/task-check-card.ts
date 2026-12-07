@@ -111,6 +111,8 @@ export class TaskCheckCard {
   /** How long the server asked to wait before the next read, in ms; 0 when it did not. */
   private asked = 0;
   private destroyed = false;
+  /** Counts presses and input changes; a press frees the button only while it is the latest. */
+  private presses = 0;
   /** The status the card showed last, to see a check settle. */
   private lastStatus: TaskCheckResult['status'] | null = null;
   /** Polls made for the check that runs, and the failed ones in a row. */
@@ -243,10 +245,16 @@ export class TaskCheckCard {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => (this.destroyed = true));
-    // A press's message belongs to the analysis it was made on (U40).
+    // A press's message belongs to the analysis it was made on (U40), and so does its hold on the
+    // button (U45): the old press no longer frees or holds the new card.
     effect(() => {
+      this.branchId();
       this.analysisId();
-      untracked(() => this.message.set(null));
+      untracked(() => {
+        this.presses += 1;
+        this.pressing.set(false);
+        this.message.set(null);
+      });
     });
     // U44: a message of a press (the check already ran) is stale once the check settles.
     effect(() => {
@@ -291,6 +299,8 @@ export class TaskCheckCard {
     const analysis = this.analysisId();
     const moved = () =>
       this.destroyed || branch !== this.branchId() || analysis !== this.analysisId();
+    this.presses += 1;
+    const mine = this.presses;
     this.pressing.set(true);
     this.message.set(null);
     try {
@@ -320,7 +330,7 @@ export class TaskCheckCard {
         if (err instanceof ApiError && err.code === 'TASK_CHECK_RUNNING') this.read.reload();
       }
     } finally {
-      this.pressing.set(false);
+      if (mine === this.presses) this.pressing.set(false);
     }
   }
 
