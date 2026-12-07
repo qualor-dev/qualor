@@ -75,6 +75,7 @@ the box unticked.
 | `qualor_gate_status` | Whether the quality gate of a branch or merge request passes, and which conditions fail. With a commit SHA, also whether CI has analysed that commit yet | read |
 | `qualor_issues` | The issues of a branch or merge request, most severe first. By default the open issues in new code, which is what the gate counts. Security hotspots, which the gate does not count, are listed with `kind: hotspot`. Findings of the [AI review](./ai-review.md) are marked `AI`: they may be wrong, and the gate never counts them | read |
 | `qualor_issue` | One issue in full: the code, secondary locations, the rule and its history. For a finding of the AI review, also the review's text, what it assumes, the second check, the suggested change and the commit it read | read |
+| `qualor_task_check` | The requirements of a merge request's task that are still open, with their code and what Qualor measured. Takes the `project`, the `mergeRequest` and, optionally, the pushed `commit`. From Qualor 0.19 (not released yet) ([Task check](./task-check.md#for-agents)) | read |
 | `qualor_rule` | What a rule checks and how to fix what it reports | read |
 | `qualor_measures` | Coverage, duplication and ratings; for a file, its covered and uncovered lines | read |
 | `qualor_package_usages` | Where a package is used: the projects, branches and versions you can read that hold it, with their open vulnerabilities. Takes a name or purl, and optionally an ecosystem and a version. Returns the first 50 rows and the total ([Where used](./dependency-vulnerabilities.md#where-used)) | read |
@@ -85,7 +86,8 @@ the box unticked.
 The server also offers one ready-made prompt, **Fix the quality gate** (`fix_quality_gate`), which
 clients show as a command or a menu entry. It tells the agent to read the failed conditions, fix
 the issues in new code, push, and check the gate again after CI. From Qualor 0.19 (not released
-yet), it also tells the agent to undo the change a test protection issue names.
+yet), it also tells the agent to undo the change a test protection issue names, and to finish the
+open requirements `qualor_task_check` lists.
 
 A branch is named by its name, a merge or pull request by its number. With neither, the agent looks
 at the project's main branch.
@@ -134,8 +136,10 @@ the agent works in a loop:
    [Azure DevOps](./azure-devops.md), [other CI](./other-ci.md)).
 3. It calls `qualor_gate_status` with the pushed commit SHA. While the state is `not_yet` or
    `in_progress`, CI has not delivered yet: it waits a minute or two and asks again.
-4. At `analyzed` it reads the gate and the failed conditions, and goes back to step 1 if the gate
-   still fails.
+4. At `analyzed` it reads the gate and the failed conditions.
+5. On a merge request it calls `qualor_task_check` with the same SHA and reads the open
+   requirements. From Qualor 0.19 (not released yet) ([Task check](./task-check.md#for-agents)).
+6. It goes back to step 1 if the gate still fails or a requirement is open.
 
 | State of a commit | Meaning |
 |---|---|

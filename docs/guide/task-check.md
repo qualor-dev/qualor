@@ -158,6 +158,104 @@ A row is **open** when it is Done, no test, Partly done or Not found.
 - **Check again.** It runs the check alone for the newest analysis, with a fresh trace. It runs on
   a draft merge request and skips a closed one.
 
+## Where the result shows
+
+Task check never counts in the quality gate.
+
+### In the merge request's comment
+
+Qualor's summary comment gets a section **Task check**, after **Tests in this change**
+([Test protection](./test-protection.md#where-it-shows)). A finished check shows:
+
+- the task, with its title, or the note that the description was checked instead;
+- the counts, such as `Requirements: 3 tested · 1 done without a test · 1 not found`;
+- the open rows, each with its status, the requirement and its first cited place;
+- the tested rows in a folded list, the files outside the task, a link to Qualor and the checked
+  commit.
+
+A check that has not finished, or did not run, shows one sentence instead.
+
+The section holds at most 3 KiB. In a full comment it drops the tested rows first, then the files
+outside the task, then open rows from the end. The counts and the link stay.
+
+The comment ends with a folded **Prompt for an AI agent**, to paste into a coding agent. It lists
+the open rows of the newest check, then the open findings of
+[AI review](./ai-review.md#the-summary). It holds at most 4 KiB, and it is the first part dropped
+when the comment is full.
+
+### On the merge request page
+
+The merge request's overview in Qualor shows the card **Task check** in the place of the panel
+**Tests in this change**, and shows that panel at its foot. The card shows once the merge request
+has an analysis.
+
+| State | When | The card says |
+|---|---|---|
+| Running | the check waits or runs | "Qualor is reading the task and the change. It usually takes a minute or two. The quality gate does not wait for it." |
+| Done | the check finished | how many requirements are tested and what is left, then one row per requirement |
+| Nothing to check | no task and no description are linked, or the task names nothing checkable | "No task is linked to this merge request, and it has no description." and how to link one |
+| Task not read | no linked task could be read | why, with the task's key, and a link to the setting that fixes it |
+| Skipped | the merge request is a draft, the day's budget is spent, **Tokens per review** is too small, or no usable code came with the analysis | one sentence, such as "This merge request is a draft. Task check runs when it is marked ready." |
+| Not finished | the check failed | the reason, then "Task check runs again with the next push." |
+| Off | Task check is off. Organisation admins see this | what Task check does, and **Switch on in Settings → AI** |
+| Not run | the analysis is older than Task check, or a newer analysis replaced its check | "Task check did not run for this analysis." |
+
+- **No card.** For everyone but an organisation admin, an off Task check shows only the panel. So
+  does a check that stopped because Task check was switched off or paused, and one skipped
+  because the merge request is closed.
+- **A done card.** Its head says **AI-generated, may be wrong**. A row has the requirement's number,
+  its text, the status, the code, the test and what Qualor measured. **Details** opens the quote
+  from the task, the cited code with the uncovered lines marked, the test and the reason. Below the
+  rows come **Outside the task** and a note.
+- **Running.** The card reads the check again every 5 seconds, up to 120 times, until it is done.
+  When reading fails 4 times in a row, it stops and says to reload the page.
+
+### Check again
+
+**Check again** runs the check alone for the newest analysis of a merge request
+([Between pushes](#between-pushes)). It shows in every state but Running, to Maintainers and above
+(`ai.use`), while Task check is on.
+
+- **The limit.** At most 6 an hour per merge request. After that, the card says when to try again.
+- **No stored code.** When the server no longer holds the merge request's code, the press fails.
+  Push again.
+
+### For agents
+
+The read-only MCP tool `qualor_task_check` answers for a merge request. It takes the `project`
+key, the `mergeRequest` number and, optionally, the pushed `commit`. It lists every open row with
+its code and what Qualor measured, and counts the tested rows. It also says how many test
+protection issues are open, which only a person decides on.
+
+| `status` | Means |
+|---|---|
+| `pending` | CI has not analysed the commit yet, or the check is still running. Ask again in a minute |
+| `done` | the check finished: read the open rows |
+| `no_task` | no task is linked and the description is empty |
+| `skipped` | the check did not run. The `reason` says why |
+| `failed` | the check did not finish, or the analysis of the commit failed (`analysis_failed`) |
+| `off` | Task check is off for the project |
+
+The agent's loop is [the loop of the quality gate](./mcp.md#the-agents-loop) with one more call:
+
+1. The agent pushes.
+2. CI runs `qualor scan`.
+3. `qualor_gate_status` with the commit shows the gate and what fails it.
+4. `qualor_task_check` with the commit shows the open rows.
+5. The agent implements what is not found, adds the missing tests, fixes the gate's issues and
+   pushes again.
+
+The REST paths are the same ones the card uses:
+
+| Path | Does | Needs |
+|---|---|---|
+| `GET /api/v0/analyses/{id}/task-check` | reads the check of one analysis. While it runs, the answer has `Retry-After: 5` | `project.read` |
+| `POST /api/v0/branches/{id}/task-check` | **Check again**: 202 with the answer | `ai.use` and a Write token |
+
+The POST answers 409 with `TASK_CHECK_RUNNING`, `TASK_CHECK_NO_SNAPSHOT` (push again),
+`TASK_CHECK_OFF` or `NOT_A_MERGE_REQUEST`. After 6 presses in an hour it answers 429 with
+`Retry-After`.
+
 ## What is sent to the provider
 
 Whoever switches Task check on confirms this text, which the API returns too:
