@@ -4,6 +4,7 @@
  */
 
 import { AI_SECTION_MARKUP_LINES } from '../src/review/render';
+import { TASK_CHECK_MARKUP_LINES } from '../src/taskcheck/render';
 
 /** Where the next run of exactly as many backticks as `fence` starts, from `from`; -1 when none. */
 function closingRun(line: string, fence: string, from: number): number {
@@ -123,7 +124,35 @@ const FINDINGS_LINE = /^\*\*Findings:\*\* \d+ high · \d+ medium · \d+ low$/;
 const FINDING_START = /^- \*\*(?:High|Medium|Low|Unknown)\*\* · /;
 /** Qualor's link in the section: its fixed label, over https to the base the tests give Qualor. */
 const SECTION_LINK = /^\[View in Qualor\]\(https:\/\/q\.example\/[A-Za-z0-9/-]*\)$/;
-const MARKUP_LINES: ReadonlySet<string> = new Set(AI_SECTION_MARKUP_LINES);
+const MARKUP_LINES: ReadonlySet<string> = new Set([
+  ...AI_SECTION_MARKUP_LINES,
+  ...TASK_CHECK_MARKUP_LINES,
+]);
+
+// The Task check section (server/src/taskcheck/render.ts): prose and code spans like the AI
+// section, with the fixed marks of its own lines, each accepted outside code spans in its shape only.
+
+/** The opening line of the tested list, with its count. */
+const TASK_DETAILS_OPEN = /^<details><summary>\d+ tested<\/summary>$/;
+/** The start of an open row: its status label in bold, then the separator. */
+const TASK_ROW_START = /^- \*\*(?:Not found|Done, no test|Partly done)\*\* · /;
+/** Qualor's link of the section, over https to the base the tests give Qualor. */
+const TASK_LINK = /\[Task check in Qualor →\]\(https:\/\/q\.example\/[A-Za-z0-9/-]*\)/g;
+/** Fixed phrases that hold a character prose does not: an arrow, a number sign. */
+const TASK_FIXED_PHRASES = ['Settings → AI', 'write “Closes #12” in the description'];
+
+/**
+ * Whether one line of the Task check section is prose, its code spans and its fixed marks: the
+ * separator ` · `, the hard break at its end, the label of an open row, Qualor's link and the fixed
+ * phrases above. Whatever is left outside them is only ordinary words.
+ */
+export function checkTaskCheckLine(line: string): boolean {
+  if (TASK_DETAILS_OPEN.test(line)) return true;
+  let rest = line.replace(/\\$/, '').replace(TASK_ROW_START, '- ').replace(TASK_LINK, '');
+  for (const phrase of TASK_FIXED_PHRASES) rest = rest.split(phrase).join('');
+  rest = outsideProseSpans(rest).split(' · ').join(' ');
+  return PROSE_TEXT.test(rest.replace(LIST_MARKER, ''));
+}
 /**
  * The skip of a merge request too large for Tokens per review: fixed text that names the settings
  * page with its arrow, so it is accepted as this whole line only.
@@ -167,8 +196,8 @@ export function checkSectionLine(line: string): boolean {
   ) {
     return true;
   }
-  if (line.startsWith('- **')) return checkFindingLine(line);
-  return checkProse(line);
+  if (line.startsWith('- **')) return checkFindingLine(line) || checkTaskCheckLine(line);
+  return checkProse(line) || checkTaskCheckLine(line);
 }
 
 /** The tags of the prompt block, each a line of its own. */
