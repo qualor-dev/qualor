@@ -211,6 +211,8 @@
         <p class="state-text prose-text">{{ sentence() }}</p>
         @if (pollFailed()) {
           <p class="poll-failed" data-poll-failed role="alert">{{ pollFailedText() }}</p>
+        } @else if (pollCapped()) {
+          <p class="poll-failed" data-poll-capped role="alert">{{ pollCappedText() }}</p>
         }
         @if (routeLink() || externalLink() || canCheckAgain()) {
           <p class="state-actions">

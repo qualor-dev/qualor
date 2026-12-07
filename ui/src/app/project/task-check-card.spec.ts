@@ -344,13 +344,21 @@ describe('TaskCheckCard', () => {
     const head = (root: HTMLElement) => text(root.querySelector('h2'));
     const body = (root: HTMLElement) => text(root.querySelector('.state-text'));
 
-    it('Running says what the mockup says and does not poll', async () => {
-      const { root } = await render(taskCheckResult({ status: 'pending' }));
+    it("Running says what the mockup says, and waits for the server's retry-after before it polls", async () => {
+      const { fixture, root } = await render(taskCheckResult({ status: 'pending' }));
       expect(head(root)).toBe('Task check · Running');
       expect(body(root)).toBe(
         'Qualor is reading the task and the change. It usually takes a minute or two. The quality gate does not wait for it.',
       );
-      expect(server.requestsTo('GET', `/api/v0/analyses/${ANALYSIS}/task-check`)).toHaveLength(1);
+      // The fake server asks for 5 s, the spec's interval is 10 ms: no poll follows within 100 ms.
+      const reads = () =>
+        server.requestsTo('GET', `/api/v0/analyses/${ANALYSIS}/task-check`).length;
+      expect(reads()).toBe(1);
+      for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        fixture.detectChanges();
+      }
+      expect(reads()).toBe(1);
     });
 
     it('Nothing to check', async () => {
@@ -653,12 +661,41 @@ describe('TaskCheckCard', () => {
       expect(calls).toBe(1 + 3 + 1 + TASK_CHECK_POLL_FAILURES);
     });
 
-    it('stops after the most polls it makes', { timeout: 15_000 }, async () => {
-      const { fixture } = await render(taskCheckResult({ status: 'pending' }));
+    it('stops after the most polls it makes, and says so', { timeout: 15_000 }, async () => {
+      const { fixture, root } = await render(taskCheckResult({ status: 'pending' }));
+      expect(root.querySelector('[data-poll-capped]')).toBeNull();
       await until(fixture, () => reads() >= 1 + TASK_CHECK_MAX_POLLS);
+      await until(fixture, () => root.querySelector('[data-poll-capped]') !== null);
       await idle(fixture, 80);
       expect(reads()).toBe(1 + TASK_CHECK_MAX_POLLS);
+      const line = root.querySelector('[data-poll-capped]')!;
+      expect(text(line)).toBe(
+        'Task check is taking longer than usual. Reload the page to see the result.',
+      );
+      expect(line.getAttribute('role')).toBe('alert');
+      expect(root.querySelector('[data-poll-failed]')).toBeNull();
+      expect(text(root.querySelector('h2'))).toBe('Task check · Running');
     });
+
+    it(
+      'shows the failed-poll line, not the cap line, when both stops come together',
+      { timeout: 15_000 },
+      async () => {
+        let calls = 0;
+        // Every poll answers until the cap is one poll away; then four failures in a row.
+        server.on('GET', PATH, () => {
+          calls += 1;
+          return calls <= TASK_CHECK_MAX_POLLS - TASK_CHECK_POLL_FAILURES + 1
+            ? { body: taskCheckResult({ status: 'pending' }) }
+            : failing();
+        });
+        const { fixture, root } = await render();
+        await until(fixture, () => root.querySelector('[data-poll-failed]') !== null);
+        await idle(fixture, 60);
+        expect(root.querySelector('[data-poll-capped]')).toBeNull();
+        expect(root.querySelectorAll('[data-poll-failed]')).toHaveLength(1);
+      },
+    );
 
     it('waits for the longer of its interval and the retry-after of the server', async () => {
       server.on('GET', PATH, () => ({
@@ -731,6 +768,78 @@ describe('TaskCheckCard', () => {
         againButton(root)!.click();
         await settle(fixture);
         expect(text(message(root))).toBe('Task check is already running for this merge request.');
+      });
+
+      it('a press whose answer comes after the branch changed leaves the new card as its own read answered it', async () => {
+        const OTHER = 'a-other';
+        const reply: { release: () => void } = { release: () => undefined };
+        const gate = new Promise<void>((resolve) => (reply.release = resolve));
+        server.on('POST', POST_PATH, async () => {
+          await gate;
+          // A settled answer, so no poll could put the new card back by itself.
+          return { status: 202, body: done({ commit: 'ffffffffffff' }) };
+        });
+        const { root, fixture } = await render(done({ canCheckAgain: true }));
+        checks.results[OTHER] = done({ commit: 'eeeeeeeeeeee' });
+        againButton(root)!.click();
+        await settle(fixture);
+        fixture.componentRef.setInput('branchId', 'b-other');
+        fixture.componentRef.setInput('analysisId', OTHER);
+        await settle(fixture);
+        expect(text(root.querySelector('.headline-commit'))).toBe('Checked commit eeeeeeee');
+        reply.release();
+        await settle(fixture);
+        expect(text(root.querySelector('h2'))).toBe('Task check');
+        expect(text(root.querySelector('.headline-commit'))).toBe('Checked commit eeeeeeee');
+        expect(message(root)).toBeNull();
+        expect(againButton(root)?.disabled ?? false).toBe(false);
+      });
+
+      it('a refusal that comes after the branch changed shows no message on the new card', async () => {
+        const reply: { release: () => void } = { release: () => undefined };
+        const gate = new Promise<void>((resolve) => (reply.release = resolve));
+        server.on('POST', POST_PATH, async () => {
+          await gate;
+          return {
+            status: 409,
+            body: { ...problemOf(409), code: 'TASK_CHECK_NO_SNAPSHOT', title: 'Push again' },
+          };
+        });
+        const { root, fixture } = await render(done({ canCheckAgain: true }));
+        checks.results['a-other'] = done({ canCheckAgain: true, commit: 'eeeeeeeeeeee' });
+        againButton(root)!.click();
+        await settle(fixture);
+        fixture.componentRef.setInput('branchId', 'b-other');
+        fixture.componentRef.setInput('analysisId', 'a-other');
+        await settle(fixture);
+        reply.release();
+        await settle(fixture);
+        expect(message(root)).toBeNull();
+        expect(text(root.querySelector('.headline-commit'))).toBe('Checked commit eeeeeeee');
+      });
+
+      it('the message of a press clears when the analysis changes', async () => {
+        checks.checkAgain = 'no_snapshot';
+        const { root, fixture } = await press(done({ canCheckAgain: true }));
+        expect(message(root)).not.toBeNull();
+        checks.results['a-next'] = done({ canCheckAgain: true, commit: 'dddddddddddd' });
+        fixture.componentRef.setInput('analysisId', 'a-next');
+        await settle(fixture);
+        expect(text(root.querySelector('.headline-commit'))).toBe('Checked commit dddddddd');
+        expect(message(root)).toBeNull();
+      });
+
+      it('a 409 TASK_CHECK_RUNNING is followed by a read, and the card shows Running and polls', async () => {
+        checks.checkAgain = 'in_progress';
+        const { root, fixture } = await render(done({ canCheckAgain: true }));
+        // The check runs elsewhere: the next read of the analysis answers it so.
+        checks.results[ANALYSIS] = taskCheckResult({ status: 'pending' });
+        const before = reads();
+        againButton(root)!.click();
+        await until(fixture, () => text(root.querySelector('h2')) === 'Task check · Running');
+        expect(server.requestsTo('POST', POST_PATH)).toHaveLength(1);
+        expect(reads()).toBe(before + 1);
+        await until(fixture, () => reads() > before + 1);
       });
 
       it('a new press clears the message, and a success shows Running', async () => {

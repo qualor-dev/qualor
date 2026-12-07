@@ -9,6 +9,7 @@ import {
   input,
   resource,
   signal,
+  untracked,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api } from '../api/api';
@@ -31,6 +32,7 @@ import {
   type TaskCheckLink,
   notReadReasonWords,
   openIn,
+  pollCappedText,
   pollFailedText,
   rowNumber,
   stateText,
@@ -89,7 +91,8 @@ function codeView(code: Code): CodeView {
  * closed or inactive, the read failed) it shows the panel alone, and while the first read loads,
  * nothing. A person who may press "Check again" finds it where the state allows it (U30). While
  * the check runs the card reads it again, and stops when it is done, when the page is left, after
- * the most polls, or after four failed polls in a row (R7); nothing else on the page polls.
+ * the most polls (and then says so), or after four failed polls in a row (R7); nothing else on the
+ * page polls.
  */
 @Component({
   selector: 'q-task-check-card',
@@ -153,6 +156,12 @@ export class TaskCheckCard {
   /** Reading the running check has failed too often in a row: the card stopped, and says so. */
   protected readonly pollFailed = computed(() => this.failures() >= TASK_CHECK_POLL_FAILURES);
   protected readonly pollFailedText = pollFailedText;
+  /** The card polled as often as it may and the check still runs: it stopped, and says so (U39). */
+  protected readonly pollCapped = computed(
+    () =>
+      !this.pollFailed() && this.status() === 'pending' && this.polled() >= TASK_CHECK_MAX_POLLS,
+  );
+  protected readonly pollCappedText = pollCappedText;
   protected readonly isDone = computed(() => this.state() === 'done');
   /** U30: where the person may press it, in a card that shows, while no check runs. */
   protected readonly canCheckAgain = computed(() => {
@@ -232,6 +241,11 @@ export class TaskCheckCard {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => (this.destroyed = true));
+    // A press's message belongs to the analysis it was made on (U40).
+    effect(() => {
+      this.analysisId();
+      untracked(() => this.message.set(null));
+    });
     // R7: while the check runs, read it again after the interval or the server's retry-after, the
     // longer. Each finished poll schedules the next; the timer goes with the card.
     effect((onCleanup) => {
@@ -261,6 +275,11 @@ export class TaskCheckCard {
   protected async checkAgain(): Promise<void> {
     const before = this.answer();
     if (this.pressing() || before === null) return;
+    // The answer of this press belongs to the branch and analysis it was pressed for (U40).
+    const branch = this.branchId();
+    const analysis = this.analysisId();
+    const moved = () =>
+      this.destroyed || branch !== this.branchId() || analysis !== this.analysisId();
     this.pressing.set(true);
     this.message.set(null);
     try {
@@ -278,13 +297,17 @@ export class TaskCheckCard {
           response.headers.get('retry-after'),
         );
       }
-      if (this.destroyed) return;
+      if (moved()) return;
       this.asked = 0;
       this.polled.set(0);
       this.failures.set(0);
       this.read.set(data as TaskCheckResult);
     } catch (err) {
-      if (!this.destroyed) this.message.set(this.pressError(err, before));
+      if (!moved()) {
+        this.message.set(this.pressError(err, before));
+        // The check already runs: read it, so the card shows Running and polls (U40).
+        if (err instanceof ApiError && err.code === 'TASK_CHECK_RUNNING') this.read.reload();
+      }
     } finally {
       this.pressing.set(false);
     }

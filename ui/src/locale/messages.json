@@ -1590,6 +1590,7 @@
     "taskCheck.card.limited.one": "Check again is limited per {$request}. Try again in 1 minute.",
     "taskCheck.card.limited.many": "Check again is limited per {$request}. Try again in {$minutes} minutes.",
     "taskCheck.card.pollFailed": "Qualor could not read the check. Reload the page to try again.",
+    "taskCheck.card.pollCapped": "Task check is taking longer than usual. Reload the page to see the result.",
     "testProtection.heading": "Tests in this change",
     "testProtection.link": "See the issues",
     "testProtection.line": "{$INTERPOLATION}: {$INTERPOLATION_1} open",

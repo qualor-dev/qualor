@@ -500,3 +500,8 @@ export function limitedText(a: TaskCheckResult, retryAfter: number | null): stri
 export function pollFailedText(): string {
   return $localize`:@@taskCheck.card.pollFailed:Qualor could not read the check. Reload the page to try again.`;
 }
+
+/** The line that stays when the card has polled as often as it may and the check still runs (U39). */
+export function pollCappedText(): string {
+  return $localize`:@@taskCheck.card.pollCapped:Task check is taking longer than usual. Reload the page to see the result.`;
+}
