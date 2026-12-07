@@ -42,21 +42,6 @@
     "task_completion_status": {
       "count": 0,
       "completed_count": 0
-    },
-    "weight": null,
-    "blocking_issues_count": 0,
-    "has_tasks": false,
-    "_links": {
-      "self": "https://gitlab.example.com/api/v4/projects/7/issues/6",
-      "notes": "https://gitlab.example.com/api/v4/projects/7/issues/6/notes",
-      "award_emoji": "https://gitlab.example.com/api/v4/projects/7/issues/6/award_emoji",
-      "project": "https://gitlab.example.com/api/v4/projects/7"
-    },
-    "references": {
-      "short": "#6",
-      "relative": "#6",
-      "full": "acme/payments/api#6"
-    },
-    "subscribed": false
+    }
   }
 ]

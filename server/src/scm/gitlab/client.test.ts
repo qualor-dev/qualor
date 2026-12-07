@@ -22,6 +22,16 @@ import {
   MAX_GITLAB_RESPONSE_BYTES,
 } from './client';
 
+/** What self-managed GitLab 19.6.1 leaves out of `closes_issues` (the live check of 2026-12-08). */
+const LIVE_ABSENT_CLOSES_ISSUES_KEYS = [
+  'weight',
+  'blocking_issues_count',
+  'has_tasks',
+  '_links',
+  'references',
+  'subscribed',
+];
+
 const SHAPES_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../../test/gitlab-shapes',
@@ -223,6 +233,30 @@ describe('GitLab client (scm.md §4.3) against the fake GitLab', () => {
       expect(await client().closesIssues('7', '44')).toMatchObject([
         { kind: 'external', key: 'PROJECT-123', title: 'Title of this issue' },
         { kind: 'gitlab', iid: 6, projectId: 7 },
+      ]);
+    });
+
+    it('closesIssues maps an answer without the keys self-managed GitLab 19.6.1 leaves out', async () => {
+      // The live check (Task check, 2026-12-08) saw no weight, blocking_issues_count, has_tasks,
+      // _links, references or subscribed: the mapping reads none of them.
+      const [entry] = gitlabShape('closes_issues') as Record<string, unknown>[];
+      for (const key of LIVE_ABSENT_CLOSES_ISSUES_KEYS) expect(entry, key).not.toHaveProperty(key);
+      const trimmed = { ...entry, iid: 11, project_id: 7, confidential: false };
+      fake.addMergeRequest(7, mergeRequest(46));
+      fake.inject('GET', /^\/projects\/7\/merge_requests\/46\/closes_issues$/, {
+        status: 200,
+        body: [trimmed],
+      });
+      expect(await client().closesIssues('7', '46')).toEqual([
+        {
+          kind: 'gitlab',
+          iid: 11,
+          projectId: 7,
+          title: trimmed['title'],
+          description: trimmed['description'],
+          confidential: false,
+          webUrl: trimmed['web_url'],
+        },
       ]);
     });
 

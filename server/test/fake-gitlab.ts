@@ -40,6 +40,9 @@ import { fileURLToPath } from 'node:url';
  * - `closes_issues.json`, `closes_issues_external.json`: `GET /projects/:id/merge_requests/:iid/
  *   closes_issues` (doc/api/merge_requests.md, "List issues that close on merge"; an issue of a
  *   GitLab project, and an external tracker's entry, whose `id` is its key as a string).
+ *   `closes_issues.json` holds the keys self-managed GitLab 19.6.1 answers (the live check of
+ *   2026-12-08): it leaves out `weight`, `blocking_issues_count`, `has_tasks`, `_links`,
+ *   `references` and `subscribed`, which the mapping never reads.
  * - `note.json`: `POST /projects/:id/merge_requests/:iid/notes` (doc/api/notes.md, "Create new
  *   merge request note").
  * - `discussion.json`, `discussions.json`: `POST` and `GET /projects/:id/merge_requests/:iid/

@@ -26,6 +26,10 @@ Qualor calls REST v2 on both deployments: Cloud (`https://<name>.atlassian.net`,
 
 The behaviour the fake models comes from the same research: auth headers (https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/ , https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html), the CAPTCHA header `X-Seraph-LoginReason: AUTHENTICATION_DENIED` (https://developer.atlassian.com/server/jira/platform/basic-authentication/), and the limits and 429 headers (https://developer.atlassian.com/cloud/jira/platform/rate-limiting , https://confluence.atlassian.com/adminjiraserver110/adjusting-your-code-for-rate-limiting-1627461133.html).
 
+## Seen live
+
+`issue.json` carries `fields.security` (`null`: an issue without a security level answers with the field present and null, ruling K15), as the live check of 2026-12-08 saw it on Jira Cloud.
+
 ## Not verified yet
 
 - **The Data Center createmeta envelope.** The DC 11.3 OpenAPI shows a wrong schema for both createmeta answers; real answers are believed to carry the items under `values`, with `isLast`. The client reads `issueTypes`, `fields` or `values`. Unverified until Task 15's live check against a Data Center.

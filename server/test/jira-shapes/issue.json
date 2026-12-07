@@ -13,6 +13,7 @@
       "name": "Qualor findings",
       "projectTypeKey": "software",
       "simplified": false
-    }
+    },
+    "security": null
   }
 }
