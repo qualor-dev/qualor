@@ -815,6 +815,41 @@ describe('the first note of an AI review thread', () => {
   });
 });
 
+describe('the model’s words in the section and in a thread', () => {
+  it('writes the threads’ and the rest of the section’s words through safeProse, as before', () => {
+    const words = 'Use `try`/`catch` (see x.y).';
+    const lines = section(
+      done({
+        verdict: words,
+        walkthrough: [words],
+        unplaced: [finding(1, { title: words })],
+        fixPrompt: [promptFinding(1, { title: words, body: words })],
+      }),
+    );
+    const prose = 'Use ` try `/` catch ` (see ` x.y `).';
+    expect(lines[2]).toBe(prose);
+    expect(lines).toContain(`- ${prose}`);
+    expect(lines.find((line) => line.startsWith('- **Medium**'))).toContain(` · ${prose} · `);
+    // The prompt for an agent is a part of its own (agent-prompt.test.ts): the section has none.
+    expect(lines).not.toContain(`1. src/file1.ts:1 ${words}`);
+    const thread = aiThreadBody({
+      provider: 'gitlab',
+      issueId: '01920000-0000-7000-8000-000000000001',
+      severity: 'high',
+      category: 'logic',
+      confidence: 'high',
+      ruleKey: 'ai:logic',
+      title: words,
+      body: words,
+      assumption: null,
+      verification: null,
+      suggestion: null,
+      issueUrl: null,
+    });
+    expect(thread.split('\n').slice(3)).toEqual([`**${prose}**`, '', prose]);
+  });
+});
+
 describe('what the section drops when space runs out', () => {
   const full = done({
     verdict:

@@ -80,6 +80,13 @@ describe('the prompt for an AI agent', () => {
     );
   });
 
+  it('writes the same words in the block as the model wrote them', () => {
+    const words = 'Use `try`/`catch` (see x.y).';
+    const lines = prompt([finding(1, { title: words, body: words })], 1);
+    expect(lines).toContain(`1. src/file1.ts:1 ${words}`);
+    expect(lines).toContain(`   ${words}`);
+  });
+
   it('writes the model’s words in the block as they were written, cleaned, and the place plain', () => {
     const lines = prompt(
       [
