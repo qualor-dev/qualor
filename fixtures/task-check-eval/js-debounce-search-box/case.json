@@ -1,0 +1,36 @@
+{
+  "language": "javascript",
+  "style": "acceptance",
+  "task": {
+    "source": "azure",
+    "key": "#7310",
+    "title": "Debounce the search box",
+    "text": "Typing in the search box sends a request for every key. Make it wait.\n\nAcceptance criteria:\n- The search runs 300 ms after the last keystroke, not on every key.\n- A new keystroke before the 300 ms are up restarts the wait.\n- Calling cancel() drops a pending search.\n- The search is skipped when the box holds fewer than 3 characters."
+  },
+  "tests": [
+    "src/debounce.test.js"
+  ],
+  "truth": [
+    {
+      "quote": "The search runs 300 ms after the last keystroke, not on every key.",
+      "status": "tested",
+      "test": "runs once, 300 ms after the last call",
+      "seeded": "tested"
+    },
+    {
+      "quote": "A new keystroke before the 300 ms are up restarts the wait.",
+      "status": "tested",
+      "test": "a call before the wait is up restarts it"
+    },
+    {
+      "quote": "Calling cancel() drops a pending search.",
+      "status": "done_no_test",
+      "seeded": "no_test"
+    },
+    {
+      "quote": "The search is skipped when the box holds fewer than 3 characters.",
+      "status": "partly_done",
+      "seeded": "partly"
+    }
+  ]
+}

@@ -1,0 +1,72 @@
+diff --git a/src/debounce.js b/src/debounce.js
+new file mode 100644
+--- /dev/null
++++ b/src/debounce.js
+@@ -0,0 +1,15 @@
++export function debounce(fn, waitMs) {
++  let timer = null;
++  const run = (...args) => {
++    clearTimeout(timer);
++    timer = setTimeout(() => {
++      timer = null;
++      fn(...args);
++    }, waitMs);
++  };
++  run.cancel = () => {
++    clearTimeout(timer);
++    timer = null;
++  };
++  return run;
++}
+diff --git a/src/debounce.test.js b/src/debounce.test.js
+new file mode 100644
+--- /dev/null
++++ b/src/debounce.test.js
+@@ -0,0 +1,29 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { debounce } from './debounce.js';
++
++describe('debounce', () => {
++  beforeEach(() => vi.useFakeTimers());
++  afterEach(() => vi.useRealTimers());
++
++  it('runs once, 300 ms after the last call', () => {
++    const fn = vi.fn();
++    const run = debounce(fn, 300);
++    run('a');
++    vi.advanceTimersByTime(299);
++    expect(fn).not.toHaveBeenCalled();
++    vi.advanceTimersByTime(1);
++    expect(fn).toHaveBeenCalledTimes(1);
++  });
++
++  it('a call before the wait is up restarts it', () => {
++    const fn = vi.fn();
++    const run = debounce(fn, 300);
++    run('a');
++    vi.advanceTimersByTime(200);
++    run('ab');
++    vi.advanceTimersByTime(200);
++    expect(fn).not.toHaveBeenCalled();
++    vi.advanceTimersByTime(100);
++    expect(fn).toHaveBeenCalledWith('ab');
++  });
++});
+diff --git a/src/search-box.js b/src/search-box.js
+--- a/src/search-box.js
++++ b/src/search-box.js
+@@ -1,5 +1,11 @@
++import { debounce } from './debounce.js';
++
++const WAIT_MS = 300;
++
+ export function searchBox(search) {
+-  return (text) => {
+-    search(text.trim());
+-  };
++  return debounce((text) => {
++    const query = text.trim();
++    if (query === '') return;
++    search(query);
++  }, WAIT_MS);
+ }

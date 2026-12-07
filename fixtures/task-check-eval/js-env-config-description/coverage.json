@@ -1,0 +1,7 @@
+{
+  "src/config.js": {
+    "covered": [[3, 5], [7, 10]],
+    "uncovered": [],
+    "branches": [[4, 2, 2], [7, 2, 2], [8, 2, 1]]
+  }
+}

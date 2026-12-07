@@ -1,0 +1,40 @@
+diff --git a/src/config.js b/src/config.js
+--- a/src/config.js
++++ b/src/config.js
+@@ -1,5 +1,10 @@
+-import { readFileSync } from 'node:fs';
++const LEVELS = ['debug', 'info', 'warn', 'error'];
+ 
+-export function readConfig(file) {
+-  return JSON.parse(readFileSync(file, 'utf8'));
++export function readConfig(env) {
++  if (!env.DATABASE_URL) {
++    throw new Error('DATABASE_URL is not set');
++  }
++  const port = Number(env.PORT ?? 3000);
++  const level = LEVELS.includes(env.LOG_LEVEL) ? env.LOG_LEVEL : 'info';
++  return { port, databaseUrl: env.DATABASE_URL, level };
+ }
+diff --git a/src/config.test.js b/src/config.test.js
+new file mode 100644
+--- /dev/null
++++ b/src/config.test.js
+@@ -0,0 +1,18 @@
++import { describe, expect, it } from 'vitest';
++import { readConfig } from './config.js';
++
++const DATABASE_URL = 'postgres://localhost/app';
++
++describe('readConfig', () => {
++  it('defaults the port to 3000', () => {
++    expect(readConfig({ DATABASE_URL }).port).toBe(3000);
++  });
++
++  it('reads PORT as a number', () => {
++    expect(readConfig({ DATABASE_URL, PORT: '8080' }).port).toBe(8080);
++  });
++
++  it('stops when DATABASE_URL is missing', () => {
++    expect(() => readConfig({})).toThrow('DATABASE_URL');
++  });
++});

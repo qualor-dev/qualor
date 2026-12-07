@@ -1,0 +1,64 @@
+diff --git a/billing.py b/billing.py
+--- a/billing.py
++++ b/billing.py
+@@ -1,9 +1,25 @@
+ from dataclasses import dataclass, field
+ from datetime import date
+ 
++LATE_AFTER_DAYS = 30
++LATE_FEE_RATE = 0.02
++
+ 
+ @dataclass
+ class Invoice:
+     due: date
+     unpaid: int
+     lines: list[tuple[str, int]] = field(default_factory=list)
++    fee_exempt: bool = False
++
++
++def add_late_fee(invoice: Invoice, today: date) -> bool:
++    """Adds the late fee when the invoice is overdue; says whether it did."""
++    if invoice.fee_exempt:
++        return False
++    if (today - invoice.due).days <= LATE_AFTER_DAYS:
++        return False
++    if any(name == "Late fee" for name, _ in invoice.lines):
++        return False
++    invoice.lines.append(("Late fee", round(invoice.unpaid * LATE_FEE_RATE)))
++    return True
+diff --git a/test_billing.py b/test_billing.py
+new file mode 100644
+--- /dev/null
++++ b/test_billing.py
+@@ -0,0 +1,30 @@
++from datetime import date
++
++from billing import Invoice, add_late_fee
++
++TODAY = date(2026, 3, 1)
++
++
++def test_fee_after_30_days():
++    invoice = Invoice(due=date(2026, 1, 15), unpaid=10000)
++    assert add_late_fee(invoice, TODAY)
++    assert invoice.lines == [("Late fee", 200)]
++
++
++def test_no_fee_within_30_days():
++    invoice = Invoice(due=date(2026, 2, 15), unpaid=10000)
++    assert not add_late_fee(invoice, TODAY)
++    assert invoice.lines == []
++
++
++def test_fee_is_added_once():
++    invoice = Invoice(due=date(2026, 1, 15), unpaid=10000)
++    add_late_fee(invoice, TODAY)
++    assert not add_late_fee(invoice, TODAY)
++    assert len(invoice.lines) == 1
++
++
++def test_fee_is_its_own_line():
++    invoice = Invoice(due=date(2026, 1, 15), unpaid=2500, lines=[("Hosting", 2500)])
++    add_late_fee(invoice, TODAY)
++    assert invoice.lines[1] == ("Late fee", 50)

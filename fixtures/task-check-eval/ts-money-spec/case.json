@@ -1,0 +1,36 @@
+{
+  "language": "typescript",
+  "style": "spec",
+  "task": {
+    "source": "azure",
+    "key": "#4521",
+    "title": "Rounding rules for invoice totals",
+    "text": "Purpose\n\nInvoice totals are computed in three services, and they disagree by a cent in about one invoice of two hundred. This work item fixes the rules once, in the billing library, so every service rounds and formats in the same way.\n\nBackground\n\nThe disagreement comes from two habits. Some code adds amounts as decimal numbers and rounds at the end. Other code rounds each line and adds the rounded values. Both are reasonable, and they give different totals when many lines end in half a cent. Finance has decided that rounding is done once, on the discount, and that everything else is exact.\n\nTerms\n\n- Amount: a price, a discount or a total, held as a whole number of cents.\n- Line: one product on an invoice, with its quantity already multiplied in.\n- Subtotal: the sum of the lines.\n- Discount: a percentage of an amount, or a fixed number of cents.\n- Total: the subtotal less the discount.\n\nRules\n\n1. Amounts are held and added as whole cents.\n2. A percentage discount is rounded half to even to the nearest cent, and this is covered by a test named `rounds half to even`.\n3. An invoice total is never negative; a discount larger than the subtotal gives 0.\n4. The total is shown as a string with two decimals and a dot, for example `12.50`, whatever the locale of the reader.\n\nExamples (for illustration only)\n\n| Amount | Discount | Exact | Rounded half to even |\n|---|---|---|---|\n| 1005 | 50% | 502.5 | 502 |\n| 1007 | 50% | 503.5 | 504 |\n| 999 | 10% | 899.1 | 899 |\n| 995 | 10% | 895.5 | 896 |\n| 1001 | 25% | 750.75 | 751 |\n| 1003 | 25% | 752.25 | 752 |\n| 1 | 50% | 0.5 | 0 |\n| 3 | 50% | 1.5 | 2 |\n| 5 | 50% | 2.5 | 2 |\n| 7 | 50% | 3.5 | 4 |\n| 12000 | 33% | 8040 | 8040 |\n| 12001 | 33% | 8040.67 | 8041 |\n\nWhy half to even\n\nRounding half up pushes every total of a large batch a little upwards, and the customer who is invoiced a thousand times a month sees the difference. Rounding half to even has no direction: of two equally near amounts it takes the even one, so the errors cancel over many invoices. Accounting standards in the markets we sell to accept it, and the payment provider rounds the same way, which is the reason for the choice.\n\nWhere the code lives\n\nThe library is `billing/money`. It is imported by the invoice service, the quote service and the monthly statement job. Each of them has its own rounding today, and each switches to the library in a follow-up. This work item is only the library.\n\nCompatibility\n\nExisting invoices are not recalculated. The library is used for new invoices only, and a stored total is never changed by a later release. Where a quote and its invoice differ by a cent, the invoice is right.\n\nOut of scope\n\n- Currencies without cents, such as the yen. They need their own scale and are a separate work item.\n- Tax. Tax is added after the total and has its own rounding rule, which finance has not yet decided.\n- Fixed discounts. A fixed discount is a number of cents and needs no rounding.\n- Showing the total in the reader's locale: the string of rule 4 is for logs, exports and the API.\n\nOpen questions\n\n- Should a discount be allowed above 100%? Finance says no, but the library does not have to refuse it, because the total never goes below zero anyway.\n- Do we keep a second library for the old rounding until the three services have switched? Not decided, and not part of this work.\n\nNotes for the reviewer\n\nThe examples are not test data, and the numbers in them were computed by hand. Please do not take them into the code as they stand; take the rule. The rounding of a negative amount is not defined here, because discounts and lines are never negative.\n\nRollout\n\nThe library ships in the next minor release of the billing package. The three services pick it up one at a time, quote service first, because it has no stored totals to protect. The statement job goes last, after one full month of quotes without a disagreement. If a service finds a case the rules do not cover, it raises a work item and keeps its own rounding until the library has an answer.\n\nHistory\n\nThe first version of this note allowed rounding half up. Finance asked for half to even after the audit of the second quarter, when the payment provider's settlement files differed from our invoices by a few cents in every batch. The audit report is attached to the parent work item. Nothing in it changes the rules above.\n\nContacts\n\nQuestions about the rules go to the finance engineering channel. Questions about the library go to the billing team. The reviewer of this work item is from the billing team."
+  },
+  "tests": [
+    "src/money.test.ts"
+  ],
+  "truth": [
+    {
+      "quote": "Amounts are held and added as whole cents.",
+      "status": "tested",
+      "test": "adds the lines as whole cents",
+      "seeded": "tested"
+    },
+    {
+      "quote": "A percentage discount is rounded half to even to the nearest cent, and this is covered by a test named `rounds half to even`.",
+      "status": "done_no_test",
+      "seeded": "named_test_missing"
+    },
+    {
+      "quote": "An invoice total is never negative; a discount larger than the subtotal gives 0.",
+      "status": "tested",
+      "test": "never lets the total go below zero"
+    },
+    {
+      "quote": "The total is shown as a string with two decimals and a dot, for example `12.50`, whatever the locale of the reader.",
+      "status": "tested",
+      "test": "formats cents with two decimals and a dot"
+    }
+  ]
+}

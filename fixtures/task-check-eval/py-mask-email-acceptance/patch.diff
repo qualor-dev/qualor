@@ -1,0 +1,23 @@
+diff --git a/logmask.py b/logmask.py
+new file mode 100644
+--- /dev/null
++++ b/logmask.py
+@@ -0,0 +1,8 @@
++import re
++
++EMAIL = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
++
++
++def mask_emails(message: str) -> str:
++    """Replaces each email address by ***@ and its domain."""
++    return EMAIL.sub(r"***@\1", message)
+diff --git a/test_logmask.py b/test_logmask.py
+new file mode 100644
+--- /dev/null
++++ b/test_logmask.py
+@@ -0,0 +1,5 @@
++from logmask import mask_emails
++
++
++def test_message_without_email_is_unchanged():
++    assert mask_emails("user logged in") == "user logged in"

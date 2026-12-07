@@ -1,0 +1,18 @@
+{
+  "language": "typescript",
+  "style": "vague",
+  "task": {
+    "source": "gitlab",
+    "key": "#31",
+    "title": "Lock out repeated failed logins",
+    "text": "Lock an account after 5 failed logins in a row."
+  },
+  "tests": [],
+  "truth": [
+    {
+      "quote": "Lock an account after 5 failed logins in a row.",
+      "status": "done_no_test",
+      "seeded": "no_test"
+    }
+  ]
+}

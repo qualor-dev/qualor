@@ -1,0 +1,41 @@
+{
+  "language": "python",
+  "style": "spec",
+  "task": {
+    "source": "gitlab",
+    "key": "#204",
+    "title": "Weekly usage report by e-mail",
+    "text": "Weekly usage report by e-mail\n\nSummary\n\nTeam leads ask every Monday how much their projects were scanned last week. Today somebody exports it from the database by hand. This work item sends them a short e-mail instead, built from data we already keep.\n\nWhy\n\nThe export is done by three people in turn and is late about one week in four. The numbers also differ between them, because each uses a different definition of \"last week\" and of \"a scan\". A fixed definition in code ends both problems, and it is a feature the team leads have asked for in every survey since the first release.\n\nDefinitions\n\n- A scan is one analysis of a branch that finished, whatever its result.\n- A project's scan count for a week is the number of its scans that finished in that week.\n- The week of a user is a calendar week in the user's own time zone, which is kept in the profile as an IANA name such as `Europe/Helsinki`.\n- A recipient is a user with the role team lead on at least one project.\n\nWhat the e-mail holds\n\nThe e-mail has a subject line, a greeting, the week it covers and a table of the busiest projects. It has no attachment and no images, so that it is small and reads well in every client. The table has two columns, the project and its scan count.\n\nRequirements\n\n1. The report covers the previous calendar week, Monday to Sunday, in the user's time zone.\n2. Each report lists the five projects with the most scans, most first, and projects with the same count are listed by name.\n3. A user who has opted out in their profile never receives the report.\n4. The e-mail is written in the user's language: English, German or Finnish.\n5. A send that fails is tried again once, the next day.\n\nExamples\n\nFor a user in Helsinki, the e-mail sent on Wednesday 4 March 2026 covers Monday 23 February to Sunday 1 March. For a user in Auckland, an e-mail built at the end of Sunday 8 March in UTC is already Monday 9 March there, so it covers Monday 2 March to Sunday 8 March. If six projects were scanned and two of them tie for the fifth place, the one that comes first in the alphabet is listed and the other is left out.\n\nNot in this work item\n\n- The schedule. A separate job calls the code on Monday morning; this item only builds the content and decides who gets it.\n- A web page of the same report. The numbers are on the project pages already.\n- Per-project reports for single projects, and reports for other periods than a week.\n- Changing the address the e-mail is sent to. It is the address of the account.\n\nPrivacy\n\nThe e-mail holds project names and counts, and nothing about the people who started the scans. It is sent only to the account owner. The opt-out is in the profile page, under notifications, and it is off by default for existing users, so that nobody is surprised by a first e-mail.\n\nOpen questions\n\n- Should the report also be sent to team leads of archived projects? Product says no, and that the archived projects are left out of the table. Nobody has decided yet whether a lead who has only archived projects gets an empty report or none.\n- Do we want a plain-text part next to the HTML part? The mail library adds it, so it costs nothing, and the answer is probably yes.\n\nNotes\n\nThe team that owns the mail library has promised the templates for the three languages by the middle of the month. Until then the subject lines can be taken from a small table in the code, and the body is built in English.\n\nRollout\n\nThe first run goes to the team that built it, for two weeks, with the real numbers. If nobody finds a difference from the hand-made export, it goes to all team leads. The hand-made export stops in the same week, and the three people who made it are told in advance.\n\nData sources\n\nScans come from the analyses table, where the time a scan finished is kept in UTC. Time zones are converted when the report is built, not when the scan is stored, so a user who moves to another time zone sees the weeks of the new one from the next report. Project names are the display names of the project pages.\n\nRisks\n\n- A team lead with hundreds of projects. The table shows five rows, so the size of the e-mail does not grow, but building it reads every scan of the week. The query is limited by the week and by the lead's projects, and it has an index on the finish time.\n- A time zone name that the platform does not know. It is the profile page that checks the names today, so this should not happen, and the report falls back to UTC if it does.\n- A leap second or a daylight saving change inside the week. Both are handled by converting the instant, not by adding days to a local time.\n\nReview\n\nThe reviewer is the lead of the platform team. Questions about the numbers go to the data team, who own the analyses table."
+  },
+  "tests": [
+    "test_report.py"
+  ],
+  "truth": [
+    {
+      "quote": "The report covers the previous calendar week, Monday to Sunday, in the user's time zone.",
+      "status": "tested",
+      "test": "test_last_week_is_monday_to_sunday"
+    },
+    {
+      "quote": "Each report lists the five projects with the most scans, most first, and projects with the same count are listed by name.",
+      "status": "tested",
+      "test": "test_top_projects_most_first",
+      "seeded": "tested"
+    },
+    {
+      "quote": "A user who has opted out in their profile never receives the report.",
+      "status": "done_no_test",
+      "seeded": "no_test"
+    },
+    {
+      "quote": "The e-mail is written in the user's language: English, German or Finnish.",
+      "status": "partly_done",
+      "seeded": "partly"
+    },
+    {
+      "quote": "A send that fails is tried again once, the next day.",
+      "status": "not_found",
+      "seeded": "missing"
+    }
+  ]
+}

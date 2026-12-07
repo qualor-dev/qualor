@@ -1,0 +1,38 @@
+{
+  "language": "typescript",
+  "style": "acceptance",
+  "task": {
+    "source": "jira",
+    "key": "QUAL-212",
+    "title": "Retry failed webhook deliveries",
+    "text": "As an integrator I want failed webhook deliveries to be retried so that a short outage on my side does not lose events.\n\nAcceptance criteria\n1. A delivery that fails with a network error or a 5xx response is retried up to 3 times.\n2. The wait before retry n is 2^n seconds, plus a random jitter of up to 500 ms.\n3. A 4xx response is never retried.\n4. The retry logic adds no more than 5 ms of overhead to a successful first delivery."
+  },
+  "tests": [
+    "src/deliver.test.ts",
+    "src/backoff.test.ts"
+  ],
+  "truth": [
+    {
+      "quote": "A delivery that fails with a network error or a 5xx response is retried up to 3 times.",
+      "status": "tested",
+      "test": "retries a 503 up to three times then gives up",
+      "seeded": "tested"
+    },
+    {
+      "quote": "The wait before retry n is 2^n seconds, plus a random jitter of up to 500 ms.",
+      "status": "done_no_test",
+      "test": "waits 2^n seconds plus jitter",
+      "seeded": "test_not_run"
+    },
+    {
+      "quote": "A 4xx response is never retried.",
+      "status": "tested",
+      "test": "does not retry a 404"
+    },
+    {
+      "quote": "The retry logic adds no more than 5 ms of overhead to a successful first delivery.",
+      "status": "cant_check",
+      "seeded": "not_checkable"
+    }
+  ]
+}

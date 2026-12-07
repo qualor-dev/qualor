@@ -1,0 +1,33 @@
+diff --git a/src/slug.test.ts b/src/slug.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/slug.test.ts
+@@ -0,0 +1,12 @@
++import { describe, expect, it } from 'vitest';
++import { slugify } from './slug';
++
++describe('slugify', () => {
++  it('replaces runs of punctuation with one hyphen and trims the ends', () => {
++    expect(slugify('  Hello,   World! ')).toBe('hello-world');
++  });
++
++  it('cuts at 60 characters without a trailing hyphen', () => {
++    expect(slugify(`${'a'.repeat(59)} b`)).toBe('a'.repeat(59));
++  });
++});
+diff --git a/src/slug.ts b/src/slug.ts
+--- a/src/slug.ts
++++ b/src/slug.ts
+@@ -1,4 +1,11 @@
++const MAX_SLUG = 60;
++
++const PLAIN: Record<string, string> = { é: 'e', è: 'e', à: 'a', ü: 'u', ö: 'o' };
++
+ /** Turns an article title into a URL slug. */
+ export function slugify(title: string): string {
+-  return title.toLowerCase().replace(/ /g, '-');
++  const plain = title.toLowerCase().replace(/[éèàüö]/g, (letter) => PLAIN[letter] ?? letter);
++  const hyphenated = plain.replace(/[^a-z0-9]+/g, '-');
++  const trimmed = hyphenated.replace(/^-+|-+$/g, '');
++  return trimmed.slice(0, MAX_SLUG).replace(/-+$/g, '');
+ }

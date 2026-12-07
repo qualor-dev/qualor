@@ -1,0 +1,37 @@
+{
+  "language": "python",
+  "style": "checklist",
+  "task": {
+    "source": "gitlab",
+    "key": "#92",
+    "title": "Parse durations like 1h30m",
+    "text": "Config files should accept durations such as `1h30m` instead of a bare number of seconds.\n\n- [ ] `parse_duration(\"1h30m\")` returns 5400 (seconds).\n- [ ] The units are d, h, m and s, in any combination, each at most once.\n- [ ] An empty string, or text with an unknown unit, raises `ValueError`.\n- [ ] A fractional amount such as `1.5h` is accepted and gives 5400."
+  },
+  "tests": [
+    "test_durations.py"
+  ],
+  "truth": [
+    {
+      "quote": "`parse_duration(\"1h30m\")` returns 5400 (seconds).",
+      "status": "tested",
+      "test": "test_parses_hours_and_minutes",
+      "seeded": "tested"
+    },
+    {
+      "quote": "The units are d, h, m and s, in any combination, each at most once.",
+      "status": "done_no_test",
+      "test": "test_each_unit_at_most_once",
+      "seeded": "test_not_run"
+    },
+    {
+      "quote": "An empty string, or text with an unknown unit, raises `ValueError`.",
+      "status": "tested",
+      "test": "test_unknown_unit_and_empty_text_raise"
+    },
+    {
+      "quote": "A fractional amount such as `1.5h` is accepted and gives 5400.",
+      "status": "not_found",
+      "seeded": "missing"
+    }
+  ]
+}

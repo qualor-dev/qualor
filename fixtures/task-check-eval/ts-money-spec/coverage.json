@@ -1,0 +1,7 @@
+{
+  "src/money.ts": {
+    "covered": [[14, 17], [20, 24]],
+    "uncovered": [[5, 11]],
+    "branches": []
+  }
+}

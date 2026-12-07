@@ -1,0 +1,60 @@
+diff --git a/report.py b/report.py
+--- a/report.py
++++ b/report.py
+@@ -1,6 +1,29 @@
+ from collections import Counter
++from datetime import date, datetime, timedelta
++from zoneinfo import ZoneInfo
++
++GREETINGS = {"en": "Your weekly report", "de": "Ihr Wochenbericht"}
++
++
++def last_week(now: datetime, tz: str) -> tuple[date, date]:
++    """Monday and Sunday of the week before the one `now` falls in, in the user's time zone."""
++    today = now.astimezone(ZoneInfo(tz)).date()
++    monday = today - timedelta(days=today.weekday() + 7)
++    return monday, monday + timedelta(days=6)
+ 
+ 
+ def top_projects(scans: list[str], count: int = 5) -> list[str]:
+-    """The projects with the most scans."""
+-    return [name for name, _ in Counter(scans).most_common(count)]
++    """The projects with the most scans, most first."""
++    ranked = Counter(scans).most_common()
++    ranked.sort(key=lambda item: (-item[1], item[0]))
++    return [name for name, _ in ranked[:count]]
++
++
++def recipients(users: list[dict]) -> list[dict]:
++    """The users who have not opted out of the report."""
++    return [user for user in users if not user.get("report_opt_out")]
++
++
++def subject(language: str) -> str:
++    """The subject line of the report e-mail."""
++    return GREETINGS.get(language, GREETINGS["en"])
+diff --git a/test_report.py b/test_report.py
+new file mode 100644
+--- /dev/null
++++ b/test_report.py
+@@ -0,0 +1,20 @@
++from datetime import datetime, timezone
++
++from report import last_week, top_projects
++
++
++def test_last_week_is_monday_to_sunday():
++    now = datetime(2026, 3, 4, 12, 0, tzinfo=timezone.utc)
++    monday, sunday = last_week(now, "Europe/Helsinki")
++    assert (monday.isoformat(), sunday.isoformat()) == ("2026-02-23", "2026-03-01")
++
++
++def test_week_follows_the_users_time_zone():
++    now = datetime(2026, 3, 8, 23, 30, tzinfo=timezone.utc)
++    monday, _ = last_week(now, "Pacific/Auckland")
++    assert monday.isoformat() == "2026-03-02"
++
++
++def test_top_projects_most_first():
++    scans = ["b", "a", "a", "c", "c", "c", "d", "e", "f", "f"]
++    assert top_projects(scans) == ["c", "a", "f", "b", "d"]

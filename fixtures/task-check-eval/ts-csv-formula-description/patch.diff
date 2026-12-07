@@ -1,0 +1,42 @@
+diff --git a/src/csv.test.ts b/src/csv.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/csv.test.ts
+@@ -0,0 +1,18 @@
++import { describe, expect, it } from 'vitest';
++import { cell, toCsv } from './csv';
++
++describe('csv', () => {
++  it('prefixes formula cells with a quote', () => {
++    expect(cell('=1+1')).toBe("'=1+1");
++    expect(cell('@sum')).toBe("'@sum");
++  });
++
++  it('quotes cells with commas and doubles inner quotes', () => {
++    expect(cell('a,b')).toBe('"a,b"');
++    expect(cell('say "hi"')).toBe('"say ""hi"""');
++  });
++
++  it('writes the header first', () => {
++    expect(toCsv(['name'], [['Ada']])).toBe('name\nAda');
++  });
++});
+diff --git a/src/csv.ts b/src/csv.ts
+--- a/src/csv.ts
++++ b/src/csv.ts
+@@ -1,4 +1,12 @@
+-/** The rows as CSV. */
+-export function toCsv(rows: string[][]): string {
+-  return rows.map((row) => row.join(',')).join('\n');
++const FORMULA_START = /^[=+\-@]/;
++
++/** One cell as CSV text: formula-safe, quoted when it needs it. */
++export function cell(value: string): string {
++  const safe = FORMULA_START.test(value) ? `'${value}` : value;
++  return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
++}
++
++/** The rows as CSV: the header first, then one line for each row. */
++export function toCsv(header: string[], rows: string[][]): string {
++  return [header, ...rows].map((row) => row.map(cell).join(',')).join('\n');
+ }

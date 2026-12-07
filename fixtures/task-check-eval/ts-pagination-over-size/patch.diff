@@ -1,0 +1,67 @@
+diff --git a/src/pagination.test.ts b/src/pagination.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/pagination.test.ts
+@@ -0,0 +1,25 @@
++import { describe, expect, it } from 'vitest';
++import { limitOf, page, type Item } from './pagination';
++
++const items: Item[] = [1, 2, 3, 4, 5].map((n) => ({ id: n, createdAt: n * 10 }));
++
++describe('pagination', () => {
++  it('defaults to 25 and refuses a limit over 100', () => {
++    expect(limitOf(undefined)).toBe(25);
++    expect(limitOf('100')).toBe(100);
++    expect(() => limitOf('101')).toThrow(RangeError);
++    expect(() => limitOf('0')).toThrow(RangeError);
++    expect(() => limitOf('abc')).toThrow(RangeError);
++  });
++
++  it('ends with a null cursor on the last page', () => {
++    expect(page(items, 5).next).toBeNull();
++  });
++
++  it('returns the newest items first and a cursor for the next page', () => {
++    const first = page(items, 2);
++    expect(first.items.map((i) => i.id)).toEqual([5, 4]);
++    expect(first.next).not.toBeNull();
++    expect(page(items, 2, first.next ?? undefined).items.map((i) => i.id)).toEqual([3, 2]);
++  });
++});
+diff --git a/src/pagination.ts b/src/pagination.ts
+--- a/src/pagination.ts
++++ b/src/pagination.ts
+@@ -3,7 +3,30 @@
+   createdAt: number;
+ }
+ 
+-/** All the items, in the order they were stored. */
+-export function page(all: Item[]): Item[] {
+-  return all;
++export interface Page {
++  items: Item[];
++  next: string | null;
++}
++
++const DEFAULT_LIMIT = 25;
++const MAX_LIMIT = 100;
++
++/** The limit asked for: absent means DEFAULT_LIMIT, otherwise a whole number from 1 to MAX_LIMIT. */
++export function limitOf(raw: string | undefined): number {
++  if (raw === undefined) return DEFAULT_LIMIT;
++  const n = Number(raw);
++  if (!Number.isInteger(n) || n < 1 || n > MAX_LIMIT) {
++    throw new RangeError(`limit must be 1 to ${MAX_LIMIT}`);
++  }
++  return n;
++}
++
++/** One page of the items, newest first, after the cursor. */
++export function page(all: Item[], limit: number, cursor?: string): Page {
++  const sorted = [...all].sort((a, b) => b.createdAt - a.createdAt);
++  const start = cursor === undefined ? 0 : Number(Buffer.from(cursor, 'base64url').toString());
++  const items = sorted.slice(start, start + limit);
++  const end = start + items.length;
++  const next = end < sorted.length ? Buffer.from(String(end)).toString('base64url') : null;
++  return { items, next };
+ }

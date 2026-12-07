@@ -1,0 +1,7 @@
+{
+  "src/debounce.js": {
+    "covered": [[1, 10], [14, 14]],
+    "uncovered": [[11, 12]],
+    "branches": []
+  }
+}

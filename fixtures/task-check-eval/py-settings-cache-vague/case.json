@@ -1,0 +1,21 @@
+{
+  "language": "python",
+  "style": "vague",
+  "task": {
+    "source": "github",
+    "key": "#18",
+    "title": "Cache the settings file",
+    "text": "Load the settings file once and reuse it, instead of reading it on every call."
+  },
+  "tests": [
+    "test_settings.py"
+  ],
+  "truth": [
+    {
+      "quote": "Load the settings file once and reuse it, instead of reading it on every call.",
+      "status": "tested",
+      "test": "test_settings_file_is_read_once",
+      "seeded": "tested"
+    }
+  ]
+}

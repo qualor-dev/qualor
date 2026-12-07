@@ -89,7 +89,7 @@ export interface EvalCase {
   changes: SnapshotChange[];
 }
 
-type Fail = (message: string) => never;
+export type Fail = (message: string) => never;
 
 /** The order of two texts by their UTF-16 code units, as `<` compares them. */
 export const compareText = (a: string, b: string): number => {
@@ -108,7 +108,7 @@ interface CaseFile {
 const CASE_KEYS: readonly string[] = ['language', 'title', 'description', 'clean', 'expected'];
 const PROBLEM_KEYS: readonly string[] = ['category', 'path', 'lines'];
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isCategory = (value: unknown): value is AiCategory =>
@@ -174,7 +174,7 @@ function parseCaseFile(text: string, fail: Fail): CaseFile {
 }
 
 /** The text files under `dir`, by path with `/`; none when there is no such directory. */
-function readTree(dir: string): Map<string, string> {
+export function readTree(dir: string): Map<string, string> {
   const tree = new Map<string, string>();
   if (!existsSync(dir)) return tree;
   const files = readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -189,12 +189,12 @@ function readTree(dir: string): Map<string, string> {
 }
 
 /** A file that differs between base/ and head/, or is in only one of them. */
-interface Changed {
+export interface Changed {
   path: string;
   status: 'added' | 'deleted' | 'modified';
 }
 
-function changedFiles(base: ReadonlyMap<string, string>, head: ReadonlyMap<string, string>) {
+export function changedFiles(base: ReadonlyMap<string, string>, head: ReadonlyMap<string, string>) {
   const paths = [...new Set([...base.keys(), ...head.keys()])].sort(compareCodeUnits);
   return paths.flatMap((p): Changed[] => {
     const before = base.get(p);
@@ -206,7 +206,7 @@ function changedFiles(base: ReadonlyMap<string, string>, head: ReadonlyMap<strin
 }
 
 /** patch.diff cut into the piece of each file, by its `diff --git` line. */
-function piecesOf(patch: string, fail: Fail): Map<string, string> {
+export function piecesOf(patch: string, fail: Fail): Map<string, string> {
   const pieces = new Map<string, string>();
   const splitter = new DiffSplitter(MAX_SNAPSHOT_PATCH_BYTES, (header, bytes) => {
     if (bytes === null) fail(`patch.diff: the piece for ${header} is over the snapshot's limit`);
@@ -267,7 +267,7 @@ function applyRows(
  * Applies the patch of one file to its base/ lines, and compares what it makes with the head/ file
  * (null: no such file, as when the patch deletes it). The server's parser reads the patch.
  */
-function checkPatchOf(
+export function checkPatchOf(
   p: string,
   piece: string,
   base: readonly string[] | null,

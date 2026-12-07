@@ -1,0 +1,27 @@
+diff --git a/settings.py b/settings.py
+--- a/settings.py
++++ b/settings.py
+@@ -1,6 +1,8 @@
+ import json
++from functools import lru_cache
+ from pathlib import Path
+ 
+ 
++@lru_cache(maxsize=None)
+ def load_settings(path: str = "settings.json") -> dict:
+     return json.loads(Path(path).read_text(encoding="utf-8"))
+diff --git a/test_settings.py b/test_settings.py
+new file mode 100644
+--- /dev/null
++++ b/test_settings.py
+@@ -0,0 +1,10 @@
++from settings import load_settings
++
++
++def test_settings_file_is_read_once(tmp_path):
++    path = tmp_path / "settings.json"
++    path.write_text('{"a": 1}', encoding="utf-8")
++    load_settings.cache_clear()
++    first = load_settings(str(path))
++    path.write_text('{"a": 2}', encoding="utf-8")
++    assert load_settings(str(path)) is first

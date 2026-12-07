@@ -1,0 +1,41 @@
+{
+  "language": "typescript",
+  "style": "checklist",
+  "task": {
+    "source": "github",
+    "key": "#142",
+    "title": "Add a slugify helper for article URLs",
+    "text": "Article URLs are built from the title by hand in three places. We need one helper for it.\n\n- [ ] Lowercase the title and replace each run of non-alphanumeric characters with a single hyphen.\n- [ ] Trim hyphens from the start and end of the slug.\n- [ ] Cut the slug at 60 characters without leaving a trailing hyphen.\n- [ ] Turn accented letters into their plain form, so \"Café\" becomes \"cafe\".\n- [ ] Give a repeated title a numeric suffix: `my-post`, `my-post-2`, `my-post-3`."
+  },
+  "tests": [
+    "src/slug.test.ts"
+  ],
+  "truth": [
+    {
+      "quote": "Lowercase the title and replace each run of non-alphanumeric characters with a single hyphen.",
+      "status": "tested",
+      "test": "replaces runs of punctuation with one hyphen and trims the ends",
+      "seeded": "tested"
+    },
+    {
+      "quote": "Trim hyphens from the start and end of the slug.",
+      "status": "tested",
+      "test": "replaces runs of punctuation with one hyphen and trims the ends"
+    },
+    {
+      "quote": "Cut the slug at 60 characters without leaving a trailing hyphen.",
+      "status": "tested",
+      "test": "cuts at 60 characters without a trailing hyphen"
+    },
+    {
+      "quote": "Turn accented letters into their plain form, so \"Café\" becomes \"cafe\".",
+      "status": "partly_done",
+      "seeded": "partly"
+    },
+    {
+      "quote": "Give a repeated title a numeric suffix: `my-post`, `my-post-2`, `my-post-3`.",
+      "status": "not_found",
+      "seeded": "missing"
+    }
+  ]
+}

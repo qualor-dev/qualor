@@ -1,0 +1,30 @@
+{
+  "language": "python",
+  "style": "acceptance",
+  "task": {
+    "source": "jira",
+    "key": "OPS-118",
+    "title": "Mask email addresses in logs",
+    "text": "Support asked us to stop writing customers' addresses into the logs.\n\nAcceptance criteria\n- Email addresses in log messages are replaced by `***@domain`, keeping the domain; the test `test_mask_keeps_domain` shows it.\n- A message with no email address is left unchanged.\n- Legal has signed off the wording of the privacy notice."
+  },
+  "tests": [
+    "test_logmask.py"
+  ],
+  "truth": [
+    {
+      "quote": "Email addresses in log messages are replaced by `***@domain`, keeping the domain; the test `test_mask_keeps_domain` shows it.",
+      "status": "done_no_test",
+      "seeded": "named_test_missing"
+    },
+    {
+      "quote": "A message with no email address is left unchanged.",
+      "status": "tested",
+      "test": "test_message_without_email_is_unchanged"
+    },
+    {
+      "quote": "Legal has signed off the wording of the privacy notice.",
+      "status": "cant_check",
+      "seeded": "not_checkable"
+    }
+  ]
+}

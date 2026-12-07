@@ -1,0 +1,36 @@
+{
+  "language": "python",
+  "style": "acceptance",
+  "task": {
+    "source": "jira",
+    "key": "BILL-77",
+    "title": "Late fee on overdue invoices",
+    "text": "As a finance user I want overdue invoices to carry a late fee, so that we stop chasing small amounts by hand.\n\nAcceptance criteria:\n1. An invoice that is more than 30 days past its due date gets a late fee of 2% of the unpaid amount.\n2. The late fee is added once, however often the job runs, and never to a paid invoice.\n3. The fee is shown as its own line on the invoice.\n4. An invoice flagged `fee_exempt` never gets a late fee."
+  },
+  "tests": [
+    "test_billing.py"
+  ],
+  "truth": [
+    {
+      "quote": "An invoice that is more than 30 days past its due date gets a late fee of 2% of the unpaid amount.",
+      "status": "tested",
+      "test": "test_fee_after_30_days",
+      "seeded": "tested"
+    },
+    {
+      "quote": "The late fee is added once, however often the job runs, and never to a paid invoice.",
+      "status": "partly_done",
+      "seeded": "partly"
+    },
+    {
+      "quote": "The fee is shown as its own line on the invoice.",
+      "status": "tested",
+      "test": "test_fee_is_its_own_line"
+    },
+    {
+      "quote": "An invoice flagged `fee_exempt` never gets a late fee.",
+      "status": "done_no_test",
+      "seeded": "no_test"
+    }
+  ]
+}

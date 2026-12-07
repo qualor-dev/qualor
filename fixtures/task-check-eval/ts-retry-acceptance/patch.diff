@@ -1,0 +1,90 @@
+diff --git a/src/backoff.test.ts b/src/backoff.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/backoff.test.ts
+@@ -0,0 +1,11 @@
++import { describe, expect, it } from 'vitest';
++
++// The wait the backoff is meant to give, written out to compare against.
++const expected = (retry: number, jitter: number): number => 2 ** retry * 1000 + jitter;
++
++describe('backoff', () => {
++  it('waits 2^n seconds plus jitter', () => {
++    expect(expected(1, 0)).toBe(2000);
++    expect(expected(3, 250)).toBe(8250);
++  });
++});
+diff --git a/src/backoff.ts b/src/backoff.ts
+new file mode 100644
+--- /dev/null
++++ b/src/backoff.ts
+@@ -0,0 +1,4 @@
++/** The wait before retry number `retry` (1, 2, 3): 2^retry seconds plus up to 500 ms of jitter. */
++export function delayMs(retry: number, random: () => number = Math.random): number {
++  return 2 ** retry * 1000 + Math.floor(random() * 500);
++}
+diff --git a/src/deliver.test.ts b/src/deliver.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/deliver.test.ts
+@@ -0,0 +1,28 @@
++import { describe, expect, it, vi } from 'vitest';
++import { deliver } from './deliver';
++
++const noSleep = async (): Promise<void> => {};
++const noDelay = (): number => 0;
++
++describe('deliver', () => {
++  it('retries a 503 up to three times then gives up', async () => {
++    const send = vi.fn(async () => ({ status: 503 }));
++    expect(await deliver(send, 'x', noSleep, noDelay)).toBe(503);
++    expect(send).toHaveBeenCalledTimes(4);
++  });
++
++  it('retries a network error', async () => {
++    const send = vi
++      .fn<() => Promise<{ status: number }>>()
++      .mockRejectedValueOnce(new Error('reset'))
++      .mockResolvedValue({ status: 200 });
++    expect(await deliver(send, 'x', noSleep, noDelay)).toBe(200);
++    expect(send).toHaveBeenCalledTimes(2);
++  });
++
++  it('does not retry a 404', async () => {
++    const send = vi.fn(async () => ({ status: 404 }));
++    expect(await deliver(send, 'x', noSleep, noDelay)).toBe(404);
++    expect(send).toHaveBeenCalledTimes(1);
++  });
++});
+diff --git a/src/deliver.ts b/src/deliver.ts
+--- a/src/deliver.ts
++++ b/src/deliver.ts
+@@ -1,6 +1,25 @@
++import { delayMs } from './backoff';
++
+ export type Send = (body: string) => Promise<{ status: number }>;
+ 
+-/** Sends the body once. */
+-export async function deliver(send: Send, body: string): Promise<number> {
+-  return (await send(body)).status;
++const MAX_RETRIES = 3;
++
++/** Sends the body; a network error or a 5xx answer is tried again, up to MAX_RETRIES times. */
++export async function deliver(
++  send: Send,
++  body: string,
++  sleep: (ms: number) => Promise<void>,
++  delay: (retry: number) => number = delayMs,
++): Promise<number> {
++  for (let retry = 1; ; retry += 1) {
++    let status = 0;
++    try {
++      status = (await send(body)).status;
++    } catch {
++      status = 0;
++    }
++    const failed = status === 0 || status >= 500;
++    if (!failed || retry > MAX_RETRIES) return status;
++    await sleep(delay(retry));
++  }
+ }

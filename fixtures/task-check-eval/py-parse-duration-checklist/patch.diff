@@ -1,0 +1,50 @@
+diff --git a/durations.py b/durations.py
+--- a/durations.py
++++ b/durations.py
+@@ -1,3 +1,22 @@
++import re
++
++UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
++PART = re.compile(r"(\d+)([dhms])")
++
++
++def _check_unique(parts: list[tuple[str, str]]) -> None:
++    seen = [u for _, u in parts]
++    if len(set(seen)) != len(seen):
++        raise ValueError("a unit may appear once")
++
++
+ def parse_duration(text: str) -> int:
+-    """Seconds in a number of seconds."""
+-    return int(text)
++    """Seconds in a duration such as 1h30m."""
++    text = text.strip()
++    if text.isdigit():
++        return int(text)
++    parts = PART.findall(text)
++    if not parts or "".join(n + u for n, u in parts) != text:
++        raise ValueError(f"not a duration: {text!r}")
++    _check_unique(parts)
++    return sum(int(n) * UNITS[u] for n, u in parts)
+diff --git a/test_durations.py b/test_durations.py
+new file mode 100644
+--- /dev/null
++++ b/test_durations.py
+@@ -0,0 +1,17 @@
++import pytest
++
++from durations import UNITS, parse_duration
++
++
++def test_parses_hours_and_minutes():
++    assert parse_duration("1h30m") == 5400
++
++
++def test_each_unit_at_most_once():
++    assert sorted(UNITS) == ["d", "h", "m", "s"]
++
++
++def test_unknown_unit_and_empty_text_raise():
++    for text in ("5x", ""):
++        with pytest.raises(ValueError):
++            parse_duration(text)

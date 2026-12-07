@@ -1,0 +1,54 @@
+diff --git a/src/money.test.ts b/src/money.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/money.test.ts
+@@ -0,0 +1,17 @@
++import { describe, expect, it } from 'vitest';
++import { formatCents, invoiceTotal } from './money';
++
++describe('money', () => {
++  it('adds the lines as whole cents', () => {
++    expect(invoiceTotal([1999, 1], 0)).toBe(2000);
++  });
++
++  it('never lets the total go below zero', () => {
++    expect(invoiceTotal([500, 300], 2000)).toBe(0);
++  });
++
++  it('formats cents with two decimals and a dot', () => {
++    expect(formatCents(1250)).toBe('12.50');
++    expect(formatCents(5)).toBe('0.05');
++  });
++});
+diff --git a/src/money.ts b/src/money.ts
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -1,7 +1,25 @@
+ /** Money is whole cents. */
+ export type Cents = number;
+ 
+-/** The invoice total: the sum of the lines. */
+-export function invoiceTotal(lines: Cents[]): Cents {
+-  return lines.reduce((sum, line) => sum + line, 0);
++/** Applies a percentage discount (0-100) to an amount, rounding half to even to the nearest cent. */
++export function discounted(amount: Cents, percent: number): Cents {
++  const exact = (amount * (100 - percent)) / 100;
++  const floor = Math.floor(exact);
++  const diff = exact - floor;
++  if (diff > 0.5) return floor + 1;
++  if (diff < 0.5) return floor;
++  return floor % 2 === 0 ? floor : floor + 1;
++}
++
++/** The invoice total: the sum of the lines less the discount, never below zero. */
++export function invoiceTotal(lines: Cents[], discountCents: Cents): Cents {
++  const subtotal = lines.reduce((sum, line) => sum + line, 0);
++  return Math.max(0, subtotal - discountCents);
++}
++
++/** 1250 becomes "12.50". */
++export function formatCents(amount: Cents): string {
++  const whole = Math.floor(amount / 100);
++  const part = String(amount % 100).padStart(2, '0');
++  return `${whole}.${part}`;
+ }
