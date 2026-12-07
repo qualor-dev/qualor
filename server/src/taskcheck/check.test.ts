@@ -154,6 +154,7 @@ function verifyIo(
     },
     storedText: (path) => Promise.resolve(texts[path] ?? null),
     changedLines: () => null,
+    excluded: () => false,
     facts: (paths) => {
       asked.push([...paths]);
       return Promise.resolve(

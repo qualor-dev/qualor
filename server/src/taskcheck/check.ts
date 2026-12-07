@@ -15,6 +15,7 @@ export interface VerifyIo {
   /** The head file's text as the snapshot stores it, never masked or sent; null when it has none. */
   storedText(path: string): Promise<string | null>;
   changedLines: VerifyInput['changedLines'];
+  excluded: VerifyInput['excluded'];
   /** Asked once, for the cited code and test paths. */
   facts(paths: readonly string[]): Promise<ReadonlyMap<string, FileFacts>>;
   coverageKnown: boolean;
@@ -348,6 +349,7 @@ export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
     claims,
     snapshotText: verify.snapshotText,
     changedLines: verify.changedLines,
+    excluded: verify.excluded,
     facts,
     coverageKnown: verify.coverageKnown,
   });

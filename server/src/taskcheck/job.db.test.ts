@@ -162,8 +162,10 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
     error: (...args: unknown[]) => void logged.push(['error', ...args]),
   };
 
-  /** AI review on, and Task check on unless `taskCheck` is false, with these budgets. */
-  const reviewOn = (o: { taskCheck?: boolean; budgets?: Partial<ReviewBudgets> } = {}) =>
+  /** AI review on, and Task check on unless `taskCheck` is false, with these budgets and excluded paths. */
+  const reviewOn = (
+    o: { taskCheck?: boolean; budgets?: Partial<ReviewBudgets>; excludePaths?: string[] } = {},
+  ) =>
     switchReviewOn(h.ctx.db, {
       secretKey: h.ctx.config.secretKey,
       fake: llm,
@@ -171,6 +173,7 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
       userId: h.ctx.adminId,
       taskCheck: o.taskCheck ?? true,
       ...(o.budgets === undefined ? {} : { budgets: o.budgets }),
+      ...(o.excludePaths === undefined ? {} : { over: { excludePaths: o.excludePaths } }),
     });
   /**
    * The organisation switches AI review off (and Task check with it), or only Task check;
@@ -470,6 +473,30 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
       requirementsTotal: 1,
       doneNoTest: 1,
     });
+  });
+
+  it('a citation of a path the AI settings exclude is dropped, as the tools never read it', async () => {
+    await reviewOn({ excludePaths: ['src/cart.ts'] });
+    const mr = mergeRequest();
+    const analysisId = await analysisOf(mr);
+    await snapshotOf(analysisId, mr);
+    const from = llm.requests.length;
+    // The trace cites the excluded file all the same.
+    answering(2, CHECKED);
+    expect(await runReviews()).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
+      status: 'done',
+      requirementsTotal: 1,
+      notFound: 1,
+      doneNoTest: 0,
+    });
+    expect(check.rows).toMatchObject([
+      { id: 'r1', status: 'not_found', code: [], notes: ['code_not_found'] },
+    ]);
+    // Nothing the reviewers may read changed.
+    expect(await runOf(analysisId)).toMatchObject({ status: 'skipped', reason: 'empty_diff' });
   });
 
   it('a failed check never touches the review', async () => {

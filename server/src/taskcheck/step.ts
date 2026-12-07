@@ -3,7 +3,12 @@ import { eq } from 'drizzle-orm';
 import type { Executor } from '../db/client';
 import { pgErrorCode } from '../db/errors';
 import { branches } from '../db/schema';
-import { providerApiKey, type StoredLlmSettings, type StoredProvider } from '../llm/settings';
+import {
+  excludedPathMatcher,
+  providerApiKey,
+  type StoredLlmSettings,
+  type StoredProvider,
+} from '../llm/settings';
 import type { ReviewJobDeps } from '../review/job';
 import type { Running } from '../review/job-start';
 import { settingsNow, type SettingsNow } from '../review/job-stop';
@@ -360,6 +365,7 @@ async function checkOutcome(
           return stored.kind === 'text' ? stored.text : null;
         },
         changedLines: built.changedLines,
+        excluded: excludedPathMatcher(settings.excludePaths),
         facts: (paths) => branchFileFacts(db, check.branchId, check.analysisId, paths),
         coverageKnown: await analysisHasCoverage(db, check.branchId, check.analysisId),
       },

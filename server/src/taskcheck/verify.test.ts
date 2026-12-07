@@ -44,6 +44,7 @@ function input(over: Partial<VerifyInput> = {}, coverage: FileCoverage | null = 
       );
     },
     changedLines: () => null,
+    excluded: () => false,
     facts,
     coverageKnown: true,
     ...over,
@@ -285,6 +286,17 @@ describe('verifyClaims', () => {
     expect(lines[0]).toBe(`${'x'.repeat(MAX_EXCERPT_LINE_CHARS - 1)}…`);
     expect(lines[1]).toBe(`${'\u{1F600}'.repeat(MAX_EXCERPT_LINE_CHARS - 1)}…`);
     expect(lines.slice(2)).toEqual(Array.from({ length: 18 }, (_, i) => `code ${i + 3}`));
+  });
+
+  it('a citation of a path the AI settings exclude is dropped: the model cannot have read it', async () => {
+    const row = await one({ excluded: (path) => path === 'src/a.ts' });
+    expect(row.code).toEqual([]);
+    expect(row.status).toBe('not_found');
+    expect(row.notes).toEqual(['code_not_found']);
+    // The others are kept.
+    const kept = await one({ excluded: (path) => path === 'src/other.ts' });
+    expect(kept.code).toHaveLength(1);
+    expect(kept.status).toBe('tested');
   });
 
   it('inChange follows the changed lines', async () => {

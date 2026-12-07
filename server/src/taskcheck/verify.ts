@@ -21,6 +21,8 @@ export interface VerifyInput {
   snapshotText(path: string): Promise<{ stored: string; masked: MaskedText } | null>;
   /** The lines the snapshot's change added or changed in the file; null where none is known. */
   changedLines(path: string): ReadonlySet<number> | null;
+  /** A path the AI settings exclude (`excludePaths`): the tools never read it, so no code there counts. */
+  excluded(path: string): boolean;
   /** The cited code and test paths, as the check's analysis scanned them. */
   facts: ReadonlyMap<string, FileFacts>;
   coverageKnown: boolean;
@@ -211,6 +213,8 @@ async function verifyClaim(
 ): Promise<StoredRow> {
   const code: StoredRow['code'] = [];
   for (const cited of claim.code) {
+    // The model cannot have read code its tools refuse to read.
+    if (input.excluded(cited.path)) continue;
     const file = await snapshot(cited.path);
     if (file === null || cited.endLine > file.masked.lineCount) continue;
     const facts = input.facts.get(cited.path);
