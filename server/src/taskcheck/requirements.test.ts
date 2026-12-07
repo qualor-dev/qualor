@@ -48,7 +48,7 @@ const task = (key: string, text: string, sha256 = `sha-${key}`): TaskText => ({
   source: key === '' ? 'description' : 'task',
 });
 
-const base = { tokenBudget: 9000, providerKey: null, deadline: 0 };
+const base = { tokenBudget: 9000, providerKey: null, deadline: 0, ids: null };
 
 describe('listRequirements', () => {
   it('a quote not in the task is dropped and counted', async () => {
@@ -131,6 +131,7 @@ describe('listRequirements', () => {
       ...base,
       tasks: [task('A-1', 'Names must not be empty.', 'same')],
       previous,
+      ids: previous,
       previousShas: new Map([['A-1', 'same']]),
       converse,
     });
@@ -162,6 +163,7 @@ describe('listRequirements', () => {
         task('', 'Describe it', 'd'),
       ],
       previous,
+      ids: previous,
       previousShas: new Map([
         ['A-1', 'old-sha'],
         ['', 'd'],
@@ -177,6 +179,58 @@ describe('listRequirements', () => {
       ['r7', ''],
     ]);
     expect(result.requirements.nextId).toBe(9);
+  });
+
+  it('ids come from the given listing, and nextId from the larger of the two', async () => {
+    // The listing Check again kept: its quotes give their ids back, whatever the order.
+    const ids: StoredRequirements = {
+      items: [
+        { id: 'r1', task: 'A-1', text: 'One', quote: 'First thing' },
+        { id: 'r2', task: 'A-1', text: 'Two', quote: 'Second thing' },
+        { id: 'r3', task: 'A-1', text: 'Three', quote: 'Third thing' },
+      ],
+      more: false,
+      dropped: 0,
+      nextId: 4,
+    };
+    const answers = (nextId: number) => ({
+      items: [] as StoredRequirements['items'],
+      more: false,
+      dropped: 0,
+      nextId,
+    });
+    const run = async (previous: StoredRequirements | null) => {
+      const { converse } = scripted([
+        answer([
+          { text: 'Three', quote: 'Third  thing' },
+          { text: 'Brand new', quote: 'Brand new' },
+          { text: 'One', quote: 'First thing' },
+        ]),
+      ]);
+      return listRequirements({
+        ...base,
+        tasks: [task('A-1', 'First thing. Second thing. Third thing. Brand new.', 'new')],
+        previous,
+        ids,
+        previousShas: new Map(),
+        converse,
+      });
+    };
+    const kept = await run(null);
+    expect(kept.kind === 'listed' && kept.requirements.items.map((i) => i.id)).toEqual([
+      'r3',
+      'r4',
+      'r1',
+    ]);
+    expect(kept.kind === 'listed' && kept.requirements.nextId).toBe(5);
+    // A previous done check that numbered further on wins.
+    const further = await run(answers(9));
+    expect(further.kind === 'listed' && further.requirements.items.map((i) => i.id)).toEqual([
+      'r3',
+      'r9',
+      'r1',
+    ]);
+    expect(further.kind === 'listed' && further.requirements.nextId).toBe(10);
   });
 
   it('two bad answers end in bad_answer', async () => {
@@ -231,6 +285,7 @@ describe('listRequirements', () => {
         task('B-2', 'Second thing', 'edited'),
       ],
       previous,
+      ids: previous,
       previousShas: new Map([
         ['A-1', 'same'],
         ['B-2', 'old'],
@@ -265,6 +320,7 @@ describe('listRequirements', () => {
         task('B-2', 'Second thing', 'edited'),
       ],
       previous,
+      ids: previous,
       previousShas: new Map([
         ['A-1', 'same'],
         ['B-2', 'old'],

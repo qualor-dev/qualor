@@ -487,7 +487,9 @@ export type CheckRequest =
 /**
  * A check "Check again" starts afresh (R2, K36): waiting for its own job, of no run (the run's end
  * no longer ends it), with every result, end, start and spend of the earlier check cleared. What
- * the earlier check spent stays in its `llm_requests` rows, which the day's budget counts.
+ * the earlier check spent stays in its `llm_requests` rows, which the day's budget counts. The
+ * requirements listing is kept, so that the next listing takes its ids from it (K49); the view
+ * hides it until the check is finished (view.ts).
  */
 const AFRESH = {
   status: 'waiting',
@@ -498,7 +500,6 @@ const AFRESH = {
   headSha: null,
   diffDigest: null,
   sources: null,
-  requirements: null,
   rows: null,
   outside: null,
   requirementsTotal: 0,

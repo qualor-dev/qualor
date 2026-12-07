@@ -41,7 +41,7 @@ import {
   type WaitingEnd,
 } from './runs';
 import { taskCheckActive, taskCheckOf } from './settings';
-import { previousDoneTaskCheck } from './view';
+import { newestListing, previousDoneTaskCheck } from './view';
 
 /*
  * The task check's step (TC-4, R1): in the `ai-review` job before the reviewers (`taskCheckStep`),
@@ -335,10 +335,12 @@ async function checkOutcome(
     const previous = await previousDoneTaskCheck(db, check.branchId, check.id, {
       warn: (message) => deps.logger.warn({ checkId: check.id }, message),
     });
+    const ids = await newestListing(db, check.branchId);
     const start = {
       sources,
       jiraTicked: allowedJiraProjects.length > 0,
       previous,
+      ids,
       share: taskCheckAllowance(io.perReview),
       tokenBudget: allowance,
     };

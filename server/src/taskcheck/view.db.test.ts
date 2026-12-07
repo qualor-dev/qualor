@@ -4,7 +4,7 @@ import { createTestDatabase, type TestDatabase } from '../../test/db';
 import { first } from '../db/rows';
 import { analyses, branches, organizations, projects, taskChecks } from '../db/schema';
 import type { StoredRequirements, StoredRow, StoredSources } from './stored';
-import { loadTaskCheck, newestTaskCheck, previousDoneTaskCheck } from './view';
+import { loadTaskCheck, newestListing, newestTaskCheck, previousDoneTaskCheck } from './view';
 
 const SOURCES: StoredSources = {
   subject: 'tasks',
@@ -154,6 +154,65 @@ describe('task check reader', () => {
       analysisId: newer,
       status: 'waiting',
     });
+  });
+
+  it('a check waiting after Check again shows no requirements', async () => {
+    const own = first(
+      await t.db
+        .insert(branches)
+        .values({ projectId, kind: 'merge_request', name: '9' })
+        .returning(),
+    ).id;
+    const analysisId = await newAnalysis();
+    await t.db.insert(taskChecks).values({
+      projectId,
+      branchId: own,
+      analysisId,
+      status: 'waiting',
+      requirements: REQUIREMENTS,
+    });
+    // The listing is kept on the row for the ids, and shown for no state but a finished check.
+    expect(await loadTaskCheck(t.db, analysisId)).toMatchObject({
+      status: 'waiting',
+      requirements: null,
+    });
+    expect(await newestListing(t.db, own)).toEqual(REQUIREMENTS);
+    for (const status of ['running', 'superseded'] as const) {
+      await t.db.update(taskChecks).set({ status }).where(eq(taskChecks.analysisId, analysisId));
+      expect((await loadTaskCheck(t.db, analysisId))?.requirements).toBeNull();
+    }
+    await t.db
+      .update(taskChecks)
+      .set({ status: 'failed', reason: 'bad_answer' })
+      .where(eq(taskChecks.analysisId, analysisId));
+    expect((await loadTaskCheck(t.db, analysisId))?.requirements).toEqual(REQUIREMENTS);
+  });
+
+  it('newestListing takes the listing of the newest check that holds one, of any status', async () => {
+    const own = first(
+      await t.db
+        .insert(branches)
+        .values({ projectId, kind: 'merge_request', name: '10' })
+        .returning(),
+    ).id;
+    expect(await newestListing(t.db, own)).toBeNull();
+    const listing = (nextId: number): StoredRequirements => ({ ...REQUIREMENTS, nextId });
+    const check = async (status: 'done' | 'running' | 'waiting', requirements: unknown) =>
+      t.db.insert(taskChecks).values({
+        projectId,
+        branchId: own,
+        analysisId: await newAnalysis(),
+        status,
+        requirements,
+      });
+    await check('done', listing(3));
+    await check('running', listing(5));
+    // The newest holds none: the one before it gives the ids.
+    await check('waiting', null);
+    expect(await newestListing(t.db, own)).toEqual(listing(5));
+    // One that does not parse is no listing.
+    await check('waiting', 5);
+    expect(await newestListing(t.db, own)).toBeNull();
   });
 
   it("previousDoneTaskCheck takes the branch's check that was done last, but the one given", async () => {

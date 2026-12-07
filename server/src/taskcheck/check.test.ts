@@ -170,6 +170,8 @@ async function input(over: Partial<CheckInput> = {}): Promise<CheckInput> {
     sources: read({ tasks: [task('#12', 'Users must be able to export as CSV.')] }),
     jiraTicked: false,
     previous: null,
+    // Where ids come from: the previous check's listing, unless the test says otherwise.
+    ids: over.previous?.requirements ?? null,
     context: await theContext(),
     diffDigest: DIGEST,
     verify: verifyIo(),
@@ -602,6 +604,7 @@ describe('runTaskCheck', () => {
       sources: read({ tasks: [task('#12', 'Users must be able to export as CSV.')] }),
       jiraTicked: false,
       previous: null,
+      ids: null,
       share: 40_000,
       tokenBudget: 40_000,
     };

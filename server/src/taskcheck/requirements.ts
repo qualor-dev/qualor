@@ -83,12 +83,17 @@ function cleanItems(raw: unknown[], task: TaskText): { kept: Omit<Item, 'id'>[];
 /**
  * The requirements of the tasks, each with a quote the task contains. A task whose sha256 is the
  * previous check's keeps its items; the others are listed by one `task-requirements` call each.
- * Ids are stable per merge request (R5): a reused item keeps its id, a new item takes the id of a
- * previous item with the same whitespace-normalised quote, and any other gets `r<nextId>`.
+ * Ids are stable per merge request (R5, K49): a reused item keeps its id, a new item takes the id
+ * of an item of `ids` with the same whitespace-normalised quote that no kept item uses, and any
+ * other gets `r<nextId>`, counted from the larger `nextId` of `ids` and `previous`. `ids` is the
+ * branch's newest listing, which Check again keeps; `previous`, the previous done check's, is the
+ * source of reuse.
  */
 export async function listRequirements(input: {
   tasks: readonly TaskText[];
   previous: StoredRequirements | null;
+  /** Where ids and nextId come from (K49); `previous` stays the source of reuse. */
+  ids: StoredRequirements | null;
   previousShas: ReadonlyMap<string, string>;
   converse: Converse;
   tokenBudget: number;
@@ -154,12 +159,12 @@ export async function listRequirements(input: {
   // Ids a previous item had, by its quote, that no kept item has used yet.
   const free = new Map<string, string[]>();
   const used = new Set(chosen.flatMap((entry) => (entry.id === null ? [] : [entry.id])));
-  for (const old of previous?.items ?? []) {
+  for (const old of input.ids?.items ?? []) {
     if (used.has(old.id)) continue;
     const key = normalizeWs(old.quote);
     free.set(key, [...(free.get(key) ?? []), old.id]);
   }
-  let nextId = previous?.nextId ?? 1;
+  let nextId = Math.max(input.ids?.nextId ?? 1, previous?.nextId ?? 1);
   const items = chosen.map(({ id, item }): Item => {
     if (id !== null) return { id, ...item };
     const taken = free.get(normalizeWs(item.quote))?.shift();

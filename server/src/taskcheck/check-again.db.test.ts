@@ -99,6 +99,8 @@ const TRACED = JSON.stringify({
   ],
   outside: [],
 });
+/** The listing the check of CHECKED leaves, which Check again keeps for the ids (K49). */
+const KEPT = { items: [{ id: 'r1' }], nextId: 2 };
 /** The check's two answers; the reviewers find nothing. */
 const CHECKED: ReviewScript = { 'task-requirements': LISTED, 'task-trace': TRACED };
 
@@ -359,7 +361,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       headSha: null,
       diffDigest: null,
       sources: null,
-      requirements: null,
+      requirements: KEPT,
       rows: null,
       outside: null,
       requirementsTotal: 0,
@@ -417,6 +419,119 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
     // The review run is as it was; the check's end is decorated.
     expect(await runOf(newer)).toEqual(run);
     expect(await decorationsOf(newer)).toHaveLength(1);
+  });
+
+  /** An issue of three sentences, each of which a requirement quotes, and what a listing of them says. */
+  const SENTENCES = {
+    a: 'Alpha rule applies.',
+    b: 'Bravo rule applies.',
+    c: 'Charlie rule applies.',
+    d: 'Delta rule applies.',
+  };
+  const listingOf = (...keys: (keyof typeof SENTENCES)[]) =>
+    JSON.stringify({
+      requirements: keys.map((key) => ({ text: `The ${key} rule`, quote: SENTENCES[key] })),
+    });
+  /** The trace of requirements r1 to r<count>: each done in the added file, with no test. */
+  const tracedTo = (count: number) =>
+    JSON.stringify({
+      rows: Array.from({ length: count }, (_, index) => ({
+        id: `r${index + 1}`,
+        status: 'done_no_test',
+        code: [{ path: 'src/cart.ts', startLine: 1, endLine: 5 }],
+        tests: [],
+        reason: 'The loop adds every item.',
+      })),
+      outside: [],
+    });
+  const issueSaying = (...keys: (keyof typeof SENTENCES)[]): typeof ISSUE => ({
+    ...ISSUE,
+    description: keys.map((key) => SENTENCES[key]).join(' '),
+  });
+  const idsByQuote = (check: { requirements: unknown }) =>
+    Object.fromEntries(
+      (check.requirements as { items: { id: string; quote: string }[] }).items.map((item) => [
+        item.quote,
+        item.id,
+      ]),
+    );
+
+  it("Check again keeps the requirement ids when the reset check was the merge request's only done check", async () => {
+    const mr = mergeRequest({ closesIssues: [issueSaying('a', 'b', 'c')] });
+    const analysisId = await analysisOf(mr);
+    await snapshotOf(analysisId, mr);
+    answering(4, {
+      'task-requirements': listingOf('a', 'b', 'c'),
+      'task-trace': tracedTo(3),
+    });
+    expect(await runJobs()).toBe(1);
+    const done = await checkOf(analysisId);
+    expect(done).toMatchObject({ status: 'done' });
+    expect(done.requirements).toMatchObject({ nextId: 4 });
+    expect(idsByQuote(done)).toEqual({
+      [SENTENCES.a]: 'r1',
+      [SENTENCES.b]: 'r2',
+      [SENTENCES.c]: 'r3',
+    });
+
+    // The task changes, and the model lists the three quotes in another order and a new one.
+    gitlab.updateMergeRequest(GITLAB_PROJECT, mr, {
+      closesIssues: [issueSaying('a', 'b', 'c', 'd')],
+    });
+    expect(await checkAgain(done.branchId)).toBe('queued');
+    // The reset keeps the listing for the ids; the card never shows it.
+    expect(idsByQuote(await checkOf(analysisId))).toEqual(idsByQuote(done));
+    const from = llm.requests.length;
+    answering(2, {
+      'task-requirements': listingOf('c', 'a', 'd', 'b'),
+      'task-trace': tracedTo(4),
+    });
+    expect(await runJobs()).toBe(1);
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    const again = await checkOf(analysisId);
+    expect(again).toMatchObject({ status: 'done', requirementsTotal: 4 });
+    expect(idsByQuote(again)).toEqual({
+      [SENTENCES.a]: 'r1',
+      [SENTENCES.b]: 'r2',
+      [SENTENCES.c]: 'r3',
+      [SENTENCES.d]: 'r4',
+    });
+    expect(again.requirements).toMatchObject({ nextId: 5 });
+  });
+
+  it('a push after Check again, before its check ran, keeps the ids', async () => {
+    const mr = mergeRequest({ closesIssues: [issueSaying('a', 'b', 'c')] });
+    const older = await analysisOf(mr, 1);
+    await snapshotOf(older, mr);
+    answering(4, {
+      'task-requirements': listingOf('a', 'b', 'c'),
+      'task-trace': tracedTo(3),
+    });
+    expect(await runJobs()).toBe(1);
+    const done = await checkOf(older);
+    expect(done).toMatchObject({ status: 'done' });
+
+    // Check again resets the check, and a push supersedes it before it ran.
+    expect(await checkAgain(done.branchId)).toBe('queued');
+    const newer = await analysisOf(mr, 2);
+    await snapshotOf(newer, mr);
+    const from = llm.requests.length;
+    // The review of an unchanged change is skipped: the check's two calls are all.
+    answering(2, {
+      'task-requirements': listingOf('c', 'a', 'b'),
+      'task-trace': tracedTo(3),
+    });
+    await runJobs();
+    expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
+    expect(await checkOf(older)).toMatchObject({ status: 'superseded' });
+    const next = await checkOf(newer);
+    expect(next).toMatchObject({ status: 'done', requirementsTotal: 3 });
+    expect(idsByQuote(next)).toEqual({
+      [SENTENCES.a]: 'r1',
+      [SENTENCES.b]: 'r2',
+      [SENTENCES.c]: 'r3',
+    });
+    expect(next.requirements).toMatchObject({ nextId: 4 });
   });
 
   it('Check again on an analysis reviewed while Task check was off makes its check, of no run', async () => {
@@ -687,7 +802,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
     expect(await checkOf(analysisId)).toMatchObject({
       status: 'failed',
       reason: 'internal',
-      requirements: null,
+      requirements: KEPT,
       rows: null,
       modelCalls: 1,
     });
@@ -916,7 +1031,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       reason: 'no_snapshot',
       detail: null,
       sources: null,
-      requirements: null,
+      requirements: KEPT,
       rows: null,
       modelCalls: 2,
     });
@@ -946,7 +1061,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       status: 'skipped',
       reason: 'inactive',
       detail: 'task_check_off',
-      requirements: null,
+      requirements: KEPT,
       rows: null,
       modelCalls: 2,
     });
@@ -984,7 +1099,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       reason: null,
       detail: null,
       sources: null,
-      requirements: null,
+      requirements: KEPT,
       rows: null,
       modelCalls: 2,
     });
@@ -1014,7 +1129,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       status: 'skipped',
       reason: 'inactive',
       detail: 'review_disabled',
-      requirements: null,
+      requirements: KEPT,
       rows: null,
       modelCalls: 2,
     });
@@ -1061,7 +1176,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       status: 'skipped',
       reason: 'inactive',
       detail: 'provider_changed',
-      requirements: null,
+      requirements: KEPT,
       rows: null,
       modelCalls: 2,
     });
@@ -1097,7 +1212,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
       status: 'failed',
       reason: 'internal',
       detail: null,
-      requirements: null,
+      requirements: KEPT,
       rows: null,
     });
     expect(check.startedAt).not.toBeNull();

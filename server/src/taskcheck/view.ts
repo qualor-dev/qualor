@@ -1,4 +1,4 @@
-import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Executor } from '../db/client';
 import { branches, taskChecks, type TaskCheckStatus } from '../db/schema';
 import {
@@ -53,6 +53,9 @@ function readRows(stored: unknown, logger: ViewLogger | undefined, checkId: stri
   return rows;
 }
 
+/** A check that is not finished shows no listing: a reset one keeps its own for the ids (K49). */
+const LISTING_HIDDEN: readonly TaskCheckStatus[] = ['waiting', 'running', 'superseded'];
+
 function viewOf(row: CheckRow, logger: ViewLogger | undefined): TaskCheckView {
   const sources = storedSourcesSchema.safeParse(row.sources);
   const requirements = storedRequirementsSchema.safeParse(row.requirements);
@@ -70,7 +73,8 @@ function viewOf(row: CheckRow, logger: ViewLogger | undefined): TaskCheckView {
     requestedBy: row.requestedBy,
     finishedAt: row.finishedAt,
     sources: sources.success ? sources.data : null,
-    requirements: requirements.success ? requirements.data : null,
+    requirements:
+      requirements.success && !LISTING_HIDDEN.includes(row.status) ? requirements.data : null,
     rows,
     outside: outside.success ? outside.data : [],
     counts: rowCounts(rows),
@@ -129,4 +133,24 @@ export async function previousDoneTaskCheck(
     )
     .limit(1);
   return row ? viewOf(row, logger) : null;
+}
+
+/**
+ * Where R5 takes ids from (K49): the listing of the branch's newest check, by creation, that holds
+ * one, whatever its status. A check that Check again reset holds its kept listing. Not through
+ * `viewOf`, which hides it. Null when no check holds one, or the newest does not parse.
+ */
+export async function newestListing(
+  db: Executor,
+  branchId: string,
+): Promise<StoredRequirements | null> {
+  const [row] = await db
+    .select({ requirements: taskChecks.requirements })
+    .from(taskChecks)
+    .where(and(eq(taskChecks.branchId, branchId), isNotNull(taskChecks.requirements)))
+    .orderBy(desc(taskChecks.createdAt), desc(taskChecks.id))
+    .limit(1);
+  if (!row) return null;
+  const parsed = storedRequirementsSchema.safeParse(row.requirements);
+  return parsed.success ? parsed.data : null;
 }

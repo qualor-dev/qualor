@@ -27,6 +27,8 @@ export interface CheckInput {
   jiraTicked: boolean;
   /** The merge request's previous check that is done, if any. */
   previous: TaskCheckView | null;
+  /** The newest listing of the merge request, whatever its check's status: where ids come from (K49). */
+  ids: StoredRequirements | null;
   /** The check's own context (`checkContext`). */
   context: ReviewContext;
   diffDigest: string;
@@ -180,7 +182,7 @@ function citedFiles(
 /** What the first steps of a check need, which make no call. */
 export type CheckStart = Pick<
   CheckInput,
-  'sources' | 'jiraTicked' | 'previous' | 'share' | 'tokenBudget'
+  'sources' | 'jiraTicked' | 'previous' | 'ids' | 'share' | 'tokenBudget'
 >;
 
 /** What a check that goes on to its calls checks: the sources it stores, the texts, the earlier hashes. */
@@ -309,6 +311,7 @@ export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
   const listed = await listRequirements({
     tasks: texts,
     previous: previous?.requirements ?? null,
+    ids: input.ids,
     previousShas: shas,
     converse: input.converse,
     tokenBudget: listingBudget,

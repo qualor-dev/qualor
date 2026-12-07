@@ -225,6 +225,7 @@ describe('the check ledger', () => {
         },
       ],
       previous: null,
+      ids: null,
       previousShas: new Map(),
       converse,
       tokenBudget: 100_000,
