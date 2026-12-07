@@ -181,9 +181,19 @@ describe('task check reader', () => {
       await t.db.update(taskChecks).set({ status }).where(eq(taskChecks.analysisId, analysisId));
       expect((await loadTaskCheck(t.db, analysisId))?.requirements).toBeNull();
     }
+    // A check that ended without a listing of its own shows none either (U9), and the kept one
+    // still gives the ids.
+    for (const ended of [
+      { status: 'failed', reason: 'bad_answer' },
+      { status: 'skipped', reason: 'budget_spent' },
+    ] as const) {
+      await t.db.update(taskChecks).set(ended).where(eq(taskChecks.analysisId, analysisId));
+      expect((await loadTaskCheck(t.db, analysisId))?.requirements).toBeNull();
+      expect(await newestListing(t.db, own)).toEqual(REQUIREMENTS);
+    }
     await t.db
       .update(taskChecks)
-      .set({ status: 'failed', reason: 'bad_answer' })
+      .set({ status: 'done', reason: null })
       .where(eq(taskChecks.analysisId, analysisId));
     expect((await loadTaskCheck(t.db, analysisId))?.requirements).toEqual(REQUIREMENTS);
   });

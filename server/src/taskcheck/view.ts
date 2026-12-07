@@ -53,8 +53,11 @@ function readRows(stored: unknown, logger: ViewLogger | undefined, checkId: stri
   return rows;
 }
 
-/** A check that is not finished shows no listing: a reset one keeps its own for the ids (K49). */
-const LISTING_HIDDEN: readonly TaskCheckStatus[] = ['waiting', 'running', 'superseded'];
+/**
+ * Only a `done` check shows its listing (U9): Check again keeps the earlier one on the row for the
+ * ids (K49), and a check that ended any other way must not show it as its own.
+ */
+const SHOWS_LISTING: TaskCheckStatus = 'done';
 
 function viewOf(row: CheckRow, logger: ViewLogger | undefined): TaskCheckView {
   const sources = storedSourcesSchema.safeParse(row.sources);
@@ -73,8 +76,7 @@ function viewOf(row: CheckRow, logger: ViewLogger | undefined): TaskCheckView {
     requestedBy: row.requestedBy,
     finishedAt: row.finishedAt,
     sources: sources.success ? sources.data : null,
-    requirements:
-      requirements.success && !LISTING_HIDDEN.includes(row.status) ? requirements.data : null,
+    requirements: requirements.success && row.status === SHOWS_LISTING ? requirements.data : null,
     rows,
     outside: outside.success ? outside.data : [],
     counts: rowCounts(rows),
