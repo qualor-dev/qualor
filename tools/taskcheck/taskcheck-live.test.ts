@@ -169,20 +169,29 @@ describe('runTaskLive against the fake LLM', () => {
     expect(strong.report.complete).toBe(true);
   });
 
-  it('stops at a call the provider fails, and prints the failure by its word', async () => {
-    const { c } = firstCase();
-    fake.enqueue({ status: 401, body: { error: { message: 'MODEL-ERROR bad key' } } });
+  it('counts a check the provider fails, goes on, and prints the failure by its word (V23)', async () => {
+    const { c, quotes } = firstCase();
+    fake.enqueue(
+      { status: 401, body: { error: { message: 'MODEL-ERROR bad key' } } },
+      answers(quotes),
+      answers(quotes),
+    );
 
     const { report, text } = await runTaskLive(options(c, { runs: 2 }));
 
     expect(report).toMatchObject({
       complete: false,
-      casesRun: 0,
-      stopReason: 'failed:provider_error',
+      casesRun: 2,
+      casesTotal: 2,
+      stopReason: null,
       verdict: 'incomplete',
     });
-    expect(fake.requests).toHaveLength(1);
-    expect(text).toContain('incomplete: 0 of 2 cases, stopped: a check failed (provider_error)');
+    expect(report.unscored).toEqual({ 'failed:provider_error': 1 });
+    // The first check failed at its first call; the second was made whole and scored.
+    expect(fake.requests).toHaveLength(3);
+    expect(report.truthMissed).toEqual({ missed: quotes.length, total: 2 * quotes.length });
+    expect(text).toContain('incomplete: 2 of 2 cases');
+    expect(text).toContain('checks not scored: 1 (failed:provider_error 1)');
     expect(text).toContain('provider failures: refused_key 1');
     expect(text).not.toContain('MODEL-');
   });

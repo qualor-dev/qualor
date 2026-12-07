@@ -343,23 +343,31 @@ describe('runFixtures', () => {
     ]);
   });
 
-  it('skips the evaluation set of the AI review, which holds no scan fixture', () => {
+  it('skips the evaluation sets of the AI review and of Task check, which hold no scan fixture', () => {
     const root = makeTempDir();
     mkdirSync(path.join(root, 'review-eval', 'a-case', 'head'), { recursive: true });
+    mkdirSync(path.join(root, 'task-check-eval', 'a-case', 'head'), { recursive: true });
     mkdirSync(path.join(root, 'good'));
     writeFileSync(path.join(root, 'good', 'expected.json'), JSON.stringify(minimalExpected));
+    const scanned: string[] = [];
 
-    const outcomes = runFixtures(root, noScan);
+    const outcomes = runFixtures(root, (_dir, name) => {
+      scanned.push(name);
+      return [];
+    });
 
     expect(outcomes.map((o) => o.name)).toEqual(['good']);
+    expect(scanned).toEqual(['good']);
     // A name, not a rule: no other directory is left out.
-    expect([...NOT_SCAN_FIXTURES]).toEqual(['review-eval', 'fix-npm']);
+    expect([...NOT_SCAN_FIXTURES]).toEqual(['review-eval', 'fix-npm', 'task-check-eval']);
   });
 
-  it('still reports any other directory without an expected.json, the evaluation set beside it', () => {
+  it('still reports any other directory without an expected.json, the evaluation sets beside it', () => {
     const root = makeTempDir();
     mkdirSync(path.join(root, 'review-eval'));
     mkdirSync(path.join(root, 'review-eval-copy'));
+    mkdirSync(path.join(root, 'task-check-eval'));
+    mkdirSync(path.join(root, 'task-check-eval-copy'));
     mkdirSync(path.join(root, 'a-scan-fixture'));
 
     const outcomes = runFixtures(root, noScan).sort((a, b) => a.name.localeCompare(b.name));
@@ -367,6 +375,7 @@ describe('runFixtures', () => {
     expect(outcomes).toEqual([
       { name: 'a-scan-fixture', problems: [{ kind: 'static', detail: 'expected.json missing' }] },
       { name: 'review-eval-copy', problems: [{ kind: 'static', detail: 'expected.json missing' }] },
+      { name: 'task-check-eval-copy', problems: [{ kind: 'static', detail: 'expected.json missing' }] },
     ]);
   });
 

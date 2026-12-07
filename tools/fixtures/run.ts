@@ -42,8 +42,10 @@ const fixturesDir = path.join(root, 'fixtures');
  * of the AI review (plan 6I-3, tools/review), which only `pnpm review:live` reads, and the input of the
  * fix MRs end-to-end test (0.16, `fix-npm`: one manifest, its lockfile is made by npm at run time). They are named,
  * never "any directory without an expected.json": a scan fixture that lost its file still fails.
+ * The evaluation set of Task check (plan TC-6, `task-check-eval`, tools/taskcheck) is one too: only
+ * its unit tests and `pnpm taskcheck:live` read it.
  */
-export const NOT_SCAN_FIXTURES: ReadonlySet<string> = new Set(['review-eval', 'fix-npm']);
+export const NOT_SCAN_FIXTURES: ReadonlySet<string> = new Set(['review-eval', 'fix-npm', 'task-check-eval']);
 
 export type ProblemKind = Mismatch['kind'] | 'static' | 'scan';
 export interface Problem {

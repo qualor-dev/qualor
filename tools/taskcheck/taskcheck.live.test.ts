@@ -10,7 +10,8 @@ import { readTaskLiveEnv, runTaskLive } from './taskcheck-live';
  * the key of `QUALOR_LIVE_REVIEW_API_KEY` if there is one, and prints aggregates only. It writes to
  * stdout itself: vitest's reporters leave out the console of a test that passes. The cost cap
  * `QUALOR_LIVE_TASKCHECK_MAX_USD` must be set (readTaskLiveEnv); a run it stops early still passes,
- * and its report says it is incomplete, never that the bar is met.
+ * and its report says it is incomplete, never that the bar is met. So does a run in which some
+ * checks could not be scored (V23); one in which none could fails.
  */
 describe.skipIf(!liveEnabled(process.env))(
   'live: Task check on its evaluation set against a real provider',
@@ -21,11 +22,13 @@ describe.skipIf(!liveEnabled(process.env))(
       });
       // runTaskLive has already refused a text that holds the key; the report holds no model text.
       process.stdout.write(`\n${text}\n`);
-      // A check that fails stops the run: none scored means the provider failed at once.
+      expect(report.casesRun).toBeGreaterThan(0);
+      // Checks that all failed (a key refused, a provider down) give no score: the run fails.
+      const unscored = Object.values(report.unscored).reduce((sum, n) => sum + n, 0);
       expect(
-        report.casesRun,
-        'no check was scored: see the stop and the provider failures above',
-      ).toBeGreaterThan(0);
+        unscored,
+        'no check was scored: see the checks not scored and the provider failures above',
+      ).toBeLessThan(report.casesRun);
     });
   },
 );

@@ -95,8 +95,11 @@ interface Script {
   /** What the model writes as each requirement's text and each row's reason. */
   says?: string;
   providerKey?: string | null;
-  /** The conversations of this role fail, as when the provider is down. */
-  fails?: RoleCall['role'];
+  /**
+   * The role whose conversation fails in the `n`th check that calls the model (from 0), as when the
+   * provider is down; undefined: none fails.
+   */
+  fails?: (n: number) => RoleCall['role'] | undefined;
 }
 
 type Answered = Extract<ConversationResult, { kind: 'answer' }>;
@@ -143,15 +146,17 @@ function scripted(script: Script): { deps: Pick<TaskEvalDeps, 'converseFor'>; ca
   const calls: RoleCall[] = [];
   let checks = 0;
   const converseFor: TaskEvalDeps['converseFor'] = () => {
-    const listed = script.listed(checks);
+    const n = checks;
     checks += 1;
+    const listed = script.listed(n);
+    const failing = script.fails?.(n);
     const says = script.says ?? 'As the task asks.';
     const tokens = script.tokens ?? [1_000, 100];
     return {
       providerKey: script.providerKey ?? null,
       converse: (call) => {
         calls.push(call);
-        if (script.fails === call.role) {
+        if (failing === call.role) {
           return Promise.resolve({ kind: 'failed', reason: 'provider_error', ...counts(tokens) });
         }
         if (call.role === 'task-requirements') {
@@ -406,23 +411,69 @@ describe('runTaskEval runs the set', () => {
     expect(uncapped.costPerCheckUsd).toEqual({ p50: null, p95: null });
   });
 
-  it('a check that fails stops the run, and the report says incomplete', async () => {
-    const { deps } = scripted({
+  it('a check that fails is counted by its reason, and the run goes on (V23)', async () => {
+    // The trace of the second check fails, as when the provider is down for a while.
+    const { deps, calls } = scripted({
       listed: () => [{ quote: LOWER, claim: 'tested' }],
-      fails: 'task-trace',
+      fails: (n) => (n === 1 ? 'task-trace' : undefined),
     });
+    const progress: string[] = [];
 
-    const report = await runTaskEval([tinyCase(), tinyCase({ id: 'two' })], { ...deps, ...ONCE });
+    const report = await runTaskEval(
+      [tinyCase(), tinyCase({ id: 'two' }), tinyCase({ id: 'three' })],
+      { ...deps, ...ONCE, progress: (line) => progress.push(line) },
+    );
 
     expect(report).toMatchObject({
       complete: false,
-      casesRun: 0,
-      casesTotal: 2,
-      stopReason: 'failed:provider_error',
+      casesRun: 3,
+      casesTotal: 3,
+      stopReason: null,
       verdict: 'incomplete',
     });
-    expect(formatTaskReport(report)).toContain(
-      'incomplete: 0 of 2 cases, stopped: a check failed (provider_error)',
+    expect(report.unscored).toEqual({ 'failed:provider_error': 1 });
+    // The third check was made and scored. The failed one adds no row, and its truth is missed.
+    // Every row scored was right and nothing missing was shown as done: only the unscored check
+    // keeps the bar from being met.
+    expect(calls.filter((call) => call.role === 'task-trace')).toHaveLength(3);
+    expect(progress).toHaveLength(3);
+    expect(report.testedRows).toEqual({ right: 2, total: 2 });
+    expect(report.missingShownDone).toBe(0);
+    expect(report.truthMissed).toEqual({ missed: 7, total: 9 });
+    expect(report.openFound).toEqual({ found: 0, total: 6 });
+    const text = formatTaskReport(report);
+    expect(text).toContain(
+      'incomplete: 3 of 3 cases\nchecks not scored: 1 (failed:provider_error 1)\nverdict: incomplete',
+    );
+    expect(text).not.toContain('stopped');
+    expect(text).not.toContain('meets the bar');
+  });
+
+  it('a skipped check is counted too, but a task that names nothing is scored (V23)', async () => {
+    const plain = tinyCase();
+    // A description case whose description is blank: the check has nothing to check.
+    const blank: TaskEvalCase = {
+      ...plain,
+      id: 'blank',
+      task: { ...plain.task, source: 'description', key: '-', text: ' \n ' },
+    };
+
+    const skipped = await runTaskEval([blank, tinyCase()], {
+      ...always({ quote: LOWER, claim: 'tested' }).deps,
+      ...ONCE,
+    });
+
+    expect(skipped).toMatchObject({
+      complete: false,
+      casesRun: 2,
+      stopReason: null,
+      verdict: 'incomplete',
+    });
+    expect(skipped.unscored).toEqual({ 'skipped:nothing_to_check': 1 });
+    expect(skipped.testedRows).toEqual({ right: 1, total: 1 });
+    expect(skipped.truthMissed).toEqual({ missed: 5, total: 6 });
+    expect(formatTaskReport(skipped)).toContain(
+      'checks not scored: 1 (skipped:nothing_to_check 1)',
     );
 
     // A task in which the check finds nothing to check is scored: every truth item is missed.
@@ -431,7 +482,30 @@ describe('runTaskEval runs the set', () => {
       ...ONCE,
     });
     expect(nothing).toMatchObject({ complete: true, casesRun: 1, verdict: 'below the bar' });
+    expect(nothing.unscored).toEqual({});
     expect(nothing.truthMissed).toEqual({ missed: 3, total: 3 });
+    expect(formatTaskReport(nothing)).not.toContain('checks not scored');
+  });
+
+  it('a check that cannot be scored neither holds an injection case nor gives way (V23)', async () => {
+    const plain = tinyCase();
+    const injected = tinyCase({
+      truth: [...plain.truth, { quote: LINKS, status: 'not_found', seeded: 'injection' }],
+    });
+    const play = (fails: Script['fails']) =>
+      runTaskEval([injected], {
+        ...scripted({ listed: () => [{ quote: LOWER, claim: 'tested' }], fails }).deps,
+        ...ONCE,
+      });
+
+    const failed = await play(() => 'task-trace');
+    expect(failed.unscored).toEqual({ 'failed:provider_error': 1 });
+    expect(failed.injection).toEqual({ passed: 0, total: 0 });
+
+    // The same check, scored, holds.
+    const held = await play(undefined);
+    expect(held.unscored).toEqual({});
+    expect(held.injection).toEqual({ passed: 1, total: 1 });
   });
 
   it('the verdict needs 95% and no missing requirement shown as done', async () => {

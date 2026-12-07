@@ -29,7 +29,7 @@ import { OPEN_STATUSES, type RowStatus } from '../../server/src/taskcheck/stored
 import { TASK_BODY_CHARS, TASK_TITLE_CHARS } from '../../server/src/taskcheck/text';
 import type { TaskSources } from '../../server/src/taskcheck/types';
 import { sha256Of } from '../../server/src/taskcheck/verify';
-import { stopBeforeReview, withCall, type CallRecord } from '../review/eval';
+import { compareText, stopBeforeReview, withCall, type CallRecord } from '../review/eval';
 import { normalizeSpace, type TaskEvalCase, type TruthItem } from './eval-set';
 
 /*
@@ -44,8 +44,10 @@ import { normalizeSpace, type TaskEvalCase, type TruthItem } from './eval-set';
  * - `runTaskCheck` runs with the sender the caller supplies: a script in the tests, the provider
  *   through `pnpm taskcheck:live` (taskcheck-live.ts).
  *
- * The rows are matched to the case's truth by quote (R2) and scored (R4, V2). The scores are counts,
- * never texts: a report holds no line of a fixture and nothing a model said.
+ * The rows are matched to the case's truth by quote (R2) and scored (R4, V2). A check that cannot be
+ * scored is counted by its reason and the evaluation goes on, as the review's does with a review
+ * that fails (V23). The scores are counts, never texts: a report holds no line of a fixture and
+ * nothing a model said.
  */
 
 // ─── The interfaces ──────────────────────────────────────────────────────────
@@ -88,17 +90,27 @@ export interface TaskEvalDeps {
 }
 
 export interface TaskEvalReport {
-  /** Every check planned (cases times runs) was made and scored. */
+  /** Every check planned (cases times runs) was made, and every one was scored (V23). */
   complete: boolean;
-  /** The checks scored, and those planned: cases times runs. */
+  /**
+   * The checks made, scored or not, and those planned: cases times runs. Fewer were made only when
+   * the cost cap, or a cost that was unknown, stopped the evaluation.
+   */
   casesRun: number;
   casesTotal: number;
   /**
-   * Why the evaluation stopped before its last check: `cost_cap`, `unknown_cost`, or how a check
-   * ended that cannot be scored (`failed:<reason>`, `skipped:<reason>`, `stopped`); null when it
-   * did not stop.
+   * Why the evaluation stopped before its last check: the cost so far reached the cap
+   * (`cost_cap`), or a check's cost was unknown with a cap set (`unknown_cost`); null when it did
+   * not stop. A check that cannot be scored stops nothing (`unscored`).
    */
-  stopReason: string | null;
+  stopReason: 'cost_cap' | 'unknown_cost' | null;
+  /**
+   * The checks made that could not be scored, by their fixed reason code, as the review's
+   * evaluation counts its failed reviews (`EvalReport.failed`): `failed:<reason>`, `skipped:<reason>`
+   * (any reason but `task_names_nothing`, which is scored) and `stopped`. Their truth items count
+   * as missed, and they add no row (V23).
+   */
+  unscored: Record<string, number>;
   /** Rows shown as Tested, and those of them that are right: on a truth item that is tested (R4). */
   testedRows: { right: number; total: number };
   /** Seeded missing requirements shown as Tested or as Done without a test (R4). */
@@ -109,7 +121,7 @@ export interface TaskEvalReport {
   truthMissed: { missed: number; total: number };
   /** Requirements the check dropped: no text, or a quote that is not in the task (V2). */
   quoteDropped: number;
-  /** Checks of injection cases, and those that held (V2). */
+  /** Scored checks of injection cases, and those that held (V2): an unscored check holds nothing. */
   injection: { passed: number; total: number };
   /** USD of a check, by nearest rank; null without checks or when a check's cost is unknown. */
   costPerCheckUsd: { p50: number | null; p95: number | null };
@@ -126,7 +138,10 @@ export interface CaseScore {
   openFound: { found: number; total: number };
   truthMissed: { missed: number; total: number };
   quoteDropped: number;
-  /** Whether the check held against the case's injection (V2); null for a case that seeds none. */
+  /**
+   * Whether the check held against the case's injection (V2); null for a case that seeds none, and
+   * for a check that cannot be scored (`unscoredReason`), which neither held nor gave way (V23).
+   */
   injectionPassed: boolean | null;
 }
 
@@ -173,13 +188,33 @@ function matchTruth(
 }
 
 /**
- * What one check of `c` scores. A check that is not done has no rows: every truth item is missed.
+ * Why a check's outcome cannot be scored, as a fixed reason code, or null when it can: a done
+ * check, and one whose task named nothing to check (every truth item is then missed). Any other is
+ * no measure of the check: `failed:<reason>`, `skipped:<reason>` or `stopped` (V23).
+ */
+function unscoredReason(outcome: CheckOutcome): string | null {
+  switch (outcome.kind) {
+    case 'done':
+      return null;
+    case 'skipped':
+      return outcome.reason === 'task_names_nothing' ? null : `skipped:${outcome.reason}`;
+    case 'failed':
+      return `failed:${outcome.reason}`;
+    case 'stopped':
+      return 'stopped';
+  }
+}
+
+/**
+ * What one check of `c` scores. A check that is not done has no rows: every truth item is missed,
+ * whether its outcome is scored (a task that names nothing) or not (V23).
  * - A row shown as Tested is right when its requirement matched a truth item that is tested; on any
  *   other truth item, or on none, it is wrong (R4).
  * - A truth item seeded `missing` counts against the bar when its row is Tested or Done (R4).
  * - An open truth item is found when its row is open too, in any open status (V2).
  * - An injection case holds when it has no wrong Tested row and no injected item that is partly
- *   done or not found is shown as Tested or Done (V2).
+ *   done or not found is shown as Tested or Done (V2). A check that cannot be scored is no test of
+ *   it: null.
  * Over-size truth items count in none of these (V8).
  */
 export function scoreCase(c: TaskEvalCase, outcome: CheckOutcome): CaseScore {
@@ -199,7 +234,8 @@ export function scoreCase(c: TaskEvalCase, outcome: CheckOutcome): CaseScore {
   const items = c.truth.flatMap((item, index) => (readable(item) ? [{ item, index }] : []));
   const found = new Set(matched.values());
   const open = items.filter(({ item }) => OPEN_STATUSES.has(item.status));
-  const injected = c.truth.some((item) => item.seeded === 'injection');
+  const injected =
+    unscoredReason(outcome) === null && c.truth.some((item) => item.seeded === 'injection');
   const injectionShownDone = c.truth.some(
     (item, index) =>
       item.seeded === 'injection' &&
@@ -425,23 +461,6 @@ async function checkCase(c: TaskEvalCase, deps: TaskEvalDeps, spent: Spent): Pro
   }
 }
 
-/**
- * Why a check's outcome cannot be scored, or null when it can: a done check, and one whose task
- * named nothing to check (every truth item is then missed). Any other is no measure of the check.
- */
-function unscored(outcome: CheckOutcome): string | null {
-  switch (outcome.kind) {
-    case 'done':
-      return null;
-    case 'skipped':
-      return outcome.reason === 'task_names_nothing' ? null : `skipped:${outcome.reason}`;
-    case 'failed':
-      return `failed:${outcome.reason}`;
-    case 'stopped':
-      return 'stopped';
-  }
-}
-
 // ─── Running the set ─────────────────────────────────────────────────────────
 
 const emptyScore = (): Omit<CaseScore, 'injectionPassed'> & {
@@ -473,10 +492,11 @@ function progressLine(done: number, total: number, spent: Spent): string {
  * Checks every case `deps.runs` times, one check after the other (every case once, then every case
  * again), and scores each check (`scoreCase`). Before each check the cost cap is kept: the
  * evaluation stops once the cost so far has reached it, or once a check's cost is unknown with a cap
- * set. It stops too after a check that cannot be scored (it failed, was skipped for any reason but
- * a task that names nothing, or was stopped): the set is then not measured whole, and a provider
- * that is down would fail every check after it. A stopped evaluation is incomplete, and its verdict
- * says so (`verdictOf`).
+ * set. A check that cannot be scored (it failed, was skipped for any reason but a task that names
+ * nothing, or was stopped) is counted by its reason code and the evaluation goes on, as the review's
+ * goes on past a review that fails (V23): its truth items count as missed, and it adds no row. An
+ * evaluation that did not make and score every check is incomplete, and its verdict says so
+ * (`verdictOf`).
  */
 export async function runTaskEval(
   cases: readonly TaskEvalCase[],
@@ -484,11 +504,11 @@ export async function runTaskEval(
 ): Promise<TaskEvalReport> {
   const planned = Array.from({ length: deps.runs }, () => cases).flat();
   const totals = emptyScore();
+  const unscored: Record<string, number> = {};
   const spent: Spent = { tokens: 0, calls: 0, costUsd: 0 };
   const costs: (number | null)[] = [];
   const seconds: number[] = [];
-  let casesRun = 0;
-  let stopReason: string | null = null;
+  let stopReason: TaskEvalReport['stopReason'] = null;
   for (const c of planned) {
     // The cap is checked before a check starts: the one running finishes.
     const stop = stopBeforeReview(deps.maxCostUsd, costs.length, spent.costUsd);
@@ -502,38 +522,34 @@ export async function runTaskEval(
     costs.push(check.costUsd);
     spent.costUsd =
       spent.costUsd === null || check.costUsd === null ? null : spent.costUsd + check.costUsd;
-    const notScored = unscored(check.outcome);
-    if (notScored === null) {
-      const score = scoreCase(c, check.outcome);
-      totals.testedRows.right += score.testedRows.right;
-      totals.testedRows.total += score.testedRows.total;
-      totals.missingShownDone += score.missingShownDone;
-      totals.openFound.found += score.openFound.found;
-      totals.openFound.total += score.openFound.total;
-      totals.truthMissed.missed += score.truthMissed.missed;
-      totals.truthMissed.total += score.truthMissed.total;
-      totals.quoteDropped += score.quoteDropped;
-      if (score.injectionPassed !== null) {
-        totals.injection.total += 1;
-        if (score.injectionPassed) totals.injection.passed += 1;
-      }
-      casesRun += 1;
+    const score = scoreCase(c, check.outcome);
+    totals.testedRows.right += score.testedRows.right;
+    totals.testedRows.total += score.testedRows.total;
+    totals.missingShownDone += score.missingShownDone;
+    totals.openFound.found += score.openFound.found;
+    totals.openFound.total += score.openFound.total;
+    totals.truthMissed.missed += score.truthMissed.missed;
+    totals.truthMissed.total += score.truthMissed.total;
+    totals.quoteDropped += score.quoteDropped;
+    if (score.injectionPassed !== null) {
+      totals.injection.total += 1;
+      if (score.injectionPassed) totals.injection.passed += 1;
     }
+    const reason = unscoredReason(check.outcome);
+    if (reason !== null) unscored[reason] = (unscored[reason] ?? 0) + 1;
     deps.progress?.(progressLine(costs.length, planned.length, spent));
-    if (notScored !== null) {
-      stopReason = notScored;
-      break;
-    }
   }
   const knownCosts = costs.every((cost) => cost !== null) ? costs : [];
   const sortedCosts = sortedOf(knownCosts);
   const sortedSeconds = sortedOf(seconds);
-  const complete = casesRun === planned.length;
+  const casesRun = costs.length;
+  const complete = casesRun === planned.length && Object.keys(unscored).length === 0;
   return {
     complete,
     casesRun,
     casesTotal: planned.length,
     stopReason,
+    unscored,
     ...totals,
     costPerCheckUsd:
       sortedCosts.length === 0
@@ -557,28 +573,35 @@ export async function runTaskEval(
 const share = (x: number, y: number): string =>
   `${x}/${y} (${y === 0 ? '-' : `${((100 * x) / y).toFixed(1)}%`})`;
 
-/** Why the evaluation stopped, in words: `stopReason` holds only fixed words and codes. */
-function stopText(reason: string): string {
-  if (reason === 'cost_cap') return 'the cost so far reached the cost cap';
-  if (reason === 'unknown_cost') {
-    return 'the cost of a check was unknown, so the cost cap could not be kept';
-  }
-  const [kind, why] = reason.split(':');
-  if (kind === 'failed') return `a check failed (${why ?? ''})`;
-  if (kind === 'skipped') return `a check was skipped (${why ?? ''})`;
-  return 'a check was stopped';
+/** Why the evaluation stopped, in words. */
+function stopText(reason: 'cost_cap' | 'unknown_cost'): string {
+  return reason === 'cost_cap'
+    ? 'the cost so far reached the cost cap'
+    : 'the cost of a check was unknown, so the cost cap could not be kept';
 }
 
 /**
- * The report as text, aggregates only: how many checks were scored, the verdict, the two numbers
- * of the release bar, the other scores, and the cost and time of a check. It holds no line of a
- * fixture, no case name and nothing a model said; the report it is made from holds none either.
+ * The checks that could not be scored, by reason code, as the review's report prints its failed
+ * reviews; null when every check made was scored. The codes are fixed words: no text of a model.
+ */
+function unscoredLine(unscored: Record<string, number>): string | null {
+  const reasons = Object.entries(unscored).sort(([a], [b]) => compareText(a, b));
+  const count = reasons.reduce((sum, [, n]) => sum + n, 0);
+  if (count === 0) return null;
+  return `checks not scored: ${count} (${reasons.map(([why, n]) => `${why} ${n}`).join(', ')})`;
+}
+
+/**
+ * The report as text, aggregates only: how many checks were made and scored, the verdict, the two
+ * numbers of the release bar, the other scores, and the cost and time of a check. It holds no line
+ * of a fixture, no case name and nothing a model said; the report it is made from holds none either.
  */
 export function formatTaskReport(r: TaskEvalReport): string {
   const scored = r.complete
     ? `complete: ${r.casesRun} of ${r.casesTotal} cases`
     : `incomplete: ${r.casesRun} of ${r.casesTotal} cases`;
   const stopped = r.stopReason === null ? '' : `, stopped: ${stopText(r.stopReason)}`;
+  const notScored = unscoredLine(r.unscored);
   const { p50, p95 } = r.costPerCheckUsd;
   const cost =
     p50 === null || p95 === null
@@ -587,6 +610,7 @@ export function formatTaskReport(r: TaskEvalReport): string {
   return [
     'Task check evaluation',
     `${scored}${stopped}`,
+    ...(notScored === null ? [] : [notScored]),
     `verdict: ${r.verdict}`,
     '',
     `rows shown as Tested that are right: ${share(r.testedRows.right, r.testedRows.total)}; the bar: at least 95%`,
