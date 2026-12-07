@@ -283,7 +283,7 @@ function skippedText(state: SkipFacts, provider: ScmProvider, words: Words): str
   }
 }
 
-/** The sentence for a skipped check, in Qualor's words: the comment, the card and the MCP tool share it. */
+/** The sentence for a skipped check, in Qualor's words: the comment and the MCP tool share it; the card has its own copy. */
 export function skipSentence(facts: SkipFacts, provider: ScmProvider): string {
   return skippedText(facts, provider, WORDS[provider]);
 }
@@ -302,7 +302,7 @@ function taskLines(state: Done, words: Words): string[] {
   const lines: string[] = [];
   if (sources.subject === 'description') {
     lines.push(
-      `No task linked: checked against the ${words.request}'s description, the author's own words.`,
+      `No task linked: checked against the ${words.request}’s description, the author’s own words.`,
     );
   } else if (sources.tasks.length > 0) {
     const tasks = sources.tasks.map((task) => {

@@ -150,7 +150,7 @@ const TASK_COUNTS =
 const TASK_MORE_REQUIREMENTS = /^The task lists more requirements; Qualor checked the first \d+\.$/;
 const TASK_MORE_OPEN = /^…and \d+ more open in Qualor$/;
 const TASK_DESCRIPTION =
-  /^No task linked: checked against the (?:merge|pull) request's description, the author's own words\.$/;
+  /^No task linked: checked against the (?:merge|pull) request’s description, the author’s own words\.$/;
 const TASK_NOTE =
   /^The statuses are an AI reading of the task and may be wrong\. (?:Qualor measured that each named test exists and that the lines are covered\.|Qualor measured that each named test exists\. No coverage report came with this analysis, so whether the tests run these lines is unknown\.)$/;
 const TASK_COMMIT = new RegExp(`^Checked commit: ${SPAN}$`);

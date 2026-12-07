@@ -173,7 +173,7 @@ describe('taskCheckSection', () => {
     expect(lines.slice(0, 5)).toEqual([
       TASK_CHECK_HEADING,
       '',
-      "No task linked: checked against the merge request's description, the author's own words.\\",
+      'No task linked: checked against the merge request’s description, the author’s own words.\\',
       'Statements: 3 tested · 1 done without a test · 1 not found',
       '',
     ]);

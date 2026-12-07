@@ -348,7 +348,7 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
     logged.length = 0;
 
     expect(await checkAgain(run.branchId)).toBe('queued');
-    // The newest analysis' row, reset (R2, K36): waiting, of no run, every result and end cleared.
+    // The newest analysis' row, reset (R2, K36): waiting, of no run, every result and end cleared, but the requirements kept (K49).
     const reset = await checkOf(newer);
     expect(reset).toMatchObject({
       id: carried.id,

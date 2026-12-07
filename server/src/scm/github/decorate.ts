@@ -339,6 +339,7 @@ async function reconcileComment(
  * The summary comment's body (github.md §6.2) with `threads.inline` as its sentence on inline
  * comments and `review` as the state of the AI review (the pull request's head as it is now, when
  * it is known), which lists the findings in `threads.aiNotPosted` with the ones on no changed line.
+ * `taskCheck` is the state of the Task check section, or null when the comment has none.
  */
 function summaryFor(
   deps: DecorationDeps,

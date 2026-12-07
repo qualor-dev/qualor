@@ -38,7 +38,7 @@ import { ANSWER_LIMITS, type ReviewNote } from './schemas';
 export const AI_SECTION_MAX_BYTES = 6 * 1024;
 /** The findings not on changed lines the section lists; the rest are counted. */
 export const UNPLACED_LISTED = 10;
-/** The open findings the prompt for an agent may list, and what it keeps of the body of each. */
+/** The most open findings the prompt for an agent may list. */
 export const PROMPT_FINDINGS = 20;
 
 /** What the section says: the state of the review of the analysis' merge request. */
@@ -237,7 +237,7 @@ const MORE_PREFIX = '…and';
 const REVIEWED = 'Reviewed commit:';
 /**
  * The fixed lines of the section that hold markup, each written whole on a line of its own: its
- * heading, the label of its list of findings and the two tags of its prompt block. Its other fixed
+ * heading and the label of its list of findings. Its other fixed
  * texts are prose, or sit in lines of a shape the checks of server/test/markdown-check.ts know (the
  * count line, the line of a finding).
  */

@@ -253,8 +253,8 @@ export interface SummaryInput {
   smallChangesetLines?: number | null;
   /**
    * How the AI review of this analysis stands, or null/absent when it has none: the summary
-   * ends with its section. It has up to {@link AI_SECTION_MAX_BYTES} of the note; the analyzers'
-   * issue list gives way for it.
+   * has its section after the Task check section. It has up to {@link AI_SECTION_MAX_BYTES} of the
+   * note; the analyzers' issue list gives way for it. The prompt for an agent ends the summary.
    */
   review?: ReviewSummaryState | null;
   /**
@@ -614,10 +614,11 @@ function footer(
 /**
  * scm.md §5.2: the summary note. Only fixed text, catalog keys, numbers, Qualor's own links, rules'
  * documentation links, code spans and, in the AI review section, the model's words made inert by
- * `safeProse`; at most {@link SUMMARY_MAX_BYTES}. The section comes last, within what the note
- * has left once its head and footer are in; the issue list is shortened first, then the section
- * gives way part by part (review/render.ts), and only a head too large for the note is cut at
- * whole lines from the end.
+ * `safeProse`; at most {@link SUMMARY_MAX_BYTES}. The sections come within what the note has left
+ * once its head and footer are in, in this order: the Task check section, then the AI review
+ * section, then the issue list, then the prompt for an agent. The prompt gives way first, then the
+ * issue list is shortened, then the sections give way part by part (taskcheck/render.ts,
+ * review/render.ts), and only a head too large for the note is cut at whole lines from the end.
  */
 export function summaryBody(input: SummaryInput): string {
   const vocabulary = input.vocabulary ?? 'gitlab';
