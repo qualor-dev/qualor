@@ -1,19 +1,15 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import { assertNever } from '@qualor/shared';
 import type { Db, Executor } from '../db/client';
 import {
-  analyses,
-  projects,
   reviewRuns,
-  scmConnections,
   type ReviewFailureReason,
   type ReviewRunRow,
   type ReviewRunStatus,
   type ReviewSkipReason,
 } from '../db/schema';
 import type { WorkerLogger } from '../queue/worker';
-import { readScmContext } from '../scm/context';
-import { enqueueLatestDecoration, lockBranchQueue } from '../scm/queue';
+import { decorateLatestAnalysis, lockBranchQueue } from '../scm/queue';
+import { endChecksOfRun } from '../taskcheck/runs';
 
 /*
  * How a review run ends (6I-3, R15): its status, reason and detail in one update, with what it
@@ -86,9 +82,10 @@ export interface EndExtra {
 
 /**
  * Ends the run when its status is one of `from`: its status, reason and detail are set and its
- * phase cleared in one update, with `extra`. Answers whether it ended it. In the transaction that
- * holds the branch's decoration lock, which then decorates the run (decorateRun); endAndDecorate
- * does all three.
+ * phase cleared in one update, with `extra`, and the run's task check, while it waits or runs, ends
+ * with it (R4, `endChecksOfRun`). Answers whether it ended it. In the transaction that holds the
+ * branch's decoration lock, which then decorates the run (decorateRun); endAndDecorate does all
+ * three.
  */
 export async function endRun(
   tx: Executor,
@@ -118,7 +115,9 @@ export async function endRun(
       ),
     )
     .returning({ id: reviewRuns.id });
-  return ended.length > 0;
+  if (ended.length === 0) return false;
+  await endChecksOfRun(tx, run.id, end);
+  return true;
 }
 
 /** The class of a thrown value, for a log line that holds no message (it could hold content). */
@@ -144,77 +143,18 @@ export function logRunEnd(logger: Logger, runId: string, end: RunEnd): void {
 }
 
 /**
- * Queues the decoration of the run's analysis (scm.md §4.1) with the CI context its ingestion
- * stored, through the connection of the analysis' own provider, so that the summary says how the
- * review ended. Only while the analysis is the branch's newest: a newer one has a decoration of
- * its own (enqueueLatestDecoration). An analysis of a project without a connection is not
- * decorated; one whose context is missing or not valid, of another provider than the project's
- * connection, or of GitHub or Azure DevOps without its CI context is not decorated either, each said once
- * (as a re-evaluation fails closed). In the transaction that ended the run.
+ * Queues the decoration of the run's analysis, so that the summary says how the review ended
+ * (`decorateLatestAnalysis`: only while the analysis is the branch's newest, through the connection
+ * of its own provider, and an analysis that cannot be decorated is said once). In the transaction
+ * that ended the run.
  */
 export async function decorateRun(db: Executor, run: RunRef, logger: Logger): Promise<void> {
-  const [found] = await db
-    .select({
-      scmContext: analyses.scmContext,
-      ref: projects.scmProjectRef,
-      provider: scmConnections.provider,
-    })
-    .from(analyses)
-    .innerJoin(projects, eq(projects.id, analyses.projectId))
-    .innerJoin(scmConnections, eq(scmConnections.id, projects.scmConnectionId))
-    .where(eq(analyses.id, run.analysisId));
-  if (!found?.ref) return;
-  const where = { runId: run.id, analysisId: run.analysisId };
-  const stored = readScmContext(found.scmContext);
-  if (stored.kind !== 'ok') {
-    logger.warn(
-      { ...where, context: stored.kind },
-      'AI review ended but not decorated: the stored SCM context of the analysis is missing or not valid',
-    );
-    return;
-  }
-  if (stored.context.provider !== found.provider) {
-    // github.md §5.1: an analysis is decorated only through a connection of its own provider.
-    logger.warn(
-      { ...where, provider: stored.context.provider, connection: found.provider },
-      "AI review ended but not decorated: the analysis is not of the provider of its project's SCM connection",
-    );
-    return;
-  }
-  const target = { analysisId: run.analysisId, branchId: run.branchId };
-  switch (stored.context.provider) {
-    case 'gitlab':
-      await enqueueLatestDecoration(db, { ...target, gitlab: stored.context.gitlab });
-      return;
-    case 'github': {
-      const github = stored.context.github ?? null;
-      if (github === null) {
-        // Without the GitHub context, which revision was checked out is unknown: fail closed.
-        logger.warn(
-          where,
-          'AI review ended but not decorated: the analysis has no stored GitHub Actions context',
-        );
-        return;
-      }
-      await enqueueLatestDecoration(db, { ...target, gitlab: null, github });
-      return;
-    }
-    case 'azure': {
-      const azure = stored.context.azure ?? null;
-      if (azure === null) {
-        // Without the Azure Pipelines context, which revision was checked out is unknown: fail closed.
-        logger.warn(
-          where,
-          'AI review ended but not decorated: the analysis has no stored Azure Pipelines context',
-        );
-        return;
-      }
-      await enqueueLatestDecoration(db, { ...target, gitlab: null, azure });
-      return;
-    }
-    default:
-      return assertNever(stored.context.provider, 'provider');
-  }
+  await decorateLatestAnalysis(
+    db,
+    { analysisId: run.analysisId, branchId: run.branchId },
+    { name: 'AI review', ids: { runId: run.id } },
+    logger,
+  );
 }
 
 /**

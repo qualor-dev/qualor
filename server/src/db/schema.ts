@@ -1933,9 +1933,10 @@ export type LlmRequestStatus = (typeof LLM_REQUEST_STATUSES)[number];
 /**
  * What a row of `llm_requests` is for: the three single-shot features, `review` (6I-3, migration
  * 0016_review_runs): the provider calls of an AI review run, and `review-reply` (6I-4, migration
- * 0017_review_replies): those of an answer to a reply in a merge request.
+ * 0017_review_replies): those of an answer to a reply in a merge request, and `task-check` (0.19,
+ * migration 0039_task_checks): those of the check of a merge request against its task.
  */
-export type LlmRequestFeature = LlmFeature | 'review' | 'review-reply';
+export type LlmRequestFeature = LlmFeature | 'review' | 'review-reply' | 'task-check';
 
 /** llm.md §8.4: what happened to a fix suggestion's post. */
 export interface LlmPost {
@@ -2000,7 +2001,7 @@ export const llmRequests = pgTable(
       .where(sql`user_id IS NOT NULL`),
     check(
       'llm_requests_feature_check',
-      sql`feature IN ('explain','triage','fix','review','review-reply')`,
+      sql`feature IN ('explain','triage','fix','review','review-reply','task-check')`,
     ),
     check('llm_requests_status_check', sql`status IN ('queued','running','succeeded','failed')`),
     check('llm_requests_result_check', sql`result IS NULL OR status = 'succeeded'`),
@@ -2916,6 +2917,134 @@ export const reviewRuns = pgTable(
   ],
 );
 export type ReviewRunRow = typeof reviewRuns.$inferSelect;
+
+export const TASK_CHECK_STATUSES = [
+  'waiting',
+  'running',
+  'done',
+  'skipped',
+  'failed',
+  'superseded',
+] as const;
+export const TASK_CHECK_SKIP_REASONS = [
+  'draft',
+  'closed',
+  'inactive',
+  'no_snapshot',
+  'snapshot_rejected',
+  'budget_spent',
+  'nothing_to_check',
+  'task_names_nothing',
+  'task_not_read',
+] as const;
+export const TASK_CHECK_FAILURE_REASONS = [
+  'provider_error',
+  'bad_answer',
+  'time_limit',
+  'masking_failed',
+  'no_connection',
+  'merge_request_unreadable',
+  'internal',
+] as const;
+export type TaskCheckStatus = (typeof TASK_CHECK_STATUSES)[number];
+export type TaskCheckSkipReason = (typeof TASK_CHECK_SKIP_REASONS)[number];
+export type TaskCheckFailureReason = (typeof TASK_CHECK_FAILURE_REASONS)[number];
+
+/**
+ * One check of one merge request analysis against its task (0.19, Task check). The ingestion
+ * stage creates it `waiting`; the worker ends it `done`, `skipped` (`reason` says why), `failed`
+ * or `superseded` by a newer analysis. `carried_from` is the earlier check whose result this one
+ * keeps when nothing relevant changed; `run_id` is the AI review run it shares a snapshot with.
+ */
+export const taskChecks = pgTable(
+  'task_checks',
+  {
+    id: id(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    branchId: uuid('branch_id')
+      .notNull()
+      .references(() => branches.id, { onDelete: 'cascade' }),
+    analysisId: uuid('analysis_id')
+      .notNull()
+      .unique()
+      .references(() => analyses.id, { onDelete: 'cascade' }),
+    /** The review run of the same analysis: null when there is none, and after it was deleted. */
+    runId: uuid('run_id').references(() => reviewRuns.id, { onDelete: 'set null' }),
+    carriedFrom: uuid('carried_from').references((): AnyPgColumn => taskChecks.id, {
+      onDelete: 'set null',
+    }),
+    status: text('status').notNull().default('waiting').$type<TaskCheckStatus>(),
+    /** A skip reason exactly when `skipped`, a failure reason exactly when `failed`, else null. */
+    reason: text('reason').$type<TaskCheckSkipReason | TaskCheckFailureReason>(),
+    /** At most 200 characters: a code, never content. */
+    detail: text('detail'),
+    /** The SCM user name (at most 255 characters) of the person who asked for this check, if any. */
+    requestedBy: text('requested_by'),
+    headSha: text('head_sha'),
+    /** sha256 of the checked changes. */
+    diffDigest: char('diff_digest', { length: 64 }),
+    sources: jsonb('sources').$type<unknown>(),
+    requirements: jsonb('requirements').$type<unknown>(),
+    rows: jsonb('rows').$type<unknown>(),
+    outside: jsonb('outside').$type<unknown>(),
+    requirementsTotal: integer('requirements_total').notNull().default(0),
+    tested: integer('tested').notNull().default(0),
+    doneNoTest: integer('done_no_test').notNull().default(0),
+    partlyDone: integer('partly_done').notNull().default(0),
+    notFound: integer('not_found').notNull().default(0),
+    cantCheck: integer('cant_check').notNull().default(0),
+    coverageKnown: boolean('coverage_known').notNull().default(false),
+    providerHost: text('provider_host'),
+    model: text('model'),
+    modelCalls: integer('model_calls').notNull().default(0),
+    toolCalls: integer('tool_calls').notNull().default(0),
+    inputTokens: bigint('input_tokens', { mode: 'number' }).notNull().default(0),
+    outputTokens: bigint('output_tokens', { mode: 'number' }).notNull().default(0),
+    /** Estimated, as in `llm_requests`: null when no prices are set. */
+    costMicroUsd: bigint('cost_micro_usd', { mode: 'number' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    startedAt: at('started_at'),
+    finishedAt: at('finished_at'),
+  },
+  (t) => [
+    // The branch FK's index; a branch's checks, newest first (NULLS FIRST is what DESC means).
+    index('task_checks_branch_idx').on(t.branchId, t.createdAt.desc().nullsFirst()),
+    // The project FK's index (§2).
+    index('task_checks_project_idx').on(t.projectId),
+    // The run and carried-from FKs' indexes (§2).
+    index('task_checks_run_idx')
+      .on(t.runId)
+      .where(sql`run_id IS NOT NULL`),
+    index('task_checks_carried_from_idx')
+      .on(t.carriedFrom)
+      .where(sql`carried_from IS NOT NULL`),
+    // The checks still to do: the supersede and the worker look only at these.
+    index('task_checks_active_idx')
+      .on(t.status)
+      .where(sql`status IN ('waiting','running')`),
+    check(
+      'task_checks_status_check',
+      sql`status IN ('waiting','running','done','skipped','failed','superseded')`,
+    ),
+    // `reason IS NOT NULL AND` keeps a missing reason a violation: a NULL result would pass a CHECK.
+    check(
+      'task_checks_reason_by_status',
+      sql`CASE status WHEN 'skipped' THEN reason IS NOT NULL AND reason IN ('draft','closed','inactive','no_snapshot','snapshot_rejected','budget_spent','nothing_to_check','task_names_nothing','task_not_read') WHEN 'failed' THEN reason IS NOT NULL AND reason IN ('provider_error','bad_answer','time_limit','masking_failed','no_connection','merge_request_unreadable','internal') ELSE reason IS NULL END`,
+    ),
+    check('task_checks_detail_length', sql`char_length(detail) <= 200`),
+    check('task_checks_requested_by_length', sql`char_length(requested_by) <= 255`),
+    check('task_checks_head_sha_format', sql`head_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'`),
+    check('task_checks_diff_digest_format', sql`diff_digest ~ '^[0-9a-f]{64}$'`),
+    check(
+      'task_checks_counts_check',
+      sql`requirements_total >= 0 AND tested >= 0 AND done_no_test >= 0 AND partly_done >= 0 AND not_found >= 0 AND cant_check >= 0 AND model_calls >= 0 AND tool_calls >= 0 AND input_tokens >= 0 AND output_tokens >= 0`,
+    ),
+  ],
+);
+export type TaskCheckRow = typeof taskChecks.$inferSelect;
 
 /**
  * What an AI finding keeps beside its issue (6I-3, R18): the text, the one-click suggestion and

@@ -797,6 +797,230 @@ describe('readTaskSources (Task check, TC-3 Task 8)', () => {
     }
   });
 
+  it('a Jira issue with a security level is named restricted and not read', async () => {
+    jira.setSecurity('PROJ-2', { id: '10500', name: 'Staff only' });
+    try {
+      gitlabMergeRequest(20, { title: 'Daily limit', description: '' });
+      const result = await read(
+        gitlabProject,
+        '20',
+        { allowedJiraProjects: [PROJ] },
+        'feature/PROJ-2-limit',
+      );
+      expect(result).toEqual({
+        kind: 'read',
+        mergeRequest: { title: 'Daily limit', description: '', cut: false },
+        tasks: [],
+        notRead: [{ source: 'jira', key: 'PROJ-2', reason: 'restricted' }],
+        problems: [],
+      });
+      expect(JSON.stringify(result)).not.toContain('Refunds above');
+      // The project rule comes first: a secured issue moved to an unticked project is jira_not_allowed.
+      jira.moveIssue('PROJ-2', 'SEC-9');
+      gitlabMergeRequest(31, { title: 'Daily limit', description: '' });
+      expect(
+        readOf(
+          await read(gitlabProject, '31', { allowedJiraProjects: [PROJ] }, 'feature/PROJ-2-limit'),
+        ).notRead,
+      ).toEqual([{ source: 'jira', key: 'PROJ-2', reason: 'jira_not_allowed' }]);
+    } finally {
+      if (jira.issue('SEC-9')) jira.moveIssue('SEC-9', 'PROJ-2');
+      jira.setSecurity('PROJ-2', null);
+    }
+  });
+
+  it('a Jira answer that leaves out the security field is named restricted and not read', async () => {
+    jira.setSecurity('PROJ-3', 'absent');
+    try {
+      gitlabMergeRequest(32, { title: 'Weekly limit', description: '' });
+      const result = await read(
+        gitlabProject,
+        '32',
+        { allowedJiraProjects: [PROJ] },
+        'feature/PROJ-3-limit',
+      );
+      expect(readOf(result)).toMatchObject({
+        tasks: [],
+        notRead: [{ source: 'jira', key: 'PROJ-3', reason: 'restricted' }],
+      });
+      expect(JSON.stringify(result)).not.toContain('At most 2 000');
+    } finally {
+      jira.setSecurity('PROJ-3', null);
+    }
+  });
+
+  describe('GitLab: who may read an issue of the project (Task check, TC-4 Task 0)', () => {
+    const dailyLimit = {
+      kind: 'gitlab' as const,
+      iid: 1,
+      projectId: GITLAB_PROJECT,
+      title: 'Daily limit',
+      description: 'Refunds above 500 EUR are refused.',
+    };
+    /** Reads merge request `iid` closing the issue, with the project's access set as given. */
+    const readWithAccess = async (
+      iid: number,
+      access: Parameters<FakeGitLab['setProjectAccess']>[1],
+      issue: typeof dailyLimit & { confidential?: boolean } = dailyLimit,
+    ) => {
+      gitlabMergeRequest(iid, { title: 'Refund limits', description: '', closesIssues: [issue] });
+      gitlab.setProjectAccess(GITLAB_PROJECT, access);
+      try {
+        return await read(gitlabProject, String(iid));
+      } finally {
+        gitlab.setProjectAccess(GITLAB_PROJECT, {
+          visibility: 'private',
+          issuesAccessLevel: 'enabled',
+          mergeRequestsAccessLevel: 'enabled',
+        });
+      }
+    };
+
+    it('a GitLab issue is named restricted when its project shows issues to fewer people than merge requests', async () => {
+      const result = await readWithAccess(21, {
+        visibility: 'internal',
+        issuesAccessLevel: 'private',
+        mergeRequestsAccessLevel: 'enabled',
+      });
+      expect(readOf(result)).toMatchObject({
+        tasks: [],
+        notRead: [{ source: 'gitlab', key: '#1', reason: 'restricted' }],
+        problems: [],
+      });
+      expect(JSON.stringify(result)).not.toContain('Daily limit');
+      // A confidential issue stays confidential.
+      const confidential = await readWithAccess(
+        22,
+        {
+          visibility: 'internal',
+          issuesAccessLevel: 'private',
+          mergeRequestsAccessLevel: 'enabled',
+        },
+        { ...dailyLimit, confidential: true },
+      );
+      expect(readOf(confidential).notRead).toEqual([
+        { source: 'gitlab', key: '#1', reason: 'confidential' },
+      ]);
+      // Disabled issues are narrower than merge requests too.
+      const disabled = await readWithAccess(23, {
+        visibility: 'public',
+        issuesAccessLevel: 'disabled',
+        mergeRequestsAccessLevel: 'enabled',
+      });
+      expect(readOf(disabled).notRead).toEqual([
+        { source: 'gitlab', key: '#1', reason: 'restricted' },
+      ]);
+    });
+
+    it('the members-only issues of a private GitLab project are read', async () => {
+      const result = readOf(
+        await readWithAccess(24, {
+          visibility: 'private',
+          issuesAccessLevel: 'private',
+          mergeRequestsAccessLevel: 'enabled',
+        }),
+      );
+      expect(result.tasks.map((task) => task.key)).toEqual(['#1']);
+      expect(result.notRead).toEqual([]);
+    });
+
+    it('a GitLab project that leaves out its access levels has its issues named restricted', async () => {
+      const result = readOf(
+        await readWithAccess(25, { issuesAccessLevel: null, mergeRequestsAccessLevel: null }),
+      );
+      expect(result.tasks).toEqual([]);
+      expect(result.notRead).toEqual([{ source: 'gitlab', key: '#1', reason: 'restricted' }]);
+    });
+
+    it("a failed read of the project is the source's problem and the issues are named restricted", async () => {
+      gitlabMergeRequest(26, {
+        title: 'Refund limits',
+        description: '',
+        closesIssues: [dailyLimit],
+      });
+      gitlab.inject('GET', /^\/projects\/[^/]+$/, { status: 500 });
+      expect(readOf(await read(gitlabProject, '26'))).toMatchObject({
+        tasks: [],
+        notRead: [{ source: 'gitlab', key: '#1', reason: 'restricted' }],
+        problems: [{ source: 'gitlab', reason: 'unavailable' }],
+      });
+    });
+
+    it('the GitLab project is not read when no issue of its own is linked', async () => {
+      gitlabMergeRequest(27, {
+        title: 'Refund limits',
+        description: '',
+        closesIssues: [
+          { ...dailyLimit, confidential: true },
+          { ...dailyLimit, iid: 3, projectId: OTHER_GITLAB_PROJECT },
+          { kind: 'external', key: 'PROJ-1', title: 'Export as CSV' },
+        ],
+      });
+      gitlab.clearRequests();
+      await read(gitlabProject, '27');
+      expect(gitlab.requests.map((request) => request.path)).not.toContain(
+        `/projects/${GITLAB_PROJECT}`,
+      );
+      gitlabMergeRequest(28, {
+        title: 'Refund limits',
+        description: '',
+        closesIssues: [dailyLimit],
+      });
+      gitlab.clearRequests();
+      await read(gitlabProject, '28');
+      expect(
+        gitlab.requests.filter((request) => /\/projects\/[^/]+$/.test(request.path)),
+      ).toHaveLength(1);
+    });
+  });
+
+  it('a merge request title that cannot be masked fails the read as masking_failed', async () => {
+    gitlabMergeRequest(29, { title: 'Title the masker gives up on', description: 'Fine.' });
+    const mask = async (text: string): Promise<MaskResult> =>
+      text.includes('gives up') ? { kind: 'timeout' } : realMask(text);
+    expect(await read(gitlabProject, '29', { mask })).toEqual({
+      kind: 'failed',
+      code: 'masking_failed',
+    });
+  });
+
+  it('a work item whose project name differs only in case is read', async () => {
+    const shouting = azure.addProject({ name: 'PAYMENTS', process: 'agile' });
+    const item = await workItem(shouting, 'Task', { 'System.Title': 'Case does not matter' });
+    seedAzurePullRequest(azure, repositoryId, {
+      pullRequest: { id: 20, title: 'Fix', description: '', workItemIds: [item.id] },
+    });
+    const result = readOf(await read(azureProject, '20'));
+    expect(result.tasks.map((task) => task.title)).toEqual(['Case does not matter']);
+    expect(result.notRead).toEqual([]);
+  });
+
+  it('an aborted signal reaches the SCM client, and no request is sent', async () => {
+    seedAzurePullRequest(azure, repositoryId, {
+      pullRequest: { id: 21, title: 'Fix', description: '', workItemIds: [] },
+    });
+    githubPull(API_REPO, 21, { title: 'Refund limits', body: '' });
+    gitlabMergeRequest(30, { title: 'Refund limits', description: '' });
+    const aborted = AbortSignal.abort();
+    for (const [projectId, id, fake] of [
+      [gitlabProject, '30', gitlab],
+      [githubProject, '21', github],
+      [azureProject, '21', azure],
+    ] as const) {
+      fake.clearRequests();
+      const outcome = await read(projectId, id, { signal: aborted }).catch((err: unknown) => err);
+      // The client's abort is a failed merge request read, never a thrown error or a task.
+      expect(outcome, projectId).toEqual({ kind: 'failed', code: 'merge_request_unreadable' });
+      expect(
+        fake.requests.map((request) => request.path),
+        projectId,
+      ).toEqual([]);
+      // The same read without the signal reaches the fake.
+      expect(readOf(await read(projectId, id)).kind, projectId).toBe('read');
+      expect(fake.requests.length, projectId).toBeGreaterThan(0);
+    }
+  });
+
   it('a merge request the SCM cannot find fails the read with merge_request_unreadable', async () => {
     for (const projectId of [gitlabProject, githubProject, azureProject]) {
       expect(await read(projectId, '99'), projectId).toEqual({

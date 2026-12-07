@@ -232,6 +232,7 @@ describe('the AI review of a GitLab merge request (6I-3)', () => {
         llmCircuit: createLlmRuntime().circuit,
         scm: decorationDeps(h).scm,
         scmRuntime: decorationDeps(h).runtime,
+        jira: { secretKey: h.ctx.config.secretKey, internalHosts: h.ctx.config.jiraInternalHosts },
         shutdown: new AbortController().signal,
       }),
       silentLogger,

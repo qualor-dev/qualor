@@ -78,8 +78,9 @@ describe('runMigrations / pendingMigrations', () => {
     // DevOps CI setup columns of the onboarding items and runs, approved 2026-11-24),
     // 0037_azure_boards (the Azure Boards mappings and links of the Azure DevOps design §8, sub-plan 8
     // Ruling 1, 2026-11-25), 0038_branch_cleanup (issue #38, the cleanup of inactive branches and
-    // merge requests on projects, approved 2026-11-25).
-    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(39);
+    // merge requests on projects, approved 2026-11-25), 0039_task_checks (0.19, the task checks of merge
+    // requests and the task-check feature of llm_requests).
+    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(40);
     expect(await readinessCheck(t.db, MIGRATIONS_DIR)()).toBe(false);
     await runMigrations(t.pool, MIGRATIONS_DIR);
     expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(0);
@@ -375,6 +376,7 @@ describe('runMigrations / pendingMigrations', () => {
       'review_snapshot_files', // 0015_review_snapshots
       'review_snapshots', // 0015_review_snapshots
       'setup_checklist_closures', // 0019_onboarding
+      'task_checks', // 0039_task_checks
       'version_dependencies', // 0020_versions
     ].sort();
     expect(Object.keys(after).filter((name) => !(name in before))).toEqual(added);
@@ -786,6 +788,27 @@ describe('runMigrations / pendingMigrations', () => {
     }
     // The widened check lists review-reply, and still refuses any other value.
     await insertLlmRequest(db, org, project, 'review-reply');
+    await expect(insertLlmRequest(db, org, project, 'poem')).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'llm_requests_feature_check',
+    });
+  });
+
+  it('0039 lets llm_requests record task-check and still refuses an unknown feature', async () => {
+    const db = await createTestDatabase();
+    t = db;
+    const org = randomUUID();
+    const project = randomUUID();
+    await db.pool.query(`INSERT INTO organizations (id, key, name) VALUES ($1, 'mig-tc', 'Mig')`, [
+      org,
+    ]);
+    await db.pool.query(
+      `INSERT INTO projects (id, organization_id, key, name) VALUES ($1, $2, 'mig/tc', 'P')`,
+      [project, org],
+    );
+    for (const feature of ['explain', 'triage', 'fix', 'review', 'review-reply', 'task-check']) {
+      await insertLlmRequest(db, org, project, feature);
+    }
     await expect(insertLlmRequest(db, org, project, 'poem')).rejects.toMatchObject({
       code: '23514',
       constraint: 'llm_requests_feature_check',

@@ -122,6 +122,8 @@ describe('the tier of each call', () => {
       tests: 'standard',
       performance: 'standard',
       reply: 'standard',
+      'task-requirements': 'fast',
+      'task-trace': 'standard',
     });
   });
 

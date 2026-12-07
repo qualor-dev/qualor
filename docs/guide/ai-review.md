@@ -808,6 +808,8 @@ If the day has too little left for a review of this size, the review is skipped 
 the day's token budget is spent. If **Tokens per review** or the model's context window is too small
 for the merge request, the summary says that instead ([Big merge requests](#big-merge-requests)).
 
+[Task check](./task-check.md#budget-and-models), when it is on, uses up to 20 % of **Tokens per review** before the reviewers start, and the reviewers get the rest. Task check and AI review count in the same daily budgets.
+
 Otherwise the review shares that amount between its stages: 55 % for the reviewers in equal parts,
 35 % for the judge and 10 % for the second check. What a stage leaves passes on: a reviewer also
 gets what the reviewers before it left, the judge what the reviewers left, the second check what

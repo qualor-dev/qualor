@@ -536,6 +536,8 @@ describe('runReviewPipeline', () => {
       verify: 2_048,
       // The answer to a person's reply: a verdict and at most 1 200 characters.
       reply: 2_048,
+      'task-requirements': 4_096,
+      'task-trace': 8_192,
     });
     const key = j('sk-test-', '0123456789abcdef');
     const { deps, calls } = scripted(

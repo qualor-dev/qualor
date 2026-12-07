@@ -49,10 +49,11 @@ export function distinctModels(provider: TierModels): string[] {
 }
 
 /**
- * Every conversation AI review has with the provider: the roles of a review, and the answer to a
- * person's reply in a merge request. The review pipeline plans the roles of a review only.
+ * Every conversation AI review has with the provider: the roles of a review, the answer to a
+ * person's reply in a merge request, and the two roles of a task check (what the task requires, and
+ * where the merge request does it). The review pipeline plans the roles of a review only.
  */
-export type ConversationRole = ReviewRole | 'reply';
+export type ConversationRole = ReviewRole | 'reply' | 'task-requirements' | 'task-trace';
 
 /**
  * The tier of the model each role runs on. The judge and the verification decide what is kept and
@@ -67,6 +68,9 @@ export const ROLE_MODEL_TIER: Readonly<Record<ConversationRole, ModelTier>> = Ob
   tests: 'standard',
   performance: 'standard',
   reply: 'standard',
+  // Listing what a text asks for is easy; finding where code does it is not.
+  'task-requirements': 'fast',
+  'task-trace': 'standard',
 });
 
 /**

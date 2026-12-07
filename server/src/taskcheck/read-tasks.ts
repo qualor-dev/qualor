@@ -223,7 +223,10 @@ function githubTasks(read: GitHubRead): ScmTasks {
   return { ...mergeRequestOf(read), allowed, named, externalKeys: [] };
 }
 
-/** Only an issue of the merge request's own project that is not confidential. */
+/**
+ * Only an issue of the merge request's own project that is not confidential, and only when the
+ * project shows its issues to everyone who sees its merge requests.
+ */
 function gitlabTasks(read: GitLabRead): ScmTasks {
   const allowed: RawTask[] = [];
   const named: NotReadTask[] = [];
@@ -236,6 +239,8 @@ function gitlabTasks(read: GitLabRead): ScmTasks {
       named.push({ source: 'gitlab', key, reason: 'outside_repository' });
     } else if (issue.confidential) {
       named.push({ source: 'gitlab', key: `#${issue.iid}`, reason: 'confidential' });
+    } else if (read.issuesNarrower) {
+      named.push({ source: 'gitlab', key: `#${issue.iid}`, reason: 'restricted' });
     } else {
       allowed.push({
         source: 'gitlab',
@@ -339,7 +344,8 @@ async function jiraPlaces(
 
 /**
  * One Jira key: its issue when Jira's answer puts it in a ticked project, under the key Jira gives
- * it now; otherwise the requested key, named without the issue's title.
+ * it now; otherwise the requested key, named without the issue's title. An issue with a security
+ * level is `restricted`: Jira hides it from some people, and the comment is seen by others.
  */
 async function jiraOutcome(
   reader: JiraReader,
@@ -354,6 +360,7 @@ async function jiraOutcome(
   if (!tickedIds.has(issue.project.id)) {
     return { kind: 'named', task: { source: 'jira', key, reason: 'jira_not_allowed' } };
   }
+  if (issue.secured) return { kind: 'named', task: { source: 'jira', key, reason: 'restricted' } };
   return {
     kind: 'task',
     task: {

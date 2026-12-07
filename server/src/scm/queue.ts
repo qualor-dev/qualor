@@ -1,4 +1,5 @@
 import {
+  assertNever,
   AZURE_BUILD_ID,
   AZURE_GUID,
   GITHUB_CHECKOUTS,
@@ -9,8 +10,10 @@ import { and, eq, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Executor } from '../db/client';
 import { LOCKS } from '../db/locks';
-import { branches, jobs } from '../db/schema';
+import { analyses, branches, jobs, projects, scmConnections } from '../db/schema';
 import { enqueue } from '../queue/queue';
+import type { WorkerLogger } from '../queue/worker';
+import { readScmContext } from './context';
 
 /** scm.md §4.2: decoration jobs run on their own queue and worker. */
 export const SCM_QUEUE = 'scm';
@@ -67,6 +70,14 @@ export type DecorationPayload = z.infer<typeof decorationPayload>;
 /** scm.md §4.1: one branch's decorations never run at once. */
 export function decorationKey(branchId: string): string {
   return `scm:branch:${branchId}`;
+}
+
+/**
+ * The jobs of one merge request's review runs (review/runs.ts), and of its task checks that run in
+ * a job of their own (taskcheck/job.ts), run one at a time, in the order they were queued.
+ */
+export function reviewRunKey(branchId: string): string {
+  return `ai-review:branch:${branchId}`;
 }
 
 /**
@@ -166,6 +177,88 @@ export async function enqueueLatestDecoration(
     await enqueueDecoration(tx, input);
     return true;
   });
+}
+
+/**
+ * What ended after its analysis was ingested and asks for its decoration (an AI review run, a task
+ * check): the name its log lines start with, and the ids they carry beside the analysis'.
+ */
+export interface LateDecorationSource {
+  name: string;
+  ids: Readonly<Record<string, string>>;
+}
+
+/**
+ * Queues the decoration of the analysis (scm.md §4.1) with the CI context its ingestion stored,
+ * through the connection of the analysis' own provider, so that the summary says how what ended
+ * (`source`) ended. Only while the analysis is the branch's newest: a newer one has a decoration of
+ * its own (enqueueLatestDecoration). An analysis of a project without a connection is not
+ * decorated; one whose context is missing or not valid, of another provider than the project's
+ * connection, or of GitHub or Azure DevOps without its CI context is not decorated either, each said
+ * once (as a re-evaluation fails closed). In the transaction that ended it, when there is one.
+ */
+export async function decorateLatestAnalysis(
+  db: Executor,
+  target: { analysisId: string; branchId: string },
+  source: LateDecorationSource,
+  logger: Pick<WorkerLogger, 'warn'>,
+): Promise<void> {
+  const [found] = await db
+    .select({
+      scmContext: analyses.scmContext,
+      ref: projects.scmProjectRef,
+      provider: scmConnections.provider,
+    })
+    .from(analyses)
+    .innerJoin(projects, eq(projects.id, analyses.projectId))
+    .innerJoin(scmConnections, eq(scmConnections.id, projects.scmConnectionId))
+    .where(eq(analyses.id, target.analysisId));
+  if (!found?.ref) return;
+  const where = { ...source.ids, analysisId: target.analysisId };
+  const notDecorated = `${source.name} ended but not decorated`;
+  const stored = readScmContext(found.scmContext);
+  if (stored.kind !== 'ok') {
+    logger.warn(
+      { ...where, context: stored.kind },
+      `${notDecorated}: the stored SCM context of the analysis is missing or not valid`,
+    );
+    return;
+  }
+  if (stored.context.provider !== found.provider) {
+    // github.md §5.1: an analysis is decorated only through a connection of its own provider.
+    logger.warn(
+      { ...where, provider: stored.context.provider, connection: found.provider },
+      `${notDecorated}: the analysis is not of the provider of its project's SCM connection`,
+    );
+    return;
+  }
+  switch (stored.context.provider) {
+    case 'gitlab':
+      await enqueueLatestDecoration(db, { ...target, gitlab: stored.context.gitlab });
+      return;
+    case 'github': {
+      const github = stored.context.github ?? null;
+      if (github === null) {
+        // Without the GitHub context, which revision was checked out is unknown: fail closed.
+        logger.warn(where, `${notDecorated}: the analysis has no stored GitHub Actions context`);
+        return;
+      }
+      await enqueueLatestDecoration(db, { ...target, gitlab: null, github });
+      return;
+    }
+    case 'azure': {
+      const azure = stored.context.azure ?? null;
+      if (azure === null) {
+        // Without the Azure Pipelines context, which revision was checked out is unknown: fail closed.
+        logger.warn(where, `${notDecorated}: the analysis has no stored Azure Pipelines context`);
+        return;
+      }
+      await enqueueLatestDecoration(db, { ...target, gitlab: null, azure });
+      return;
+    }
+    default:
+      return assertNever(stored.context.provider, 'provider');
+  }
 }
 
 /** `now()`, or the interval after the branch's last re-evaluation decoration if that is later. */

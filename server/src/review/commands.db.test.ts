@@ -245,6 +245,7 @@ describe('the qualor review, fix and stop commands (6I-4)', () => {
     llmCircuit: createLlmRuntime().circuit,
     scm: decorationDeps(h).scm,
     scmRuntime: decorationDeps(h).runtime,
+    jira: { secretKey: h.ctx.config.secretKey, internalHosts: h.ctx.config.jiraInternalHosts },
     shutdown: new AbortController().signal,
   });
   /** Runs the `ai-review` jobs that are due, as the review worker does. */

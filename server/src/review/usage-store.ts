@@ -87,7 +87,7 @@ function storedMessage(message: LlmMessage, chars: number) {
 
 /**
  * The prompt of a call as a person reads it back: what the call belongs to (a review run's id, or
- * with `name` `replyId` the id of the reply it answers), the system prompt (cut), and the newest
+ * with `name` `replyId` the id of the reply it answers, `checkId` a task check's), the system prompt (cut), and the newest
  * messages of the conversation that fit, oldest first, with how many came before them. The newest
  * are what the call added, which is what a person looks for; each text is cut, to fewer characters
  * until the newest message fits at all.
@@ -95,7 +95,7 @@ function storedMessage(message: LlmMessage, chars: number) {
 export function storedPrompt(
   id: string,
   conversation: LlmConversation,
-  name: 'runId' | 'replyId' = 'runId',
+  name: 'runId' | 'replyId' | 'checkId' = 'runId',
 ): unknown {
   const system = shown(conversation.system, STORED_SYSTEM_CHARS);
   const all = conversation.messages;

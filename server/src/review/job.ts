@@ -6,12 +6,14 @@ import type { Config } from '../config';
 import type { Db } from '../db/client';
 import { pgErrorCode } from '../db/errors';
 import { reviewRuns, type ReviewRunRow } from '../db/schema';
+import type { JiraDeps } from '../jira/connection';
 import type { LlmRuntime } from '../llm/job';
 import { providerApiKey } from '../llm/settings';
 import type { JobHandlers, WorkerLogger } from '../queue/worker';
 import type { DecorationDeps } from '../scm/decorate';
 import { readMergeRequestState } from '../scm/mr-state';
 import type { ScmRuntime } from '../scm/runtime';
+import { checkAllowance, taskCheckStep } from '../taskcheck/step';
 import { deleteBranchSnapshots } from './lifecycle';
 import { RunEnder } from './job-end';
 import { changesReadOnce, reviewTokensLeft, runContext, type ContextOutcome } from './job-context';
@@ -37,12 +39,16 @@ export { sameProvider } from './job-stop';
  * 2. an analysis that is no longer its branch's newest is `superseded`;
  * 3. review no longer on for the project: `skipped: inactive`;
  * 4. no snapshot yet: before the deadline the job comes back at it; at or after it,
- *    `skipped: no_snapshot` (a snapshot that comes later starts the run again, runs.ts); a refused
+ *    `skipped: no_snapshot` (a snapshot that comes later starts the run again, and its task check
+ *    with it, runs.ts); a refused
  *    one, `skipped: snapshot_rejected`;
  * 5. the run is `running`, with its snapshot, head and last reviewed commit;
  * 6. the merge request as its provider says it is now: merged or closed, the branch's snapshots
  *    are deleted and the run `skipped: closed`; a draft, `skipped: draft`, unless a person asked for
  *    this run (`qualor review`, `requested_by`); no answer, the review goes on;
+ *    then the run's task check, when it has one (TC-4, taskcheck/step.ts), which ends however it
+ *    ends without ending the run; a check that ran leaves the reviewers Tokens per review less its
+ *    allowance (R9);
  * 7–9. nothing reviewable changed (`empty_diff`), the same diff as the last review that was done
  *    (`unchanged`), no tokens left today or too few for the smallest share of the review
  *    (`budget_spent`; detail `too_large` when even Tokens per review is too few for a merge request
@@ -107,6 +113,8 @@ export interface ReviewJobDeps {
    * request budget.
    */
   scmRuntime: ScmRuntime;
+  /** What a review's task check reads the linked Jira tasks with (taskcheck/step.ts). */
+  jira: JiraDeps;
   /** The recorder a status an answer changes is recorded through, as the system's. */
   audit?: AuditRecorder;
   /**
@@ -241,6 +249,8 @@ class ReviewJob {
     const controller = new AbortController();
     // A stop of the server gives up the masking at once, whatever is masked: the review ends.
     const masker = new Masker({ signal: AbortSignal.any([controller.signal, this.deps.shutdown]) });
+    // One stop check for the task check and the pipeline (TC-4 K11).
+    const shouldStop = stopCheck(this.deps, running, controller, this.state);
     try {
       const files = new MaskedFiles(reader, { masker });
       const policy = newToolPolicy({ excludePaths: settings.excludePaths, masked: files, masker });
@@ -249,14 +259,32 @@ class ReviewJob {
       // R46: no call of the review sends more than the model's window less its answer.
       const window = settings.provider?.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
       let built: ContextOutcome;
+      let reviewers = { budget, perReview };
       try {
+        // TC-4 R1: the run's task check goes first, on the same snapshot and masking.
+        const check = await taskCheckStep(this.deps, running, {
+          reader,
+          masker,
+          files,
+          shouldStop,
+          perReview,
+          budgetLeft: budget,
+        });
+        if (check.ran) {
+          if (await shouldStop()) return await this.ender.stopped(run);
+          // R9: the check took its allowance from the reviewers, and what it spent from the day.
+          const left = perReview - checkAllowance(perReview, budget);
+          reviewers = {
+            perReview: left,
+            budget: Math.min(await reviewTokensLeft(db, running), left),
+          };
+        }
         built = await runContext(this.deps, running, {
           files,
           masker,
           policy,
-          budget,
-          perReview,
           window,
+          ...reviewers,
         });
       } finally {
         // The patches were read for the context and the digest: nothing else reads them.
@@ -282,13 +310,12 @@ class ReviewJob {
         model: storedProvider.model,
         pricing: settings.pricing,
       };
-      const shouldStop = stopCheck(this.deps, running, controller, this.state);
       // The review's time starts with its first conversation.
       const { now: clockOf } = this.deps;
       const now = clockOf === undefined ? Date.now : () => clockOf().getTime();
       const outcome = await runReviewPipeline(
         context,
-        budget,
+        reviewers.budget,
         {
           converse: (role, user, nonce, tokenBudget, accept, modelTier, deadline) =>
             this.ledger.converse(

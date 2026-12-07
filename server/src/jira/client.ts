@@ -161,6 +161,12 @@ export interface JiraIssueText {
   /** Jira wiki markup as written (REST v2), or null when the issue has none. */
   description: string | null;
   project: JiraProjectRef;
+  /**
+   * An issue security level may hide the issue from some people. False only when `fields.security`
+   * is present and null; a level, or an answer that leaves the field out (a hidden Security Level
+   * field can still guard the issue), is true.
+   */
+  secured: boolean;
 }
 
 export interface JiraIssueState {
@@ -264,7 +270,7 @@ const dcSearchPage = z.looseObject({
   total: z.number().int().nonnegative(),
 });
 /**
- * `GET issue/{key}?fields=summary,description,project`. `key` is the key of the issue found: after
+ * `GET issue/{key}?fields=summary,description,project,security`. `key` is the key of the issue found: after
  * a move it is the new key, and `project` the new project.
  */
 const issueText = z.looseObject({
@@ -274,6 +280,8 @@ const issueText = z.looseObject({
     summary: z.string(),
     description: z.string().nullable().optional(),
     project,
+    /** The issue's security level; null when it has none, absent when the field is hidden. */
+    security: z.unknown().optional(),
   }),
 });
 /** Jira's ErrorCollection; a part of another type is left out, not refused. */
@@ -666,15 +674,16 @@ export class JiraClient {
     const issue = await this.call(
       issueText,
       'GET',
-      `/rest/api/2/issue/${encodeURIComponent(key)}?fields=summary,description,project`,
+      `/rest/api/2/issue/${encodeURIComponent(key)}?fields=summary,description,project,security`,
     );
-    const { summary, description, project: home } = issue.fields;
+    const { summary, description, project: home, security } = issue.fields;
     return {
       id: issue.id,
       key: issue.key,
       summary,
       description: description ?? null,
       project: { id: home.id, key: home.key, name: home.name },
+      secured: security !== null,
     };
   }
 

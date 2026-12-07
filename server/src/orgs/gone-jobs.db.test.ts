@@ -68,9 +68,11 @@ import {
 import { AI_REVIEW_QUEUE, createReviewRun } from '../review/runs';
 import { REVIEW_SNAPSHOT_QUEUE, storeSnapshotUpload } from '../review/snapshot-store';
 import { scmHandlers, type DecorationDeps } from '../scm/decorate';
-import { enqueueDecoration, SCM_QUEUE } from '../scm/queue';
+import { enqueueDecoration, reviewRunKey, SCM_QUEUE } from '../scm/queue';
 import { InstallationTokenCache } from '../scm/github/app-auth';
 import { createScmRuntime } from '../scm/runtime';
+import { taskCheckHandlers } from '../taskcheck/job';
+import { createTaskCheck, TASK_CHECK_MAX_ATTEMPTS, TASK_CHECK_QUEUE } from '../taskcheck/runs';
 import { makeDatasetCurrent, storeDataset } from '../vulndb/store';
 import { ALERTS_QUEUE } from '../vulnerabilities/alerts/enqueue';
 import { enqueueRecheck, RECHECK_QUEUE, recheckHandlers } from '../vulnerabilities/recheck';
@@ -260,6 +262,7 @@ const reviewDeps = (logger: Logger): ReviewJobDeps => ({
   llmCircuit: createLlmRuntime().circuit,
   scm,
   scmRuntime: createScmRuntime(),
+  jira: { secretKey: config.secretKey, internalHosts: config.jiraInternalHosts },
   shutdown: new AbortController().signal,
 });
 
@@ -482,6 +485,31 @@ const ROWS: Row[] = [
       ),
     ],
     handlers: (logger) => reviewHandlers(reviewDeps(logger)),
+  },
+  {
+    name: 'task-check: a task check id',
+    queue: TASK_CHECK_QUEUE,
+    queueJob: async (org) => {
+      // As "Check again" makes the check and queues its job (requestTaskCheck).
+      const checkId = await db.transaction(async (tx) => {
+        const id = await createTaskCheck(tx, {
+          analysisId: org.analysisId,
+          projectId: org.projectId,
+          branchId: org.mrBranchId,
+          runId: null,
+          requestedBy: 'dev',
+        });
+        await enqueue(tx, {
+          queue: TASK_CHECK_QUEUE,
+          payload: { checkId: id },
+          concurrencyKey: reviewRunKey(org.mrBranchId),
+          maxAttempts: TASK_CHECK_MAX_ATTEMPTS,
+        });
+        return id;
+      });
+      return [checkId];
+    },
+    handlers: (logger) => taskCheckHandlers(reviewDeps(logger)),
   },
   {
     name: 'ai-reply: a reply id',

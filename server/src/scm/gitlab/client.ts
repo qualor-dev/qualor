@@ -82,6 +82,11 @@ const project = z.looseObject({
   /** Null for an empty repository; absent from some answers. */
   default_branch: z.string().nullable().optional(),
   archived: z.boolean().optional(),
+  /** `private`, `internal` or `public`; Task check compares who may read issues and merge requests. */
+  visibility: z.string().optional(),
+  /** A feature's access: `disabled`, `private` or `enabled` (doc/api/projects.md). */
+  issues_access_level: z.string().optional(),
+  merge_requests_access_level: z.string().optional(),
   /** The project's CI/CD configuration file; null, empty or absent: GitLab's `.gitlab-ci.yml`. */
   ci_config_path: z.string().nullable().optional(),
   /** The token user's own access (a member of the project, or of its group); absent for some. */
