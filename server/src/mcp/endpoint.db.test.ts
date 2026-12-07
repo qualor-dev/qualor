@@ -100,6 +100,23 @@ describe('POST /mcp', () => {
     });
   });
 
+  it('the instructions name qualor_task_check and the tool is read-only', async () => {
+    const init = await mcpCall(ctx, readToken, 'initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'test', version: '1' },
+    });
+    expect(init.body.result.instructions).toContain(
+      'On a merge request, qualor_task_check shows which requirements of the linked task are not done or not tested: implement them and add the tests.',
+    );
+    const res = await mcpCall(ctx, readToken, 'tools/list');
+    const tools = res.body.result.tools as { name: string; annotations?: unknown }[];
+    expect(tools.find((t) => t.name === 'qualor_task_check')).toMatchObject({
+      title: 'Task check',
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    });
+  });
+
   it('lists the projects the user can see', async () => {
     const r = await callTool(ctx, readToken, 'qualor_projects', {});
     expect(r.status).toBe(200);

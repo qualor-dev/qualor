@@ -14,7 +14,14 @@ import { callTool, mcpCall } from '../../test/mcp';
 import { oauthTokens as runOAuth } from '../../test/oauth';
 import { seedAiIssue } from '../../test/review';
 import { seedCheck, seedTargetRow } from '../../test/vulnerabilities';
-import { analyses, branchFiles, branches, measures, reviewFindings } from '../db/schema';
+import {
+  analyses,
+  branchFiles,
+  branches,
+  measures,
+  reviewFindings,
+  taskChecks,
+} from '../db/schema';
 
 const DONE = 'aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111';
 const RUNNING = 'bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222';
@@ -544,6 +551,216 @@ describe('MCP read tools', () => {
       mergeRequest: '42',
     });
     expect(r.text).toBe('shop merge request 42 has no measures yet.');
+  });
+
+  describe('qualor_task_check (TC-5)', () => {
+    const OLD = '1'.repeat(40);
+    const NEW = '2'.repeat(40);
+    const CHECKED = '3'.repeat(40);
+    const BAD = '4'.repeat(40);
+    let projectId: string;
+    let checkedId: string;
+    let badMrId: string;
+
+    const mergeRequest = async (name: string) => {
+      const [mr] = await ctx.db
+        .insert(branches)
+        .values({ projectId, kind: 'merge_request', name, mrSourceBranch: `feature/${name}` })
+        .returning({ id: branches.id });
+      return mr?.id ?? '';
+    };
+    const analysisOf = async (
+      branchId: string,
+      revision: string,
+      status: 'succeeded' | 'failed',
+    ) => {
+      const [row] = await ctx.db
+        .insert(analyses)
+        .values({
+          projectId,
+          branchId,
+          status,
+          revision,
+          baselineStatus: 'ok',
+          scannerVersion: '1.0.0',
+          analysisDate: new Date('2026-12-07T10:00:00Z'),
+          ...(status === 'failed' ? { error: { code: 'REPORT_INVALID', message: 'No' } } : {}),
+        })
+        .returning({ id: analyses.id });
+      return row?.id ?? '';
+    };
+
+    beforeAll(async () => {
+      const [mr42] = await ctx.db
+        .select({ projectId: branches.projectId })
+        .from(branches)
+        .where(eq(branches.id, mrId));
+      projectId = mr42?.projectId ?? '';
+      // Merge request 51: an old analysis with a done check, then a newer commit CI has not analysed.
+      const checkedMr = await mergeRequest('51');
+      checkedId = await analysisOf(checkedMr, CHECKED, 'succeeded');
+      await ctx.db
+        .update(branches)
+        .set({ lastAnalysisId: checkedId })
+        .where(eq(branches.id, checkedMr));
+      await ctx.db.insert(taskChecks).values({
+        projectId,
+        branchId: checkedMr,
+        analysisId: checkedId,
+        status: 'done',
+        headSha: CHECKED,
+        finishedAt: new Date('2026-12-07T10:01:00Z'),
+        sources: {
+          subject: 'tasks',
+          tasks: [
+            {
+              source: 'gitlab',
+              key: '#1',
+              title: 'Cart total',
+              url: 'https://gitlab.example/acme/cart/-/issues/1',
+              sha256: 'a'.repeat(64),
+              cut: false,
+              edited: false,
+            },
+          ],
+          notRead: [],
+          problems: [],
+          description: null,
+          jira: false,
+        },
+        requirements: {
+          items: [
+            { id: 'r1', task: '#1', text: 'The total adds every item', quote: 'adds' },
+            { id: 'r2', task: '#1', text: 'The total skips nothing', quote: 'skips' },
+          ],
+          more: false,
+          dropped: 0,
+          nextId: 3,
+        },
+        rows: [
+          {
+            id: 'r1',
+            status: 'tested',
+            claim: { status: 'tested', code: [], tests: [], reason: null },
+            code: [],
+            tests: [{ path: 'src/cart.test.ts', name: 'adds', line: 3 }],
+            notes: [],
+            reason: null,
+          },
+          {
+            id: 'r2',
+            status: 'done_no_test',
+            claim: { status: 'done_no_test', code: [], tests: [], reason: null },
+            code: [
+              {
+                path: 'src/cart.ts',
+                startLine: 4,
+                endLine: 8,
+                inChange: true,
+                coverage: 'uncovered',
+                uncovered: [[4, 8]],
+                excerpt: null,
+              },
+            ],
+            tests: [],
+            notes: ['test_not_found'],
+            reason: 'The loop skips nothing.',
+          },
+        ],
+        outside: [{ path: 'src/other.ts', text: 'Also changed' }],
+        requirementsTotal: 2,
+        tested: 1,
+        doneNoTest: 1,
+        coverageKnown: true,
+      });
+      // Merge request 52: its only analysis failed.
+      badMrId = await mergeRequest('52');
+      await analysisOf(badMrId, BAD, 'failed');
+      // Merge request 53 had a check on OLD; NEW is a later commit CI has not analysed.
+      const olderMr = await mergeRequest('53');
+      const oldId = await analysisOf(olderMr, OLD, 'succeeded');
+      await ctx.db.update(branches).set({ lastAnalysisId: oldId }).where(eq(branches.id, olderMr));
+      await ctx.db.insert(taskChecks).values({
+        projectId,
+        branchId: olderMr,
+        analysisId: oldId,
+        status: 'skipped',
+        reason: 'budget_spent',
+      });
+    });
+
+    it("qualor_task_check returns the open rows of the merge request's newest analysis", async () => {
+      const r = await callTool(ctx, token, 'qualor_task_check', {
+        project: 'shop',
+        mergeRequest: '51',
+      });
+      expect(r.isError).toBe(false);
+      expect(r.structured).toMatchObject({
+        status: 'done',
+        commit: CHECKED,
+        checkedAgainst: 'task',
+        summary: { requirements: 2, tested: 1, doneNoTest: 1 },
+        open: [
+          {
+            id: 'r2',
+            status: 'done_no_test',
+            code: { path: 'src/cart.ts', lines: [4, 8] },
+            measured: { testFound: false, coverage: 'uncovered' },
+          },
+        ],
+        outside: [{ path: 'src/other.ts' }],
+      });
+      expect(r.structured?.open).toHaveLength(1);
+      expect(r.text.split('\n')[0]).toBe(
+        'Task check of !51 at 33333333: 2 requirements, 1 tested, 1 done without a test.',
+      );
+      const pinned = await callTool(ctx, token, 'qualor_task_check', {
+        project: 'shop',
+        mergeRequest: '51',
+        commit: CHECKED.slice(0, 10),
+      });
+      expect(pinned.structured).toMatchObject({ status: 'done', commit: CHECKED });
+    });
+
+    it("a commit CI has not analysed yet answers pending, not the previous commit's check", async () => {
+      const r = await callTool(ctx, token, 'qualor_task_check', {
+        project: 'shop',
+        mergeRequest: '51',
+        commit: NEW,
+      });
+      expect(r.structured).toMatchObject({ status: 'pending', commit: NEW, open: [] });
+      expect(r.text).toBe(`Commit ${NEW} is not analysed yet; ask again in a minute.`);
+    });
+
+    it('a failed analysis answers failed with analysis_failed', async () => {
+      const r = await callTool(ctx, token, 'qualor_task_check', {
+        project: 'shop',
+        mergeRequest: '52',
+        commit: BAD,
+      });
+      expect(r.structured).toMatchObject({ status: 'failed', reason: 'analysis_failed' });
+    });
+
+    it('a skipped check answers skipped with its reason', async () => {
+      const r = await callTool(ctx, token, 'qualor_task_check', {
+        project: 'shop',
+        mergeRequest: '53',
+      });
+      expect(r.structured).toMatchObject({ status: 'skipped', reason: 'budget_spent' });
+    });
+
+    it('a merge request with no analysis and a project the user cannot see', async () => {
+      const none = await callTool(ctx, token, 'qualor_task_check', {
+        project: 'shop',
+        mergeRequest: '42',
+      });
+      expect(none.structured).toMatchObject({ status: 'pending' });
+      const hidden = await callTool(ctx, outsiderToken, 'qualor_task_check', {
+        project: 'shop',
+        mergeRequest: '51',
+      });
+      expect(hidden.isError).toBe(true);
+    });
   });
 
   describe('qualor_package_usages (0.16 where used)', () => {

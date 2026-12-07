@@ -15,7 +15,7 @@ const input = z.object({
 });
 
 /** The part of `GET /analyses/{id}` this tool reads (`analysisSchema`). */
-interface Analysis {
+export interface Analysis {
   id: string;
   status: 'queued' | 'processing' | 'succeeded' | 'failed';
   revision: string | null;
@@ -96,7 +96,7 @@ async function searchCommit(call: McpCaller, branchId: string, sha: string): Pro
   return { hits, latestRevision, searched, complete: false };
 }
 
-interface CommitInfo {
+export interface CommitInfo {
   sha: string;
   state: CommitState;
   latestRevision?: string | null;
@@ -105,7 +105,7 @@ interface CommitInfo {
 }
 
 /** Where CI is with a commit, and its analysis when that has a gate to show (succeeded or failed). */
-async function commitAnalysis(
+export async function commitAnalysis(
   call: McpCaller,
   branchId: string,
   sha: string,

@@ -29,6 +29,20 @@ describe('missingScope (the tools/call check before the SDK runs)', () => {
     expect(missingScope(call('qualor_package_usages'), scopes, [])).toBe('mcp:read');
   });
 
+  it('needs only mcp:read for qualor_task_check, the read-only tool of TC-5', () => {
+    const table = new Map(MCP_TOOLS.map((t) => [t.name, requiredScope(t.access)]));
+    expect(table.get('qualor_task_check')).toBe('mcp:read');
+    const scopes = new Map([['qualor_task_check', 'mcp:read' as const]]);
+    const call = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'qualor_task_check', arguments: {} },
+    };
+    expect(missingScope(call, scopes, ['mcp:read'])).toBeNull();
+    expect(missingScope(call, scopes, [])).toBe('mcp:read');
+  });
+
   it('checks every request of a 2025-era batch', () => {
     const batch = [call('qualor_projects'), call('qualor_transition')];
     expect(missingScope(batch, scopes, ['mcp:read'])).toBe('mcp:write');

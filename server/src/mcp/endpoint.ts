@@ -30,7 +30,9 @@ type McpPrincipal = Omit<OAuthPrincipal, 'scopes'>;
 const INSTRUCTIONS =
   'Qualor is a code quality and security server. Use qualor_gate_status to see what blocks a branch or merge request, ' +
   'qualor_issues and qualor_issue to read findings, fix the code, push, wait for CI to analyse the commit, then call ' +
-  'qualor_gate_status again with the pushed commit SHA. Mark an issue false positive only with a reason a reviewer would accept.';
+  'qualor_gate_status again with the pushed commit SHA. ' +
+  'On a merge request, qualor_task_check shows which requirements of the linked task are not done or not tested: implement them and add the tests. ' +
+  'Mark an issue false positive only with a reason a reviewer would accept.';
 
 /**
  * Spec §5: failed bearer checks per address and minute. Only tokens Qualor never issued (missing,

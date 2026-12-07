@@ -63,7 +63,6 @@ export type TaskCheckSummaryState =
       coverageKnown: boolean;
     };
 type Done = Extract<TaskCheckSummaryState, { kind: 'done' }>;
-type Skipped = Extract<TaskCheckSummaryState, { kind: 'skipped' }>;
 
 /** The most characters of what a task or the model wrote, in the section. */
 const TITLE_CHARS = 120;
@@ -228,7 +227,10 @@ function problemSentence(problem: StoredSources['problems'][number], words: Word
  * source problem that is not `unsupported` (a field an older server lacks, which is no failure and
  * needs no sentence). Empty when there is none.
  */
-export function notReadSentence(sources: StoredSources, provider: ScmProvider): string {
+export function notReadSentence(
+  sources: Pick<StoredSources, 'notRead' | 'problems'>,
+  provider: ScmProvider,
+): string {
   const words = WORDS[provider];
   const entry = sources.notRead[0];
   if (entry !== undefined) return notReadEntrySentence(entry, words);
@@ -236,12 +238,23 @@ export function notReadSentence(sources: StoredSources, provider: ScmProvider): 
   return problem === undefined ? '' : problemSentence(problem, words);
 }
 
-function nothingToCheck(sources: StoredSources | null, words: Words): string {
+/** What the skip sentences read of the stored sources: the MCP tool has these from the REST answer. */
+export type SentenceSources = Pick<StoredSources, 'notRead' | 'problems' | 'jira'> & {
+  tasks: readonly { key: string }[];
+};
+
+function nothingToCheck(sources: SentenceSources | null, words: Words): string {
   const jiraHint = sources?.jira === true ? ' or put the Jira key in the branch name' : '';
   return `No task is linked to this ${words.request}, and it has no description. To link a task, ${words.hint}${jiraHint}.`;
 }
 
-function skippedText(state: Skipped, provider: ScmProvider, words: Words): string {
+interface SkipFacts {
+  reason: TaskCheckSkipReason;
+  detail: string | null;
+  sources: SentenceSources | null;
+}
+
+function skippedText(state: SkipFacts, provider: ScmProvider, words: Words): string {
   switch (state.reason) {
     case 'draft':
       return `This ${words.request} is a draft. Task check runs when it is marked ready.`;
@@ -268,6 +281,18 @@ function skippedText(state: Skipped, provider: ScmProvider, words: Words): strin
     default:
       return 'Task check did not run.';
   }
+}
+
+/** The sentence for a skipped check, in Qualor's words: the comment, the card and the MCP tool share it. */
+export function skipSentence(facts: SkipFacts, provider: ScmProvider): string {
+  return skippedText(facts, provider, WORDS[provider]);
+}
+
+/** Why a check did not finish (`${why}`), in Qualor's words; an unknown reason reads as an internal error. */
+export function failedWhy(reason: string, provider: ScmProvider): string {
+  return Object.hasOwn(FAILED_WHY, reason)
+    ? FAILED_WHY[reason as TaskCheckFailureReason](WORDS[provider])
+    : FAILED_OTHER;
 }
 
 // ─── The done section ────────────────────────────────────────────────────────
@@ -431,9 +456,7 @@ export function taskCheckSection(
       break;
     }
     case 'failed': {
-      const why = Object.hasOwn(FAILED_WHY, state.reason)
-        ? FAILED_WHY[state.reason](words)
-        : FAILED_OTHER;
+      const why = failedWhy(state.reason, provider);
       lines = [
         TASK_CHECK_HEADING,
         '',
