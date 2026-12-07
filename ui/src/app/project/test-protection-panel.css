@@ -7,3 +7,19 @@
 .accepted {
   color: var(--text-muted);
 }
+/* In the foot of the Task check card: no frame of its own, a line of its own words. */
+.embedded-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 6px;
+}
+.embedded-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+}
+.embedded .rules {
+  font-size: 13px;
+}

@@ -209,7 +209,7 @@ function problemSentence(problem: StoredSources['problems'][number], words: Word
   const source = sourceName(problem.source);
   switch (problem.reason) {
     case 'no_permission':
-      return problem.source === 'github'
+      return problem.source === 'github' // provider-guard: only the GitHub App has an Issues permission
         ? 'The GitHub App cannot read issues. Give it the Issues: read-only permission, then press Check again.'
         : `${source} does not let Qualor read the linked tasks. Check the connection’s permissions, then press Check again.`;
     case 'no_jira_connection':

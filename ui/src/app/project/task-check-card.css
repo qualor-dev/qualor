@@ -92,7 +92,7 @@
   padding: 12px 22px 18px;
   border-top: 1px solid var(--hairline);
 }
-.task-check-foot:not(:has(.card, .outside, .task-check-notice)) {
+.task-check-foot:not(:has(.has-rules, .outside, .task-check-notice)) {
   display: none;
 }
 .task-check-foot > * {

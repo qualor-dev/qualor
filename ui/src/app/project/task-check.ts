@@ -1,4 +1,5 @@
 import type { TaskCheckResult } from '../api/types';
+import type { ScmProvider } from '../shared/scm-provider';
 
 /*
  * What the Task check card says, as pure functions of the REST answer. The words match the ones the
@@ -71,9 +72,12 @@ export function stateWord(state: CardState): string | null {
 
 /** "pull request" on GitHub and Azure DevOps, "merge request" on GitLab and while unknown (U27). */
 export function requestWord(a: TaskCheckResult): string {
-  return a.provider === 'github' || a.provider === 'azure'
-    ? $localize`:@@taskCheck.card.request.pull:pull request`
-    : $localize`:@@taskCheck.card.request.merge:merge request`;
+  const words: Record<ScmProvider, () => string> = {
+    gitlab: () => $localize`:@@taskCheck.card.request.merge:merge request`,
+    github: () => $localize`:@@taskCheck.card.request.pull:pull request`,
+    azure: () => $localize`:@@taskCheck.card.request.pull:pull request`,
+  };
+  return (a.provider === null ? words.gitlab : words[a.provider])();
 }
 
 /** How a task is linked to the request, with Jira's branch-name key when Jira was ticked (U27). */
@@ -280,7 +284,7 @@ function problemText(a: TaskCheckResult, problem: TaskCheckResult['problems'][nu
   const request = requestWord(a);
   switch (problem.reason) {
     case 'no_permission':
-      return problem.source === 'github'
+      return problem.source === 'github' // provider-guard: only the GitHub App has an Issues permission
         ? $localize`:@@taskCheck.card.problem.githubNoPermission:The GitHub App cannot read issues. Give it the Issues: read-only permission, then press Check again.`
         : $localize`:@@taskCheck.card.problem.noPermission:${source}:source: does not let Qualor read the linked tasks. Check the connection's permissions, then press Check again.`;
     case 'no_jira_connection':
@@ -342,7 +346,8 @@ export function notReadLink(a: TaskCheckResult): TaskCheckLink | null {
       label: $localize`:@@taskCheck.card.link.jira:Settings → Jira`,
     };
   }
-  if (problem?.source === 'github' && problem.reason === 'no_permission') {
+  const githubApp = problem?.source === 'github'; // provider-guard: only the GitHub App has an Issues permission
+  if (githubApp && problem?.reason === 'no_permission') {
     return {
       kind: 'external',
       href: 'https://qualor.dev/docs/github',

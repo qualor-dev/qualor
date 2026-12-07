@@ -33,8 +33,9 @@ describe('TestProtectionPanel', () => {
     TestBed.inject(SessionStore).set(me());
   });
 
-  async function render() {
+  async function render(embedded = false) {
     const fixture = TestBed.createComponent(TestProtectionPanel);
+    if (embedded) fixture.componentRef.setInput('embedded', true);
     fixture.componentRef.setInput('projectId', PROJECT);
     fixture.componentRef.setInput('branchId', BRANCH);
     await settle(fixture);
@@ -75,6 +76,24 @@ describe('TestProtectionPanel', () => {
     expect(href.searchParams.get('branch')).toBe(BRANCH);
     expect(href.searchParams.getAll('engine')).toEqual(['guard']);
     expect(href.searchParams.getAll('status')).toEqual(['open', 'wont_fix', 'false_positive']);
+  });
+
+  it('embedded: the same lines and link under an h3, with no frame, no h2 and no card', async () => {
+    answer({ 'guard:test-removed': 2 }, { 'guard:test-removed': 1 });
+    const { root } = await render(true);
+    expect(root.querySelector('.card')).toBeNull();
+    expect(root.querySelector('h2')).toBeNull();
+    expect(root.querySelector('h3')?.textContent?.trim()).toBe('Tests in this change');
+    expect(lines(root)).toEqual(['Tests removed: 2 open · 1 accepted']);
+    expect(root.querySelector('a')?.textContent?.trim()).toBe('See the issues');
+    expect(root.classList.contains('has-rules')).toBe(true);
+  });
+
+  it('embedded renders nothing without guard issues, and the host has no has-rules', async () => {
+    answer({}, {});
+    const { root } = await render(true);
+    expect(root.textContent?.trim()).toBe('');
+    expect(root.classList.contains('has-rules')).toBe(false);
   });
 
   it('the panel renders nothing without guard issues', async () => {

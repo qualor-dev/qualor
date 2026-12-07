@@ -91,8 +91,7 @@ function mockupRows(): Row[] {
           },
         }),
       ],
-      measured: { testFound: false, coverage: 'uncovered' },
-      notes: ['test_not_found'],
+      measured: { testFound: null, coverage: 'uncovered' },
       reason: 'The writer puts the mark first, but no test reads the first bytes of the file.',
     }),
     row({
@@ -200,7 +199,7 @@ describe('TaskCheckCard', () => {
         'Done, no test',
         'csv-writer.ts:18',
         '—',
-        'Test not found · lines not covered',
+        'Lines not covered',
       ],
       ['3', 'An empty report gives a file with only the header row', 'Not found', '—', '—', '—'],
       [
@@ -272,6 +271,16 @@ describe('TaskCheckCard', () => {
     expect(text(root.querySelector('.details-row'))).toContain(
       'shows the Export button in src/report/report.page.spec.ts, line 12',
     );
+  });
+
+  it('a row with no code and no test still says no test names it', async () => {
+    const { fixture, root } = await render(done());
+    root.querySelector<HTMLButtonElement>('tr[data-row="r3"] button[data-toggle]')!.click();
+    await settle(fixture);
+    const details = root.querySelector('.details-row')!;
+    expect([...details.querySelectorAll('dt')].map(text)).toEqual(['Test']);
+    expect(text(details.querySelector('dd'))).toBe('No test names this behaviour.');
+    expect(details.querySelector('.snippet')).toBeNull();
   });
 
   it('checked against the description: the label and the weaker-check sentence', async () => {
@@ -468,9 +477,14 @@ describe('TaskCheckCard', () => {
         },
       }));
       const { root } = await render(done());
-      expect(
-        root.querySelector('section.task-check .task-check-foot q-test-protection-panel'),
-      ).not.toBeNull();
+      const panel = root.querySelector(
+        'section.task-check .task-check-foot q-test-protection-panel',
+      )!;
+      expect(panel).not.toBeNull();
+      expect(panel.classList.contains('has-rules')).toBe(true);
+      expect(root.querySelectorAll('section.task-check .card')).toHaveLength(0);
+      expect(root.querySelectorAll('h2')).toHaveLength(1);
+      expect(text(panel.querySelector('h3'))).toBe('Tests in this change');
       expect(root.textContent).toContain('Tests in this change');
     });
 

@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input, resource } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api, ok } from '../api/api';
@@ -31,11 +32,13 @@ const LINK_STATUSES = ['open', ...ACCEPTED];
 /**
  * What a merge request changed in its tests (test protection): the open and the accepted issues of
  * the `guard` engine on the branch, by rule, and a link to them. Nothing renders while the counts
- * load, when one read fails, or when the change has no such issue.
+ * load, when one read fails, or when the change has no such issue. `embedded` leaves the frame
+ * and the h2 off, for the foot of the Task check card.
  */
 @Component({
   selector: 'q-test-protection-panel',
-  imports: [RouterLink],
+  imports: [NgTemplateOutlet, RouterLink],
+  host: { '[class.has-rules]': 'rules().length > 0' },
   templateUrl: './test-protection-panel.html',
   styleUrl: './test-protection-panel.css',
 })
@@ -43,6 +46,8 @@ export class TestProtectionPanel {
   private readonly api = inject(Api);
   readonly projectId = input.required<string>();
   readonly branchId = input.required<string>();
+  /** In the foot of the Task check card: no frame, an h3 (the host has `has-rules` when it shows). */
+  readonly embedded = input(false);
 
   private readonly open = this.counts(() => ['open']);
   private readonly accepted = this.counts(() => [...ACCEPTED]);

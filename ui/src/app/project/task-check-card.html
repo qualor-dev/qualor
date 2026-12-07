@@ -147,28 +147,27 @@
                           }
                         </dd>
                       }
-                      @if (d.hasEvidence) {
-                        <dt i18n="@@taskCheck.card.d.test">Test</dt>
-                        <dd>
-                          @for (t of d.tests; track $index) {
-                            <p i18n="@@taskCheck.card.d.testIn">
-                              {{ t.name }} in {{ t.path }}, line {{ t.line }}
-                            </p>
-                          }
-                          @if (d.tests.length === 0 || d.untested.length > 0) {
-                            <p>
-                              @if (d.tests.length === 0) {
-                                <span i18n="@@taskCheck.card.d.noTest"
-                                  >No test names this behaviour.</span
-                                >
-                              }
-                              @for (u of d.untested; track $index) {
-                                &ngsp;<span>{{ u }}</span>
-                              }
-                            </p>
-                          }
-                        </dd>
-                      }
+                      <dt i18n="@@taskCheck.card.d.test">Test</dt>
+                      <dd>
+                        @for (t of d.tests; track $index) {
+                          <p i18n="@@taskCheck.card.d.testIn">
+                            {{ t.name }} in {{ t.path }}, line {{ t.line }}
+                          </p>
+                        }
+                        @if (d.tests.length === 0 || d.untested.length > 0) {
+                          <p>
+                            @if (d.tests.length === 0) {
+                              <span i18n="@@taskCheck.card.d.noTest"
+                                >No test names this behaviour.</span
+                              >
+                            }
+                            @for (u of d.untested; track $index) {
+                              &ngsp;<span>{{ u }}</span>
+                            }
+                          </p>
+                        }
+                      </dd>
+
                       @if (d.reason) {
                         <dt i18n="@@taskCheck.card.d.why">Why</dt>
                         <dd class="prose-text">{{ d.reason }}</dd>
@@ -203,7 +202,11 @@
     }
 
     <div class="task-check-foot">
-      <q-test-protection-panel [projectId]="projectId()" [branchId]="branchId()" />
+      <q-test-protection-panel
+        [projectId]="projectId()"
+        [branchId]="branchId()"
+        [embedded]="true"
+      />
       @if (isDone()) {
         @if (a.outside.length > 0) {
           <section class="outside" aria-labelledby="task-check-outside">

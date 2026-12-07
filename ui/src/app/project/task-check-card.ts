@@ -42,7 +42,6 @@ interface DetailView {
   tests: { name: string; path: string; line: number }[];
   /** One sentence for each range of lines no test runs. */
   untested: string[];
-  hasEvidence: boolean;
   reason: string | null;
 }
 
@@ -192,7 +191,6 @@ export class TaskCheckCard {
       code,
       tests: row.tests,
       untested,
-      hasEvidence: row.code.length > 0 || row.tests.length > 0,
       reason: row.reason,
     };
   }
