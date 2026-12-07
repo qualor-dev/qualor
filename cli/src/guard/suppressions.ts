@@ -199,6 +199,14 @@ export function lineBefore(
 const ATTRIBUTE_LISTS = new Set(['attribute_list', 'global_attribute']);
 
 /**
+ * Ruling PF49: C#'s `global::` before an attribute's name, as generated code writes it. It is
+ * dropped when the name is read; the marker's text keeps it.
+ */
+const GLOBAL_ALIAS = String.raw`(?:global\s*::\s*)?`;
+/** The name at the start of a C# attribute, qualified or not. */
+const ATTRIBUTE_NAME = new RegExp(String.raw`^${GLOBAL_ALIAS}([\w.]+)`);
+
+/**
  * Ruling PF38: a C# attribute's `before`. It runs from the start of the line where the attribute's
  * list begins, across lines, to the attribute: the text before the list, the `[`, a target and the
  * attributes before it. Undefined when the attribute is in no list, or the list's place is not
@@ -372,7 +380,7 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
     };
   }
   if (grammar === 'csharp' && node.type === 'attribute') {
-    const name = /^([\w.]+)/.exec(written)?.[1];
+    const name = ATTRIBUTE_NAME.exec(written)?.[1];
     const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
     if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
     // Ruling PF45: the text is the attribute with its list's target, `[assembly: …]`, which widens
@@ -707,7 +715,9 @@ function annotationReach(text: string): Reach | null {
   return rules.size === 0 ? null : { directive, rules };
 }
 
-const ATTRIBUTE = /^\[\s*(?:(\w+)\s*:\s*)?([\w.]+)\s*(?:\(([\s\S]*)\))?\s*\]$/;
+const ATTRIBUTE = new RegExp(
+  String.raw`^\[\s*(?:(\w+)\s*:\s*)?${GLOBAL_ALIAS}([\w.]+)\s*(?:\(([\s\S]*)\))?\s*\]$`,
+);
 const CS_STRING = String.raw`"(?:[^"\\]|\\.)*"|@"(?:[^"]|"")*"`;
 const ATTRIBUTE_TOKEN = new RegExp(
   String.raw`\s+|,|(\w+)\s*=\s*(${CS_STRING})|(${CS_STRING})`,

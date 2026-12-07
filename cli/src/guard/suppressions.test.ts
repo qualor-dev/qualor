@@ -720,6 +720,77 @@ describe('a tool prefix and a list target in the marker text (Ruling PF45)', () 
   });
 });
 
+describe('a C# attribute spelled with global:: (Ruling PF49)', () => {
+  const QUALIFIED = 'System.Diagnostics.CodeAnalysis';
+
+  it('SuppressMessage and ExcludeFromCodeCoverage after global:: are markers when added, written as the file says', async () => {
+    const base = lines('class Demo {', '  void Run() {}', '}');
+    const head = lines(
+      'class Demo {',
+      `  [global::${QUALIFIED}.SuppressMessage("Design", "CA1062")]`,
+      `  [global :: ${QUALIFIED}.ExcludeFromCodeCoverage]`,
+      '  void Run() {}',
+      '}',
+    );
+    expect(await scan('csharp', head)).toEqual([
+      {
+        text: `[global::${QUALIFIED}.SuppressMessage("Design", "CA1062")]`,
+        line: 2,
+        kind: 'attribute',
+        hides: 'findings',
+        before: '  [',
+      },
+      {
+        text: `[global :: ${QUALIFIED}.ExcludeFromCodeCoverage]`,
+        line: 3,
+        kind: 'attribute',
+        hides: 'coverage',
+        before: '  [',
+      },
+    ]);
+    expect((await compare('csharp', base, head))?.message).toBe(
+      `This change adds 2 markers that hide findings or coverage: \`[global::${QUALIFIED}.SuppressMessage("Design", "CA1062")]\` and \`[global :: ${QUALIFIED}.ExcludeFromCodeCoverage]\`.`,
+    );
+  });
+
+  it('a list target and the Attribute suffix stay part of the text; another attribute after global:: is no marker', async () => {
+    const texts = async (...rows: string[]) =>
+      (await scan('csharp', lines(...rows))).map((m) => m.text);
+    expect(
+      await texts(
+        `[assembly: global::${QUALIFIED}.SuppressMessage("Design", "CA1062")]`,
+        'class Demo {',
+        `  [global::${QUALIFIED}.SuppressMessageAttribute("Microsoft.Performance", "CA1811:AvoidUncalledPrivateCode")]`,
+        '  [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]',
+        '  void Run() {}',
+        '}',
+      ),
+    ).toEqual([
+      `[assembly: global::${QUALIFIED}.SuppressMessage("Design", "CA1062")]`,
+      `[global::${QUALIFIED}.SuppressMessageAttribute("Microsoft.Performance", "CA1811:AvoidUncalledPrivateCode")]`,
+    ]);
+  });
+
+  it('what a global:: attribute hides is read as without it', () => {
+    const attribute = (text: string): Marker => ({
+      text,
+      line: 1,
+      kind: 'attribute',
+      hides: 'findings',
+    });
+    expect(
+      reachOf(attribute(`[global::${QUALIFIED}.SuppressMessage("Design", "CA1062")]`)),
+    ).toEqual({ directive: 'SuppressMessage', rules: new Set(['Design:CA1062']) });
+    expect(
+      reachOf(attribute(`[assembly: global::${QUALIFIED}.SuppressMessage("Design", "CA1062")]`)),
+    ).toEqual({ directive: 'assembly:SuppressMessage', rules: new Set(['Design:CA1062']) });
+    expect(reachOf(attribute(`[global :: ${QUALIFIED}.ExcludeFromCodeCoverage]`))).toEqual({
+      directive: 'ExcludeFromCodeCoverage',
+      rules: 'all',
+    });
+  });
+});
+
 describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
   const marker = (
     text: string,
