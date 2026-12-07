@@ -96,8 +96,11 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   above an attribute is part of it. For any other marker, the text before it runs from the start of
   its own line.
 - In a file read line by line, the text before a marker runs from the start of its own line. A
-  marker on a line that starts inside a block comment opened above, `/* … */` or `<!-- … -->`, has
-  no place. So its edit is always new.
+  marker on a line that starts inside a block comment opened above has no place. So its edit is
+  always new.
+- Block comments count only where the syntax has them: `/* … */` in CSS, SCSS, Less and the
+  C-like languages, `<!-- … -->` in XML, both in HTML, Vue and Svelte. In YAML, a Dockerfile, a
+  shell script and the other files, `src/*` opens nothing.
 - A narrower marker on another line of that block is new. So is one with other text before it,
   even if only the indentation differs: `_ = load() //nolint:errcheck,gosec` to
   `//nolint:errcheck` on a line of its own.

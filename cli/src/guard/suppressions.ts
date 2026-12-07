@@ -422,36 +422,68 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
   return null;
 }
 
-/**
- * The suppression markers of one file side, in line order. A file with a grammar yields its comment
- * nodes (not strings, not docstrings), annotations, attributes and pragmas. Without a grammar the
- * text is scanned line by line. `gitleaks:allow` is read on every line (Ruling PF41).
- */
-export function markersIn(grammar: GrammarId | null, root: Node | null, text: string): Marker[] {
-  const found =
-    grammar === null || root === null ? lineMarkers(text) : nodeMarkers(grammar, root, text);
+/** The markers with each `gitleaks:allow` of the text, which is read on every line (Ruling PF41). */
+function withAllowed(found: Marker[], text: string): Marker[] {
   const allowed = allowMarkers(text);
   return allowed.length === 0 ? found : [...found, ...allowed].sort((a, b) => a.line - b.line);
 }
 
-const BLOCK_OPENER = /\/\*|<!--/g;
+/**
+ * The suppression markers of a parsed file side, in line order: its comment nodes (not strings, not
+ * docstrings), annotations, attributes and pragmas, and every `gitleaks:allow`.
+ */
+export function markersIn(grammar: GrammarId, root: Node, text: string): Marker[] {
+  return withAllowed(nodeMarkers(grammar, root, text), text);
+}
+
+/**
+ * The suppression markers of a file side read line by line, in line order: a file without a
+ * grammar, or one whose parse took too long. Its path tells the block comments it can open.
+ */
+export function markersByLine(filePath: string, text: string): Marker[] {
+  return withAllowed(lineMarkers(text, blockOpener(filePath)), text);
+}
+
+/**
+ * Ruling PF48: the file kinds whose syntax has block comments, by extension. `/* … *\/` in CSS,
+ * SCSS, Less and the C-like languages Qualor parses (read line by line when their parse takes too
+ * long); `<!-- … -->` in XML and Markdown; both in HTML and the templates that hold scripts and
+ * styles. Every other kind opens none: YAML, Dockerfile, shell, TOML, INI, properties and the other
+ * `#`-comment kinds, where `docs/**` or `src/*` is no comment.
+ */
+const SLASH_BLOCKS =
+  /\.(?:css|scss|sass|less|styl|[cm]?js|jsx|[cm]?ts|tsx|java|kts?|cs|go|swift|c|h|cc|cpp|cxx|c\+\+|hpp|hh|hxx|h\+\+|ipp)$/i;
+const ANGLE_BLOCKS =
+  /\.(?:xml|xsd|xslt?|svg|xaml|plist|csproj|vbproj|fsproj|props|targets|nuspec|resx|md|mdx|markdown)$/i;
+const BOTH_BLOCKS = /\.(?:html?|xhtml|vue|svelte|astro|php)$/i;
+
+const SLASH_OPENER = /\/\*/g;
+const ANGLE_OPENER = /<!--/g;
+const BOTH_OPENERS = /\/\*|<!--/g;
+
+/** What opens a block comment in a file read line by line; null when its kind has none. */
+function blockOpener(filePath: string): RegExp | null {
+  if (BOTH_BLOCKS.test(filePath)) return BOTH_OPENERS;
+  if (SLASH_BLOCKS.test(filePath)) return SLASH_OPENER;
+  return ANGLE_BLOCKS.test(filePath) ? ANGLE_OPENER : null;
+}
 
 /**
  * The closer a block comment open at the end of `row` waits for (`*\/` or `-->`), null when none is
- * open, given the one open at its start. A closer ends the comment at its first match, as in CSS
- * and HTML. An opener inside a string or a line comment is taken as one: its lines then have no
- * place, which reports more, never less.
+ * open, given the one open at its start and what opens one. A closer ends the comment at its first
+ * match, as in CSS and HTML. An opener inside a string or a line comment is taken as one: its lines
+ * then have no place, which reports more, never less.
  */
-function openAfter(row: string, open: string | null): string | null {
+function openAfter(row: string, open: string | null, opener: RegExp): string | null {
   let closer = open;
   let at = 0;
   for (;;) {
     if (closer === null) {
-      BLOCK_OPENER.lastIndex = at;
-      const opener = BLOCK_OPENER.exec(row);
-      if (opener === null) return null;
-      closer = opener[0] === '/*' ? '*/' : '-->';
-      at = opener.index + opener[0].length;
+      opener.lastIndex = at;
+      const found = opener.exec(row);
+      if (found === null) return null;
+      closer = found[0] === '/*' ? '*/' : '-->';
+      at = found.index + found[0].length;
     } else {
       const end = row.indexOf(closer, at);
       if (end === -1) return closer;
@@ -462,15 +494,15 @@ function openAfter(row: string, open: string | null): string | null {
 }
 
 /**
- * The markers of a text read line by line. Ruling PF44: the reader follows block comments across
- * lines (`/* … *\/`, `<!-- … -->`), and a marker on a line that starts inside one has no place, so
- * it is never covered.
+ * The markers of a text read line by line. Ruling PF44: where the file's kind has block comments
+ * (`opener`), the reader follows them across lines, and a marker on a line that starts inside one
+ * has no place, so it is never covered.
  */
-function lineMarkers(text: string): Marker[] {
+function lineMarkers(text: string, opener: RegExp | null): Marker[] {
   let open: string | null = null;
   return text.split(/\r?\n/).flatMap((row, index) => {
     const lead = open === null ? '' : undefined;
-    open = openAfter(row, open);
+    if (opener !== null) open = openAfter(row, open, opener);
     return commentMarkers(row, index + 1, false, lead);
   });
 }

@@ -41,6 +41,7 @@ import {
 import {
   addedMarkers,
   isProse,
+  markersByLine,
   markersIn,
   proseMarkers,
   suppressionFinding,
@@ -181,11 +182,12 @@ function testFileChange(
 function markersOf(parsers: Parsers, filePath: string, text: string): Marker[] {
   if (isProse(filePath)) return proseMarkers(text);
   const grammar = languageOf(filePath).grammar;
-  if (grammar === null) return markersIn(null, null, text);
-  return (
-    withTree(parsers, grammar, text, (root) => markersIn(grammar, root, text)) ??
-    markersIn(null, null, text)
-  );
+  const parsed =
+    grammar === null
+      ? null
+      : withTree(parsers, grammar, text, (root) => markersIn(grammar, root, text));
+  // A file without a grammar, or one whose parse took too long, is read line by line.
+  return parsed ?? markersByLine(filePath, text);
 }
 
 /** One changed file's markers: both sides, and those the change adds. */

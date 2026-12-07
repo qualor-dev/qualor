@@ -7,6 +7,7 @@ import {
   isProse,
   lineBefore,
   listBefore,
+  markersByLine,
   markersIn,
   proseMarkers,
   reachOf,
@@ -15,8 +16,9 @@ import {
   type Marker,
 } from './suppressions';
 
-async function scan(grammar: GrammarId | null, source: string): Promise<Marker[]> {
-  if (grammar === null) return markersIn(null, null, source);
+/** The markers of a source; without a grammar it is read line by line as the file `path`. */
+async function scan(grammar: GrammarId | null, source: string, path = 'a.yml'): Promise<Marker[]> {
+  if (grammar === null) return markersByLine(path, source);
   const parsers = await testParsers();
   const tree = parsers.parse(grammar, source);
   if (tree === null) throw new Error('parse timed out');
@@ -540,34 +542,83 @@ describe('gitleaks:allow as Gitleaks reads it (Ruling PF41)', () => {
 });
 
 describe('block comments in files read line by line (Ruling PF44)', () => {
-  const before = async (source: string) => (await scan(null, source)).map((m) => m.before);
+  const before = async (path: string, source: string) =>
+    (await scan(null, source, path)).map((m) => m.before);
 
   it('a marker on a line that starts inside a block comment has no place', async () => {
-    expect(await before(lines('/* note:', '   stylelint-disable a, b */', 'a {}'))).toEqual([
-      undefined,
-    ]);
+    expect(
+      await before('a.scss', lines('/* note:', '   stylelint-disable a, b */', 'a {}')),
+    ).toEqual([undefined]);
     // Its own opener does not help: the comment opened above is still open.
-    expect(await before(lines('/* note:', '/* stylelint-disable a, b */'))).toEqual([undefined]);
-    expect(await before(lines('<!--', '  eslint-disable-next-line vue/no-v-html', '-->'))).toEqual([
+    expect(await before('a.scss', lines('/* note:', '/* stylelint-disable a, b */'))).toEqual([
       undefined,
     ]);
+    expect(
+      await before('a.vue', lines('<!--', '  eslint-disable-next-line vue/no-v-html', '-->')),
+    ).toEqual([undefined]);
     // The comment stays open over lines without markers.
-    expect(await before(lines('/* a', '', 'b', '   stylelint-disable a */'))).toEqual([undefined]);
+    expect(await before('a.scss', lines('/* a', '', 'b', '   stylelint-disable a */'))).toEqual([
+      undefined,
+    ]);
     // A closer needs a `*` of its own: `/*/` opens a comment and leaves it open.
-    expect(await before(lines('/*/', '   stylelint-disable a */'))).toEqual([undefined]);
+    expect(await before('a.scss', lines('/*/', '   stylelint-disable a */'))).toEqual([undefined]);
   });
 
   it('a comment closed before its line ends leaves the next line its place', async () => {
-    expect(await before(lines('/* note: */', '/* stylelint-disable a */'))).toEqual(['/* ']);
-    expect(await before(lines('/* a', 'b */', 'key: 1 # nosec'))).toEqual(['key: 1 # ']);
+    expect(await before('a.scss', lines('/* note: */', '/* stylelint-disable a */'))).toEqual([
+      '/* ',
+    ]);
+    expect(await before('a.scss', lines('/* a', 'b */', 'key: 1 # nosec'))).toEqual(['key: 1 # ']);
     expect(
-      await before(lines('<!-- a --> b', '<!-- eslint-disable-next-line vue/no-v-html -->')),
+      await before(
+        'a.vue',
+        lines('<!-- a --> b', '<!-- eslint-disable-next-line vue/no-v-html -->'),
+      ),
     ).toEqual(['<!-- ']);
     // A marker on the line its comment opens keeps its place.
-    expect(await before('/* note: stylelint-disable a */')).toEqual(['/* note: ']);
-    expect(await before(lines('a {}', '/* note:', '   b */', '/* stylelint-disable a */'))).toEqual(
-      ['/* '],
-    );
+    expect(await before('a.scss', '/* note: stylelint-disable a */')).toEqual(['/* note: ']);
+    expect(
+      await before('a.scss', lines('a {}', '/* note:', '   b */', '/* stylelint-disable a */')),
+    ).toEqual(['/* ']);
+  });
+});
+
+describe('block comments only where the syntax has them (Ruling PF48)', () => {
+  const before = (path: string, ...rows: string[]) =>
+    markersByLine(path, lines(...rows)).map((m) => m.before);
+
+  it('a glob or a string opens no block comment in YAML, a Dockerfile or another #-comment kind', () => {
+    expect(before('.github/workflows/ci.yml', "paths: ['docs/**']", 'a: 1 # nosec')).toEqual([
+      'a: 1 # ',
+    ]);
+    expect(before('Dockerfile', 'COPY src/* ./', 'RUN make # nosec')).toEqual(['RUN make # ']);
+    expect(before('build.sh', 'rm -rf dist/*', 'make # nosec')).toEqual(['make # ']);
+    expect(before('pyproject.toml', 'include = ["src/**"]', 'a = 1 # nosec')).toEqual(['a = 1 # ']);
+    expect(before('setup.cfg', 'exclude = build/*', 'a = 1 # nosec')).toEqual(['a = 1 # ']);
+    expect(before('app.properties', 'path=/*', 'a=1 # nosec')).toEqual(['a=1 # ']);
+    expect(
+      before('infra/main.tf', 'resources = ["arn:aws:s3:::logs/*"]', '#trivy:ignore:x'),
+    ).toEqual(['#']);
+    expect(before('a.yml', '<!-- not a comment', 'a: 1 # nosec')).toEqual(['a: 1 # ']);
+  });
+
+  it('CSS, SCSS and Less follow `/* */`; HTML, Vue and Svelte both kinds; XML `<!-- -->`', () => {
+    for (const path of ['a.css', 'a.scss', 'a.less', 'a.html', 'a.vue', 'a.svelte']) {
+      expect(before(path, '/* a', 'stylelint-disable b */')).toEqual([undefined]);
+    }
+    for (const path of ['a.html', 'a.xml', 'a.vue', 'a.svelte', 'a.csproj']) {
+      expect(before(path, '<!-- a', 'eslint-disable-next-line b -->')).toEqual([undefined]);
+    }
+    // A glob in XML opens nothing, nor does `<!--` in CSS.
+    expect(before('a.csproj', '<Compile Include="src/**/*.cs" />', '<!-- NOSONAR -->')).toEqual([
+      '<!-- ',
+    ]);
+    expect(before('a.css', '<!-- a', '/* stylelint-disable b */')).toEqual(['/* ']);
+  });
+
+  it('a file whose parse took too long keeps the block comments of its language', () => {
+    expect(before('src/big.ts', '/* a', 'eslint-disable b */')).toEqual([undefined]);
+    expect(before('src/big.py', "GLOB = 'src/*'", 'x = 1  # noqa')).toEqual(['x = 1  # ']);
   });
 });
 

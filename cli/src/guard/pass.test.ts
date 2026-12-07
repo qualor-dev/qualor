@@ -1251,6 +1251,20 @@ describe('markers edited in place or moved into another file (Rulings PF29, PF31
     expect(await found({ 'src/demo.scss': outside })).toEqual([]);
   });
 
+  it('in YAML or a Dockerfile, a glob above a narrowed directive opens no block comment: it hides nothing new (Ruling PF48)', async () => {
+    const workflow = (marker: string) =>
+      rows('on:', '  push:', "    paths: ['docs/**']", 'jobs:', `  a: { run: make } # ${marker}`);
+    const yaml = [workflow('nosemgrep: rule-a, rule-b'), workflow('nosemgrep: rule-a')];
+    expect(await found({ '.github/workflows/ci.yml': yaml })).toEqual([]);
+    const dockerfile = (marker: string) =>
+      rows('FROM node:24', 'COPY src/* ./', `RUN make # ${marker}`);
+    const wide = dockerfile('nosemgrep: rule-a, rule-b');
+    const narrow = dockerfile('nosemgrep: rule-a');
+    expect(await found({ Dockerfile: [wide, narrow] })).toEqual([]);
+    // Widened, it is new.
+    expect(await found({ Dockerfile: [narrow, wide] })).toEqual([['Dockerfile', 3]]);
+  });
+
   it('a marker moved between two files the change keeps is new', async () => {
     const result = await guardFindings(
       sides({
