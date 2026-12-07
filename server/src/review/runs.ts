@@ -15,8 +15,9 @@ import { decorateRun, endRun, errorClass, type RunEnd } from './run-ends';
  * it: its job is due at once. The job decides the rest (job.ts). A newer analysis of the merge
  * request supersedes an older run, unless that run is storing its results already. A run that
  * ended for want of a snapshot waits again when one comes after all, its task check with it, while
- * its analysis is still the branch's newest. A person's `qualor review` makes the newest analysis' run when it has none,
- * or starts one that ended without a review again (requestReviewRun), with its job due at once.
+ * its analysis is still the branch's newest. A person's `qualor review` makes the newest
+ * analysis' run when it has none, or starts one that ended without a review again
+ * (requestReviewRun), with its job due at once.
  *
  * A branch's jobs run one at a time (their concurrency key), in the order they were queued, so a
  * newer run reads the findings of an older one only once that one has stored them. A job queued
