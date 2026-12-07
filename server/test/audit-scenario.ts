@@ -14,6 +14,7 @@ import {
   projects,
   projectVersions,
   scmConnections,
+  taskChecks,
 } from '../src/db/schema';
 import { gateHandlers } from '../src/gates/reevaluate';
 import { jobHandlers } from '../src/ingest/handlers';
@@ -50,6 +51,7 @@ import { signTest, testPayload, testSigner, verifyWith, type TestSigner } from '
 import { RBAC_FIXTURE } from './rbac';
 import { trivyArchive } from '@qualor/shared/test/trivy-archive';
 import { engine, file, finding, gzipJson, reportWith, uploadReport } from './reports';
+import { storeTestSnapshot } from './review';
 import { mergeRequestReport, silentLogger } from './scm';
 
 /**
@@ -894,6 +896,28 @@ export async function runAuditScenario(
     .from(issues)
     .where(eq(issues.projectId, ai.id));
   if (!aiIssue) throw new Error('no issue on the AI project');
+  // ai.task_check_requested: Check again on the merge request, whose code is stored first
+  const [aiBranch] = await ctx.db
+    .select({ id: branches.id, analysisId: branches.lastAnalysisId })
+    .from(branches)
+    .where(and(eq(branches.projectId, ai.id), eq(branches.kind, 'merge_request')));
+  if (!aiBranch?.analysisId) throw new Error('no merge request branch on the AI project');
+  await storeTestSnapshot(ctx.db, aiBranch.analysisId, [
+    {
+      type: 'change',
+      path: 'src/a.ts',
+      oldPath: null,
+      status: 'modified',
+      patch: DIFF,
+      since: null,
+    },
+    { type: 'file', path: 'src/a.ts', text: `${LINES.join('\n')}\n` },
+  ]);
+  await ctx.db
+    .update(taskChecks)
+    .set({ status: 'done', headSha: HEAD })
+    .where(eq(taskChecks.analysisId, aiBranch.analysisId));
+  await call('POST', `/branches/${aiBranch.id}/task-check`, 202, {});
   const requestId = (
     (await call('POST', `/issues/${aiIssue.id}/ai/fix`, 202, {})).json() as { id: string }
   ).id;

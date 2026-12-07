@@ -7,9 +7,11 @@ import { createFakeLlm, type FakeLlm } from '../../test/fake-llm';
 import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
 import { engine, file, finding } from '../../test/reports';
 import { storeTestSnapshot, switchReviewOn } from '../../test/review';
+import { rbacPlugins } from '../../test/rbac';
 import { mappedProject, mergeRequestReport, PUBLIC_URL } from '../../test/scm';
 import { first } from '../db/rows';
 import {
+  auditEvents,
   branches,
   issues,
   jobs,
@@ -165,6 +167,13 @@ describe('Task check REST: read a check and Check again (TC-5 Task 4)', () => {
     h.ctx.db.update(taskChecks).set(values).where(eq(taskChecks.analysisId, analysisId));
   const getCheck = (analysisId: string, headers: Record<string, string> = h.orgAdmin.headers) =>
     h.ctx.app.inject({ method: 'GET', url: `/api/v0/analyses/${analysisId}/task-check`, headers });
+  const pressEvents = (branchId: string) =>
+    h.ctx.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(eq(auditEvents.action, 'ai.task_check_requested'), eq(auditEvents.targetId, branchId)),
+      );
   const again = (branchId: string, session: Session = maintainer) =>
     h.ctx.app.inject({
       method: 'POST',
@@ -182,6 +191,7 @@ describe('Task check REST: read a check and Check again (TC-5 Task 4)', () => {
         scmInternalHosts: parseInternalHosts(new URL(gitlab.url).host),
         llmInternalHosts: parseInternalHosts(llm.host),
       },
+      pluginsFor: rbacPlugins({ now: () => new Date('2027-01-01T00:00:00Z') }),
     });
     gitlab.addProject({ id: GITLAB_PROJECT, path: 'acme/cart' });
     p = await mappedProject(h, gitlab, 'task-result/p', GITLAB_PROJECT);
@@ -446,6 +456,34 @@ describe('Task check REST: read a check and Check again (TC-5 Task 4)', () => {
     // The allowance is the merge request's: another one is not affected.
     const other = await analysisOf();
     expect((await again(other.branchId)).statusCode).toBe(409);
+  });
+
+  it('a 202 press records one ai.task_check_requested; a refused press records none', async () => {
+    const { analysisId, branchId, mr } = await analysisOf();
+    await snapshotOf(analysisId, mr);
+    await setCheck(analysisId, { status: 'done', headSha: HEAD });
+    expect((await again(branchId, viewer)).statusCode).toBe(403);
+    expect(await pressEvents(branchId)).toHaveLength(0);
+    const queued = await again(branchId);
+    expect(queued.statusCode, queued.body).toBe(202);
+    const [check] = await h.ctx.db
+      .select({ id: taskChecks.id })
+      .from(taskChecks)
+      .where(eq(taskChecks.analysisId, analysisId));
+    const recorded = await pressEvents(branchId);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      action: 'ai.task_check_requested',
+      actorType: 'user',
+      actorUsername: 'tr-maintainer',
+      projectId: p.id,
+      targetType: 'branch',
+      targetId: branchId,
+      details: { checkId: check!.id, analysisId },
+    });
+    // The 409 while it runs and the 429 beyond the allowance record nothing.
+    for (let n = 2; n <= TASK_CHECK_AGAIN_PER_HOUR + 1; n++) await again(branchId);
+    expect(await pressEvents(branchId)).toHaveLength(1);
   });
 
   it('presses spelt in lower and upper case share one allowance and the stored id', async () => {

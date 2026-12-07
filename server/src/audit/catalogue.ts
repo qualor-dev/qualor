@@ -801,6 +801,10 @@ export const AUDIT_CATALOGUE = {
       model: str,
     }),
   },
+  'ai.task_check_requested': {
+    target: 'branch',
+    details: z.strictObject({ checkId: id, analysisId: id }),
+  },
   'ai.fix_posted': { target: 'issue', details: z.strictObject({ requestId: id }) },
   'mail.settings_updated': {
     target: 'mail_settings',

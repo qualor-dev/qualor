@@ -1,9 +1,13 @@
 import { eq } from 'drizzle-orm';
+import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { accessOf, requireUser } from '../auth/access';
-import { branches } from '../db/schema';
+import { actorOf, type AuditRecorder } from '../audit/recorder';
+import { projectRefs } from '../audit/refs';
+import type { Executor } from '../db/client';
+import { branches, taskChecks } from '../db/schema';
 import { conflict, notFound } from '../http/problem';
 import { idParams } from '../http/schemas';
 import { analysisForPrincipal, branchForUser } from '../projects/access';
@@ -28,6 +32,37 @@ const REFUSALS: Record<Exclude<CheckRequest, 'queued'>, [code: string, title: st
   inactive: ['TASK_CHECK_OFF', 'Task check is off for this project.'],
   not_merge_request: ['NOT_A_MERGE_REQUEST', 'Task check runs on merge requests only.'],
 };
+
+/** U38: `ai.task_check_requested`, about the merge request, with the check and analysis it names. */
+async function recordCheckRequested(
+  audit: AuditRecorder,
+  tx: Executor,
+  request: FastifyRequest,
+  branchId: string,
+): Promise<void> {
+  // The reads below serve the event alone: none while the recorder is inactive (§8.1).
+  if (!audit.active()) return;
+  const [check] = await tx
+    .select({
+      id: taskChecks.id,
+      analysisId: taskChecks.analysisId,
+      projectId: taskChecks.projectId,
+    })
+    .from(branches)
+    .innerJoin(taskChecks, eq(taskChecks.analysisId, branches.lastAnalysisId))
+    .where(eq(branches.id, branchId));
+  if (!check) throw notFound('Task check');
+  const refs = await projectRefs(tx, check.projectId);
+  await audit.record(tx, actorOf(request), [
+    {
+      action: 'ai.task_check_requested',
+      organization: refs.organization,
+      project: refs.project,
+      target: { type: 'branch', id: branchId },
+      details: { checkId: check.id, analysisId: check.analysisId },
+    },
+  ]);
+}
 
 /** Task check's REST answer (0.19, TC-5 R3): read a merge request's check, and "Check again". */
 export const taskCheckResultRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
@@ -98,9 +133,17 @@ export const taskCheckResultRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
         request.params.id,
         'ai.use',
       );
-      const outcome = await deps.db.transaction((tx) =>
-        requestTaskCheck(tx, { branchId, requestedBy: principal.user.username }, request.log),
-      );
+      // U38: a press that queues the check sends code to the AI provider, so it is audited in the
+      // transaction that queues it, like `ai.requested`; a refusal records nothing.
+      const outcome = await deps.db.transaction(async (tx) => {
+        const result = await requestTaskCheck(
+          tx,
+          { branchId, requestedBy: principal.user.username },
+          request.log,
+        );
+        if (result === 'queued') await recordCheckRequested(deps.audit, tx, request, branchId);
+        return result;
+      });
       if (outcome !== 'queued') {
         const [code, title] = REFUSALS[outcome];
         throw conflict(code, title);

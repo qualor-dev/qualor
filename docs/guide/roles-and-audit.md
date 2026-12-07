@@ -160,7 +160,8 @@ in `.*` (for example `issue.*`).
   changed or deleted, its secret regenerated, or a delivery resent.
 - **The licence:** a key uploaded or removed, never the key itself.
 - **The AI assistant:** its settings changed (whether a key was set, removed or kept, never the
-  key), a request sent to the provider, and a fix suggestion queued to post.
+  key), a request sent to the provider, a merge request's [Task check](./task-check.md) started again
+  (`ai.task_check_requested`), and a fix suggestion queued to post.
 - **Automatic fix suggestions** (with `llm.auto-fix`,
   [Automatic fix suggestions](./ai-assistant.md#automatic-fix-suggestions-enterprise)): an
   organisation's settings changed (`organization.auto_fix_changed`, with the new on/off, minimum
