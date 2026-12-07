@@ -118,9 +118,14 @@ A row is **open** when it is Done, no test, Partly done or Not found.
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | The cited code exists              | The path is a file of the merge request's snapshot and the lines are inside it                                                           | The citation is dropped. With no code left, the row becomes Not found                 |
 | The cited code is in this change   | A cited line is among the merge request's changed lines                                                                                  | The row is flagged. Code written before the merge request is allowed                  |
-| The named test exists              | The path is a test file ([`tests.include` and `tests.exclude`](./configuration.md)) and its text contains the test's name                | The test is dropped. A Tested row becomes Done, no test                               |
+| The named test exists              | The path is a test file ([`tests.include` and `tests.exclude`](./configuration.md)) with a test of that name                             | The test is dropped. A Tested row becomes Done, no test                               |
 | The cited lines are covered        | The coverage report the analysis uploaded, read for the cited lines                                                                      | A Tested row whose lines are uncovered or partly covered becomes Done, no test, and lists the lines |
 
+- **A test of that name.** The name is the whole text of a string in the test file, such as
+  `it('returns 404 when the cart is missing')`, or a test function or method the file declares,
+  such as `def test_returns_404` or `TEST(Cart, Returns404)`. Case counts, and a run of spaces
+  counts as one. A name under 4 characters, or a word of the test frameworks such as `test` or
+  `expect`, never counts.
 - **Coverage counts only for the analysis's own scan of the same file.** When the scanned file is not
   the file of the merge request's head commit, or the report belongs to another analysis, coverage is
   unknown. A Tested row stays Tested and says so.

@@ -70,12 +70,105 @@ function collapse(text: string): { text: string; at: number[] } {
   return { text: out, at };
 }
 
-/** The line (from 1) where the test name first appears in the file, or null. */
+/** A test name of fewer characters never counts (K48). */
+const MIN_TEST_NAME_CHARS = 4;
+/**
+ * Words of the test frameworks, which most test files hold: a test named by one of them, in any
+ * case, never counts (K48).
+ */
+const FRAMEWORK_WORDS: ReadonlySet<string> = new Set([
+  'after',
+  'afterall',
+  'aftereach',
+  'assert',
+  'before',
+  'beforeall',
+  'beforeeach',
+  'context',
+  'describe',
+  'example',
+  'expect',
+  'fact',
+  'feature',
+  'fixture',
+  'given',
+  'jest',
+  'junit',
+  'mocha',
+  'mock',
+  'nunit',
+  'only',
+  'pytest',
+  'rspec',
+  'scenario',
+  'setup',
+  'should',
+  'skip',
+  'spec',
+  'suite',
+  'teardown',
+  'test',
+  'test_case',
+  'testcase',
+  'testing',
+  'tests',
+  'then',
+  'theory',
+  'todo',
+  'unittest',
+  'vitest',
+  'when',
+  'xunit',
+]);
+const QUOTES: ReadonlySet<string> = new Set(["'", '"', '`']);
+const IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
+const IDENTIFIER_CHAR = /[\p{L}\p{N}_$]/u;
+/** How far before a name its declaration is looked for, in characters of the collapsed text. */
+const DECLARATION_WINDOW = 200;
+/**
+ * What declares the name that follows as a function or method: `def`, `func` (with a Go method's
+ * receiver between), `function`, `fun`, `fn`, `void`, `sub`, or the `Task` of an async C# test.
+ */
+const DECLARED_BY =
+  /(?:^|[^\p{L}\p{N}_$])(?:def|func|function|fun|fn|void|sub|Task)(?: \([^()]*\))? $/u;
+/** A GoogleTest macro before its second argument, the test's name: `TEST(Suite, Name)`. */
+const MACRO_BEFORE =
+  /(?:^|[^\p{L}\p{N}_$])(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P) ?\( ?[\p{L}_$][\p{L}\p{N}_$]* ?, ?$/u;
+const MACRO_AFTER = /^ ?\)/u;
+
+/**
+ * Whether the name, found at `at` of the test file's collapsed text, is a test there (K48): the
+ * whole content of a string literal (the same quote on both sides, the first one not escaped), or
+ * a whole identifier declared as a test function or method, or named as a test by a GoogleTest
+ * macro.
+ */
+function namesTest(text: string, at: number, name: string): boolean {
+  const before = text.charAt(at - 1);
+  const after = text.charAt(at + name.length);
+  if (QUOTES.has(before) && after === before && !name.includes(before)) {
+    if (text.charAt(at - 2) !== '\\') return true;
+  }
+  if (!IDENTIFIER.test(name) || IDENTIFIER_CHAR.test(after)) return false;
+  const declaration = text.slice(Math.max(0, at - DECLARATION_WINDOW), at);
+  if (DECLARED_BY.test(declaration)) return true;
+  const next = text.slice(at + name.length, at + name.length + 2);
+  return MACRO_BEFORE.test(declaration) && MACRO_AFTER.test(next);
+}
+
+/**
+ * The line (from 1) where the test file holds the named test, or null (R8, K48). The name and the
+ * file are compared with each run of whitespace as one space, in the same case. A name under 4
+ * characters, or a word of the test frameworks, is never found.
+ */
 function findTest(stored: string, name: string): number | null {
   const wanted = collapse(name).text;
-  if (wanted === '') return null;
+  if ([...wanted].length < MIN_TEST_NAME_CHARS) return null;
+  if (FRAMEWORK_WORDS.has(wanted.toLowerCase())) return null;
   const collapsed = collapse(stored);
-  const found = collapsed.text.indexOf(wanted);
+  let found = collapsed.text.indexOf(wanted);
+  while (found !== -1 && !namesTest(collapsed.text, found, wanted)) {
+    found = collapsed.text.indexOf(wanted, found + 1);
+  }
   if (found === -1) return null;
   const offset = collapsed.at[found] ?? 0;
   let line = 1;

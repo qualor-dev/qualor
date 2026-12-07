@@ -117,15 +117,16 @@ async function theContext(): Promise<ReviewContext> {
 }
 
 function verifyIo(
-  over: { coverage?: FileCoverage | null; coverageKnown?: boolean } = {},
+  over: { coverage?: FileCoverage | null; coverageKnown?: boolean; testText?: string } = {},
 ): VerifyIo & {
   asked: string[][];
 } {
-  const texts: Record<string, string> = { 'src/a.ts': CODE, 'src/a.test.ts': TEST };
+  const testText = over.testText ?? TEST;
+  const texts: Record<string, string> = { 'src/a.ts': CODE, 'src/a.test.ts': testText };
   const coverage = over.coverage === undefined ? COVERED : over.coverage;
   const facts = new Map<string, FileFacts>([
     ['src/a.ts', { kind: 'main', sha256: sha(CODE), coverage }],
-    ['src/a.test.ts', { kind: 'test', sha256: sha(TEST), coverage: null }],
+    ['src/a.test.ts', { kind: 'test', sha256: sha(testText), coverage: null }],
   ]);
   const asked: string[][] = [];
   return {
@@ -462,6 +463,32 @@ describe('runTaskCheck', () => {
     expect(outcome.requirements.dropped).toBe(1);
     expect(outcome.rows).toHaveLength(1);
     expect(outcome.rows[0]).toMatchObject({ status: 'done_no_test', notes: ['test_not_found'] });
+
+    // Nor with a name that every test file has: a framework word, a call, the function under test.
+    const calling = [
+      "import { exportCsv } from './a';",
+      "test('exports as csv', () => {",
+      "  expect(exportCsv([])).toBe('');",
+      '});',
+    ].join('\n');
+    for (const name of ['test', 'it(', 'expect', 'exportCsv']) {
+      const trivial = scripted([
+        requirementsAnswer([EXPORT_REQUIREMENT]),
+        traceAnswer([row('r1', { tests: [{ path: 'src/a.test.ts', name }] })]),
+      ]);
+      const checked = await runTaskCheck(
+        await input({
+          sources: read({ tasks: [task('#12', text)] }),
+          converse: trivial.converse,
+          verify: verifyIo({ testText: calling }),
+        }),
+      );
+      expect(checked.kind === 'done' && checked.rows[0]).toMatchObject({
+        status: 'done_no_test',
+        tests: [],
+        notes: ['test_not_found'],
+      });
+    }
   });
 
   it('a budget below one answer: budget_spent, no call', async () => {

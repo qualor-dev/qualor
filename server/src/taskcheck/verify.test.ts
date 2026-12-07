@@ -57,6 +57,111 @@ async function one(over: Partial<VerifyInput> = {}, coverage: FileCoverage | nul
   return row!;
 }
 
+/** The line where verification finds the test `name` in a test file of `text`, or null. */
+async function namedTestLine(text: string, name: string): Promise<number | null> {
+  const base = input();
+  const row = await one({
+    claims: [claim({ tests: [{ path: 'src/a.test.ts', name }] })],
+    snapshotText: (path) =>
+      path === 'src/a.test.ts'
+        ? Promise.resolve({ stored: text, masked: MaskedText.of(text, lineCountOf(text)) })
+        : base.snapshotText(path),
+  });
+  return row.tests[0]?.line ?? null;
+}
+
+const JS_TEST = [
+  "import { total } from './cart';",
+  '',
+  "describe('cart', () => {",
+  "  it('returns 404 when the cart is missing', () => {",
+  '    expect(total([])).toBe(0);',
+  '  });',
+  "  it('test', () => {});",
+  "  it('Describe', () => {});",
+  "  it('abc', () => {});",
+  "  it('it\\'s fine', () => {});",
+  '});',
+].join('\n');
+const PY_TEST = [
+  'import pytest',
+  'from cart import total',
+  '',
+  'class TestCart:',
+  '    def setup(self):',
+  '        self.items = []',
+  '',
+  '    def test_returns_404_twice(self):',
+  '        assert total([]) == 0',
+  '',
+  '    def test_returns_404(self):',
+  '        assert total([]) == 0',
+  '',
+  '    def add(self):',
+  '        pass',
+].join('\n');
+const GO_TEST = [
+  'package cart',
+  '',
+  'import "testing"',
+  '',
+  'func TestReturns404(t *testing.T) {',
+  '\tif Total(nil) != 0 {',
+  '\t\tt.Fail()',
+  '\t}',
+  '}',
+  '',
+  'func (s *CartSuite) TestAddsEveryItem() {}',
+].join('\n');
+const JAVA_TEST = [
+  'class CartTest {',
+  '  @Test',
+  '  void returns404() {',
+  '    assertEquals(0, Cart.total(List.of()));',
+  '  }',
+  '}',
+].join('\n');
+const CSHARP_TEST = [
+  'public class CartTests',
+  '{',
+  '    [Fact]',
+  '    public void Returns404()',
+  '    {',
+  '        Assert.Equal(0, Cart.Total([]));',
+  '    }',
+  '',
+  '    [Fact]',
+  '    public async Task AddsEveryItem()',
+  '    {',
+  '        await Task.Yield();',
+  '    }',
+  '}',
+].join('\n');
+const KOTLIN_TEST = [
+  'class CartTest {',
+  '    @Test',
+  '    fun `returns 404 when the cart is missing`() {',
+  '        assertEquals(0, total(emptyList()))',
+  '    }',
+  '}',
+].join('\n');
+const GTEST_TEST = [
+  '#include <gtest/gtest.h>',
+  '',
+  'TEST(CartTest, Returns404) {',
+  '  EXPECT_EQ(Total({}), 0);',
+  '}',
+  '',
+  'TEST_F(CartFixture, AddsEveryItem) {}',
+].join('\n');
+const RUBY_TEST = [
+  'RSpec.describe Cart do',
+  "  it 'returns 404 when the cart is missing' do",
+  '    expect(Cart.total([])).to eq(0)',
+  '  end',
+  'end',
+].join('\n');
+
 describe('coverageOf', () => {
   it('lists cited uncovered lines and does not list unmeasured ones', () => {
     const result = coverageOf([10, 14], {
@@ -192,5 +297,44 @@ describe('verifyClaims', () => {
     const row = await one({ claims: [claim({ status: 'done_no_test', code: [], tests: [] })] });
     expect(row.status).toBe('not_found');
     expect(row.notes).toEqual(['code_not_found']);
+  });
+});
+
+describe('a named test (R8, K48)', () => {
+  it.each<[string, string, string, number]>([
+    ['a JS/TS test', JS_TEST, 'returns 404 when the cart is missing', 4],
+    ['a Python test function', PY_TEST, 'test_returns_404', 11],
+    ['a Go test function', GO_TEST, 'TestReturns404', 5],
+    ['a Go suite method', GO_TEST, 'TestAddsEveryItem', 11],
+    ['a Java test method', JAVA_TEST, 'returns404', 3],
+    ['a C# test method', CSHARP_TEST, 'Returns404', 4],
+    ['an async C# test method', CSHARP_TEST, 'AddsEveryItem', 10],
+    ['a Kotlin backtick name', KOTLIN_TEST, 'returns 404 when the cart is missing', 3],
+    ['a GoogleTest test', GTEST_TEST, 'Returns404', 3],
+    ['a GoogleTest fixture test', GTEST_TEST, 'AddsEveryItem', 7],
+    ['a Ruby example', RUBY_TEST, 'returns 404 when the cart is missing', 2],
+  ])('%s is found, on its line', async (_, text, name, line) => {
+    expect(await namedTestLine(text, name)).toBe(line);
+  });
+
+  it.each<[string, string, string]>([
+    ['a framework keyword', JS_TEST, 'test'],
+    ['a call of the framework', JS_TEST, 'it('],
+    ['an assertion', JS_TEST, 'expect'],
+    ['the function under test, called', JS_TEST, 'total'],
+    ['a part of a test name', JS_TEST, 'returns 404'],
+    ['a keyword as a whole string, in another case', JS_TEST, 'Describe'],
+    ['a name under 4 characters', JS_TEST, 'abc'],
+    ['the text after an escaped quote', JS_TEST, 's fine'],
+    ['a framework method, declared', PY_TEST, 'setup'],
+    ['a declared name under 4 characters', PY_TEST, 'add'],
+    ['a test class', PY_TEST, 'TestCart'],
+    ['an imported package', GO_TEST, 'testing'],
+    ['the function under test, in Go', GO_TEST, 'Total'],
+    ['a called method', CSHARP_TEST, 'Yield'],
+    ['a GoogleTest suite', GTEST_TEST, 'CartTest'],
+    ['an RSpec assertion', RUBY_TEST, 'expect'],
+  ])('%s is not a named test', async (_, text, name) => {
+    expect(await namedTestLine(text, name)).toBeNull();
   });
 });
