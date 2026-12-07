@@ -46,7 +46,7 @@
 }
 .where,
 .in {
-  font-family: var(--font-mono, monospace);
+  font-family: var(--mono);
   font-size: 12.5px;
 }
 .in {
@@ -60,7 +60,7 @@
   font-size: 13px;
 }
 .details-row > td {
-  background: var(--surface-sunken, transparent);
+  background: var(--surface-2);
 }
 .facts .quote {
   margin: 0;
@@ -68,7 +68,7 @@
 }
 .place {
   margin: 0 0 6px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--mono);
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }
@@ -131,5 +131,5 @@
 .check-message,
 .poll-failed {
   font-size: 13.5px;
-  color: var(--danger, #b3261e);
+  color: var(--bad);
 }
