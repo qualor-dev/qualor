@@ -83,12 +83,22 @@ function answers(): Answered[] {
   return answered.calls as Answered[];
 }
 
+/** The last captured answer to a request that `match` accepts. */
+function callOf(label: string, match: (a: Answered) => boolean): Answered {
+  const found = answers().findLast(match);
+  if (found === undefined) throw new Error(`no answer was captured for ${label}`);
+  return found;
+}
+
+const jsonOf = (call: Answered): unknown => JSON.parse(call.body.toString('utf8')) as unknown;
+
 /** The JSON of the last answer to a request whose URL contains `part` (and body `bodyPart`). */
 function answerOf(part: string, bodyPart = ''): unknown {
-  const found = answers().findLast((a) => a.url.includes(part) && a.request.includes(bodyPart));
-  if (found === undefined) throw new Error(`no answer was captured for ${part}`);
-  return JSON.parse(found.body.toString('utf8')) as unknown;
+  return jsonOf(callOf(part, (a) => a.url.includes(part) && a.request.includes(bodyPart)));
 }
+
+/** The request's path without its query. */
+const pathOf = (url: string): string => new URL(url).pathname;
 
 function shapeBody(file: string, wrapped: boolean): unknown {
   const json = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8')) as {
@@ -107,7 +117,33 @@ function required(name: string): string {
   if (value === '') throw new Error(`QUALOR_LIVE_${name} is not set`);
   return value;
 }
-const allSet = (...names: string[]) => names.every((name) => variable(name) !== '');
+/** The Azure DevOps credentials come from the env files, as `pnpm azure:live` loads them. */
+const ENV_FILE_VARIABLES = /^AZURE_PROBE_/;
+function valueOf(name: string): string {
+  return ENV_FILE_VARIABLES.test(name) ? (process.env[name] ?? '') : variable(name);
+}
+if (variable('AZURE_ENV_FILES') !== '') {
+  for (const file of variable('AZURE_ENV_FILES').split(';')) {
+    try {
+      if (file !== '') process.loadEnvFile(file);
+    } catch {
+      // The block then skips for the variables the file would have set.
+    }
+  }
+}
+
+/**
+ * Ruling V28: a block whose variable is missing skips and never throws, so every variable it reads
+ * is part of its gate. The skip line names only the missing variables, never a value.
+ */
+function gate(source: string, ...names: string[]): boolean {
+  const missing = names.filter((name) => valueOf(name) === '');
+  if (missing.length > 0) {
+    const shown = missing.map((n) => (ENV_FILE_VARIABLES.test(n) ? n : `QUALOR_LIVE_${n}`));
+    console.info(`taskcheck-sources-live ${source}: skipped, not set: ${shown.join(', ')}`);
+  }
+  return missing.length === 0;
+}
 
 /** Pass or fail and key names only. */
 function report(source: string, line: string): void {
@@ -167,7 +203,14 @@ async function version(source: string, fetchVersion: () => Promise<string | null
 }
 
 describe.skipIf(
-  !allSet('GITHUB_APP_ID', 'GITHUB_PRIVATE_KEY_FILE', 'GITHUB_REPO', 'GITHUB_PR', 'GITHUB_ISSUE'),
+  !gate(
+    'github',
+    'GITHUB_APP_ID',
+    'GITHUB_PRIVATE_KEY_FILE',
+    'GITHUB_REPO',
+    'GITHUB_PR',
+    'GITHUB_ISSUE',
+  ),
 )('GitHub: closing issues of a pull request', () => {
   it('grants the task-read token and lists the issue with the repository id', async () => {
     const url = variable('GITHUB_URL') || 'https://api.github.com';
@@ -211,7 +254,7 @@ describe.skipIf(
 });
 
 describe.skipIf(
-  !allSet('GITLAB_URL', 'GITLAB_TOKEN', 'GITLAB_PROJECT', 'GITLAB_MR', 'GITLAB_ISSUE'),
+  !gate('gitlab', 'GITLAB_URL', 'GITLAB_TOKEN', 'GITLAB_PROJECT', 'GITLAB_MR', 'GITLAB_ISSUE'),
 )('GitLab: issues a merge request closes', () => {
   it('lists the issue with its project id and confidential false', async () => {
     const url = required('GITLAB_URL').replace(/\/+$/, '');
@@ -253,122 +296,129 @@ describe.skipIf(
   });
 });
 
-describe.skipIf(!allSet('AZURE_ENV_FILES', 'AZURE_TASK_PR', 'AZURE_TASK_BUG'))(
-  'Azure DevOps: work items linked to a pull request',
-  () => {
-    it('links the Bug with its project name and repro steps', async () => {
-      for (const file of required('AZURE_ENV_FILES')
-        .split(';')
-        .filter((f) => f !== '')) {
-        process.loadEnvFile(file);
-      }
-      const url = required('AZURE_PROBE_SERVICES_URL').replace(/\/+$/, '');
-      const row = rowOf(
-        'azure',
-        url,
-        encryptSecret(
-          encryptionKey(SECRET_KEY),
-          required('AZURE_PROBE_SERVICES_PAT'),
-          SCM_TOKEN_AAD,
-        ),
-        { azureAuth: 'pat' },
-      );
-      const found = azureClientFor(row, depsOf(url));
-      if ('problem' in found) throw new Error('the Azure DevOps client could not be built');
-      const { client } = found;
-      const [repositoryId, pullRequestId] = required('AZURE_TASK_PR').split('/');
-      if (!repositoryId || !pullRequestId) {
-        throw new Error('QUALOR_LIVE_AZURE_TASK_PR is not <repository id>/<pull request id>');
-      }
-      const pull = await client.pullRequest(repositoryId, Number(pullRequestId));
-      expect(pull.projectName ?? '', "the pull request's project name").not.toBe('');
-      const ids = await client.pullRequestWorkItemIds(repositoryId, Number(pullRequestId));
-      const bugId = Number(required('AZURE_TASK_BUG'));
-      expect(ids, 'the Bug is linked to the pull request').toContain(bugId);
-      const items = await client.workItemTexts(ids);
-      const bug = items.find((item) => item.id === bugId);
-      expect(bug, 'the Bug is read').toBeDefined();
-      expect(bug?.typeName, 'the work item is a Bug').toBe('Bug');
-      expect(bug?.projectName ?? '', "the Bug's project name").not.toBe('');
-      expect((bug?.reproStepsHtml ?? '').length > 0, 'the Bug has repro steps').toBe(true);
-      expectKeys(
-        'azure',
-        shapeBody(`${SHAPES}/azure-shapes/services/32-pr-workitems.json`, true),
-        answerOf('/workitems'),
-      );
-      // The recorded batch holds fields this read does not ask for: only its own are compared.
-      expectKeys(
-        'azure',
-        shapeBody(`${SHAPES}/azure-shapes/services/30-pat-g-batch-org.json`, true),
-        answerOf('/workitemsbatch'),
-        new Set(['value[].fields']),
-      );
-      const batch = answerOf('/workitemsbatch') as {
-        value: { fields?: Record<string, unknown> }[];
-      };
-      const fields = Object.keys(batch.value.find((w) => w !== null)?.fields ?? {});
-      for (const name of ['System.TeamProject', 'System.WorkItemType']) {
-        expect(fields, `the batch answer has ${name}`).toContain(name);
-      }
-      await version('azure', async () => null);
-      report('azure', 'pass');
-    });
-  },
-);
+describe.skipIf(
+  !gate(
+    'azure',
+    'AZURE_ENV_FILES',
+    'AZURE_TASK_PR',
+    'AZURE_TASK_BUG',
+    'AZURE_PROBE_SERVICES_URL',
+    'AZURE_PROBE_SERVICES_PAT',
+  ),
+)('Azure DevOps: work items linked to a pull request', () => {
+  it('links the Bug with its project name and repro steps', async () => {
+    const url = valueOf('AZURE_PROBE_SERVICES_URL').replace(/\/+$/, '');
+    const row = rowOf(
+      'azure',
+      url,
+      encryptSecret(encryptionKey(SECRET_KEY), valueOf('AZURE_PROBE_SERVICES_PAT'), SCM_TOKEN_AAD),
+      { azureAuth: 'pat' },
+    );
+    const found = azureClientFor(row, depsOf(url));
+    if ('problem' in found) throw new Error('the Azure DevOps client could not be built');
+    const { client } = found;
+    const [repositoryId, pullRequestId] = required('AZURE_TASK_PR').split('/');
+    if (!repositoryId || !pullRequestId) {
+      throw new Error('QUALOR_LIVE_AZURE_TASK_PR is not <repository id>/<pull request id>');
+    }
+    const pull = await client.pullRequest(repositoryId, Number(pullRequestId));
+    expect(pull.projectName ?? '', "the pull request's project name").not.toBe('');
+    const ids = await client.pullRequestWorkItemIds(repositoryId, Number(pullRequestId));
+    const bugId = Number(required('AZURE_TASK_BUG'));
+    expect(ids, 'the Bug is linked to the pull request').toContain(bugId);
+    const items = await client.workItemTexts(ids);
+    const bug = items.find((item) => item.id === bugId);
+    expect(bug, 'the Bug is read').toBeDefined();
+    expect(bug?.typeName, 'the work item is a Bug').toBe('Bug');
+    expect(bug?.projectName ?? '', "the Bug's project name").not.toBe('');
+    expect((bug?.reproStepsHtml ?? '').length > 0, 'the Bug has repro steps').toBe(true);
+    const linked = callOf('the pull request work items', (a) =>
+      /\/pullrequests\/\d+\/workitems$/.test(pathOf(a.url)),
+    );
+    const batched = callOf('the work item batch', (a) => pathOf(a.url).endsWith('/workitemsbatch'));
+    // The two lookups must be two different answers: the batch URL also contains /workitems.
+    expect(linked, 'the lookups name different answers').not.toBe(batched);
+    expect(linked.url, 'the lookups name different requests').not.toBe(batched.url);
+    expectKeys(
+      'azure',
+      shapeBody(`${SHAPES}/azure-shapes/services/32-pr-workitems.json`, true),
+      jsonOf(linked),
+    );
+    // The recorded batch holds fields this read does not ask for: only its own are compared.
+    expectKeys(
+      'azure',
+      shapeBody(`${SHAPES}/azure-shapes/services/30-pat-g-batch-org.json`, true),
+      jsonOf(batched),
+      new Set(['value[].fields']),
+    );
+    const batch = jsonOf(batched) as {
+      value: { fields?: Record<string, unknown> }[];
+    };
+    const fields = Object.keys(batch.value.find((w) => w !== null)?.fields ?? {});
+    for (const name of ['System.TeamProject', 'System.WorkItemType']) {
+      expect(fields, `the batch answer has ${name}`).toContain(name);
+    }
+    await version('azure', async () => null);
+    report('azure', 'pass');
+  });
+});
 
-describe.skipIf(!allSet('JIRA_SITE_URL', 'JIRA_TOKEN', 'JIRA_PROJECT', 'JIRA_TASK_KEY'))(
-  'Jira: the text of a task issue',
-  () => {
-    it('answers the key with its project, and the security field present and null', async () => {
-      const siteUrl = required('JIRA_SITE_URL').replace(/\/+$/, '');
-      const dataCenter = variable('JIRA_DEPLOYMENT') === 'data_center';
-      if (!dataCenter) required('JIRA_EMAIL');
-      const row: JiraConnectionRow = {
-        id: randomUUID(),
-        organizationId: randomUUID(),
-        deployment: dataCenter ? 'data_center' : 'cloud',
-        siteUrl,
-        apiUrl: null,
-        email: dataCenter ? null : required('JIRA_EMAIL'),
-        tokenEnc: encryptSecret(encryptionKey(SECRET_KEY), required('JIRA_TOKEN'), JIRA_TOKEN_AAD),
-        problem: null,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-      const found = jiraClientFor(row, {
-        secretKey: SECRET_KEY,
-        internalHosts: parseInternalHosts(new URL(siteUrl).host),
-      });
-      if ('problem' in found) throw new Error('the Jira client could not be built');
-      const key = required('JIRA_TASK_KEY');
-      const issue = await found.client.issueText(key);
-      expect(issue.key, 'the answer names the key').toBe(key);
-      expect(issue.project.id, "the answer names the project's id").not.toBe('');
-      expect(issue.project.key, "the answer's project is the project").toBe(
-        required('JIRA_PROJECT'),
-      );
-      expect(issue.secured, 'the issue is not secured').toBe(false);
-      const raw = answerOf('/rest/api/2/issue/') as { fields?: Record<string, unknown> };
-      // Ruling K15: an unsecured issue answers with `security` present and null.
-      expect(
-        raw.fields !== undefined && 'security' in raw.fields,
-        'the answer has the security field',
-      ).toBe(true);
-      expect(raw.fields?.['security'] ?? null, 'the security field is null').toBeNull();
-      expectKeys('jira', shapeBody(`${SHAPES}/jira-shapes/issue.json`, false), raw);
-      await version('jira', async () => {
-        const response = await fetch(`${siteUrl}/rest/api/2/serverInfo`, {
-          headers: {
-            authorization: dataCenter
-              ? `Bearer ${required('JIRA_TOKEN')}`
-              : `Basic ${Buffer.from(`${required('JIRA_EMAIL')}:${required('JIRA_TOKEN')}`).toString('base64')}`,
-          },
-        });
-        if (!response.ok) return null;
-        const body = (await response.json()) as { version?: unknown };
-        return typeof body.version === 'string' ? body.version : null;
-      });
-      report('jira', 'pass');
+describe.skipIf(
+  !gate(
+    'jira',
+    'JIRA_SITE_URL',
+    'JIRA_TOKEN',
+    'JIRA_PROJECT',
+    'JIRA_TASK_KEY',
+    ...(variable('JIRA_DEPLOYMENT') === 'data_center' ? [] : ['JIRA_EMAIL']),
+  ),
+)('Jira: the text of a task issue', () => {
+  it('answers the key with its project, and the security field present and null', async () => {
+    const siteUrl = required('JIRA_SITE_URL').replace(/\/+$/, '');
+    const dataCenter = variable('JIRA_DEPLOYMENT') === 'data_center';
+    const row: JiraConnectionRow = {
+      id: randomUUID(),
+      organizationId: randomUUID(),
+      deployment: dataCenter ? 'data_center' : 'cloud',
+      siteUrl,
+      apiUrl: null,
+      email: dataCenter ? null : required('JIRA_EMAIL'),
+      tokenEnc: encryptSecret(encryptionKey(SECRET_KEY), required('JIRA_TOKEN'), JIRA_TOKEN_AAD),
+      problem: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const found = jiraClientFor(row, {
+      secretKey: SECRET_KEY,
+      internalHosts: parseInternalHosts(new URL(siteUrl).host),
     });
-  },
-);
+    if ('problem' in found) throw new Error('the Jira client could not be built');
+    const key = required('JIRA_TASK_KEY');
+    const issue = await found.client.issueText(key);
+    expect(issue.key, 'the answer names the key').toBe(key);
+    expect(issue.project.id, "the answer names the project's id").not.toBe('');
+    expect(issue.project.key, "the answer's project is the project").toBe(required('JIRA_PROJECT'));
+    expect(issue.secured, 'the issue is not secured').toBe(false);
+    const raw = answerOf('/rest/api/2/issue/') as { fields?: Record<string, unknown> };
+    // Ruling K15: an unsecured issue answers with `security` present and null.
+    expect(
+      raw.fields !== undefined && 'security' in raw.fields,
+      'the answer has the security field',
+    ).toBe(true);
+    expect(raw.fields?.['security'] ?? null, 'the security field is null').toBeNull();
+    expectKeys('jira', shapeBody(`${SHAPES}/jira-shapes/issue.json`, false), raw);
+    await version('jira', async () => {
+      const response = await fetch(`${siteUrl}/rest/api/2/serverInfo`, {
+        headers: {
+          authorization: dataCenter
+            ? `Bearer ${required('JIRA_TOKEN')}`
+            : `Basic ${Buffer.from(`${required('JIRA_EMAIL')}:${required('JIRA_TOKEN')}`).toString('base64')}`,
+        },
+      });
+      if (!response.ok) return null;
+      const body = (await response.json()) as { version?: unknown };
+      return typeof body.version === 'string' ? body.version : null;
+    });
+    report('jira', 'pass');
+  });
+});
