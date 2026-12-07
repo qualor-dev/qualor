@@ -223,9 +223,10 @@ has an analysis.
 ### For agents
 
 The read-only MCP tool `qualor_task_check` answers for a merge request. It takes the `project`
-key, the `mergeRequest` number and, optionally, the pushed `commit`. It lists every open row with
-its code and what Qualor measured, and counts the tested rows. It also says how many test
-protection issues are open, which only a person decides on.
+key, the `mergeRequest` number and, optionally, the pushed `commit`. Without `commit`, it reads the
+merge request's last successful analysis, so pass the pushed commit. It lists every open row with
+its code and what Qualor measured, and counts the tested rows and the rows that cannot be checked
+from code. It also says how many test protection issues are open, which only a person decides on.
 
 | `status` | Means |
 |---|---|
@@ -236,20 +237,15 @@ protection issues are open, which only a person decides on.
 | `failed` | the check did not finish, or the analysis of the commit failed (`analysis_failed`) |
 | `off` | Task check is off for the project |
 
-The agent's loop is [the loop of the quality gate](./mcp.md#the-agents-loop) with one more call:
-
-1. The agent pushes.
-2. CI runs `qualor scan`.
-3. `qualor_gate_status` with the commit shows the gate and what fails it.
-4. `qualor_task_check` with the commit shows the open rows.
-5. The agent implements what is not found, adds the missing tests, fixes the gate's issues and
-   pushes again.
+The call goes into [the agent's loop](./mcp.md#the-agents-loop): after `qualor_gate_status`, the
+agent calls `qualor_task_check` with the same commit. It implements what is not found, adds the
+missing tests and pushes again, until no row is open.
 
 The REST paths are the same ones the card uses:
 
 | Path | Does | Needs |
 |---|---|---|
-| `GET /api/v0/analyses/{id}/task-check` | reads the check of one analysis. While it runs, the answer has `Retry-After: 5` | `project.read` |
+| `GET /api/v0/analyses/{id}/task-check` | reads the check of one analysis. While it runs, the answer has `Retry-After: 5` | read access |
 | `POST /api/v0/branches/{id}/task-check` | **Check again**: 202 with the answer | `ai.use` and a Write token |
 
 The POST answers 409 with `TASK_CHECK_RUNNING`, `TASK_CHECK_NO_SNAPSHOT` (push again),

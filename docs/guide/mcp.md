@@ -75,7 +75,7 @@ the box unticked.
 | `qualor_gate_status` | Whether the quality gate of a branch or merge request passes, and which conditions fail. With a commit SHA, also whether CI has analysed that commit yet | read |
 | `qualor_issues` | The issues of a branch or merge request, most severe first. By default the open issues in new code, which is what the gate counts. Security hotspots, which the gate does not count, are listed with `kind: hotspot`. Findings of the [AI review](./ai-review.md) are marked `AI`: they may be wrong, and the gate never counts them | read |
 | `qualor_issue` | One issue in full: the code, secondary locations, the rule and its history. For a finding of the AI review, also the review's text, what it assumes, the second check, the suggested change and the commit it read | read |
-| `qualor_task_check` | The requirements of a merge request's task that are still open, with their code and what Qualor measured. Takes the `project`, the `mergeRequest` and, optionally, the pushed `commit`. From Qualor 0.19 (not released yet) ([Task check](./task-check.md#for-agents)) | read |
+| `qualor_task_check` | The requirements of a merge request's task that are still open, with their code and what Qualor measured. Takes the `project`, the `mergeRequest` and, optionally, the pushed `commit`; without it, the last successful analysis is read, so pass the pushed commit. From Qualor 0.19 (not released yet); see [Task check](./task-check.md#for-agents) | read |
 | `qualor_rule` | What a rule checks and how to fix what it reports | read |
 | `qualor_measures` | Coverage, duplication and ratings; for a file, its covered and uncovered lines | read |
 | `qualor_package_usages` | Where a package is used: the projects, branches and versions you can read that hold it, with their open vulnerabilities. Takes a name or purl, and optionally an ecosystem and a version. Returns the first 50 rows and the total ([Where used](./dependency-vulnerabilities.md#where-used)) | read |
@@ -138,7 +138,7 @@ the agent works in a loop:
    `in_progress`, CI has not delivered yet: it waits a minute or two and asks again.
 4. At `analyzed` it reads the gate and the failed conditions.
 5. On a merge request it calls `qualor_task_check` with the same SHA and reads the open
-   requirements. From Qualor 0.19 (not released yet) ([Task check](./task-check.md#for-agents)).
+   requirements. From Qualor 0.19 (not released yet); see [Task check](./task-check.md#for-agents).
 6. It goes back to step 1 if the gate still fails or a requirement is open.
 
 | State of a commit | Meaning |
