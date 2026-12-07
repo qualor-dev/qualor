@@ -91,11 +91,19 @@ function isCall(value: string): boolean {
 }
 /** A generic type cut at white space: `Record<string,`. */
 const OPEN_GENERIC = /^[A-Za-z_$][\w$.]{0,256}[<[][\w$.,[?\]<{: ]{0,64}$/;
-/** What stands for a value and is not one: `<…>`, `${…}`, `{{…}}`, `{name}`, `$NAME`, `$env:NAME`, `%NAME%`. */
+/**
+ * What stands for a value and is not one: `<…>`, `{name}`, `$NAME`, `$name` (lower case without a
+ * digit: `$hunter2go` is a password, ruling V20), `$env:NAME`, `%NAME%`.
+ */
 const PLACEHOLDER_FORM =
-  /^(?:<[^<>]{0,256}>|\{[\w.-]{1,256}\}|\$(?:[A-Z_][A-Z0-9_]{0,256}|[a-z_][a-z0-9_]{0,256})|\$[eE][nN][vV]:\S{1,256}|%[A-Za-z_]\w{0,256}%)$/;
-/** A placeholder that opens a template, even when it is cut at white space: `${NAME:?set it}`, `{{ x }}`, `%(name)s`. */
-const TEMPLATE_OPEN = /^(?:\$\{|\$\(|\{\{|%\(\w{1,64}\)[a-z])/;
+  /^(?:<[^<>]{0,256}>|\{[\w.-]{1,256}\}|\$(?:[A-Z_][A-Z0-9_]{0,256}|[a-z_][a-z_]{0,256})|\$[eE][nN][vV]:\S{1,256}|%[A-Za-z_]\w{0,256}%)$/;
+/**
+ * A template, closed or cut at white space after its name and its syntax (ruling V20): `${NAME}`,
+ * `${messageOf(e)}`, `${NAME:?set`, `${NAME-`, `${{ x }}`, `$(NAME)`, `$(command`, `{{ x }}`,
+ * `%(name)s`. An opener before other text is none: `${Xy7kL9mN2q` is a password.
+ */
+const TEMPLATE_OPEN =
+  /^(?:\$\{[^{}\s]{0,256}\}|\$\{[A-Za-z_$][\w$.]{0,256}(?:\}|:?[-=?+]|[([])|\$\{\{[^{}]{0,256}\}\}|\$\([A-Za-z_][\w.-]{0,256}\)|\$\([a-z][\w-]{0,64}$|\{\{[^{}]{0,256}\}\}|%\(\w{1,64}\)[a-z])/;
 /** A spread or an opening of an object or array literal (`[...secrets,`, `{...a`). */
 const SPREAD = /^[[{]\.\.\./;
 /** A tagged template (`$localize`…``). */
@@ -111,28 +119,31 @@ function trimmedEnd(value: string, chars: string): string {
   while (end > 0 && chars.includes(value.charAt(end - 1))) end -= 1;
   return value.slice(0, end);
 }
-/** The quotes and the backtick that wrap a value. */
-const QUOTES = '"\'`*';
+/** The quotes and the backtick that wrap a string. */
+const STRING_QUOTES = '"\'`';
+/** ... and the emphasis mark: what wraps a value in code or in prose (`'include'`, `**required**`). */
+const QUOTES = STRING_QUOTES + '*';
 
-/** `value` without the quotes at both ends, by loops. */
-function unquoted(value: string): string {
+/** `value` without the `quotes` at both ends, by loops. */
+function unquoted(value: string, quotes = QUOTES): string {
   let start = 0;
-  while (start < value.length && QUOTES.includes(value.charAt(start))) start += 1;
-  return trimmedEnd(value.slice(start), QUOTES);
+  while (start < value.length && quotes.includes(value.charAt(start))) start += 1;
+  return trimmedEnd(value.slice(start), quotes);
 }
 
 /**
- * Rulings V17, V18, V19: whether the value after a label such as `password:` in prose is a secret.
+ * Rulings V17 to V20: whether the value after a label such as `password:` in prose is a secret.
  * `next` is the character after it. It is not a placeholder or a reference (`<…>`, `${…}`,
  * `{{…}}`, `$NAME`, `$env:NAME`, `%NAME%`, `***`, `process.env.X`, `config.password`, `tokens[0]`), a
- * piece of code (a call, a generic cut at its space, a constant before `,` or `;`, a quoted code
- * string), a word list in brackets, or a plain word: it holds a digit, or a symbol other than
- * `-`, `.` and `_`. A password that merely holds `$` or starts with a symbol is a secret.
+ * piece of code (a call, a generic cut at its space, a constant in capitals before `,` or `;`, a
+ * quoted code string), a word list in brackets, or a plain word: it holds a digit, or a symbol
+ * other than `-`, `.` and `_`. A password that merely holds `$` or starts with a symbol is a secret.
  */
 function labelledValue(value: string, next = ''): boolean {
   if (value.includes(REDACTED)) return false;
   // The value without its quotes and the one sentence mark that may follow it: 8 characters or more.
-  if (unquoted(trimmedEnd(value, '.,;:')).length < 8) return false;
+  // A `*` counts (`Pass123*`); emphasis around a plain word is told by the last check (ruling V20).
+  if (unquoted(trimmedEnd(value, '.,;:'), STRING_QUOTES).length < 8) return false;
   // What a quote, a closing bracket or a mark ends is the text's own (`"$API_KEY"`, `String?)`).
   const core = trimmedEnd(value, ')]}>?' + QUOTES + '.,;:');
   const plain = trimmedEnd(value, QUOTES);
@@ -148,8 +159,9 @@ function labelledValue(value: string, next = ''): boolean {
     return false;
   const inner = trimmedEnd(value, ')]}?' + QUOTES + '.,;:');
   if (/[.[<]/.test(value) && [value, core, inner].some((v) => IDENT_CHAIN.test(v))) return false;
-  // A constant that ends a code statement (`SUBMIT_PASSWORD_V2,`).
-  if (/[,;]/.test(next) && /^[A-Za-z_$][\w$]*$/.test(core) && core.includes('_')) return false;
+  // A constant in capitals that ends a code statement (`SUBMIT_PASSWORD_V2,`); a password of
+  // letters, digits and `_` before a comma is none (`Pass_w0rd2026, then deploy`, ruling V20).
+  if (/[,;]/.test(next) && /^[A-Z_][A-Z0-9_]*$/.test(core) && core.includes('_')) return false;
   // Quotes, backticks and emphasis marks around the value are the text's own.
   return /[^\p{L}\-._']/u.test(unquoted(core));
 }

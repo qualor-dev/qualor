@@ -1215,6 +1215,148 @@ describe('redactText: whole code lines that name a secret stay as they are (ruli
   });
 });
 
+describe('redactText: a password is not read as emphasis, a constant, a variable or a template (ruling V20)', () => {
+  it.each([
+    // A `*` at either end counts towards the 8 characters.
+    [
+      'a star at the end',
+      `Staging password: ${j('Pass123', '*')}`,
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'a star after digits',
+      `Staging password: ${j('Abc1234', '*')}`,
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'a star at the start',
+      `Staging password: ${j('*', 'Abc1234')}`,
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'stars at both ends',
+      `Staging password: ${j('*6Km1', 'rq*')}`,
+      `Staging password: ${REDACTED}`,
+    ],
+    // Letters, digits and `_` before a `,` or `;` are no constant in capitals.
+    [
+      'an underscore before a comma',
+      `Staging password: ${j('Pass_w0rd', '2026')}, then deploy`,
+      `Staging password: ${REDACTED}, then deploy`,
+    ],
+    [
+      'a word, an underscore and a year',
+      `Staging password: ${j('Welcome_', '2026')}, then deploy`,
+      `Staging password: ${REDACTED}, then deploy`,
+    ],
+    [
+      'an underscore before a semicolon',
+      `Staging password: ${j('Summer_', '2025')}; prod is separate`,
+      `Staging password: ${REDACTED}; prod is separate`,
+    ],
+    [
+      'a digit, an underscore and capitals before a comma',
+      `Staging password: ${j('Tr0ub4dor', '_3xyzQ')}, then go`,
+      `Staging password: ${REDACTED}, then go`,
+    ],
+    [
+      'words joined by underscores and a digit',
+      `Staging password: ${j('correct_horse_', 'battery7')}, then log in`,
+      `Staging password: ${REDACTED}, then log in`,
+    ],
+    [
+      'an underscore and a dollar sign',
+      `Staging password: ${j('GTLgYA_xxxv', '$SeI')}, then go`,
+      `Staging password: ${REDACTED}, then go`,
+    ],
+    [
+      'bold, an underscore before a comma',
+      `**Password:** ${j('Pass_w0rd', '2026')}, then deploy`,
+      `**Password:** ${REDACTED}, then deploy`,
+    ],
+    [
+      'an underscore before a comma at a line start (the line rule)',
+      `password: ${j('Pass_w0rd', '2026')}, then deploy`,
+      `password: ${REDACTED}`,
+    ],
+    // A `$` and lower case with a digit is no variable.
+    [
+      'a dollar sign, lower case and a digit',
+      `Staging password: ${j('$hunter', '2go')}`,
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'a dollar sign for an s',
+      `Staging password: ${j('$ecret', '2026')}`,
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'a dollar sign and a year',
+      `Staging password: ${j('$ummer', '2026')}`,
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'a dollar sign and two digits',
+      `Staging password: ${j('$unshine', '99')}`,
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'a dollar sign, digits and more text',
+      `Staging password: ${j('$tarwars', '77')} now`,
+      `Staging password: ${REDACTED} now`,
+    ],
+    // A template opener before other text is no template.
+    ['an open ${', j('Staging password: ${Xy7k', 'L9mN2q'), `Staging password: ${REDACTED}`],
+    ['an open {{', j('Staging password: {{Xy7k', 'L9mN2q'), `Staging password: ${REDACTED}`],
+    [
+      'an open ${ and symbols',
+      j('Staging password: ${yt/30(', ';{H$_%=v'),
+      `Staging password: ${REDACTED}`,
+    ],
+  ])('masks %s', (_name, text, masked) => {
+    const out = redactText(text);
+    expect(out.text).toBe(masked);
+    expect(out.count).toBe(1);
+  });
+
+  it.each([
+    // Emphasis around a plain word.
+    'Note: Password: **required**',
+    'Note: Password: *required*',
+    // A constant in capitals before a `,` or `;`.
+    '  submitNewPassword: RESET_PASSWORD_V2_SUBMIT,',
+    '  token: ACCESS_TOKEN_V2;',
+    '  apiKey: API_KEY_HEADER_V1,',
+    '  token: __TOKEN_V2__,',
+    '  tokenKey: STORAGE_KEY_2,',
+    // A variable in capitals, or in lower case without a digit.
+    'Note: token: $QUALOR_TOKEN',
+    'Note: password: $DB_PASSWORD,',
+    'Note: password: $password',
+    'Note: password: $db_password',
+    'Note: password: $DB_PASSWORD_2',
+    'Note: token: $GITHUB_TOKEN.',
+    'Note: token: $env:GITHUB_TOKEN',
+    // A closed template, or a name and its template syntax cut at white space.
+    'Note: token: ${API_TOKEN:?set the token first}',
+    'Note: password: ${DB_PASSWORD-default}',
+    'Note: password: ${DB_PASSWORD}.',
+    'Note: password: ${env.DB_PASSWORD}',
+    'Note: password: ${var.db_password}',
+    'Note: token: ${{secrets.GITHUB_TOKEN}}',
+    'Note: token: ${{ secrets.GITHUB_TOKEN }}',
+    'Note: token: $(System.AccessToken)',
+    'Note: secret: $(openssl rand -hex 32)',
+    'Note: password: {{db_password}}',
+    'Note: password: %(password)s',
+    '  const msg = `token: ${messageOf(e)}`;',
+  ])('leaves %s', (line) => {
+    const out = redactText(line);
+    expect(out.text).toBe(line);
+    expect(out.count).toBe(0);
+  });
+});
+
 describe('redactText: a hostile text is masked in linear time (ruling V19)', () => {
   it.each([
     [`Note: password: ${')'.repeat(4095)}x`],
