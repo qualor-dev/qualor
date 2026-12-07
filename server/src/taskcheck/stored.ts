@@ -66,9 +66,8 @@ const citation = z
   });
 const testRef = z.object({ path: text, name: text });
 const rowStatus = z.enum(ROW_STATUSES);
-// The cut (safeMultilineText) is at code points, and a code point takes at most two UTF-16 units: a
-// zod that counts units must still accept a model text at its cap in emoji, so the bound is twice
-// the cap.
+// zod counts code points here, and the cut (safeMultilineText) keeps at most the cap in code
+// points; twice the cap also holds where a zod counts UTF-16 units.
 const reason = z
   .string()
   .max(2 * MAX_ROW_REASON)
@@ -108,7 +107,7 @@ export const storedRequirementsSchema = z.object({
         id: requirementId,
         /** The task key, or '' for the description. */
         task: text,
-        // Twice the cap in code points: see `reason`.
+        // Twice the cap: see `reason`.
         text: z.string().max(2 * MAX_REQUIREMENT_TEXT),
         quote: z.string().max(2 * MAX_REQUIREMENT_QUOTE),
       }),
@@ -143,8 +142,8 @@ export const storedRowSchema = z.object({
           excerpt: z
             .object({
               startLine: line,
-              // zod counts UTF-16 units: a line of MAX_EXCERPT_LINE_CHARS code points takes at most
-              // twice as many.
+              // zod counts code points here, and the cut keeps at most MAX_EXCERPT_LINE_CHARS; twice
+              // that also holds where a zod counts UTF-16 units.
               lines: z.array(z.string().max(2 * MAX_EXCERPT_LINE_CHARS)).max(MAX_EXCERPT_LINES),
             })
             .nullable(),

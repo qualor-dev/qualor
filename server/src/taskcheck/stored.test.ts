@@ -43,13 +43,13 @@ describe('stored rows', () => {
     expect(refused({ code: [cite(1, 1), cite(2, 2), cite(3, 3), cite(4, 4)] })).toBe(false);
     expect(refused({ code: [cite(1, 40)] })).toBe(true);
     expect(refused({ code: [cite(1, 41)] })).toBe(false);
-    // The schema counts UTF-16 units, so its bound is twice the cap in code points.
+    // The bound is twice the cap: zod counts code points here, and twice also holds for units.
     expect(refused({ reason: 'x'.repeat(600) })).toBe(true);
     expect(refused({ reason: 'x'.repeat(601) })).toBe(false);
     expect(storedRowSchema.safeParse(row({ reason: 'x'.repeat(601) })).success).toBe(false);
   });
 
-  it('excerpts over the caps are refused: 20 lines, each of at most 1 000 UTF-16 units', () => {
+  it('excerpts over the caps are refused: 20 lines, each of at most 1 000 code points', () => {
     const excerpted = (lines: string[]) =>
       storedRowSchema.safeParse(
         row({
@@ -68,13 +68,13 @@ describe('stored rows', () => {
       ).success;
     expect(excerpted(Array.from({ length: MAX_EXCERPT_LINES }, () => 'x'))).toBe(true);
     expect(excerpted(Array.from({ length: MAX_EXCERPT_LINES + 1 }, () => 'x'))).toBe(false);
-    // The schema counts UTF-16 units: 500 code points outside the BMP take 1 000 of them.
+    // 500 code points outside the BMP are within the bound, whether zod counts them or their units.
     expect(excerpted(['\u{1F600}'.repeat(MAX_EXCERPT_LINE_CHARS)])).toBe(true);
     expect(excerpted(['x'.repeat(2 * MAX_EXCERPT_LINE_CHARS + 1)])).toBe(false);
   });
 
   it('a text, a quote and a reason at their caps in emoji are stored', () => {
-    // The cut is at code points; the schema counts UTF-16 units, so emoji take two each.
+    // Regression guard: emoji at the cap are stored, whichever unit a zod counts.
     const emoji = (n: number) => '\u{1F600}'.repeat(n);
     expect(
       storedRequirementsSchema.safeParse({
