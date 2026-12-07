@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { ReportFile } from '@qualor/shared';
+import { cutAtGrapheme, type ReportFile } from '@qualor/shared';
 import { intersectRanges, mergeRanges } from '../measures/compute';
 import type { MaskedText } from '../review/masked-files';
 import type { FileFacts } from './facts';
 import {
+  MAX_EXCERPT_LINE_CHARS,
   MAX_EXCERPT_LINES,
   type Coverage,
   type RowNote,
@@ -47,6 +48,14 @@ export function coverageOf(
 
 const sha256Of = (text: string): string =>
   createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
+
+/** An excerpt line as it is stored: without its carriage return, and cut with `…`. */
+function excerptLine(line: string): string {
+  const text = line.replace(/\r$/u, '');
+  if (text.length <= MAX_EXCERPT_LINE_CHARS) return text;
+  // Enough for the cut to land on the right character, and a minified line is not taken apart.
+  return cutAtGrapheme(text.slice(0, 2 * MAX_EXCERPT_LINE_CHARS + 2), MAX_EXCERPT_LINE_CHARS);
+}
 
 /** The text with each run of whitespace as one space, and where each kept character was. */
 function collapse(text: string): { text: string; at: number[] } {
@@ -221,7 +230,7 @@ async function verifyClaim(
     const last = Math.min(cited.endLine, cited.startLine + MAX_EXCERPT_LINES - 1);
     const lines: string[] = [];
     for (let line = cited.startLine; line <= last; line++) {
-      lines.push(file.masked.line(line - 1).replace(/\r$/u, ''));
+      lines.push(excerptLine(file.masked.line(line - 1)));
     }
     code.push({
       path: cited.path,

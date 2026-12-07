@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { MaskedText } from '../review/masked-files';
 import type { FileFacts } from './facts';
-import { storedRowSchema } from './stored';
+import { MAX_EXCERPT_LINE_CHARS, MAX_EXCERPT_LINES, storedRowSchema } from './stored';
 import type { TraceClaim } from './trace';
 import { coverageOf, verifyClaims, type FileCoverage, type VerifyInput } from './verify';
 
@@ -260,6 +260,31 @@ describe('verifyClaims', () => {
     expect(row.code).toEqual([]);
     expect(row.status).toBe('not_found');
     expect(row.notes).toEqual(['code_not_found']);
+  });
+
+  it('an excerpt keeps the first 20 lines of a citation, each cut at 500 characters', async () => {
+    const minified = [
+      'x'.repeat(2_000),
+      '\u{1F600}'.repeat(600),
+      ...Array.from({ length: 38 }, (_, i) => `code ${i + 3}`),
+    ].join('\n');
+    const base = input();
+    const row = await one({
+      claims: [claim({ code: [{ path: 'src/a.ts', startLine: 1, endLine: 40 }] })],
+      snapshotText: (path) =>
+        path === 'src/a.ts'
+          ? Promise.resolve({
+              stored: minified,
+              masked: MaskedText.of(minified, lineCountOf(minified)),
+            })
+          : base.snapshotText(path),
+    });
+    expect(row.code[0]).toMatchObject({ startLine: 1, endLine: 40 });
+    const lines = row.code[0]?.excerpt?.lines ?? [];
+    expect(lines).toHaveLength(MAX_EXCERPT_LINES);
+    expect(lines[0]).toBe(`${'x'.repeat(MAX_EXCERPT_LINE_CHARS - 1)}…`);
+    expect(lines[1]).toBe(`${'\u{1F600}'.repeat(MAX_EXCERPT_LINE_CHARS - 1)}…`);
+    expect(lines.slice(2)).toEqual(Array.from({ length: 18 }, (_, i) => `code ${i + 3}`));
   });
 
   it('inChange follows the changed lines', async () => {

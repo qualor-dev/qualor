@@ -48,6 +48,8 @@ export const MAX_ROW_TESTS = 3;
 export const MAX_ROW_REASON = 300;
 export const MAX_OUTSIDE = 5;
 export const MAX_EXCERPT_LINES = 20;
+/** An excerpt line is cut to this many code points, with `…`. */
+export const MAX_EXCERPT_LINE_CHARS = 500;
 const MAX_NOT_READ = 20;
 const MAX_PROBLEMS = 4;
 const MAX_TASKS = 3;
@@ -131,7 +133,12 @@ export const storedRowSchema = z.object({
           coverage: z.enum(COVERAGES),
           uncovered: z.array(z.tuple([z.number().int(), z.number().int()])),
           excerpt: z
-            .object({ startLine: line, lines: z.array(text).max(MAX_EXCERPT_LINES) })
+            .object({
+              startLine: line,
+              // zod counts UTF-16 units: a line of MAX_EXCERPT_LINE_CHARS code points takes at most
+              // twice as many.
+              lines: z.array(z.string().max(2 * MAX_EXCERPT_LINE_CHARS)).max(MAX_EXCERPT_LINES),
+            })
             .nullable(),
         })
         .refine((c) => c.endLine >= c.startLine && c.endLine - c.startLine < MAX_CITATION_LINES),
