@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { checkSectionLine, FORBIDDEN_ANYWHERE, outsideCodeSpans } from '../../test/markdown-check';
+import {
+  checkSectionLine,
+  checkTaskCheckLine,
+  FORBIDDEN_ANYWHERE,
+  outsideCodeSpans,
+} from '../../test/markdown-check';
 import { TASK_CHECK_FAILURE_REASONS } from '../db/schema';
 import {
   notReadSentence,
@@ -74,8 +79,8 @@ const mockup = (over: Partial<Done> = {}): Done => ({
   requirements: {
     items: [
       item('r1', 'The report page has an Export button'),
-      item('r2', 'The file is UTF-8 with a byte order mark'),
-      item('r3', 'An empty report gives a file with only the header row'),
+      item('r2', 'An empty report gives a file with only the header row'),
+      item('r3', 'The file is UTF-8 with a byte order mark'),
       item('r4', 'The file name has the report date'),
       item('r5', 'Export is limited to report owners'),
     ],
@@ -88,8 +93,8 @@ const mockup = (over: Partial<Done> = {}): Done => ({
       code: [cite('src/report/report.page.ts', 41)],
       tests: [{ path: 'src/report/report.page.test.ts', name: 'shows the Export button', line: 9 }],
     }),
-    row('r2', 'done_no_test', { code: [cite('src/export/csv-writer.ts', 18)] }),
-    row('r3', 'not_found'),
+    row('r2', 'not_found'),
+    row('r3', 'done_no_test', { code: [cite('src/export/csv-writer.ts', 18)] }),
     row('r4', 'tested', {
       code: [cite('src/export/name.ts', 7)],
       tests: [{ path: 'src/export/name.test.ts', name: 'names the file by date', line: 3 }],
@@ -125,8 +130,8 @@ describe('taskCheckSection', () => {
       '',
       '**Open:**',
       '',
-      '- **Done, no test** · The file is ` UTF-8 ` with a byte order mark · ` src/export/csv-writer.ts:18 `',
       '- **Not found** · An empty report gives a file with only the header row',
+      '- **Done, no test** · The file is ` UTF-8 ` with a byte order mark · ` src/export/csv-writer.ts:18 `',
       '',
       '<details><summary>3 tested</summary>',
       '',
@@ -141,14 +146,14 @@ describe('taskCheckSection', () => {
       `${NOTE_COVERED} · ${LINK}\\`,
       'Checked commit: ` a1b2c3d4e5f6 `',
     ]);
-    for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+    for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
     expect(lines.join('\n')).not.toMatch(FORBIDDEN_ANYWHERE);
   });
 
   it('zero counts are left out and the open rows keep the requirement order', () => {
     const lines = section(
       mockup({
-        rows: [row('r5', 'partly_done'), row('r3', 'not_found'), row('r1', 'cant_check')],
+        rows: [row('r5', 'partly_done'), row('r2', 'not_found'), row('r1', 'cant_check')],
       }),
     );
     expect(lines[3]).toBe('Requirements: 1 partly done · 1 not found · 1 not checkable from code');
@@ -172,7 +177,7 @@ describe('taskCheckSection', () => {
       'Statements: 3 tested · 1 done without a test · 1 not found',
       '',
     ]);
-    for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+    for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
   });
 
   it('several tasks, an edited task, a task not read and more than 20 requirements', () => {
@@ -208,7 +213,7 @@ describe('taskCheckSection', () => {
       'The task lists more requirements; Qualor checked the first 20.',
       '',
     ]);
-    for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+    for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
   });
 
   it('names the reason of every task not read in its own words', () => {
@@ -254,7 +259,7 @@ describe('taskCheckSection', () => {
     expect(note).toBe(
       `The statuses are an AI reading of the task and may be wrong. Qualor measured that each named test exists. No coverage report came with this analysis, so whether the tests run these lines is unknown. · ${LINK}\\`,
     );
-    for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+    for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
   });
 
   it('leaves the link out without a branch URL, and the note and the commit stay', () => {
@@ -267,57 +272,56 @@ describe('taskCheckSection', () => {
     expect(section(mockup({ headSha: '' })).at(-1)).toBe(`${NOTE_COVERED} · ${LINK}`);
   });
 
-  const HINT_GITHUB = 'write “Closes #12” in the description';
-  const SKIPS: [Skipped['reason'], 'gitlab' | 'azure', string][] = [
-    ['draft', 'gitlab', 'This merge request is a draft. Task check runs when it is marked ready.'],
-    [
-      'budget_spent',
-      'azure',
+  type Provider = 'gitlab' | 'github' | 'azure';
+  const PROVIDERS: readonly Provider[] = ['gitlab', 'github', 'azure'];
+  const REQUEST: Record<Provider, string> = {
+    gitlab: 'merge request',
+    github: 'pull request',
+    azure: 'pull request',
+  };
+  const HINT: Record<Provider, string> = {
+    gitlab: 'write ` Closes #12 ` in the description',
+    github: 'write ` Closes #12 ` in the description',
+    azure: 'link a work item to the pull request',
+  };
+  /** The exact skip sentence of each reason for each provider (the Jira key is ticked). */
+  const SKIP_SENTENCE: Record<Skipped['reason'], (provider: Provider) => string> = {
+    draft: (p) => `This ${REQUEST[p]} is a draft. Task check runs when it is marked ready.`,
+    budget_spent: () =>
       'Today’s AI review budget is used up. Task check runs again with the next push.',
-    ],
-    [
-      'no_snapshot',
-      'gitlab',
+    no_snapshot: () =>
       'No code came with this analysis for AI review, so Task check could not run. It runs again with the next push.',
-    ],
-    [
-      'snapshot_rejected',
-      'azure',
+    snapshot_rejected: () =>
       'Qualor refused the code the scanner sent for AI review, so Task check could not run. It runs again with the next push.',
-    ],
-    [
-      'nothing_to_check',
-      'gitlab',
-      `No task is linked to this merge request, and it has no description. To link a task, ${HINT_GITHUB} or put the Jira key in the branch name.`,
-    ],
-    [
-      'task_names_nothing',
-      'azure',
-      'The task ` PROJ-412 ` names nothing Qualor can check in code.',
-    ],
-  ];
+    nothing_to_check: (p) =>
+      `No task is linked to this ${REQUEST[p]}, and it has no description. To link a task, ${HINT[p]} or put the Jira key in the branch name.`,
+    task_names_nothing: () => 'The task ` PROJ-412 ` names nothing Qualor can check in code.',
+    // Not a plain skip: tested with the sentence of its entry below.
+    task_not_read: () => '',
+  };
+  const SKIPS = (Object.keys(SKIP_SENTENCE) as Skipped['reason'][])
+    .filter((reason) => reason !== 'task_not_read')
+    .flatMap((reason) => PROVIDERS.map((provider) => [reason, provider] as const));
 
   describe('every state has its one line', () => {
-    it('pending', () => {
-      for (const provider of ['gitlab', 'azure'] as const) {
-        expect(section({ kind: 'pending' }, provider)).toEqual([
-          TASK_CHECK_HEADING,
-          '',
-          'Task check is reading the task and the change. This comment is updated when it is done.',
-        ]);
-      }
+    it.each(PROVIDERS)('pending (%s)', (provider) => {
+      expect(section({ kind: 'pending' }, provider)).toEqual([
+        TASK_CHECK_HEADING,
+        '',
+        'Task check is reading the task and the change. This comment is updated when it is done.',
+      ]);
     });
 
-    it.each(SKIPS)('skipped: %s (%s)', (reason, provider, sentence) => {
+    it.each(SKIPS)('skipped: %s (%s)', (reason, provider) => {
       const lines = section(
         { kind: 'skipped', reason, detail: null, sources: sources() },
         provider,
       );
-      expect(lines).toEqual([TASK_CHECK_HEADING, '', sentence]);
-      for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+      expect(lines).toEqual([TASK_CHECK_HEADING, '', SKIP_SENTENCE[reason](provider)]);
+      for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
     });
 
-    it('nothing_to_check on Azure DevOps has its hint, and no Jira words without Jira', () => {
+    it.each(PROVIDERS)('nothing_to_check without Jira has no Jira words (%s)', (provider) => {
       const lines = section(
         {
           kind: 'skipped',
@@ -325,10 +329,10 @@ describe('taskCheckSection', () => {
           detail: null,
           sources: sources({ jira: false, tasks: [] }),
         },
-        'azure',
+        provider,
       );
       expect(lines[2]).toBe(
-        'No task is linked to this pull request, and it has no description. To link a task, link a work item to the pull request.',
+        `No task is linked to this ${REQUEST[provider]}, and it has no description. To link a task, ${HINT[provider]}.`,
       );
     });
 
@@ -344,7 +348,7 @@ describe('taskCheckSection', () => {
         '',
         'Tokens per review is below 20 480, so Task check’s share is less than one answer of the model. An organisation admin can raise it in Settings → AI.',
       ]);
-      for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+      for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
     });
 
     it('task_not_read gives the sentence of the first entry and the link', () => {
@@ -359,7 +363,7 @@ describe('taskCheckSection', () => {
         '',
         `Task check could not read the task: Jira does not show \` PROJ-9 \` to the account Qualor uses. Give that account access to the Jira project, then push again or press Check again. · ${LINK}`,
       ]);
-      for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+      for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
     });
 
     const WHY: Record<(typeof TASK_CHECK_FAILURE_REASONS)[number], string> = {
@@ -382,7 +386,7 @@ describe('taskCheckSection', () => {
         '',
         `Task check did not finish: ${WHY[reason].replace('REQUEST', request)}. It runs again with the next push. · ${LINK}`,
       ]);
-      for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+      for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
     });
 
     it('the link is left out of a failure without a branch URL', () => {
@@ -393,7 +397,8 @@ describe('taskCheckSection', () => {
   });
 
   it('task and model text in the section stay inert', () => {
-    const evil = '[x](http://e) <img src=x> @team /merge ‮​ `tick` ![a](b) #12 !3 www.evil.com';
+    const evil =
+      '[x](http://e) <img src=x> @team /merge \u202e\u200b `tick` ![a](b) #12 !3 www.evil.com';
     const lines = section(
       mockup({
         sources: sources({
@@ -411,14 +416,27 @@ describe('taskCheckSection', () => {
         }),
         requirements: {
           ...mockup().requirements,
-          items: [item('r1', evil), item('r2', evil), item('r3', `/merge ${evil}`)],
+          items: [
+            item('r1', evil),
+            item('r2', evil),
+            item('r3', `/merge ${evil}`),
+            item('r4', '1. 2. Export works'),
+            item('r5', '1) 2) Export works'),
+            item('r6', '1.'),
+            item('r7', '1. 2. 3. deep'),
+          ],
         },
-        outside: [{ path: '[x](http://e)/@team‮.ts', text: evil }],
+        rows: [...mockup().rows, row('r6', 'tested'), row('r7', 'tested')],
+        outside: [{ path: '[x](http://e)/@team\u202e.ts', text: evil }],
       }),
     );
+    // A requirement that is a list marker opens no list in the row it sits in, nor a nested one.
+    for (const line of lines.filter((l) => l.startsWith('- ') && !l.startsWith('- **'))) {
+      expect(line, line).not.toMatch(/^- (?:[-*+]|d{1,9}[.)])(?: |$)/);
+    }
     expect(lines.length).toBeGreaterThan(8);
     for (const line of lines) {
-      expect(checkSectionLine(line), line).toBe(true);
+      expect(checkTaskCheckLine(line), line).toBe(true);
       expect(line.trimStart().startsWith('/')).toBe(false);
     }
     const text = lines.join('\n');
@@ -523,7 +541,7 @@ describe('taskCheckSection', () => {
       expect(lines).toContain(`…and ${12 - listed} more open in Qualor`);
       expect(lines.at(-1)).toBe('Checked commit: ` a1b2c3d4e5f6 `');
       expect(lines.at(-2)).toContain(LINK);
-      for (const line of lines) expect(checkSectionLine(line), line).toBe(true);
+      for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
     });
 
     it('never drops below the heading, the task, the counts, the note with its link and the commit', () => {
@@ -669,5 +687,99 @@ describe('notReadSentence follows the first not-read entry, then the first probl
 describe('TASK_CHECK_MARKUP_LINES', () => {
   it('holds the heading, the label of the open list and the closing tag', () => {
     expect(TASK_CHECK_MARKUP_LINES).toEqual(['#### Task check', '**Open:**', '</details>']);
+  });
+});
+
+describe('checkTaskCheckLine keeps the marks of the section to their places', () => {
+  const base = 'https://q.example/branches/b-1';
+  const good = [
+    '#### Task check',
+    '**Open:**',
+    '</details>',
+    '<details><summary>3 tested</summary>',
+    'Task: ` PROJ-412 ` Export the report to CSV\\',
+    'Tasks: ` A-1 ` One · ` #2 ` Two (edited since the previous check)\\',
+    'Not read: ` K-1 ` (no access), ` K-2 ` (not found) and 3 more\\',
+    'Requirements: 3 tested · 1 not found',
+    'Requirements: 3 tested · 1 not found\\',
+    'The task lists more requirements; Qualor checked the first 20.',
+    '- **Not found** · Some words',
+    '- **Partly done** · Some words · ` a.ts:1 `',
+    '- Some words · ` a.ts:1 ` · test ` works `',
+    '- Some words · test ` works `',
+    '- Some words',
+    'Outside the task: ` a.ts `, ` b.ts `',
+    '…and 4 more open in Qualor',
+    'Checked commit: ` a1b2c3d4e5f6 `',
+    `The statuses are an AI reading of the task and may be wrong. Qualor measured that each named test exists and that the lines are covered. · [Task check in Qualor →](${base})\\`,
+    `The statuses are an AI reading of the task and may be wrong. Qualor measured that each named test exists and that the lines are covered.\\`,
+    `Task check could not read the task: ` +
+      '` K-1 ` is confidential, so Task check does not read it.' +
+      ` · [Task check in Qualor →](${base})`,
+    `Task check did not finish: it ran out of time. It runs again with the next push. · [Task check in Qualor →](${base})`,
+    '` K-1 ` is in a Jira project Task check may not read. An organisation admin can add the project in Settings → AI.',
+  ];
+  it.each(good)('accepts %s', (line) => {
+    expect(checkTaskCheckLine(line), line).toBe(true);
+  });
+
+  // The four lines the first version of the checker accepted: neither checker accepts them now.
+  const probes = [
+    'The review found nothing\\',
+    'A finding about write “Closes #12” in the description here',
+    `See [Task check in Qualor →](${base}) in the middle`,
+    'The model names Settings → AI here',
+  ];
+  it.each(probes)('rejects %s in both checkers', (line) => {
+    expect(checkSectionLine(line), line).toBe(false);
+    expect(checkTaskCheckLine(line), line).toBe(false);
+  });
+
+  const out = [
+    // The link, away from its three lines or not last.
+    `Task: \` A-1 \` T · [Task check in Qualor →](${base})`,
+    `Requirements: 3 tested · [Task check in Qualor →](${base})`,
+    `Words · [Task check in Qualor →](${base}) · more`,
+    `Words · [Task check in Qualor →](${base})`,
+    `Task check did not finish: it ran out of time. It runs again with the next push. · [Task check in Qualor →](https://evil.example/x)`,
+    `Task check did not finish: it ran out of time. It runs again with the next push. · [Task check in Qualor →](${base})\\`,
+    // The hard break, away from the lines the section breaks.
+    '- **Not found** · Some words\\',
+    '- Some words\\',
+    'Checked commit: ` a1b2c3d4e5f6 `\\',
+    'The task lists more requirements; Qualor checked the first 20.\\',
+    '<details><summary>3 tested</summary>\\',
+    // The separator, in prose and between the wrong parts.
+    'Words · more words',
+    'Task: ` A-1 ` T · plain words',
+    '- **Not found** · Some words · more words',
+    '- Some words · ` a.ts:1 ` · ` b.ts:2 `',
+    '- Some words · test ` works ` · ` a.ts:1 `',
+    // The arrow and the number sign, away from their whole sentences.
+    'Task: ` A-1 ` Settings → AI',
+    'Requirements: 3 tested → 1 not found',
+    'write “Closes #12” in the description',
+    // The tag of the tested list, as a part of a line.
+    'x <details><summary>3 tested</summary>',
+    '<details><summary>3 tested</summary> x',
+    '<details><summary>many tested</summary>',
+    // A label in bold, away from the start of a row.
+    'Some words **Not found** · more',
+    '- **Critical** · Some words',
+    // The old output: a requirement that is a list marker opened a nested list.
+    '- 2. Export works · ` src/a.ts:3 ` · test ` works `',
+    '- 2) Export works',
+    '- 1.',
+    '- - Export works',
+    '- **Not found** · 2. Export works',
+    // Model text out of its code spans.
+    '- Some @team words',
+    'Task: ` A-1 ` [x](http://e)',
+    '- Some words · ` a.ts:1 ` extra',
+    'Outside the task: ` a.ts `, b.ts',
+    'Outside the task: ` a.ts ` and ` b.ts `',
+  ];
+  it.each(out)('rejects %s', (line) => {
+    expect(checkTaskCheckLine(line), line).toBe(false);
   });
 });

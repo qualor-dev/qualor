@@ -1358,6 +1358,36 @@ describe('model text in the section is inert', () => {
   });
 });
 
+describe('a model text that is a list marker', () => {
+  const TEXTS: readonly (readonly [string, string])[] = [
+    ['1. 2. Export works', 'Export works'],
+    ['1) 2) Export works', 'Export works'],
+    ['1. 2. 3. deep', 'deep'],
+    ['- 2. Export works', 'Export works'],
+    ['* 2. Export works', 'Export works'],
+  ];
+
+  it.each(TEXTS)('%s stays one line of prose without a marker', (value, expected) => {
+    const lines = section(
+      done({
+        verdict: value,
+        walkthrough: [value, '1.'],
+        unplaced: [finding(1, { title: value })],
+      }),
+    );
+    expect(lines).toContain(`- ${expected}`);
+    expect(lines).toContain(expected);
+    const items = lines.filter((line) => line.startsWith('- **'));
+    expect(items).toHaveLength(1);
+    expect(items[0]).toContain(` · ${expected}`);
+    // A text that is only a marker leaves no item.
+    expect(lines.filter((line) => line.startsWith('- ') && !line.startsWith('- **'))).toEqual([
+      `- ${expected}`,
+    ]);
+    expect(badSectionLine(lines)).toBeNull();
+  });
+});
+
 describe('the answer to a reply', () => {
   const ROW = '01920000-0000-7000-8000-0000000000aa';
   const bytes = (text: string) => Buffer.byteLength(text, 'utf8');

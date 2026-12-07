@@ -268,11 +268,18 @@ const bytesOf = (lines: readonly string[]): number => Buffer.byteLength(lines.jo
 /** A count as fixed text: a non-negative integer, else 0. */
 const count = (n: number): number => (Number.isSafeInteger(n) && n > 0 ? n : 0);
 
-const LIST_MARKER = /^(?:- |\d+[.)] )/;
+/** A list marker at the start of a text: a bullet or a number with its bracket or dot. */
+const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])(?: +|$)/;
 
-/** The model's words as one line inside a line of ours: prose without the marker of a list item. */
+/**
+ * The model's words as one line inside a line of ours: prose that does not begin with a list
+ * marker, however many it starts with (`1. 2. x`) or when it is nothing else (`1.`), so it opens
+ * no list, nor a nested one, where a line of ours puts it after a `- `.
+ */
 export function inlineProse(text: string, maxChars: number): string {
-  return safeProse(text, { maxChars, maxLines: 1 }).replace(LIST_MARKER, '');
+  let prose = safeProse(text, { maxChars, maxLines: 1 });
+  while (LIST_MARKER.test(prose)) prose = prose.replace(LIST_MARKER, '');
+  return prose;
 }
 
 const location = (path: string, line: number): string =>

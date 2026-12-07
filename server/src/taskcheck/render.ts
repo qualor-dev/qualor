@@ -1,6 +1,7 @@
 import type { ScmProvider } from '@qualor/shared';
 import type { TaskCheckFailureReason, TaskCheckSkipReason } from '../db/schema';
-import { codeSpan, MAX_PATH_CHARS, MAX_VALUE_CHARS, qualorLink, safeProse } from '../scm/markdown';
+import { inlineProse } from '../review/render';
+import { codeSpan, MAX_PATH_CHARS, MAX_VALUE_CHARS, qualorLink } from '../scm/markdown';
 import {
   MAX_REQUIREMENT_TEXT,
   MAX_REQUIREMENTS,
@@ -79,9 +80,11 @@ interface Words {
   /** How a task is linked to the request, as a hint. */
   hint: string;
 }
+/** The example of a link, in a code span: a provider reads no reference inside one. */
+const CLOSES = codeSpan('Closes #12');
 const WORDS: Record<ScmProvider, Words> = {
-  gitlab: { request: 'merge request', hint: 'write “Closes #12” in the description' },
-  github: { request: 'pull request', hint: 'write “Closes #12” in the description' },
+  gitlab: { request: 'merge request', hint: `write ${CLOSES} in the description` },
+  github: { request: 'pull request', hint: `write ${CLOSES} in the description` },
   azure: { request: 'pull request', hint: 'link a work item to the pull request' },
 };
 
@@ -151,11 +154,6 @@ const NOTE_UNKNOWN =
 // ─── Pieces ──────────────────────────────────────────────────────────────────
 
 const bytesOf = (lines: readonly string[]): number => Buffer.byteLength(lines.join('\n'), 'utf8');
-
-/** An untrusted word as one line of prose without the marker of a list item. */
-function inline(text: string, maxChars: number): string {
-  return safeProse(text, { maxChars, maxLines: 1 }).replace(/^(?:- |\d+[.)] )/, '');
-}
 
 const location = (path: string, line: number): string =>
   Number.isSafeInteger(line) && line > 0 ? `${path}:${line}` : path;
@@ -282,7 +280,7 @@ function taskLines(state: Done, words: Words): string[] {
     );
   } else if (sources.tasks.length > 0) {
     const tasks = sources.tasks.map((task) => {
-      const title = inline(task.title, TITLE_CHARS);
+      const title = inlineProse(task.title, TITLE_CHARS);
       const edited = task.edited ? ' (edited since the previous check)' : '';
       return `${key(task.key)}${title === '' ? '' : ` ${title}`}${edited}`;
     });
@@ -315,7 +313,7 @@ function countsLine(state: Done): string {
 
 function requirementText(state: Done, row: StoredRow): string {
   const item = state.requirements.items.find((candidate) => candidate.id === row.id);
-  const text = item === undefined ? '' : inline(item.text, REQUIREMENT_CHARS);
+  const text = item === undefined ? '' : inlineProse(item.text, REQUIREMENT_CHARS);
   return text === '' ? row.id : text;
 }
 

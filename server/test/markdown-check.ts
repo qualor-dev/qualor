@@ -124,34 +124,138 @@ const FINDINGS_LINE = /^\*\*Findings:\*\* \d+ high · \d+ medium · \d+ low$/;
 const FINDING_START = /^- \*\*(?:High|Medium|Low|Unknown)\*\* · /;
 /** Qualor's link in the section: its fixed label, over https to the base the tests give Qualor. */
 const SECTION_LINK = /^\[View in Qualor\]\(https:\/\/q\.example\/[A-Za-z0-9/-]*\)$/;
-const MARKUP_LINES: ReadonlySet<string> = new Set([
-  ...AI_SECTION_MARKUP_LINES,
-  ...TASK_CHECK_MARKUP_LINES,
-]);
+const MARKUP_LINES: ReadonlySet<string> = new Set(AI_SECTION_MARKUP_LINES);
 
-// The Task check section (server/src/taskcheck/render.ts): prose and code spans like the AI
-// section, with the fixed marks of its own lines, each accepted outside code spans in its shape only.
+// ─── The Task check section (server/src/taskcheck/render.ts) ─────────────────
+//
+// Its lines are prose and code spans like the AI section's, and the marks of its own: a separator,
+// a hard break, a label in bold, Qualor's link and one arrow. Each is accepted in the whole-line
+// shape it belongs to and nowhere else: `checkSectionLine` knows none of them.
 
-/** The opening line of the tested list, with its count. */
+/** The placeholder a code span becomes while a line's shape is read; a line that holds it is refused. */
+const SPAN = '\u0001';
+const TASK_MARKUP_LINES: ReadonlySet<string> = new Set(TASK_CHECK_MARKUP_LINES);
+/** The opening line of the tested list, with its count: accepted as this whole line only. */
 const TASK_DETAILS_OPEN = /^<details><summary>\d+ tested<\/summary>$/;
-/** The start of an open row: its status label in bold, then the separator. */
-const TASK_ROW_START = /^- \*\*(?:Not found|Done, no test|Partly done)\*\* · /;
-/** Qualor's link of the section, over https to the base the tests give Qualor. */
-const TASK_LINK = /\[Task check in Qualor →\]\(https:\/\/q\.example\/[A-Za-z0-9/-]*\)/g;
-/** Fixed phrases that hold a character prose does not: an arrow, a number sign. */
-const TASK_FIXED_PHRASES = ['Settings → AI', 'write “Closes #12” in the description'];
+/** Qualor's link of the section, as the last part of a line: the base the tests give Qualor, over https. */
+const TASK_LINK_TAIL =
+  /^(.*) · \[Task check in Qualor →\]\(https:\/\/q\.example\/[A-Za-z0-9/-]*\)$/;
+const TASK_STATUS_LABEL = /^- \*\*(?:Not found|Done, no test|Partly done)\*\* · /;
+const TASK_COUNTS =
+  /^(?:Requirements|Statements): (?:none checked|\d+ (?:tested|done without a test|partly done|not found|not checkable from code)(?: · \d+ (?:tested|done without a test|partly done|not found|not checkable from code))*)$/;
+const TASK_MORE_REQUIREMENTS = /^The task lists more requirements; Qualor checked the first \d+\.$/;
+const TASK_MORE_OPEN = /^…and \d+ more open in Qualor$/;
+const TASK_DESCRIPTION =
+  /^No task linked: checked against the (?:merge|pull) request's description, the author's own words\.$/;
+const TASK_NOTE =
+  /^The statuses are an AI reading of the task and may be wrong\. (?:Qualor measured that each named test exists and that the lines are covered\.|Qualor measured that each named test exists\. No coverage report came with this analysis, so whether the tests run these lines is unknown\.)$/;
+const TASK_COMMIT = new RegExp(`^Checked commit: ${SPAN}$`);
+const TASK_OUTSIDE = new RegExp(`^Outside the task: ${SPAN}(?:, ${SPAN})*$`);
+/** The two whole sentences that hold the arrow of "Settings → AI", with their code span for the key. */
+const TASK_ARROW_SENTENCES: readonly RegExp[] = [
+  new RegExp(
+    `^${SPAN} is in a Jira project Task check may not read\\. An organisation admin can add the project in Settings → AI\\.$`,
+  ),
+  /^Tokens per review is below 20 480, so Task check’s share is less than one answer of the model\. An organisation admin can raise it in Settings → AI\.$/,
+];
+/** A list marker at the start of a text that sits after the `- ` of a list item. */
+const TASK_NESTED_MARKER = /^(?:[-*+]|\d{1,9}[.)])(?: |$)/;
+
+/** How the lines of the section's own shapes begin. */
+const TASK_SHAPE_START =
+  /^(?:Tasks?: |Not read: |Requirements: |Statements: |Outside the task: |Checked commit: |- )/;
+
+/** A line with every code span replaced by {@link SPAN}. */
+const maskSpans = (line: string): string => outsideSegments(line).join(SPAN);
+
+/** Whether a masked text is only ordinary words, the code spans and the marks that join two of them. */
+function proseOnly(masked: string): boolean {
+  const segments = masked.split(SPAN);
+  const kept = segments.filter(
+    (segment, i) => i === 0 || i === segments.length - 1 || !SPAN_JOIN.test(segment),
+  );
+  return PROSE_TEXT.test(kept.join(' '));
+}
+
+/** Prose that may also be one of the whole sentences that hold the arrow. */
+const proseOrArrowSentence = (masked: string): boolean =>
+  proseOnly(masked) || TASK_ARROW_SENTENCES.some((sentence) => sentence.test(masked));
+
+/** A list of parts, each separated by ` · ` outside code spans, every one passing `part`. */
+const everyPart = (masked: string, part: (text: string) => boolean): boolean =>
+  masked.split(' · ').every(part);
 
 /**
- * Whether one line of the Task check section is prose, its code spans and its fixed marks: the
- * separator ` · `, the hard break at its end, the label of an open row, Qualor's link and the fixed
- * phrases above. Whatever is left outside them is only ordinary words.
+ * Whether a body (the line without its hard break, code spans masked) is one of the section's
+ * shapes, and whether that shape may end in a hard break: null for none, else the break's leave.
+ */
+function taskShape(masked: string): { breakAllowed: boolean } | null {
+  const plain = { breakAllowed: false };
+  const broken = { breakAllowed: true };
+  if (/^Tasks?: /.test(masked)) {
+    const parts = masked.replace(/^Tasks?: /, '');
+    const ok = everyPart(parts, (part) => part.startsWith(SPAN) && proseOnly(part));
+    return ok ? broken : null;
+  }
+  if (masked.startsWith('Not read: ')) {
+    const rest = masked.slice('Not read: '.length);
+    return rest.startsWith(SPAN) && proseOnly(rest) ? broken : null;
+  }
+  if (TASK_DESCRIPTION.test(masked) || TASK_COUNTS.test(masked) || TASK_NOTE.test(masked)) {
+    return broken;
+  }
+  if (TASK_MORE_REQUIREMENTS.test(masked) || TASK_MORE_OPEN.test(masked)) return plain;
+  if (TASK_COMMIT.test(masked) || TASK_OUTSIDE.test(masked)) return plain;
+  if (TASK_STATUS_LABEL.test(masked)) {
+    const [text = '', ...tail] = masked.replace(TASK_STATUS_LABEL, '').split(' · ');
+    const ok = text !== '' && proseOnly(text) && !TASK_NESTED_MARKER.test(text);
+    return ok && (tail.length === 0 || (tail.length === 1 && tail[0] === SPAN)) ? plain : null;
+  }
+  if (masked.startsWith('- ')) {
+    const [text = '', ...tail] = masked.slice(2).split(' · ');
+    if (text === '' || !proseOnly(text) || TASK_NESTED_MARKER.test(text)) return null;
+    const shapes = [[], [SPAN], [SPAN, `test ${SPAN}`], [`test ${SPAN}`]];
+    return shapes.some((shape) => shape.join(' · ') === tail.join(' · ')) ? plain : null;
+  }
+  return null;
+}
+
+/**
+ * Whether one line of the Task check section keeps to the rule that task and model text is only
+ * ordinary words outside code spans. A line `checkSectionLine` accepts is accepted. Besides, a
+ * line is one of the section's shapes (its task, counts, open, tested, outside, note and commit
+ * lines, the failed line and the one for a task not read), and the marks of the shapes are
+ * accepted in them only: ` · ` between their parts, a hard break at the end of the lines the
+ * section breaks, Qualor's link as the last part of the note, failed and task-not-read lines, the
+ * arrow inside its two whole sentences, the tag of the tested list as a whole line.
  */
 export function checkTaskCheckLine(line: string): boolean {
-  if (TASK_DETAILS_OPEN.test(line)) return true;
-  let rest = line.replace(/\\$/, '').replace(TASK_ROW_START, '- ').replace(TASK_LINK, '');
-  for (const phrase of TASK_FIXED_PHRASES) rest = rest.split(phrase).join('');
-  rest = outsideProseSpans(rest).split(' · ').join(' ');
-  return PROSE_TEXT.test(rest.replace(LIST_MARKER, ''));
+  if (TASK_MARKUP_LINES.has(line) || TASK_DETAILS_OPEN.test(line)) return true;
+  // A line that starts as one of the section's own shapes is read as that shape, not as prose.
+  if (!TASK_SHAPE_START.test(line) && checkSectionLine(line)) return true;
+  if (line.includes(SPAN)) return false;
+  const hardBreak = line.endsWith('\\');
+  const body = hardBreak ? line.slice(0, -1) : line;
+  const withoutLink = TASK_LINK_TAIL.exec(body);
+  const text = withoutLink === null ? body : (withoutLink[1] ?? '');
+  const masked = maskSpans(text);
+  if (withoutLink !== null) {
+    // Qualor's link ends exactly three lines: the note, the task not read and the failed line.
+    if (masked.startsWith('Task check could not read the task: ')) {
+      return (
+        !hardBreak &&
+        proseOrArrowSentence(masked.slice('Task check could not read the task: '.length))
+      );
+    }
+    const failed = /^Task check did not finish: (.+)\. It runs again with the next push\.$/.exec(
+      masked,
+    );
+    if (failed !== null) return !hardBreak && proseOnly(failed[1] ?? '');
+    return TASK_NOTE.test(masked);
+  }
+  if (!hardBreak && TASK_ARROW_SENTENCES.some((sentence) => sentence.test(masked))) return true;
+  const shape = taskShape(masked);
+  return shape !== null && (!hardBreak || shape.breakAllowed);
 }
 /**
  * The skip of a merge request too large for Tokens per review: fixed text that names the settings
@@ -196,8 +300,8 @@ export function checkSectionLine(line: string): boolean {
   ) {
     return true;
   }
-  if (line.startsWith('- **')) return checkFindingLine(line) || checkTaskCheckLine(line);
-  return checkProse(line) || checkTaskCheckLine(line);
+  if (line.startsWith('- **')) return checkFindingLine(line);
+  return checkProse(line);
 }
 
 /** The tags of the prompt block, each a line of its own. */
