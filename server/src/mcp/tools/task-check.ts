@@ -12,7 +12,7 @@ import { MAX_MESSAGE_CHARS, MAX_PATH_CHARS, plainValue } from '../../scm/markdow
 import { unwrap } from '../inject';
 import { branchOf, projectByKey, targetInput } from '../resolve';
 import type { McpTool, ToolOutput } from '../tool';
-import { commitAnalysis } from './gate-status';
+import { commitAnalysis, type Analysis, type CommitInfo } from './gate-status';
 
 const input = z.object({
   project: targetInput.project,
@@ -34,6 +34,7 @@ const REFERENCE: Record<ScmProvider, string> = { github: '#', gitlab: '!', azure
 
 const COMMIT_CHARS = 8;
 const OUTSIDE_LISTED = 10;
+const PENDING_TEXT = 'Task check is still running; ask again in a minute.';
 const NOTE = 'The statuses are an AI reading of the task and may be wrong.';
 
 /** What an agent reads of a state that is no result: its status, its reason and its sentence. */
@@ -75,7 +76,7 @@ function stateOf(answer: TaskCheckResult, provider: ScmProvider): State {
       return {
         status: 'pending',
         reason: null,
-        text: 'Task check is still running; ask again in a minute.',
+        text: PENDING_TEXT,
       };
     case 'failed':
       return {
@@ -209,6 +210,32 @@ function bare(state: State, commit: string | null): ToolOutput {
   return { text: state.text, structured: structuredOf(state, commit, null) };
 }
 
+/** The answer for a commit or analysis that has no check to read, or null when it is analysed. */
+function unreadState(state: CommitInfo['state'], sha: string): State | null {
+  switch (state) {
+    case 'not_yet':
+      return {
+        status: 'pending',
+        reason: null,
+        text: `Commit ${sha} is not analysed yet; ask again in a minute.`,
+      };
+    case 'in_progress':
+      return {
+        status: 'pending',
+        reason: null,
+        text: `Commit ${sha} is being analysed; ask again in a minute.`,
+      };
+    case 'failed':
+      return {
+        status: 'failed',
+        reason: 'analysis_failed',
+        text: `The analysis of commit ${sha} failed, so Task check did not run.`,
+      };
+    case 'analyzed':
+      return null;
+  }
+}
+
 /** Task check of a merge request: the requirements of its task that are still open (TC-5, R8). */
 export const taskCheckTool: McpTool<typeof input> = {
   name: 'qualor_task_check',
@@ -228,48 +255,35 @@ export const taskCheckTool: McpTool<typeof input> = {
     let revision: string | null = null;
     if (args.commit) {
       const { commit, analysis } = await commitAnalysis(call, branch.id, args.commit);
-      if (commit.state === 'not_yet') {
-        return bare(
-          {
-            status: 'pending',
-            reason: null,
-            text: `Commit ${args.commit} is not analysed yet; ask again in a minute.`,
-          },
-          args.commit,
-        );
-      }
-      if (commit.state === 'in_progress') {
-        return bare(
-          {
-            status: 'pending',
-            reason: null,
-            text: `Commit ${args.commit} is being analysed; ask again in a minute.`,
-          },
-          args.commit,
-        );
-      }
-      if (commit.state === 'failed') {
-        return bare(
-          {
-            status: 'failed',
-            reason: 'analysis_failed',
-            text: `The analysis of commit ${args.commit} failed, so Task check did not run.`,
-          },
-          args.commit,
-        );
-      }
+      const unread = unreadState(commit.state, args.commit);
+      if (unread !== null) return bare(unread, args.commit);
       analysisId = analysis?.id ?? null;
       revision = analysis?.revision ?? null;
+    } else if (analysisId === null) {
+      // No analysis succeeded (lastAnalysisId is set only on success): the newest one tells why.
+      const page = unwrap(
+        await call.get<{ items: Analysis[] }>(`/api/v0/branches/${branch.id}/analyses`, {
+          limit: 1,
+        }),
+      );
+      const newest = page.items[0];
+      if (newest === undefined) {
+        return bare(
+          {
+            status: 'pending',
+            reason: null,
+            text: `Merge request ${branch.name} has no analysis yet; ask again in a minute.`,
+          },
+          null,
+        );
+      }
+      const sha = newest.revision ?? newest.id;
+      const unread = unreadState(newest.status === 'failed' ? 'failed' : 'in_progress', sha);
+      if (unread !== null) return bare(unread, newest.revision);
     }
     if (analysisId === null) {
-      return bare(
-        {
-          status: 'pending',
-          reason: null,
-          text: `Merge request ${branch.name} has no analysis yet; ask again in a minute.`,
-        },
-        null,
-      );
+      // Not reachable: an analysed commit has its analysis, and the newest one is handled above.
+      return bare({ status: 'pending', reason: null, text: PENDING_TEXT }, null);
     }
     const answer = unwrap(
       await call.get<TaskCheckResult>(`/api/v0/analyses/${analysisId}/task-check`),
@@ -277,15 +291,15 @@ export const taskCheckTool: McpTool<typeof input> = {
     const provider: ScmProvider = answer.provider ?? 'gitlab';
     const state = stateOf(answer, provider);
     const commit = answer.commit ?? revision;
-    if (state.status !== 'done') {
-      return { text: state.text, structured: structuredOf(state, commit, answer) };
-    }
+    const done = state.status === 'done';
     const at = commit === null ? '' : ` at ${commit.slice(0, COMMIT_CHARS)}`;
-    const lines = [
-      `Task check of ${REFERENCE[provider]}${branch.name}${at}: ${headline(answer.counts)}.`,
-      ...answer.rows.filter((row) => row.status !== 'tested').map(openRow),
-    ];
-    const outside = outsideLine(answer.outside);
+    const lines = done
+      ? [
+          `Task check of ${REFERENCE[provider]}${branch.name}${at}: ${headline(answer.counts)}.`,
+          ...answer.rows.filter((row) => row.status !== 'tested').map(openRow),
+        ]
+      : [state.text];
+    const outside = done ? outsideLine(answer.outside) : null;
     if (outside !== null) lines.push(outside);
     const open = answer.testProtection.openIssues;
     if (open > 0) {
@@ -293,7 +307,7 @@ export const taskCheckTool: McpTool<typeof input> = {
         `Test protection: ${plural(open, 'open issue', 'open issues')}; a person decides on them in Qualor.`,
       );
     }
-    lines.push(NOTE);
+    if (done) lines.push(NOTE);
     return { text: lines.join('\n'), structured: structuredOf(state, commit, answer) };
   },
 };

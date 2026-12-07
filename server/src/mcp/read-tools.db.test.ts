@@ -741,6 +741,15 @@ describe('MCP read tools', () => {
       expect(r.structured).toMatchObject({ status: 'failed', reason: 'analysis_failed' });
     });
 
+    it('a merge request whose every analysis failed answers failed without a commit', async () => {
+      const r = await callTool(ctx, token, 'qualor_task_check', {
+        project: 'shop',
+        mergeRequest: '52',
+      });
+      expect(r.structured).toMatchObject({ status: 'failed', reason: 'analysis_failed' });
+      expect(r.text).toBe(`The analysis of commit ${BAD} failed, so Task check did not run.`);
+    });
+
     it('a skipped check answers skipped with its reason', async () => {
       const r = await callTool(ctx, token, 'qualor_task_check', {
         project: 'shop',

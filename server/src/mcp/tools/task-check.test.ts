@@ -337,6 +337,34 @@ describe('qualor_task_check', () => {
     expect(served.gets.some((p) => p.endsWith('/task-check'))).toBe(false);
   });
 
+  it('without a commit reads the last succeeded analysis even when a newer one failed', async () => {
+    const served: Served = { gets: [] };
+    await run(callerWith(result(), { analyses: [analysis('a-bad', SHA, 'failed')] }, served));
+    expect(served.gets).toContain('/api/v0/analyses/a-last/task-check');
+  });
+
+  it('without a commit and no succeeded analysis, a failed newest one answers analysis_failed', async () => {
+    const out = await run(
+      callerWith(null, {
+        branch: { lastAnalysisId: null },
+        analyses: [analysis('a-bad', SHA, 'failed')],
+      }),
+    );
+    expect(out.structured).toMatchObject({ status: 'failed', reason: 'analysis_failed' });
+    expect(out.text).toBe(`The analysis of commit ${SHA} failed, so Task check did not run.`);
+  });
+
+  it('without a commit and no succeeded analysis, a running one answers pending', async () => {
+    const out = await run(
+      callerWith(null, {
+        branch: { lastAnalysisId: null },
+        analyses: [analysis('a-run', SHA, 'processing')],
+      }),
+    );
+    expect(out.structured).toMatchObject({ status: 'pending', reason: null });
+    expect(out.text).toBe(`Commit ${SHA} is being analysed; ask again in a minute.`);
+  });
+
   it('answers pending while the check waits or runs', async () => {
     const out = await run(callerWith(result({ status: 'pending', commit: null })));
     expect(out.structured).toMatchObject({ status: 'pending', reason: null, open: [] });
@@ -398,8 +426,16 @@ describe('qualor_task_check', () => {
       text: 'Task check is off for this project.',
     },
   ])('maps $name to $status', async ({ answer, status, reason, text }) => {
-    const out = await run(callerWith(result({ commit: null, ...answer })));
+    const out = await run(
+      callerWith(result({ commit: null, testProtection: { openIssues: 2 }, ...answer })),
+    );
     expect(out.structured).toMatchObject({ status, reason, open: [] });
-    expect(out.text).toBe(text);
+    // U37: the state's sentence, then the test protection line, and no closing note.
+    expect(out.text).toBe(
+      `${text}
+Test protection: 2 open issues; a person decides on them in Qualor.`,
+    );
+    const quiet = await run(callerWith(result({ commit: null, ...answer })));
+    expect(quiet.text).toBe(text);
   });
 });
