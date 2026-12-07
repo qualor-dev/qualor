@@ -2,7 +2,7 @@ diff --git a/src/main/java/dev/acme/audit/AuditExport.java b/src/main/java/dev/a
 new file mode 100644
 --- /dev/null
 +++ b/src/main/java/dev/acme/audit/AuditExport.java
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,36 @@
 +package dev.acme.audit;
 +
 +import java.io.IOException;
@@ -30,8 +30,13 @@ new file mode 100644
 +  /** Writes next to the target and moves the file into place, so a failure leaves no partial file. */
 +  public static void write(Path target, List<Event> events) throws IOException {
 +    Path temp = target.resolveSibling(target.getFileName() + ".tmp");
-+    Files.writeString(temp, toCsv(events));
-+    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
++    try {
++      Files.writeString(temp, toCsv(events));
++      Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
++    } catch (IOException e) {
++      Files.deleteIfExists(temp);
++      throw e;
++    }
 +  }
 +}
 diff --git a/src/test/java/dev/acme/audit/AuditExportTest.java b/src/test/java/dev/acme/audit/AuditExportTest.java

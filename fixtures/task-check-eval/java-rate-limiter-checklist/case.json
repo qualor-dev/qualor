@@ -19,7 +19,8 @@
     },
     {
       "quote": "The limit and the window length are set when the limiter is created.",
-      "status": "done_no_test"
+      "status": "tested",
+      "test": "startsANewWindowWhenTheOldOneEnds"
     },
     {
       "quote": "A refused call reports how many milliseconds to wait, and the wait is written to the log.",

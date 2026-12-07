@@ -25,7 +25,12 @@ public final class AuditExport {
   /** Writes next to the target and moves the file into place, so a failure leaves no partial file. */
   public static void write(Path target, List<Event> events) throws IOException {
     Path temp = target.resolveSibling(target.getFileName() + ".tmp");
-    Files.writeString(temp, toCsv(events));
-    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    try {
+      Files.writeString(temp, toCsv(events));
+      Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException e) {
+      Files.deleteIfExists(temp);
+      throw e;
+    }
   }
 }

@@ -20,10 +20,10 @@ class RateLimiterTest {
 
   @Test
   void startsANewWindowWhenTheOldOneEnds() {
-    RateLimiter limiter = new RateLimiter(1, 1_000, now::get);
+    RateLimiter limiter = new RateLimiter(1, 500, now::get);
     assertEquals(0, limiter.tryAcquire());
-    assertEquals(1_000, limiter.tryAcquire());
-    now.addAndGet(1_000);
+    assertEquals(500, limiter.tryAcquire());
+    now.addAndGet(500);
     assertEquals(0, limiter.tryAcquire());
   }
 }

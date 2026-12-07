@@ -41,7 +41,7 @@ diff --git a/src/main/java/dev/acme/orders/Order.java b/src/main/java/dev/acme/o
    private String status = "NEW";
  
 +  public Order() {
-+    this(null);
++    this(new AuditLog());
 +  }
 +
 +  public Order(AuditLog log) {

@@ -15,7 +15,7 @@ public final class Order {
   private String status = "NEW";
 
   public Order() {
-    this(null);
+    this(new AuditLog());
   }
 
   public Order(AuditLog log) {

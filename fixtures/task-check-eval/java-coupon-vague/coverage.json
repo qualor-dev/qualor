@@ -2,6 +2,6 @@
   "src/main/java/dev/acme/shop/Coupon.java": {
     "covered": [[8, 8], [12, 13], [15, 15]],
     "uncovered": [],
-    "branches": [[13, 2, 2]]
+    "branches": [[12, 2, 2]]
   }
 }
