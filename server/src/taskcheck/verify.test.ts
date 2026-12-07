@@ -59,12 +59,22 @@ async function one(over: Partial<VerifyInput> = {}, coverage: FileCoverage | nul
 }
 
 /** The line where verification finds the test `name` in a test file of `text`, or null. */
-async function namedTestLine(text: string, name: string): Promise<number | null> {
+async function namedTestLine(
+  text: string,
+  name: string,
+  testPath = 'src/a.test.ts',
+): Promise<number | null> {
   const base = input();
+  const facts = new Map(base.facts).set(testPath, {
+    kind: 'test',
+    sha256: sha(text),
+    coverage: null,
+  });
   const row = await one({
-    claims: [claim({ tests: [{ path: 'src/a.test.ts', name }] })],
+    claims: [claim({ tests: [{ path: testPath, name }] })],
+    facts,
     snapshotText: (path) =>
-      path === 'src/a.test.ts'
+      path === testPath
         ? Promise.resolve({ stored: text, masked: MaskedText.of(text, lineCountOf(text)) })
         : base.snapshotText(path),
   });
@@ -373,5 +383,48 @@ describe('a named test (R8, K48)', () => {
     ['an RSpec assertion', RUBY_TEST, 'expect'],
   ])('%s is not a named test', async (_, text, name) => {
     expect(await namedTestLine(text, name)).toBeNull();
+  });
+});
+
+describe('a named test reads literals, comments and code (K53)', () => {
+  const EXPORT_TEST = [
+    "import { exportCsv } from './export';",
+    "describe('export', () => {",
+    "  it('writes the header', () => {});",
+    '});',
+  ].join('\n');
+
+  it('the text between two literals is not a test name', async () => {
+    expect(await namedTestLine(EXPORT_TEST, '; describe(')).toBeNull();
+    expect(await namedTestLine(EXPORT_TEST, ', () => { it(')).toBeNull();
+    expect(await namedTestLine(EXPORT_TEST, 'writes the header')).toBe(3);
+    expect(await namedTestLine(EXPORT_TEST, 'export')).toBe(2);
+  });
+
+  it('a function named in a comment after a declaration keyword is not a test', async () => {
+    const js = ['// Tests for the function exportCsv', '/* def exportCsv */'].join('\n');
+    expect(await namedTestLine(js, 'exportCsv')).toBeNull();
+    const py = ['# def test_fake', 'def test_real(): pass'].join('\n');
+    expect(await namedTestLine(py, 'test_fake', 'tests/test_a.py')).toBeNull();
+    expect(await namedTestLine(py, 'test_real', 'tests/test_a.py')).toBe(2);
+  });
+
+  it('a declaration inside a string is not a test', async () => {
+    expect(await namedTestLine("const s = 'function exportCsv';", 'exportCsv')).toBeNull();
+  });
+
+  it('a literal name with an escaped quote is found as written and unescaped', async () => {
+    const text = ['const a = 1;', String.raw`it('can\'t read the header', f);`].join('\n');
+    expect(await namedTestLine(text, "can't read the header")).toBe(2);
+    expect(await namedTestLine(text, String.raw`can\'t read the header`)).toBe(2);
+  });
+
+  it('a Rust lifetime or a char quote keeps the literals after it in place', async () => {
+    const rust = ["fn parse<'a>(s: &'a str) {}", '#[test]', 'fn parses_header() {}'].join('\n');
+    expect(await namedTestLine(rust, 'parses_header', 'src/a_test.rs')).toBe(3);
+    const java = ["char q = '\"';", '@DisplayName("shows the header")', 'void shows() {}'].join(
+      '\n',
+    );
+    expect(await namedTestLine(java, 'shows the header', 'src/ATest.java')).toBe(2);
   });
 });

@@ -3,6 +3,7 @@ import { cutAtGrapheme, type ReportFile } from '@qualor/shared';
 import { intersectRanges, mergeRanges } from '../measures/compute';
 import type { MaskedText } from '../review/masked-files';
 import type { FileFacts } from './facts';
+import { lexTestFile } from './lex';
 import {
   MAX_EXCERPT_LINE_CHARS,
   MAX_EXCERPT_LINES,
@@ -132,7 +133,6 @@ const FRAMEWORK_WORDS: ReadonlySet<string> = new Set([
   'when',
   'xunit',
 ]);
-const QUOTES: ReadonlySet<string> = new Set(["'", '"', '`']);
 const IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
 const IDENTIFIER_CHAR = /[\p{L}\p{N}_$]/u;
 /** How far before a name its declaration is looked for, in characters of the collapsed text. */
@@ -149,40 +149,63 @@ const MACRO_BEFORE =
 const MACRO_AFTER = /^ ?\)/u;
 
 /**
- * Whether the name, found at `at` of the test file's collapsed text, is a test there (K48): the
- * whole content of a string literal (the same quote on both sides, the first one not escaped), or
- * a whole identifier declared as a test function or method, or named as a test by a GoogleTest
- * macro.
+ * Whether the name, found at `at` of the collapsed code, is a whole identifier declared as a test
+ * function or method, or named as a test by a GoogleTest macro (K48). The code holds no comment
+ * and no literal (K53).
  */
-function namesTest(text: string, at: number, name: string): boolean {
-  const before = text.charAt(at - 1);
-  const after = text.charAt(at + name.length);
-  if (QUOTES.has(before) && after === before && !name.includes(before)) {
-    if (text.charAt(at - 2) !== '\\') return true;
-  }
+function namesTest(code: string, at: number, name: string): boolean {
+  const after = code.charAt(at + name.length);
   if (!IDENTIFIER.test(name) || IDENTIFIER_CHAR.test(after)) return false;
-  const declaration = text.slice(Math.max(0, at - DECLARATION_WINDOW), at);
+  const declaration = code.slice(Math.max(0, at - DECLARATION_WINDOW), at);
   if (DECLARED_BY.test(declaration)) return true;
-  const next = text.slice(at + name.length, at + name.length + 2);
+  const next = code.slice(at + name.length, at + name.length + 2);
   return MACRO_BEFORE.test(declaration) && MACRO_AFTER.test(next);
 }
 
+/** A literal's content with each run of whitespace as one space. */
+const runsAsSpace = (text: string): string => text.replace(/\s+/gu, ' ');
+
+/** The offset of the first character that is not whitespace, from `from`. */
+function firstSolid(text: string, from: number): number {
+  let i = from;
+  while (i < text.length && /\s/u.test(text.charAt(i))) i += 1;
+  return i;
+}
+
 /**
- * The line (from 1) where the test file holds the named test, or null (R8, K48). The name and the
- * file are compared with each run of whitespace as one space, in the same case. A name under 4
- * characters, or a word of the test frameworks, is never found.
+ * The line (from 1) where the test file holds the named test, or null (R8, K48, K53). The name and
+ * the file are compared with each run of whitespace as one space, in the same case. A name under 4
+ * characters, or a word of the test frameworks, is never found. It is found as the whole content of
+ * a string literal (as written, or without the escapes of the literal's own quote and of the
+ * backslash), or as a whole identifier that code declares as a test. The match nearest the start of
+ * the file wins.
  */
-function findTest(stored: string, name: string): number | null {
+function findTest(path: string, stored: string, name: string): number | null {
   const wanted = collapse(name).text;
   if ([...wanted].length < MIN_TEST_NAME_CHARS) return null;
   if (FRAMEWORK_WORDS.has(wanted.toLowerCase())) return null;
-  const collapsed = collapse(stored);
+  const lexed = lexTestFile(path, stored);
+  let offset = -1;
+  for (const literal of lexed.literals) {
+    const quote = stored.charAt(literal.start - 1);
+    const unescaped = literal.content.replace(/\\(.)/gu, (m, c: string) =>
+      c === '\\' || c === quote ? c : m,
+    );
+    if (runsAsSpace(literal.content) === wanted || runsAsSpace(unescaped) === wanted) {
+      offset = firstSolid(stored, literal.start);
+      break;
+    }
+  }
+  const collapsed = collapse(lexed.code);
   let found = collapsed.text.indexOf(wanted);
   while (found !== -1 && !namesTest(collapsed.text, found, wanted)) {
     found = collapsed.text.indexOf(wanted, found + 1);
   }
-  if (found === -1) return null;
-  const offset = collapsed.at[found] ?? 0;
+  if (found !== -1) {
+    const inCode = collapsed.at[found] ?? 0;
+    if (offset === -1 || inCode < offset) offset = inCode;
+  }
+  if (offset === -1) return null;
   let line = 1;
   for (let i = 0; i < offset; i++) if (stored.charCodeAt(i) === 10) line += 1;
   return line;
@@ -257,7 +280,7 @@ async function verifyClaim(
       unreadable = true;
       continue;
     }
-    const line = findTest(file.stored, named.name);
+    const line = findTest(named.path, file.stored, named.name);
     if (line !== null) tests.push({ path: named.path, name: named.name, line });
   }
 
