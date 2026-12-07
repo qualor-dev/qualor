@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { type DependencyEntry, hex32, type Report } from '@qualor/shared';
@@ -13,6 +13,7 @@ import {
   projectVersions,
   reviewFindings,
   rules,
+  taskChecks,
   targetVulnerabilities,
   vulndbDatasets,
   vulnerabilityMatches,
@@ -1328,6 +1329,181 @@ export async function seedAiFinding(databaseUrl: string): Promise<void> {
         anchorLine: AI_FINDING.line,
         reviewedHeadSha: AI_FINDING.headSha,
       });
+    });
+  } finally {
+    await database.close();
+  }
+}
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+
+/**
+ * The Task check of merge request !42 of Payments API (ui/e2e/seed-data.ts TASK_CHECK): a done
+ * check on the merge request's newest analysis with the mockup's five requirements, in the shapes
+ * the check stores (server/src/taskcheck/stored.ts), so `loadTaskCheck` reads it. A check needs
+ * a worker, a repository snapshot and a model's answer, which the e2e server has none of. The
+ * stored check shows whether or not Task check is switched on (R4), so the organisation's
+ * settings stay as they are: AI review is switched on by the tests of Settings → AI themselves.
+ */
+export async function seedTaskCheck(databaseUrl: string): Promise<void> {
+  const database = createDatabase(databaseUrl, { max: 1 });
+  try {
+    const { db } = database;
+    const [branch] = await db
+      .select({
+        id: branches.id,
+        projectId: branches.projectId,
+        analysisId: branches.lastAnalysisId,
+      })
+      .from(branches)
+      .innerJoin(projects, eq(projects.id, branches.projectId))
+      .where(
+        and(
+          eq(projects.key, 'acme/payments-api'),
+          eq(branches.kind, 'merge_request'),
+          eq(branches.name, '42'),
+        ),
+      );
+    if (!branch?.analysisId) throw new Error('no analysis of merge request !42 to check');
+    const cite = (path: string, startLine: number, endLine = startLine) => ({
+      path,
+      startLine,
+      endLine,
+    });
+    const tested = (
+      id: string,
+      path: string,
+      line: number,
+      test: { path: string; name: string; line: number },
+    ) => ({
+      id,
+      status: 'tested' as const,
+      claim: {
+        status: 'tested' as const,
+        code: [cite(path, line)],
+        tests: [{ path: test.path, name: test.name }],
+        reason: null,
+      },
+      code: [
+        { ...cite(path, line), inChange: true, coverage: 'covered', uncovered: [], excerpt: null },
+      ],
+      tests: [test],
+      notes: [],
+      reason: null,
+    });
+    const rows = [
+      tested('r1', 'src/report/report.page.ts', 41, {
+        path: 'src/report/report.page.spec.ts',
+        name: 'shows the Export button',
+        line: 12,
+      }),
+      {
+        id: 'r2',
+        status: 'done_no_test' as const,
+        claim: {
+          status: 'done_no_test' as const,
+          code: [cite('src/export/csv-writer.ts', 18, 20)],
+          tests: [],
+          reason: 'The writer puts the mark first, but no test reads the first bytes of the file.',
+        },
+        code: [
+          {
+            ...cite('src/export/csv-writer.ts', 18, 20),
+            inChange: true,
+            coverage: 'uncovered',
+            uncovered: [[18, 20]],
+            excerpt: {
+              startLine: 16,
+              lines: [
+                "  out.write(header(report) + '\\r\\n');",
+                '',
+                'function writeMark(out: Writable): void {',
+                "  out.write('\\uFEFF');",
+                '}',
+              ],
+            },
+          },
+        ],
+        tests: [],
+        notes: ['test_not_found'],
+        reason: 'The writer puts the mark first, but no test reads the first bytes of the file.',
+      },
+      {
+        id: 'r3',
+        status: 'not_found' as const,
+        claim: { status: 'not_found' as const, code: [], tests: [], reason: null },
+        code: [],
+        tests: [],
+        notes: ['code_not_found'],
+        reason: null,
+      },
+      tested('r4', 'src/export/csv-writer.ts', 52, {
+        path: 'src/export/csv-writer.spec.ts',
+        name: "formats dates in the user's locale",
+        line: 30,
+      }),
+      tested('r5', 'src/export/csv-writer.ts', 70, {
+        path: 'src/export/csv-writer.spec.ts',
+        name: 'exports a large report',
+        line: 44,
+      }),
+    ];
+    const texts = [
+      ['The report page has an Export button', ''],
+      [
+        'The file is UTF-8 with a byte order mark',
+        'The file must open in Excel without broken characters: UTF-8 with a byte order mark.',
+      ],
+      ['An empty report gives a file with only the header row', ''],
+      ['Dates follow the user’s locale', ''],
+      ['A report of 100,000 rows exports', ''],
+    ] as const;
+    await db.insert(taskChecks).values({
+      projectId: branch.projectId,
+      branchId: branch.id,
+      analysisId: branch.analysisId,
+      status: 'done',
+      headSha: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0',
+      diffDigest: sha256('e2e-task-check'),
+      sources: {
+        subject: 'tasks',
+        tasks: [
+          {
+            source: 'jira',
+            key: 'PROJ-412',
+            title: 'Export the report to CSV',
+            url: 'https://acme.atlassian.net/browse/PROJ-412',
+            sha256: sha256('PROJ-412'),
+            cut: false,
+            edited: false,
+          },
+        ],
+        notRead: [],
+        problems: [],
+        description: null,
+        jira: true,
+      },
+      requirements: {
+        items: texts.map(([text, quote], index) => ({
+          id: `r${index + 1}`,
+          task: 'PROJ-412',
+          text,
+          quote,
+        })),
+        more: false,
+        dropped: 0,
+        nextId: 6,
+      },
+      rows,
+      outside: [{ path: 'src/billing/invoice.ts', text: 'Also changed the invoice total' }],
+      requirementsTotal: 5,
+      tested: 3,
+      doneNoTest: 1,
+      partlyDone: 0,
+      notFound: 1,
+      cantCheck: 0,
+      coverageKnown: true,
+      finishedAt: sql`now()`,
     });
   } finally {
     await database.close();

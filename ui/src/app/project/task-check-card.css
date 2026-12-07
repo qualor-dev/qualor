@@ -113,3 +113,23 @@
 .task-check-notice {
   font-size: 13px;
 }
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.check-again {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.panel-head .check-again {
+  margin-left: auto;
+}
+.check-message,
+.poll-failed {
+  font-size: 13.5px;
+  color: var(--danger, #b3261e);
+}

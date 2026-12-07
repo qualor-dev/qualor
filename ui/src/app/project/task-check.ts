@@ -480,3 +480,23 @@ export function basename(path: string): string {
   const cut = path.lastIndexOf('/');
   return cut < 0 ? path : path.slice(cut + 1);
 }
+
+/**
+ * What the card says when Check again is refused for pressing it too often (U31). `retryAfter` is
+ * the answer's seconds; without a readable one only the limit is said.
+ */
+export function limitedText(a: TaskCheckResult, retryAfter: number | null): string {
+  const request = requestWord(a);
+  if (retryAfter === null) {
+    return $localize`:@@taskCheck.card.limited:Check again is limited per ${request}:request:.`;
+  }
+  const minutes = Math.max(1, Math.ceil(retryAfter / 60));
+  return minutes === 1
+    ? $localize`:@@taskCheck.card.limited.one:Check again is limited per ${request}:request:. Try again in 1 minute.`
+    : $localize`:@@taskCheck.card.limited.many:Check again is limited per ${request}:request:. Try again in ${minutes}:minutes: minutes.`;
+}
+
+/** The line that stays when the card could no longer read a running check (R7). */
+export function pollFailedText(): string {
+  return $localize`:@@taskCheck.card.pollFailed:Qualor could not read the check. Reload the page to try again.`;
+}

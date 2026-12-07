@@ -39,6 +39,36 @@ export const AI_FINDING = {
   suggestedLine: '  if (order.currency === "EUR") {',
   reviewedCommit: 'dddddddddddd',
 };
+/**
+ * The done Task check of merge request !42 of Payments API (seed.ts `seedTaskCheck`): the mockup's
+ * task and five requirements, three tested, one done without a test (with its excerpt) and one not
+ * found. The check is stored, so the card shows it whether or not Task check is switched on.
+ */
+export const TASK_CHECK = {
+  key: 'PROJ-412',
+  title: 'Export the report to CSV',
+  headline: '3 of 5 requirements are tested',
+  rest: '1 is done without a test · 1 is not in this change',
+  /** The requirement the test opens: done without a test. */
+  open: {
+    id: 'r2',
+    number: '2',
+    text: 'The file is UTF-8 with a byte order mark',
+    status: 'Done, no test',
+    quote: 'The file must open in Excel without broken characters: UTF-8 with a byte order mark.',
+    place: 'src/export/csv-writer.ts, lines 18–20',
+    uncoveredLines: ['18', '19', '20'],
+    reason: 'The writer puts the mark first, but no test reads the first bytes of the file.',
+  },
+  rowTexts: [
+    'The report page has an Export button',
+    'The file is UTF-8 with a byte order mark',
+    'An empty report gives a file with only the header row',
+    'Dates follow the user’s locale',
+    'A report of 100,000 rows exports',
+  ],
+  outside: 'Also changed the invoice total',
+};
 /** Payments API's own webhook and second analysis token (seed.ts). */
 export const PROJECT_WEBHOOK_URL = 'https://hooks.example.com/payments';
 

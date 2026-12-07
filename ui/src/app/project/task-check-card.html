@@ -1,3 +1,21 @@
+<ng-template #again>
+  <span class="check-again">
+    <button
+      type="button"
+      class="btn"
+      data-check-again
+      [disabled]="pressing()"
+      (click)="checkAgain()"
+      i18n="@@taskCheck.card.checkAgain"
+    >
+      Check again
+    </button>
+    @if (message(); as m) {
+      <span class="check-message" data-check-message role="alert">{{ m }}</span>
+    }
+  </span>
+</ng-template>
+
 @if (panelAlone()) {
   <q-test-protection-panel [projectId]="projectId()" [branchId]="branchId()" />
 } @else if (answer(); as a) {
@@ -13,6 +31,9 @@
         <span class="badge badge-accent" i18n="@@taskCheck.card.ai"
           >AI-generated, may be wrong</span
         >
+        @if (canCheckAgain()) {
+          <ng-container [ngTemplateOutlet]="again" />
+        }
       }
     </div>
 
@@ -188,14 +209,20 @@
           </p>
         }
         <p class="state-text prose-text">{{ sentence() }}</p>
-        @if (routeLink(); as l) {
-          <p class="state-actions">
-            <a [routerLink]="[l.path]" [fragment]="l.fragment ?? undefined">{{ l.label }}</a>
-          </p>
+        @if (pollFailed()) {
+          <p class="poll-failed" data-poll-failed role="alert">{{ pollFailedText() }}</p>
         }
-        @if (externalLink(); as l) {
+        @if (routeLink() || externalLink() || canCheckAgain()) {
           <p class="state-actions">
-            <a [href]="l.href" target="_blank" rel="noopener">{{ l.label }}</a>
+            @if (routeLink(); as l) {
+              <a [routerLink]="[l.path]" [fragment]="l.fragment ?? undefined">{{ l.label }}</a>
+            }
+            @if (externalLink(); as l) {
+              <a [href]="l.href" target="_blank" rel="noopener">{{ l.label }}</a>
+            }
+            @if (canCheckAgain()) {
+              <ng-container [ngTemplateOutlet]="again" />
+            }
           </p>
         }
       </div>

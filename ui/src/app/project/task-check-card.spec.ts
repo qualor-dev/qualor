@@ -10,7 +10,12 @@ import {
   taskCheckResult,
 } from '../../testing/fake-server';
 import { SessionStore } from '../auth/session';
-import { TaskCheckCard } from './task-check-card';
+import {
+  TASK_CHECK_MAX_POLLS,
+  TASK_CHECK_POLL_FAILURES,
+  TASK_CHECK_POLL_INTERVAL,
+  TaskCheckCard,
+} from './task-check-card';
 
 const PROJECT = 'p1';
 const BRANCH = 'b-mr';
@@ -18,6 +23,10 @@ const ANALYSIS = 'a-mr';
 
 type Row = TaskCheckResult['rows'][number];
 type Code = Row['code'][number];
+
+/** Every button of the card whose words are "Check again" (the Details toggles are not). */
+const checkAgainButtons = (root: HTMLElement) =>
+  [...root.querySelectorAll('button')].filter((b) => text(b) === 'Check again');
 
 const text = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 
@@ -142,7 +151,11 @@ describe('TaskCheckCard', () => {
     server.on('GET', '/api/v0/issues', { body: { items: [], nextCursor: null, facets: {} } });
     TestBed.configureTestingModule({
       imports: [TaskCheckCard],
-      providers: [provideRouter([{ path: '**', children: [] }]), provideFakeServer(server)],
+      providers: [
+        provideRouter([{ path: '**', children: [] }]),
+        provideFakeServer(server),
+        { provide: TASK_CHECK_POLL_INTERVAL, useValue: 10 },
+      ],
     });
     TestBed.inject(SessionStore).set(me());
   });
@@ -230,7 +243,7 @@ describe('TaskCheckCard', () => {
       'The statuses are an AI reading of the task. It may be wrong, and it never counts in the quality gate. Whether a test exists and whether the lines are covered is measured.',
     );
     expect(root.textContent).not.toContain('No coverage report came');
-    expect(root.querySelector('button')?.textContent).not.toContain('Check again');
+    expect(checkAgainButtons(root)).toHaveLength(0);
   });
 
   it('a row expands to the quote, the excerpt with uncovered lines marked, the test and the reason', async () => {
@@ -523,6 +536,279 @@ describe('TaskCheckCard', () => {
       expect(card(root)).toBeNull();
       expect(root.querySelector('h2')?.textContent ?? '').not.toContain('Task check');
       expect(root.querySelector('q-test-protection-panel')).not.toBeNull();
+    });
+  });
+
+  describe('Check again and polling', () => {
+    beforeEach(() => {
+      // A running check's answer asks for 5 s; these specs poll at 10 ms.
+      checks.pendingRetryAfter = null;
+    });
+    const PATH = `/api/v0/analyses/${ANALYSIS}/task-check`;
+    const POST_PATH = `/api/v0/branches/${BRANCH}/task-check`;
+    const reads = () => server.requestsTo('GET', PATH).length;
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    // The card's timer is an effect, which runs when the fixture checks its view: look often.
+    type Fixture = { detectChanges(): void; whenStable(): Promise<unknown> };
+    async function look(fixture: Fixture) {
+      await wait(5);
+      fixture.detectChanges();
+      await fixture.whenStable();
+    }
+    /** Waits until `check` holds. */
+    async function until(fixture: Fixture, check: () => boolean) {
+      for (let i = 0; i < 600 && !check(); i++) await look(fixture);
+      expect(check()).toBe(true);
+    }
+    /** Lets the card run for `ms`, as a page left open. */
+    async function idle(fixture: Fixture, ms: number) {
+      const end = Date.now() + ms;
+      while (Date.now() < end) await look(fixture);
+    }
+    const againButton = (root: HTMLElement) => checkAgainButtons(root)[0] ?? null;
+    const failing = (status = 500) => ({ status, body: { ...problemOf(status) } });
+    const problemOf = (status: number) => ({
+      type: 'about:blank',
+      title: 'Boom',
+      status,
+      code: 'INTERNAL',
+    });
+
+    it('Check again posts, shows Running and polls until done', async () => {
+      const { fixture, root } = await render(done({ canCheckAgain: true }));
+      const button = againButton(root)!;
+      expect(button.closest('.panel-head')).not.toBeNull();
+      expect(button.disabled).toBe(false);
+      button.click();
+      fixture.detectChanges();
+      expect(button.disabled).toBe(true);
+      await until(fixture, () => text(root.querySelector('h2')) === 'Task check · Running');
+      expect(server.requestsTo('POST', POST_PATH)).toHaveLength(1);
+      expect(againButton(root)).toBeNull();
+      const before = reads();
+      await until(fixture, () => reads() > before);
+      checks.results[ANALYSIS] = done({ canCheckAgain: true, commit: 'ffffffffffff' });
+      await until(fixture, () => text(root.querySelector('h2')) === 'Task check');
+      expect(text(root.querySelector('.headline-commit'))).toBe('Checked commit ffffffff');
+      expect(againButton(root)).not.toBeNull();
+    });
+
+    it('the card polls while the check runs and stops when it is done, when the page is left or after four failures', async () => {
+      // Done at once: no poll.
+      const quiet = await render(done());
+      await idle(quiet.fixture, 60);
+      expect(reads()).toBe(1);
+      quiet.fixture.destroy();
+      TestBed.resetTestingModule();
+      server.requests.length = 0;
+
+      // Pending: polls, then stops with the answer.
+      TestBed.configureTestingModule({
+        imports: [TaskCheckCard],
+        providers: [
+          provideRouter([{ path: '**', children: [] }]),
+          provideFakeServer(server),
+          { provide: TASK_CHECK_POLL_INTERVAL, useValue: 10 },
+        ],
+      });
+      TestBed.inject(SessionStore).set(me());
+      const running = await render(taskCheckResult({ status: 'pending' }));
+      await until(running.fixture, () => reads() >= 3);
+      checks.results[ANALYSIS] = done();
+      await until(running.fixture, () => running.root.querySelector('table') !== null);
+      const stopped = reads();
+      await idle(running.fixture, 80);
+      expect(reads()).toBe(stopped);
+
+      // The page is left: no poll after the card is destroyed.
+      checks.results[ANALYSIS] = taskCheckResult({ status: 'pending' });
+      const left = await render();
+      await until(left.fixture, () => reads() >= stopped + 2);
+      left.fixture.destroy();
+      await wait(30);
+      const gone = reads();
+      await wait(80);
+      expect(reads()).toBe(gone);
+    });
+
+    it('stops after four failed polls in a row, tells the reader, and counts only polls in a row', async () => {
+      let calls = 0;
+      // The first read answers; then three failures, an answer, and failures from there on.
+      server.on('GET', PATH, () => {
+        calls += 1;
+        if (calls === 1 || calls === 5) {
+          return { body: taskCheckResult({ status: 'pending' }) };
+        }
+        return failing();
+      });
+      const { fixture, root } = await render();
+      await until(fixture, () => root.querySelector('[data-poll-failed]') !== null);
+      // 1 first read, 3 failures, 1 answer, then four failures in a row.
+      expect(calls).toBe(1 + 3 + 1 + TASK_CHECK_POLL_FAILURES);
+      const line = root.querySelector('[data-poll-failed]')!;
+      expect(text(line)).toBe('Qualor could not read the check. Reload the page to try again.');
+      expect(line.getAttribute('role')).toBe('alert');
+      expect(text(root.querySelector('h2'))).toBe('Task check · Running');
+      await idle(fixture, 80);
+      expect(calls).toBe(1 + 3 + 1 + TASK_CHECK_POLL_FAILURES);
+    });
+
+    it('stops after the most polls it makes', { timeout: 15_000 }, async () => {
+      const { fixture } = await render(taskCheckResult({ status: 'pending' }));
+      await until(fixture, () => reads() >= 1 + TASK_CHECK_MAX_POLLS);
+      await idle(fixture, 80);
+      expect(reads()).toBe(1 + TASK_CHECK_MAX_POLLS);
+    });
+
+    it('waits for the longer of its interval and the retry-after of the server', async () => {
+      server.on('GET', PATH, () => ({
+        body: taskCheckResult({ status: 'pending' }),
+        headers: { 'retry-after': '1' },
+      }));
+      const { fixture } = await render();
+      await idle(fixture, 300);
+      expect(reads()).toBe(1);
+      await until(fixture, () => reads() === 2);
+    });
+
+    it('a superseded check reads as none and is not polled', async () => {
+      const { fixture, root } = await render(taskCheckResult({ status: 'none' }));
+      await idle(fixture, 60);
+      expect(reads()).toBe(1);
+      expect(text(root.querySelector('h2'))).toBe('Task check');
+    });
+
+    describe('the 429 and the 409', () => {
+      async function press(answer: TaskCheckResult = done({ canCheckAgain: true })) {
+        const view = await render(answer);
+        againButton(view.root)!.click();
+        await settle(view.fixture);
+        return view;
+      }
+      const message = (root: HTMLElement) => root.querySelector('[data-check-message]');
+
+      it('the card shows when to try again after 429', async () => {
+        checks.checkAgain = 'limited';
+        const { root, fixture } = await press();
+        expect(text(message(root))).toBe(
+          'Check again is limited per pull request. Try again in 60 minutes.',
+        );
+        expect(message(root)?.getAttribute('role')).toBe('alert');
+        expect(againButton(root)!.disabled).toBe(false);
+        expect(text(root.querySelector('h2'))).toBe('Task check');
+        fixture.destroy();
+      });
+
+      it('rounds the wait up to whole minutes, says one minute, and says nothing of time without a retry-after', async () => {
+        const limited = (retryAfter: string | null) => ({
+          status: 429,
+          body: problemOf(429),
+          headers:
+            retryAfter === null ? ({} as Record<string, string>) : { 'retry-after': retryAfter },
+        });
+        server.on('POST', POST_PATH, () => limited('61'));
+        const first = await press();
+        expect(text(message(first.root))).toContain('Try again in 2 minutes.');
+        server.on('POST', POST_PATH, () => limited('1'));
+        againButton(first.root)!.click();
+        await settle(first.fixture);
+        expect(text(message(first.root))).toBe(
+          'Check again is limited per pull request. Try again in 1 minute.',
+        );
+        server.on('POST', POST_PATH, () => limited(null));
+        againButton(first.root)!.click();
+        await settle(first.fixture);
+        expect(text(message(first.root))).toBe('Check again is limited per pull request.');
+      });
+
+      it('the card says to push again after TASK_CHECK_NO_SNAPSHOT, and shows any other title', async () => {
+        checks.checkAgain = 'no_snapshot';
+        const { root, fixture } = await press(done({ provider: 'gitlab', canCheckAgain: true }));
+        expect(text(message(root))).toBe(
+          'The code of this merge request is no longer stored. Push again to check it.',
+        );
+        checks.checkAgain = 'in_progress';
+        againButton(root)!.click();
+        await settle(fixture);
+        expect(text(message(root))).toBe('Task check is already running for this merge request.');
+      });
+
+      it('a new press clears the message, and a success shows Running', async () => {
+        checks.checkAgain = 'no_snapshot';
+        const { root, fixture } = await press();
+        expect(message(root)).not.toBeNull();
+        checks.checkAgain = 'queued';
+        againButton(root)!.click();
+        await settle(fixture);
+        expect(message(root)).toBeNull();
+        expect(text(root.querySelector('h2'))).toBe('Task check · Running');
+      });
+    });
+
+    describe('where the button is', () => {
+      const states: [string, Partial<TaskCheckResult>][] = [
+        ['none', { status: 'none' }],
+        ['Nothing to check', { status: 'skipped', reason: 'nothing_to_check' }],
+        ['Skipped', { status: 'skipped', reason: 'draft' }],
+        ['Not finished', { status: 'failed', reason: 'provider_error' }],
+        [
+          'Task not read',
+          {
+            status: 'skipped',
+            reason: 'task_not_read',
+            notRead: [{ source: 'jira', key: 'PROJ-9', reason: 'no_permission' }],
+          },
+        ],
+      ];
+      for (const [name, over] of states) {
+        it(`${name} has the button when the caller may press it, and none otherwise`, async () => {
+          const may = await render(taskCheckResult({ ...over, canCheckAgain: true }));
+          expect(checkAgainButtons(may.root)).toHaveLength(1);
+          expect(againButton(may.root)!.closest('.state')).not.toBeNull();
+          may.fixture.destroy();
+          TestBed.resetTestingModule();
+          TestBed.configureTestingModule({
+            imports: [TaskCheckCard],
+            providers: [provideRouter([{ path: '**', children: [] }]), provideFakeServer(server)],
+          });
+          TestBed.inject(SessionStore).set(me());
+          const mayNot = await render(taskCheckResult({ ...over, canCheckAgain: false }));
+          expect(mayNot.root.querySelectorAll('button')).toHaveLength(0);
+        });
+      }
+
+      it('Task not read has the button next to its setting link', async () => {
+        const { root } = await render(taskCheckResult({ ...states[4]![1], canCheckAgain: true }));
+        const actions = root.querySelector('.state-actions')!;
+        expect(text(actions.querySelector('a'))).toBe('Settings → Jira');
+        expect(actions.querySelector('button')).not.toBeNull();
+      });
+
+      it('Running and a card the page hides have none, even for a caller who may press it', async () => {
+        const running = await render(taskCheckResult({ status: 'pending', canCheckAgain: true }));
+        expect(running.root.querySelectorAll('button')).toHaveLength(0);
+        for (const reason of ['inactive', 'closed']) {
+          TestBed.resetTestingModule();
+          TestBed.configureTestingModule({
+            imports: [TaskCheckCard],
+            providers: [provideRouter([{ path: '**', children: [] }]), provideFakeServer(server)],
+          });
+          TestBed.inject(SessionStore).set(me());
+          const hidden = await render(
+            taskCheckResult({ status: 'skipped', reason, canCheckAgain: true }),
+          );
+          expect(checkAgainButtons(hidden.root)).toHaveLength(0);
+        }
+      });
+    });
+
+    it('a viewer sees no Check again button, in no state', async () => {
+      const { root } = await render(done({ canCheckAgain: false }));
+      expect(root.querySelectorAll('button[data-toggle]').length).toBeGreaterThan(0);
+      for (const button of root.querySelectorAll('button')) {
+        expect(text(button)).not.toContain('Check again');
+      }
+      expect(root.textContent).not.toMatch(/Check again/);
     });
   });
 

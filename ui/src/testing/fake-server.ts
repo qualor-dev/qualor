@@ -494,7 +494,7 @@ const CHECK_AGAIN_REFUSALS: Record<
 /**
  * The Task check routes, as the server answers them. `GET /analyses/{id}/task-check` serves the
  * answer set for the analysis (404 without one, `retry-after: 5` while it is pending).
- * `POST /branches/{id}/task-check` answers `checkAgain`: 202 with the pending answer of `queuedFor`,
+ * `POST /branches/{id}/task-check` answers `checkAgain`: 202 with the pending answer of `queuedFor` (which then reads as pending),
  * 409 with the title of the refusal, or 429 with `retry-after`. A test answers a route itself with
  * `server.on`, which wins.
  */
@@ -502,6 +502,8 @@ export class FakeTaskCheck {
   /** The answer of each analysis id. */
   readonly results: Record<string, TaskCheckResult>;
   checkAgain: FakeCheckAgain = 'queued';
+  /** The `retry-after` a pending read sends; null sends none. */
+  pendingRetryAfter: string | null = '5';
   /** The analysis whose check a queued press answers as pending. */
   queuedFor = 'a-mr';
 
@@ -521,8 +523,8 @@ export class FakeTaskCheck {
   private read(analysisId: string): FakeReply {
     const answer = this.results[analysisId];
     if (!answer) return { status: 404, body: problem(404, 'NOT_FOUND') };
-    return answer.status === 'pending'
-      ? { body: answer, headers: { 'retry-after': '5' } }
+    return answer.status === 'pending' && this.pendingRetryAfter !== null
+      ? { body: answer, headers: { 'retry-after': this.pendingRetryAfter } }
       : { body: answer };
   }
 
@@ -539,7 +541,10 @@ export class FakeTaskCheck {
       return { status: 409, body: { ...problem(409, code), title } };
     }
     const answer = this.results[this.queuedFor] ?? taskCheckResult();
-    return { status: 202, body: { ...answer, status: 'pending', reason: null, rows: [] } };
+    const pending = { ...answer, status: 'pending' as const, reason: null, rows: [] };
+    // The check now runs: a read of the analysis answers it, until the test sets another answer.
+    this.results[this.queuedFor] = pending;
+    return { status: 202, body: pending };
   }
 }
 

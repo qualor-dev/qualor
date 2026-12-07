@@ -31,6 +31,7 @@ import { buildServer } from '../bundle';
 import {
   seedAi,
   seedAiFinding,
+  seedTaskCheck,
   seedDemo,
   seedEnterprise,
   seedAzure,
@@ -366,6 +367,8 @@ async function main(): Promise<void> {
   }
   // What a finished AI review leaves on merge request !42, which no review of the e2e server could.
   await seedAiFinding(databaseUrl(adminUrl, name));
+  // The done Task check on the same merge request, in the shapes the check stores.
+  await seedTaskCheck(databaseUrl(adminUrl, name));
   // Monitoring on, with a dataset and matches (after seedVulndbOff, which turned it off).
   await seedVulnerabilities(databaseUrl(adminUrl, name));
   // A GitHub App stored under another server key: the served server can no longer read its key
