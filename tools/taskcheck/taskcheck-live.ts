@@ -33,8 +33,16 @@ import { loadTaskCases } from './eval-set';
  * each provider kind), `QUALOR_LIVE_TASKCHECK_CASES` (comma-separated case names; all when empty)
  * and `QUALOR_LIVE_TASKCHECK_MAX_USD`, the cost cap in USD (above 0 and up to 1000), which every run
  * must set: no check starts once the cost so far has reached it, and it needs the prices of the
- * models the check calls. The review's own runs, cases and cap are not read.
+ * models the check calls. The review's own runs, cases and cap are not read. No check starts either
+ * that could outlast the run's project timeout (TASKCHECK_LIVE_TIMEOUT_MS), so the report is always
+ * printed (V27).
  */
+
+/**
+ * The timeout of the `taskcheck-live` project in vitest.config.ts, which tools/live-checks.test.ts
+ * keeps equal to it: 6 hours (V27). The run's deadline is this long after it starts.
+ */
+export const TASKCHECK_LIVE_TIMEOUT_MS = 6 * 60 * 60 * 1_000;
 
 /** What `pnpm taskcheck:live` runs with: the provider as `pnpm review:live` reads it, and its own run. */
 export interface TaskLiveOptions extends Omit<LiveOptions, 'maxCostUsd'> {
@@ -127,15 +135,20 @@ export function taskLiveText(
 /**
  * Checks the chosen cases with the provider, one check after the other and each `runs` times, as
  * the server's ledger makes a check's calls: each goes to the model of its role's tier, the
- * requirements are listed without tools and the trace reads the case. Throws before any call when
- * the URL is refused, a price the cap needs is missing or a case is unknown, and refuses to return
- * a text that holds the key.
+ * requirements are listed without tools and the trace reads the case. No check starts that could
+ * outlast TASKCHECK_LIVE_TIMEOUT_MS from the start (V27). Throws before any call when the URL is
+ * refused, a price the cap needs is missing or a case is unknown, and refuses to return a text that
+ * holds the key.
  */
 export async function runTaskLive(
   o: TaskLiveOptions,
   /** Told after each check, in counts only (`TaskEvalDeps.progress`). */
   progress?: (line: string) => void,
+  /** The clock the run's deadline is kept on, in ms; Date.now when left out. */
+  now: () => number = Date.now,
 ): Promise<TaskLiveResult> {
+  // The project's timeout runs from the test's start, which is now.
+  const deadline = now() + TASKCHECK_LIVE_TIMEOUT_MS;
   /** How the provider's calls failed, by the fixed word of the failure. */
   const failures: Record<string, number> = {};
   const senders = liveSenders(o, failures);
@@ -165,6 +178,8 @@ export async function runTaskLive(
     converseFor,
     progress,
     contextWindowTokens: o.contextWindowTokens,
+    deadline,
+    now,
   });
   return { report, text: taskLiveText(o, report, failures) };
 }

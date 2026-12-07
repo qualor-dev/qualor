@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PricePair } from '../../server/src/llm/settings';
 import { createFakeLlm, type FakeLlm } from '../../server/test/fake-llm';
 import { REVIEW_CALL_USAGE, reviewResponder, taskCheckRoleOf } from '../../server/test/review';
+import { CHECK_TIME_NEEDED_MS } from './eval';
 import { loadTaskCases, type TaskEvalCase } from './eval-set';
-import { runTaskLive, type TaskLiveOptions } from './taskcheck-live';
+import { runTaskLive, TASKCHECK_LIVE_TIMEOUT_MS, type TaskLiveOptions } from './taskcheck-live';
 
 /**
  * Plan TC-6 Task 3: the opt-in live evaluation of Task check (`taskcheck.live.test.ts`), exercised
@@ -146,6 +147,34 @@ describe('runTaskLive against the fake LLM', () => {
     expect(fake.requests).toHaveLength(2);
     expect(text).toContain(
       'incomplete: 1 of 2 cases, stopped: the cost so far reached the cost cap',
+    );
+    expect(text).not.toContain('meets the bar');
+  });
+
+  it('keeps to the time of its project: no check starts that could outlast it, and the report prints (V27)', async () => {
+    const { c, quotes } = firstCase();
+    fake.enqueue(...Array.from({ length: 4 }, () => answers(quotes)));
+    let clock = 1_000;
+
+    // After the first check, a millisecond less than one check's time is left of the six hours.
+    const { report, text } = await runTaskLive(
+      options(c, { runs: 2 }),
+      () => {
+        clock += TASKCHECK_LIVE_TIMEOUT_MS - CHECK_TIME_NEEDED_MS + 1;
+      },
+      () => clock,
+    );
+
+    expect(report).toMatchObject({
+      complete: false,
+      casesRun: 1,
+      casesTotal: 2,
+      stopReason: 'time_limit',
+      verdict: 'incomplete',
+    });
+    expect(fake.requests).toHaveLength(2);
+    expect(text).toContain(
+      'incomplete: 1 of 2 cases, stopped: the time left before the time limit was less than one check may take',
     );
     expect(text).not.toContain('meets the bar');
   });

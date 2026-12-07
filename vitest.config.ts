@@ -217,8 +217,9 @@ export default defineConfig({
                 name: 'taskcheck-live',
                 include: ['tools/taskcheck/taskcheck.live.test.ts'],
                 // Up to 5 runs of every case: two calls each, the trace's with its tool turns, with
-                // a slow model.
-                testTimeout: 7_200_000,
+                // a slow model. Six hours, TASKCHECK_LIVE_TIMEOUT_MS (taskcheck-live.ts): the run
+                // starts no check that could outlast them, so its report always prints (V27).
+                testTimeout: 21_600_000,
               },
             },
           ]

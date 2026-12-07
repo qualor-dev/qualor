@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TASKCHECK_LIVE_TIMEOUT_MS } from './taskcheck/taskcheck-live';
 
 /**
  * Plan 3A Task 17 (import-sonarqube.md §17.1): the live SonarQube check reads a production
@@ -230,8 +231,10 @@ describe('the live Task check evaluation is never collected by pnpm test or CI',
     const on = await projects({ ...url, ...model });
     const live = on.find((p) => p.test.name === 'taskcheck-live');
     expect(live?.test.include).toEqual([TASKCHECK_LIVE_FILE]);
-    // Five runs of every case, two calls each and the trace's tool turns, with a slow model.
-    expect(live?.test.testTimeout).toBe(7_200_000);
+    // Six hours (V27): five runs of every case, two calls each and the trace's tool turns, with a
+    // slow model. The run keeps to the same time: no check starts that could outlast it.
+    expect(live?.test.testTimeout).toBe(TASKCHECK_LIVE_TIMEOUT_MS);
+    expect(TASKCHECK_LIVE_TIMEOUT_MS).toBe(21_600_000);
     // Setting its variables adds no live project but the two evaluations.
     expect(names(on)).not.toContain('llm-live');
     expect(names(on)).not.toContain('sonar-live');
