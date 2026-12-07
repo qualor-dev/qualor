@@ -612,11 +612,35 @@ describe('Kotlin file and bracketed annotations (Ruling PF42)', () => {
     ).toEqual([annotation('@get:[Suppress("MagicNumber") Inject]', 2, '  ')]);
   });
 
-  it('a Suppress written without arguments is a marker too, alone or in brackets', async () => {
+  it('a Suppress without arguments names nothing, so it is no marker, alone or in brackets (Ruling PF48)', async () => {
     const texts = async (...rows: string[]) =>
       (await scan('kotlin', lines(...rows))).map((m) => m.text);
-    expect(await texts('@Suppress', 'fun run() {}')).toEqual(['@Suppress']);
-    expect(await texts('@[Suppress Inject]', 'fun run() {}')).toEqual(['@[Suppress Inject]']);
+    expect(await texts('@Suppress', 'fun run() {}')).toEqual([]);
+    expect(await texts('@Suppress()', 'fun run() {}')).toEqual([]);
+    expect(await texts('@SuppressWarnings', 'fun run() {}')).toEqual([]);
+    expect(await texts('@file:Suppress', 'package demo')).toEqual([]);
+    expect(await texts('@[Suppress Inject]', 'fun run() {}')).toEqual([]);
+    expect(await texts('class Demo {', '  @get:Suppress', '  val size: Int = 1', '}')).toEqual([]);
+    expect(await texts('fun run() {', '  val x = @Suppress (2)', '}')).toEqual([]);
+    // With an argument it is one, its arguments outside the node too (`@Suppress` then `("X")`).
+    expect(await texts('@Suppress("X")', 'fun run() {}')).toEqual(['@Suppress("X")']);
+    expect(await texts('@[Suppress Inject SuppressWarnings("X")]', 'fun run() {}')).toEqual([
+      '@[Suppress Inject SuppressWarnings("X")]',
+    ]);
+  });
+
+  it("the text holds the annotation's own arguments only", async () => {
+    const texts = async (...rows: string[]) =>
+      (await scan('kotlin', lines(...rows))).map((m) => m.text);
+    expect(
+      await texts(
+        'fun run() {',
+        '  val a = @Suppress("X")(y)',
+        '  val b = @[Suppress("X") Inject](z)',
+        '  val c = @Suppress("Y") (1)',
+        '}',
+      ),
+    ).toEqual(['@Suppress("X")', '@[Suppress("X") Inject]', '@Suppress("Y")']);
   });
 
   it('a file or bracketed annotation that names no suppression is no marker', async () => {

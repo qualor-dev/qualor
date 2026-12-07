@@ -317,20 +317,26 @@ function simpleName(qualified: string): string {
   return qualified.split('.').at(-1) ?? qualified;
 }
 
-/** The annotation as written, with its argument list when the grammar left it outside the node. */
-function annotationText(text: string, node: Node): string {
-  let end = node.endIndex;
-  if (text[end] === '(') {
-    let depth = 0;
-    for (let i = end; i < Math.min(text.length, end + MAX_ARGUMENTS); i++) {
-      if (text[i] === '(') depth++;
-      else if (text[i] === ')' && --depth === 0) {
-        end = i + 1;
-        break;
-      }
-    }
+/**
+ * The argument list the grammar left outside a Kotlin annotation: at the top level, `@Suppress("X")`
+ * parses as `@Suppress` and a parenthesized `("X")` right after it. Only a single annotation with
+ * no brackets and no arguments of its own takes one. What follows any other, as `(y)` in
+ * `@Suppress("X")(y)` or `@[A B](y)`, is an expression. Empty when there is none.
+ */
+function outsideArguments(text: string, node: Node): string {
+  if (node.lastChild?.type !== 'user_type' || text[node.endIndex] !== '(') return '';
+  const end = Math.min(text.length, node.endIndex + MAX_ARGUMENTS);
+  let depth = 0;
+  for (let i = node.endIndex; i < end; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')' && --depth === 0) return text.slice(node.endIndex, i + 1);
   }
-  return text.slice(node.startIndex, end);
+  return '';
+}
+
+/** A Kotlin annotation as written, with its own arguments only (Ruling PF48). */
+function annotationText(text: string, node: Node): string {
+  return sourceOf(text, node) + outsideArguments(text, node);
 }
 
 /** Annotations that hide findings: SpotBugs reads `@SuppressFBWarnings`, detekt both Kotlin names. */
@@ -340,17 +346,23 @@ const KOTLIN_SUPPRESS = new Set(['Suppress', 'SuppressWarnings']);
 const KOTLIN_ANNOTATIONS = new Set(['annotation', 'file_annotation']);
 
 /**
- * Ruling PF42: the simple names of the annotations in a Kotlin annotation node. A plain one holds
- * one name; `@[A B]`, `@get:[A B]` and `@file:[A B]` hold several, each a type with or without
- * arguments.
+ * Ruling PF42: the annotations in a Kotlin annotation node, by simple name, each with whether it
+ * passes an argument. A plain one holds one annotation; `@[A B]`, `@get:[A B]` and `@file:[A B]`
+ * hold several, each a type with or without arguments.
  */
-function kotlinNames(text: string, node: Node): string[] {
+function kotlinAnnotations(text: string, node: Node): { name: string; argued: boolean }[] {
   return node.namedChildren.flatMap((child) => {
-    const type =
-      child.type === 'constructor_invocation'
-        ? child.namedChildren.find((c) => c.type === 'user_type')
-        : child;
-    return type?.type === 'user_type' ? [simpleName(sourceOf(text, type).replace(/\s+/g, ''))] : [];
+    const invoked = child.type === 'constructor_invocation';
+    const type = invoked ? child.namedChildren.find((c) => c.type === 'user_type') : child;
+    if (type?.type !== 'user_type') return [];
+    const argued = invoked
+      ? child.namedChildren.some(
+          (c) =>
+            c.type === 'value_arguments' &&
+            c.namedChildren.some((a) => a.type === 'value_argument'),
+        )
+      : /\S/.test(outsideArguments(text, node).slice(1, -1));
+    return [{ name: simpleName(sourceOf(text, type).replace(/\s+/g, '')), argued }];
   });
 }
 
@@ -370,7 +382,9 @@ function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null
   }
   if (grammar === 'kotlin' && KOTLIN_ANNOTATIONS.has(node.type)) {
     // The whole node is the marker, its use-site target and other annotations in brackets too.
-    if (!kotlinNames(text, node).some((name) => KOTLIN_SUPPRESS.has(name))) return null;
+    // Ruling PF48: a suppression with no argument names nothing, so it hides nothing.
+    const annotations = kotlinAnnotations(text, node);
+    if (!annotations.some((a) => a.argued && KOTLIN_SUPPRESS.has(a.name))) return null;
     return {
       text: normalized(annotationText(text, node)),
       line,

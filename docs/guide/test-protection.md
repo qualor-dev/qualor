@@ -70,6 +70,8 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - An ESLint rule configuration counts in a block comment that starts with `eslint`:
   `/* eslint no-console: off */`. An empty `/* eslint */` and a description alone
   (`/* eslint -- why */`) do not count.
+- A Kotlin `@Suppress` or `@SuppressWarnings` counts only with an argument. A bare `@Suppress`
+  names nothing, so it hides nothing.
 - In a language Qualor has a grammar for ([Languages](#languages)), only comments count, not
   strings or docstrings. Other files, and a file that takes too long to parse, are read line by
   line, so a marker inside a string counts too.
