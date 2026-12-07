@@ -31,6 +31,9 @@ export interface CheckInput {
   diffDigest: string;
   verify: VerifyIo;
   converse: Converse;
+  /** The check's share of Tokens per review (`taskCheckAllowance`), before the day's budget caps it. */
+  share: number;
+  /** What the check may spend: its share, no more than the day has left. */
   tokenBudget: number;
   providerKey: string | null;
   deadline: number;
@@ -173,19 +176,35 @@ function citedFiles(
   return Promise.all(claimPaths(claim).map(async (path) => ({ path, sha256: await shaOf(path) })));
 }
 
+/** What the first steps of a check need, which make no call. */
+export type CheckStart = Pick<
+  CheckInput,
+  'sources' | 'jiraTicked' | 'previous' | 'share' | 'tokenBudget'
+>;
+
+/** What a check that goes on to its calls checks: the sources it stores, the texts, the earlier hashes. */
+interface Subject {
+  kept: StoredSources;
+  texts: TaskText[];
+  shas: Map<string, string>;
+}
+
 /**
- * A task check from the sources read to its outcome. The order: a failed read fails; the subject is
- * the read tasks, else (no task was read, and either a linked task is named as not read or a source
+ * The first steps of a check, which make no call. In order: a failed read fails; the subject is the
+ * read tasks, else (no task was read, and either a linked task is named as not read or a source
  * reported a problem other than `unsupported`) a skip, because falling back to the description
  * would hide a broken connection (R11), else the description, else nothing to check; a budget too
- * small for one answer skips; the requirements are listed with a quarter of the budget and the
- * trace gets the rest, unless the previous check's is reused (N7, never for `freshTrace`, and only
- * while the files it cites are unchanged); then the claims are verified, and each row keeps the
- * content of the files its claim cites.
+ * small for one answer skips, `share_too_small` when even the share of Tokens per review is (a
+ * spent day has no detail). Answers the outcome when the check ends here, else what it checks.
  */
-export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
+function startOf(
+  input: CheckStart,
+): { kind: 'ended'; outcome: CheckOutcome } | { kind: 'subject'; subject: Subject } {
   const { sources, previous } = input;
-  if (sources.kind === 'failed') return { kind: 'failed', reason: sources.code, sources: null };
+  const ended = (outcome: CheckOutcome) => ({ kind: 'ended' as const, outcome });
+  if (sources.kind === 'failed') {
+    return ended({ kind: 'failed', reason: sources.code, sources: null });
+  }
 
   const shas = previousShas(previous);
   const { mergeRequest } = sources;
@@ -225,20 +244,20 @@ export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
   } else {
     const broken = sources.problems.find((problem) => problem.reason !== 'unsupported');
     if (sources.notRead.length > 0 || broken !== undefined) {
-      return {
+      return ended({
         kind: 'skipped',
         reason: 'task_not_read',
         detail: sources.notRead[0]?.reason ?? broken?.reason ?? null,
         sources: stored('tasks', false),
-      };
+      });
     }
     if (mergeRequest.description.trim() === '') {
-      return {
+      return ended({
         kind: 'skipped',
         reason: 'nothing_to_check',
         detail: null,
         sources: stored('description', false),
-      };
+      });
     }
     subject = 'description';
     texts = [
@@ -254,9 +273,36 @@ export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
   const described = subject === 'description';
   const kept = stored(subject, described);
 
-  if (input.tokenBudget < REVIEW_OUTPUT_TOKENS['task-requirements']) {
-    return { kind: 'skipped', reason: 'budget_spent', detail: null, sources: kept };
+  const oneAnswer = REVIEW_OUTPUT_TOKENS['task-requirements'];
+  if (input.tokenBudget < oneAnswer) {
+    // Tokens per review too small for the check's share is not a spent day: it never runs.
+    const detail = input.share < oneAnswer ? 'share_too_small' : null;
+    return ended({ kind: 'skipped', reason: 'budget_spent', detail, sources: kept });
   }
+  return { kind: 'subject', subject: { kept, texts, shas } };
+}
+
+/**
+ * The outcome of a check that ends before its first call (`startOf`), else null: the step builds
+ * no context for it.
+ */
+export function outcomeBeforeCalls(input: CheckStart): CheckOutcome | null {
+  const start = startOf(input);
+  return start.kind === 'ended' ? start.outcome : null;
+}
+
+/**
+ * A task check from the sources read to its outcome: its first steps, which make no call
+ * (`startOf`); then the requirements are listed with a quarter of the budget and the trace gets the
+ * rest, unless the previous check's is reused (N7, never for `freshTrace`, and only while the files
+ * it cites are unchanged); then the claims are verified, and each row keeps the content of the files
+ * its claim cites.
+ */
+export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
+  const start = startOf(input);
+  if (start.kind === 'ended') return start.outcome;
+  const { kept, texts, shas } = start.subject;
+  const { previous } = input;
 
   const listingBudget = Math.floor(input.tokenBudget / 4);
   const listed = await listRequirements({

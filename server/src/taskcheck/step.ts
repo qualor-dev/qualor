@@ -14,7 +14,7 @@ import type { SnapshotReader } from '../review/snapshot-reader';
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, newToolPolicy } from '../review/tool-conversation';
 import { taskCheckAllowance } from '../review/usage';
 import { lockBranchQueue } from '../scm/queue';
-import { runTaskCheck, type CheckOutcome } from './check';
+import { outcomeBeforeCalls, runTaskCheck, type CheckOutcome } from './check';
 import { checkContext } from './context';
 import { analysisHasCoverage, branchFileFacts } from './facts';
 import { CheckLedger } from './ledger';
@@ -47,8 +47,9 @@ import { previousDoneTaskCheck } from './view';
  *    whose key no longer decrypts: `failed: provider_error` (K11);
  * 3. the server stopping, a job of its own queues its job again and the check waits for it (K43);
  *    else the check is `running`, with its start and the head commit it checks;
- * 4–7. the task is read, the check's own context built, and the check run (check.ts) on its share
- *    of Tokens per review (R9) in its own time (TASK_CHECK_TIME_BUDGET_MS);
+ * 4–7. the task is read; a check that ends before its first call (a budget below one answer, say)
+ *    ends there, with no context built; else the check's own context is built and the check run
+ *    (check.ts) on its share of Tokens per review (R9) in its own time (TASK_CHECK_TIME_BUDGET_MS);
  * 8. its outcome is stored while the check is still this start of it, running and of the branch's
  *    newest analysis; otherwise it is superseded and nothing is stored (runs.ts);
  * 9. the analysis is decorated.
@@ -290,7 +291,7 @@ async function snapshotText(
   return { stored: stored.text, masked: masked.text };
 }
 
-/** Steps 4 to 7: the task read, the check's own context, and the check on them. */
+/** Steps 4 to 7: the task read, the check's own context unless it ends first, and the check on them. */
 async function checkOutcome(
   deps: ReviewJobDeps,
   target: CheckTarget,
@@ -326,6 +327,19 @@ async function checkOutcome(
   });
   const allowance = checkAllowance(io.perReview, io.budgetLeft);
   try {
+    const previous = await previousDoneTaskCheck(db, check.branchId, check.id, {
+      warn: (message) => deps.logger.warn({ checkId: check.id }, message),
+    });
+    const start = {
+      sources,
+      jiraTicked: allowedJiraProjects.length > 0,
+      previous,
+      share: taskCheckAllowance(io.perReview),
+      tokenBudget: allowance,
+    };
+    // A check that ends before its first call, a budget below one answer among them, needs no context.
+    const early = outcomeBeforeCalls(start);
+    if (early !== null) return early;
     const built = await checkContext({
       reader: io.reader,
       files: io.files,
@@ -335,13 +349,8 @@ async function checkOutcome(
       allowance,
       window: provider.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS,
     });
-    const previous = await previousDoneTaskCheck(db, check.branchId, check.id, {
-      warn: (message) => deps.logger.warn({ checkId: check.id }, message),
-    });
     return await runTaskCheck({
-      sources,
-      jiraTicked: allowedJiraProjects.length > 0,
-      previous,
+      ...start,
       context: built.context,
       diffDigest: built.diffDigest,
       verify: {
@@ -362,7 +371,6 @@ async function checkOutcome(
         contextWindowTokens: provider.contextWindowTokens,
         contextRedactions: built.context.redactions,
       }),
-      tokenBudget: allowance,
       providerKey: started.providerKey,
       // The ledger's conversations keep Date.now's time.
       deadline: Date.now() + checkTimeBudgetMs(deps.config),

@@ -1,6 +1,6 @@
 import type { SnapshotLine } from '@qualor/shared';
 import { and, eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createFakeGitLab,
   type FakeClosingIssue,
@@ -48,6 +48,20 @@ import { newToolPolicy } from '../review/tool-conversation';
 import { reviewUsageToday, taskCheckAllowance } from '../review/usage';
 import { SCM_QUEUE } from '../scm/queue';
 import { parseInternalHosts } from '../scm/url';
+import type * as Context from './context';
+
+/** How many times the step built a check's own context, which it still does. */
+const contexts = vi.hoisted(() => ({ built: 0 }));
+vi.mock('./context', async (importOriginal) => {
+  const actual = await importOriginal<typeof Context>();
+  return {
+    ...actual,
+    checkContext: (...args: Parameters<typeof actual.checkContext>) => {
+      contexts.built += 1;
+      return actual.checkContext(...args);
+    },
+  };
+});
 
 const GITLAB_PROJECT = 720;
 /** The head and base of `storeTestSnapshot`'s header. */
@@ -388,11 +402,14 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
     // The check's two calls answer; the quality reviewer, the third call, is held.
     const quality = held('{"findings":[]}');
     const from = llm.requests.length;
+    const built = contexts.built;
     answering(4, { ...CHECKED, quality: quality.answer });
     let job: Promise<number> | undefined;
     try {
       job = runReviews();
       await quality.reached;
+      // The check built its own context, once.
+      expect(contexts.built).toBe(built + 1);
       const check = await checkOf(analysisId);
       expect(check).toMatchObject({
         status: 'done',
@@ -820,16 +837,65 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
     const analysisId = await analysisOf(mr);
     await snapshotOf(analysisId, mr);
     const from = llm.requests.length;
+    const built = contexts.built;
     expect(await runReviews()).toBe(1);
     expect(llm.requests).toHaveLength(from);
+    // Skipped before its context is built.
+    expect(contexts.built).toBe(built);
     const check = await checkOf(analysisId);
-    expect(check).toMatchObject({ status: 'skipped', reason: 'budget_spent', modelCalls: 0 });
+    expect(check).toMatchObject({
+      status: 'skipped',
+      reason: 'budget_spent',
+      detail: null,
+      modelCalls: 0,
+    });
     expect(check.sources).toMatchObject({ subject: 'tasks', tasks: [{ key: '#1' }] });
     // The review ends as it ends without a check: the day is spent.
     expect(await runOf(analysisId)).toMatchObject({
       status: 'skipped',
       reason: 'budget_spent',
       detail: null,
+    });
+  });
+
+  it('Tokens per review below 20 480 skips the check as budget_spent: share_too_small, before its context is built', async () => {
+    // The check's share of 20 479 is below one answer, whatever the day has left.
+    await reviewOn({ budgets: { maxTokensPerReview: 20_479 } });
+    const mr = mergeRequest();
+    const analysisId = await analysisOf(mr);
+    await snapshotOf(analysisId, mr);
+    const from = llm.requests.length;
+    const built = contexts.built;
+    expect(await runReviews()).toBe(1);
+    expect(contexts.built).toBe(built);
+    expect(llm.requests).toHaveLength(from);
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
+      status: 'skipped',
+      reason: 'budget_spent',
+      detail: 'share_too_small',
+      modelCalls: 0,
+    });
+    expect(check.sources).toMatchObject({ subject: 'tasks', tasks: [{ key: '#1' }] });
+    expect(endsLogged(check.id)).toEqual([
+      [
+        'info',
+        {
+          checkId: check.id,
+          status: 'skipped',
+          reason: 'budget_spent',
+          detail: 'share_too_small',
+        },
+        'Task check ended',
+      ],
+    ]);
+    // The check made no call, so the reviewers have all of Tokens per review: still too little
+    // for this change.
+    expect(await leastFittingBudget(analysisId)).toBeGreaterThan(20_479);
+    expect(await runOf(analysisId)).toMatchObject({
+      status: 'skipped',
+      reason: 'budget_spent',
+      detail: 'too_large',
     });
   });
 

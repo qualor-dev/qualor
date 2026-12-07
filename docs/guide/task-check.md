@@ -139,6 +139,8 @@ A row is **open** when it is Done, no test, Partly done or Not found.
 - **Budget.** A check uses up to 20 % of **Tokens per review**. The reviewers keep the rest. A check
   that makes no model call takes nothing from them. The requirements get a quarter of the
   allowance and the trace the rest.
+- **Small reviews.** With **Tokens per review** below 20 480, its 20 % is less than one answer of
+  the model. Every check is then skipped, even with the day's budget left.
 - **Day's budgets.** The check counts in the same daily budgets as AI review
   ([Budgets and today's usage](./ai-review.md#budgets-and-todays-usage)). It is skipped while the
   day's budget is spent.

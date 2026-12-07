@@ -34,6 +34,7 @@ import { runUntilIdle } from '../queue/worker';
 import { reviewHandlers, type ReviewJobDeps } from '../review/job';
 import { deleteBranchSnapshots } from '../review/lifecycle';
 import { AI_REVIEW_QUEUE, requestReviewRun } from '../review/runs';
+import { reviewUsageToday } from '../review/usage';
 import { lockBranchQueue, reviewRunKey, SCM_QUEUE } from '../scm/queue';
 import { parseInternalHosts } from '../scm/url';
 import { reconcileStuckTaskChecks, taskCheckHandlers } from './job';
@@ -598,6 +599,44 @@ describe('Check again: a task check of its own job (TC-4 Task 9)', () => {
     expect(check.requirements).toMatchObject({
       items: [{ id: 'r1', quote: 'The cart total adds every item.' }],
     });
+  });
+
+  it('a spent day skips the check of Check again, which makes no call', async () => {
+    const { analysisId, check, branchId } = await reviewed();
+    const used = await reviewUsageToday(h.ctx.db, h.organizationId);
+    await switchReviewOn(h.ctx.db, {
+      secretKey: h.ctx.config.secretKey,
+      fake: llm,
+      organizationId: h.organizationId,
+      userId: h.ctx.adminId,
+      taskCheck: true,
+      budgets: { tokensPerDay: used.tokens },
+    });
+    expect(await checkAgain(branchId)).toBe('queued');
+    await forgetDecorations();
+    const from = llm.requests.length;
+    expect(await runJobs()).toBe(1);
+    expect(llm.requests).toHaveLength(from);
+    const skipped = await checkOf(analysisId);
+    expect(skipped).toMatchObject({
+      id: check.id,
+      status: 'skipped',
+      reason: 'budget_spent',
+      detail: null,
+      runId: null,
+      requestedBy: 'alice',
+      modelCalls: 0,
+    });
+    expect(skipped.sources).toMatchObject({ subject: 'tasks', tasks: [{ key: '#1' }] });
+    expect(skipped.finishedAt).not.toBeNull();
+    expect(loggedFor('Task check ended', check.id)).toEqual([
+      [
+        'info',
+        { checkId: check.id, status: 'skipped', reason: 'budget_spent' },
+        'Task check ended',
+      ],
+    ]);
+    expect(await decorationsOf(analysisId)).toHaveLength(1);
   });
 
   it('a check-only job that dies is ended by the sweep', async () => {

@@ -7,7 +7,14 @@ import { MaskedFiles, MaskedText } from '../review/masked-files';
 import { Masker } from '../review/masker';
 import { REVIEW_OUTPUT_TOKENS } from '../review/pipeline';
 import { newToolPolicy, type RoleCall } from '../review/tool-conversation';
-import { runTaskCheck, type CheckInput, type CheckOutcome, type VerifyIo } from './check';
+import { taskCheckAllowance } from '../review/usage';
+import {
+  outcomeBeforeCalls,
+  runTaskCheck,
+  type CheckInput,
+  type CheckOutcome,
+  type VerifyIo,
+} from './check';
 import { checkContext } from './context';
 import type { FileFacts } from './facts';
 import type { Converse } from './requirements';
@@ -166,6 +173,7 @@ async function input(over: Partial<CheckInput> = {}): Promise<CheckInput> {
     diffDigest: DIGEST,
     verify: verifyIo(),
     converse: scripted([]).converse,
+    share: 40_000,
     tokenBudget: 40_000,
     providerKey: null,
     deadline: 0,
@@ -562,12 +570,64 @@ describe('runTaskCheck', () => {
     const outcome = await runTaskCheck(
       await input({ tokenBudget: REVIEW_OUTPUT_TOKENS['task-requirements'] - 1, converse }),
     );
+    // The share of Tokens per review is enough: the day's budget is what is spent.
     expect(outcome).toMatchObject({
       kind: 'skipped',
       reason: 'budget_spent',
+      detail: null,
       sources: { subject: 'tasks', tasks: [{ key: '#12' }] },
     });
     expect(calls).toHaveLength(0);
+  });
+
+  it('a share of Tokens per review below one answer: budget_spent, share_too_small, whatever the day has left', async () => {
+    // Tokens per review below 20 480 gives the check less than one answer.
+    expect(taskCheckAllowance(20_479)).toBeLessThan(REVIEW_OUTPUT_TOKENS['task-requirements']);
+    expect(taskCheckAllowance(20_480)).toBe(REVIEW_OUTPUT_TOKENS['task-requirements']);
+    const small = taskCheckAllowance(20_479);
+    const { converse, calls } = scripted([]);
+    const outcome = await runTaskCheck(await input({ share: small, tokenBudget: small, converse }));
+    expect(outcome).toMatchObject({
+      kind: 'skipped',
+      reason: 'budget_spent',
+      detail: 'share_too_small',
+      sources: { subject: 'tasks', tasks: [{ key: '#12' }] },
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('a check that ends before its first call is known without its context', () => {
+    const start = {
+      sources: read({ tasks: [task('#12', 'Users must be able to export as CSV.')] }),
+      jiraTicked: false,
+      previous: null,
+      share: 40_000,
+      tokenBudget: 40_000,
+    };
+    // A check that calls the model: its context is built.
+    expect(outcomeBeforeCalls(start)).toBeNull();
+    const spent = REVIEW_OUTPUT_TOKENS['task-requirements'] - 1;
+    expect(outcomeBeforeCalls({ ...start, tokenBudget: spent })).toMatchObject({
+      kind: 'skipped',
+      reason: 'budget_spent',
+      detail: null,
+    });
+    expect(outcomeBeforeCalls({ ...start, share: spent, tokenBudget: spent })).toMatchObject({
+      kind: 'skipped',
+      reason: 'budget_spent',
+      detail: 'share_too_small',
+    });
+    // The skips and the failure before the budget keep their order.
+    expect(
+      outcomeBeforeCalls({ ...start, sources: read({ tasks: [] }), tokenBudget: 0 }),
+    ).toMatchObject({ kind: 'skipped', reason: 'nothing_to_check' });
+    expect(
+      outcomeBeforeCalls({
+        ...start,
+        sources: { kind: 'failed', code: 'no_connection' },
+        tokenBudget: 0,
+      }),
+    ).toEqual({ kind: 'failed', reason: 'no_connection', sources: null });
   });
 
   it('the listing gets a quarter of the budget and the trace the rest', async () => {
