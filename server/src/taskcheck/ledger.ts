@@ -31,10 +31,24 @@ export interface CheckSpend {
 }
 
 /**
+ * A kept prompt's view of a conversation: its first message, the call's data, shown as `user` (a
+ * call's `keptUser`). Every call of the conversation sends that message first.
+ */
+const firstMessageAs =
+  (user: string) =>
+  (conversation: LlmConversation): LlmConversation => ({
+    ...conversation,
+    messages: conversation.messages.map((message, index) =>
+      index === 0 && message.role === 'user' ? { ...message, text: user } : message,
+    ),
+  });
+
+/**
  * The calls of one task check: every conversation goes through `reviewSender` as rows of the
  * `task-check` feature, named by the check, each costed at the prices of its role's model, and
  * what they spend is summed for the check (the reply engine's pattern). The model of a role is
- * that of its tier (`tierOfCall`), so the two roles may run on different models.
+ * that of its tier (`tierOfCall`), so the two roles may run on different models. A kept prompt
+ * shows a call's `keptUser` in place of its first message, so it holds no task text (design §7.7).
  */
 export class CheckLedger {
   private modelCalls = 0;
@@ -91,6 +105,7 @@ export class CheckLedger {
         redactions: tally,
         logger: deps.logger,
         signal: deps.signal,
+        ...(call.keptUser === undefined ? {} : { kept: firstMessageAs(call.keptUser) }),
       });
       const counted = async (conversation: LlmConversation): Promise<LlmTurn> => {
         try {

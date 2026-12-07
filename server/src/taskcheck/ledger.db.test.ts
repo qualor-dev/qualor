@@ -17,6 +17,8 @@ import { Masker } from '../review/masker';
 import { parseInternalHosts } from '../scm/url';
 import { newToolPolicy, type RoleCall } from '../review/tool-conversation';
 import { CheckLedger } from './ledger';
+import { TEXT_NOT_KEPT } from './prompts';
+import { listRequirements } from './requirements';
 
 const PRICING = {
   inputUsdPerMTok: 3,
@@ -175,6 +177,66 @@ describe('the check ledger', () => {
       outputTokens: 600,
       costMicroUsd: 24_000,
     });
+  });
+
+  it('a kept prompt of the requirements call shows the task without its text', async () => {
+    const provider = configuredProvider(config.secretKey, fake);
+    const ledger = new CheckLedger({
+      db: t.db,
+      config,
+      runtime,
+      settings: { ...DEFAULT_LLM_SETTINGS, provider, storePrompts: true },
+      provider,
+      projectId,
+      checkId,
+      signal: new AbortController().signal,
+      logger: {
+        info: () => undefined,
+        warn: () => undefined,
+        error: () => undefined,
+      } as unknown as WorkerLogger,
+    });
+    const converse = ledger.converseFor({
+      reader: null,
+      policy: null,
+      shouldStop: () => Promise.resolve(false),
+      scm: 'github',
+      contextWindowTokens: null,
+      contextRedactions: 0,
+    });
+    const body = 'Export the cart as CSV with one row per line item';
+    // An answer that cannot be read is asked for again: both calls keep their prompt.
+    fake.say('not the answer', '{"requirements":[]}');
+    const listed = await listRequirements({
+      tasks: [
+        {
+          key: 'acme/shop#12',
+          title: 'CSV export',
+          text: body,
+          sha256: 'a'.repeat(64),
+          source: 'task',
+        },
+      ],
+      previous: null,
+      previousShas: new Map(),
+      converse,
+      tokenBudget: 100_000,
+      providerKey: null,
+      deadline: Date.now() + 60_000,
+    });
+    expect(listed).toMatchObject({ kind: 'listed' });
+    // The provider is sent the text, as the check needs it.
+    expect(fake.requests).toHaveLength(2);
+    expect(JSON.stringify(fake.requests[0]?.json)).toContain(body);
+    // No kept prompt holds it: the title stays, and a placeholder stands for the text.
+    const stored = await t.db.select().from(llmRequests).orderBy(asc(llmRequests.createdAt));
+    expect(stored).toHaveLength(2);
+    for (const row of stored) {
+      const prompt = JSON.stringify(row.prompt);
+      expect(prompt).not.toContain(body);
+      expect(prompt).toContain('CSV export');
+      expect(prompt).toContain(TEXT_NOT_KEPT);
+    }
   });
 
   it('without prices the cost is not known', async () => {

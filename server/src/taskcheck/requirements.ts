@@ -4,7 +4,7 @@ import { newNonce } from '../review/envelope';
 import { scrubKeyDeep } from '../review/key-scrub';
 import { answerCharLimit } from '../review/pipeline';
 import type { RoleCall } from '../review/tool-conversation';
-import { requirementsUser } from './prompts';
+import { requirementsUser, TEXT_NOT_KEPT } from './prompts';
 import {
   MAX_REQUIREMENT_QUOTE,
   MAX_REQUIREMENT_TEXT,
@@ -12,8 +12,16 @@ import {
   type StoredRequirements,
 } from './stored';
 
+/**
+ * A call of a check. `keptUser` is what a kept prompt shows in place of the first message, when
+ * that message holds what Qualor does not store: the text of a task (design §7.7).
+ */
+export interface CheckCall extends RoleCall {
+  keptUser?: string;
+}
+
 /** A check's own sender and the ledger behind it. */
-export type Converse = (call: RoleCall) => Promise<ConversationResult>;
+export type Converse = (call: CheckCall) => Promise<ConversationResult>;
 
 export interface TaskText {
   /** The task's key; '' for the merge request description. */
@@ -113,6 +121,7 @@ export async function listRequirements(input: {
     const result = await converse({
       role: 'task-requirements',
       user: requirementsUser(task, nonce),
+      keptUser: requirementsUser({ ...task, text: TEXT_NOT_KEPT }, nonce),
       nonce,
       tokenBudget,
       accept: (text) => readAnswer(text, providerKey) !== undefined,

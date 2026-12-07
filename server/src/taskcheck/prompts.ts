@@ -68,6 +68,9 @@ export const TRACE_PROMPT = [
   `Answer: your last message is one JSON object and nothing else: {"rows":[…],"outside":[…]}, with one row for each requirement, {"id","status","code","tests","reason"}: the id the requirement was given, its status (one of ${ROW_STATUSES.join(', ')}) and a reason of at most ${REASON_CHARS} characters that says what in the code decided it.`,
 ].join('\n\n');
 
+/** What a kept prompt shows in place of the task's text, which Qualor does not store (design §7.7). */
+export const TEXT_NOT_KEPT = '[not kept]';
+
 /** The first message of the requirements call: the task as untrusted data. */
 export function requirementsUser(
   task: { title: string; text: string; source: 'task' | 'description' },

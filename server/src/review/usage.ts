@@ -403,6 +403,11 @@ export interface ReviewSenderDeps {
   logger?: WorkerLogger;
   /** Gives up the call in flight when it aborts (the server is stopping): see `reviewSender`. */
   signal?: AbortSignal;
+  /**
+   * What a kept prompt (`storePrompts`) shows of a call's conversation, when not all of it as it
+   * was sent: a task check's listing keeps no task text (taskcheck/ledger.ts). Absent: as sent.
+   */
+  kept?: (conversation: LlmConversation) => LlmConversation;
 }
 
 /** A call as it was sent, which is what its row is made of besides the outcome. */
@@ -510,7 +515,12 @@ export function reviewSender(
       costMicroUsd: outcome.costMicroUsd,
       durationMs,
       ...(deps.settings.storePrompts
-        ? { stored: { conversation: sent.conversation, turn: outcome.turn } }
+        ? {
+            stored: {
+              conversation: deps.kept ? deps.kept(sent.conversation) : sent.conversation,
+              turn: outcome.turn,
+            },
+          }
         : {}),
     });
     deps.logger?.info(
