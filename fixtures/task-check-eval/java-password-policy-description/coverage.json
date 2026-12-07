@@ -1,0 +1,7 @@
+{
+  "src/main/java/dev/acme/auth/PasswordPolicy.java": {
+    "covered": [[9, 9], [12, 13], [15, 16], [18, 18]],
+    "uncovered": [],
+    "branches": [[12, 2, 2], [15, 2, 2]]
+  }
+}

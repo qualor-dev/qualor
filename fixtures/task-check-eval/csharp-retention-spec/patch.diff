@@ -1,0 +1,60 @@
+diff --git a/src/Retention.cs b/src/Retention.cs
+new file mode 100644
+--- /dev/null
++++ b/src/Retention.cs
+@@ -0,0 +1,26 @@
++namespace Storage;
++
++public sealed record StoredFile(string Path, DateTimeOffset UploadedAt, bool LegalHold);
++
++public static class Retention
++{
++    public static readonly TimeSpan KeepFor = TimeSpan.FromDays(90);
++
++    /// <summary>The files the nightly job deletes: older than 90 days and not under legal hold.</summary>
++    public static IReadOnlyList<StoredFile> Expired(IEnumerable<StoredFile> files, DateTimeOffset now)
++    {
++        var expired = new List<StoredFile>();
++        foreach (var file in files)
++        {
++            if (file.LegalHold)
++            {
++                continue;
++            }
++            if (now - file.UploadedAt > KeepFor)
++            {
++                expired.Add(file);
++            }
++        }
++        return expired;
++    }
++}
+diff --git a/tests/RetentionTests.cs b/tests/RetentionTests.cs
+new file mode 100644
+--- /dev/null
++++ b/tests/RetentionTests.cs
+@@ -0,0 +1,24 @@
++using Storage;
++using Xunit;
++
++namespace Storage.Tests;
++
++public class RetentionTests
++{
++    private static readonly DateTimeOffset Now = new(2026, 6, 30, 2, 0, 0, TimeSpan.Zero);
++
++    [Fact]
++    public void Deletes_files_older_than_90_days()
++    {
++        var old = new StoredFile("a.pdf", Now.AddDays(-91), false);
++        var recent = new StoredFile("b.pdf", Now.AddDays(-89), false);
++        Assert.Equal(new[] { old }, Retention.Expired(new[] { old, recent }, Now));
++    }
++
++    [Fact(Skip = "needs the legal hold fixtures from the compliance team")]
++    public void Held_files_are_kept()
++    {
++        var held = new StoredFile("c.pdf", Now.AddDays(-400), true);
++        Assert.Empty(Retention.Expired(new[] { held }, Now));
++    }
++}

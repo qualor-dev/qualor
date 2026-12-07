@@ -1,0 +1,58 @@
+diff --git a/src/ProductFilter.cs b/src/ProductFilter.cs
+new file mode 100644
+--- /dev/null
++++ b/src/ProductFilter.cs
+@@ -0,0 +1,20 @@
++namespace Catalog;
++
++public sealed record Product(string Name, string Category, int PriceCents);
++
++public static class ProductFilter
++{
++    public static IEnumerable<Product> Apply(IEnumerable<Product> products, string? text, string? category)
++    {
++        var result = products;
++        if (!string.IsNullOrWhiteSpace(text))
++        {
++            result = result.Where(p => p.Name.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase));
++        }
++        if (!string.IsNullOrEmpty(category))
++        {
++            result = result.Where(p => p.Category == category);
++        }
++        return result;
++    }
++}
+diff --git a/tests/ProductFilterTests.cs b/tests/ProductFilterTests.cs
+new file mode 100644
+--- /dev/null
++++ b/tests/ProductFilterTests.cs
+@@ -0,0 +1,28 @@
++using Catalog;
++using Xunit;
++
++namespace Catalog.Tests;
++
++public class ProductFilterTests
++{
++    private static readonly Product[] Products =
++    {
++        new("Garden Hose", "garden", 1500),
++        new("Hose Clamp", "tools", 300),
++        new("Rake", "garden", 1200),
++    };
++
++    [Fact]
++    public void Text_matches_the_name_in_any_case()
++    {
++        var found = ProductFilter.Apply(Products, "hose", null).Select(p => p.Name);
++        Assert.Equal(new[] { "Garden Hose", "Hose Clamp" }, found);
++    }
++
++    [Fact]
++    public void Category_narrows_the_result()
++    {
++        var found = ProductFilter.Apply(Products, "hose", "garden").Select(p => p.Name);
++        Assert.Equal(new[] { "Garden Hose" }, found);
++    }
++}

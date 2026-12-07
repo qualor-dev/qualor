@@ -1,0 +1,31 @@
+{
+  "language": "java",
+  "style": "acceptance",
+  "task": {
+    "source": "azure",
+    "key": "#4410",
+    "title": "Order status moves",
+    "text": "Orders change status in several places, and some of the changes are nonsense. This item puts the rules in one place.\n\nAcceptance criteria\n1. An order moves from NEW to PAID to SHIPPED. Any other move is refused with an error.\n2. A cancelled order cannot be shipped; the test `cancelledOrderCannotBeShipped` shows it.\n3. Every move is written to the order's audit log."
+  },
+  "tests": [
+    "src/test/java/dev/acme/orders/OrderTest.java"
+  ],
+  "truth": [
+    {
+      "quote": "An order moves from NEW to PAID to SHIPPED. Any other move is refused with an error.",
+      "status": "tested",
+      "test": "followsNewPaidShippedAndRefusesOtherMoves"
+    },
+    {
+      "quote": "A cancelled order cannot be shipped; the test `cancelledOrderCannotBeShipped` shows it.",
+      "status": "done_no_test",
+      "seeded": "named_test_missing"
+    },
+    {
+      "quote": "Every move is written to the order's audit log.",
+      "status": "done_no_test",
+      "test": "everyMoveIsWrittenToTheAuditLog",
+      "seeded": "test_not_run"
+    }
+  ]
+}

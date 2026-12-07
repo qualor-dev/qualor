@@ -1,0 +1,36 @@
+{
+  "language": "csharp",
+  "style": "checklist",
+  "task": {
+    "source": "github",
+    "key": "#58",
+    "title": "Shopping cart basics",
+    "text": "Start the cart so checkout has something to read.\n\n- [ ] Adding a product that is already in the cart raises its quantity instead of adding a second line.\n- [ ] A quantity below 1 is refused with an `ArgumentException`.\n- [ ] The total is the sum of unit price times quantity, in cents.\n- [ ] A cart keeps its lines when the user signs in."
+  },
+  "tests": [
+    "tests/CartTests.cs"
+  ],
+  "truth": [
+    {
+      "quote": "Adding a product that is already in the cart raises its quantity instead of adding a second line.",
+      "status": "tested",
+      "test": "Adding_the_same_sku_twice_makes_one_line",
+      "seeded": "tested"
+    },
+    {
+      "quote": "A quantity below 1 is refused with an `ArgumentException`.",
+      "status": "tested",
+      "test": "A_quantity_of_zero_is_refused"
+    },
+    {
+      "quote": "The total is the sum of unit price times quantity, in cents.",
+      "status": "tested",
+      "test": "Total_is_the_sum_of_unit_price_times_quantity"
+    },
+    {
+      "quote": "A cart keeps its lines when the user signs in.",
+      "status": "not_found",
+      "seeded": "missing"
+    }
+  ]
+}

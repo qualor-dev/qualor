@@ -1,0 +1,40 @@
+{
+  "language": "csharp",
+  "style": "acceptance",
+  "task": {
+    "source": "jira",
+    "key": "CRM-905",
+    "title": "Store phone numbers in one format",
+    "text": "As a support agent I want all phone numbers stored the same way, so that a search for a number finds every customer who has it.\n\nAcceptance criteria\n1. A number typed with spaces, dashes or brackets is stored as `+` and digits only.\n2. A number without a country code gets the country code of the customer's market, and a leading zero is dropped.\n3. Text that is not a phone number is refused.\n4. An extension typed after the number, as in `+358 40 123 4567 ext. 12`, is kept in a separate field.\n5. The test `Rejects_numbers_with_letters` shows that letters are refused."
+  },
+  "tests": [
+    "tests/PhoneNumberTests.cs"
+  ],
+  "truth": [
+    {
+      "quote": "A number typed with spaces, dashes or brackets is stored as `+` and digits only.",
+      "status": "tested",
+      "test": "Keeps_an_international_number_and_drops_the_formatting"
+    },
+    {
+      "quote": "A number without a country code gets the country code of the customer's market, and a leading zero is dropped.",
+      "status": "tested",
+      "test": "Adds_the_default_country_code_and_drops_the_leading_zero"
+    },
+    {
+      "quote": "Text that is not a phone number is refused.",
+      "status": "tested",
+      "test": "Text_that_is_not_a_number_gives_null"
+    },
+    {
+      "quote": "An extension typed after the number, as in `+358 40 123 4567 ext. 12`, is kept in a separate field.",
+      "status": "partly_done",
+      "seeded": "partly"
+    },
+    {
+      "quote": "The test `Rejects_numbers_with_letters` shows that letters are refused.",
+      "status": "done_no_test",
+      "seeded": "named_test_missing"
+    }
+  ]
+}

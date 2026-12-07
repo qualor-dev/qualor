@@ -1,0 +1,41 @@
+diff --git a/server.go b/server.go
+--- a/server.go
++++ b/server.go
+@@ -6,9 +6,17 @@
+ func Routes() http.Handler {
+ 	mux := http.NewServeMux()
+ 	mux.HandleFunc("/items", listItems)
++	mux.HandleFunc("/version", showVersion)
+ 	return mux
+ }
+ 
+ func listItems(w http.ResponseWriter, r *http.Request) {
+ 	w.Write([]byte("[]"))
+ }
++
++// Version is set at build time.
++var Version = "dev"
++
++func showVersion(w http.ResponseWriter, r *http.Request) {
++	w.Write([]byte(Version))
++}
+diff --git a/server_test.go b/server_test.go
+new file mode 100644
+--- /dev/null
++++ b/server_test.go
+@@ -0,0 +1,15 @@
++package api
++
++import (
++	"net/http/httptest"
++	"testing"
++)
++
++func TestVersionEndpointAnswersWithTheVersion(t *testing.T) {
++	Version = "1.4.2"
++	rec := httptest.NewRecorder()
++	Routes().ServeHTTP(rec, httptest.NewRequest("GET", "/version", nil))
++	if rec.Body.String() != "1.4.2" {
++		t.Fatalf("got %q", rec.Body.String())
++	}
++}

@@ -1,0 +1,61 @@
+diff --git a/batch.go b/batch.go
+new file mode 100644
+--- /dev/null
++++ b/batch.go
+@@ -0,0 +1,22 @@
++package jobs
++
++import "errors"
++
++// MaxBatch is the most items one batch may hold.
++const MaxBatch = 500
++
++// Split cuts items into batches of at most size items each, in their original order.
++func Split(items []string, size int) ([][]string, error) {
++	if size < 1 || size > MaxBatch {
++		return nil, errors.New("jobs: the batch size must be from 1 to 500")
++	}
++	var batches [][]string
++	for start := 0; start < len(items); start += size {
++		end := start + size
++		if end > len(items) {
++			end = len(items)
++		}
++		batches = append(batches, items[start:end])
++	}
++	return batches, nil
++}
+diff --git a/batch_test.go b/batch_test.go
+new file mode 100644
+--- /dev/null
++++ b/batch_test.go
+@@ -0,0 +1,29 @@
++package jobs
++
++import (
++	"reflect"
++	"testing"
++)
++
++func TestSplitKeepsTheOrderAndTheRemainderLast(t *testing.T) {
++	got, err := Split([]string{"a", "b", "c", "d", "e"}, 2)
++	want := [][]string{{"a", "b"}, {"c", "d"}, {"e"}}
++	if err != nil || !reflect.DeepEqual(got, want) {
++		t.Fatalf("got %v %v", got, err)
++	}
++}
++
++func TestSplitRefusesASizeOutsideOneToFiveHundred(t *testing.T) {
++	for _, size := range []int{0, -1, 501} {
++		if _, err := Split([]string{"a"}, size); err == nil {
++			t.Fatalf("size %d was accepted", size)
++		}
++	}
++}
++
++func TestSplitOfNothingIsNothing(t *testing.T) {
++	got, err := Split(nil, 10)
++	if err != nil || len(got) != 0 {
++		t.Fatalf("got %v %v", got, err)
++	}
++}

@@ -1,0 +1,45 @@
+diff --git a/src/main/java/dev/acme/shop/Coupon.java b/src/main/java/dev/acme/shop/Coupon.java
+--- a/src/main/java/dev/acme/shop/Coupon.java
++++ b/src/main/java/dev/acme/shop/Coupon.java
+@@ -3,7 +3,15 @@
+ import java.time.LocalDate;
+ 
+ public record Coupon(String code, int percentOff, LocalDate expires) {
+-  public int discountOf(int priceCents) {
++  /** A coupon is valid on its last day and not after it. */
++  public boolean isValidOn(LocalDate day) {
++    return !day.isAfter(expires);
++  }
++
++  public int discountOf(int priceCents, LocalDate day) {
++    if (!isValidOn(day)) {
++      return 0;
++    }
+     return priceCents * percentOff / 100;
+   }
+ }
+diff --git a/src/test/java/dev/acme/shop/CouponTest.java b/src/test/java/dev/acme/shop/CouponTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/dev/acme/shop/CouponTest.java
+@@ -0,0 +1,20 @@
++package dev.acme.shop;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++import java.time.LocalDate;
++import org.junit.jupiter.api.Test;
++
++class CouponTest {
++  private final Coupon coupon = new Coupon("SPRING", 10, LocalDate.of(2026, 4, 30));
++
++  @Test
++  void expiredCouponGivesNoDiscount() {
++    assertEquals(0, coupon.discountOf(2_000, LocalDate.of(2026, 5, 1)));
++  }
++
++  @Test
++  void couponStillWorksOnItsLastDay() {
++    assertEquals(200, coupon.discountOf(2_000, LocalDate.of(2026, 4, 30)));
++  }
++}

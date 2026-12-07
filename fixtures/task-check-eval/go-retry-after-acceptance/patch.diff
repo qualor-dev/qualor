@@ -1,0 +1,70 @@
+diff --git a/retry.go b/retry.go
+new file mode 100644
+--- /dev/null
++++ b/retry.go
+@@ -0,0 +1,25 @@
++package fetch
++
++import (
++	"net/http"
++	"strconv"
++	"time"
++)
++
++// RetryDelay says how long to wait before asking again after a response, and whether to ask again.
++// A 429 or a 503 with a Retry-After in seconds is waited out, up to maxWait. A date is not parsed yet: the wait is then one second.
++func RetryDelay(resp *http.Response, maxWait time.Duration) (time.Duration, bool) {
++	if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable {
++		return 0, false
++	}
++	header := resp.Header.Get("Retry-After")
++	seconds, err := strconv.Atoi(header)
++	if err != nil || seconds < 0 {
++		return time.Second, true
++	}
++	wait := time.Duration(seconds) * time.Second
++	if wait > maxWait {
++		return maxWait, true
++	}
++	return wait, true
++}
+diff --git a/retry_test.go b/retry_test.go
+new file mode 100644
+--- /dev/null
++++ b/retry_test.go
+@@ -0,0 +1,35 @@
++package fetch
++
++import (
++	"net/http"
++	"testing"
++	"time"
++)
++
++func response(status int, retryAfter string) *http.Response {
++	h := http.Header{}
++	if retryAfter != "" {
++		h.Set("Retry-After", retryAfter)
++	}
++	return &http.Response{StatusCode: status, Header: h}
++}
++
++func TestWaitsForRetryAfterOnA429(t *testing.T) {
++	wait, again := RetryDelay(response(429, "7"), time.Minute)
++	if !again || wait != 7*time.Second {
++		t.Fatalf("got %v %v", wait, again)
++	}
++}
++
++func TestNeverWaitsLongerThanTheCap(t *testing.T) {
++	wait, again := RetryDelay(response(503, "600"), 30*time.Second)
++	if !again || wait != 30*time.Second {
++		t.Fatalf("got %v %v", wait, again)
++	}
++}
++
++func TestOtherStatusesAreNotRetried(t *testing.T) {
++	if _, again := RetryDelay(response(404, ""), time.Minute); again {
++		t.Fatal("a 404 must not be retried")
++	}
++}

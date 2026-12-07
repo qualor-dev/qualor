@@ -1,0 +1,40 @@
+{
+  "language": "go",
+  "style": "checklist",
+  "task": {
+    "source": "gitlab",
+    "key": "#19",
+    "title": "A ring buffer for the last readings",
+    "text": "The dashboard only needs the last few sensor readings. A small ring buffer will do.\n\n- [ ] `New(n)` makes a buffer that keeps the last `n` values, and `n` below 1 is refused.\n- [ ] Pushing into a full buffer drops the oldest value.\n- [ ] `Values()` returns the kept values oldest first, also while the buffer is not yet full.\n- [ ] Pushing is safe from several goroutines at once.\n- [ ] A `Reset()` empties the buffer."
+  },
+  "tests": [
+    "ring_test.go"
+  ],
+  "truth": [
+    {
+      "quote": "`New(n)` makes a buffer that keeps the last `n` values, and `n` below 1 is refused.",
+      "status": "done_no_test",
+      "seeded": "no_test"
+    },
+    {
+      "quote": "Pushing into a full buffer drops the oldest value.",
+      "status": "tested",
+      "test": "TestKeepsOnlyTheLastNValues",
+      "seeded": "tested"
+    },
+    {
+      "quote": "`Values()` returns the kept values oldest first, also while the buffer is not yet full.",
+      "status": "tested",
+      "test": "TestValuesBeforeTheBufferIsFull"
+    },
+    {
+      "quote": "Pushing is safe from several goroutines at once.",
+      "status": "not_found",
+      "seeded": "missing"
+    },
+    {
+      "quote": "A `Reset()` empties the buffer.",
+      "status": "not_found"
+    }
+  ]
+}

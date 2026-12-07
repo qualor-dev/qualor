@@ -1,0 +1,21 @@
+{
+  "language": "java",
+  "style": "vague",
+  "task": {
+    "source": "gitlab",
+    "key": "#77",
+    "title": "Expired coupons",
+    "text": "An expired coupon must not give a discount."
+  },
+  "tests": [
+    "src/test/java/dev/acme/shop/CouponTest.java"
+  ],
+  "truth": [
+    {
+      "quote": "An expired coupon must not give a discount.",
+      "status": "tested",
+      "test": "expiredCouponGivesNoDiscount",
+      "seeded": "tested"
+    }
+  ]
+}

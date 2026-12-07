@@ -1,0 +1,70 @@
+diff --git a/src/Cart.cs b/src/Cart.cs
+new file mode 100644
+--- /dev/null
++++ b/src/Cart.cs
+@@ -0,0 +1,28 @@
++namespace Shop;
++
++public sealed record Line(string Sku, int UnitCents, int Quantity);
++
++public sealed class Cart
++{
++    private readonly List<Line> lines = new();
++
++    public IReadOnlyList<Line> Lines => lines;
++
++    public void Add(Line line)
++    {
++        if (line.Quantity <= 0)
++        {
++            throw new ArgumentException("The quantity must be at least 1.");
++        }
++        var existing = lines.FindIndex(l => l.Sku == line.Sku);
++        if (existing >= 0)
++        {
++            var old = lines[existing];
++            lines[existing] = old with { Quantity = old.Quantity + line.Quantity };
++            return;
++        }
++        lines.Add(line);
++    }
++
++    public int TotalCents() => lines.Sum(l => l.UnitCents * l.Quantity);
++}
+diff --git a/tests/CartTests.cs b/tests/CartTests.cs
+new file mode 100644
+--- /dev/null
++++ b/tests/CartTests.cs
+@@ -0,0 +1,32 @@
++using Shop;
++using Xunit;
++
++namespace Shop.Tests;
++
++public class CartTests
++{
++    [Fact]
++    public void Adding_the_same_sku_twice_makes_one_line()
++    {
++        var cart = new Cart();
++        cart.Add(new Line("A-1", 250, 1));
++        cart.Add(new Line("A-1", 250, 2));
++        var line = Assert.Single(cart.Lines);
++        Assert.Equal(3, line.Quantity);
++    }
++
++    [Fact]
++    public void Total_is_the_sum_of_unit_price_times_quantity()
++    {
++        var cart = new Cart();
++        cart.Add(new Line("A-1", 250, 2));
++        cart.Add(new Line("B-2", 100, 1));
++        Assert.Equal(600, cart.TotalCents());
++    }
++
++    [Fact]
++    public void A_quantity_of_zero_is_refused()
++    {
++        Assert.Throws<ArgumentException>(() => new Cart().Add(new Line("A-1", 250, 0)));
++    }
++}

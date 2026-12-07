@@ -1,0 +1,72 @@
+diff --git a/src/main/java/dev/acme/api/RateLimiter.java b/src/main/java/dev/acme/api/RateLimiter.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/dev/acme/api/RateLimiter.java
+@@ -0,0 +1,33 @@
++package dev.acme.api;
++
++import java.util.function.LongSupplier;
++
++/** Lets a client make at most `limit` calls in each window of `windowMs` milliseconds. */
++public final class RateLimiter {
++  private final int limit;
++  private final long windowMs;
++  private final LongSupplier clock;
++  private long windowStart;
++  private int used;
++
++  public RateLimiter(int limit, long windowMs, LongSupplier clock) {
++    this.limit = limit;
++    this.windowMs = windowMs;
++    this.clock = clock;
++    this.windowStart = clock.getAsLong();
++  }
++
++  /** Returns 0 when the call may go ahead, otherwise the milliseconds until the window ends. */
++  public synchronized long tryAcquire() {
++    long now = clock.getAsLong();
++    if (now - windowStart >= windowMs) {
++      windowStart = now;
++      used = 0;
++    }
++    if (used < limit) {
++      used++;
++      return 0;
++    }
++    return windowStart + windowMs - now;
++  }
++}
+diff --git a/src/test/java/dev/acme/api/RateLimiterTest.java b/src/test/java/dev/acme/api/RateLimiterTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/dev/acme/api/RateLimiterTest.java
+@@ -0,0 +1,29 @@
++package dev.acme.api;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++import java.util.concurrent.atomic.AtomicLong;
++import org.junit.jupiter.api.Test;
++
++class RateLimiterTest {
++  private final AtomicLong now = new AtomicLong(1_000);
++
++  @Test
++  void refusesCallsOverTheLimit() {
++    RateLimiter limiter = new RateLimiter(2, 1_000, now::get);
++    assertEquals(0, limiter.tryAcquire());
++    assertEquals(0, limiter.tryAcquire());
++    assertEquals(1_000, limiter.tryAcquire());
++    now.addAndGet(400);
++    assertEquals(600, limiter.tryAcquire());
++  }
++
++  @Test
++  void startsANewWindowWhenTheOldOneEnds() {
++    RateLimiter limiter = new RateLimiter(1, 1_000, now::get);
++    assertEquals(0, limiter.tryAcquire());
++    assertEquals(1_000, limiter.tryAcquire());
++    now.addAndGet(1_000);
++    assertEquals(0, limiter.tryAcquire());
++  }
++}

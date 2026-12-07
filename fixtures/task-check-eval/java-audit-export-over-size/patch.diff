@@ -1,0 +1,68 @@
+diff --git a/src/main/java/dev/acme/audit/AuditExport.java b/src/main/java/dev/acme/audit/AuditExport.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/dev/acme/audit/AuditExport.java
+@@ -0,0 +1,31 @@
++package dev.acme.audit;
++
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardCopyOption;
++import java.time.Instant;
++import java.util.List;
++
++/** Writes the audit trail as comma separated lines. */
++public final class AuditExport {
++  public record Event(Instant at, String actorId, String action) {}
++
++  private AuditExport() {}
++
++  public static String toCsv(List<Event> events) {
++    StringBuilder out = new StringBuilder();
++    for (Event event : events) {
++      out.append(event.at()).append(',').append(event.actorId()).append(',').append(event.action());
++      out.append('\n');
++    }
++    return out.toString();
++  }
++
++  /** Writes next to the target and moves the file into place, so a failure leaves no partial file. */
++  public static void write(Path target, List<Event> events) throws IOException {
++    Path temp = target.resolveSibling(target.getFileName() + ".tmp");
++    Files.writeString(temp, toCsv(events));
++    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
++  }
++}
+diff --git a/src/test/java/dev/acme/audit/AuditExportTest.java b/src/test/java/dev/acme/audit/AuditExportTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/dev/acme/audit/AuditExportTest.java
+@@ -0,0 +1,27 @@
++package dev.acme.audit;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertFalse;
++
++import java.time.Instant;
++import java.util.List;
++import org.junit.jupiter.api.Test;
++
++class AuditExportTest {
++  private final List<AuditExport.Event> events =
++      List.of(
++          new AuditExport.Event(Instant.parse("2026-02-03T04:05:06Z"), "u-17", "user.login"),
++          new AuditExport.Event(Instant.parse("2026-02-03T04:06:00Z"), "u-17", "project.delete"));
++
++  @Test
++  void writesOneLinePerEvent() {
++    assertEquals(
++        "2026-02-03T04:05:06Z,u-17,user.login\n2026-02-03T04:06:00Z,u-17,project.delete\n",
++        AuditExport.toCsv(events));
++  }
++
++  @Test
++  void usesLineFeedEndings() {
++    assertFalse(AuditExport.toCsv(events).contains("\r"));
++  }
++}

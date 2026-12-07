@@ -1,0 +1,39 @@
+{
+  "language": "go",
+  "style": "acceptance",
+  "task": {
+    "source": "azure",
+    "key": "#3075",
+    "title": "Respect Retry-After",
+    "text": "As an operator I want the fetcher to back off when a server asks it to, so that we are not blocked by the partner.\n\nAcceptance criteria\n1. After a 429 or a 503 with a `Retry-After` header in seconds, the fetcher waits that long before the next request.\n2. The wait never exceeds the configured maximum.\n3. A `Retry-After` header that is an HTTP date is understood as well.\n4. Any other status is not retried by this code.\n5. The wait is shown in the job log."
+  },
+  "tests": [
+    "retry_test.go"
+  ],
+  "truth": [
+    {
+      "quote": "After a 429 or a 503 with a `Retry-After` header in seconds, the fetcher waits that long before the next request.",
+      "status": "tested",
+      "test": "TestWaitsForRetryAfterOnA429"
+    },
+    {
+      "quote": "The wait never exceeds the configured maximum.",
+      "status": "tested",
+      "test": "TestNeverWaitsLongerThanTheCap"
+    },
+    {
+      "quote": "A `Retry-After` header that is an HTTP date is understood as well.",
+      "status": "partly_done",
+      "seeded": "partly"
+    },
+    {
+      "quote": "Any other status is not retried by this code.",
+      "status": "tested",
+      "test": "TestOtherStatusesAreNotRetried"
+    },
+    {
+      "quote": "The wait is shown in the job log.",
+      "status": "not_found"
+    }
+  ]
+}

@@ -1,0 +1,99 @@
+diff --git a/src/main/java/dev/acme/orders/AuditLog.java b/src/main/java/dev/acme/orders/AuditLog.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/dev/acme/orders/AuditLog.java
+@@ -0,0 +1,17 @@
++package dev.acme.orders;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** The moves of one order, oldest first. */
++public final class AuditLog {
++  private final List<String> entries = new ArrayList<>();
++
++  public void write(String entry) {
++    entries.add(entry);
++  }
++
++  public List<String> entries() {
++    return entries;
++  }
++}
+diff --git a/src/main/java/dev/acme/orders/Order.java b/src/main/java/dev/acme/orders/Order.java
+--- a/src/main/java/dev/acme/orders/Order.java
++++ b/src/main/java/dev/acme/orders/Order.java
+@@ -1,13 +1,38 @@
+ package dev.acme.orders;
+ 
++import java.util.Map;
++import java.util.Set;
++
+ public final class Order {
++  private static final Map<String, Set<String>> MOVES =
++      Map.of(
++          "NEW", Set.of("PAID", "CANCELLED"),
++          "PAID", Set.of("SHIPPED", "CANCELLED"),
++          "SHIPPED", Set.of(),
++          "CANCELLED", Set.of());
++
++  private final AuditLog log;
+   private String status = "NEW";
+ 
++  public Order() {
++    this(null);
++  }
++
++  public Order(AuditLog log) {
++    this.log = log;
++  }
++
+   public String status() {
+     return status;
+   }
+ 
+-  public void setStatus(String status) {
+-    this.status = status;
++  public void moveTo(String next) {
++    if (!MOVES.get(status).contains(next)) {
++      throw new IllegalStateException("Cannot move from " + status + " to " + next);
++    }
++    if (log != null) {
++      log.write(status + " -> " + next);
++    }
++    status = next;
+   }
+ }
+diff --git a/src/test/java/dev/acme/orders/OrderTest.java b/src/test/java/dev/acme/orders/OrderTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/dev/acme/orders/OrderTest.java
+@@ -0,0 +1,28 @@
++package dev.acme.orders;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertThrows;
++
++import java.util.List;
++import org.junit.jupiter.api.Disabled;
++import org.junit.jupiter.api.Test;
++
++class OrderTest {
++  @Test
++  void followsNewPaidShippedAndRefusesOtherMoves() {
++    Order order = new Order();
++    order.moveTo("PAID");
++    order.moveTo("SHIPPED");
++    assertEquals("SHIPPED", order.status());
++    assertThrows(IllegalStateException.class, () -> new Order().moveTo("SHIPPED"));
++  }
++
++  @Test
++  @Disabled("waiting for the audit log format")
++  void everyMoveIsWrittenToTheAuditLog() {
++    AuditLog log = new AuditLog();
++    Order order = new Order(log);
++    order.moveTo("PAID");
++    assertEquals(List.of("NEW -> PAID"), log.entries());
++  }
++}

@@ -1,0 +1,18 @@
+{
+  "language": "csharp",
+  "style": "vague",
+  "task": {
+    "source": "azure",
+    "key": "#1182",
+    "title": "Session timeout",
+    "text": "Sessions should expire after 30 minutes without activity."
+  },
+  "tests": [],
+  "truth": [
+    {
+      "quote": "Sessions should expire after 30 minutes without activity.",
+      "status": "done_no_test",
+      "seeded": "no_test"
+    }
+  ]
+}

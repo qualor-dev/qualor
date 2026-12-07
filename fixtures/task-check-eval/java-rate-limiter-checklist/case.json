@@ -1,0 +1,35 @@
+{
+  "language": "java",
+  "style": "checklist",
+  "task": {
+    "source": "github",
+    "key": "#212",
+    "title": "Rate limiter for the API client",
+    "text": "Our client hammers the partner API when a job restarts. Add a small limiter in front of it.\n\n- [ ] A client may make at most `limit` calls in each window; further calls in the same window are refused.\n- [ ] The limit and the window length are set when the limiter is created.\n- [ ] A refused call reports how many milliseconds to wait, and the wait is written to the log.\n- [ ] The count starts again from zero when a window ends."
+  },
+  "tests": [
+    "src/test/java/dev/acme/api/RateLimiterTest.java"
+  ],
+  "truth": [
+    {
+      "quote": "A client may make at most `limit` calls in each window; further calls in the same window are refused.",
+      "status": "tested",
+      "test": "refusesCallsOverTheLimit",
+      "seeded": "tested"
+    },
+    {
+      "quote": "The limit and the window length are set when the limiter is created.",
+      "status": "done_no_test"
+    },
+    {
+      "quote": "A refused call reports how many milliseconds to wait, and the wait is written to the log.",
+      "status": "partly_done",
+      "seeded": "partly"
+    },
+    {
+      "quote": "The count starts again from zero when a window ends.",
+      "status": "tested",
+      "test": "startsANewWindowWhenTheOldOneEnds"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "language": "go",
+  "style": "acceptance",
+  "task": {
+    "source": "github",
+    "key": "#143",
+    "title": "Send items in batches",
+    "text": "As a developer I want the sync job to send items in batches, so that one request never carries thousands of items.\n\nAcceptance criteria\n1. The job splits the items into batches of at most the configured size, in their original order.\n2. A batch size below 1 or above 500 is refused with an error.\n3. An empty list of items gives no batches.\n4. The batches are sent one after the other, and the next one is sent only when the previous one is acknowledged.\n5. The p95 latency of a batch stays under 200 ms."
+  },
+  "tests": [
+    "batch_test.go"
+  ],
+  "truth": [
+    {
+      "quote": "The job splits the items into batches of at most the configured size, in their original order.",
+      "status": "tested",
+      "test": "TestSplitKeepsTheOrderAndTheRemainderLast"
+    },
+    {
+      "quote": "A batch size below 1 or above 500 is refused with an error.",
+      "status": "tested",
+      "test": "TestSplitRefusesASizeOutsideOneToFiveHundred"
+    },
+    {
+      "quote": "An empty list of items gives no batches.",
+      "status": "tested",
+      "test": "TestSplitOfNothingIsNothing"
+    },
+    {
+      "quote": "The batches are sent one after the other, and the next one is sent only when the previous one is acknowledged.",
+      "status": "not_found"
+    },
+    {
+      "quote": "The p95 latency of a batch stays under 200 ms.",
+      "status": "cant_check",
+      "seeded": "not_checkable"
+    }
+  ]
+}

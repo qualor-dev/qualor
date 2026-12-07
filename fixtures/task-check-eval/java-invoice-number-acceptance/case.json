@@ -1,0 +1,36 @@
+{
+  "language": "java",
+  "style": "acceptance",
+  "task": {
+    "source": "jira",
+    "key": "FIN-318",
+    "title": "Invoice numbers",
+    "text": "As an accountant I want every invoice to carry a number that is easy to quote, so that a customer and I can find the same document.\n\nAcceptance criteria\n1. A number looks like INV-2026-0007: the year of issue, then a sequence of four digits.\n2. The sequence starts at 1 again in each calendar year.\n3. No two invoices get the same number, even when two are issued at the same moment from two threads.\n4. Issuing a number takes under 10 ms at the 99th percentile."
+  },
+  "tests": [
+    "src/test/java/dev/acme/billing/InvoiceNumbersTest.java"
+  ],
+  "truth": [
+    {
+      "quote": "A number looks like INV-2026-0007: the year of issue, then a sequence of four digits.",
+      "status": "tested",
+      "test": "numbersCarryTheYearAndAFourDigitSequence",
+      "seeded": "tested"
+    },
+    {
+      "quote": "The sequence starts at 1 again in each calendar year.",
+      "status": "tested",
+      "test": "theSequenceRestartsInANewYear"
+    },
+    {
+      "quote": "No two invoices get the same number, even when two are issued at the same moment from two threads.",
+      "status": "done_no_test",
+      "seeded": "no_test"
+    },
+    {
+      "quote": "Issuing a number takes under 10 ms at the 99th percentile.",
+      "status": "cant_check",
+      "seeded": "not_checkable"
+    }
+  ]
+}

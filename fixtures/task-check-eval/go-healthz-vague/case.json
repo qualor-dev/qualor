@@ -1,0 +1,20 @@
+{
+  "language": "go",
+  "style": "vague",
+  "task": {
+    "source": "jira",
+    "key": "OPS-61",
+    "title": "Health check",
+    "text": "The load balancer needs a health check endpoint on the service."
+  },
+  "tests": [
+    "server_test.go"
+  ],
+  "truth": [
+    {
+      "quote": "The load balancer needs a health check endpoint on the service.",
+      "status": "not_found",
+      "seeded": "missing"
+    }
+  ]
+}

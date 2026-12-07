@@ -1,0 +1,7 @@
+{
+  "src/main/java/dev/acme/audit/AuditExport.java": {
+    "covered": [[17, 20], [22, 22]],
+    "uncovered": [[14, 14], [27, 29]],
+    "branches": [[18, 2, 2]]
+  }
+}

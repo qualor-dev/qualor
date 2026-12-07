@@ -1,0 +1,64 @@
+diff --git a/src/main/java/dev/acme/billing/InvoiceNumbers.java b/src/main/java/dev/acme/billing/InvoiceNumbers.java
+new file mode 100644
+--- /dev/null
++++ b/src/main/java/dev/acme/billing/InvoiceNumbers.java
+@@ -0,0 +1,25 @@
++package dev.acme.billing;
++
++import java.time.Clock;
++import java.time.LocalDate;
++
++/** Issues invoice numbers such as INV-2026-0007: the year of issue and a sequence of four digits. */
++public final class InvoiceNumbers {
++  private final Clock clock;
++  private int year;
++  private int sequence;
++
++  public InvoiceNumbers(Clock clock) {
++    this.clock = clock;
++  }
++
++  public synchronized String next() {
++    int thisYear = LocalDate.now(clock).getYear();
++    if (thisYear != year) {
++      year = thisYear;
++      sequence = 0;
++    }
++    sequence++;
++    return String.format("INV-%d-%04d", year, sequence);
++  }
++}
+diff --git a/src/test/java/dev/acme/billing/InvoiceNumbersTest.java b/src/test/java/dev/acme/billing/InvoiceNumbersTest.java
+new file mode 100644
+--- /dev/null
++++ b/src/test/java/dev/acme/billing/InvoiceNumbersTest.java
+@@ -0,0 +1,29 @@
++package dev.acme.billing;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++
++import java.time.Clock;
++import java.time.Instant;
++import java.time.ZoneOffset;
++import org.junit.jupiter.api.Test;
++
++class InvoiceNumbersTest {
++  private static Clock at(String instant) {
++    return Clock.fixed(Instant.parse(instant), ZoneOffset.UTC);
++  }
++
++  @Test
++  void numbersCarryTheYearAndAFourDigitSequence() {
++    InvoiceNumbers numbers = new InvoiceNumbers(at("2026-03-01T10:00:00Z"));
++    assertEquals("INV-2026-0001", numbers.next());
++    assertEquals("INV-2026-0002", numbers.next());
++  }
++
++  @Test
++  void theSequenceRestartsInANewYear() {
++    InvoiceNumbers december = new InvoiceNumbers(at("2026-12-31T23:59:00Z"));
++    assertEquals("INV-2026-0001", december.next());
++    InvoiceNumbers january = new InvoiceNumbers(at("2027-01-01T00:01:00Z"));
++    assertEquals("INV-2027-0001", january.next());
++  }
++}

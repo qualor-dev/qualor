@@ -1,0 +1,37 @@
+{
+  "language": "csharp",
+  "style": "spec",
+  "task": {
+    "source": "gitlab",
+    "key": "#611",
+    "title": "Delete old uploads after 90 days",
+    "text": "Purpose\n\nUploaded files stay on our storage for ever, and the bill grows every month. Customers have also asked us in writing to delete what they sent us after a fixed time. This work item adds a nightly retention job that decides which files are deleted. The deletion itself is already done by the storage service; this item only decides.\n\nBackground\n\nToday a file is removed only when a customer deletes it by hand. About two thirds of the stored bytes belong to files that nobody has opened for more than a year. Legal has agreed that ninety days is long enough for ordinary uploads, and that a file that is part of a dispute must never be deleted until the dispute is closed, whatever its age. The compliance team marks such a file with a legal hold in the admin screen.\n\nTerms\n\n- File: one uploaded document, with its path, the time it was uploaded and a legal hold flag.\n- Age: the time between the upload and the moment the job runs.\n- Expired: a file that is older than the retention period and not under legal hold.\n- Run: one pass of the job over all files.\n\nRules\n\n1. A file is expired when it is older than 90 days, and the job deletes expired files.\n2. A file under legal hold is never deleted, however old it is; the test `Held_files_are_kept` shows it.\n3. Every run writes the number of files it deleted to the log, with the date of the run.\n4. A run over ten million files finishes in under fifteen minutes.\n\nExamples (for illustration only)\n\n| Age in days | Legal hold | Deleted |\n|---|---|---|\n| 12 | no | no |\n| 89 | no | no |\n| 90 | no | no |\n| 91 | no | yes |\n| 400 | no | yes |\n| 91 | yes | no |\n| 400 | yes | no |\n\nA file that is exactly ninety days old is not yet expired: the rule says older than, and the job runs once a night, so the file is deleted on the next night at the latest.\n\nWhy ninety days\n\nSupport has looked at every ticket of the last two years in which a customer asked for an old upload. In almost all of them the file was less than sixty days old, and in none of them was it more than eighty. Ninety days leaves a margin on top of that, and it is the figure that the data protection officer accepted for ordinary uploads.\n\nWhere the code lives\n\nThe decision is a plain function in the storage library, `Storage.Retention`. It has no database access and no clock of its own: the caller passes the files and the time. The nightly job in the worker service reads the files page by page, calls the function for each page and sends the answer to the storage service. The job itself is a follow-up and is not part of this work item.\n\nCompatibility\n\nFiles uploaded before this change have a legal hold flag of false. No migration is needed. The admin screen already shows the flag, and the compliance team already sets it for the files they know about.\n\nRollout\n\nThe job is switched on in three steps. First it runs in a mode that only logs the files it would delete, for two weeks, so that support can look through the list. Then it deletes files uploaded by internal accounts. Last it is switched on for everyone. Each step is a configuration change and needs no release. If support finds a file in the list that should have been kept, the first step is extended until the cause is understood.\n\nWhat is out of scope\n\nThe retention period is the same for every customer in this work item. A period of its own for each customer, a way for a customer to see what will be deleted, and a warning email before the deletion are all wanted, and each of them has its own work item. Backups are not touched either: the storage team removes backups on their own schedule, and the data protection officer has accepted that.\n\nMonitoring\n\nThe number of files deleted in a run is the figure that tells us the job works. A run that deletes nothing for a week while uploads continue is a sign that the job has stopped, and one that deletes ten times the usual number is a sign that something is wrong with the dates. The operations team will build their alerts on the logged number once it is there.\n\nOpen questions\n\nThe compliance team is still working out how a hold is lifted when a dispute ends. Until they have decided, a hold stays until someone removes it by hand. This does not change the rules above."
+  },
+  "tests": [
+    "tests/RetentionTests.cs"
+  ],
+  "truth": [
+    {
+      "quote": "A file is expired when it is older than 90 days, and the job deletes expired files.",
+      "status": "tested",
+      "test": "Deletes_files_older_than_90_days",
+      "seeded": "tested"
+    },
+    {
+      "quote": "A file under legal hold is never deleted, however old it is; the test `Held_files_are_kept` shows it.",
+      "status": "done_no_test",
+      "test": "Held_files_are_kept",
+      "seeded": "test_not_run"
+    },
+    {
+      "quote": "Every run writes the number of files it deleted to the log, with the date of the run.",
+      "status": "not_found",
+      "seeded": "missing"
+    },
+    {
+      "quote": "A run over ten million files finishes in under fifteen minutes.",
+      "status": "cant_check",
+      "seeded": "not_checkable"
+    }
+  ]
+}

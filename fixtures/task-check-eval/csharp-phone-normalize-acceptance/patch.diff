@@ -1,0 +1,71 @@
+diff --git a/src/PhoneNumber.cs b/src/PhoneNumber.cs
+new file mode 100644
+--- /dev/null
++++ b/src/PhoneNumber.cs
+@@ -0,0 +1,36 @@
++using System.Text;
++
++namespace Contacts;
++
++public static class PhoneNumber
++{
++    /// <summary>Turns a phone number as typed into +CC digits, or null when it is not a number.</summary>
++    public static string? Normalize(string input, string defaultCountryCode)
++    {
++        // An extension after the number is read past; it is not kept anywhere yet.
++        var extension = input.IndexOf("ext.", StringComparison.OrdinalIgnoreCase);
++        var number = (extension >= 0 ? input[..extension] : input).Trim();
++        var digits = new StringBuilder();
++        foreach (var c in number)
++        {
++            if (char.IsDigit(c))
++            {
++                digits.Append(c);
++            }
++            else if (c != ' ' && c != '-' && c != '(' && c != ')' && c != '+')
++            {
++                return null;
++            }
++        }
++        if (digits.Length < 7)
++        {
++            return null;
++        }
++        if (number.StartsWith('+'))
++        {
++            return "+" + digits;
++        }
++        var local = digits.ToString().TrimStart('0');
++        return "+" + defaultCountryCode + local;
++    }
++}
+diff --git a/tests/PhoneNumberTests.cs b/tests/PhoneNumberTests.cs
+new file mode 100644
+--- /dev/null
++++ b/tests/PhoneNumberTests.cs
+@@ -0,0 +1,25 @@
++using Contacts;
++using Xunit;
++
++namespace Contacts.Tests;
++
++public class PhoneNumberTests
++{
++    [Fact]
++    public void Keeps_an_international_number_and_drops_the_formatting()
++    {
++        Assert.Equal("+358401234567", PhoneNumber.Normalize("+358 40 123 4567", "49"));
++    }
++
++    [Fact]
++    public void Adds_the_default_country_code_and_drops_the_leading_zero()
++    {
++        Assert.Equal("+4915112345678", PhoneNumber.Normalize("0151 1234 5678", "49"));
++    }
++
++    [Fact]
++    public void Text_that_is_not_a_number_gives_null()
++    {
++        Assert.Null(PhoneNumber.Normalize("call me", "49"));
++    }
++}
