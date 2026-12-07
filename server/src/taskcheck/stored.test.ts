@@ -5,6 +5,7 @@ import {
   OPEN_STATUSES,
   ROW_STATUSES,
   rowCounts,
+  storedRequirementsSchema,
   storedRowSchema,
   type RowStatus,
   type StoredRow,
@@ -42,12 +43,13 @@ describe('stored rows', () => {
     expect(refused({ code: [cite(1, 1), cite(2, 2), cite(3, 3), cite(4, 4)] })).toBe(false);
     expect(refused({ code: [cite(1, 40)] })).toBe(true);
     expect(refused({ code: [cite(1, 41)] })).toBe(false);
-    expect(refused({ reason: 'x'.repeat(300) })).toBe(true);
-    expect(refused({ reason: 'x'.repeat(301) })).toBe(false);
-    expect(storedRowSchema.safeParse(row({ reason: 'x'.repeat(301) })).success).toBe(false);
+    // The schema counts UTF-16 units, so its bound is twice the cap in code points.
+    expect(refused({ reason: 'x'.repeat(600) })).toBe(true);
+    expect(refused({ reason: 'x'.repeat(601) })).toBe(false);
+    expect(storedRowSchema.safeParse(row({ reason: 'x'.repeat(601) })).success).toBe(false);
   });
 
-  it('excerpts over the caps are refused: 20 lines, each of at most 500 code points', () => {
+  it('excerpts over the caps are refused: 20 lines, each of at most 1 000 UTF-16 units', () => {
     const excerpted = (lines: string[]) =>
       storedRowSchema.safeParse(
         row({
@@ -69,6 +71,32 @@ describe('stored rows', () => {
     // The schema counts UTF-16 units: 500 code points outside the BMP take 1 000 of them.
     expect(excerpted(['\u{1F600}'.repeat(MAX_EXCERPT_LINE_CHARS)])).toBe(true);
     expect(excerpted(['x'.repeat(2 * MAX_EXCERPT_LINE_CHARS + 1)])).toBe(false);
+  });
+
+  it('a text, a quote and a reason at their caps in emoji are stored', () => {
+    // The cut is at code points; the schema counts UTF-16 units, so emoji take two each.
+    const emoji = (n: number) => '\u{1F600}'.repeat(n);
+    expect(
+      storedRequirementsSchema.safeParse({
+        items: [{ id: 'r1', task: '', text: emoji(160), quote: emoji(400) }],
+        more: false,
+        dropped: 0,
+        nextId: 2,
+      }).success,
+    ).toBe(true);
+    expect(storedRowSchema.safeParse(row({ reason: emoji(300) })).success).toBe(true);
+    expect(
+      storedRowSchema.safeParse({ ...row(), claim: { ...row().claim, reason: emoji(300) } })
+        .success,
+    ).toBe(true);
+    expect(
+      storedRequirementsSchema.safeParse({
+        items: [{ id: 'r1', task: '', text: 'x'.repeat(321), quote: 'x' }],
+        more: false,
+        dropped: 0,
+        nextId: 2,
+      }).success,
+    ).toBe(false);
   });
 
   it('rowCounts counts by status, and open means done_no_test, partly_done and not_found', () => {
