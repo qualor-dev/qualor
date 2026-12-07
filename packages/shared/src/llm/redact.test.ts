@@ -1007,3 +1007,80 @@ describe('keyBlockLines: the body of a BEGIN line with no END line after it', ()
     ]);
   });
 });
+
+describe('redactText: a secret written in prose (ruling V17)', () => {
+  const SECRET = j('wJalrXUtnFEMI/K7MDENG/', 'bPxRfiCYzK3vN8qP2d');
+  const PASSWORD = j('Tr0ub4dor', '&3xyz');
+
+  describe('a strong name and its colon anywhere in a line', () => {
+    it.each([
+      ['AWS secret', `AWS secret: ${SECRET}`],
+      ['a label of two words', `Use the AWS secret access key: ${SECRET} now`],
+      ['staging password', `Staging password: ${PASSWORD}`],
+      ['after other text', `Use these: aws_secret_access_key: ${SECRET}`],
+      ['a token', `The API token: ${PASSWORD}.`],
+    ])('masks %s', (_name, text) => {
+      const out = redactText(text);
+      expect(out.count).toBe(1);
+      expect(out.text).toContain(REDACTED);
+      expect(out.text).not.toContain(SECRET);
+      expect(out.text).not.toContain(PASSWORD);
+    });
+
+    it.each([
+      'Password: at least 12 characters',
+      'The password: required',
+      'Password: mandatory',
+      'Token: description',
+      'Secret: confidential',
+      'password: string',
+      'function f(token: AccessToken) {}',
+      'The password reset link: https://example.com/reset',
+    ])('leaves policy text and types alone: %s', (text) => {
+      // Mid-line: a line that starts with the name is read by the line-assignment rule.
+      const line = `Note: ${text}`;
+      expect(redactText(line)).toEqual({ text: line, count: 0 });
+    });
+  });
+
+  describe('aws_secret_access_key before white space (the CLI form)', () => {
+    it('masks the value', () => {
+      const out = redactText(`aws configure set aws_secret_access_key ${SECRET}`);
+      expect(out.text).toBe(`aws configure set aws_secret_access_key ${REDACTED}`);
+      expect(out.count).toBe(1);
+    });
+    it('leaves the name in a sentence alone', () => {
+      const text = 'Set the aws_secret_access_key variable before you deploy';
+      expect(redactText(text)).toEqual({ text, count: 0 });
+    });
+  });
+
+  describe('a 40-character secret access key in a text that holds an AWS key ID', () => {
+    it.each([
+      ['in a sentence', `Deploy with the key ${AWS} and ${SECRET}.`],
+      ['alone on a line', `Key ${AWS}\n${SECRET}\nthanks`],
+      ['in backticks', `Key ${AWS} and \`${SECRET}\``],
+    ])('masks it %s', (_name, text) => {
+      const out = redactText(text);
+      expect(out.text).not.toContain(SECRET);
+      expect(out.text).not.toContain(AWS);
+      expect(out.count).toBe(2);
+    });
+
+    it('leaves it alone when the text holds no AWS key ID', () => {
+      const text = `The value is ${SECRET} here`;
+      expect(redactText(text)).toEqual({ text, count: 0 });
+    });
+
+    it.each([
+      ['a git SHA', 'a'.repeat(20) + '0123456789'.repeat(2)],
+      ['a UUID', '0192a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'],
+      ['a word run', 'abcdefghijklmnopqrstuvwxyzabcdefghijklmn'],
+      ['an upper case word run', 'ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN'],
+    ])('leaves %s next to a key ID', (_name, value) => {
+      const out = redactText(`Key ${AWS} and ${value} end`);
+      expect(out.text).toContain(value);
+      expect(out.count).toBe(1);
+    });
+  });
+});

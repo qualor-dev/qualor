@@ -1113,7 +1113,7 @@ function fakeTaskCheckNotice(
     `Task check sends the title and description of the task linked to a merge request to ${provider.host} (${provider.models.join(', ')}), ` +
     `with the code AI review already sends. ` +
     `Qualor reads the task${from} with ${organizationName}'s connections. ` +
-    `It does not read comments or attachments. Secrets in the text are masked.`
+    `It does not read comments or attachments. Keys, tokens and labelled secrets in the text are masked.`
   );
 }
 

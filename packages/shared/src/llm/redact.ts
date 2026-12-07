@@ -66,6 +66,13 @@ const NAME_TAIL =
 
 const NAME = `${SECRET_NAME}${NAME_TAIL}`;
 
+/** The names that say secret without doubt (the ones of {@link STRONG_NAME}), as a pattern's source. */
+const STRONG_WORD =
+  '(?:password|passphrase|passwd|pwd|secret|token|api[_.-]?key|apikey|private[_.-]?key|credential)';
+
+/** Whether a value holds both a letter and a digit: a generated value, not a word of a sentence. */
+const lettersAndDigits = (value: string): boolean => /[A-Za-z]/.test(value) && /\d/.test(value);
+
 /** Prefixes of the token shapes below, for a token the CLI cut short with `…`. */
 const TOKEN_PREFIX =
   '(?:gh[pousr]_|github_pat_|gl(?:pat|dt|rt|ptt|soat|cbt|oas|ft|imt|agent|ffct)-|GR1348941|xox[abposr]-|[sr]k_live_|AIza|sk-|eyJ|qlr_(?:pat|prj)_|npm_|hf_|SG\\.|whsec_|A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA|MII)';
@@ -296,6 +303,31 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
     group: 2,
   },
   {
+    // Ruling V17: a strong name and its `:` anywhere in a line, as in prose (`AWS secret: …`,
+    // `Staging password: …`, `Use these: aws_secret_access_key: …`). The label may go on for two
+    // words (`secret access key:`). Prose says `password: at least 12 characters`, so the value must
+    // be one word of 8 characters or more that mixes letters and digits.
+    id: 'strong-name-colon',
+    pattern: new RegExp(
+      `(${STRONG_WORD}${NAME_TAIL}(?: (?:access|key|secret|token|id|api)){0,2}\\s{0,2}:\\s{1,8})(${VALUE}{8,4096})${VALUE_END}`,
+      'gi',
+    ),
+    group: 2,
+    accept: (s, prefix, next) => unquotedSecret(s, prefix, next) && lettersAndDigits(s),
+    joinable: false,
+  },
+  {
+    // Ruling V17: the CLI form, `aws configure set aws_secret_access_key <value>`.
+    id: 'aws-secret-key-argument',
+    pattern: new RegExp(
+      `(aws[_-]?secret[_-]?access[_-]?key\\s{1,32})(${VALUE}{16,4096})${VALUE_END}`,
+      'gi',
+    ),
+    group: 2,
+    accept: (s, prefix, next) => unquotedSecret(s, prefix, next) && lettersAndDigits(s),
+    joinable: false,
+  },
+  {
     // The short names `pass` and `key` say secret too often to ignore and name other things too
     // often to trust (`key: "user-settings"`, `pass: true`): their value is redacted only when it
     // looks random (see looksRandom).
@@ -345,8 +377,20 @@ function accepted(
   return accept === undefined || accept(secret, group === undefined ? '' : (groups[0] ?? ''), next);
 }
 
-/** Every match of {@link SECRET_PATTERNS} in one line replaced by `«redacted»` (a marker is kept). */
-function redactLine(text: string): { text: string; count: number } {
+/** An AWS access key ID: where it is in a text, a bare secret access key is probably next to it. */
+const AWS_KEY_ID = /(?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}/;
+/** A secret access key on its own: 40 characters of base64 without padding. */
+const AWS_SECRET_KEY = /(?<![A-Za-z0-9/+=])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/g;
+/** Whether a token mixes at least three of lower case, upper case, digits and `/` or `+`. */
+const mixesThreeClasses = (token: string): boolean =>
+  [/[a-z]/, /[A-Z]/, /\d/, /[/+]/].filter((c) => c.test(token)).length >= 3;
+
+/**
+ * Every match of {@link SECRET_PATTERNS} in one line replaced by `«redacted»` (a marker is kept).
+ * `awsKeyInText`: the text holds an AWS key ID, so a token that has the shape of its secret access
+ * key is replaced too (ruling V17; a git SHA, a UUID and a plain word are not that shape).
+ */
+function redactLine(text: string, awsKeyInText = false): { text: string; count: number } {
   let count = 0;
   let out = text;
   for (const p of SECRET_PATTERNS) {
@@ -361,6 +405,13 @@ function redactLine(text: string): { text: string; count: number } {
       const { group } = p;
       if (group === undefined) return REDACTED;
       return groups.map((g, i) => (i === group - 1 ? REDACTED : (g ?? ''))).join('');
+    });
+  }
+  if (awsKeyInText) {
+    out = out.replace(AWS_SECRET_KEY, (token) => {
+      if (!mixesThreeClasses(token)) return token;
+      count += 1;
+      return REDACTED;
     });
   }
   return { text: out, count };
@@ -664,12 +715,13 @@ function redactLines(lines: readonly string[]): { lines: string[]; count: number
     if (!whole[i] && hasGluedSecret(line)) whole[i] = true;
   });
   let count = 0;
+  const awsKeyInText = lines.some((line) => AWS_KEY_ID.test(line));
   const out = lines.map((line, i) => {
     if (whole[i]) {
       if (line !== REDACTED) count += 1;
       return REDACTED;
     }
-    const r = redactLine(line);
+    const r = redactLine(line, awsKeyInText);
     count += r.count;
     return r.text;
   });

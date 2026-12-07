@@ -173,7 +173,7 @@ describe('taskCheckNotice', () => {
         organizationName: 'Acme',
       }),
     ).toBe(
-      "Task check sends the title and description of the task linked to a merge request to llm.acme.example (large-1, small-1), with the code AI review already sends. Qualor reads the task from GitHub and Jira with Acme's connections. It does not read comments or attachments. Secrets in the text are masked.",
+      "Task check sends the title and description of the task linked to a merge request to llm.acme.example (large-1, small-1), with the code AI review already sends. Qualor reads the task from GitHub and Jira with Acme's connections. It does not read comments or attachments. Keys, tokens and labelled secrets in the text are masked.",
     );
   });
 
@@ -186,7 +186,7 @@ describe('taskCheckNotice', () => {
         organizationName: 'Acme',
       }),
     ).toBe(
-      "Task check sends the title and description of the task linked to a merge request to llm.acme.example (large-1), with the code AI review already sends. Qualor reads the task with Acme's connections. It does not read comments or attachments. Secrets in the text are masked.",
+      "Task check sends the title and description of the task linked to a merge request to llm.acme.example (large-1), with the code AI review already sends. Qualor reads the task with Acme's connections. It does not read comments or attachments. Keys, tokens and labelled secrets in the text are masked.",
     );
   });
 });

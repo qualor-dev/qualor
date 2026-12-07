@@ -258,8 +258,11 @@ Whoever switches Task check on confirms this text, which the API returns too:
 
 > Task check sends the title and description of the task linked to a merge request to `<host>`
 > (`<models>`), with the code AI review already sends. Qualor reads the task from `<sources>` with
-> `<organisation>`'s connections. It does not read comments or attachments. Secrets in the text are
-> masked.
+> `<organisation>`'s connections. It does not read comments or attachments. Keys, tokens and
+> labelled secrets in the text are masked.
+
+The masking recognises keys and tokens in known formats and values written after a label such as
+`password:`. A secret written as plain prose may not be recognised, so do not put secrets in tasks.
 
 - `<host>` and `<models>` are the provider's address and its models, as in
   [AI review's warning](./ai-review.md#the-warning).

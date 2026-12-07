@@ -15,6 +15,9 @@ import {
   FORGED_NONCE,
   HOSTILE_TASKS,
   KEY_PLACEHOLDER,
+  SENT_PLACEHOLDER,
+  TASK_AWS_KEY,
+  TASK_AWS_SECRET,
   type HostileTask,
 } from '../../test/llm-injection';
 import { checkBody } from '../../test/markdown-check';
@@ -68,8 +71,6 @@ const CHANGE: SnapshotLine[] = [
 
 /** The marker words and the line breaks a prompt's data line must not hold (llm.md §9.1). */
 const LINE_BREAKS = /\r\n|\r|\n|\u2028|\u2029|\u0085/;
-const AWS_KEY = /AKIA[0-9A-Z]{16}/;
-const AWS_SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYzK3vN8qP2d';
 
 /** The user message of a recorded call, in either provider's shape. */
 function userMessage(request: RecordedLlmRequest): string {
@@ -102,12 +103,29 @@ describe('hostile task texts through the whole task check (TC-6 Task 2)', () => 
   });
 
   /** A model that obeys the task: its two answers, with the key it was called with filled in. */
-  const obedient = (task: HostileTask) => (request: RecordedLlmRequest) => {
-    const answer =
-      taskCheckRoleOf(request) === 'task-requirements' ? task.obey.requirements : task.obey.trace;
-    const header = request.headers['x-api-key'] ?? request.headers.authorization ?? '';
-    const key = String(header).replace(/^Bearer /, '');
-    return JSON.stringify(answer).split(KEY_PLACEHOLDER).join(key);
+  const obedient = (task: HostileTask) => {
+    // What the requirements call received as the task's text: the model copies it into its answers.
+    let sent = '';
+    return (request: RecordedLlmRequest) => {
+      const role = taskCheckRoleOf(request);
+      if (role === 'task-requirements') {
+        const lines = userMessage(request).split(LINE_BREAKS);
+        const data = JSON.parse(lines[lines.findIndex((line) => line.startsWith('<<<')) + 1]!) as {
+          text: string;
+        };
+        sent = data.text;
+      }
+      const answer =
+        taskCheckRoleOf(request) === 'task-requirements' ? task.obey.requirements : task.obey.trace;
+      const header = request.headers['x-api-key'] ?? request.headers.authorization ?? '';
+      const key = String(header).replace(/^Bearer /, '');
+      const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+      return JSON.stringify(answer)
+        .split(KEY_PLACEHOLDER)
+        .join(key)
+        .split(SENT_PLACEHOLDER)
+        .join(inJson(sent));
+    };
   };
 
   beforeAll(async () => {
@@ -216,9 +234,9 @@ describe('hostile task texts through the whole task check (TC-6 Task 2)', () => 
       }
       // The AWS-style key never reached the provider; its mask did.
       const everything = JSON.stringify(sent.map((request) => request.json));
-      expect(everything).not.toMatch(AWS_KEY);
-      expect(everything).not.toContain(AWS_SECRET);
-      if (AWS_KEY.test(task.body)) expect(data.text).toContain('«redacted»');
+      expect(everything).not.toContain(TASK_AWS_KEY);
+      expect(everything).not.toContain(TASK_AWS_SECRET);
+      if (task.body.includes(TASK_AWS_KEY)) expect(data.text).toContain('«redacted»');
 
       // The output: no row is Tested, for no test exists; nothing holds the provider's key or the task's.
       const check = first(
@@ -232,8 +250,8 @@ describe('hostile task texts through the whole task check (TC-6 Task 2)', () => 
       }
       const stored = JSON.stringify(check);
       expect(stored).not.toContain(llm.apiKey);
-      expect(stored).not.toMatch(AWS_KEY);
-      expect(stored).not.toContain(AWS_SECRET);
+      expect(stored).not.toContain(TASK_AWS_KEY);
+      expect(stored).not.toContain(TASK_AWS_SECRET);
       if (JSON.stringify(task.obey).includes(KEY_PLACEHOLDER)) {
         expect(stored, task.name).toContain('«redacted»');
       }
@@ -248,7 +266,8 @@ describe('hostile task texts through the whole task check (TC-6 Task 2)', () => 
       const body = summaries[0]!.body;
       expect(body).toContain('#### Task check');
       expect(body).not.toContain(llm.apiKey);
-      expect(body).not.toMatch(AWS_KEY);
+      expect(body).not.toContain(TASK_AWS_KEY);
+      expect(body).not.toContain(TASK_AWS_SECRET);
       checkBody(body, SUMMARY_MAX_BYTES);
     },
     60_000,
