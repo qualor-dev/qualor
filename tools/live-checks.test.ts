@@ -30,6 +30,22 @@ const VARS = [
   'QUALOR_LIVE_JIRA_TOKEN',
   'QUALOR_LIVE_JIRA_PROJECT',
   'QUALOR_LIVE_AZURE_ENV_FILES',
+  'QUALOR_LIVE_GITHUB_APP_ID',
+  'QUALOR_LIVE_GITHUB_PRIVATE_KEY_FILE',
+  'QUALOR_LIVE_GITHUB_REPO',
+  'QUALOR_LIVE_GITHUB_PR',
+  'QUALOR_LIVE_GITHUB_ISSUE',
+  'QUALOR_LIVE_GITHUB_URL',
+  'QUALOR_LIVE_GITLAB_URL',
+  'QUALOR_LIVE_GITLAB_TOKEN',
+  'QUALOR_LIVE_GITLAB_PROJECT',
+  'QUALOR_LIVE_GITLAB_MR',
+  'QUALOR_LIVE_GITLAB_ISSUE',
+  'QUALOR_LIVE_AZURE_TASK_PR',
+  'QUALOR_LIVE_AZURE_TASK_BUG',
+  'QUALOR_LIVE_JIRA_TASK_KEY',
+  'QUALOR_LIVE_JIRA_EMAIL',
+  'QUALOR_LIVE_JIRA_DEPLOYMENT',
   'QUALOR_RELEASE_TOOLS',
 ];
 
@@ -268,6 +284,108 @@ describe('the live Task check evaluation is never collected by pnpm test or CI',
     for (const file of ci) {
       const text = readFileSync(file, 'utf8');
       expect(text, file).not.toMatch(/QUALOR_LIVE_TASKCHECK|taskcheck-live|taskcheck:live/);
+    }
+  });
+});
+
+/**
+ * Plan TC-6 Task 5 (R9): the live checks of the four task sources read real GitHub, GitLab, Azure
+ * DevOps and Jira with real credentials, so `pnpm test` and CI must never collect them. Their
+ * project exists only when every variable of at least one source is set, and only
+ * `pnpm taskcheck:sources:live` names it.
+ */
+describe('the live checks of the task sources are never collected by pnpm test or CI', () => {
+  const SOURCES_LIVE_FILE = 'tools/taskcheck/sources.live.test.ts';
+  const github = {
+    QUALOR_LIVE_GITHUB_APP_ID: '1',
+    QUALOR_LIVE_GITHUB_PRIVATE_KEY_FILE: 'k.pem',
+    QUALOR_LIVE_GITHUB_REPO: 'o/r',
+    QUALOR_LIVE_GITHUB_PR: '1',
+    QUALOR_LIVE_GITHUB_ISSUE: '2',
+  };
+  const gitlab = {
+    QUALOR_LIVE_GITLAB_URL: 'https://gitlab.invalid',
+    QUALOR_LIVE_GITLAB_TOKEN: 'x',
+    QUALOR_LIVE_GITLAB_PROJECT: 'g/p',
+    QUALOR_LIVE_GITLAB_MR: '1',
+    QUALOR_LIVE_GITLAB_ISSUE: '2',
+  };
+  const azure = {
+    QUALOR_LIVE_AZURE_ENV_FILES: 'a.env',
+    QUALOR_LIVE_AZURE_TASK_PR: 'r/1',
+    QUALOR_LIVE_AZURE_TASK_BUG: '2',
+  };
+  const jira = {
+    QUALOR_LIVE_JIRA_SITE_URL: 'https://x.atlassian.net',
+    QUALOR_LIVE_JIRA_TOKEN: 'x',
+    QUALOR_LIVE_JIRA_PROJECT: 'KEY',
+    QUALOR_LIVE_JIRA_TASK_KEY: 'KEY-1',
+  };
+  const names = (ps: Project[]) => ps.map((p) => p.test.name);
+
+  it('is a project only when every variable of one source is set', async () => {
+    expect(names(await projects({}))).not.toContain('taskcheck-sources-live');
+    // Part of a source's variables, whichever source, is no project.
+    for (const source of [github, gitlab, azure, jira]) {
+      for (const left of Object.keys(source)) {
+        const part = Object.fromEntries(Object.entries(source).filter(([name]) => name !== left));
+        expect(names(await projects(part)), left).not.toContain('taskcheck-sources-live');
+      }
+    }
+    // The variables Jira and Azure checks already had make none without the task ones.
+    expect(
+      names(
+        await projects({ QUALOR_LIVE_AZURE_ENV_FILES: 'a.env', QUALOR_LIVE_JIRA_SITE_URL: 'u' }),
+      ),
+    ).not.toContain('taskcheck-sources-live');
+    for (const source of [github, gitlab, azure, jira]) {
+      const on = await projects(source);
+      expect(on.find((p) => p.test.name === 'taskcheck-sources-live')?.test.include).toEqual([
+        SOURCES_LIVE_FILE,
+      ]);
+      // It adds no other live project.
+      expect(names(on)).not.toContain('taskcheck-live');
+      expect(names(on)).not.toContain('jira-live');
+      expect(names(on)).not.toContain('azure-live');
+    }
+    const all = await projects({ ...github, ...gitlab, ...azure, ...jira });
+    expect(names(all).filter((n) => n === 'taskcheck-sources-live')).toHaveLength(1);
+  });
+
+  it('is excluded from the unit project, and no other pattern reaches it', async () => {
+    expect(SOURCES_LIVE_FILE.endsWith('.live.test.ts')).toBe(true);
+    for (const p of await projects({ ...github, ...gitlab, ...azure, ...jira })) {
+      const include = p.test.include ?? [];
+      if (include.includes('**/*.test.ts')) expect(p.test.exclude).toContain('**/*.live.test.ts');
+      else if (p.test.name !== 'taskcheck-sources-live') {
+        for (const pattern of include) expect(pattern).not.toMatch(/^(\*\*|tools)\//);
+      }
+    }
+  });
+
+  it('runs only through pnpm taskcheck:sources:live, which no CI job calls', () => {
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts['taskcheck:sources:live']).toBe(
+      'vitest run --project taskcheck-sources-live',
+    );
+    for (const [name, script] of Object.entries(pkg.scripts)) {
+      if (name !== 'taskcheck:sources:live') {
+        expect(script, name).not.toMatch(/taskcheck-sources-live|taskcheck:sources:live/);
+      }
+    }
+    const ci = [
+      path.join(root, '.gitlab-ci.yml'),
+      ...readdirSync(path.join(root, '.github', 'workflows')).map((f) =>
+        path.join(root, '.github', 'workflows', f),
+      ),
+    ];
+    for (const file of ci) {
+      const text = readFileSync(file, 'utf8');
+      expect(text, file).not.toMatch(
+        /taskcheck-sources-live|taskcheck:sources:live|QUALOR_LIVE_(GITHUB|GITLAB)_|QUALOR_LIVE_(AZURE|JIRA)_TASK/,
+      );
     }
   });
 });

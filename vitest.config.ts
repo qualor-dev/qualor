@@ -36,6 +36,36 @@ const liveReview =
   (process.env.QUALOR_LIVE_REVIEW_URL ?? '') !== '' &&
   (process.env.QUALOR_LIVE_REVIEW_MODEL ?? '') !== '';
 
+/**
+ * Plan TC-6 Task 5 (R9): the opt-in live checks of the four task sources (`pnpm
+ * taskcheck:sources:live`), at the API level. Never part of `pnpm test` or CI (the unit project
+ * excludes `*.live.test.ts`): the project exists only when every variable of at least one source is
+ * set by hand, and inside it each source's block skips unless its own variables are set.
+ */
+const set = (...names: string[]) => names.every((name) => (process.env[name] ?? '') !== '');
+const liveTaskSources =
+  set(
+    'QUALOR_LIVE_GITHUB_APP_ID',
+    'QUALOR_LIVE_GITHUB_PRIVATE_KEY_FILE',
+    'QUALOR_LIVE_GITHUB_REPO',
+    'QUALOR_LIVE_GITHUB_PR',
+    'QUALOR_LIVE_GITHUB_ISSUE',
+  ) ||
+  set(
+    'QUALOR_LIVE_GITLAB_URL',
+    'QUALOR_LIVE_GITLAB_TOKEN',
+    'QUALOR_LIVE_GITLAB_PROJECT',
+    'QUALOR_LIVE_GITLAB_MR',
+    'QUALOR_LIVE_GITLAB_ISSUE',
+  ) ||
+  set('QUALOR_LIVE_AZURE_ENV_FILES', 'QUALOR_LIVE_AZURE_TASK_PR', 'QUALOR_LIVE_AZURE_TASK_BUG') ||
+  set(
+    'QUALOR_LIVE_JIRA_SITE_URL',
+    'QUALOR_LIVE_JIRA_TOKEN',
+    'QUALOR_LIVE_JIRA_PROJECT',
+    'QUALOR_LIVE_JIRA_TASK_KEY',
+  );
+
 /** 6G: the opt-in check against a real Slack and/or Teams channel (`pnpm chat:live`). */
 const liveChat =
   (process.env.QUALOR_SLACK_WEBHOOK_URL ?? '') !== '' ||
@@ -220,6 +250,18 @@ export default defineConfig({
                 // a slow model. Six hours, TASKCHECK_LIVE_TIMEOUT_MS (taskcheck-live.ts): the run
                 // starts no check that could outlast them, so its report always prints (V27).
                 testTimeout: 21_600_000,
+              },
+            },
+          ]
+        : []),
+      ...(liveTaskSources
+        ? [
+            {
+              test: {
+                name: 'taskcheck-sources-live',
+                include: ['tools/taskcheck/sources.live.test.ts'],
+                // A few calls per source; GitHub mints an installation token first.
+                testTimeout: 300_000,
               },
             },
           ]

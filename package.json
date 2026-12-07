@@ -84,6 +84,7 @@
     "llm:live": "vitest run --project llm-live",
     "review:live": "vitest run --project review-live",
     "taskcheck:live": "vitest run --project taskcheck-live",
+    "taskcheck:sources:live": "vitest run --project taskcheck-sources-live",
     "chat:live": "vitest run --project chat-live",
     "jira:live": "vitest run --project jira-live",
     "fix:live": "vitest run --project fix-live",
