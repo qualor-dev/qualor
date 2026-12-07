@@ -11,6 +11,12 @@ import {
   type AiReviewUsage,
   type AssistantUsage,
 } from './ai-review';
+import {
+  collectTaskCheckUsage,
+  collectTestProtectionUsage,
+  type TaskCheckUsage,
+  type TestProtectionUsage,
+} from './task-check';
 import { collectUsage, type UsageBlocks } from './usage';
 
 /** telemetry.md: one list item, a short lowercase token; anything else is dropped. */
@@ -70,6 +76,10 @@ export interface TelemetryPayloadV3 extends Omit<TelemetryPayloadV2, 'schema' | 
   licensePolicyOrgs: number;
   mergeRequests30d: UsageBlocks['mergeRequests30d'];
   ci: UsageBlocks['ci'];
+  /** 0.19: left out on a day it cannot be counted; the schema stays 3. */
+  taskCheck?: TaskCheckUsage;
+  /** 0.19: as `taskCheck`. */
+  testProtection?: TestProtectionUsage;
 }
 
 export type TelemetryPayload = TelemetryPayloadV1 | TelemetryPayloadV2 | TelemetryPayloadV3;
@@ -91,6 +101,12 @@ export const AI_USE_NOT_COUNTED = 'telemetry sends schema 1: AI use not counted'
 
 /** What the server logs, at debug, when it sends schema 2 because it could not count its usage. */
 export const USAGE_NOT_COUNTED = 'telemetry sends schema 2: feature use not counted';
+
+/** What the server logs, at debug, when it leaves the `taskCheck` block out. */
+export const TASK_CHECK_NOT_COUNTED = 'telemetry leaves out taskCheck: not counted';
+
+/** What the server logs, at debug, when it leaves the `testProtection` block out. */
+export const TEST_PROTECTION_NOT_COUNTED = 'telemetry leaves out testProtection: not counted';
 
 /** Lowercased, deduplicated, sorted, at most 50; a value that is not a short token is dropped. */
 export function cleanList(values: Iterable<string | null | undefined>): string[] {
@@ -179,6 +195,26 @@ async function countUsage(
   }
 }
 
+/** A block of the 0.19 usage, or undefined when its query fails: the block is left out, never zeroed. */
+async function countBlock<T>(
+  deps: CollectDeps,
+  count: () => Promise<T>,
+  message: string,
+): Promise<T | undefined> {
+  try {
+    return await count();
+  } catch (err) {
+    deps.logger?.debug(
+      {
+        component: 'telemetry',
+        errorClass: err instanceof Error ? err.constructor.name : typeof err,
+      },
+      message,
+    );
+    return undefined;
+  }
+}
+
 export async function collectTelemetry(deps: CollectDeps): Promise<TelemetryPayload> {
   const { db } = deps;
   const count = async (query: SQL): Promise<number> =>
@@ -206,6 +242,8 @@ export async function collectTelemetry(deps: CollectDeps): Promise<TelemetryPayl
     llm,
     aiUse,
     usage,
+    taskCheck,
+    testProtection,
   ] = await Promise.all([
     count(sql`SELECT count(*) AS n FROM organizations`),
     count(sql`SELECT count(*) AS n FROM users`),
@@ -228,6 +266,10 @@ export async function collectTelemetry(deps: CollectDeps): Promise<TelemetryPayl
     settings,
     countAiUse(deps, settings),
     countUsage(deps, settings),
+    settings.then((read) =>
+      countBlock(deps, () => collectTaskCheckUsage(db, read), TASK_CHECK_NOT_COUNTED),
+    ),
+    countBlock(deps, () => collectTestProtectionUsage(db), TEST_PROTECTION_NOT_COUNTED),
   ]);
 
   const report: TelemetryPayloadV1 = {
@@ -274,5 +316,12 @@ export async function collectTelemetry(deps: CollectDeps): Promise<TelemetryPayl
   };
   if (usage === null) return v2;
   const { flags, ...blocks } = usage;
-  return { ...v2, schema: 3, features: { ...v2.features, ...flags }, ...blocks };
+  return {
+    ...v2,
+    schema: 3,
+    features: { ...v2.features, ...flags },
+    ...blocks,
+    ...(taskCheck === undefined ? {} : { taskCheck }),
+    ...(testProtection === undefined ? {} : { testProtection }),
+  };
 }

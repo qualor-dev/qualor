@@ -81,7 +81,21 @@ The whole report, as an example:
   "reports30d": { "complianceReady": 4, "complianceFailed": 0, "sonarImport": 1 },
   "licensePolicyOrgs": 1,
   "mergeRequests30d": { "gitlab": 120, "github": 0, "azure": 0 },
-  "ci": { "gitlab": 300, "github": 0, "azure": 0, "other": 10 }
+  "ci": { "gitlab": 300, "github": 0, "azure": 0, "other": 10 },
+  "taskCheck": {
+    "organizations": 1,
+    "checks30d": { "done": 18, "skipped": 4, "failed": 1, "superseded": 2 },
+    "subjects30d": { "github": 10, "gitlab": 5, "azure": 0, "jira": 2, "description": 1 },
+    "rows30d": { "tested": 40, "doneNoTest": 9, "partlyDone": 5, "notFound": 3, "cantCheck": 2 },
+    "checkAgain30d": 3
+  },
+  "testProtection": {
+    "findings30d": {
+      "testRemoved": 0, "testSkipped": 6, "assertionsRemoved": 0,
+      "suppressionAdded": 4, "analysisConfigChanged": 1
+    },
+    "accepted30d": 2
+  }
 }
 ```
 
@@ -104,6 +118,8 @@ The whole report, as an example:
 | `licensePolicyOrgs` | how many organisations have a dependency licence policy. Never the licences in it |
 | `mergeRequests30d` | the analyses of merge requests (GitLab) and pull requests (GitHub, Azure DevOps) in the last 30 days |
 | `ci` | the analyses of the last 30 days that ran in GitLab CI, in GitHub Actions, in Azure Pipelines or elsewhere |
+| `taskCheck` | how Task check is used, in counts only: see the `taskCheck` table |
+| `testProtection` | how often the test protection rules fire and are accepted: see the `testProtection` table |
 | `assistant30d` | the Explain, Suggest triage and Suggest a fix requests people made in the last 30 days. Automatic fix suggestions are not counted |
 
 | `aiReview` field | Meaning |
@@ -122,6 +138,21 @@ The whole report, as an example:
 | `chat` | the active Slack and Teams notifications, and how many of them got a weekly digest in the last 4 weeks. Never a webhook address or time zone |
 | `email` | the mails sent in the last 30 days, in total and by kind (`other` for any kind not listed). Never an address, subject or text |
 
+| `taskCheck` field | Meaning |
+| --- | --- |
+| `organizations` | the organisations that have Task check on, with a consent that covers the model provider set now |
+| `checks30d` | the checks that ended in the last 30 days: done, skipped, failed, or superseded by a newer push |
+| `subjects30d` | the done checks by where their task came from: `github`, `gitlab`, `azure`, `jira`, or `description` when the merge request names no task |
+| `rows30d` | the requirement rows of the done checks, by their answer: tested, done without a test, partly done, not found, can't check |
+| `checkAgain30d` | the checks somebody asked for with **Check again** |
+
+| `testProtection` field | Meaning |
+| --- | --- |
+| `findings30d` | the test protection findings raised in the last 30 days, by rule. `testRemoved` and `assertionsRemoved` stay 0 until those rules ship |
+| `accepted30d` | the test protection findings marked won't fix or false positive in the last 30 days |
+
+Calls of the MCP tool `qualor_task_check` are not counted.
+
 Servers before 0.13.0 send `schema` 1 or 2, without `autoFix30d`, `integrations`, `reports30d`,
 `licensePolicyOrgs`, `mergeRequests30d`, `ci` and the flags `autoFix`, `mcp`, `chat`, `email` and
 `licensePolicy` of `features`. Servers
@@ -130,12 +161,16 @@ before 0.12.0 send `schema` 1, without `aiReview`, `assistant30d` and the `aiRev
 `schema` 1 on a day it cannot count its AI use. It leaves the fields out and never sends a zero in
 their place.
 
+0.19: the optional blocks `taskCheck` and `testProtection`; the schema stays 3. A server that cannot
+count one leaves that block out and sends the rest.
+
 ## What is never sent
 
 Names of users, organisations, projects, repositories or branches, email addresses, URLs and host
 names, model names, the AI provider's address, MCP client names, mail addresses, subjects and
 texts, webhook addresses, the digest time zone, licence policy lists, source code, file paths,
-issues, prompts, model answers and review text, tokens, secrets and the licence key.
+issues, prompts, model answers and review text, a task's key, title or text, the requirements,
+file paths, tokens, secrets and the licence key.
 
 ## Update check
 

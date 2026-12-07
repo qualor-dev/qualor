@@ -8,6 +8,8 @@ import { DEFAULT_LLM_SETTINGS, DISABLED_ORGANIZATION, writeLlmSettings } from '.
 import { VERSION } from '../index';
 import {
   AI_USE_NOT_COUNTED,
+  TASK_CHECK_NOT_COUNTED,
+  TEST_PROTECTION_NOT_COUNTED,
   USAGE_NOT_COUNTED,
   collectTelemetry,
   type CollectDeps,
@@ -260,6 +262,41 @@ describe('telemetry payload (telemetry.md)', () => {
     expect(debug.mock.calls).toEqual([
       [{ component: 'telemetry', errorClass: expect.any(String) }, USAGE_NOT_COUNTED],
     ]);
+  });
+
+  it('a failing Task check collector leaves its block out and logs TASK_CHECK_NOT_COUNTED', async () => {
+    const whole = schemaThree(await collect());
+    const debug = vi.fn();
+    await h.ctx.db.execute(sql`ALTER TABLE task_checks RENAME TO task_checks_away`);
+    let payload: TelemetryPayload;
+    try {
+      payload = await collect({ logger: { debug } });
+    } finally {
+      await h.ctx.db.execute(sql`ALTER TABLE task_checks_away RENAME TO task_checks`);
+    }
+    // Never zeros: the block is gone, and everything else of schema 3 is the same.
+    const rest: Partial<TelemetryPayloadV3> = { ...whole };
+    delete rest.taskCheck;
+    expect(payload).toEqual(rest);
+    expect(debug.mock.calls).toEqual([
+      [{ component: 'telemetry', errorClass: expect.any(String) }, TASK_CHECK_NOT_COUNTED],
+    ]);
+  });
+
+  it('a failing test protection collector leaves its block out and logs TEST_PROTECTION_NOT_COUNTED', async () => {
+    const whole = schemaThree(await collect());
+    const debug = vi.fn();
+    await h.ctx.db.execute(sql`ALTER TABLE rules RENAME TO rules_away`);
+    let payload: TelemetryPayload;
+    try {
+      payload = await collect({ logger: { debug } });
+    } finally {
+      await h.ctx.db.execute(sql`ALTER TABLE rules_away RENAME TO rules`);
+    }
+    const rest: Partial<TelemetryPayloadV3> = { ...whole };
+    delete rest.testProtection;
+    expect(payload).toEqual(rest);
+    expect(debug.mock.calls.filter((c) => c[1] === TEST_PROTECTION_NOT_COUNTED)).toHaveLength(1);
   });
 
   it("the guide's example names every field the report has, and no other", async () => {
