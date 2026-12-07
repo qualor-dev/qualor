@@ -842,6 +842,27 @@ describe('TaskCheckCard', () => {
         await until(fixture, () => reads() > before + 1);
       });
 
+      it('the running message goes once the polls settle on a finished answer', async () => {
+        checks.checkAgain = 'in_progress';
+        const { root, fixture } = await render(done({ canCheckAgain: true }));
+        checks.results[ANALYSIS] = taskCheckResult({ status: 'pending' });
+        againButton(root)!.click();
+        await until(fixture, () => text(root.querySelector('h2')) === 'Task check · Running');
+        checks.results[ANALYSIS] = done({ canCheckAgain: true, commit: 'ffffffffffff' });
+        await until(fixture, () => text(root.querySelector('h2')) === 'Task check');
+        expect(text(root.querySelector('.headline-commit'))).toBe('Checked commit ffffffff');
+        expect(message(root)).toBeNull();
+      });
+
+      it('a refusal on a card that does not run keeps its message while the status stays', async () => {
+        checks.checkAgain = 'limited';
+        const { root, fixture } = await press();
+        expect(message(root)).not.toBeNull();
+        await idle(fixture, 60);
+        expect(text(root.querySelector('h2'))).toBe('Task check');
+        expect(text(message(root))).toContain('Try again in 60 minutes');
+      });
+
       it('a new press clears the message, and a success shows Running', async () => {
         checks.checkAgain = 'no_snapshot';
         const { root, fixture } = await press();

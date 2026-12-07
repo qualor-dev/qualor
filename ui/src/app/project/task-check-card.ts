@@ -111,6 +111,8 @@ export class TaskCheckCard {
   /** How long the server asked to wait before the next read, in ms; 0 when it did not. */
   private asked = 0;
   private destroyed = false;
+  /** The status the card showed last, to see a check settle. */
+  private lastStatus: TaskCheckResult['status'] | null = null;
   /** Polls made for the check that runs, and the failed ones in a row. */
   private readonly polled = signal(0);
   private readonly failures = signal(0);
@@ -245,6 +247,15 @@ export class TaskCheckCard {
     effect(() => {
       this.analysisId();
       untracked(() => this.message.set(null));
+    });
+    // U44: a message of a press (the check already ran) is stale once the check settles.
+    effect(() => {
+      const status = this.status();
+      if (status === null) return;
+      untracked(() => {
+        if (this.lastStatus === 'pending' && status !== 'pending') this.message.set(null);
+        this.lastStatus = status;
+      });
     });
     // R7: while the check runs, read it again after the interval or the server's retry-after, the
     // longer. Each finished poll schedules the next; the timer goes with the card.
