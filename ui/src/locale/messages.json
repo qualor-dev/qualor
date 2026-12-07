@@ -3285,7 +3285,7 @@
     "taskCheck.jira.none": "No Jira project selected",
     "taskCheck.action.change": " Change ",
     "taskCheck.sent.title": "Sent to the provider",
-    "taskCheck.sent.text": " The task's title and description go to {$INTERPOLATION} with the code AI review already sends. Keys, tokens and labelled secrets in the text are masked. ",
+    "taskCheck.sent.text": " The task's title and description go to {$INTERPOLATION} with the code AI review already sends. Text that looks like a key, token or password is masked. ",
     "taskCheck.dialog.title": "Switch on Task check",
     "taskCheck.dialog.projects": "{VAR_PLURAL, plural, =1 {It runs for the one project AI review covers.} other {It runs for the {INTERPOLATION} projects AI review covers.}}",
     "taskCheck.dialog.shown": " The task's title and the requirements Qualor lists from it are shown in the merge request's comment and in Qualor, to everyone who can read them there. ",

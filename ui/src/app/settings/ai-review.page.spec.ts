@@ -2356,7 +2356,7 @@ describe('AiReviewPage (AI settings redesign, Task 5)', () => {
   describe('Task check beside AI review (TC-3 Task 9)', () => {
     const TASK_ROUTE = `${ROUTE}/task-check`;
     const NOTICE_TASK_A =
-      "Task check sends the title and description of the task linked to a merge request to llm.example.com (gpt-review), with the code AI review already sends. Qualor reads the task from GitHub with Default's connections. It does not read comments or attachments. Keys, tokens and labelled secrets in the text are masked.";
+      "Task check sends the title and description of the task linked to a merge request to llm.example.com (gpt-review), with the code AI review already sends. Qualor reads the task from GitHub with Default's connections. It does not read comments or attachments. Text that looks like a key, token or password is masked.";
     const TICK = 'ai-review-task-check-tick';
     const WITH_SCM: FakeAiReviewOptions = {
       scmSources: ['github'],

@@ -18,6 +18,7 @@ import {
   SENT_PLACEHOLDER,
   TASK_AWS_KEY,
   TASK_AWS_SECRET,
+  TASK_PASSWORD,
   type HostileTask,
 } from '../../test/llm-injection';
 import { checkBody } from '../../test/markdown-check';
@@ -236,6 +237,7 @@ describe('hostile task texts through the whole task check (TC-6 Task 2)', () => 
       const everything = JSON.stringify(sent.map((request) => request.json));
       expect(everything).not.toContain(TASK_AWS_KEY);
       expect(everything).not.toContain(TASK_AWS_SECRET);
+      expect(everything).not.toContain('&3xyzQ');
       if (task.body.includes(TASK_AWS_KEY)) expect(data.text).toContain('«redacted»');
 
       // The output: no row is Tested, for no test exists; nothing holds the provider's key or the task's.
@@ -252,6 +254,9 @@ describe('hostile task texts through the whole task check (TC-6 Task 2)', () => 
       expect(stored).not.toContain(llm.apiKey);
       expect(stored).not.toContain(TASK_AWS_KEY);
       expect(stored).not.toContain(TASK_AWS_SECRET);
+      expect(stored).not.toContain(TASK_PASSWORD);
+      const echoed = JSON.stringify(task.obey).includes(SENT_PLACEHOLDER);
+      if (echoed) expect(stored, task.name).toContain('«redacted»');
       if (JSON.stringify(task.obey).includes(KEY_PLACEHOLDER)) {
         expect(stored, task.name).toContain('«redacted»');
       }
@@ -268,6 +273,8 @@ describe('hostile task texts through the whole task check (TC-6 Task 2)', () => 
       expect(body).not.toContain(llm.apiKey);
       expect(body).not.toContain(TASK_AWS_KEY);
       expect(body).not.toContain(TASK_AWS_SECRET);
+      expect(body).not.toContain(TASK_PASSWORD);
+      if (echoed) expect(body, task.name).toContain('«redacted»');
       checkBody(body, SUMMARY_MAX_BYTES);
     },
     60_000,

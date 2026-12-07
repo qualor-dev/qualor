@@ -70,6 +70,27 @@ const NAME = `${SECRET_NAME}${NAME_TAIL}`;
 const STRONG_WORD =
   '(?:password|passphrase|passwd|pwd|secret|token|api[_.-]?key|apikey|private[_.-]?key|credential)';
 
+/** A name or a member chain, maybe with an index or type arguments (`tokens[0]`, `Token$1<T>`). */
+const IDENT_CHAIN =
+  /^[A-Za-z_$][\w$]{0,256}(?:\.[A-Za-z_$][\w$]{0,256}){0,16}(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$/;
+
+/**
+ * Rulings V17, V18: whether the value after a label such as `password:` in prose is a secret. It is
+ * not a placeholder (`<…>`, `${…}`, `{{…}}`, `***`, `xxxxxxxx`), an environment or code reference
+ * (`process.env.X`, `$PASSWORD`, `%PASSWORD%`, `config.password`, `tokens[0]`), a word in brackets,
+ * or a plain word: it holds a digit, or a symbol other than `-`, `.` and `_`. A closing bracket at
+ * its end is the sentence's own (`f(token: AccessToken)`) and does not count as a symbol.
+ */
+function labelledValue(value: string): boolean {
+  if (/^[${%<]/.test(value) || value.includes(REDACTED)) return false;
+  if (ENV_ACCESS.test(value) || PLACEHOLDER.test(value) || /^[*xX.•-]+$/.test(value)) return false;
+  if (/[.[<$]/.test(value) && IDENT_CHAIN.test(value)) return false;
+  // A quote or a backtick around the value is the text's own (`credentials: 'include'`).
+  const bare = value.replace(/[)\]}>]+$/, '').replace(/^["'`]+|["'`]+$/g, '');
+  if (/^[([][\p{L} ]*[)\]]$/u.test(value)) return false;
+  return /[^\p{L}\-._]/u.test(bare);
+}
+
 /** Whether a value holds both a letter and a digit: a generated value, not a word of a sentence. */
 const lettersAndDigits = (value: string): boolean => /[A-Za-z]/.test(value) && /\d/.test(value);
 
@@ -159,6 +180,11 @@ export const URL_AUTHORITY_END = String.raw`\s/\\?#"'` + '`<>';
 function notPort(secret: string): boolean {
   const end = secret.search(/[/\\?#]/);
   return end < 0 || !/^\d{1,5}$/.test(secret.slice(0, end));
+}
+
+/** Whether a text holds an AWS access key ID: a bare secret access key in it is then masked too. */
+export function hasAwsKeyId(text: string): boolean {
+  return AWS_KEY_ID.test(text);
 }
 
 export const SECRET_PATTERNS: readonly SecretPattern[] = [
@@ -303,17 +329,18 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
     group: 2,
   },
   {
-    // Ruling V17: a strong name and its `:` anywhere in a line, as in prose (`AWS secret: …`,
+    // Rulings V17, V18: a strong name and its `:` anywhere in a line, as in prose (`AWS secret: …`,
     // `Staging password: …`, `Use these: aws_secret_access_key: …`). The label may go on for two
-    // words (`secret access key:`). Prose says `password: at least 12 characters`, so the value must
-    // be one word of 8 characters or more that mixes letters and digits.
+    // words (`secret access key:`) and sit in Markdown or Jira emphasis (`**Password:** …`,
+    // `__Password__: …`). The value is the whole run up to white space, a symbol inside it included,
+    // without the one `.`, `,`, `;` or `:` that may end a sentence (see {@link labelledValue}).
     id: 'strong-name-colon',
     pattern: new RegExp(
-      `(${STRONG_WORD}${NAME_TAIL}(?: (?:access|key|secret|token|id|api)){0,2}\\s{0,2}:\\s{1,8})(${VALUE}{8,4096})${VALUE_END}`,
+      `(${STRONG_WORD}${NAME_TAIL}(?: (?:access|key|secret|token|id|api)){0,2}[*_]{0,2}\\s{0,2}:[*_]{0,2}\\s{1,8})(\\S{7,4095}[^\\s.,;:])`,
       'gi',
     ),
     group: 2,
-    accept: (s, prefix, next) => unquotedSecret(s, prefix, next) && lettersAndDigits(s),
+    accept: (s) => labelledValue(s),
     joinable: false,
   },
   {
@@ -702,7 +729,10 @@ function markSplitSecrets(lines: readonly string[], whole: boolean[]): void {
 }
 
 /** Lines of one text or snippet: key blocks, base64 runs and split secrets whole, the rest by pattern. */
-function redactLines(lines: readonly string[]): { lines: string[]; count: number } {
+function redactLines(
+  lines: readonly string[],
+  awsKeyId = false,
+): { lines: string[]; count: number } {
   const size = lines.reduce((n, line) => n + line.length + 1, 0);
   if (size > REDACT_MAX_CHARS) {
     return { lines: lines.map(() => REDACTED), count: lines.length };
@@ -715,7 +745,7 @@ function redactLines(lines: readonly string[]): { lines: string[]; count: number
     if (!whole[i] && hasGluedSecret(line)) whole[i] = true;
   });
   let count = 0;
-  const awsKeyInText = lines.some((line) => AWS_KEY_ID.test(line));
+  const awsKeyInText = awsKeyId || lines.some((line) => AWS_KEY_ID.test(line));
   const out = lines.map((line, i) => {
     if (whole[i]) {
       if (line !== REDACTED) count += 1;
@@ -733,9 +763,12 @@ function redactLines(lines: readonly string[]): { lines: string[]; count: number
  * is kept), private key blocks and secrets split over lines as whole lines; a text over
  * {@link REDACT_MAX_CHARS} becomes one marker. `count` is the number of replacements.
  */
-export function redactText(text: string): { text: string; count: number } {
+export function redactText(
+  text: string,
+  options: { awsKeyId?: boolean } = {},
+): { text: string; count: number } {
   if (text.length > REDACT_MAX_CHARS) return { text: REDACTED, count: 1 };
-  const r = redactLines(text.split('\n'));
+  const r = redactLines(text.split('\n'), options.awsKeyId === true);
   return { text: r.lines.join('\n'), count: r.count };
 }
 

@@ -25,11 +25,11 @@ const A = { host: 'llm.example.com', model: 'gpt-review', models: ['gpt-review']
 const B = { host: 'llm2.example.com:8443', model: 'gpt-next', models: ['gpt-next'] };
 /** The notice for A with GitHub and Jira connected, word for word (design §7.9). */
 const NOTICE_A =
-  "Task check sends the title and description of the task linked to a merge request to llm.example.com (gpt-review), with the code AI review already sends. Qualor reads the task from GitHub and Jira with Default's connections. It does not read comments or attachments. Keys, tokens and labelled secrets in the text are masked.";
+  "Task check sends the title and description of the task linked to a merge request to llm.example.com (gpt-review), with the code AI review already sends. Qualor reads the task from GitHub and Jira with Default's connections. It does not read comments or attachments. Text that looks like a key, token or password is masked.";
 const NOTICE_B =
-  "Task check sends the title and description of the task linked to a merge request to llm2.example.com:8443 (gpt-next), with the code AI review already sends. Qualor reads the task from GitHub and Jira with Default's connections. It does not read comments or attachments. Keys, tokens and labelled secrets in the text are masked.";
+  "Task check sends the title and description of the task linked to a merge request to llm2.example.com:8443 (gpt-next), with the code AI review already sends. Qualor reads the task from GitHub and Jira with Default's connections. It does not read comments or attachments. Text that looks like a key, token or password is masked.";
 const NOTICE_NO_SOURCE =
-  "Task check sends the title and description of the task linked to a merge request to llm.example.com (gpt-review), with the code AI review already sends. Qualor reads the task with Default's connections. It does not read comments or attachments. Keys, tokens and labelled secrets in the text are masked.";
+  "Task check sends the title and description of the task linked to a merge request to llm.example.com (gpt-review), with the code AI review already sends. Qualor reads the task with Default's connections. It does not read comments or attachments. Text that looks like a key, token or password is masked.";
 
 const PAY = { id: '10001', key: 'PAY', name: 'Payments' };
 const WEB = { id: '10002', key: 'WEB', name: 'Web Shop' };
@@ -161,7 +161,7 @@ describe('TaskCheckSection (Task check, TC-3 Task 9)', () => {
     expect(root.querySelector('#task-check-jira-line')).toBeNull();
     expect(button(root, 'Change')).toBeUndefined();
     expect(text(root.querySelector('.setting-row:last-of-type p'))).toBe(
-      "The task's title and description go to llm.example.com with the code AI review already sends. Keys, tokens and labelled secrets in the text are masked.",
+      "The task's title and description go to llm.example.com with the code AI review already sends. Text that looks like a key, token or password is masked.",
     );
   });
 

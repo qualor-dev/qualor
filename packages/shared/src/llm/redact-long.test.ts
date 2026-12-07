@@ -100,3 +100,26 @@ describe('redactLongText (llm.md §5.2, for a text of any length)', () => {
     expect(redactLongText(text)).toEqual({ text, count: 0 });
   });
 });
+
+describe('redactLongText: an AWS key ID flags every window (ruling V18)', () => {
+  const KEY_ID = j('AK', 'IA', 'Z5Q2K7M3N8P4R6T1');
+  const SECRET = j('wJalrXUtnFEMI/K7MDENG/', 'bPxRfiCYzK3vN8qP2d');
+
+  it('masks a bare secret access key far from its key ID, over 200 lines apart', () => {
+    const lines = code(300, 'line');
+    lines[0] = `Deploy with the key ${KEY_ID}`;
+    lines[280] = `and ${SECRET}.`;
+    const out = redactLongText(lines.join('\n'));
+    const masked = out.text.split('\n');
+    expect(masked[0]).toBe(`Deploy with the key ${REDACTED}`);
+    expect(masked[280]).toBe(`and ${REDACTED}.`);
+    expect(out.text).not.toContain(SECRET);
+    expect(out.count).toBe(2);
+  });
+
+  it('leaves the same token alone when no window holds a key ID', () => {
+    const lines = code(300, 'line');
+    lines[280] = `and ${SECRET}.`;
+    expect(redactLongText(lines.join('\n')).text).toBe(lines.join('\n'));
+  });
+});

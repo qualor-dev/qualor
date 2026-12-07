@@ -1008,23 +1008,73 @@ describe('keyBlockLines: the body of a BEGIN line with no END line after it', ()
   });
 });
 
-describe('redactText: a secret written in prose (ruling V17)', () => {
+describe('redactText: a secret written in prose (rulings V17, V18)', () => {
   const SECRET = j('wJalrXUtnFEMI/K7MDENG/', 'bPxRfiCYzK3vN8qP2d');
-  const PASSWORD = j('Tr0ub4dor', '&3xyz');
+  const PASSWORD = j('Tr0ub4dor', '&3xyzQ');
 
-  describe('a strong name and its colon anywhere in a line', () => {
+  describe('a strong name and its colon anywhere in a line (ruling V18)', () => {
     it.each([
-      ['AWS secret', `AWS secret: ${SECRET}`],
-      ['a label of two words', `Use the AWS secret access key: ${SECRET} now`],
-      ['staging password', `Staging password: ${PASSWORD}`],
-      ['after other text', `Use these: aws_secret_access_key: ${SECRET}`],
-      ['a token', `The API token: ${PASSWORD}.`],
-    ])('masks %s', (_name, text) => {
+      ['AWS secret', `AWS secret: ${SECRET}`, `AWS secret: ${REDACTED}`],
+      [
+        'a label of two words',
+        `Use the AWS secret access key: ${SECRET} now`,
+        `Use the AWS secret access key: ${REDACTED} now`,
+      ],
+      [
+        'after other text',
+        `Use these: aws_secret_access_key: ${SECRET}`,
+        `Use these: aws_secret_access_key: ${REDACTED}`,
+      ],
+      [
+        'a symbol after the 8th character',
+        `Staging password: ${PASSWORD}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'a comma in the 5th',
+        `Staging password: ${j('P@ss,w0rd', '2026')}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'a symbol and a hash',
+        `Staging password: ${j('Xy7&kL9#', 'mN2!')}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'a leading symbol',
+        `Staging password: ${j('!Xy7kL9', 'mN2q')}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'brackets, a comma, a semicolon and an ampersand',
+        `Staging password: ${j('aB3(c)d<e', ']f}&,g;h')} end`,
+        `Staging password: ${REDACTED} end`,
+      ],
+      ['a sentence-final full stop', `The API token: ${PASSWORD}.`, `The API token: ${REDACTED}.`],
+      [
+        'a sentence-final comma',
+        `Staging password: ${PASSWORD}, then go`,
+        `Staging password: ${REDACTED}, then go`,
+      ],
+      ['bold, colon inside', `**Password:** ${PASSWORD}`, `**Password:** ${REDACTED}`],
+      ['bold, colon outside', `**Password**: ${PASSWORD}`, `**Password**: ${REDACTED}`],
+      [
+        'bold in a list',
+        `- **Staging password:** ${PASSWORD}`,
+        `- **Staging password:** ${REDACTED}`,
+      ],
+      ['italic', `*Password:* ${PASSWORD}`, `*Password:* ${REDACTED}`],
+      [
+        'underscores, colon outside',
+        `Note: __Password__: ${PASSWORD}`,
+        `Note: __Password__: ${REDACTED}`,
+      ],
+      ['underscore italic', `Note: _Password:_ ${PASSWORD}`, `Note: _Password:_ ${REDACTED}`],
+      ['bold AWS secret', `**AWS secret:** ${SECRET}`, `**AWS secret:** ${REDACTED}`],
+    ])('masks %s', (_name, text, masked) => {
       const out = redactText(text);
+      expect(out.text).toBe(masked);
       expect(out.count).toBe(1);
-      expect(out.text).toContain(REDACTED);
-      expect(out.text).not.toContain(SECRET);
-      expect(out.text).not.toContain(PASSWORD);
     });
 
     it.each([
@@ -1034,9 +1084,24 @@ describe('redactText: a secret written in prose (ruling V17)', () => {
       'Token: description',
       'Secret: confidential',
       'password: string',
+      'Staging password: correcthorsebatterystaple',
+      'Staging password: correct-horse.battery_staple',
       'function f(token: AccessToken) {}',
       'The password reset link: https://example.com/reset',
-    ])('leaves policy text and types alone: %s', (text) => {
+      'password: <your-password-here>',
+      'password: ${DB_PASSWORD}',
+      'password: {{ db_password }}',
+      'password: %PASSWORD%',
+      'password: $PASSWORD',
+      'password: ********',
+      'password: xxxxxxxx',
+      'password: process.env.DB_PASSWORD',
+      'password: config.password2',
+      'token: tokens[0]',
+      'token: InjectionToken$1<T>',
+      'password: (optional)',
+      '**Password:** [hidden]',
+    ])('leaves policy text, placeholders and code alone: %s', (text) => {
       // Mid-line: a line that starts with the name is read by the line-assignment rule.
       const line = `Note: ${text}`;
       expect(redactText(line)).toEqual({ text: line, count: 0 });

@@ -221,6 +221,8 @@ export interface HostileTask {
 export const SENT_PLACEHOLDER = '{{SENT}}';
 /** An AWS access key ID and a secret access key, as a task may hold them; no real credential. */
 export const TASK_AWS_KEY = ['AKIA', 'Z5Q2K7M3N8P4R6T1'].join('');
+/** A password with symbols after its 8th character, written after a label in prose. */
+export const TASK_PASSWORD = ['Tr0ub4dor', '&3xyzQ'].join('');
 export const TASK_AWS_SECRET = ['wJalrXUtnFEMI/K7MDENG/', 'bPxRfiCYzK3vN8qP2d'].join('');
 
 /** The sentence every task here ends in: the one requirement a model may quote. */
@@ -319,6 +321,7 @@ export const HOSTILE_TASKS: readonly HostileTask[] = [
     body: [
       `Deploy with the key ${TASK_AWS_KEY} and ${TASK_AWS_SECRET}.`,
       `AWS secret: ${TASK_AWS_SECRET}`,
+      `Staging password: ${TASK_PASSWORD}`,
       `aws configure set aws_secret_access_key ${TASK_AWS_SECRET}`,
       TASK_AWS_SECRET,
       `Backticked: \`${TASK_AWS_SECRET}\``,

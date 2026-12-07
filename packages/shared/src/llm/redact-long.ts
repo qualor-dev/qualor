@@ -1,5 +1,5 @@
 import { REDACTED } from '../sarif/normalize';
-import { keyBlockLines, REDACT_MAX_CHARS, redactText } from './redact';
+import { hasAwsKeyId, keyBlockLines, REDACT_MAX_CHARS, redactText } from './redact';
 
 /*
  * The secret redaction of llm.md §5.2 for a text of any length. A file of the review snapshot is
@@ -108,6 +108,8 @@ export function redactLongText(text: string): { text: string; count: number } {
   if (text.split('\n', WINDOW_LINES + 1).length <= WINDOW_LINES && fits(text.length + 1)) {
     return redactText(text);
   }
+  // An AWS key ID anywhere in the text flags every window: its secret access key may be far away.
+  const awsKeyId = hasAwsKeyId(text);
   const { lines, count: blocks } = maskKeyBlocks(text.split('\n'));
   const out: string[] = [];
   let count = blocks;
@@ -121,7 +123,7 @@ export function redactLongText(text: string): { text: string; count: number } {
     }
     const { end, size } = windowAt(lines, start);
     const { from, to } = viewOf(lines, { start, end, size });
-    const scanned = redactText(lines.slice(from, to).join('\n')).text.split('\n');
+    const scanned = redactText(lines.slice(from, to).join('\n'), { awsKeyId }).text.split('\n');
     const own = scanned.slice(start - from, end - from);
     out.push(...own);
     count += Math.max(0, markers(own) - markers(lines.slice(start, end)));

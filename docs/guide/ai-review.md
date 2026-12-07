@@ -651,9 +651,10 @@ leaves the CI job:
    ([What is sent, and where](./ai-assistant.md#what-is-sent-and-where)): private keys, cloud and
    SCM tokens, API keys, JSON Web Tokens, passwords in URLs, `Authorization` headers, and values of
    names such as `password`, `secret`, `token` or `api_key`. They catch what no analyzer found, and
-   mask some ordinary text that looks like a secret. They recognise keys and tokens in known
-   formats and values written after a label such as `password:`; a secret written as plain prose may
-   not be recognised, so do not put secrets in titles or descriptions.
+   mask some ordinary text that looks like a secret. Masking recognises keys and tokens in known
+   formats, and values after a label such as `password:` that mix letters with digits or symbols. A
+   plain word used as a password, or a secret written as plain prose, may not be recognised, so do
+   not put secrets in merge request descriptions.
 3. **Removed lines.** The scan read the checkout, but a diff also shows removed lines, and the rules
    files come from where the branch left the target branch. So the scanner runs Gitleaks, with your
    configuration, over those older versions too. If it cannot (Gitleaks is off, or cannot run over
