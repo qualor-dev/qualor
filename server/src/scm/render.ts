@@ -13,6 +13,12 @@ import {
   inlineProse,
   type ReviewSummaryState,
 } from '../review/render';
+import {
+  TASK_CHECK_SECTION_MAX_BYTES,
+  taskCheckSection,
+  type TaskCheckSummaryState,
+} from '../taskcheck/render';
+import { AGENT_PROMPT_MAX_BYTES, agentPromptBlock, promptRowsOf } from './agent-prompt';
 import type { CommitState } from './gitlab/client';
 import {
   codeSpan,
@@ -256,6 +262,13 @@ export interface SummaryInput {
    * {@link PROTECTION_MAX_LINES} within {@link PROTECTION_SECTION_MAX_BYTES} and counts the rest).
    */
   testProtection?: readonly ProtectionLine[];
+  /**
+   * How the Task check of this analysis stands, or null/absent when the comment says nothing of it:
+   * its section follows "Tests in this change" and has up to
+   * {@link TASK_CHECK_SECTION_MAX_BYTES} of the note. Its open requirements also feed the prompt
+   * for an AI agent.
+   */
+  taskCheck?: TaskCheckSummaryState | null;
 }
 
 /** The words that differ between the providers (github.md §6.2). */
@@ -627,27 +640,60 @@ export function summaryBody(input: SummaryInput): string {
   } else if (counts.length > 0) {
     head.push('', `**By severity:** ${counts.join(' · ')}`);
   }
-  // The AI section takes the room the head and the footer without any issue leave, up to its own
-  // bound, and the issue list the rest: the section is whole whenever it can be.
+  // The Task check section and the AI section each take the room the head, the footer without any
+  // issue and the sections before them leave, up to their own bound; the issue list gets the rest,
+  // and the prompt for an agent what is left after that: the sections are whole whenever they can
+  // be, and the prompt is the first part to go.
   const protection = protectionSection(input);
-  const bare = [...head, ...footer(input, words, 0), ...protection];
-  const room = SUMMARY_MAX_BYTES - Buffer.byteLength(bare.join('\n'), 'utf8') - 2; // the blank line
+  const fixed = [...head, ...footer(input, words, 0), ...protection];
+  const roomAfter = (lines: readonly string[]): number =>
+    SUMMARY_MAX_BYTES - Buffer.byteLength(lines.join('\n'), 'utf8') - 2; // the blank line
+  const taskCheck = input.taskCheck ?? null;
+  const taskSection =
+    taskCheck === null
+      ? []
+      : taskCheckSection(
+          taskCheck,
+          vocabulary,
+          input.branchUrl,
+          Math.min(TASK_CHECK_SECTION_MAX_BYTES, roomAfter(fixed)),
+        );
+  const taskTail = taskSection.length === 0 ? [] : ['', ...taskSection];
+  const withTask = [...fixed, ...taskTail];
   const review = input.review ?? null;
   const section =
     review === null
       ? []
-      : aiSummarySection(review, vocabulary, Math.min(AI_SECTION_MAX_BYTES, room));
+      : aiSummarySection(review, vocabulary, Math.min(AI_SECTION_MAX_BYTES, roomAfter(withTask)));
   const tail = section.length === 0 ? [] : ['', ...section];
+  const bare = [...withTask, ...tail];
+  // The findings count only when the review is done and current (R2); the rows only when the check
+  // is (promptRowsOf).
+  const findings = review?.kind === 'done' && review.latest !== false ? review : null;
+  const promptInput = {
+    rows: promptRowsOf(taskCheck),
+    findings: findings?.fixPrompt ?? [],
+    openFindings:
+      findings === null ? 0 : findings.counts.high + findings.counts.medium + findings.counts.low,
+  };
   for (let listed = Math.min(input.topIssues.length, SUMMARY_TOP_ISSUES); listed >= 0; listed--) {
     const list = input.topIssues.slice(0, listed).flatMap(issueItem);
-    const body = [
+    const lines = [
       ...head,
       ...(list.length > 0 ? ['', '#### Most severe new issues', '', ...list] : []),
       ...footer(input, words, listed),
       ...protection,
+      ...taskTail,
       ...tail,
-    ].join('\n');
-    if (Buffer.byteLength(body, 'utf8') <= SUMMARY_MAX_BYTES) return body;
+    ];
+    const body = lines.join('\n');
+    if (Buffer.byteLength(body, 'utf8') > SUMMARY_MAX_BYTES) continue;
+    const prompt = agentPromptBlock(
+      promptInput,
+      vocabulary,
+      Math.min(AGENT_PROMPT_MAX_BYTES, roomAfter(lines)),
+    );
+    return prompt.length === 0 ? body : [...lines, '', ...prompt].join('\n');
   }
   return linesWithinBytes(bare, SUMMARY_MAX_BYTES);
 }

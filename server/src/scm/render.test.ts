@@ -5,6 +5,7 @@ import { safeCodeSpan, safePlainValue } from '@qualor/shared';
 import {
   badSectionLine,
   checkProse,
+  checkTaskCheckLine,
   FIXED_TEXT,
   FORBIDDEN_ANYWHERE,
   outsideCodeSpans,
@@ -12,6 +13,12 @@ import {
   SUMMARY_FIXED_TEXT,
 } from '../../test/markdown-check';
 import { AI_SECTION_MAX_BYTES, aiSummarySection, type ReviewSummaryState } from '../review/render';
+import {
+  TASK_CHECK_HEADING,
+  TASK_CHECK_SECTION_MAX_BYTES,
+  type TaskCheckSummaryState,
+} from '../taskcheck/render';
+import { AGENT_PROMPT_MAX_BYTES, agentPromptBlock, PROMPT_OPEN } from './agent-prompt';
 import {
   codeSpan,
   fixedMarker,
@@ -865,12 +872,24 @@ function checkBody(body: string, maxBytes: number): void {
   expect(body).not.toMatch(FORBIDDEN_ANYWHERE);
   const lines = body.split('\n');
   expect(markerOf(body)).not.toBeNull();
-  // The AI review section holds the model's words too: it is checked as such (its prose, and the
-  // plain text of its prompt block, which is code).
-  const aiSection = lines.indexOf('#### AI review');
-  if (aiSection > 0) expect(badSectionLine(lines.slice(aiSection))).toBeNull();
+  // Each part of the comment is checked as what it holds. The Task check section's lines, one by
+  // one, are read by its own checker. The AI review section and the prompt block after it hold
+  // the model's words too: they are checked as such (its prose, and the plain text of the prompt
+  // block, which is code). The lines before the first section are the analyzers' part.
+  const taskStart = lines.indexOf(TASK_CHECK_HEADING);
+  const aiStart = [lines.indexOf('#### AI review'), lines.indexOf(PROMPT_OPEN)]
+    .filter((index) => index > 0)
+    .reduce((first, index) => Math.min(first, index), lines.length);
+  const firstSection = taskStart > 0 ? Math.min(taskStart, aiStart) : aiStart;
+  if (aiStart < lines.length) expect(badSectionLine(lines.slice(aiStart))).toBeNull();
+  if (taskStart > 0) {
+    for (const line of lines.slice(taskStart, aiStart)) {
+      expect(checkTaskCheckLine(line), line).toBe(true);
+      expect(line, line).not.toMatch(/^\s*\//);
+    }
+  }
   for (const [index, line] of lines.entries()) {
-    if (aiSection > 0 && index >= aiSection) break;
+    if (index >= firstSection) break;
     expect(line, line).not.toMatch(/^\s*\//);
     if (index === 0) continue; // the marker, checked by markerOf above
     // An analyzer's message is the prose that `safeProse` writes: the line after
@@ -2249,13 +2268,30 @@ describe('the AI review section in the summary', () => {
       ),
     })),
   };
-  const sectionOf = (body: string): string => body.slice(body.indexOf('#### AI review'));
-  /** The analyzers' issues the note lists: its numbered items before the AI section. */
+  /** The AI review section: from its heading to the prompt block, which comes after it. */
+  const sectionOf = (body: string): string => {
+    const to = body.indexOf(`\n\n${PROMPT_OPEN}`);
+    return body.slice(body.indexOf('#### AI review'), to < 0 ? undefined : to);
+  };
+  /** The prompt block, the last part of the note; empty when the note has none. */
+  const promptOf = (body: string): string => {
+    const at = body.indexOf(PROMPT_OPEN);
+    return at < 0 ? '' : body.slice(at);
+  };
+  /** The analyzers' issues the note lists: its numbered items before the first section. */
   const listedIssues = (body: string): number => {
-    const end = body.indexOf('#### AI review');
-    const analyzers = end < 0 ? body : body.slice(0, end);
+    const ends = ['#### Task check', '#### AI review', PROMPT_OPEN]
+      .map((tag) => body.indexOf(tag))
+      .filter((at) => at >= 0);
+    const analyzers = ends.length === 0 ? body : body.slice(0, Math.min(...ends));
     return analyzers.split('\n').filter((line) => /^\d+\. /.test(line)).length;
   };
+  /** The prompt block the review's findings make, as the note holds it when it has room. */
+  const REVIEW_PROMPT = agentPromptBlock(
+    { rows: [], findings: REVIEW.fixPrompt, openFindings: 6 },
+    'gitlab',
+    AGENT_PROMPT_MAX_BYTES,
+  ).join('\n');
   const bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
   /** Ten analyzer issues of the largest size, in the widest characters. */
   const bigIssues = Array.from({ length: 10 }, (_, i) => ({
@@ -2275,9 +2311,11 @@ describe('the AI review section in the summary', () => {
     const at = body.indexOf('\n\n#### AI review\n');
     expect(at).toBeGreaterThan(0);
     expect(body.slice(0, at)).toBe(plain);
+    // The prompt block follows the section, after a blank line.
     expect(body.slice(at + 2)).toBe(
-      aiSummarySection(REVIEW, 'gitlab', AI_SECTION_MAX_BYTES).join('\n'),
+      `${aiSummarySection(REVIEW, 'gitlab', AI_SECTION_MAX_BYTES).join('\n')}\n\n${REVIEW_PROMPT}`,
     );
+    expect(sectionOf(body)).not.toContain('Prompt for an AI agent');
     checkBody(body, SUMMARY_MAX_BYTES);
     // Without a review, or with a null one, the summary is what it was.
     expect(summary({ review: null })).toBe(plain);
@@ -2335,16 +2373,17 @@ describe('the AI review section in the summary', () => {
     // The section is whole; the analyzers' issue list gave way.
     const whole = sectionOf(body);
     expect(whole).toBe(aiSummarySection(REVIEW, 'gitlab', AI_SECTION_MAX_BYTES).join('\n'));
-    expect(whole).toContain('<details><summary>Prompt for an AI agent</summary>');
     expect(bytes(whole)).toBeLessThanOrEqual(AI_SECTION_MAX_BYTES);
+    expect(bytes(promptOf(body))).toBeLessThanOrEqual(AGENT_PROMPT_MAX_BYTES);
     const kept = listedIssues(body);
     expect(kept).toBeGreaterThan(0);
     expect(kept).toBeLessThan(10);
     expect(body).toContain(`…and ${500 - kept} more`);
 
-    // As the note fills up (a table of conditions takes the room), the issue list is cut first,
-    // and then the section gives way: its prompt, its walkthrough, the tail of its list of
-    // findings, its verdict, and last all of it.
+    // As the note fills up (a table of conditions takes the room), the prompt block gives way
+    // first: it only ever gets the room the issue list leaves, so the list is the same with or
+    // without a prompt. Then the list is cut, and the section gives way: its walkthrough, the tail
+    // of its list of findings, its verdict, and last all of it.
     /** A gate with `rows` failed conditions: the room the note leaves its AI section. */
     const gateRows = (rows: number): GateResult =>
       gate(
@@ -2360,6 +2399,7 @@ describe('the AI review section in the summary', () => {
     const seen = new Set<string>();
     let previousListed = Infinity;
     let sectionGone = false;
+    let promptShrunk = false;
     for (let rows = 0; rows <= 330; rows += 3) {
       const body = summary({
         gate: gateRows(rows),
@@ -2368,7 +2408,19 @@ describe('the AI review section in the summary', () => {
         review: REVIEW,
       });
       expect(bytes(body), `${rows} rows`).toBeLessThanOrEqual(SUMMARY_MAX_BYTES);
+      expect(bytes(promptOf(body)), `${rows} rows`).toBeLessThanOrEqual(AGENT_PROMPT_MAX_BYTES);
       const listed = listedIssues(body);
+      // The prompt takes no room from the list: without a finding to put in it, the same issues
+      // are listed.
+      const noPrompt = summary({
+        gate: gateRows(rows),
+        topIssues: bigIssues,
+        topIssuesTotal: 500,
+        review: { ...REVIEW, fixPrompt: [] },
+      });
+      expect(listedIssues(noPrompt), `${rows} rows`).toBe(listed);
+      if (promptOf(body) !== REVIEW_PROMPT) promptShrunk = true;
+      checkBody(body, SUMMARY_MAX_BYTES);
       // The issue list gives way before anything of the section does.
       expect(listed, `${rows} rows`).toBeLessThanOrEqual(previousListed);
       previousListed = listed;
@@ -2379,28 +2431,337 @@ describe('the AI review section in the summary', () => {
       // Once the section is gone it stays gone as the note fills up.
       expect(sectionGone, `${rows} rows`).toBe(false);
       const section = sectionOf(body);
-      const prompt = section.includes('<details>');
       const walkthrough = section.includes('- Walkthrough item');
       const unplaced = section.split('\n').filter((line) => line.startsWith('- **Medium**')).length;
       const verdict = section.includes(
         'retry path can charge a customer twice when the first call times out and is repeated.',
       );
-      if (!prompt) expect(listed, `${rows} rows`).toBe(0);
-      if (prompt) expect(walkthrough && unplaced === 6 && verdict, `${rows} rows`).toBe(true);
+      if (!walkthrough) expect(listed, `${rows} rows`).toBe(0);
       if (walkthrough) expect(unplaced === 6 && verdict, `${rows} rows`).toBe(true);
       if (unplaced > 0) expect(section, `${rows} rows`).toContain('retry path');
-      seen.add(`${prompt}|${walkthrough}|${unplaced === 6}|${verdict}`);
+      seen.add(`${walkthrough}|${unplaced === 6}|${verdict}`);
     }
     expect([...seen]).toEqual(
       expect.arrayContaining([
-        'true|true|true|true',
-        'false|true|true|true',
-        'false|false|true|true',
-        'false|false|false|true',
-        'false|false|false|false',
+        'true|true|true',
+        'false|true|true',
+        'false|false|true',
+        'false|false|false',
       ]),
     );
     expect(sectionGone).toBe(true);
+    expect(promptShrunk).toBe(true);
+  });
+});
+
+describe('the Task check section and the prompt block in the summary', () => {
+  const SHA = 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0';
+  const BRANCH_URL = `https://q.example/projects/${PROJECT}/branches/b1`;
+  const bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
+  type Done = Extract<TaskCheckSummaryState, { kind: 'done' }>;
+  type RowStatus = Done['rows'][number]['status'];
+
+  /** A finished check of `n` requirements; `open` of them are open (the first ones), the rest tested. */
+  function check(n: number, open: number, over: Partial<Done> = {}): Done {
+    const ids = Array.from({ length: n }, (_, i) => `r${i + 1}`);
+    const statuses: RowStatus[] = ['not_found', 'done_no_test', 'partly_done'];
+    return {
+      kind: 'done',
+      latest: true,
+      headSha: SHA,
+      sources: {
+        subject: 'tasks',
+        tasks: [
+          {
+            source: 'github',
+            key: '#12',
+            title: 'Export the report to CSV',
+            url: 'https://github.example/o/r/issues/12',
+            sha256: 'x',
+            cut: false,
+            edited: false,
+          },
+        ],
+        notRead: [],
+        problems: [],
+        description: null,
+        jira: false,
+      },
+      requirements: {
+        items: ids.map((id, i) => ({
+          id,
+          task: '#12',
+          text: `Requirement number ${i + 1} says the export ${'keeps its promise '.repeat(8)}`,
+          quote: '',
+        })),
+        more: false,
+        dropped: 0,
+        nextId: n + 1,
+      },
+      rows: ids.map((id, i) => {
+        const status: RowStatus = i < open ? (statuses[i % 3] ?? 'not_found') : 'tested';
+        return {
+          id,
+          status,
+          claim: { status, code: [], tests: [], reason: null },
+          code:
+            status === 'not_found'
+              ? []
+              : [
+                  {
+                    path: `src/export/part-${i + 1}.ts`,
+                    startLine: 10 + i,
+                    endLine: 12 + i,
+                    inChange: true,
+                    coverage: 'covered' as const,
+                    uncovered: [],
+                    excerpt: null,
+                  },
+                ],
+          tests:
+            status === 'tested'
+              ? [{ path: `src/export/part-${i + 1}.test.ts`, name: `case ${i + 1}`, line: 3 }]
+              : [],
+          notes: [],
+          reason:
+            status === 'tested' ? null : `Reason ${i + 1}: ${'the code does not say '.repeat(6)}`,
+        };
+      }),
+      outside: [{ path: 'src/billing/invoice.ts', text: 'Changes the invoice rounding' }],
+      coverageKnown: true,
+      ...over,
+    };
+  }
+  const NO_FINDINGS: Extract<ReviewSummaryState, { kind: 'done' }> = {
+    kind: 'done',
+    verdict: 'The change adds an export and nothing in it needs a fix.',
+    walkthrough: ['The export is added'],
+    counts: { high: 0, medium: 0, low: 0 },
+    unplaced: [],
+    moreUnplaced: 0,
+    reviewedSha: SHA,
+    mergeRequestHeadSha: null,
+    tokenLimitReached: false,
+    snapshotPartial: false,
+    notes: [],
+    fixPrompt: [],
+  };
+  const FINDINGS: Extract<ReviewSummaryState, { kind: 'done' }> = {
+    ...NO_FINDINGS,
+    counts: { high: 1, medium: 0, low: 0 },
+    fixPrompt: [
+      { path: 'src/a.ts', line: 3, title: 'Retried without a key', body: 'Send the same key.' },
+    ],
+  };
+  const issue = (n: number) => ({
+    id: ISSUE,
+    severity: 'high' as const,
+    quality: 'security' as const,
+    ruleKey: `rule:r${n}`,
+    path: `src/issue-${n}.ts`,
+    line: n,
+    message: `Problem ${n}: ${'this call can fail without a message '.repeat(9)}`.slice(0, 300),
+    url: null,
+  });
+  const protection = (n: number): ProtectionLine => ({
+    ruleKey: 'guard:test-removed',
+    helpUri: null,
+    path: `src/a${n}.spec.ts`,
+    line: n,
+    message: `This change removes the test “rejects case ${n}”.`,
+    url: `https://q.example/projects/${PROJECT}/issues/${n}`,
+    status: 'open',
+    decidedBy: null,
+  });
+  const listedIssues = (body: string): number => {
+    const first = ['#### Tests in this change', '#### Task check', '#### AI review', PROMPT_OPEN]
+      .map((tag) => body.indexOf(tag))
+      .filter((at) => at >= 0);
+    const analyzers = first.length === 0 ? body : body.slice(0, Math.min(...first));
+    return analyzers.split('\n').filter((line) => /^\d+\. /.test(line)).length;
+  };
+
+  it('the sections come in the order: issues, footer, tests in this change, Task check, AI review, prompt', () => {
+    const body = summary({
+      testProtection: [protection(1)],
+      taskCheck: check(4, 2),
+      review: FINDINGS,
+    });
+    const order = [
+      '#### Most severe new issues',
+      '[Open in Qualor →]',
+      '#### Tests in this change',
+      '#### Task check',
+      '#### AI review',
+      PROMPT_OPEN,
+    ].map((tag) => body.indexOf(tag));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // Qualor's own link is the one in the section; the check's own reading is what the prompt takes.
+    expect(body).toContain(`[Task check in Qualor →](${BRANCH_URL})`);
+    checkBody(body, SUMMARY_MAX_BYTES);
+    // Without a check, or with a null one, the summary is what it was.
+    expect(summary({ review: FINDINGS, taskCheck: null })).toBe(summary({ review: FINDINGS }));
+    expect(summary({ taskCheck: null })).not.toContain('Task check');
+  });
+
+  it('the prompt block is there with open rows when the AI review has nothing to fix', () => {
+    const body = summary({ taskCheck: check(3, 2), review: NO_FINDINGS });
+    const prompt = body.slice(body.indexOf(PROMPT_OPEN));
+    expect(prompt).toContain(
+      'Finish the requirements below, which Task check found open in this merge request.',
+    );
+    expect(prompt).toContain('Requirement number 1 says the export');
+    expect(prompt).not.toContain('Fix the problems below');
+    expect(body.indexOf('#### AI review')).toBeLessThan(body.indexOf(PROMPT_OPEN));
+    checkBody(body, SUMMARY_MAX_BYTES);
+    // No review at all: the block still stands, with the requirements only.
+    const alone = summary({ taskCheck: check(3, 2) });
+    expect(alone).not.toContain('#### AI review');
+    expect(alone).toContain(PROMPT_OPEN);
+    checkBody(alone, SUMMARY_MAX_BYTES);
+    // Rows count only for a finished check of the newest analysis; findings only for a current review.
+    expect(summary({ taskCheck: check(3, 2, { latest: false }) })).not.toContain(PROMPT_OPEN);
+    expect(summary({ taskCheck: { kind: 'pending' } })).not.toContain(PROMPT_OPEN);
+    expect(summary({ taskCheck: check(3, 0) })).not.toContain(PROMPT_OPEN);
+    expect(summary({ review: { ...FINDINGS, latest: false } })).not.toContain(PROMPT_OPEN);
+    // Both: the requirements first, then the findings.
+    const both = summary({ taskCheck: check(3, 2), review: FINDINGS });
+    expect(both.indexOf('Finish the requirements below')).toBeLessThan(
+      both.indexOf('Fix the problems below'),
+    );
+  });
+
+  it('says how the check stands while it has not finished, did not run or failed', () => {
+    const base = check(1, 0);
+    const states: [TaskCheckSummaryState, string][] = [
+      [{ kind: 'pending' }, 'Task check is reading the task and the change.'],
+      [{ kind: 'skipped', reason: 'draft', detail: null, sources: null }, 'is a draft'],
+      [{ kind: 'failed', reason: 'time_limit' }, 'it ran out of time'],
+      [
+        {
+          kind: 'skipped',
+          reason: 'task_not_read',
+          detail: null,
+          sources: {
+            ...base.sources,
+            tasks: [],
+            notRead: [{ source: 'github', key: '#12', reason: 'confidential' }],
+          },
+        },
+        'is confidential',
+      ],
+    ];
+    for (const [taskCheck, text] of states) {
+      const body = summary({ taskCheck });
+      expect(body.slice(body.indexOf('#### Task check')), text).toContain(text);
+      expect(body).not.toContain(PROMPT_OPEN);
+      checkBody(body, SUMMARY_MAX_BYTES);
+      // Without a URL for the branch, the link is left out.
+      checkBody(summary({ taskCheck, branchUrl: null }), SUMMARY_MAX_BYTES);
+    }
+  });
+
+  it('says in GitHub’s words what GitHub’s summary says', () => {
+    const body = summary({ taskCheck: check(3, 1), review: FINDINGS, vocabulary: 'github' });
+    expect(body).toContain('#### Task check');
+    expect(body).toContain(
+      'Finish the requirements below, which Task check found open in this pull request.',
+    );
+    expect(body).not.toContain('merge request');
+    checkBody(body, SUMMARY_MAX_BYTES);
+  });
+
+  it('a full comment with a 20-row check stays within 16 KiB and drops in the stated order', () => {
+    const input = {
+      topIssues: Array.from({ length: 10 }, (_, i) => issue(i + 1)),
+      topIssuesTotal: 40,
+      testProtection: Array.from({ length: 12 }, (_, i) => protection(i + 1)),
+      taskCheck: check(20, 20),
+      review: {
+        ...FINDINGS,
+        counts: { high: 12, medium: 5, low: 3 },
+        fixPrompt: Array.from({ length: 20 }, (_, i) => ({
+          path: `src/refunds/file${i + 1}.ts`,
+          line: i + 1,
+          title: `Problem number ${i + 1}`,
+          body: 'Send the same idempotency key on every retry. '.repeat(10),
+        })),
+      },
+    } satisfies Partial<SummaryInput>;
+    const body = summary(input);
+    expect(bytes(body)).toBeLessThanOrEqual(SUMMARY_MAX_BYTES);
+    checkBody(body, SUMMARY_MAX_BYTES);
+    // The prompt gets what is left and no more; it takes nothing from the issue list.
+    expect(bytes(body.slice(body.indexOf(PROMPT_OPEN)))).toBeLessThanOrEqual(
+      AGENT_PROMPT_MAX_BYTES,
+    );
+    const withoutPrompt = summary({
+      ...input,
+      review: { ...input.review, fixPrompt: [] },
+      taskCheck: check(20, 0),
+    });
+    expect(listedIssues(body)).toBe(listedIssues(withoutPrompt));
+
+    /** A gate with `rows` failed conditions: the room the note leaves its sections. */
+    const gateRows = (rows: number): GateResult =>
+      gate(
+        'failed',
+        Array.from({ length: rows }, () => ({
+          metric: 'new_duplicated_lines_density',
+          operator: 'gt' as const,
+          threshold: 3,
+          value: 12.5,
+          status: 'failed' as const,
+        })),
+      );
+    let previousListed = Infinity;
+    let promptGone = false;
+    let sectionBytes = Infinity;
+    let sawMoreOpen = false;
+    let sawIssuesCut = false;
+    for (let rows = 0; rows <= 330; rows += 3) {
+      const filled = summary({ ...input, gate: gateRows(rows) });
+      expect(bytes(filled), `${rows} rows`).toBeLessThanOrEqual(SUMMARY_MAX_BYTES);
+      checkBody(filled, SUMMARY_MAX_BYTES);
+      const listed = listedIssues(filled);
+      // The list only shrinks as the note fills up, and shrinks the same with or without the prompt.
+      expect(listed, `${rows} rows`).toBeLessThanOrEqual(previousListed);
+      if (listed < 10) sawIssuesCut = true;
+      previousListed = listed;
+      const hasPrompt = filled.includes(PROMPT_OPEN);
+      // Once an issue is cut, the prompt block has only what was left, never more than before.
+      if (!hasPrompt) promptGone = true;
+      if (promptGone) expect(hasPrompt, `${rows} rows`).toBe(false);
+      // Inside the section, the tested list goes, then "Outside the task", then the open rows.
+      if (filled.includes('#### Task check')) {
+        const section = filled.slice(
+          filled.indexOf('#### Task check'),
+          Math.min(
+            ...['#### AI review', PROMPT_OPEN]
+              .map((tag) => filled.indexOf(tag))
+              .filter((at) => at > 0),
+            filled.length,
+          ),
+        );
+        // The section only shrinks as the note fills up.
+        expect(bytes(section), `${rows} rows`).toBeLessThanOrEqual(sectionBytes);
+        sectionBytes = bytes(section);
+        // Open rows are cut only once the tested list and the outside line are gone.
+        if (/more open in Qualor/.test(section)) {
+          sawMoreOpen = true;
+          expect(section, `${rows} rows`).not.toContain('Outside the task');
+          expect(section, `${rows} rows`).not.toContain('<details>');
+        }
+      }
+    }
+    // The 20 open rows and their section are whole in the room the note leaves them at first.
+    expect(body).toContain('**Open:**');
+    // Its own bound holds: 20 rows are more than 3 KiB, so the section counts the rest.
+    const own = body.slice(body.indexOf('#### Task check'), body.indexOf('#### AI review'));
+    expect(bytes(own)).toBeLessThanOrEqual(TASK_CHECK_SECTION_MAX_BYTES + 2);
+    expect(own).toContain('more open in Qualor');
+    expect([promptGone, sawIssuesCut, sawMoreOpen]).toEqual([true, true, true]);
   });
 });
 

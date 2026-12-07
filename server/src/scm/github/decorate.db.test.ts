@@ -19,7 +19,14 @@ import { engine, file, finding, reportWith } from '../../../test/reports';
 import { seedAiIssue } from '../../../test/review';
 import { PUBLIC_URL, queuedDecorations, runDecorations } from '../../../test/scm';
 import { encryptionKey, encryptSecret } from '../../crypto/secrets';
-import { analyses, branches, reviewFindings, reviewRuns, scmConnections } from '../../db/schema';
+import {
+  analyses,
+  branches,
+  reviewFindings,
+  reviewRuns,
+  scmConnections,
+  taskChecks,
+} from '../../db/schema';
 import { SCM_TOKEN_AAD } from '../connections';
 import { markerOf } from '../markdown';
 import { enqueueDecoration } from '../queue';
@@ -324,6 +331,43 @@ describe('GitHub decoration (github.md §5–§6)', () => {
       .set({ status: 'superseded' })
       .where(eq(reviewRuns.id, run!.id));
     expect(await decorateAgain()).not.toContain('AI review');
+  });
+
+  it('the pull request’s check run shows the Task check section', async () => {
+    const { project, repo, ingest } = await setup('gh/task-check');
+    const analysisId = await ingest([3]);
+    await runDecorations(h, githubDeps(h));
+    expect(newestRun(repo.id)?.summary).not.toContain('Task check');
+    const [pull] = await h.ctx.db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.projectId, project.id), eq(branches.kind, 'merge_request')));
+    await h.ctx.db.insert(taskChecks).values({
+      projectId: project.id,
+      branchId: pull!.id,
+      analysisId,
+      status: 'skipped',
+      reason: 'nothing_to_check',
+      sources: {
+        subject: 'description',
+        tasks: [],
+        notRead: [],
+        problems: [],
+        description: null,
+        jira: false,
+      },
+    });
+    fake.clearRequests();
+    await enqueueAgain(analysisId, repo.id);
+    await runDecorations(h, githubDeps(h));
+    // The comment and the check run say the same, in GitHub's words.
+    const body = summaries(repo.id)[0]!.body;
+    expect(body).toContain(
+      '#### Task check\n\nNo task is linked to this pull request, and it has no description. To link a task, write',
+    );
+    expect(body).not.toContain('merge request');
+    expect(newestRun(repo.id)?.summary).toBe(body.split('\n').slice(1).join('\n'));
+    expect(runsOf(repo.id)).toHaveLength(1);
   });
 
   it('tells the check run of an older analysis its verdict and commit, and none of the branch’s findings', async () => {

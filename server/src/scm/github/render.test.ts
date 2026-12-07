@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { GateResult } from '@qualor/shared';
 import { describe, expect, it } from 'vitest';
-import { badSectionLine } from '../../../test/markdown-check';
+import { badSectionLine, checkTaskCheckLine } from '../../../test/markdown-check';
 import type { ReviewSummaryState } from '../../review/render';
+import type { TaskCheckSummaryState } from '../../taskcheck/render';
+import { PROMPT_OPEN } from '../agent-prompt';
 import { markerOf } from '../markdown';
 import {
   INLINE_MAX_BYTES,
@@ -189,6 +191,7 @@ describe('the summary in GitHub’s words (github.md §6.2)', () => {
     const body = summaryBody({
       ...input({ commented: 0, unplaced: 0, skipped: null }),
       review,
+      taskCheck: { kind: 'pending' },
     });
     const output = checkRunSummary(body);
     // The check run says what the comment says, less its marker line.
@@ -201,7 +204,13 @@ describe('the summary in GitHub’s words (github.md §6.2)', () => {
     expect(output).toContain(
       'Reviewed commit: ` aaaaaaaaaaaa `; the pull request is now at ` bbbbbbbbbbbb `; the next workflow run reviews the new commits.',
     );
-    expect(output).toContain('<details><summary>Prompt for an AI agent</summary>');
+    // The Task check section sits before the AI review, and the prompt block comes last.
+    expect(output).toContain(
+      '\n\n#### Task check\n\nTask check is reading the task and the change.',
+    );
+    expect(output.indexOf('#### Task check')).toBeLessThan(output.indexOf('#### AI review'));
+    expect(output.indexOf('#### AI review')).toBeLessThan(output.indexOf(PROMPT_OPEN));
+    expect(output.endsWith('</details>')).toBe(true);
     expect(output).not.toContain('merge request');
     // A review still going shows as such there too.
     expect(
@@ -316,6 +325,48 @@ describe('GitHub bounds and hostile values (github.md §6.1, §6.4, §7)', () =>
   it.each(HOSTILE.map((v, i) => [i, v] as const))(
     'keeps hostile value %i inert in the AI review section of the GitHub summary and check run output',
     (_i, value) => {
+      const taskCheck: TaskCheckSummaryState = {
+        kind: 'done',
+        latest: true,
+        headSha: 'a'.repeat(40),
+        sources: {
+          subject: 'tasks',
+          tasks: [
+            {
+              source: 'github',
+              key: '#12',
+              title: value,
+              url: 'https://github.example/o/r/issues/12',
+              sha256: 'x',
+              cut: false,
+              edited: false,
+            },
+          ],
+          notRead: [],
+          problems: [],
+          description: null,
+          jira: false,
+        },
+        requirements: {
+          items: [{ id: 'r1', task: '#12', text: value, quote: '' }],
+          more: false,
+          dropped: 0,
+          nextId: 2,
+        },
+        rows: [
+          {
+            id: 'r1',
+            status: 'not_found',
+            claim: { status: 'not_found', code: [], tests: [], reason: null },
+            code: [],
+            tests: [],
+            notes: [],
+            reason: value,
+          },
+        ],
+        outside: [],
+        coverageKnown: false,
+      };
       const review: ReviewSummaryState = {
         kind: 'done',
         verdict: value,
@@ -353,14 +404,21 @@ describe('GitHub bounds and hostile values (github.md §6.1, §6.4, §7)', () =>
         mergeRequestHead: null,
         vocabulary: 'github',
         review,
+        taskCheck,
       });
       expect(markerOf(body)).not.toBeNull();
       expect(body).not.toMatch(FORBIDDEN);
       expect(Buffer.byteLength(body, 'utf8')).toBeLessThanOrEqual(SUMMARY_MAX_BYTES);
       const lines = body.split('\n');
-      const section = lines.slice(lines.indexOf('#### AI review'));
+      const aiStart = lines.indexOf('#### AI review');
+      const section = lines.slice(aiStart);
       expect(section.length).toBeGreaterThan(1);
       expect(badSectionLine(section)).toBeNull();
+      expect(section).toContain(PROMPT_OPEN);
+      // The Task check section is checked line by line, as its own checker reads it.
+      const task = lines.slice(lines.indexOf('#### Task check'), aiStart);
+      expect(task.length).toBeGreaterThan(3);
+      for (const line of task) expect(checkTaskCheckLine(line), line).toBe(true);
       const output = checkRunSummary(body);
       expect(output.length).toBeLessThanOrEqual(GITHUB_SUMMARY_MAX_CHARS);
       expect(output).toContain('#### AI review');

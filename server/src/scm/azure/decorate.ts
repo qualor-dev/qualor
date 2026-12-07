@@ -18,6 +18,8 @@ import { attempt, Failures } from '../failures';
 import { markerOf } from '../markdown';
 import { ScmError } from '../provider';
 import type { DecorationPayload } from '../queue';
+import type { TaskCheckSummaryState } from '../../taskcheck/render';
+import { loadTaskCheckSummary } from '../../taskcheck/summary';
 import { azureStatusFor, azureStatusName, summaryBody, type SummaryInput } from '../render';
 import {
   AZURE_PR_ID,
@@ -132,6 +134,7 @@ function summaryFor(
   loaded: Loaded,
   data: SummaryData,
   review: Awaited<ReturnType<typeof loadReviewSummary>>,
+  taskCheck: TaskCheckSummaryState | null,
   pull: AzurePullRequest,
   inline: Inline,
   aiNotPosted: readonly DesiredAiIssue[],
@@ -150,6 +153,7 @@ function summaryFor(
     vocabulary: 'azure',
     smallChangesetLines: data.smallChangesetLines,
     testProtection: data.testProtection,
+    taskCheck,
     review: withUnplacedFindings(
       withMergeRequestHead(review, head),
       aiNotPosted.map((issue) =>
@@ -399,7 +403,8 @@ async function decorateAzureSteps(
     const { inline, aiNotPosted } = placed;
     const data = await summaryData(deps.db, loaded, deps.publicUrl);
     const review = await loadReviewSummary(deps.db, analysis.id, deps.publicUrl);
-    const body = summaryFor(deps, loaded, data, review, pull, inline, aiNotPosted);
+    const taskCheck = await loadTaskCheckSummary(deps.db, analysis.id);
+    const body = summaryFor(deps, loaded, data, review, taskCheck, pull, inline, aiNotPosted);
     const threads = await attempt(failures, () =>
       reconcileSummary(client, repositoryId, prId, loaded, identity.id, body),
     );

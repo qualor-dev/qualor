@@ -44,6 +44,7 @@ import {
   SCM_QUEUE,
   type DecorationPayload,
 } from './queue';
+import { loadTaskCheckSummary } from '../taskcheck/summary';
 import { commitStatusFor, statusName, summaryBody, type SummaryInput } from './render';
 import { retryable, type ScmRuntime } from './runtime';
 
@@ -260,6 +261,7 @@ async function decorateMergeRequest(
     smallChangesetLines,
     testProtection,
     review,
+    taskCheck: await loadTaskCheckSummary(deps.db, loaded.analysis.id),
   });
   const { own, foreign } = summaryNotes(listed.items, me.id, loaded.project.id);
   if (own) {

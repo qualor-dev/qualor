@@ -25,6 +25,7 @@ import {
   reviewRuns,
   rules,
   scmConnections,
+  taskChecks,
 } from '../db/schema';
 import type { Job } from '../queue/queue';
 import { SCM_TOKEN_AAD } from './connections';
@@ -55,6 +56,53 @@ async function waitForLockWaiters(db: Db, n: number, timeoutMs = 5_000): Promise
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+/** A finished check of one requirement that is not found, as TC-4 stores it. */
+const DONE_CHECK = {
+  status: 'done' as const,
+  headSha: HEAD,
+  diffDigest: 'd'.repeat(64),
+  finishedAt: new Date('2026-12-06T10:00:00Z'),
+  sources: {
+    subject: 'tasks' as const,
+    tasks: [
+      {
+        source: 'gitlab' as const,
+        key: '#12',
+        title: 'Export the report',
+        url: 'https://gitlab.example/acme/r/-/issues/12',
+        sha256: 'a'.repeat(64),
+        cut: false,
+        edited: false,
+      },
+    ],
+    notRead: [],
+    problems: [],
+    description: null,
+    jira: false,
+  },
+  requirements: {
+    items: [{ id: 'r1', task: '#12', text: 'The export has a header row', quote: 'header row' }],
+    more: false,
+    dropped: 0,
+    nextId: 2,
+  },
+  rows: [
+    {
+      id: 'r1',
+      status: 'not_found' as const,
+      claim: { status: 'not_found' as const, code: [], tests: [], reason: null },
+      code: [],
+      tests: [],
+      notes: [],
+      reason: null,
+    },
+  ],
+  outside: [],
+  requirementsTotal: 1,
+  notFound: 1,
+  coverageKnown: true,
+};
 
 const BASE = 'b'.repeat(40);
 const DIFF = '@@ -1,2 +1,5 @@\n a\n b\n+c\n+d\n+e\n';
@@ -400,6 +448,49 @@ describe('GitLab decoration: commit status and summary (scm.md §4, §5.1–§5.
       .where(eq(reviewRuns.id, run!.id));
     await decorateAgain();
     expect(body()).not.toContain('AI review');
+  });
+
+  it('the GitLab note of a merge request with a done check shows the section and the prompt with its open rows', async () => {
+    const { project, gitlabId } = await setup('scm/task-check');
+    const analysisId = await project.ingestOk(
+      mergeRequestReport(12, HEAD, {
+        projectKey: project.key,
+        gitlab: { projectId: String(gitlabId), mergeRequestEventType: 'detached' },
+      }),
+    );
+    await runDecorations(h, decorationDeps(h));
+    const body = () => summaries(gitlabId)[0]!.body;
+    expect(body()).not.toContain('Task check');
+    const [mr] = await h.ctx.db
+      .select()
+      .from(branches)
+      .where(and(eq(branches.projectId, project.id), eq(branches.kind, 'merge_request')));
+    const decorateAgain = async () => {
+      await enqueueDecoration(h.ctx.db, { analysisId, branchId: mr!.id, gitlab: null });
+      await runDecorations(h, decorationDeps(h));
+      expect(summaries(gitlabId)).toHaveLength(1);
+    };
+
+    // The check is running: the section says so, in the same note.
+    await h.ctx.db
+      .insert(taskChecks)
+      .values({ projectId: project.id, branchId: mr!.id, analysisId, status: 'running' });
+    await decorateAgain();
+    expect(body()).toContain('#### Task check\n\nTask check is reading the task and the change.');
+    expect(body()).not.toContain('Prompt for an AI agent');
+
+    // It is done: the section lists the open row, and the prompt block asks for it, after the section.
+    await h.ctx.db.update(taskChecks).set(DONE_CHECK).where(eq(taskChecks.analysisId, analysisId));
+    await decorateAgain();
+    const text = body();
+    expect(text).toContain('#### Task check');
+    expect(text).toContain('**Open:**');
+    expect(text).toContain('The export has a header row');
+    expect(text).toContain(
+      'Finish the requirements below, which Task check found open in this merge request.',
+    );
+    expect(text.indexOf('#### Task check')).toBeLessThan(text.indexOf('Prompt for an AI agent'));
+    expect(text).toContain('[Task check in Qualor →](' + PUBLIC_URL + '/projects/');
   });
 
   it('never edits a summary marker in someone else’s note, and a stale analysis only sets its status', async () => {

@@ -23,6 +23,8 @@ import { attempt, Failures } from '../failures';
 import { markerOf } from '../markdown';
 import { ScmError } from '../provider';
 import type { DecorationPayload } from '../queue';
+import type { TaskCheckSummaryState } from '../../taskcheck/render';
+import { loadTaskCheckSummary } from '../../taskcheck/summary';
 import { statusName, summaryBody, type SummaryInput } from '../render';
 import { installationSlotKey } from '../runtime';
 import {
@@ -343,6 +345,7 @@ function summaryFor(
   loaded: Loaded,
   data: SummaryData,
   review: ReviewSummaryState | null,
+  taskCheck: TaskCheckSummaryState | null,
   pull: GitHubPullRequest | null,
   threads: Threads,
 ): string {
@@ -359,6 +362,7 @@ function summaryFor(
     vocabulary: 'github',
     smallChangesetLines: data.smallChangesetLines,
     testProtection: data.testProtection,
+    taskCheck,
     review: withUnplacedFindings(
       withMergeRequestHead(review, pull?.head.sha ?? null),
       threads.aiNotPosted.map((issue) =>
@@ -386,11 +390,12 @@ async function writeDecoration(
 ): Promise<ScmError | null> {
   const data = await summaryData(deps.db, loaded, deps.publicUrl);
   const review = await loadReviewSummary(deps.db, loaded.analysis.id, deps.publicUrl);
+  const taskCheck = await loadTaskCheckSummary(deps.db, loaded.analysis.id);
   const expected: Threads = {
     inline: part.inline,
     aiNotPosted: part.planned?.plan.aiNotPosted ?? [],
   };
-  const planned = summaryFor(deps, loaded, data, review, part.pull, expected);
+  const planned = summaryFor(deps, loaded, data, review, taskCheck, part.pull, expected);
   const name = statusName(loaded.project.key);
   const runId = await attempt(failures, () =>
     reconcileCheckRun(client, name, loaded.revision, checkRunFields(deps, loaded, planned)),
@@ -408,7 +413,7 @@ async function writeDecoration(
       'GitHub conversations not resolved or reopened: the GitHub App needs Contents: Read and write',
     );
   }
-  const body = summaryFor(deps, loaded, data, review, part.pull, threads);
+  const body = summaryFor(deps, loaded, data, review, taskCheck, part.pull, threads);
   let comments: readonly GitHubComment[] = [];
   if (part.pull?.state === 'open') {
     comments =
