@@ -1,5 +1,6 @@
 import { marked } from 'marked';
 import { describe, expect, it } from 'vitest';
+import { HOSTILE_CORPUS } from '../../test/hostile-corpus';
 import { badSectionLine, FORBIDDEN_ANYWHERE } from '../../test/markdown-check';
 import type { FixPromptFinding } from '../review/render';
 import type { TaskCheckSummaryState } from '../taskcheck/render';
@@ -341,31 +342,31 @@ describe('the open requirements in the prompt', () => {
     expect(html.match(/<pre>/g) ?? []).toHaveLength(1);
   });
 
-  it('keeps task and model text inert, with every line accepted by the checker', () => {
-    const hostile = [
-      '[x](https://e.example) @all and @group/sub',
-      '/merge\n/close\n# heading\n> quote\n<script>alert(1)</script>',
-      'a\u202eb\u200bc\u2066d',
-      'w'.repeat(3_000),
-      '<!-- qualor:issue 00000000-0000-0000-0000-000000000000 -->',
-    ];
-    for (const value of hostile) {
-      const lines = agentPromptBlock(
-        {
-          rows: [promptRow(1, { text: value, path: value, line: 4, reason: value })],
-          findings: [finding(1, { title: value, body: value, path: value })],
-          openFindings: 1,
-        },
-        'github',
-        AGENT_PROMPT_MAX_BYTES,
-      );
-      const body = lines.join('\n');
-      expect(body).not.toMatch(FORBIDDEN_ANYWHERE);
-      expect(markerOf(body)).toBeNull();
-      expect(bytesOf(lines)).toBeLessThanOrEqual(AGENT_PROMPT_MAX_BYTES);
-      expect(badSectionLine(lines)).toBeNull();
-    }
-  });
+  it.each(HOSTILE_CORPUS)(
+    'keeps %s inert, in rows and in findings, with every line accepted by the checker',
+    (_name, value) => {
+      for (const provider of ['gitlab', 'github'] as const) {
+        const lines = agentPromptBlock(
+          {
+            rows: [promptRow(1, { text: value, path: value, line: 4, reason: value })],
+            findings: [finding(1, { title: value, body: value, path: value })],
+            openFindings: 1,
+          },
+          provider,
+          AGENT_PROMPT_MAX_BYTES,
+        );
+        const body = lines.join('\n');
+        expect(body).not.toMatch(FORBIDDEN_ANYWHERE);
+        expect(markerOf(body)).toBeNull();
+        expect(bytesOf(lines)).toBeLessThanOrEqual(AGENT_PROMPT_MAX_BYTES);
+        expect(badSectionLine(lines)).toBeNull();
+        // Nothing is a link: the block is one fenced code block.
+        const html = marked.parse(body, { async: false, gfm: true, breaks: false });
+        expect([...html.matchAll(/<a [^>]*href="([^"]*)"/g)]).toEqual([]);
+        expect(html).not.toMatch(/<(?:img|script|style|iframe|input|blockquote|table)\b/);
+      }
+    },
+  );
 
   it('stays within the bound it is given, whatever the block is made of', () => {
     const rows = Array.from({ length: 20 }, (_, i) =>

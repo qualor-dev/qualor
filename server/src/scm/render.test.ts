@@ -293,7 +293,7 @@ describe('summary, inline note and commit status (scm.md §5)', () => {
       '**Qualor way** · analysis ` abcdef012345 ` · **3 new issues** in this merge request',
     );
     expect(named('Équipe 2')).toMatch(/^\*\*Équipe 2\*\* · /);
-    for (const odd of ['a_b_', '**x', ' lead', 'www.evil.example', 'deadbeef1', 'x‮y', '#1'])
+    for (const odd of ['a_b_', '**x', ' lead', 'www.evil.example', 'deadbeef1', 'x\u202ey', '#1'])
       expect(named(odd), odd).toMatch(/^`/);
     expect(summary({ gate: gate('none') }).split('\n')[3]).toMatch(/^analysis ` abcdef012345 ` · /);
   });
@@ -1303,8 +1303,8 @@ describe('rule documentation links in comments', () => {
       'https://u:p@eslint.org/x',
       'https://eslint.org/a\nb',
       'https://eslint.org/a b',
-      'https://eslint.org/‮x',
-      'https://eslint.org/​x',
+      'https://eslint.org/\u202ex',
+      'https://eslint.org/\u200bx',
       `https://eslint.org/${'x'.repeat(MAX_RULE_LINK_CHARS)}`,
       '',
       null,

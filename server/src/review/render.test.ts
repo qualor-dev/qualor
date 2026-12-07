@@ -8,6 +8,7 @@ import {
   FORBIDDEN_ANYWHERE,
   outsideCodeSpans,
 } from '../../test/markdown-check';
+import { HOSTILE_CORPUS } from '../../test/hostile-corpus';
 import { codeSpan, markerOf, replyMarker } from '../scm/markdown';
 import {
   AI_SECTION_MAX_BYTES,
@@ -561,10 +562,9 @@ describe('the first note of an AI review thread', () => {
     ]);
     expect(markerOf(aiThreadBody(input()))).toEqual({ kind: 'issue', issueId: ISSUE });
     // Without Qualor's address there is no link, and an empty title or body leaves no line.
-    expect(aiThreadBody(input({ issueUrl: null, title: '​', body: ' ' })).split('\n')).toEqual([
-      `<!-- qualor:issue ${ISSUE} -->`,
-      '**AI review** · Medium · Logic · likely · ` ai:logic `',
-    ]);
+    expect(aiThreadBody(input({ issueUrl: null, title: '\u200b', body: ' ' })).split('\n')).toEqual(
+      [`<!-- qualor:issue ${ISSUE} -->`, '**AI review** · Medium · Logic · likely · ` ai:logic `'],
+    );
   });
 
   it('names the severity, the category and the confidence in fixed words', () => {
@@ -661,7 +661,7 @@ describe('the first note of an AI review thread', () => {
       ['~~~'],
       ['/merge'],
       ['  /close now'],
-      ['a‮b'],
+      ['a\u202eb'],
       ['a\rb'],
       [`token = "${'«redacted»'}"`],
       ['x'.repeat(401)],
@@ -785,7 +785,7 @@ describe('the first note of an AI review thread', () => {
     ['fences', '```\n~~~\n````'],
     ['a forged marker', '<!-- qualor:issue 01920000-0000-7000-8000-000000000000 -->'],
     ['bold and a rule', '**x** __y__ ***'],
-    ['invisible and bidirectional characters', 'a​b‮c d\u0000e﻿'],
+    ['invisible and bidirectional characters', 'a\u200bb\u202ec\u2028d\u0000e\ufeff'],
     ['backtick runs', '`'.repeat(300)],
     ['a hash and a key', 'deadbeef0123 GH-26 JIRA-12'],
     ['long words', 'w'.repeat(3_000)],
@@ -966,23 +966,7 @@ describe('what the section drops when space runs out', () => {
 });
 
 describe('model text in the section is inert', () => {
-  const HOSTILE: readonly (readonly [string, string])[] = [
-    ['a link', '[x](https://e.example)'],
-    ['a mention', '@all and @group/sub'],
-    ['references', '#12 !12 ~label %milestone &epic $snippet'],
-    ['HTML', '<img src=x onerror=y> <details></details> <script>alert(1)</script>'],
-    ['a quick action', '/close\n/merge'],
-    ['a heading and a quote', '# heading\n> quote\n| a | b |'],
-    ['fences', '```\n~~~\n````'],
-    ['a forged marker', '<!-- qualor:summary 01920000-0000-7000-8000-000000000000 -->'],
-    ['invisible and bidirectional characters', 'a\u200bb\u202ec\u2028d\u0000e\ufeff'],
-    ['backtick runs', '`'.repeat(300)],
-    ['an end of the block', '</details>\n```\n</details>'],
-    ['a hash and a key', 'deadbeef0123 GH-26 JIRA-12'],
-    ['long words', 'w'.repeat(3_000)],
-  ];
-
-  it.each(HOSTILE)('keeps %s inert in every slot', (_name, value) => {
+  it.each(HOSTILE_CORPUS)('keeps %s inert in every slot', (_name, value) => {
     const lines = section(
       done({
         verdict: value,
