@@ -2,12 +2,14 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import {
   FakeServer,
+  FakeTaskCheck,
   me,
   ORG_ID,
   page,
   problem,
   provideFakeServer,
   settle,
+  taskCheckResult,
 } from '../../testing/fake-server';
 import { SessionStore } from '../auth/session';
 import { BranchOverviewPage } from './branch-overview.page';
@@ -593,5 +595,32 @@ describe('BranchOverviewPage', () => {
     const mr = (await render('b-mr')).root;
     expect(mr.querySelector('q-test-protection-panel')).not.toBeNull();
     expect(mr.textContent).toContain('Tests in this change');
+  });
+
+  it('the card is on a merge request and not on a branch', async () => {
+    const analysed = { ...MR, lastAnalysisId: 'a-mr', lastAnalyzedAt: '2026-09-16T09:00:00.000Z' };
+    server.on('GET', `/api/v0/projects/${PROJECT}/branches`, { body: page([MAIN, analysed]) });
+    server.on('GET', '/api/v0/analyses/a-mr', {
+      body: {
+        ...analysis(),
+        id: 'a-mr',
+        branch: { id: 'b-mr', kind: 'merge_request', name: '42' },
+      },
+    });
+    FakeTaskCheck.install(server, {
+      'a-mr': taskCheckResult({
+        status: 'skipped',
+        reason: 'budget_spent',
+        analysisId: 'a-mr',
+        branchId: 'b-mr',
+      }),
+    });
+    const mr = (await render('b-mr')).root;
+    expect(mr.querySelector('q-task-check-card')).not.toBeNull();
+    expect(text(mr.querySelector('q-task-check-card h2'))).toBe('Task check · Skipped');
+    expect(server.requestsTo('GET', '/api/v0/analyses/a-mr/task-check')).toHaveLength(1);
+    const branch = (await render()).root;
+    expect(branch.querySelector('q-task-check-card')).toBeNull();
+    expect(server.requestsTo('GET', '/api/v0/analyses/a1/task-check')).toHaveLength(0);
   });
 });

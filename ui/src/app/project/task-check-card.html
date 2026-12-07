@@ -1,0 +1,234 @@
+@if (panelAlone()) {
+  <q-test-protection-panel [projectId]="projectId()" [branchId]="branchId()" />
+} @else if (answer(); as a) {
+  <section class="card panel task-check" aria-labelledby="task-check-heading">
+    <div class="panel-head">
+      <h2 id="task-check-heading">
+        <span i18n="@@taskCheck.card.title">Task check</span>
+        @if (title(); as word) {
+          &ngsp;· {{ word }}
+        }
+      </h2>
+      @if (isDone()) {
+        <span class="badge badge-accent" i18n="@@taskCheck.card.ai"
+          >AI-generated, may be wrong</span
+        >
+      }
+    </div>
+
+    @if (isDone()) {
+      <div class="panel-body task-lines">
+        @for (task of tasks(); track task.key) {
+          <p class="task-line">
+            <code>{{ task.key }}</code
+            >&ngsp;·&ngsp;<span class="prose-text">{{ task.title }}</span>
+            @if (task.url; as url) {
+              &ngsp;·&ngsp;<a [href]="url" target="_blank" rel="noopener noreferrer">{{
+                task.open
+              }}</a>
+            }
+          </p>
+        }
+        @if (description(); as d) {
+          <p class="task-line">{{ d.line }}</p>
+        }
+        @if (head(); as h) {
+          <p class="headline">
+            <span class="headline-main">{{ h.main }}</span>
+            @if (h.rest) {
+              <span class="headline-rest muted">{{ h.rest }}</span>
+            }
+            @if (commit()) {
+              <span class="headline-commit muted" i18n="@@taskCheck.card.commit"
+                >Checked commit {{ commit() }}</span
+              >
+            }
+          </p>
+        }
+        <ul class="notes muted">
+          @if (edited()) {
+            <li i18n="@@taskCheck.card.edited">The task was edited since the previous check.</li>
+          }
+          @if (a.moreRequirements) {
+            <li i18n="@@taskCheck.card.more">
+              The task lists more requirements. Qualor checked the first 20.
+            </li>
+          }
+          @if (description(); as d) {
+            <li>{{ d.note }}</li>
+          }
+          @if (notRead()) {
+            <li i18n="@@taskCheck.card.notRead">Not read: {{ notRead() }}</li>
+          }
+        </ul>
+      </div>
+
+      <div class="panel-scroll" tabindex="0" role="group" aria-labelledby="task-check-heading">
+        <table class="task-table">
+          <thead>
+            <tr>
+              <th scope="col">
+                <span class="visually-hidden" i18n="@@taskCheck.card.col.requirement"
+                  >Requirement</span
+                >
+              </th>
+              <th scope="col" i18n="@@taskCheck.card.col.asks">The task asks for</th>
+              <th scope="col" i18n="@@taskCheck.card.col.status">Status</th>
+              <th scope="col" i18n="@@taskCheck.card.col.code">Code</th>
+              <th scope="col" i18n="@@taskCheck.card.col.test">Test</th>
+              <th scope="col" i18n="@@taskCheck.card.col.measured">Measured</th>
+              <th scope="col">
+                <span class="visually-hidden" i18n="@@taskCheck.card.col.details">Details</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of rows(); track r.row.id) {
+              <tr [attr.data-row]="r.row.id">
+                <td class="req-n">{{ r.number }}</td>
+                <td class="req-text prose-text">{{ r.row.text }}</td>
+                <td>
+                  <span [class]="r.badge">{{ r.label }}</span>
+                </td>
+                <td class="where" [attr.title]="r.code?.path">
+                  @if (r.code; as c) {
+                    {{ basename(c.path) }}:{{ c.startLine }}
+                  } @else {
+                    <span class="muted">—</span>
+                  }
+                </td>
+                <td class="test-name">
+                  @if (r.test; as t) {
+                    <span class="prose-text">{{ t.name }}</span
+                    >&ngsp;<span class="in" [attr.title]="t.path">{{ basename(t.path) }}</span>
+                  } @else {
+                    <span class="muted">—</span>
+                  }
+                </td>
+                <td class="measured">{{ r.measured }}</td>
+                <td class="actions-col">
+                  <button
+                    type="button"
+                    class="btn-quiet"
+                    data-toggle
+                    [attr.aria-expanded]="isOpen(r.row.id)"
+                    [attr.aria-controls]="detailsId(r.row.id)"
+                    (click)="toggle(r.row.id)"
+                  >
+                    <span i18n="@@taskCheck.card.details">Details</span>
+                    <span class="visually-hidden" i18n="@@taskCheck.card.detailsOf"
+                      >of requirement {{ r.number }}</span
+                    >
+                  </button>
+                </td>
+              </tr>
+              @if (isOpen(r.row.id)) {
+                @let d = detail(r.row);
+                <tr class="details-row" [id]="detailsId(r.row.id)">
+                  <td colspan="7">
+                    <dl class="facts">
+                      @if (d.quote) {
+                        <dt i18n="@@taskCheck.card.d.says">The task says</dt>
+                        <dd>
+                          <p class="quote prose-text">“{{ d.quote }}”</p>
+                        </dd>
+                      }
+                      @if (d.code.length > 0) {
+                        <dt i18n="@@taskCheck.card.d.code">Code</dt>
+                        <dd>
+                          @for (c of d.code; track $index) {
+                            <p class="place">{{ c.place }}</p>
+                            @if (c.lines.length > 0) {
+                              <pre
+                                class="snippet"
+                                tabindex="0"
+                              ><code>@for (line of c.lines; track line.number) {<span class="snippet-line" [class.uncovered]="line.uncovered"><span class="ln">{{ line.number }}</span>{{ line.text }}@if (line.uncovered) {<span class="visually-hidden" i18n="@@taskCheck.card.d.uncovered">not covered</span>}</span>}</code></pre>
+                            }
+                          }
+                        </dd>
+                      }
+                      @if (d.hasEvidence) {
+                        <dt i18n="@@taskCheck.card.d.test">Test</dt>
+                        <dd>
+                          @for (t of d.tests; track $index) {
+                            <p i18n="@@taskCheck.card.d.testIn">
+                              {{ t.name }} in {{ t.path }}, line {{ t.line }}
+                            </p>
+                          }
+                          @if (d.tests.length === 0 || d.untested.length > 0) {
+                            <p>
+                              @if (d.tests.length === 0) {
+                                <span i18n="@@taskCheck.card.d.noTest"
+                                  >No test names this behaviour.</span
+                                >
+                              }
+                              @for (u of d.untested; track $index) {
+                                &ngsp;<span>{{ u }}</span>
+                              }
+                            </p>
+                          }
+                        </dd>
+                      }
+                      @if (d.reason) {
+                        <dt i18n="@@taskCheck.card.d.why">Why</dt>
+                        <dd class="prose-text">{{ d.reason }}</dd>
+                      }
+                    </dl>
+                  </td>
+                </tr>
+              }
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <div class="panel-body state">
+        @if (notReadKey(); as key) {
+          <p class="state-key">
+            <code>{{ key }}</code>
+          </p>
+        }
+        <p class="state-text prose-text">{{ sentence() }}</p>
+        @if (routeLink(); as l) {
+          <p class="state-actions">
+            <a [routerLink]="[l.path]" [fragment]="l.fragment ?? undefined">{{ l.label }}</a>
+          </p>
+        }
+        @if (externalLink(); as l) {
+          <p class="state-actions">
+            <a [href]="l.href" target="_blank" rel="noopener">{{ l.label }}</a>
+          </p>
+        }
+      </div>
+    }
+
+    <div class="task-check-foot">
+      <q-test-protection-panel [projectId]="projectId()" [branchId]="branchId()" />
+      @if (isDone()) {
+        @if (a.outside.length > 0) {
+          <section class="outside" aria-labelledby="task-check-outside">
+            <h3 id="task-check-outside" i18n="@@taskCheck.card.outside">Outside the task</h3>
+            <ul>
+              @for (o of a.outside; track $index) {
+                <li>
+                  <code>{{ o.path }}</code
+                  >&ngsp;<span class="prose-text">{{ o.text }}</span>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+        <p class="task-check-notice muted" i18n="@@taskCheck.card.notice">
+          The statuses are an AI reading of the task. It may be wrong, and it never counts in the
+          quality gate. Whether a test exists and whether the lines are covered is measured.
+        </p>
+        @if (!a.coverageKnown) {
+          <p class="task-check-notice muted" i18n="@@taskCheck.card.noCoverage">
+            No coverage report came with this analysis, so Qualor could not measure whether a test
+            runs these lines.
+          </p>
+        }
+      }
+    </div>
+  </section>
+}

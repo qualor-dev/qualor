@@ -128,11 +128,20 @@
     </section>
 
     @if (current()?.kind === 'merge_request') {
-      <q-test-protection-panel
-        class="test-protection"
-        [projectId]="projectId()"
-        [branchId]="current()!.id"
-      />
+      @if (current()!.lastAnalysisId; as analysisId) {
+        <q-task-check-card
+          class="test-protection"
+          [projectId]="projectId()"
+          [branchId]="current()!.id"
+          [analysisId]="analysisId"
+        />
+      } @else {
+        <q-test-protection-panel
+          class="test-protection"
+          [projectId]="projectId()"
+          [branchId]="current()!.id"
+        />
+      }
     }
 
     <section class="card panel kpi-strip" aria-labelledby="overall-heading">

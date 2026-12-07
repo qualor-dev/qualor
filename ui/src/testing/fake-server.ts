@@ -17,6 +17,7 @@ import type {
   JiraProjectSettings,
   Me,
   ResponseBody,
+  TaskCheckResult,
 } from '../app/api/types';
 import type { FixShown } from '../app/fixes/fix-request';
 import type {
@@ -439,6 +440,107 @@ export function dependencyFix(overrides: Partial<FixShown> = {}): FixShown {
 
 export function page<T>(items: T[], nextCursor: string | null = null) {
   return { items, nextCursor };
+}
+
+const ANALYSIS_TASK_CHECK = /^\/api\/v0\/analyses\/([^/]+)\/task-check$/;
+const BRANCH_TASK_CHECK = /^\/api\/v0\/branches\/([^/]+)\/task-check$/;
+
+/** A Task check answer: a done check with no task and no row, whose fields a test sets over it. */
+export function taskCheckResult(given: Partial<TaskCheckResult> = {}): TaskCheckResult {
+  return {
+    status: 'done',
+    reason: null,
+    detail: null,
+    provider: 'gitlab',
+    analysisId: 'a-mr',
+    branchId: 'b-mr',
+    commit: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0',
+    finishedAt: '2026-12-07T10:00:00.000Z',
+    requestedBy: null,
+    subject: 'tasks',
+    tasks: [],
+    notRead: [],
+    problems: [],
+    moreRequirements: false,
+    rows: [],
+    outside: [],
+    counts: { requirements: 0, tested: 0, doneNoTest: 0, partlyDone: 0, notFound: 0, cantCheck: 0 },
+    coverageKnown: true,
+    jira: false,
+    testProtection: { openIssues: 0 },
+    canCheckAgain: false,
+    adminHint: false,
+    ...given,
+  };
+}
+
+/** What `POST /branches/{id}/task-check` answers (R5, and 429 past six presses an hour). */
+export type FakeCheckAgain =
+  'queued' | 'in_progress' | 'no_snapshot' | 'inactive' | 'not_merge_request' | 'limited';
+
+const CHECK_AGAIN_REFUSALS: Record<
+  Exclude<FakeCheckAgain, 'queued' | 'limited'>,
+  [code: string, title: string]
+> = {
+  in_progress: ['TASK_CHECK_RUNNING', 'Task check is already running for this merge request.'],
+  no_snapshot: [
+    'TASK_CHECK_NO_SNAPSHOT',
+    'The code of this merge request is no longer stored. Push again to check it.',
+  ],
+  inactive: ['TASK_CHECK_OFF', 'Task check is off for this project.'],
+  not_merge_request: ['NOT_A_MERGE_REQUEST', 'Task check runs on merge requests only.'],
+};
+
+/**
+ * The Task check routes, as the server answers them. `GET /analyses/{id}/task-check` serves the
+ * answer set for the analysis (404 without one, `retry-after: 5` while it is pending).
+ * `POST /branches/{id}/task-check` answers `checkAgain`: 202 with the pending answer of `queuedFor`,
+ * 409 with the title of the refusal, or 429 with `retry-after`. A test answers a route itself with
+ * `server.on`, which wins.
+ */
+export class FakeTaskCheck {
+  /** The answer of each analysis id. */
+  readonly results: Record<string, TaskCheckResult>;
+  checkAgain: FakeCheckAgain = 'queued';
+  /** The analysis whose check a queued press answers as pending. */
+  queuedFor = 'a-mr';
+
+  /** Answers the Task check routes on `server` with `results`. */
+  static install(server: FakeServer, results: Record<string, TaskCheckResult> = {}): FakeTaskCheck {
+    return new FakeTaskCheck(server, results);
+  }
+
+  private constructor(server: FakeServer, results: Record<string, TaskCheckResult>) {
+    this.results = { ...results };
+    server.on('GET', ANALYSIS_TASK_CHECK, (r) =>
+      this.read(ANALYSIS_TASK_CHECK.exec(r.path)?.[1] ?? ''),
+    );
+    server.on('POST', BRANCH_TASK_CHECK, () => this.press());
+  }
+
+  private read(analysisId: string): FakeReply {
+    const answer = this.results[analysisId];
+    if (!answer) return { status: 404, body: problem(404, 'NOT_FOUND') };
+    return answer.status === 'pending'
+      ? { body: answer, headers: { 'retry-after': '5' } }
+      : { body: answer };
+  }
+
+  private press(): FakeReply {
+    if (this.checkAgain === 'limited') {
+      return {
+        status: 429,
+        body: problem(429, 'RATE_LIMITED'),
+        headers: { 'retry-after': '3600' },
+      };
+    }
+    if (this.checkAgain !== 'queued') {
+      const [code, title] = CHECK_AGAIN_REFUSALS[this.checkAgain];
+      return { status: 409, body: { ...problem(409, code), title } };
+    }
+    const answer = this.results[this.queuedFor] ?? taskCheckResult();
+    return { status: 202, body: { ...answer, status: 'pending', reason: null, rows: [] } };
+  }
 }
 
 type ProjectItem = ItemOf<'/api/v0/projects'>;

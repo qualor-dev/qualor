@@ -1,0 +1,115 @@
+:host {
+  display: block;
+}
+.panel-head {
+  padding-bottom: 4px;
+}
+.task-lines {
+  display: grid;
+  gap: 8px;
+}
+.task-lines p,
+.state p {
+  margin: 0;
+}
+.headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.headline-main {
+  font-size: 18px;
+  font-weight: 650;
+}
+.headline-commit {
+  margin-left: auto;
+}
+.notes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.notes:empty {
+  display: none;
+}
+.task-table {
+  width: 100%;
+}
+.req-n {
+  width: 2.5rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.where,
+.in {
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+}
+.in {
+  display: block;
+  color: var(--text-muted);
+}
+.test-name .prose-text {
+  display: block;
+}
+.measured {
+  font-size: 13px;
+}
+.details-row > td {
+  background: var(--surface-sunken, transparent);
+}
+.facts .quote {
+  margin: 0;
+  font-style: italic;
+}
+.place {
+  margin: 0 0 6px;
+  font-family: var(--font-mono, monospace);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.facts pre.snippet {
+  margin-bottom: 8px;
+}
+.snippet-line.uncovered {
+  background: rgb(214 69 61 / 0.2);
+  box-shadow: inset 3px 0 0 #ff8a80;
+}
+.state {
+  display: grid;
+  gap: 8px;
+}
+.state-actions {
+  font-size: 13.5px;
+}
+.task-check-foot {
+  display: grid;
+  gap: 12px;
+  padding: 12px 22px 18px;
+  border-top: 1px solid var(--hairline);
+}
+.task-check-foot:not(:has(.card, .outside, .task-check-notice)) {
+  display: none;
+}
+.task-check-foot > * {
+  margin: 0;
+}
+.outside h3 {
+  margin-bottom: 4px;
+  font-size: 13.5px;
+}
+.outside ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.task-check-notice {
+  font-size: 13px;
+}

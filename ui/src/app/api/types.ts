@@ -114,3 +114,6 @@ export type JiraLinkItem = AcceptedBody<
   '/api/v0/projects/{id}/jira/links',
   'post'
 >['items'][number];
+
+/** `GET /analyses/{id}/task-check`: a merge request's Task check, as the card and agents read it. */
+export type TaskCheckResult = ResponseBody<'/api/v0/analyses/{id}/task-check', 'get'>;
