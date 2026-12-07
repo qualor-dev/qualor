@@ -98,12 +98,49 @@ const OPEN_GENERIC = /^[A-Za-z_$][\w$.]{0,256}[<[][\w$.,[?\]<{: ]{0,64}$/;
 const PLACEHOLDER_FORM =
   /^(?:<[^<>]{0,256}>|\{[\w.-]{1,256}\}|\$(?:[A-Z_][A-Z0-9_]{0,256}|[a-z_][a-z_]{0,256})|\$[eE][nN][vV]:\S{1,256}|%[A-Za-z_]\w{0,256}%)$/;
 /**
- * A template, closed or cut at white space after its name and its syntax (ruling V20): `${NAME}`,
- * `${messageOf(e)}`, `${NAME:?set`, `${NAME-`, `${{ x }}`, `$(NAME)`, `$(command`, `{{ x }}`,
- * `%(name)s`. An opener before other text is none: `${Xy7kL9mN2q` is a password.
+ * One closed template: `${…}`, with the name `$localize` gives it (letters and `_`, maybe `_1`:
+ * `${names}:names:`); `${{…}}`; `{{…}}`; `$(NAME)`; `%(name)s`.
+ */
+const CLOSED_TEMPLATE =
+  /\$\{[^{}\s]{0,256}\}(?::[A-Za-z_]{1,64}(?:_\d{1,4})?:)?|\$\{\{[^{}]{0,256}\}\}|\{\{[^{}]{0,256}\}\}|\$\([A-Za-z_][\w.-]{0,256}\)|%\(\w{1,64}\)[a-z]/g;
+/**
+ * A value of closed templates once each of them is a space: joined by `-:/@._,` (`${USER}:${PASS}`)
+ * and the escapes `\n`, `\r`, `\t`, then what closes the text around them and a mark
+ * (`` `token: ${key}\n`; ``).
+ */
+const ONLY_TEMPLATES = /^ (?:[ \-:/@._,]|\\[nrt]){0,64}[)\]}>?"'`*.,;:]{0,16}$/;
+/**
+ * A template cut at white space after its name and operator, at a plain word that starts its own
+ * text (`${DB_PASSWORD:?set`, `${VAR:-`), or a command cut at white space (`$(openssl`).
  */
 const TEMPLATE_OPEN =
-  /^(?:\$\{[^{}\s]{0,256}\}|\$\{[A-Za-z_$][\w$.]{0,256}(?:\}|:?[-=?+]|[([])|\$\{\{[^{}]{0,256}\}\}|\$\([A-Za-z_][\w.-]{0,256}\)|\$\([a-z][\w-]{0,64}$|\{\{[^{}]{0,256}\}\}|%\(\w{1,64}\)[a-z])/;
+  /^(?:\$\{[A-Za-z_$][\w$.]{0,256}:?[-=?+]["'$]?[A-Za-z\-._']{0,64}|\$\([a-z][\w-]{0,64})$/;
+/** Where the code of a template starts: after `${`, `${{`, or `{{` and Helm's `.` (`{{.Values.x`). */
+const TEMPLATE_CODE = /^(?:\$\{\{?|\{\{\.?)/;
+
+/**
+ * Ruling V21: whether a value is template syntax to its end, as far as the cut at white space shows
+ * it: closed templates (`${DB_PASSWORD}`, `${USER}:${PASS}`), a template cut after its operator
+ * (`${DB_PASSWORD:?set`), or one cut in its code (`${getSecret(name)`, `${process.env.TOKEN`). A
+ * template followed by other text is none: `${a}Hunter2pass!` and `${Xy7k-L9mN2q` are passwords.
+ */
+function isTemplate(value: string): boolean {
+  if (ONLY_TEMPLATES.test(value.replace(CLOSED_TEMPLATE, ' ')) || TEMPLATE_OPEN.test(value)) {
+    return true;
+  }
+  const start = TEMPLATE_CODE.exec(value);
+  if (start === null) return false;
+  const code = value.slice(start[0].length);
+  // A `}` closes the template: what follows it is read as above.
+  if (code.includes('}')) return false;
+  // The code is read as a value is: a call, a generic, a member chain, or a plain name.
+  return (
+    isCall(code) ||
+    OPEN_GENERIC.test(code) ||
+    /^[A-Za-z_]{1,256}$/.test(code) ||
+    (/[.[<]/.test(code) && IDENT_CHAIN.test(code))
+  );
+}
 /** A spread or an opening of an object or array literal (`[...secrets,`, `{...a`). */
 const SPREAD = /^[[{]\.\.\./;
 /** A tagged template (`$localize`…``). */
@@ -132,7 +169,7 @@ function unquoted(value: string, quotes = QUOTES): string {
 }
 
 /**
- * Rulings V17 to V20: whether the value after a label such as `password:` in prose is a secret.
+ * Rulings V17 to V21: whether the value after a label such as `password:` in prose is a secret.
  * `next` is the character after it. It is not a placeholder or a reference (`<…>`, `${…}`,
  * `{{…}}`, `$NAME`, `$env:NAME`, `%NAME%`, `***`, `process.env.X`, `config.password`, `tokens[0]`), a
  * piece of code (a call, a generic cut at its space, a constant in capitals before `,` or `;`, a
@@ -149,7 +186,7 @@ function labelledValue(value: string, next = ''): boolean {
   const plain = trimmedEnd(value, QUOTES);
   if (ENV_ACCESS.test(value) || PLACEHOLDER.test(value) || /^[*xX.•-]+$/.test(value)) return false;
   if (PLACEHOLDER_FORM.test(plain) || PLACEHOLDER_FORM.test(core)) return false;
-  if (TEMPLATE_OPEN.test(value) || BRACKET_WORDS.test(value) || SPREAD.test(value)) return false;
+  if (isTemplate(value) || BRACKET_WORDS.test(value) || SPREAD.test(value)) return false;
   if (
     TAGGED_TEMPLATE.test(value) ||
     URL_VALUE.test(value) ||

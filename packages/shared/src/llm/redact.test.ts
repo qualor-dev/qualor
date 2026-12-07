@@ -1357,6 +1357,65 @@ describe('redactText: a password is not read as emphasis, a constant, a variable
   });
 });
 
+describe('redactText: a template is read to the end of the value (ruling V21)', () => {
+  it.each([
+    // A closed template and then other text, or an opener and then a password, is no template.
+    [
+      'a closed template, then a password',
+      j('Staging password: ${a}', 'Hunter2pass!'),
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'an open ${, then a password with a dash',
+      j('Staging password: ${Xy7k', '-L9mN2q'),
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'an operator, then a password',
+      j('Staging password: ${a:-', 'Hunter2pass!'),
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'a closed {{, then a password',
+      j('Staging password: {{a}}', 'Hunter2pass'),
+      `Staging password: ${REDACTED}`,
+    ],
+    [
+      'a format, then a password',
+      j('Note: password: %(ab)s', 'Xy7kL9'),
+      `Note: password: ${REDACTED}`,
+    ],
+    [
+      'a $localize name with a digit',
+      j('Staging password: ${a}:', 'Hunter2pass:, then go'),
+      `Staging password: ${REDACTED}, then go`,
+    ],
+  ])('masks %s', (_name, text, masked) => {
+    const out = redactText(text);
+    expect(out.text).toBe(masked);
+    expect(out.count).toBe(1);
+  });
+
+  it.each([
+    // Template literals in code, cut at white space inside the template.
+    "  const header = `token: ${getSecret(name) ?? ''}`;",
+    "  const header = `token: ${process.env.TOKEN ?? ''}`;",
+    "  const header = `token: ${tokenValue ?? ''}`;",
+    '  const next = `token: ${tokens[i + 1]}`;',
+    '  process.stdout.write(`token: ${token}\\n`);',
+    '  question: $localize`:@@signIn.confirmLimit:Only admins sign in with a password: ${names}:names:.`,',
+    // Templates of Helm and GitHub Actions, cut at white space.
+    'Note: password: {{.Values.password | b64enc}}',
+    'Note: token: ${{secrets.GH_TOKEN || github.token}}',
+    // Closed templates and what joins them.
+    'Note: password: ${USER}:${PASS}',
+  ])('leaves %s', (line) => {
+    const out = redactText(line);
+    expect(out.text).toBe(line);
+    expect(out.count).toBe(0);
+  });
+});
+
 describe('redactText: a hostile text is masked in linear time (ruling V19)', () => {
   it.each([
     [`Note: password: ${')'.repeat(4095)}x`],
