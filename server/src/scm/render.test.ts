@@ -3,21 +3,16 @@ import { marked } from 'marked';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { safeCodeSpan, safePlainValue } from '@qualor/shared';
 import {
-  badSectionLine,
+  checkBody,
   checkProse,
-  checkTaskCheckLine,
   FIXED_TEXT,
   FORBIDDEN_ANYWHERE,
   outsideCodeSpans,
+  OWN_LINK,
   outsideProseSpans,
-  SUMMARY_FIXED_TEXT,
 } from '../../test/markdown-check';
 import { AI_SECTION_MAX_BYTES, aiSummarySection, type ReviewSummaryState } from '../review/render';
-import {
-  TASK_CHECK_HEADING,
-  TASK_CHECK_SECTION_MAX_BYTES,
-  type TaskCheckSummaryState,
-} from '../taskcheck/render';
+import { TASK_CHECK_SECTION_MAX_BYTES, type TaskCheckSummaryState } from '../taskcheck/render';
 import { NOT_READ_REASONS, SOURCE_PROBLEM_REASONS, TASK_SOURCE_KINDS } from '../taskcheck/types';
 import { AGENT_PROMPT_MAX_BYTES, agentPromptBlock, PROMPT_OPEN } from './agent-prompt';
 import {
@@ -863,55 +858,6 @@ const CORPUS: readonly (readonly [string, string])[] = [
   ['very long value', 'A'.repeat(100_000)],
   ['very long multi-byte value', '界'.repeat(100_000)],
 ];
-
-/** Qualor's own links in the bodies of this file. */
-const OWN_LINK =
-  /\[(?:details|View in Qualor|Open in Qualor →| )\]\(https:\/\/(?:q\.example|qualor\.dev)\/[A-Za-z0-9/-]*\)/g;
-
-function checkBody(body: string, maxBytes: number): void {
-  expect(Buffer.byteLength(body, 'utf8')).toBeLessThanOrEqual(maxBytes);
-  expect(body).not.toMatch(FORBIDDEN_ANYWHERE);
-  const lines = body.split('\n');
-  expect(markerOf(body)).not.toBeNull();
-  // Each part of the comment is checked as what it holds. The Task check section's lines, one by
-  // one, are read by its own checker. The AI review section and the prompt block after it hold
-  // the model's words too: they are checked as such (its prose, and the plain text of the prompt
-  // block, which is code). The lines before the first section are the analyzers' part.
-  const taskStart = lines.indexOf(TASK_CHECK_HEADING);
-  const aiStart = [lines.indexOf('#### AI review'), lines.indexOf(PROMPT_OPEN)]
-    .filter((index) => index > 0)
-    .reduce((first, index) => Math.min(first, index), lines.length);
-  const firstSection = taskStart > 0 ? Math.min(taskStart, aiStart) : aiStart;
-  if (aiStart < lines.length) expect(badSectionLine(lines.slice(aiStart))).toBeNull();
-  if (taskStart > 0) {
-    for (const line of lines.slice(taskStart, aiStart)) {
-      expect(checkTaskCheckLine(line), line).toBe(true);
-      expect(line, line).not.toMatch(/^\s*\//);
-    }
-  }
-  for (const [index, line] of lines.entries()) {
-    if (index >= firstSection) break;
-    expect(line, line).not.toMatch(/^\s*\//);
-    if (index === 0) continue; // the marker, checked by markerOf above
-    // An analyzer's message is the prose that `safeProse` writes: the line after
-    // an issue's hard break in the summary, the first line after the header of an inline note.
-    const isMessage =
-      maxBytes === SUMMARY_MAX_BYTES
-        ? line.startsWith('   ') && lines[index - 1]?.endsWith('\\') === true
-        : index === 3 && lines[1]?.startsWith('**') === true;
-    if (isMessage) {
-      expect(checkProse(line.trimStart()), line).toBe(true);
-      continue;
-    }
-    let markdown = outsideCodeSpans(line).replace(OWN_LINK, ' ');
-    markdown = markdown.replace(/^#{3,4} /, ''); // the fixed headings
-    expect(markdown, line).toMatch(
-      maxBytes === SUMMARY_MAX_BYTES ? SUMMARY_FIXED_TEXT : FIXED_TEXT,
-    );
-    // `<` and `>` only as the comparison of a condition, never an HTML tag or autolink.
-    expect(markdown, line).not.toMatch(/<\S/);
-  }
-}
 
 describe('the note of a fixed issue in a thread a person replied in', () => {
   const SHA = 'abcdef0123456789abcdef0123456789abcdef01';

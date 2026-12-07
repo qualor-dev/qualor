@@ -3,9 +3,12 @@
  * rendering tests (server/src/scm/render.test.ts) and the AI assistant's end-to-end test.
  */
 
+import { expect } from 'vitest';
 import { AI_SECTION_MARKUP_LINES } from '../src/review/render';
 import { AGENT_PROMPT_MARKUP_LINES, PROMPT_CLOSE, PROMPT_OPEN } from '../src/scm/agent-prompt';
-import { TASK_CHECK_MARKUP_LINES } from '../src/taskcheck/render';
+import { markerOf } from '../src/scm/markdown';
+import { SUMMARY_MAX_BYTES } from '../src/scm/render';
+import { TASK_CHECK_HEADING, TASK_CHECK_MARKUP_LINES } from '../src/taskcheck/render';
 
 /** Where the next run of exactly as many backticks as `fence` starts, from `from`; -1 when none. */
 function closingRun(line: string, fence: string, from: number): number {
@@ -416,4 +419,54 @@ function proseOf(line: string): string {
   const bold = /^\*\*(.+)\*\*$/.exec(line);
   const label = THREAD_LABELS.find((l) => line.startsWith(l));
   return bold?.[1] ?? (label === undefined ? line : line.slice(label.length));
+}
+
+/** Qualor's own links in the bodies the tests check. */
+export const OWN_LINK =
+  /\[(?:details|View in Qualor|Open in Qualor →| )\]\(https:\/\/(?:q\.example|qualor\.dev)\/[A-Za-z0-9/-]*\)/g;
+
+/** The checks of scm.md §6 on one comment body of at most `maxBytes`. */
+export function checkBody(body: string, maxBytes: number): void {
+  expect(Buffer.byteLength(body, 'utf8')).toBeLessThanOrEqual(maxBytes);
+  expect(body).not.toMatch(FORBIDDEN_ANYWHERE);
+  const lines = body.split('\n');
+  expect(markerOf(body)).not.toBeNull();
+  // Each part of the comment is checked as what it holds. The Task check section's lines, one by
+  // one, are read by its own checker. The AI review section and the prompt block after it hold
+  // the model's words too: they are checked as such (its prose, and the plain text of the prompt
+  // block, which is code). The lines before the first section are the analyzers' part.
+  const taskStart = lines.indexOf(TASK_CHECK_HEADING);
+  const aiStart = [lines.indexOf('#### AI review'), lines.indexOf(PROMPT_OPEN)]
+    .filter((index) => index > 0)
+    .reduce((first, index) => Math.min(first, index), lines.length);
+  const firstSection = taskStart > 0 ? Math.min(taskStart, aiStart) : aiStart;
+  if (aiStart < lines.length) expect(badSectionLine(lines.slice(aiStart))).toBeNull();
+  if (taskStart > 0) {
+    for (const line of lines.slice(taskStart, aiStart)) {
+      expect(checkTaskCheckLine(line), line).toBe(true);
+      expect(line, line).not.toMatch(/^\s*\//);
+    }
+  }
+  for (const [index, line] of lines.entries()) {
+    if (index >= firstSection) break;
+    expect(line, line).not.toMatch(/^\s*\//);
+    if (index === 0) continue; // the marker, checked by markerOf above
+    // An analyzer's message is the prose that `safeProse` writes: the line after
+    // an issue's hard break in the summary, the first line after the header of an inline note.
+    const isMessage =
+      maxBytes === SUMMARY_MAX_BYTES
+        ? line.startsWith('   ') && lines[index - 1]?.endsWith('\\') === true
+        : index === 3 && lines[1]?.startsWith('**') === true;
+    if (isMessage) {
+      expect(checkProse(line.trimStart()), line).toBe(true);
+      continue;
+    }
+    let markdown = outsideCodeSpans(line).replace(OWN_LINK, ' ');
+    markdown = markdown.replace(/^#{3,4} /, ''); // the fixed headings
+    expect(markdown, line).toMatch(
+      maxBytes === SUMMARY_MAX_BYTES ? SUMMARY_FIXED_TEXT : FIXED_TEXT,
+    );
+    // `<` and `>` only as the comparison of a condition, never an HTML tag or autolink.
+    expect(markdown, line).not.toMatch(/<\S/);
+  }
 }
