@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REDACTED } from '../sarif/normalize';
+import { redactLongText } from './redact-long';
 import { sampleInput } from '../../test/llm';
 import { buildPrompt } from './prompts';
 import {
@@ -1050,6 +1051,36 @@ describe('redactText: a secret written in prose (rulings V17, V18)', () => {
         `Staging password: ${j('aB3(c)d<e', ']f}&,g;h')} end`,
         `Staging password: ${REDACTED} end`,
       ],
+      [
+        'a dollar sign inside',
+        `Staging password: ${j('Tr0ub4dor', '$3xyzQ')}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'a leading dollar sign',
+        `Staging password: ${j('$uxsY%0', '$5Vifqm')}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'a leading percent sign',
+        `Staging password: ${j('%Ys31yoX', 'IF%3QP')}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'a leading angle bracket',
+        `Staging password: ${j('<4&h7?c', '<*2gFj30w')}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'brackets after a short start',
+        `Staging password: ${j('pa(ss)', 'w0rd123')}`,
+        `Staging password: ${REDACTED}`,
+      ],
+      [
+        'only one trailing mark left out',
+        `Staging password: ${j('Abc123', '!!..')}`,
+        `Staging password: ${REDACTED}.`,
+      ],
       ['a sentence-final full stop', `The API token: ${PASSWORD}.`, `The API token: ${REDACTED}.`],
       [
         'a sentence-final comma',
@@ -1089,6 +1120,26 @@ describe('redactText: a secret written in prose (rulings V17, V18)', () => {
       'function f(token: AccessToken) {}',
       'The password reset link: https://example.com/reset',
       'password: <your-password-here>',
+      'password: $env:DB_PASSWORD',
+      'password: ${{ secrets.DB_PASSWORD }}',
+      'password: ${DB_PASSWORD:?set it in .env}',
+      'password: $(DB_PASSWORD)',
+      'password: %(db_password)s',
+      'password: https://example.com/a1',
+      'tokens: Record<string, string>',
+      'credentials: Dict[str, str]',
+      'idTokenMap: Map<string, IdTokenEntity>',
+      'secrets: [...secrets, other]',
+      "leaseToken: 'lease-2'",
+      'submitPassword: SIGN_IN_V2_SUBMIT_PASSWORD,',
+      "passwordHash: text('password_hash'),",
+      'token: readToken(flags, env, cwd),',
+      'token: z.string().min(12).optional(),',
+      "secret: Buffer.from(key, 'hex'),",
+      'token: tokenCount(usage?.output_tokens),',
+      'token: own?.secretSet ?? false,',
+      'token: String?)',
+      'See the project analysis token: **Project settings**',
       'password: ${DB_PASSWORD}',
       'password: {{ db_password }}',
       'password: %PASSWORD%',
@@ -1147,5 +1198,33 @@ describe('redactText: a secret written in prose (rulings V17, V18)', () => {
       expect(out.text).toContain(value);
       expect(out.count).toBe(1);
     });
+  });
+});
+
+describe('redactText: whole code lines that name a secret stay as they are (ruling V19)', () => {
+  it.each([
+    "  passwordHash: text('password_hash'),",
+    '  token: z.string(),',
+    "  secret: Buffer.from(key, 'hex'),",
+    '  readonly tokens: ReadonlyMap<string, TokenInfo>;',
+    'fun f(token: String?): Boolean = token != null',
+    '  FAILED_TO_PARSE_TOKEN_PROXY: (endpoint, error) => proxy(endpoint, error),',
+    '  submitPassword: SIGN_IN_V2_SUBMIT_PASSWORD,',
+  ])('leaves %s', (line) => {
+    expect(redactText(line)).toEqual({ text: line, count: 0 });
+  });
+});
+
+describe('redactText: a hostile text is masked in linear time (ruling V19)', () => {
+  it.each([
+    [`Note: password: ${')'.repeat(4095)}x`],
+    [`Note: password: x${'"'.repeat(4094)}y`],
+    [`Note: password: x${"'".repeat(4094)}y`],
+  ])('a value of one long run before its end: %#', (line) => {
+    const text = Array.from({ length: 128 }, () => line).join('\n');
+    const started = performance.now();
+    redactLongText(text);
+    // Quadratic trims took seconds here; a linear scan takes tens of milliseconds.
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });

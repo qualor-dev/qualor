@@ -72,23 +72,86 @@ const STRONG_WORD =
 
 /** A name or a member chain, maybe with an index or type arguments (`tokens[0]`, `Token$1<T>`). */
 const IDENT_CHAIN =
-  /^[A-Za-z_$][\w$]{0,256}(?:\.[A-Za-z_$][\w$]{0,256}){0,16}(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$/;
+  /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$/;
+/** The start of a call: a name or a member chain and its `(`. */
+const CALL_HEAD = /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}\(/;
+/** What a call's arguments hold when it is code: names, strings, member chains, brackets, no symbols of a password. */
+const CALL_ARGS = /^[\w$.'"`,[\]{}:?()<>/\\^*+|-]{0,512}$/;
 
 /**
- * Rulings V17, V18: whether the value after a label such as `password:` in prose is a secret. It is
- * not a placeholder (`<…>`, `${…}`, `{{…}}`, `***`, `xxxxxxxx`), an environment or code reference
- * (`process.env.X`, `$PASSWORD`, `%PASSWORD%`, `config.password`, `tokens[0]`), a word in brackets,
- * or a plain word: it holds a digit, or a symbol other than `-`, `.` and `_`. A closing bracket at
- * its end is the sentence's own (`f(token: AccessToken)`) and does not count as a symbol.
+ * Whether a value is a call, closed or cut at white space: `z.string()`, `text('x'),`,
+ * `readToken(flags,`, `z.array(z.object({`. Not `pa(ss)w0rd1`: no closing bracket is followed by a
+ * letter or a digit in a call.
  */
-function labelledValue(value: string): boolean {
-  if (/^[${%<]/.test(value) || value.includes(REDACTED)) return false;
+function isCall(value: string): boolean {
+  const head = CALL_HEAD.exec(value);
+  if (head === null) return false;
+  const rest = value.slice(head[0].length);
+  return CALL_ARGS.test(rest) && !/\)[\w$'"`]/.test(rest);
+}
+/** A generic type cut at white space: `Record<string,`. */
+const OPEN_GENERIC = /^[A-Za-z_$][\w$.]{0,256}[<[][\w$.,[?\]<{: ]{0,64}$/;
+/** What stands for a value and is not one: `<…>`, `${…}`, `{{…}}`, `{name}`, `$NAME`, `$env:NAME`, `%NAME%`. */
+const PLACEHOLDER_FORM =
+  /^(?:<[^<>]{0,256}>|\{[\w.-]{1,256}\}|\$(?:[A-Z_][A-Z0-9_]{0,256}|[a-z_][a-z0-9_]{0,256})|\$[eE][nN][vV]:\S{1,256}|%[A-Za-z_]\w{0,256}%)$/;
+/** A placeholder that opens a template, even when it is cut at white space: `${NAME:?set it}`, `{{ x }}`, `%(name)s`. */
+const TEMPLATE_OPEN = /^(?:\$\{|\$\(|\{\{|%\(\w{1,64}\)[a-z])/;
+/** A spread or an opening of an object or array literal (`[...secrets,`, `{...a`). */
+const SPREAD = /^[[{]\.\.\./;
+/** A tagged template (`$localize`…``). */
+const TAGGED_TEMPLATE = /^[A-Za-z_$][\w$]{0,64}`/;
+/** A URL: its own rule reads the password in it. */
+const URL_VALUE = /^[A-Za-z][A-Za-z0-9+.-]{0,30}:\/\//;
+/** A word list that opens or closes a bracket (`(optional)`, `(endpoint,`, `[hidden]`). */
+const BRACKET_WORDS = /^[([][\p{L}\d_$,.'" ]{0,256}[)\]]?$/u;
+
+/** `value` without the trailing characters of `chars`, by a loop: linear however the text is shaped. */
+function trimmedEnd(value: string, chars: string): string {
+  let end = value.length;
+  while (end > 0 && chars.includes(value.charAt(end - 1))) end -= 1;
+  return value.slice(0, end);
+}
+/** The quotes and the backtick that wrap a value. */
+const QUOTES = '"\'`*';
+
+/** `value` without the quotes at both ends, by loops. */
+function unquoted(value: string): string {
+  let start = 0;
+  while (start < value.length && QUOTES.includes(value.charAt(start))) start += 1;
+  return trimmedEnd(value.slice(start), QUOTES);
+}
+
+/**
+ * Rulings V17, V18, V19: whether the value after a label such as `password:` in prose is a secret.
+ * `next` is the character after it. It is not a placeholder or a reference (`<…>`, `${…}`,
+ * `{{…}}`, `$NAME`, `$env:NAME`, `%NAME%`, `***`, `process.env.X`, `config.password`, `tokens[0]`), a
+ * piece of code (a call, a generic cut at its space, a constant before `,` or `;`, a quoted code
+ * string), a word list in brackets, or a plain word: it holds a digit, or a symbol other than
+ * `-`, `.` and `_`. A password that merely holds `$` or starts with a symbol is a secret.
+ */
+function labelledValue(value: string, next = ''): boolean {
+  if (value.includes(REDACTED)) return false;
+  // The value without its quotes and the one sentence mark that may follow it: 8 characters or more.
+  if (unquoted(trimmedEnd(value, '.,;:')).length < 8) return false;
+  // What a quote, a closing bracket or a mark ends is the text's own (`"$API_KEY"`, `String?)`).
+  const core = trimmedEnd(value, ')]}>?' + QUOTES + '.,;:');
+  const plain = trimmedEnd(value, QUOTES);
   if (ENV_ACCESS.test(value) || PLACEHOLDER.test(value) || /^[*xX.•-]+$/.test(value)) return false;
-  if (/[.[<$]/.test(value) && IDENT_CHAIN.test(value)) return false;
-  // A quote or a backtick around the value is the text's own (`credentials: 'include'`).
-  const bare = value.replace(/[)\]}>]+$/, '').replace(/^["'`]+|["'`]+$/g, '');
-  if (/^[([][\p{L} ]*[)\]]$/u.test(value)) return false;
-  return /[^\p{L}\-._]/u.test(bare);
+  if (PLACEHOLDER_FORM.test(plain) || PLACEHOLDER_FORM.test(core)) return false;
+  if (TEMPLATE_OPEN.test(value) || BRACKET_WORDS.test(value) || SPREAD.test(value)) return false;
+  if (
+    TAGGED_TEMPLATE.test(value) ||
+    URL_VALUE.test(value) ||
+    isCall(value) ||
+    OPEN_GENERIC.test(value)
+  )
+    return false;
+  const inner = trimmedEnd(value, ')]}?' + QUOTES + '.,;:');
+  if (/[.[<]/.test(value) && [value, core, inner].some((v) => IDENT_CHAIN.test(v))) return false;
+  // A constant that ends a code statement (`SUBMIT_PASSWORD_V2,`).
+  if (/[,;]/.test(next) && /^[A-Za-z_$][\w$]*$/.test(core) && core.includes('_')) return false;
+  // Quotes, backticks and emphasis marks around the value are the text's own.
+  return /[^\p{L}\-._']/u.test(unquoted(core));
 }
 
 /** Whether a value holds both a letter and a digit: a generated value, not a word of a sentence. */
@@ -336,11 +399,11 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
     // without the one `.`, `,`, `;` or `:` that may end a sentence (see {@link labelledValue}).
     id: 'strong-name-colon',
     pattern: new RegExp(
-      `(${STRONG_WORD}${NAME_TAIL}(?: (?:access|key|secret|token|id|api)){0,2}[*_]{0,2}\\s{0,2}:[*_]{0,2}\\s{1,8})(\\S{7,4095}[^\\s.,;:])`,
+      `(${STRONG_WORD}${NAME_TAIL}(?: (?:access|key|secret|token|id|api)){0,2}[*_]{0,2}\\s{0,2}:[*_]{0,2}\\s{1,8})(\\S{7,4094}?\\S)(?=[.,;:]?(?:\\s|$))`,
       'gi',
     ),
     group: 2,
-    accept: (s) => labelledValue(s),
+    accept: (s, _prefix, next) => labelledValue(s, next),
     joinable: false,
   },
   {
