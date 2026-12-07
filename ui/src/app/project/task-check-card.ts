@@ -184,7 +184,7 @@ export class TaskCheckCard {
   private readonly action = computed<TaskCheckLink | null>(() => {
     const a = this.answer();
     if (a === null) return null;
-    if (this.state() === 'off') return switchOnLink();
+    if (this.state() === 'off') return switchOnLink(a);
     return this.state() === 'not_read' ? notReadLink(a) : null;
   });
   protected readonly routeLink = computed(() => {

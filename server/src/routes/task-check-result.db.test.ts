@@ -359,6 +359,19 @@ describe('Task check REST: read a check and Check again (TC-5 Task 4)', () => {
     expect(member.canCheckAgain).toBe(false);
   });
 
+  it('no row after the consent lapsed: off, and adminHint only for an organisation admin', async () => {
+    await h.ctx.db.execute(
+      sql`UPDATE instance_settings
+             SET value = jsonb_set(value, ${`{organizations,${h.organizationId},review,taskCheck,consent}`}::text[], 'null')
+           WHERE key = 'llm'`,
+    );
+    const { analysisId } = await analysisOf();
+    const admin = (await getCheck(analysisId, h.orgAdmin.headers)).json();
+    expect(admin).toMatchObject({ status: 'off', reason: 'task_check_consent', adminHint: true });
+    const member = (await getCheck(analysisId, maintainer.headers)).json();
+    expect(member).toMatchObject({ status: 'off', reason: 'task_check_consent', adminHint: false });
+  });
+
   it('no row while Task check is on: none, and canCheckAgain for a maintainer', async () => {
     const { analysisId } = await analysisOf();
     await h.ctx.db.delete(taskChecks).where(eq(taskChecks.analysisId, analysisId));

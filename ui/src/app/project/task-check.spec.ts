@@ -8,6 +8,8 @@ import {
   skippedText,
   failedText,
   cardState,
+  stateText,
+  switchOnLink,
 } from './task-check';
 
 type Row = TaskCheckResult['rows'][number];
@@ -203,5 +205,28 @@ describe('task-check helpers', () => {
       expect(state({ status: 'skipped', reason })).toBe('skipped');
     }
     expect(state({ status: 'failed', reason: 'bad_answer' })).toBe('not_finished');
+  });
+
+  it('a lapsed consent shows the paused text and the Confirm link, and a switched-off check keeps its own', () => {
+    const paused = taskCheckResult({
+      status: 'off',
+      reason: 'task_check_consent',
+      adminHint: true,
+    });
+    expect(cardState(paused)).toBe('off');
+    expect(stateText(paused, 'off')).toBe(
+      'Task check is paused: the AI provider or its models changed since it was switched on.',
+    );
+    expect(switchOnLink(paused)).toEqual({
+      kind: 'route',
+      path: '/settings/ai-review',
+      fragment: 'task-check',
+      label: 'Confirm in Settings → AI',
+    });
+    const off = taskCheckResult({ status: 'off', reason: 'task_check_off', adminHint: true });
+    expect(stateText(off, 'off')).toBe(
+      'Task check shows which requirements of the task this change implements and tests.',
+    );
+    expect(switchOnLink(off)).toMatchObject({ label: 'Switch on in Settings → AI' });
   });
 });

@@ -18176,7 +18176,7 @@ export interface paths {
                                 openIssues: number;
                             };
                             canCheckAgain: boolean;
-                            /** @description Task check is off and the caller may switch it on in Settings → AI */
+                            /** @description Task check is off or paused, and the caller may switch it on or confirm it in Settings → AI */
                             adminHint: boolean;
                         };
                     };
@@ -18356,7 +18356,7 @@ export interface paths {
                                 openIssues: number;
                             };
                             canCheckAgain: boolean;
-                            /** @description Task check is off and the caller may switch it on in Settings → AI */
+                            /** @description Task check is off or paused, and the caller may switch it on or confirm it in Settings → AI */
                             adminHint: boolean;
                         };
                     };

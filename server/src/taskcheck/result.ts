@@ -104,7 +104,10 @@ export const taskCheckResultSchema = z
     canCheckAgain: z.boolean(),
     adminHint: z
       .boolean()
-      .meta({ description: 'Task check is off and the caller may switch it on in Settings → AI' }),
+      .meta({
+        description:
+          'Task check is off or paused, and the caller may switch it on or confirm it in Settings → AI',
+      }),
   })
   .meta({
     description:
@@ -265,6 +268,9 @@ export async function taskCheckResult(
       active.active &&
       branch.kind === 'merge_request' &&
       branch.lastAnalysisId === analysis.id,
-    adminHint: status === 'off' && reason === 'task_check_off' && may.aiManage,
+    adminHint:
+      status === 'off' &&
+      (reason === 'task_check_off' || reason === 'task_check_consent') &&
+      may.aiManage,
   };
 }

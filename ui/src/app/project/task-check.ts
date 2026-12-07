@@ -314,13 +314,16 @@ export type TaskCheckLink =
   | { kind: 'route'; path: string; fragment: string | null; label: string }
   | { kind: 'external'; href: string; label: string };
 
-/** The link of an admin who may switch Task check on. */
-export function switchOnLink(): TaskCheckLink {
+/** The link of an admin who may switch Task check on, or confirm it after the provider changed. */
+export function switchOnLink(a: TaskCheckResult): TaskCheckLink {
   return {
     kind: 'route',
     path: '/settings/ai-review',
     fragment: 'task-check',
-    label: $localize`:@@taskCheck.card.link.switchOn:Switch on in Settings → AI`,
+    label:
+      a.reason === 'task_check_consent'
+        ? $localize`:@@taskCheck.card.link.confirm:Confirm in Settings → AI`
+        : $localize`:@@taskCheck.card.link.switchOn:Switch on in Settings → AI`,
   };
 }
 
@@ -425,6 +428,9 @@ export function stateText(a: TaskCheckResult, state: CardState): string {
     case 'running':
       return $localize`:@@taskCheck.card.running:Qualor is reading the task and the change. It usually takes a minute or two. The quality gate does not wait for it.`;
     case 'off':
+      if (a.reason === 'task_check_consent') {
+        return $localize`:@@taskCheck.card.consent:Task check is paused: the AI provider or its models changed since it was switched on.`;
+      }
       return $localize`:@@taskCheck.card.off:Task check shows which requirements of the task this change implements and tests.`;
     case 'none':
       return $localize`:@@taskCheck.card.none:Task check did not run for this analysis.`;

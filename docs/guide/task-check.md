@@ -204,6 +204,7 @@ has an analysis.
 - **No card.** For everyone but an organisation admin, an off Task check shows only the panel. So
   does a check that stopped because Task check was switched off or paused, and one skipped
   because the merge request is closed.
+- **Paused.** When the provider or its models changed ([A new provider](#switching-it-on)), an organisation admin sees the Off card with a link to **Confirm** in **Settings → AI**.
 - **A done card.** Its head says **AI-generated, may be wrong**. A row has the requirement's number,
   its text, the status, the code, the test and what Qualor measured. **Details** opens the quote
   from the task, the cited code with the uncovered lines marked, the test and the reason. Below the
