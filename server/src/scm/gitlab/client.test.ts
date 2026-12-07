@@ -241,7 +241,12 @@ describe('GitLab client (scm.md §4.3) against the fake GitLab', () => {
       // _links, references or subscribed: the mapping reads none of them.
       const [entry] = gitlabShape('closes_issues') as Record<string, unknown>[];
       for (const key of LIVE_ABSENT_CLOSES_ISSUES_KEYS) expect(entry, key).not.toHaveProperty(key);
-      const trimmed = { ...entry, iid: 11, project_id: 7, confidential: false };
+      const trimmed: Record<string, unknown> = {
+        ...entry,
+        iid: 11,
+        project_id: 7,
+        confidential: false,
+      };
       fake.addMergeRequest(7, mergeRequest(46));
       fake.inject('GET', /^\/projects\/7\/merge_requests\/46\/closes_issues$/, {
         status: 200,
