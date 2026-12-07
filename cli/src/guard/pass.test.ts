@@ -483,6 +483,43 @@ describe('a test file that leaves protection (Rulings P47, P49)', () => {
   });
 });
 
+describe('a .todo callee with a callback switches tests off (Ruling V30)', () => {
+  async function shipped(base: string, head: string) {
+    const result = await guardFindings(
+      sides({
+        changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
+        headFiles: new Set(['src/a.spec.ts']),
+        base: { 'src/a.spec.ts': base },
+        head: { 'src/a.spec.ts': head },
+      }),
+      await testParsers(),
+    );
+    return result.findings.map((f) => [f.ruleId, f.message, f.location?.startLine]);
+  }
+
+  it('a test turned into it.todo with its callback is reported', async () => {
+    const head = SPEC.replace("it('subtracts'", "it.todo('subtracts'");
+    expect(await shipped(SPEC, head)).toEqual([
+      ['test-skipped', 'This change switches off the test “subtracts” (`it.todo`).', 4],
+    ]);
+  });
+
+  it('a suite turned into describe.todo reports its tests', async () => {
+    const suite = (callee: string) => `${callee}('math', () => {\n${SPEC}});\n`;
+    expect(await shipped(suite('describe'), suite('describe.todo'))).toEqual([
+      [
+        'test-skipped',
+        'This change switches off the tests “math › adds” and “math › subtracts” (`describe.todo`).',
+        2,
+      ],
+    ]);
+  });
+
+  it('an it.todo added with no callback reports nothing', async () => {
+    expect(await shipped(SPEC, `${SPEC}it.todo('multiplies');\n`)).toEqual([]);
+  });
+});
+
 // test-removed is left out of 0.19 (Rulings PF21, PF30). Its code stays for a later release, so
 // these tests read every computed finding.
 describe('a test file made unreadable (Ruling P45)', () => {

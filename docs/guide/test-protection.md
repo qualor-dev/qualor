@@ -313,7 +313,7 @@ How a test is recognised:
 
 | Language | A test | Switched off by |
 |---|---|---|
-| JavaScript, TypeScript | `it`, `test`, `specify`, `fit`, `xit` or `xtest` with a title and a function, inside `describe`, `context` or `suite` blocks. Its name joins the titles with ` › ` | `.skip`, `.skipIf`, `.runIf`, `.fails`, `.failing`, `xit`, `xtest`, `xdescribe`, or an options object before the function whose `skip` or `todo` is set (`test('x', { skip: true }, fn)`; `false`, `0`, `''`, `undefined` and `null` leave it off), on the test or a block around it; `.only`, `only: true`, `fit` or `fdescribe` elsewhere in the file; `this.skip()` or `<context>.skip()` in the test |
+| JavaScript, TypeScript | `it`, `test`, `specify`, `fit`, `xit` or `xtest` with a title and a function, inside `describe`, `context` or `suite` blocks. Its name joins the titles with ` › ` | `.skip`, `.todo`, `.skipIf`, `.runIf`, `.fails`, `.failing`, `xit`, `xtest`, `xdescribe`, or an options object before the function whose `skip` or `todo` is set (`test('x', { skip: true }, fn)`; `false`, `0`, `''`, `undefined` and `null` leave it off), on the test or a block around it; `.only`, `only: true`, `fit` or `fdescribe` elsewhere in the file; `this.skip()` or `<context>.skip()` in the test |
 | Python | a `test*` function, at module level or in a class named `Test*` or based on a `*TestCase`. Its name is `Class::test` | `@pytest.mark.skip`, `skipif` or `xfail`, or `@unittest.skip`, `skipIf`, `skipUnless` or `expectedFailure`, on the test or its class; `pytestmark` at module level; `pytest.skip()` or `self.skipTest()` in the test |
 | Java, Kotlin | a method with `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` or `@TestTemplate`. Its name is `Class.method` | `@Ignore`, `@Disabled…` or TestNG's `@Test(enabled = false)`, on the method or its class |
 | C# | a method with `[Fact]`, `[Theory]`, `[Test]`, `[TestCase]`, `[TestCaseSource]`, `[TestMethod]` or `[DataTestMethod]`. Its name is `Class.Method` | `[Ignore]`, `[Explicit]`, `[Fact(Skip = …)]` or `[Theory(Skip = …)]`, on the method or its class |
@@ -351,8 +351,6 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - The scanner does not run tests, and it does not judge whether a change is right.
 - A test removed or weakened is not seen: a deleted test file, a removed test, a removed assertion
   or a changed expected value.
-- `.todo` is not read as a skip marker. A test turned into `it.todo` or `test.todo` counts as
-  removed, and the tests inside a `describe.todo` block count as running. Neither is reported.
 - A change to the CI files that removes the scan is not seen. A required status check in your SCM
   covers that.
 - A user who may triage can accept a finding through the API.

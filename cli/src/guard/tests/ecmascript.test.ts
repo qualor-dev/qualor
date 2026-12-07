@@ -144,10 +144,26 @@ describe('extractTests for JavaScript and TypeScript', () => {
     expect(found[0]?.assertions).toBe(1);
   });
 
-  it('it.todo is not a test', async () => {
-    expect(
-      await tests("it.todo('later');\ntest.todo('also');\nit('real', () => {});"),
-    ).toHaveLength(1);
+  it('a .todo callee with a callback switches tests off; with the title alone it is no test (Ruling V30)', async () => {
+    const found = await tests(
+      [
+        "it.todo('later');",
+        "test.todo('also');",
+        "describe.todo('planned');",
+        "it.todo('a', () => { expect(1).toBe(1); });",
+        "test.todo('b', checkB);",
+        "describe.todo('s', () => { it('c', () => {}); describe('t', () => { test('d', () => {}); }); });",
+        "it('real', () => {});",
+      ].join('\n'),
+    );
+    expect(found.map((t) => [t.name, t.skip])).toEqual([
+      ['a', 'it.todo'],
+      ['b', 'test.todo'],
+      ['s › c', 'describe.todo'],
+      ['s › t › d', 'describe.todo'],
+      ['real', null],
+    ]);
+    expect(found[0]).toMatchObject({ assertions: 1, body: ['expect(1).toBe(1);'] });
   });
 
   it('a test name inside a string or a comment is not a test', async () => {

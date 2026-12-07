@@ -126,10 +126,11 @@ function skipCallOf(callback: Node, body: Node): string | null {
 }
 
 /**
- * Modifiers that switch a test off, in the order a marker is named. `fails` is Vitest's and
- * `failing` Jest's: a test expected to fail, like Python's `xfail`.
+ * Modifiers that switch a test off, in the order a marker is named. `todo` with a callback keeps
+ * the test from running (Ruling V30). `fails` is Vitest's and `failing` Jest's: a test expected to
+ * fail, like Python's `xfail`.
  */
-const SKIP_MODIFIERS = ['skip', 'skipIf', 'runIf', 'fails', 'failing'];
+const SKIP_MODIFIERS = ['skip', 'todo', 'skipIf', 'runIf', 'fails', 'failing'];
 
 function calleeSkip({ base, mods }: Callee): string | null {
   const mod = SKIP_MODIFIERS.find((m) => mods.includes(m));
@@ -212,13 +213,14 @@ export function extractEcmascript(root: Node, text: string): TestUnit[] {
     const fn = call.childForFieldName('function');
     const args = call.childForFieldName('arguments');
     const callee = fn === null ? null : calleeOf(fn);
-    if (callee === null || args === null || callee.mods.includes('todo')) return undefined;
+    if (callee === null || args === null) return undefined;
     const kind = SUITES.has(callee.base) ? 'suite' : TESTS.has(callee.base) ? 'test' : null;
     const [title, ...rest] = args.namedChildren;
     if (kind === null || title === undefined || args.type !== 'arguments') return undefined;
     const at = rest.findIndex((a) => CALLBACKS.has(a.type));
     const callback = at < 0 ? undefined : rest[at];
     if (kind === 'suite' && callback === undefined) return undefined;
+    // A test with its title alone is a placeholder (`it.todo('later')`), not a test.
     if (kind === 'test' && rest.length === 0) return undefined;
 
     const marker = markerOf(callee, at < 0 ? rest : rest.slice(0, at), text);
