@@ -348,57 +348,56 @@ describe('verifyClaims', () => {
 });
 
 describe('a named test (R8, K48)', () => {
-  it.each<[string, string, string, number]>([
-    ['a JS/TS test', JS_TEST, 'returns 404 when the cart is missing', 4],
-    ['a Python test function', PY_TEST, 'test_returns_404', 11],
-    ['a Go test function', GO_TEST, 'TestReturns404', 5],
-    ['a Go suite method', GO_TEST, 'TestAddsEveryItem', 11],
-    ['a Java test method', JAVA_TEST, 'returns404', 3],
-    ['a C# test method', CSHARP_TEST, 'Returns404', 4],
-    ['an async C# test method', CSHARP_TEST, 'AddsEveryItem', 10],
-    ['a Kotlin backtick name', KOTLIN_TEST, 'returns 404 when the cart is missing', 3],
-    ['a GoogleTest test', GTEST_TEST, 'Returns404', 3],
-    ['a GoogleTest fixture test', GTEST_TEST, 'AddsEveryItem', 7],
-    ['a Ruby example', RUBY_TEST, 'returns 404 when the cart is missing', 2],
-  ])('%s is found, on its line', async (_, text, name, line) => {
-    expect(await namedTestLine(text, name)).toBe(line);
+  it.each<[string, string, string, number, string]>([
+    ['a JS/TS test', JS_TEST, 'returns 404 when the cart is missing', 4, 'src/cart.test.ts'],
+    ['a Python test function', PY_TEST, 'test_returns_404', 11, 'tests/test_cart.py'],
+    ['a Go test function', GO_TEST, 'TestReturns404', 5, 'cart/cart_test.go'],
+    ['a Go suite method', GO_TEST, 'TestAddsEveryItem', 11, 'cart/cart_test.go'],
+    ['a Java test method', JAVA_TEST, 'returns404', 3, 'src/CartTest.java'],
+    ['a C# test method', CSHARP_TEST, 'Returns404', 4, 'tests/CartTests.cs'],
+    ['an async C# test method', CSHARP_TEST, 'AddsEveryItem', 10, 'tests/CartTests.cs'],
+    [
+      'a Kotlin backtick name',
+      KOTLIN_TEST,
+      'returns 404 when the cart is missing',
+      3,
+      'src/CartTest.kt',
+    ],
+    ['a GoogleTest test', GTEST_TEST, 'Returns404', 3, 'tests/cart_test.cpp'],
+    ['a GoogleTest fixture test', GTEST_TEST, 'AddsEveryItem', 7, 'tests/cart_test.cpp'],
+    ['a Ruby example', RUBY_TEST, 'returns 404 when the cart is missing', 2, 'spec/cart_spec.rb'],
+  ])('%s is found, on its line', async (_, text, name, line, file) => {
+    expect(await namedTestLine(text, name, file)).toBe(line);
   });
 
-  it.each<[string, string, string]>([
-    ['a framework keyword', JS_TEST, 'test'],
-    ['a call of the framework', JS_TEST, 'it('],
-    ['an assertion', JS_TEST, 'expect'],
-    ['the function under test, called', JS_TEST, 'total'],
-    ['a part of a test name', JS_TEST, 'returns 404'],
-    ['a keyword as a whole string, in another case', JS_TEST, 'Describe'],
-    ['a name under 4 characters', JS_TEST, 'abc'],
-    ['the text after an escaped quote', JS_TEST, 's fine'],
-    ['a framework method, declared', PY_TEST, 'setup'],
-    ['a declared name under 4 characters', PY_TEST, 'add'],
-    ['a test class', PY_TEST, 'TestCart'],
-    ['an imported package', GO_TEST, 'testing'],
-    ['the function under test, in Go', GO_TEST, 'Total'],
-    ['a called method', CSHARP_TEST, 'Yield'],
-    ['a GoogleTest suite', GTEST_TEST, 'CartTest'],
-    ['an RSpec assertion', RUBY_TEST, 'expect'],
-  ])('%s is not a named test', async (_, text, name) => {
-    expect(await namedTestLine(text, name)).toBeNull();
+  it.each<[string, string, string, string]>([
+    ['a framework keyword', JS_TEST, 'test', 'src/cart.test.ts'],
+    ['a call of the framework', JS_TEST, 'it(', 'src/cart.test.ts'],
+    ['an assertion', JS_TEST, 'expect', 'src/cart.test.ts'],
+    ['the function under test, called', JS_TEST, 'total', 'src/cart.test.ts'],
+    ['a part of a test name', JS_TEST, 'returns 404', 'src/cart.test.ts'],
+    ['a keyword as a whole string, in another case', JS_TEST, 'Describe', 'src/cart.test.ts'],
+    ['a name under 4 characters', JS_TEST, 'abc', 'src/cart.test.ts'],
+    ['the text after an escaped quote', JS_TEST, 's fine', 'src/cart.test.ts'],
+    ['a framework method, declared', PY_TEST, 'setup', 'tests/test_cart.py'],
+    ['a declared name under 4 characters', PY_TEST, 'add', 'tests/test_cart.py'],
+    ['a test class', PY_TEST, 'TestCart', 'tests/test_cart.py'],
+    ['an imported package', GO_TEST, 'testing', 'cart/cart_test.go'],
+    ['the function under test, in Go', GO_TEST, 'Total', 'cart/cart_test.go'],
+    ['a called method', CSHARP_TEST, 'Yield', 'tests/CartTests.cs'],
+    ['a GoogleTest suite', GTEST_TEST, 'CartTest', 'tests/cart_test.cpp'],
+    ['an RSpec assertion', RUBY_TEST, 'expect', 'spec/cart_spec.rb'],
+  ])('%s is not a named test', async (_, text, name, file) => {
+    expect(await namedTestLine(text, name, file)).toBeNull();
   });
 });
 
 describe('a named test reads literals, comments and code (K53)', () => {
-  const EXPORT_TEST = [
-    "import { exportCsv } from './export';",
-    "describe('export', () => {",
-    "  it('writes the header', () => {});",
-    '});',
-  ].join('\n');
-
   it('the text between two literals is not a test name', async () => {
-    expect(await namedTestLine(EXPORT_TEST, '; describe(')).toBeNull();
-    expect(await namedTestLine(EXPORT_TEST, ', () => { it(')).toBeNull();
-    expect(await namedTestLine(EXPORT_TEST, 'writes the header')).toBe(3);
-    expect(await namedTestLine(EXPORT_TEST, 'export')).toBe(2);
+    expect(await namedTestLine(JS_TEST, '; describe(')).toBeNull();
+    expect(await namedTestLine(JS_TEST, ', () => { it(')).toBeNull();
+    expect(await namedTestLine(JS_TEST, 'returns 404 when the cart is missing')).toBe(4);
+    expect(await namedTestLine(JS_TEST, 'cart')).toBe(3);
   });
 
   it('a function named in a comment after a declaration keyword is not a test', async () => {

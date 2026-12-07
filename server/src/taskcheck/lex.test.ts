@@ -59,7 +59,7 @@ describe('lexTestFile', () => {
   });
 
   it('reads an unknown extension and a file without one like JS', () => {
-    for (const path of ['a.xyz', 'Makefile']) {
+    for (const path of ['a.xyz', 'Makefile', 'a.constructor', 'a.__proto__', 'a.toString']) {
       expect(lexTestFile(path, "x('a') // 'b'").literals.map((l) => l.content)).toEqual(['a']);
     }
   });

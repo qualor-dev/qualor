@@ -41,9 +41,9 @@ const JS: Syntax = {
   verbatim: false,
 };
 const C_LIKE: Syntax = { ...JS, single: 'char', backtick: 'none' };
-const BY_EXTENSION: Record<string, Syntax> = {};
+const BY_EXTENSION = new Map<string, Syntax>();
 function register(extensions: string, syntax: Syntax): void {
-  for (const extension of extensions.split(' ')) BY_EXTENSION[extension] = syntax;
+  for (const extension of extensions.split(' ')) BY_EXTENSION.set(extension, syntax);
 }
 register('js jsx mjs cjs ts tsx mts cts', JS);
 register('php', {
@@ -85,7 +85,7 @@ function syntaxOf(path: string): Syntax {
   const dot = path.lastIndexOf('.');
   const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   if (dot <= slash) return JS;
-  return BY_EXTENSION[path.slice(dot + 1).toLowerCase()] ?? JS;
+  return BY_EXTENSION.get(path.slice(dot + 1).toLowerCase()) ?? JS;
 }
 
 const isBreak = (ch: string): boolean => ch === '\n' || ch === '\r';
