@@ -7,7 +7,7 @@ DevOps pull requests. There is no lines-of-code licence.
 | Part | What it does | Read |
 |---|---|---|
 | Code quality and security | Runs open-source analyzers you already know, such as ESLint, PMD, SpotBugs, Ruff, staticcheck and Gitleaks, plus Qualor's own security rules and any tool that writes SARIF. Trivy checks infrastructure as code: Terraform, CloudFormation, Kubernetes, Helm, Dockerfiles and Azure ARM. Tracks their issues across commits, measures coverage, duplication and complexity, and applies a quality gate to **new code** | [Languages and analyzers](./languages-and-analyzers.md), [Quality gates, profiles and issues](./quality-gates.md) |
-| AI code review | A model of your choice, hosted or local, reviews merge and pull requests in threads with suggested changes. The AI assistant explains an issue or suggests a fix, and the MCP server lets coding agents read the gate and the issues | [AI review](./ai-review.md), [AI assistant](./ai-assistant.md), [MCP server for AI agents](./mcp.md) |
+| AI code review | A model of your choice, hosted or local, reviews merge and pull requests in threads with suggested changes. Task check shows which requirements of the linked task a change implements and tests. The AI assistant explains an issue or suggests a fix, and the MCP server lets coding agents read the gate and the issues | [AI review](./ai-review.md), [Task check](./task-check.md), [AI assistant](./ai-assistant.md), [MCP server for AI agents](./mcp.md) |
 | Dependency vulnerability tracking | Keeps the dependency list of the main branch, chosen branches and released versions. The server re-checks them against its own copy of the vulnerability database, without a new scan. Each vulnerability is triaged once, with a VEX reason. Uploaded SBOMs, such as an image's, are tracked the same way. **Packages** shows where a package is used. Qualor opens merge and pull requests that bump a vulnerable dependency. Vulnerabilities and code issues become Jira issues or Azure Boards work items. | [Dependency vulnerabilities](./dependency-vulnerabilities.md), [SBOM upload](./sbom-upload.md), [The vulnerability database](./vulnerability-database.md), [Releases and versions](./releases.md), [Dependency licences](./dependency-licenses.md), [Fix merge requests](./fix-merge-requests.md), [Jira](./jira.md), [Azure Boards](./azure-devops.md#azure-boards) |
 
 AI review is off by default in every edition, and its findings never count in the quality gate.
@@ -52,8 +52,8 @@ guide of its own release, under **Docs** in the top bar (`/docs`, for signed-in 
 18. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
     model.
 19. [AI review](./ai-review.md): a model reviews merge requests and answers replies.
-20. [Task check](./task-check.md): the task linked to a merge request is read and sent with the AI
-    review. Not released yet: it ships in Qualor 0.19.
+20. [Task check](./task-check.md): which requirements of the linked task a merge request implements
+    and tests. Not released yet: it ships in Qualor 0.19.
 21. [Email](./email.md): the SMTP server, account emails, notifications and alerts.
 22. [CLI reference](./cli.md): commands, options and exit codes.
 23. [Migrating from SonarQube](./migrate-from-sonarqube.md): `qualor import sonarqube`.

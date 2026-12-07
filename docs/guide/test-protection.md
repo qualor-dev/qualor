@@ -260,7 +260,8 @@ An acceptance covers exactly the facts the finding names: its rule, its file and
 | Tests switched off | the tests |
 | Suppressions added | the markers, each with its whole text |
 | Analysis narrowed, in `qualor.yml` | the statements with their values, such as `analyzers.eslint.enabled=false` or `sources.exclude+=src/legacy/**` |
-| Analysis narrowed, in a `.gitignore` or `.trivyignore` | the entries the change adds or removes |
+| Analysis narrowed, in a `.gitignore` | the entries the change adds or removes |
+| Analysis narrowed, in `.trivyignore` | the entries the change adds |
 | An analyzer's file edited | the file |
 
 - The same facts on a later push are the same issue, and it stays accepted.
@@ -327,9 +328,9 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 
 | Analyzer | Files |
 |---|---|
-| ESLint | its `configFile`, else the first root file of `eslint.config.*` (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`), `.eslintrc.*` (`.js`, `.cjs`, `.yaml`, `.yml`, `.json`) and `.eslintrc`; `package.json` when its `eslintConfig` changes |
+| ESLint | its `configFile`, else the first root file of `eslint.config.*` (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`), `.eslintrc.*` (`.js`, `.cjs`, `.yaml`, `.yml`, `.json`) and `.eslintrc`, else `package.json` when its `eslintConfig` changes |
 | Gitleaks | the configuration it loads (its `configFile`, else `.gitleaks.toml`), every configuration that one extends, and `.gitleaksignore` |
-| stylelint | its `configFile`, else the first root file of stylelint's list (`.stylelintrc*`, `.config/stylelintrc*`, `stylelint.config.*`); `package.json` when its `stylelint` key changes; `.stylelintignore` |
+| stylelint | its `configFile`, else the first root file of stylelint's list (`.stylelintrc*`, `.config/stylelintrc*`, `stylelint.config.*`) and `package.json` when its `stylelint` key changes; always `.stylelintignore` |
 | HTMLHint | its `configFile`, else `.htmlhintrc` |
 | detekt | its `configFile`, else the first of `config/detekt/detekt.yml`, `config/detekt.yml`, `detekt.yml` and `.detekt.yml` |
 | SwiftLint | its `configFile`, else `.swiftlint.yml` |
@@ -340,7 +341,7 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 | PMD | the files in `analyzers.pmd.rulesets` |
 
 - `configFile: qualor-default` of stylelint, HTMLHint, SwiftLint or clang-tidy loads Qualor's own
-  configuration, so no root file of that analyzer is watched.
+  configuration, so no configuration file of that analyzer is watched. `.stylelintignore` still is.
 - Absolute paths and paths outside the repository are not watched.
 - For `package.json`, the message names the analyzer: "This change edits the ESLint configuration
   in `package.json`, which ESLint uses in this scan."
@@ -350,6 +351,8 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - The scanner does not run tests, and it does not judge whether a change is right.
 - A test removed or weakened is not seen: a deleted test file, a removed test, a removed assertion
   or a changed expected value.
+- `.todo` is not read as a skip marker. A test turned into `it.todo` or `test.todo` counts as
+  removed, and the tests inside a `describe.todo` block count as running. Neither is reported.
 - A change to the CI files that removes the scan is not seen. A required status check in your SCM
   covers that.
 - A user who may triage can accept a finding through the API.

@@ -30,10 +30,9 @@ Task check is a section of **Settings → AI**, under AI review. Its chip says *
    list is saved, the projects mapped to the organisation's Qualor projects are ticked at first.
 4. Press **Switch on and send task text to** the provider's host.
 
-The tick **Also switch on Task check**, in the dialog that switches AI review on, switches Task
-check on with the same confirmation. It keeps the saved list of Jira projects. At the first
-switch-on there is no list yet. No Jira task is read until an organisation admin saves a list with
-**Change**.
+The tick **Also switch on Task check**, in the dialog that switches AI review on for the first time,
+switches Task check on with the same confirmation. It keeps a saved list of Jira projects. Without
+one, no Jira task is read until an organisation admin saves a list with **Change**.
 
 - **Who may.** The permission `org.ai.manage`, held by an organisation admin.
 - **Switch off.** The button **Switch off** needs no confirmation. It is there whenever Task check
@@ -94,10 +93,12 @@ Qualor lists what the task asks for, finds the code and tests that answer each r
 measures four facts about them. The AI only reads. Code decides what stays.
 
 1. **Requirements.** A fast model lists the requirements of each task, each with a short quote from
-   the task text. A requirement whose quote is not in the text is dropped.
+   the task text. A requirement whose quote is not in the text is dropped. The first 20, over all
+   tasks, are checked.
 2. **Trace.** A standard model reads the change with the same read-only tools as
    [AI review](./ai-review.md). For each requirement it names the code, at most 3 places of at most
-   40 lines each, and at most 3 tests. It also names parts of the change that no requirement asks for.
+   40 lines each, and at most 3 tests. It also names up to 5 parts of the change that no requirement
+   asks for.
 3. **Verification.** Code measures what the model named ([What code checks](#what-code-checks)) and
    lowers any status the facts do not support. It never raises one.
 
@@ -193,8 +194,8 @@ has an analysis.
 |---|---|---|
 | Running | the check waits or runs | "Qualor is reading the task and the change. It usually takes a minute or two. The quality gate does not wait for it." |
 | Done | the check finished | how many requirements are tested and what is left, then one row per requirement |
-| Nothing to check | no task and no description are linked, or the task names nothing checkable | "No task is linked to this merge request, and it has no description." and how to link one |
-| Task not read | no linked task could be read | why, with the task's key, and a link to the setting that fixes it |
+| Nothing to check | no task and no description are linked, or the task names nothing checkable | "No task is linked to this merge request, and it has no description." and how to link one, or "The task `PROJ-7` names nothing Qualor can check in code." |
+| Task not read | no linked task could be read | why, with the task's key. For a Jira task, or a GitHub App without the **Issues** permission, also a link to where to fix it |
 | Skipped | the merge request is a draft, the day's budget is spent, **Tokens per review** is too small, or no usable code came with the analysis | one sentence, such as "This merge request is a draft. Task check runs when it is marked ready." |
 | Not finished | the check failed | the reason, then "Task check runs again with the next push." |
 | Off | Task check is off. Organisation admins see this | what Task check does, and **Switch on in Settings → AI** |
@@ -207,8 +208,8 @@ has an analysis.
   its text, the status, the code, the test and what Qualor measured. **Details** opens the quote
   from the task, the cited code with the uncovered lines marked, the test and the reason. Below the
   rows come **Outside the task** and a note.
-- **Running.** The card reads the check again every 5 seconds, up to 120 times, until it is done.
-  When reading fails 4 times in a row, it stops and says to reload the page.
+- **Running.** The card reads the check again every 5 seconds until it is done. After 120 reads, or
+  4 failed reads in a row, it stops and says to reload the page.
 
 ### Check again
 
@@ -285,5 +286,6 @@ shown to everyone who can read the comment.
 
 With the audit log (`audit-log`), each change of these settings is recorded as
 `organization.task_check_changed`. Its details are whether Task check is on, whether this change
-confirmed the notice, the provider's host and model, and the keys of the Jira projects
-([Roles and the audit log](./roles-and-audit.md#what-is-recorded)).
+confirmed the notice, the provider's host and model, and the keys of the Jira projects. A press of
+**Check again** that starts a check is recorded as `ai.task_check_requested`, with the check and
+the analysis ([Roles and the audit log](./roles-and-audit.md#what-is-recorded)).

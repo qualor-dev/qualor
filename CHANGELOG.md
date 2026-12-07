@@ -28,19 +28,30 @@ All notable changes to Qualor are listed here, newest first. The format follows
   `jssecurity`/`tssecurity:S2078`, `S2091`, `S5335`, `S5696`, `S6096`; `pythonsecurity:S2078`,
   `S5147`; `roslyn.sonaranalyzer.security.cs:S5147`, `S5334`, `S6096`, `S6173`, `S7044`), and
   all remaining curated rule mappings are reviewed.
-- Test protection: on a merge request scan, the scanner reports switched-off tests, new suppression
-  comments and a narrowed analysis as issues of the new built-in engine `guard`. Tests are read in
-  JavaScript, TypeScript, Python, Java, Kotlin, C# and Go; suppressions and analysis changes count
-  in every language. A person accepts these issues in Qualor: `qualor_transition_issue` refuses
-  them, and the AI assistant suggests no fix for them. The merge request comment and the merge
-  request's page list them under "Tests in this change". The `*` quality profile switches each
-  rule off ([Test protection](docs/guide/test-protection.md)).
+- Test protection: on a merge request scan, the scanner reports switched-off tests, added
+  suppressions and a narrowed analysis as issues of the new built-in engine `guard`. A suppression
+  is a comment, annotation or attribute that hides findings or takes lines out of coverage. Tests
+  are read in JavaScript, TypeScript, Python, Java, Kotlin, C# and Go; suppressions and analysis
+  changes count in every language. A person accepts these issues in Qualor:
+  `qualor_transition_issue` refuses them, and the AI assistant suggests no fix for them. The merge
+  request comment and the merge request's page list them under "Tests in this change". The `*`
+  quality profile switches each rule off ([Test protection](docs/guide/test-protection.md)).
+- Task check: Qualor reads the task linked to a merge request (a GitHub or GitLab issue, an Azure
+  Boards work item, a Jira issue) and shows which of its requirements the change implements and
+  tests, in the merge request's comment, on its page in Qualor and through the MCP tool
+  `qualor_task_check`. An AI reads the task; Qualor measures that each named test exists and that
+  the cited lines are covered. Off by default: an organisation admin switches it on in Settings →
+  AI ([Task check](docs/guide/task-check.md)).
 
 ### Changed
 
 - The images pin `qualor-rules` 2026.12.1 (was 2026.12.0).
 - Qualor for VS Code is on [Open VSX](https://open-vsx.org/extension/qualor/qualor-vscode) too, for
   VSCodium, Cursor and Windsurf ([Install](docs/guide/vscode.md#install)).
+- The "Prompt for an AI agent" block of the summary comment now follows the AI review section and
+  also lists Task check's open requirements ([AI review](docs/guide/ai-review.md)).
+- Telemetry counts Task check and test protection, in numbers only
+  ([Telemetry](docs/guide/telemetry.md)).
 
 ### Upgrade notes
 
