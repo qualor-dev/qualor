@@ -489,7 +489,7 @@ export type CheckRequest =
  * no longer ends it), with every result, end, start and spend of the earlier check cleared. What
  * the earlier check spent stays in its `llm_requests` rows, which the day's budget counts. The
  * requirements listing is kept, so that the next listing takes its ids from it (K49); the view
- * hides it until the check is finished (view.ts).
+ * shows a listing only for a done check, and a done re-run stores its own (view.ts).
  */
 const AFRESH = {
   status: 'waiting',
