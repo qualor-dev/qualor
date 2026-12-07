@@ -221,6 +221,27 @@ async function newIssueCounts(db: Db, analysisId: string): Promise<SummaryInput[
   };
 }
 
+/** The branch's test protection issues that are not duplicates. */
+const protectionOf = (branchId: string) =>
+  and(
+    eq(issues.branchId, branchId),
+    eq(rules.engineId, GUARD_ENGINE),
+    isNull(issues.duplicateOfIssueId),
+  );
+
+/** A test protection issue that is open in new code: the ones the section lists first. */
+const openInNewCode = () => and(eq(issues.status, 'open'), eq(issues.inNewCode, true));
+
+/** How many test protection issues of the branch are open in new code: what the section counts. */
+export async function openProtectionCount(db: Db, branchId: string): Promise<number> {
+  const [row] = await db
+    .select({ total: count() })
+    .from(issues)
+    .innerJoin(rules, eq(rules.id, issues.ruleId))
+    .where(and(protectionOf(branchId), openInNewCode()));
+  return row?.total ?? 0;
+}
+
 /** The most test protection issues read for the summary; the section counts the ones it leaves out. */
 const PROTECTION_QUERY_LIMIT = 1_000;
 
@@ -252,13 +273,8 @@ export async function testProtectionLines(
     .leftJoin(users, eq(users.id, issues.resolvedBy))
     .where(
       and(
-        eq(issues.branchId, branchId),
-        eq(rules.engineId, GUARD_ENGINE),
-        isNull(issues.duplicateOfIssueId),
-        or(
-          and(eq(issues.status, 'open'), eq(issues.inNewCode, true)),
-          inArray(issues.status, ['wont_fix', 'false_positive']),
-        ),
+        protectionOf(branchId),
+        or(openInNewCode(), inArray(issues.status, ['wont_fix', 'false_positive'])),
       ),
     )
     .orderBy(

@@ -18053,6 +18053,372 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v0/analyses/{id}/task-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A merge request's Task check for one analysis; Retry-After: 5 while it is waiting or running */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A merge request's Task check: whether the task it links is done, one row per requirement */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description off: Task check does not run for the project now and the analysis has no check; none: it runs, and this analysis predates it; pending: waiting, running or superseded; done, skipped or failed as the check ended
+                             * @enum {string}
+                             */
+                            status: "off" | "none" | "pending" | "done" | "skipped" | "failed";
+                            /** @description Why the check was skipped or failed; for off, why Task check is not running for the project */
+                            reason: string | null;
+                            /** @description The skip's stored detail, such as share_too_small on a budget_spent skip */
+                            detail: string | null;
+                            /** Format: uuid */
+                            analysisId: string;
+                            /** Format: uuid */
+                            branchId: string;
+                            commit: string | null;
+                            finishedAt: string | null;
+                            requestedBy: string | null;
+                            subject: ("tasks" | "description") | null;
+                            tasks: {
+                                /** @enum {string} */
+                                source: "github" | "gitlab" | "azure" | "jira";
+                                key: string;
+                                title: string;
+                                /** @description The task page; null unless http or https */
+                                url: string | null;
+                                edited: boolean;
+                                cut: boolean;
+                            }[];
+                            notRead: {
+                                /** @enum {string} */
+                                source: "github" | "gitlab" | "azure" | "jira";
+                                key: string;
+                                /** @enum {string} */
+                                reason: "outside_repository" | "confidential" | "restricted" | "jira_not_allowed" | "no_jira_connection" | "over_limit" | "no_permission" | "not_found" | "timeout" | "unavailable";
+                            }[];
+                            problems: {
+                                /** @enum {string} */
+                                source: "github" | "gitlab" | "azure" | "jira";
+                                /** @enum {string} */
+                                reason: "no_permission" | "timeout" | "unavailable" | "unsupported" | "no_jira_connection";
+                            }[];
+                            moreRequirements: boolean;
+                            rows: {
+                                id: string;
+                                /** @enum {string} */
+                                status: "tested" | "done_no_test" | "partly_done" | "not_found" | "cant_check";
+                                text: string;
+                                quote: string;
+                                code: {
+                                    path: string;
+                                    startLine: number;
+                                    endLine: number;
+                                    inChange: boolean;
+                                    /** @enum {string} */
+                                    coverage: "covered" | "uncovered" | "partly" | "unknown";
+                                    uncovered: [
+                                        number,
+                                        number
+                                    ][];
+                                    excerpt: {
+                                        startLine: number;
+                                        lines: string[];
+                                    } | null;
+                                }[];
+                                tests: {
+                                    path: string;
+                                    name: string;
+                                    line: number;
+                                }[];
+                                measured: {
+                                    testFound: boolean | null;
+                                    coverage: ("covered" | "uncovered" | "partly" | "unknown") | null;
+                                };
+                                notes: ("test_not_found" | "test_not_readable" | "lines_not_covered" | "coverage_unknown" | "code_not_found" | "not_answered")[];
+                                reason: string | null;
+                            }[];
+                            outside: {
+                                path: string;
+                                text: string;
+                            }[];
+                            counts: {
+                                requirements: number;
+                                tested: number;
+                                doneNoTest: number;
+                                partlyDone: number;
+                                notFound: number;
+                                cantCheck: number;
+                            };
+                            coverageKnown: boolean;
+                            /** @description Jira projects were ticked when the tasks were read */
+                            jira: boolean;
+                            testProtection: {
+                                /** @description Open test protection issues in new code */
+                                openIssues: number;
+                            };
+                            canCheckAgain: boolean;
+                            /** @description Task check is off and the caller may switch it on in Settings → AI */
+                            adminHint: boolean;
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Not found, or not visible to the caller */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Validation failed (VALIDATION_FAILED; errors[] names each field) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v0/branches/{id}/task-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check again: start the merge request’s Task check afresh; 202 with the answer */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description A merge request's Task check: whether the task it links is done, one row per requirement */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description off: Task check does not run for the project now and the analysis has no check; none: it runs, and this analysis predates it; pending: waiting, running or superseded; done, skipped or failed as the check ended
+                             * @enum {string}
+                             */
+                            status: "off" | "none" | "pending" | "done" | "skipped" | "failed";
+                            /** @description Why the check was skipped or failed; for off, why Task check is not running for the project */
+                            reason: string | null;
+                            /** @description The skip's stored detail, such as share_too_small on a budget_spent skip */
+                            detail: string | null;
+                            /** Format: uuid */
+                            analysisId: string;
+                            /** Format: uuid */
+                            branchId: string;
+                            commit: string | null;
+                            finishedAt: string | null;
+                            requestedBy: string | null;
+                            subject: ("tasks" | "description") | null;
+                            tasks: {
+                                /** @enum {string} */
+                                source: "github" | "gitlab" | "azure" | "jira";
+                                key: string;
+                                title: string;
+                                /** @description The task page; null unless http or https */
+                                url: string | null;
+                                edited: boolean;
+                                cut: boolean;
+                            }[];
+                            notRead: {
+                                /** @enum {string} */
+                                source: "github" | "gitlab" | "azure" | "jira";
+                                key: string;
+                                /** @enum {string} */
+                                reason: "outside_repository" | "confidential" | "restricted" | "jira_not_allowed" | "no_jira_connection" | "over_limit" | "no_permission" | "not_found" | "timeout" | "unavailable";
+                            }[];
+                            problems: {
+                                /** @enum {string} */
+                                source: "github" | "gitlab" | "azure" | "jira";
+                                /** @enum {string} */
+                                reason: "no_permission" | "timeout" | "unavailable" | "unsupported" | "no_jira_connection";
+                            }[];
+                            moreRequirements: boolean;
+                            rows: {
+                                id: string;
+                                /** @enum {string} */
+                                status: "tested" | "done_no_test" | "partly_done" | "not_found" | "cant_check";
+                                text: string;
+                                quote: string;
+                                code: {
+                                    path: string;
+                                    startLine: number;
+                                    endLine: number;
+                                    inChange: boolean;
+                                    /** @enum {string} */
+                                    coverage: "covered" | "uncovered" | "partly" | "unknown";
+                                    uncovered: [
+                                        number,
+                                        number
+                                    ][];
+                                    excerpt: {
+                                        startLine: number;
+                                        lines: string[];
+                                    } | null;
+                                }[];
+                                tests: {
+                                    path: string;
+                                    name: string;
+                                    line: number;
+                                }[];
+                                measured: {
+                                    testFound: boolean | null;
+                                    coverage: ("covered" | "uncovered" | "partly" | "unknown") | null;
+                                };
+                                notes: ("test_not_found" | "test_not_readable" | "lines_not_covered" | "coverage_unknown" | "code_not_found" | "not_answered")[];
+                                reason: string | null;
+                            }[];
+                            outside: {
+                                path: string;
+                                text: string;
+                            }[];
+                            counts: {
+                                requirements: number;
+                                tested: number;
+                                doneNoTest: number;
+                                partlyDone: number;
+                                notFound: number;
+                                cantCheck: number;
+                            };
+                            coverageKnown: boolean;
+                            /** @description Jira projects were ticked when the tasks were read */
+                            jira: boolean;
+                            testProtection: {
+                                /** @description Open test protection issues in new code */
+                                openIssues: number;
+                            };
+                            canCheckAgain: boolean;
+                            /** @description Task check is off and the caller may switch it on in Settings → AI */
+                            adminHint: boolean;
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Not found, or not visible to the caller */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description TASK_CHECK_RUNNING, TASK_CHECK_NO_SNAPSHOT (push again), TASK_CHECK_OFF (Task check is off for the project) or NOT_A_MERGE_REQUEST; AUDIT_CHAIN_ANCHOR_MALFORMED: the audit-chain instance setting is malformed while no audit event is stored; an administrator must restore it (a retry does not help) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Validation failed (VALIDATION_FAILED; errors[] names each field) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description RATE_LIMITED: this merge request was checked again 6 times in the last hour; see Retry-After */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v0/organizations/{id}/license-policy": {
         parameters: {
             query?: never;

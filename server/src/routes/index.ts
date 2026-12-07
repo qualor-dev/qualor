@@ -45,6 +45,7 @@ import { ruleRoutes } from './rules';
 import { sbomUploadRoutes } from './sbom-upload';
 import { scannerVulndbRoutes } from './scanner-vulndb';
 import { systemRoutes } from './system';
+import { taskCheckResultRoutes } from './task-check-result';
 import { tokenRoutes } from './tokens';
 import { userRoutes } from './users';
 import { versionRoutes } from './versions';
@@ -104,6 +105,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
   await app.register(aiRoutes, { prefix: '/api/v0', deps, chargeIssueChanges });
   await app.register(autoFixRoutes, { prefix: '/api/v0', deps });
   await app.register(reviewRoutes, { prefix: '/api/v0', deps, uploadSlots });
+  await app.register(taskCheckResultRoutes, { prefix: '/api/v0', deps });
   await app.register(licensePolicyRoutes, { prefix: '/api/v0', deps });
   await app.register(fixSettingsRoutes, { prefix: '/api/v0', deps });
   await app.register(fixRoutes, { prefix: '/api/v0', deps });

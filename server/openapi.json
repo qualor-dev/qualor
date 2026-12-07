@@ -43510,6 +43510,1226 @@
         }
       }
     },
+    "/api/v0/analyses/{id}/task-check": {
+      "get": {
+        "summary": "A merge request's Task check for one analysis; Retry-After: 5 while it is waiting or running",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A merge request's Task check: whether the task it links is done, one row per requirement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "none",
+                        "pending",
+                        "done",
+                        "skipped",
+                        "failed"
+                      ],
+                      "description": "off: Task check does not run for the project now and the analysis has no check; none: it runs, and this analysis predates it; pending: waiting, running or superseded; done, skipped or failed as the check ended"
+                    },
+                    "reason": {
+                      "description": "Why the check was skipped or failed; for off, why Task check is not running for the project",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "detail": {
+                      "description": "The skip's stored detail, such as share_too_small on a budget_spent skip",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "analysisId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "branchId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "finishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "requestedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "subject": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "tasks",
+                            "description"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "github",
+                              "gitlab",
+                              "azure",
+                              "jira"
+                            ]
+                          },
+                          "key": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "description": "The task page; null unless http or https",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "edited": {
+                            "type": "boolean"
+                          },
+                          "cut": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "key",
+                          "title",
+                          "url",
+                          "edited",
+                          "cut"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "notRead": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "github",
+                              "gitlab",
+                              "azure",
+                              "jira"
+                            ]
+                          },
+                          "key": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "outside_repository",
+                              "confidential",
+                              "restricted",
+                              "jira_not_allowed",
+                              "no_jira_connection",
+                              "over_limit",
+                              "no_permission",
+                              "not_found",
+                              "timeout",
+                              "unavailable"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "key",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "problems": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "github",
+                              "gitlab",
+                              "azure",
+                              "jira"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "no_permission",
+                              "timeout",
+                              "unavailable",
+                              "unsupported",
+                              "no_jira_connection"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "moreRequirements": {
+                      "type": "boolean"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "tested",
+                              "done_no_test",
+                              "partly_done",
+                              "not_found",
+                              "cant_check"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "quote": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "startLine": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "endLine": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "inChange": {
+                                  "type": "boolean"
+                                },
+                                "coverage": {
+                                  "type": "string",
+                                  "enum": [
+                                    "covered",
+                                    "uncovered",
+                                    "partly",
+                                    "unknown"
+                                  ]
+                                },
+                                "uncovered": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      }
+                                    ],
+                                    "items": false,
+                                    "minItems": 2,
+                                    "maxItems": 2
+                                  }
+                                },
+                                "excerpt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "startLine": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "lines": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "startLine",
+                                        "lines"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "startLine",
+                                "endLine",
+                                "inChange",
+                                "coverage",
+                                "uncovered",
+                                "excerpt"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "tests": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "name",
+                                "line"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "measured": {
+                            "type": "object",
+                            "properties": {
+                              "testFound": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
+                              },
+                              "coverage": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "covered",
+                                      "uncovered",
+                                      "partly",
+                                      "unknown"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "testFound",
+                              "coverage"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "notes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "test_not_found",
+                                "test_not_readable",
+                                "lines_not_covered",
+                                "coverage_unknown",
+                                "code_not_found",
+                                "not_answered"
+                              ]
+                            }
+                          },
+                          "reason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "text",
+                          "quote",
+                          "code",
+                          "tests",
+                          "measured",
+                          "notes",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "outside": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "counts": {
+                      "type": "object",
+                      "properties": {
+                        "requirements": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "tested": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "doneNoTest": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "partlyDone": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "notFound": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "cantCheck": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "requirements",
+                        "tested",
+                        "doneNoTest",
+                        "partlyDone",
+                        "notFound",
+                        "cantCheck"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "coverageKnown": {
+                      "type": "boolean"
+                    },
+                    "jira": {
+                      "type": "boolean",
+                      "description": "Jira projects were ticked when the tasks were read"
+                    },
+                    "testProtection": {
+                      "type": "object",
+                      "properties": {
+                        "openIssues": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "Open test protection issues in new code"
+                        }
+                      },
+                      "required": [
+                        "openIssues"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "canCheckAgain": {
+                      "type": "boolean"
+                    },
+                    "adminHint": {
+                      "type": "boolean",
+                      "description": "Task check is off and the caller may switch it on in Settings → AI"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "reason",
+                    "detail",
+                    "analysisId",
+                    "branchId",
+                    "commit",
+                    "finishedAt",
+                    "requestedBy",
+                    "subject",
+                    "tasks",
+                    "notRead",
+                    "problems",
+                    "moreRequirements",
+                    "rows",
+                    "outside",
+                    "counts",
+                    "coverageKnown",
+                    "jira",
+                    "testProtection",
+                    "canCheckAgain",
+                    "adminHint"
+                  ],
+                  "additionalProperties": false,
+                  "description": "A merge request's Task check: whether the task it links is done, one row per requirement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed (VALIDATION_FAILED; errors[] names each field)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v0/branches/{id}/task-check": {
+      "post": {
+        "summary": "Check again: start the merge request’s Task check afresh; 202 with the answer",
+        "tags": [
+          "ai"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "A merge request's Task check: whether the task it links is done, one row per requirement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "none",
+                        "pending",
+                        "done",
+                        "skipped",
+                        "failed"
+                      ],
+                      "description": "off: Task check does not run for the project now and the analysis has no check; none: it runs, and this analysis predates it; pending: waiting, running or superseded; done, skipped or failed as the check ended"
+                    },
+                    "reason": {
+                      "description": "Why the check was skipped or failed; for off, why Task check is not running for the project",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "detail": {
+                      "description": "The skip's stored detail, such as share_too_small on a budget_spent skip",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "analysisId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "branchId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "commit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "finishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "requestedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "subject": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "tasks",
+                            "description"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "tasks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "github",
+                              "gitlab",
+                              "azure",
+                              "jira"
+                            ]
+                          },
+                          "key": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "description": "The task page; null unless http or https",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "edited": {
+                            "type": "boolean"
+                          },
+                          "cut": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "key",
+                          "title",
+                          "url",
+                          "edited",
+                          "cut"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "notRead": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "github",
+                              "gitlab",
+                              "azure",
+                              "jira"
+                            ]
+                          },
+                          "key": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "outside_repository",
+                              "confidential",
+                              "restricted",
+                              "jira_not_allowed",
+                              "no_jira_connection",
+                              "over_limit",
+                              "no_permission",
+                              "not_found",
+                              "timeout",
+                              "unavailable"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "key",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "problems": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "github",
+                              "gitlab",
+                              "azure",
+                              "jira"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "no_permission",
+                              "timeout",
+                              "unavailable",
+                              "unsupported",
+                              "no_jira_connection"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "moreRequirements": {
+                      "type": "boolean"
+                    },
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "tested",
+                              "done_no_test",
+                              "partly_done",
+                              "not_found",
+                              "cant_check"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "quote": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "startLine": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "endLine": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "inChange": {
+                                  "type": "boolean"
+                                },
+                                "coverage": {
+                                  "type": "string",
+                                  "enum": [
+                                    "covered",
+                                    "uncovered",
+                                    "partly",
+                                    "unknown"
+                                  ]
+                                },
+                                "uncovered": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      }
+                                    ],
+                                    "items": false,
+                                    "minItems": 2,
+                                    "maxItems": 2
+                                  }
+                                },
+                                "excerpt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "startLine": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "lines": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "startLine",
+                                        "lines"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "startLine",
+                                "endLine",
+                                "inChange",
+                                "coverage",
+                                "uncovered",
+                                "excerpt"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "tests": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "name",
+                                "line"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "measured": {
+                            "type": "object",
+                            "properties": {
+                              "testFound": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
+                              },
+                              "coverage": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "covered",
+                                      "uncovered",
+                                      "partly",
+                                      "unknown"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "testFound",
+                              "coverage"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "notes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "test_not_found",
+                                "test_not_readable",
+                                "lines_not_covered",
+                                "coverage_unknown",
+                                "code_not_found",
+                                "not_answered"
+                              ]
+                            }
+                          },
+                          "reason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "text",
+                          "quote",
+                          "code",
+                          "tests",
+                          "measured",
+                          "notes",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "outside": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "counts": {
+                      "type": "object",
+                      "properties": {
+                        "requirements": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "tested": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "doneNoTest": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "partlyDone": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "notFound": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "cantCheck": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "requirements",
+                        "tested",
+                        "doneNoTest",
+                        "partlyDone",
+                        "notFound",
+                        "cantCheck"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "coverageKnown": {
+                      "type": "boolean"
+                    },
+                    "jira": {
+                      "type": "boolean",
+                      "description": "Jira projects were ticked when the tasks were read"
+                    },
+                    "testProtection": {
+                      "type": "object",
+                      "properties": {
+                        "openIssues": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "Open test protection issues in new code"
+                        }
+                      },
+                      "required": [
+                        "openIssues"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "canCheckAgain": {
+                      "type": "boolean"
+                    },
+                    "adminHint": {
+                      "type": "boolean",
+                      "description": "Task check is off and the caller may switch it on in Settings → AI"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "reason",
+                    "detail",
+                    "analysisId",
+                    "branchId",
+                    "commit",
+                    "finishedAt",
+                    "requestedBy",
+                    "subject",
+                    "tasks",
+                    "notRead",
+                    "problems",
+                    "moreRequirements",
+                    "rows",
+                    "outside",
+                    "counts",
+                    "coverageKnown",
+                    "jira",
+                    "testProtection",
+                    "canCheckAgain",
+                    "adminHint"
+                  ],
+                  "additionalProperties": false,
+                  "description": "A merge request's Task check: whether the task it links is done, one row per requirement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "TASK_CHECK_RUNNING, TASK_CHECK_NO_SNAPSHOT (push again), TASK_CHECK_OFF (Task check is off for the project) or NOT_A_MERGE_REQUEST; AUDIT_CHAIN_ANCHOR_MALFORMED: the audit-chain instance setting is malformed while no audit event is stored; an administrator must restore it (a retry does not help)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed (VALIDATION_FAILED; errors[] names each field)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RATE_LIMITED: this merge request was checked again 6 times in the last hour; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v0/organizations/{id}/license-policy": {
       "get": {
         "summary": "The organisation's licence policy (org.read), the licence groups and the SPDX ids it may name; `available` is false without the enterprise feature license-policy",

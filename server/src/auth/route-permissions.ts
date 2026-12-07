@@ -89,6 +89,9 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RouteRule>> = Object.fre
   // Task check (0.19): its own switch and consent, and the Jira project picker of its list.
   'PUT /organizations/:id/ai/review/task-check': 'org.ai.manage',
   'GET /organizations/:id/ai/review/jira-projects': 'org.ai.manage',
+  // Task check (0.19): read a merge request's check, and press Check again.
+  'GET /analyses/:id/task-check': 'project.read',
+  'POST /branches/:id/task-check': 'ai.use',
   'GET /organizations/:id/setup-checklist': 'org.projects.create',
   'PUT /organizations/:id/setup-checklist': 'org.projects.create',
   'GET /organizations/:id/jira': 'org.jira.manage',
