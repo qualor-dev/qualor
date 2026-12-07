@@ -19,6 +19,7 @@ import { newToolPolicy, type RoleCall } from '../review/tool-conversation';
 import { CheckLedger } from './ledger';
 import { TEXT_NOT_KEPT } from './prompts';
 import { listRequirements } from './requirements';
+import { startTaskCheck, writeCheckSpend } from './runs';
 
 const PRICING = {
   inputUsdPerMTok: 3,
@@ -62,7 +63,7 @@ describe('the check ledger', () => {
     checkId = first(
       await t.db
         .insert(taskChecks)
-        .values({ projectId, branchId, analysisId, status: 'running' })
+        .values({ projectId, branchId, analysisId, status: 'waiting' })
         .returning(),
     ).id;
   });
@@ -82,6 +83,8 @@ describe('the check ledger', () => {
   });
 
   it('every call is a task-check row of llm_requests, and the spend lands on the check', async () => {
+    const startedAt = await startTaskCheck(t.db, checkId, 'a'.repeat(40));
+    if (startedAt === null) throw new Error('The check did not start');
     const lines: { data: Record<string, unknown>; message: string }[] = [];
     const logger = {
       info: (data: Record<string, unknown>, message: string) => void lines.push({ data, message }),
@@ -167,10 +170,14 @@ describe('the check ledger', () => {
       outputTokens: 600,
       costMicroUsd: 24_000,
     });
-    await ledger.writeSpend(t.db);
-    expect(
-      first(await t.db.select().from(taskChecks).where(eq(taskChecks.id, checkId))),
-    ).toMatchObject({
+    const row = async () =>
+      first(await t.db.select().from(taskChecks).where(eq(taskChecks.id, checkId)));
+    // The spend is written only on the start of the check that made it.
+    const earlier = new Date(startedAt.getTime() - 1_000);
+    await writeCheckSpend(t.db, { id: checkId, startedAt: earlier }, ledger);
+    expect(await row()).toMatchObject({ modelCalls: 0, providerHost: null });
+    await writeCheckSpend(t.db, { id: checkId, startedAt }, ledger);
+    expect(await row()).toMatchObject({
       modelCalls: 3,
       toolCalls: 1,
       inputTokens: 6_000,

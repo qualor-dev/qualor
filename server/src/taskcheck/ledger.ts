@@ -1,8 +1,6 @@
 import type { ScmProvider } from '@qualor/shared';
-import { eq } from 'drizzle-orm';
 import type { Config } from '../config';
 import type { Executor } from '../db/client';
-import { taskChecks } from '../db/schema';
 import { costOf, type LlmRuntime } from '../llm/job';
 import { LlmError, type LlmConversation, type LlmTurn } from '../llm/providers';
 import { pricingFor, type StoredLlmSettings, type StoredProvider } from '../llm/settings';
@@ -160,13 +158,5 @@ export class CheckLedger {
     if (spend.modelCalls === 0) return spend;
     const { provider } = this.deps;
     return { ...spend, providerHost: new URL(provider.baseUrl).host, model: provider.model };
-  }
-
-  /** Writes what the check has spent on its row (`spendColumns`). */
-  async writeSpend(tx: Executor): Promise<void> {
-    await tx
-      .update(taskChecks)
-      .set(this.spendColumns())
-      .where(eq(taskChecks.id, this.deps.checkId));
   }
 }
