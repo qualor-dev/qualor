@@ -102,12 +102,10 @@ export const taskCheckResultSchema = z
       openIssues: line.meta({ description: 'Open test protection issues in new code' }),
     }),
     canCheckAgain: z.boolean(),
-    adminHint: z
-      .boolean()
-      .meta({
-        description:
-          'Task check is off or paused, and the caller may switch it on or confirm it in Settings → AI',
-      }),
+    adminHint: z.boolean().meta({
+      description:
+        'Task check is off or paused, and the caller may switch it on or confirm it in Settings → AI',
+    }),
   })
   .meta({
     description:
