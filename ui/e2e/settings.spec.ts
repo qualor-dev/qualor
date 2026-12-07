@@ -85,7 +85,7 @@ test("/settings/auto-fix leads to the organisation's AI page, which says fix sug
   );
   await expect(page.locator('#fix-suggestions')).toHaveCount(0);
   const index = page.getByRole('navigation', { name: 'On this page' });
-  await expect(index.getByRole('link')).toHaveText(['AI review', 'Assistant']);
+  await expect(index.getByRole('link')).toHaveText(['AI review', 'Task check', 'Assistant']);
   await index.getByRole('link', { name: 'Assistant' }).click();
   await expect(page).toHaveURL(/\/settings\/ai-review#assistant$/);
   await expect(
