@@ -140,7 +140,7 @@ The whole report, as an example:
 
 | `taskCheck` field | Meaning |
 | --- | --- |
-| `organizations` | the organisations that have Task check on, with a consent that covers the model provider set now |
+| `organizations` | the organisations where Task check can run: AI review runs, Task check is on, and its consent covers the model provider set now |
 | `checks30d` | the checks that ended in the last 30 days: done, skipped, failed, or superseded by a newer push |
 | `subjects30d` | the done checks by where their task came from: `github`, `gitlab`, `azure`, `jira`, or `description` when the merge request names no task |
 | `rows30d` | the requirement rows of the done checks, by their answer: tested, done without a test, partly done, not found, can't check |

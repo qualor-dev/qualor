@@ -165,6 +165,18 @@ describe('telemetry: Task check and test protection (0.19)', () => {
     expect(await count()).toBe(0);
     await switchReviewOn(h.ctx.db, { ...on, taskCheck: true });
     expect(await count()).toBe(1);
+    // AI review off: Task check cannot run, so the organisation is not counted (V29).
+    const current = await readLlmSettings(h.ctx.db);
+    const organization = current.organizations[org!.id]!;
+    await writeLlmSettings(h.ctx.db, {
+      ...current,
+      organizations: {
+        [org!.id]: { ...organization, review: { ...organization.review, enabled: false } },
+      },
+    });
+    expect(await count()).toBe(0);
+    await switchReviewOn(h.ctx.db, { ...on, taskCheck: true });
+    expect(await count()).toBe(1);
     const read = await readLlmSettings(h.ctx.db);
     const provider = read.provider!;
     await writeLlmSettings(h.ctx.db, {

@@ -2,12 +2,12 @@ import { GUARD_RULE_IDS } from '@qualor/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import type { StoredLlmSettings } from '../llm/settings';
-import { consentMatches } from '../review/settings';
+import { consentMatches, organizationReviewInactive } from '../review/settings';
 import { taskCheckOf } from '../taskcheck/settings';
 
 /** telemetry.md `taskCheck`: how Task check is used, in counts only (0.19, schema 3). */
 export interface TaskCheckUsage {
-  /** The existing organisations with Task check on and a consent that covers the provider now. */
+  /** The existing organisations where Task check can run: review runs, Task check on, consent current. */
   organizations: number;
   /** The checks that ended in the last 30 days, by how they ended. */
   checks30d: { done: number; skipped: number; failed: number; superseded: number };
@@ -112,7 +112,11 @@ export async function collectTaskCheckUsage(
   return {
     organizations: organizations.rows.filter((o) => {
       const taskCheck = taskCheckOf(settings, o.id);
-      return taskCheck.enabled && consentMatches(settings, taskCheck.consent);
+      return (
+        organizationReviewInactive(settings, o.id) === null &&
+        taskCheck.enabled &&
+        consentMatches(settings, taskCheck.consent)
+      );
     }).length,
     checks30d: {
       done: ended.done,
