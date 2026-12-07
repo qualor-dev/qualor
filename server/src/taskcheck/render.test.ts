@@ -717,6 +717,10 @@ describe('checkTaskCheckLine keeps the marks of the section to their places', ()
       '` K-1 ` is confidential, so Task check does not read it.' +
       ` · [Task check in Qualor →](${base})`,
     `Task check did not finish: it ran out of time. It runs again with the next push. · [Task check in Qualor →](${base})`,
+    // The task-not-read line with no sentence, and the Jira one with no link (no branch URL).
+    `Task check could not read the task. · [Task check in Qualor →](${base})`,
+    'Task check could not read the task.',
+    'Task check could not read the task: ` K-1 ` is in a Jira project Task check may not read. An organisation admin can add the project in Settings → AI.',
     '` K-1 ` is in a Jira project Task check may not read. An organisation admin can add the project in Settings → AI.',
   ];
   it.each(good)('accepts %s', (line) => {
@@ -755,6 +759,15 @@ describe('checkTaskCheckLine keeps the marks of the section to their places', ()
     '- **Not found** · Some words · more words',
     '- Some words · ` a.ts:1 ` · ` b.ts:2 `',
     '- Some words · test ` works ` · ` a.ts:1 `',
+    // The fallback line and the Jira line, with a mark out of place.
+    `Task check could not read the task. · [Task check in Qualor →](https://evil.example/x)`,
+    `Task check could not read the task.\\ · [Task check in Qualor →](${base})`,
+    `Task check could not read the task.\\`,
+    `Task check could not read the task. Words · [Task check in Qualor →](${base})`,
+    'Task check could not read the task: ` K-1 ` is in a Jira project Task check may not read. An organisation admin can add the project in Settings → AI.\\',
+    'Task check could not read the task: The model names Settings → AI here',
+    'Task check could not read the task: ` K-1 ` is in a Jira project Task check may not read. Words. An organisation admin can add the project in Settings → AI.',
+    'Task check could not read the task: Tokens per review is below 20 480, so Task check’s share is less than one answer of the model. An organisation admin can raise it in Settings → AI.',
     // The arrow and the number sign, away from their whole sentences.
     'Task: ` A-1 ` Settings → AI',
     'Requirements: 3 tested → 1 not found',

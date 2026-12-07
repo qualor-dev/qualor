@@ -18,6 +18,7 @@ import {
   TASK_CHECK_SECTION_MAX_BYTES,
   type TaskCheckSummaryState,
 } from '../taskcheck/render';
+import { NOT_READ_REASONS, SOURCE_PROBLEM_REASONS, TASK_SOURCE_KINDS } from '../taskcheck/types';
 import { AGENT_PROMPT_MAX_BYTES, agentPromptBlock, PROMPT_OPEN } from './agent-prompt';
 import {
   codeSpan,
@@ -2662,6 +2663,44 @@ describe('the Task check section and the prompt block in the summary', () => {
     }
   });
 
+  it('every sentence for a task that was not read passes the body check, with and without a branch URL, in all three providers', () => {
+    const base = check(1, 0);
+    const read = (
+      sources: Partial<Extract<TaskCheckSummaryState, { kind: 'skipped' }>['sources'] & object>,
+    ): TaskCheckSummaryState => ({
+      kind: 'skipped',
+      reason: 'task_not_read',
+      detail: null,
+      sources: { ...base.sources, tasks: [], ...sources },
+    });
+    const states: TaskCheckSummaryState[] = [
+      // The fallback: no sources, and sources with nothing to say.
+      { kind: 'skipped', reason: 'task_not_read', detail: null, sources: null },
+      read({}),
+      read({ problems: [{ source: 'github', reason: 'unsupported' }] }),
+    ];
+    for (const source of TASK_SOURCE_KINDS) {
+      const key = source === 'jira' ? 'ABC-1' : '#12';
+      for (const reason of NOT_READ_REASONS) {
+        states.push(read({ notRead: [{ source, key, reason }] }));
+      }
+      for (const reason of SOURCE_PROBLEM_REASONS) {
+        states.push(read({ problems: [{ source, reason }] }));
+      }
+    }
+    for (const taskCheck of states) {
+      for (const vocabulary of ['gitlab', 'github', 'azure'] as const) {
+        for (const branchUrl of [BRANCH_URL, null]) {
+          const body = summary({ taskCheck, vocabulary, branchUrl });
+          expect(body, JSON.stringify(taskCheck)).toContain(
+            '#### Task check\n\nTask check could not',
+          );
+          checkBody(body, SUMMARY_MAX_BYTES);
+        }
+      }
+    }
+  });
+
   it('says in GitHub’s words what GitHub’s summary says', () => {
     const body = summary({ taskCheck: check(3, 1), review: FINDINGS, vocabulary: 'github' });
     expect(body).toContain('#### Task check');
@@ -2678,9 +2717,22 @@ describe('the Task check section and the prompt block in the summary', () => {
       topIssuesTotal: 40,
       testProtection: Array.from({ length: 12 }, (_, i) => protection(i + 1)),
       taskCheck: check(20, 20),
+      // A full review: a walkthrough, findings on no changed line and 20 for the prompt.
       review: {
         ...FINDINGS,
+        walkthrough: Array.from(
+          { length: 6 },
+          (_, i) => `Walkthrough item number ${i + 1} describes one part of the change in detail`,
+        ),
         counts: { high: 12, medium: 5, low: 3 },
+        unplaced: Array.from({ length: 6 }, (_, i) => ({
+          severity: 'medium',
+          path: `src/refunds/file${i + 1}.ts`,
+          line: i + 10,
+          title: `Problem number ${i + 1} sits where no changed line is`,
+          url: `https://q.example/projects/${PROJECT}/issues/${ISSUE}`,
+        })),
+        moreUnplaced: 2,
         fixPrompt: Array.from({ length: 20 }, (_, i) => ({
           path: `src/refunds/file${i + 1}.ts`,
           line: i + 1,
@@ -2689,19 +2741,22 @@ describe('the Task check section and the prompt block in the summary', () => {
         })),
       },
     } satisfies Partial<SummaryInput>;
+    // The control has nothing for the prompt: the check is not of the newest analysis (so its rows
+    // do not count) and the review has no finding to list. Its sections read the same.
+    const control = (over: Partial<SummaryInput>): string =>
+      summary({
+        ...input,
+        taskCheck: check(20, 20, { latest: false }),
+        review: { ...input.review, fixPrompt: [] },
+        ...over,
+      });
     const body = summary(input);
     expect(bytes(body)).toBeLessThanOrEqual(SUMMARY_MAX_BYTES);
     checkBody(body, SUMMARY_MAX_BYTES);
-    // The prompt gets what is left and no more; it takes nothing from the issue list.
+    // The prompt gets what is left and no more.
     expect(bytes(body.slice(body.indexOf(PROMPT_OPEN)))).toBeLessThanOrEqual(
       AGENT_PROMPT_MAX_BYTES,
     );
-    const withoutPrompt = summary({
-      ...input,
-      review: { ...input.review, fixPrompt: [] },
-      taskCheck: check(20, 0),
-    });
-    expect(listedIssues(body)).toBe(listedIssues(withoutPrompt));
 
     /** A gate with `rows` failed conditions: the room the note leaves its sections. */
     const gateRows = (rows: number): GateResult =>
@@ -2716,23 +2771,37 @@ describe('the Task check section and the prompt block in the summary', () => {
         })),
       );
     let previousListed = Infinity;
-    let promptGone = false;
     let sectionBytes = Infinity;
     let sawMoreOpen = false;
     let sawIssuesCut = false;
-    for (let rows = 0; rows <= 330; rows += 3) {
-      const filled = summary({ ...input, gate: gateRows(rows) });
+    // The prompt goes before any issue does: some gate has the prompt and the whole list, and a
+    // later one has the whole list and no prompt.
+    let promptWithWholeList = false;
+    let noPromptWithWholeList = false;
+    for (let rows = 0; rows <= 330; rows += 1) {
+      const gateOf = { gate: gateRows(rows) };
+      const filled = summary({ ...input, ...gateOf });
       expect(bytes(filled), `${rows} rows`).toBeLessThanOrEqual(SUMMARY_MAX_BYTES);
       checkBody(filled, SUMMARY_MAX_BYTES);
       const listed = listedIssues(filled);
-      // The list only shrinks as the note fills up, and shrinks the same with or without the prompt.
+      // The list only shrinks as the note fills up.
       expect(listed, `${rows} rows`).toBeLessThanOrEqual(previousListed);
       if (listed < 10) sawIssuesCut = true;
       previousListed = listed;
-      const hasPrompt = filled.includes(PROMPT_OPEN);
-      // Once an issue is cut, the prompt block has only what was left, never more than before.
-      if (!hasPrompt) promptGone = true;
-      if (promptGone) expect(hasPrompt, `${rows} rows`).toBe(false);
+      // The prompt takes no room from the list or the sections: what comes before it is the body
+      // of the control, which has nothing for the prompt.
+      const without = control(gateOf);
+      expect(without, `${rows} rows`).not.toContain(PROMPT_OPEN);
+      const at = filled.indexOf(PROMPT_OPEN);
+      if (at < 0) expect(filled, `${rows} rows`).toBe(without);
+      else {
+        expect(filled.slice(0, at), `${rows} rows`).toBe(`${without}
+
+`);
+        expect(bytes(filled.slice(at)), `${rows} rows`).toBeLessThanOrEqual(AGENT_PROMPT_MAX_BYTES);
+      }
+      if (listed === 10 && at >= 0) promptWithWholeList = true;
+      if (listed === 10 && at < 0 && promptWithWholeList) noPromptWithWholeList = true;
       // Inside the section, the tested list goes, then "Outside the task", then the open rows.
       if (filled.includes('#### Task check')) {
         const section = filled.slice(
@@ -2761,7 +2830,12 @@ describe('the Task check section and the prompt block in the summary', () => {
     const own = body.slice(body.indexOf('#### Task check'), body.indexOf('#### AI review'));
     expect(bytes(own)).toBeLessThanOrEqual(TASK_CHECK_SECTION_MAX_BYTES + 2);
     expect(own).toContain('more open in Qualor');
-    expect([promptGone, sawIssuesCut, sawMoreOpen]).toEqual([true, true, true]);
+    expect([promptWithWholeList, noPromptWithWholeList, sawIssuesCut, sawMoreOpen]).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 });
 

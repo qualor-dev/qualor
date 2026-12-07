@@ -162,6 +162,11 @@ const TASK_ARROW_SENTENCES: readonly RegExp[] = [
   ),
   /^Tokens per review is below 20 480, so Task check’s share is less than one answer of the model\. An organisation admin can raise it in Settings → AI\.$/,
 ];
+/** The words the line of a task not read starts with, with a sentence or, without one, as a whole. */
+const NOT_READ_PREFIX = 'Task check could not read the task: ';
+const NOT_READ_FALLBACK = 'Task check could not read the task.';
+/** The one sentence of a task not read that holds the arrow, as the line's part after its prefix. */
+const TASK_NOT_READ_ARROW_SENTENCE = TASK_ARROW_SENTENCES[0]!;
 /** A list marker at the start of a text that sits after the `- ` of a list item. */
 const TASK_NESTED_MARKER = /^(?:[-*+]|\d{1,9}[.)])(?: |$)/;
 
@@ -245,11 +250,9 @@ export function checkTaskCheckLine(line: string): boolean {
   const masked = maskSpans(text);
   if (withoutLink !== null) {
     // Qualor's link ends exactly three lines: the note, the task not read and the failed line.
-    if (masked.startsWith('Task check could not read the task: ')) {
-      return (
-        !hardBreak &&
-        proseOrArrowSentence(masked.slice('Task check could not read the task: '.length))
-      );
+    if (masked === NOT_READ_FALLBACK) return !hardBreak;
+    if (masked.startsWith(NOT_READ_PREFIX)) {
+      return !hardBreak && proseOrArrowSentence(masked.slice(NOT_READ_PREFIX.length));
     }
     const failed = /^Task check did not finish: (.+)\. It runs again with the next push\.$/.exec(
       masked,
@@ -258,6 +261,14 @@ export function checkTaskCheckLine(line: string): boolean {
     return TASK_NOTE.test(masked);
   }
   if (!hardBreak && TASK_ARROW_SENTENCES.some((sentence) => sentence.test(masked))) return true;
+  // The task-not-read line of a branch with no URL has no link; its sentence may be the Jira one.
+  if (
+    !hardBreak &&
+    masked.startsWith(NOT_READ_PREFIX) &&
+    TASK_NOT_READ_ARROW_SENTENCE.test(masked.slice(NOT_READ_PREFIX.length))
+  ) {
+    return true;
+  }
   const shape = taskShape(masked);
   return shape !== null && (!hardBreak || shape.breakAllowed);
 }
