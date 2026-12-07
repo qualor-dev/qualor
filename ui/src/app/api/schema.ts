@@ -18060,7 +18060,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A merge request's Task check for one analysis; Retry-After: 5 while it is waiting or running */
+        /** A merge request's Task check for one analysis; Retry-After: 5 while it is waiting or running. A check a newer analysis replaced reads as none or off */
         get: {
             parameters: {
                 query?: never;

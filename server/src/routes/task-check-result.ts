@@ -40,7 +40,7 @@ export const taskCheckResultRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
       schema: {
         tags: ['ai'],
         summary:
-          "A merge request's Task check for one analysis; Retry-After: 5 while it is waiting or running",
+          "A merge request's Task check for one analysis; Retry-After: 5 while it is waiting or running. A check a newer analysis replaced reads as none or off",
         params: idParams,
         response: { 200: taskCheckResultSchema },
       },
@@ -72,7 +72,7 @@ export const taskCheckResultRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
           timeWindow: HOUR_MS,
           hook: 'preHandler',
           keyGenerator: (request: { params: unknown }) =>
-            `task-check:${(request.params as { id: string }).id}`,
+            `task-check:${(request.params as { id: string }).id.toLowerCase()}`,
         },
       },
       // Runs before the limit's own preHandler: only a caller who may press the button counts.
@@ -90,7 +90,14 @@ export const taskCheckResultRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
     },
     async (request, reply) => {
       const principal = requireUser(request, 'write');
-      const branchId = request.params.id;
+      // The id as the database stores it, whichever way the path spelt it: the limit above, the
+      // branch's lock and the job's queue key all name one merge request by one string.
+      const { id: branchId } = await branchForUser(
+        accessOf(deps),
+        principal,
+        request.params.id,
+        'ai.use',
+      );
       const outcome = await deps.db.transaction((tx) =>
         requestTaskCheck(tx, { branchId, requestedBy: principal.user.username }, request.log),
       );

@@ -43512,7 +43512,7 @@
     },
     "/api/v0/analyses/{id}/task-check": {
       "get": {
-        "summary": "A merge request's Task check for one analysis; Retry-After: 5 while it is waiting or running",
+        "summary": "A merge request's Task check for one analysis; Retry-After: 5 while it is waiting or running. A check a newer analysis replaced reads as none or off",
         "tags": [
           "ai"
         ],

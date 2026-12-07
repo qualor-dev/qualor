@@ -9,8 +9,18 @@ import { engine, file, finding } from '../../test/reports';
 import { storeTestSnapshot, switchReviewOn } from '../../test/review';
 import { mappedProject, mergeRequestReport, PUBLIC_URL } from '../../test/scm';
 import { first } from '../db/rows';
-import { branches, issues, organizations, reviewSnapshots, rules, taskChecks } from '../db/schema';
+import {
+  branches,
+  issues,
+  jobs,
+  organizations,
+  reviewSnapshots,
+  rules,
+  taskChecks,
+} from '../db/schema';
+import { reviewRunKey } from '../scm/queue';
 import { parseInternalHosts } from '../scm/url';
+import { TASK_CHECK_QUEUE } from '../taskcheck/runs';
 import type { StoredRequirements, StoredRow, StoredSources } from '../taskcheck/stored';
 import { TASK_CHECK_AGAIN_PER_HOUR } from '../taskcheck/result';
 
@@ -359,8 +369,29 @@ describe('Task check REST: read a check and Check again (TC-5 Task 4)', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ status: 'pending', reason: null });
     expect(res.headers['retry-after']).toBe('5');
-    await setCheck(analysisId, { status: 'superseded' });
-    expect((await getCheck(analysisId)).json().status).toBe('pending');
+  });
+
+  it('a superseded check reads as no check, with no retry-after', async () => {
+    const { analysisId } = await analysisOf();
+    await setCheck(analysisId, {
+      status: 'superseded',
+      requestedBy: 'alice',
+      finishedAt: new Date('2026-12-07T10:00:00Z'),
+    });
+    const none = await getCheck(analysisId);
+    expect(none.json()).toMatchObject({
+      status: 'none',
+      reason: null,
+      finishedAt: null,
+      requestedBy: null,
+      rows: [],
+      tasks: [],
+    });
+    expect(none.headers['retry-after']).toBeUndefined();
+    await switchOff();
+    const off = await getCheck(analysisId);
+    expect(off.json()).toMatchObject({ status: 'off', reason: 'task_check_off', adminHint: true });
+    expect(off.headers['retry-after']).toBeUndefined();
   });
 
   it('a skipped check keeps its reason and detail, and a stored check shows after Task check went off', async () => {
@@ -403,6 +434,34 @@ describe('Task check REST: read a check and Check again (TC-5 Task 4)', () => {
     // The allowance is the merge request's: another one is not affected.
     const other = await analysisOf();
     expect((await again(other.branchId)).statusCode).toBe(409);
+  });
+
+  it('presses spelt in lower and upper case share one allowance and the stored id', async () => {
+    const { analysisId, branchId, mr } = await analysisOf();
+    await snapshotOf(analysisId, mr);
+    await setCheck(analysisId, { status: 'done', headSha: HEAD });
+    const spelt = (press: number) => (press % 2 === 0 ? branchId : branchId.toUpperCase());
+    // The first press is upper-case: the one that queues the job.
+    const press = (n: number) =>
+      h.ctx.app.inject({
+        method: 'POST',
+        url: `/api/v0/branches/${spelt(n + 1)}/task-check`,
+        headers: maintainer.headers,
+        payload: {},
+      });
+    const queued = await press(0);
+    expect(queued.statusCode, queued.body).toBe(202);
+    expect(queued.json().branchId).toBe(branchId);
+    const jobKeys = await h.ctx.db
+      .select({ key: jobs.concurrencyKey })
+      .from(jobs)
+      .where(eq(jobs.queue, TASK_CHECK_QUEUE));
+    expect(jobKeys.at(-1)?.key).toBe(reviewRunKey(branchId));
+    for (let n = 1; n < TASK_CHECK_AGAIN_PER_HOUR; n++) {
+      expect((await press(n)).statusCode).toBe(409);
+    }
+    const seventh = await press(TASK_CHECK_AGAIN_PER_HOUR);
+    expect([seventh.statusCode, seventh.json().code]).toEqual([429, 'RATE_LIMITED']);
   });
 
   it('a viewer may read the check and may not press Check again', async () => {

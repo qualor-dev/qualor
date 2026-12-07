@@ -195,7 +195,9 @@ export async function taskCheckResult(
   if (branch === null) throw notFound('Analysis');
   const [project] = await db.select().from(projects).where(eq(projects.id, analysis.projectId));
   if (!project) throw notFound('Analysis');
-  const view = await loadTaskCheck(db, analysis.id);
+  // U25: a check a newer analysis replaced is final and holds nothing: it reads as no check.
+  const stored = await loadTaskCheck(db, analysis.id);
+  const view = stored?.status === 'superseded' ? null : stored;
   const active = taskCheckActive(await readLlmSettings(db), project);
   const may = await callerMay(db, principal, project);
   const openIssues = await openProtectionCount(db, branch.id);
