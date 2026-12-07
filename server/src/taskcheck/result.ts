@@ -5,7 +5,7 @@ import { grantOf, memberOf, organizationFacts, projectFacts } from '../auth/fact
 import { organizationPermissions, projectPermissions } from '../auth/policy';
 import type { Principal } from '../auth/principal';
 import type { Db } from '../db/client';
-import { memberships, projectMemberships, projects } from '../db/schema';
+import { memberships, projectMemberships, projects, scmConnections } from '../db/schema';
 import { notFound } from '../http/problem';
 import { readLlmSettings } from '../llm/settings';
 import type { AnalysisRow, BranchRow } from '../projects/access';
@@ -35,6 +35,9 @@ export const taskCheckResultSchema = z
     }),
     detail: z.string().nullable().meta({
       description: "The skip's stored detail, such as share_too_small on a budget_spent skip",
+    }),
+    provider: z.enum(['gitlab', 'github', 'azure']).nullable().meta({
+      description: "The provider of the project's connection; null when it has none",
     }),
     analysisId: z.uuid(),
     branchId: z.uuid(),
@@ -201,6 +204,13 @@ export async function taskCheckResult(
   const active = taskCheckActive(await readLlmSettings(db), project);
   const may = await callerMay(db, principal, project);
   const openIssues = await openProtectionCount(db, branch.id);
+  const [connection] =
+    project.scmConnectionId === null
+      ? []
+      : await db
+          .select({ provider: scmConnections.provider })
+          .from(scmConnections)
+          .where(eq(scmConnections.id, project.scmConnectionId));
 
   let status: TaskCheckResult['status'];
   let reason: string | null = null;
@@ -219,6 +229,7 @@ export async function taskCheckResult(
     status,
     reason,
     detail: view?.detail ?? null,
+    provider: connection?.provider ?? null,
     analysisId: analysis.id,
     branchId: branch.id,
     commit: view?.headSha ?? null,

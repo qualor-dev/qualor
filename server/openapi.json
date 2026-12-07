@@ -43562,6 +43562,22 @@
                         "null"
                       ]
                     },
+                    "provider": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "gitlab",
+                            "github",
+                            "azure"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The provider of the project's connection; null when it has none"
+                    },
                     "analysisId": {
                       "type": "string",
                       "format": "uuid",
@@ -44036,6 +44052,7 @@
                     "status",
                     "reason",
                     "detail",
+                    "provider",
                     "analysisId",
                     "branchId",
                     "commit",
@@ -44168,6 +44185,22 @@
                         "null"
                       ]
                     },
+                    "provider": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "gitlab",
+                            "github",
+                            "azure"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The provider of the project's connection; null when it has none"
+                    },
                     "analysisId": {
                       "type": "string",
                       "format": "uuid",
@@ -44642,6 +44675,7 @@
                     "status",
                     "reason",
                     "detail",
+                    "provider",
                     "analysisId",
                     "branchId",
                     "commit",

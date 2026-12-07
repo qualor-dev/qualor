@@ -18088,6 +18088,8 @@ export interface paths {
                             reason: string | null;
                             /** @description The skip's stored detail, such as share_too_small on a budget_spent skip */
                             detail: string | null;
+                            /** @description The provider of the project's connection; null when it has none */
+                            provider: ("gitlab" | "github" | "azure") | null;
                             /** Format: uuid */
                             analysisId: string;
                             /** Format: uuid */
@@ -18266,6 +18268,8 @@ export interface paths {
                             reason: string | null;
                             /** @description The skip's stored detail, such as share_too_small on a budget_spent skip */
                             detail: string | null;
+                            /** @description The provider of the project's connection; null when it has none */
+                            provider: ("gitlab" | "github" | "azure") | null;
                             /** Format: uuid */
                             analysisId: string;
                             /** Format: uuid */

@@ -280,6 +280,7 @@ describe('Task check REST: read a check and Check again (TC-5 Task 4)', () => {
       testProtection: { openIssues: 1 },
       canCheckAgain: true,
       adminHint: false,
+      provider: 'gitlab',
     });
     expect(body.notRead).toEqual([{ source: 'jira', key: 'QUAL-3', reason: 'restricted' }]);
     expect(body.problems).toEqual([{ source: 'gitlab', reason: 'timeout' }]);
@@ -360,6 +361,17 @@ describe('Task check REST: read a check and Check again (TC-5 Task 4)', () => {
       rows: [],
       counts: { requirements: 0 },
     });
+  });
+
+  it('a project without a connection answers provider null', async () => {
+    const bare = await h.project('task-result/bare');
+    iid += 1;
+    const analysisId = await bare.ingestOk(
+      mergeRequestReport(iid, revision(iid), { projectKey: bare.key }),
+    );
+    const res = await getCheck(analysisId);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ provider: null });
   });
 
   it('a waiting check answers pending with retry-after', async () => {
