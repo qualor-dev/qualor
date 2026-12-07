@@ -49,6 +49,7 @@ import { reviewUsageToday, taskCheckAllowance } from '../review/usage';
 import { SCM_QUEUE } from '../scm/queue';
 import { parseInternalHosts } from '../scm/url';
 import type * as Context from './context';
+import type * as Runs from './runs';
 
 /** How many times the step built a check's own context, which it still does. */
 const contexts = vi.hoisted(() => ({ built: 0 }));
@@ -59,6 +60,21 @@ vi.mock('./context', async (importOriginal) => {
     checkContext: (...args: Parameters<typeof actual.checkContext>) => {
       contexts.built += 1;
       return actual.checkContext(...args);
+    },
+  };
+});
+/**
+ * The checks whose end queued their analysis's decoration, by id: a later decoration of the
+ * branch, such as the run's end's, takes the queued one's place, so the queue alone cannot tell.
+ */
+const decorated = vi.hoisted(() => [] as string[]);
+vi.mock('./runs', async (importOriginal) => {
+  const actual = await importOriginal<typeof Runs>();
+  return {
+    ...actual,
+    decorateCheck: (...args: Parameters<typeof actual.decorateCheck>) => {
+      decorated.push(args[1].id);
+      return actual.decorateCheck(...args);
     },
   };
 });
@@ -838,16 +854,22 @@ describe('the task check in the ai-review job (TC-4 Task 8)', () => {
     const mr = mergeRequest();
     const analysisId = await analysisOf(mr);
     await snapshotOf(analysisId, mr);
+    await forgetDecorations();
     const from = llm.requests.length;
     llm.enqueue(costly(LISTED, call), costly(TRACED, call));
     expect(await runReviews()).toBe(1);
     expect(rolesFrom(from)).toEqual(['task-requirements', 'task-trace']);
-    expect(await checkOf(analysisId)).toMatchObject({
+    const check = await checkOf(analysisId);
+    expect(check).toMatchObject({
       status: 'done',
       modelCalls: 2,
       inputTokens: 2 * call.input,
       outputTokens: 2 * call.output,
     });
+    // The check is posted: its end decorated the analysis, and the run's end did so again, in the
+    // place of the check's decoration.
+    expect(decorated.filter((id) => id === check.id)).toHaveLength(1);
+    expect(await decorationsOf(analysisId)).toHaveLength(1);
     // What the check spent is gone from the day: the reviewers are left too little.
     expect(await runOf(analysisId)).toMatchObject({
       status: 'skipped',
