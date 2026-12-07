@@ -6,7 +6,7 @@ import {
   STATUS_LABEL,
   type SentenceSources,
 } from '../../taskcheck/render';
-import { MAX_REQUIREMENT_TEXT } from '../../taskcheck/stored';
+import { MAX_REQUIREMENT_TEXT, OPEN_STATUSES } from '../../taskcheck/stored';
 import type { TaskCheckResult } from '../../taskcheck/result';
 import { MAX_MESSAGE_CHARS, MAX_PATH_CHARS, plainValue } from '../../scm/markdown';
 import { unwrap } from '../inject';
@@ -22,7 +22,7 @@ const input = z.object({
     .regex(/^[0-9a-f]{7,40}$/i)
     .optional()
     .describe(
-      'The pushed commit SHA (7–40 hex). Without it the check of the newest analysis is read.',
+      "The pushed commit SHA (7–40 hex). Without it, the merge request's last successful analysis is read. Pass the pushed commit to read that commit's check.",
     ),
 });
 
@@ -184,7 +184,7 @@ function structuredOf(
     },
     open: done
       ? answer.rows
-          .filter((row) => row.status !== 'tested')
+          .filter((row) => OPEN_STATUSES.has(row.status))
           .map((row) => {
             const first = row.code[0];
             return {
@@ -296,7 +296,7 @@ export const taskCheckTool: McpTool<typeof input> = {
     const lines = done
       ? [
           `Task check of ${REFERENCE[provider]}${branch.name}${at}: ${headline(answer.counts)}.`,
-          ...answer.rows.filter((row) => row.status !== 'tested').map(openRow),
+          ...answer.rows.filter((row) => OPEN_STATUSES.has(row.status)).map(openRow),
         ]
       : [state.text];
     const outside = done ? outsideLine(answer.outside) : null;

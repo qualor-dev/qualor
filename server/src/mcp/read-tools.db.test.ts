@@ -676,7 +676,8 @@ describe('MCP read tools', () => {
       // Merge request 52: its only analysis failed.
       badMrId = await mergeRequest('52');
       await analysisOf(badMrId, BAD, 'failed');
-      // Merge request 53 had a check on OLD; NEW is a later commit CI has not analysed.
+      // Merge request 53: the check of its analysis of OLD was skipped.
+      // (Merge request 51 is the one asked about NEW, a commit CI has not analysed.)
       const olderMr = await mergeRequest('53');
       const oldId = await analysisOf(olderMr, OLD, 'succeeded');
       await ctx.db.update(branches).set({ lastAnalysisId: oldId }).where(eq(branches.id, olderMr));

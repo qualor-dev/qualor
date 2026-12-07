@@ -206,14 +206,6 @@ describe('qualor_task_check', () => {
           measured: { testFound: false, coverage: 'uncovered' },
           reason: 'The loop\nskips nothing.',
         },
-        {
-          id: 'r4',
-          status: 'cant_check',
-          text: 'The total adds every item',
-          code: null,
-          measured: { testFound: null, coverage: null },
-          reason: null,
-        },
       ],
       outside: [{ path: 'src/other.ts' }, { path: 'src/more.ts' }],
       testProtection: { openIssues: 2 },
@@ -221,11 +213,37 @@ describe('qualor_task_check', () => {
     expect(out.text.split('\n')).toEqual([
       'Task check of !7 at abcdef01: 3 requirements, 1 tested, 1 done without a test, 1 not checkable from code.',
       '- r2 Done, no test: The total skips nothing (src/cart.ts:3-9). No test found, lines not covered. Why: The loop skips nothing.',
-      '- r4 Can’t check from code: The total adds every item. Nothing measured.',
       'Outside the task: src/other.ts, src/more.ts.',
       'Test protection: 2 open issues; a person decides on them in Qualor.',
       'The statuses are an AI reading of the task and may be wrong.',
     ]);
+  });
+
+  it('lists no row when only tested and cant_check rows are left', async () => {
+    const answer = result({
+      rows: [
+        row({ id: 'r1', status: 'tested' }),
+        row({ id: 'r4', status: 'cant_check', reason: null }),
+      ],
+      counts: {
+        requirements: 2,
+        tested: 1,
+        doneNoTest: 0,
+        partlyDone: 0,
+        notFound: 0,
+        cantCheck: 1,
+      },
+    });
+    const out = await run(callerWith(answer));
+    expect(out.structured).toMatchObject({
+      status: 'done',
+      summary: { cantCheck: 1 },
+      open: [],
+    });
+    expect(out.text.split('\n')[0]).toBe(
+      'Task check of !7 at abcdef01: 2 requirements, 1 tested, 1 not checkable from code.',
+    );
+    expect(out.text).not.toMatch(/^- /mu);
   });
 
   it('writes the merge request as # on GitHub and ! elsewhere', async () => {
