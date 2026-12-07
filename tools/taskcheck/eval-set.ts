@@ -239,8 +239,17 @@ function coverageOf(
     const parsed = schema.safeParse(value);
     if (!parsed.success) return fail(`coverage.json: ${filePath}: ${parsed.error.message}`);
     const count = linesOf(text).length;
-    const past = [...parsed.data.covered, ...parsed.data.uncovered].some(([, to]) => to > count);
+    const ranges = [...parsed.data.covered, ...parsed.data.uncovered];
+    const past =
+      ranges.some(([, to]) => to > count) || parsed.data.branches.some(([line]) => line > count);
     if (past) return fail(`coverage.json: ${filePath} has lines past the end of the file`);
+    for (const [line] of parsed.data.branches) {
+      if (!ranges.some(([from, to]) => line >= from && line <= to)) {
+        return fail(
+          `coverage.json: ${filePath} has a branch on line ${line}, in no covered or uncovered range`,
+        );
+      }
+    }
     coverage[filePath] = parsed.data;
   }
   return coverage;
@@ -320,8 +329,9 @@ function readCase(dir: string, id: string): TaskEvalCase {
  * The cases under `dir`, one for each directory, in the order of their names. A case that is wrong
  * fails the load, with its name: a `case.json` with a key or a value the schema does not accept, a
  * truth quote that is not in the task text, a test title in none of the test files, a test or
- * coverage path outside `head/`, coverage the report's schema refuses, more than six files, or a
- * patch that does not make `head/` from `base/`.
+ * coverage path outside `head/`, coverage the report's schema refuses, a branch line past the end
+ * of its file or in no covered or uncovered range, more than six files, or a patch that does not
+ * make `head/` from `base/`.
  */
 export function loadTaskCases(dir: string = TASK_EVAL_DIR): TaskEvalCase[] {
   return readdirSync(dir, { withFileTypes: true })

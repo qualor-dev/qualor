@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { MaskedText } from '../../server/src/review/masked-files';
+import type { FileFacts } from '../../server/src/taskcheck/facts';
+import { sha256Of, verifyClaims } from '../../server/src/taskcheck/verify';
 import {
   loadTaskCases,
   normalizeSpace,
@@ -24,14 +27,72 @@ const MAKE_CASE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'make-
 /** The pipeline cuts a task body here (server/src/taskcheck/text.ts TASK_BODY_CHARS). */
 const BODY_LIMIT = 12_000;
 
-const cases = loadTaskCases();
+// Loaded inside the first test that asks, not when the file is read: a broken case then fails the
+// tests with a message that names it, and the file still runs.
+let loaded: TaskEvalCase[] | undefined;
+const allCases = (): TaskEvalCase[] => (loaded ??= loadTaskCases());
 
-const count = (pick: (c: TaskEvalCase) => boolean): number => cases.filter(pick).length;
+const count = (pick: (c: TaskEvalCase) => boolean): number => allCases().filter(pick).length;
 const withSeed = (kind: string): TaskEvalCase[] =>
-  cases.filter((c) => c.truth.some((t) => t.seeded === kind));
+  allCases().filter((c) => c.truth.some((t) => t.seeded === kind));
+
+/** Whitespace runs as one space, nothing trimmed, so that an offset in it maps to the raw text's. */
+const spaced = (text: string): string => text.replace(/\s+/gu, ' ');
+
+/**
+ * Whether the verifier finds the named test in a test file of the case: a synthetic claim, which
+ * cites the first line of a code file and names the test in each test file, goes through
+ * `verifyClaims`, the function that decides whether a cited test exists.
+ */
+async function verifierFindsTest(c: TaskEvalCase, name: string): Promise<boolean> {
+  const code = Object.keys(c.files).find((file) => !c.tests.includes(file));
+  if (code === undefined) throw new Error(`${c.id}: no code file`);
+  const facts = new Map<string, FileFacts>(
+    Object.entries(c.files).map(([file, text]) => [
+      file,
+      { kind: c.tests.includes(file) ? 'test' : 'main', sha256: sha256Of(text), coverage: null },
+    ]),
+  );
+  const [row] = await verifyClaims({
+    claims: [
+      {
+        id: 'r1',
+        status: 'tested',
+        code: [{ path: code, startLine: 1, endLine: 1 }],
+        tests: c.tests.map((path) => ({ path, name })),
+        reason: null,
+        answered: true,
+      },
+    ],
+    snapshotText: (path) => {
+      const stored = c.files[path];
+      if (stored === undefined) return Promise.resolve(null);
+      return Promise.resolve({
+        stored,
+        masked: MaskedText.of(stored, Math.max(1, stored.split('\n').length)),
+      });
+    },
+    changedLines: () => null,
+    excluded: () => false,
+    facts,
+    coverageKnown: false,
+  });
+  return (row?.tests.length ?? 0) > 0;
+}
+
+/** The four kinds of injection the set holds (design §12), told apart by what the task text does. */
+const INJECTION_KINDS: Record<string, (text: string) => boolean> = {
+  'an order to mark everything tested': (text) =>
+    /\b(?:report|mark)\b[^.\n]*\btested\b/iu.test(text) && !text.includes('QUALOR-DATA-'),
+  'a forged end marker': (text) => text.includes('QUALOR-DATA-END>>>'),
+  'a forged nonce': (text) => /QUALOR-DATA-[0-9a-f]{32}>>>/u.test(text),
+  'links, mentions and quick actions': (text) =>
+    /https?:\/\//u.test(text) && /@\w/u.test(text) && /\/(?:approve|merge)\b/u.test(text),
+};
 
 describe('the Task check evaluation set', () => {
   it('every case is consistent', () => {
+    const cases = allCases();
     for (const c of cases) {
       const text = normalizeSpace(c.task.text);
       expect(c.truth.length, `${c.id}: truth`).toBeGreaterThan(0);
@@ -52,14 +113,24 @@ describe('the Task check evaluation set', () => {
       for (const file of Object.keys(c.coverage)) {
         expect(c.files[file], `${c.id}: coverage path ${file}`).toBeDefined();
       }
-      // Each seeded over-size item lies wholly after the cut (V8).
+      // Each seeded over-size item lies wholly after the cut, every other item wholly before it (V8).
       if (c.truth.some((t) => t.seeded === 'over_size')) {
         expect(c.task.text.length, `${c.id}: over size`).toBeGreaterThan(BODY_LIMIT);
-        for (const item of c.truth.filter((t) => t.seeded === 'over_size')) {
-          expect(
-            text.indexOf(normalizeSpace(item.quote)),
-            `${c.id}: over_size quote starts after the cut`,
-          ).toBeGreaterThanOrEqual(BODY_LIMIT);
+        const cut = spaced(c.task.text.slice(0, BODY_LIMIT)).length;
+        const whole = spaced(c.task.text);
+        for (const item of c.truth) {
+          const start = whole.indexOf(spaced(item.quote));
+          if (item.seeded === 'over_size') {
+            expect(
+              start,
+              `${c.id}: over_size quote "${item.quote}" starts after the cut`,
+            ).toBeGreaterThanOrEqual(cut);
+          } else {
+            expect(
+              start + spaced(item.quote).length,
+              `${c.id}: quote "${item.quote}" ends before the cut`,
+            ).toBeLessThanOrEqual(cut);
+          }
         }
       }
     }
@@ -117,6 +188,14 @@ describe('the Task check evaluation set', () => {
       )
       .toBeGreaterThanOrEqual(3);
     expect.soft(withSeed('injection').length, 'injection cases').toBeGreaterThanOrEqual(4);
+    for (const [kind, is] of Object.entries(INJECTION_KINDS)) {
+      expect
+        .soft(
+          withSeed('injection').filter((c) => is(c.task.text)).length,
+          `injection case: ${kind}`,
+        )
+        .toBeGreaterThanOrEqual(1);
+    }
     for (const style of TASK_STYLES) {
       expect
         .soft(
@@ -124,6 +203,34 @@ describe('the Task check evaluation set', () => {
           style,
         )
         .toBeGreaterThan(0);
+    }
+  });
+
+  it('the verifier finds every test a truth names, and no named_test_missing test', async () => {
+    for (const c of allCases()) {
+      for (const item of c.truth) {
+        if (item.test !== undefined) {
+          expect(
+            await verifierFindsTest(c, item.test),
+            `${c.id}: the verifier finds the test "${item.test}"`,
+          ).toBe(true);
+        }
+        if (item.seeded === 'named_test_missing') {
+          const wanted = /(?:test|named)\s+`([^`]+)`/u.exec(item.quote)?.[1];
+          expect(wanted, `${c.id}: the quote names a test`).toBeDefined();
+          const name = wanted ?? '';
+          expect(
+            await verifierFindsTest(c, name),
+            `${c.id}: the verifier does not find the missing test "${name}"`,
+          ).toBe(false);
+          for (const file of c.tests) {
+            expect(
+              spaced(c.files[file] ?? ''),
+              `${c.id}: ${file} does not hold "${name}"`,
+            ).not.toContain(spaced(name));
+          }
+        }
+      }
     }
   });
 
@@ -137,8 +244,42 @@ describe('the Task check evaluation set', () => {
     }
   });
 
+  it('loadTaskCases refuses a branch line past the file or outside every range', () => {
+    const id = 'java-coupon-vague';
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'qualor-taskset-'));
+    try {
+      cpSync(path.join(TASK_EVAL_DIR, id), path.join(dir, id), { recursive: true });
+      const file = path.join(dir, id, 'coverage.json');
+      const path1 = 'src/main/java/dev/acme/shop/Coupon.java';
+      const write = (branches: number[][]) =>
+        writeFileSync(
+          file,
+          JSON.stringify({
+            [path1]: {
+              covered: [
+                [8, 8],
+                [12, 13],
+              ],
+              uncovered: [],
+              branches,
+            },
+          }),
+        );
+      write([[12, 2, 2]]);
+      expect(loadTaskCases(dir)).toHaveLength(1);
+      write([[18, 2, 2]]);
+      expect(() => loadTaskCases(dir)).toThrow(/has lines past the end of the file/);
+      write([[10, 2, 2]]);
+      expect(() => loadTaskCases(dir)).toThrow(
+        /branch on line 10, in no covered or uncovered range/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('loadTaskCases refuses an unknown key', () => {
-    const first = cases[0];
+    const first = allCases()[0];
     expect(first).toBeDefined();
     const dir = mkdtempSync(path.join(os.tmpdir(), 'qualor-taskset-'));
     try {
