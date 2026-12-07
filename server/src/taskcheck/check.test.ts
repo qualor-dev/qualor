@@ -117,15 +117,21 @@ async function theContext(): Promise<ReviewContext> {
 }
 
 function verifyIo(
-  over: { coverage?: FileCoverage | null; coverageKnown?: boolean; testText?: string } = {},
+  over: {
+    coverage?: FileCoverage | null;
+    coverageKnown?: boolean;
+    codeText?: string;
+    testText?: string;
+  } = {},
 ): VerifyIo & {
   asked: string[][];
 } {
+  const codeText = over.codeText ?? CODE;
   const testText = over.testText ?? TEST;
-  const texts: Record<string, string> = { 'src/a.ts': CODE, 'src/a.test.ts': testText };
+  const texts: Record<string, string> = { 'src/a.ts': codeText, 'src/a.test.ts': testText };
   const coverage = over.coverage === undefined ? COVERED : over.coverage;
   const facts = new Map<string, FileFacts>([
-    ['src/a.ts', { kind: 'main', sha256: sha(CODE), coverage }],
+    ['src/a.ts', { kind: 'main', sha256: sha(codeText), coverage }],
     ['src/a.test.ts', { kind: 'test', sha256: sha(testText), coverage: null }],
   ]);
   const asked: string[][] = [];
@@ -139,6 +145,7 @@ function verifyIo(
           : { stored, masked: MaskedText.of(stored, lineCountOf(stored)) },
       );
     },
+    storedText: (path) => Promise.resolve(texts[path] ?? null),
     changedLines: () => null,
     facts: (paths) => {
       asked.push([...paths]);
@@ -359,6 +366,65 @@ describe('runTaskCheck', () => {
       carriedFrom: 'prev-check',
       rows: [{ id: 'r1', status: 'done_no_test', notes: ['lines_not_covered'] }],
     });
+  });
+
+  it('each row keeps the content of the files its claim cites, as it was verified', async () => {
+    const outcome = await runTaskCheck(
+      await input({
+        converse: scripted([
+          requirementsAnswer([EXPORT_REQUIREMENT]),
+          traceAnswer([
+            row('r1', {
+              code: [
+                { path: 'src/a.ts', startLine: 3, endLine: 9 },
+                { path: 'src/gone.ts', startLine: 1, endLine: 2 },
+              ],
+            }),
+          ]),
+        ]).converse,
+      }),
+    );
+    expect(outcome.kind === 'done' && outcome.rows[0]?.cited).toEqual([
+      { path: 'src/a.ts', sha256: sha(CODE) },
+      { path: 'src/gone.ts', sha256: null },
+      { path: 'src/a.test.ts', sha256: sha(TEST) },
+    ]);
+  });
+
+  it('a cited file whose content changed traces again, though the diff is the same (N7)', async () => {
+    const first = await runTaskCheck(
+      await input({
+        converse: scripted([requirementsAnswer([EXPORT_REQUIREMENT]), traceAnswer([row('r1')])])
+          .converse,
+      }),
+    );
+    // A rebase moved the cited code down a line, or changed the named test's file.
+    const changes = [{ codeText: `// moved\n${CODE}` }, { testText: `${TEST}\n// more` }];
+    for (const change of changes) {
+      const { converse, calls } = scripted([traceAnswer([row('r1')])]);
+      const again = await runTaskCheck(
+        await input({ previous: viewOf(first), verify: verifyIo(change), converse }),
+      );
+      expect(calls.map((c) => c.role)).toEqual(['task-trace']);
+      expect(again).toMatchObject({ kind: 'done', carriedFrom: null });
+    }
+  });
+
+  it('a row stored without the content of its cited files is never reused', async () => {
+    const first = await runTaskCheck(
+      await input({
+        converse: scripted([requirementsAnswer([EXPORT_REQUIREMENT]), traceAnswer([row('r1')])])
+          .converse,
+      }),
+    );
+    if (first.kind !== 'done') throw new Error('not done');
+    const older = first.rows.map((stored) => ({ ...stored, cited: undefined }));
+    const { converse, calls } = scripted([traceAnswer([row('r1')])]);
+    const again = await runTaskCheck(
+      await input({ previous: viewOf(first, { rows: older }), converse }),
+    );
+    expect(calls.map((c) => c.role)).toEqual(['task-trace']);
+    expect(again).toMatchObject({ kind: 'done', carriedFrom: null });
   });
 
   it('a fresh trace traces an unchanged task and diff again, and keeps the requirements whole', async () => {

@@ -3,15 +3,17 @@ import type { ReviewContext } from '../review/context';
 import { REVIEW_OUTPUT_TOKENS } from '../review/pipeline';
 import type { FileFacts } from './facts';
 import { listRequirements, type Converse, type TaskText } from './requirements';
-import type { StoredRequirements, StoredRow, StoredSources } from './stored';
+import type { CitedFile, StoredRequirements, StoredRow, StoredSources } from './stored';
 import { traceData, traceRequirements, type TraceClaim } from './trace';
 import type { TaskSources } from './types';
-import { verifyClaims, type VerifyInput } from './verify';
+import { sha256Of, verifyClaims, type VerifyInput } from './verify';
 import type { TaskCheckView } from './view';
 
 /** What the check needs of the world to judge the claims: the snapshot, the changes and the scan. */
 export interface VerifyIo {
   snapshotText: VerifyInput['snapshotText'];
+  /** The head file's text as the snapshot stores it, never masked or sent; null when it has none. */
+  storedText(path: string): Promise<string | null>;
   changedLines: VerifyInput['changedLines'];
   /** Asked once, for the cited code and test paths. */
   facts(paths: readonly string[]): Promise<ReadonlyMap<string, FileFacts>>;
@@ -90,12 +92,48 @@ function previousShas(previous: TaskCheckView | null): Map<string, string> {
   return shas;
 }
 
-/** The previous check's claims, rebuilt from its rows, when this check asks the same of the same diff (N7). */
-function reusableTrace(
+/** The sha256 of a head file's stored text, by path; null for a file with none. */
+type FileSha = (path: string) => Promise<string | null>;
+
+/** The sha256 of each head file's stored text, read once a path. */
+function fileShas(io: VerifyIo): FileSha {
+  const shas = new Map<string, Promise<string | null>>();
+  return (path) => {
+    let sha = shas.get(path);
+    if (sha === undefined) {
+      sha = io.storedText(path).then((text) => (text === null ? null : sha256Of(text)));
+      shas.set(path, sha);
+    }
+    return sha;
+  };
+}
+
+/** The files a claim cites: its code, then its named tests, each once. */
+function claimPaths(claim: Pick<TraceClaim, 'code' | 'tests'>): string[] {
+  return [...new Set([...claim.code.map((c) => c.path), ...claim.tests.map((t) => t.path)])];
+}
+
+/** Every file the row's claim cites has the content now that it had when the row was verified. */
+async function unchangedFiles(row: StoredRow, shaOf: FileSha): Promise<boolean> {
+  if (row.cited === undefined) return false;
+  const verified = new Map(row.cited.map((file) => [file.path, file.sha256]));
+  for (const path of claimPaths(row.claim)) {
+    if (!verified.has(path) || verified.get(path) !== (await shaOf(path))) return false;
+  }
+  return true;
+}
+
+/**
+ * The previous check's claims, rebuilt from its rows, when this check asks the same of the same
+ * diff and every file they cite is unchanged since they were verified (N7): a rebase can move or
+ * change a file outside the diff.
+ */
+async function reusableTrace(
   previous: TaskCheckView | null,
   requirements: StoredRequirements,
   diffDigest: string,
-): { claims: TraceClaim[]; outside: { path: string; text: string }[] } | null {
+  shaOf: FileSha,
+): Promise<{ claims: TraceClaim[]; outside: { path: string; text: string }[] } | null> {
   const before = previous?.requirements ?? null;
   if (previous === null || previous.status !== 'done' || before === null) return null;
   if (previous.diffDigest !== diffDigest) return null;
@@ -109,7 +147,7 @@ function reusableTrace(
   const claims: TraceClaim[] = [];
   for (const item of requirements.items) {
     const row = previous.rows.find((candidate) => candidate.id === item.id);
-    if (row === undefined) return null;
+    if (row === undefined || !(await unchangedFiles(row, shaOf))) return null;
     claims.push({
       id: row.id,
       status: row.claim.status,
@@ -124,12 +162,15 @@ function reusableTrace(
 
 /** The paths a verification reads facts of: the cited code and the named tests. */
 function citedPaths(claims: readonly TraceClaim[]): string[] {
-  const paths = new Set<string>();
-  for (const claim of claims) {
-    for (const cited of claim.code) paths.add(cited.path);
-    for (const named of claim.tests) paths.add(named.path);
-  }
-  return [...paths];
+  return [...new Set(claims.flatMap(claimPaths))];
+}
+
+/** The files the claim cites, with the content they have now (a row's `cited`). */
+function citedFiles(
+  claim: Pick<TraceClaim, 'code' | 'tests'>,
+  shaOf: FileSha,
+): Promise<CitedFile[]> {
+  return Promise.all(claimPaths(claim).map(async (path) => ({ path, sha256: await shaOf(path) })));
 }
 
 /**
@@ -138,8 +179,9 @@ function citedPaths(claims: readonly TraceClaim[]): string[] {
  * reported a problem other than `unsupported`) a skip, because falling back to the description
  * would hide a broken connection (R11), else the description, else nothing to check; a budget too
  * small for one answer skips; the requirements are listed with a quarter of the budget and the
- * trace gets the rest, unless the previous check's is reused (N7, never for `freshTrace`); then the
- * claims are verified.
+ * trace gets the rest, unless the previous check's is reused (N7, never for `freshTrace`, and only
+ * while the files it cites are unchanged); then the claims are verified, and each row keeps the
+ * content of the files its claim cites.
  */
 export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
   const { sources, previous } = input;
@@ -233,7 +275,11 @@ export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
     return { kind: 'skipped', reason: 'task_names_nothing', detail: null, sources: kept };
   }
 
-  const reused = input.freshTrace ? null : reusableTrace(previous, requirements, input.diffDigest);
+  const { verify } = input;
+  const shaOf = fileShas(verify);
+  const reused = input.freshTrace
+    ? null
+    : await reusableTrace(previous, requirements, input.diffDigest, shaOf);
   let claims: TraceClaim[];
   let outside: { path: string; text: string }[];
   if (reused !== null) {
@@ -251,15 +297,17 @@ export async function runTaskCheck(input: CheckInput): Promise<CheckOutcome> {
     ({ claims, outside } = traced);
   }
 
-  const { verify } = input;
   const facts = await verify.facts(citedPaths(claims));
-  const rows = await verifyClaims({
+  const verified = await verifyClaims({
     claims,
     snapshotText: verify.snapshotText,
     changedLines: verify.changedLines,
     facts,
     coverageKnown: verify.coverageKnown,
   });
+  const rows = await Promise.all(
+    verified.map(async (row) => ({ ...row, cited: await citedFiles(row.claim, shaOf) })),
+  );
   return {
     kind: 'done',
     sources: kept,

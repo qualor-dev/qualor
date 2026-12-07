@@ -46,7 +46,8 @@ export function coverageOf(
   return { coverage: 'partly', uncovered };
 }
 
-const sha256Of = (text: string): string =>
+/** The hex sha256 of a file's text, as `branch_files` keeps it of the scanned file. */
+export const sha256Of = (text: string): string =>
   createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
 
 /** An excerpt line as it is stored: without its carriage return, and cut with `…`. */

@@ -55,6 +55,7 @@ const MAX_PROBLEMS = 4;
 const MAX_TASKS = 3;
 
 const requirementId = z.string().regex(/^r\d{1,4}$/);
+const SHA256 = /^[0-9a-f]{64}$/;
 const line = z.number().int().min(1);
 const text = z.string();
 
@@ -147,8 +148,19 @@ export const storedRowSchema = z.object({
   tests: z.array(testRef.extend({ line: z.number().int().min(0) })).max(MAX_ROW_TESTS),
   notes: z.array(z.enum(ROW_NOTES)),
   reason,
+  /**
+   * Each file the claim cites, its code and its tests, with the sha256 of its text in the snapshot
+   * the row was verified on (null: the snapshot had no text for it). A later check reuses the claim
+   * only while every one is the same (N7); a row stored without them is never reused.
+   */
+  cited: z
+    .array(z.object({ path: text, sha256: z.string().regex(SHA256).nullable() }))
+    .max(MAX_CODE_CITATIONS + MAX_ROW_TESTS)
+    .optional(),
 });
 export type StoredRow = z.infer<typeof storedRowSchema>;
+/** A file a row's claim cites, with its content as the row was verified (`cited`). */
+export type CitedFile = NonNullable<StoredRow['cited']>[number];
 
 export const storedOutsideSchema = z.array(z.object({ path: text, text })).max(MAX_OUTSIDE);
 export type StoredOutside = z.infer<typeof storedOutsideSchema>;

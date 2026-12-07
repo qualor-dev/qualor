@@ -346,6 +346,10 @@ async function checkOutcome(
       diffDigest: built.diffDigest,
       verify: {
         snapshotText: (path) => snapshotText(io, policy.budget, path),
+        storedText: async (path) => {
+          const stored = await io.reader.file(path);
+          return stored.kind === 'text' ? stored.text : null;
+        },
         changedLines: built.changedLines,
         facts: (paths) => branchFileFacts(db, check.branchId, check.analysisId, paths),
         coverageKnown: await analysisHasCoverage(db, check.branchId, check.analysisId),
