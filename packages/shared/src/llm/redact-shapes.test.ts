@@ -3,8 +3,9 @@ import { isIdentChain, isPlaceholderForm, spaceClosedTemplates } from './redact'
 
 /**
  * Pins the three value shapes of a labelled value (`password: …` in prose): a member chain, a
- * placeholder form and a closed template are code or text around a secret, not a secret. A shape
- * that matched less would send a secret to an AI provider; one that matched more would hide code.
+ * placeholder form and a closed template are code or text around a secret, not a secret, so a value
+ * of one of these shapes is kept. A shape that matched more would send a secret to an AI provider;
+ * one that matched less would hide code.
  * The reference regexes below are the one-piece originals; the functions must agree with them on
  * every value, by example and on a generated corpus.
  */
@@ -240,11 +241,14 @@ describe('the shapes agree with their one-piece originals on generated values', 
     ':a:',
     '_12',
   ];
-  // A small linear congruential generator keeps the corpus the same on every run.
+  // A seeded xorshift32 keeps the corpus the same on every run. Its arithmetic stays in 32 bits: a
+  // multiplying generator in plain numbers passes 2^53, loses its low bits and repeats early.
   let state = 20_261_209;
   const next = (n: number): number => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-    return state % n;
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    return (state >>> 0) % n;
   };
   const values = Array.from({ length: 6_000 }, () => {
     const count = 1 + next(9);

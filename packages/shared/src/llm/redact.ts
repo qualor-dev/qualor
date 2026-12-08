@@ -114,14 +114,20 @@ const PLACEHOLDER_FORMS: readonly RegExp[] = [
 ];
 /**
  * One closed template: `${…}`, with the name `$localize` gives it (letters and `_`, maybe `_1`:
- * `${names}:names:`); `${{…}}`; `{{…}}`; `$(NAME)`; `%(name)s`.
+ * `${names}:names:`); `${{…}}`; `{{…}}`; `$(NAME)`; `%(name)s`. One alternation, not one pass per
+ * form: the forms nest (`{{${a}}}`), and only one left-to-right pass reads them as before.
  */
 const CLOSED_TEMPLATE = new RegExp(
   [
+    // `${name}`, maybe with the name `$localize` gives it: `${names}:names:`
     String.raw`\$\{[^{}\s]{0,256}\}(?::[A-Za-z_]{1,64}(?:_\d{1,4})?:)?`,
+    // `${{ expression }}`
     String.raw`\$\{\{[^{}]{0,256}\}\}`,
+    // `{{ name }}`
     String.raw`\{\{[^{}]{0,256}\}\}`,
+    // `$(NAME)`
     String.raw`\$\([A-Za-z_][\w.-]{0,256}\)`,
+    // `%(name)s`
     String.raw`%\(\w{1,64}\)[a-z]`,
   ].join('|'),
   'g',
