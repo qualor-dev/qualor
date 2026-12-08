@@ -84,6 +84,10 @@
   gap: 8px;
 }
 .state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
   font-size: 13.5px;
 }
 .task-check-foot {
@@ -112,12 +116,6 @@
 }
 .task-check-notice {
   font-size: 13px;
-}
-.state-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
 }
 .check-again {
   display: inline-flex;
