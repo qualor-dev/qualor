@@ -145,117 +145,105 @@ interface Scored {
   score: number;
 }
 
-/** R8: pairs base entries with head entries; returns base -> head. */
-function pair(
-  baseEntries: Entry[],
-  headEntries: Entry[],
-  sameFile: (b: Entry) => boolean,
-): Map<Entry, Entry> {
-  const paired = new Map<Entry, Entry>();
-  const taken = new Set<Entry>();
-  const bases = [...baseEntries].sort(
-    (a, b) => byHead(a, b) || compare(a.basePath, b.basePath) || compare(a.test.line, b.test.line),
-  );
-  const heads = [...headEntries].sort(byHead);
+/** The state of the pairing: the base entries paired so far, and the head entries they took. */
+interface Pairing {
+  paired: Map<Entry, Entry>;
+  taken: Set<Entry>;
+  bases: Entry[];
+  heads: Entry[];
+}
 
-  const index = (key: (h: Entry) => string): Map<string, Entry[]> => {
-    const m = new Map<string, Entry[]>();
-    for (const h of heads) {
-      const k = key(h);
-      const list = m.get(k);
-      if (list === undefined) m.set(k, [h]);
-      else list.push(h);
+const inFile = (path: string, name: string): string => `${path}\u0000${name}`;
+
+function indexEntries(entries: readonly Entry[], key: (e: Entry) => string): Map<string, Entry[]> {
+  const m = new Map<string, Entry[]>();
+  for (const e of entries) {
+    const k = key(e);
+    const list = m.get(k);
+    if (list === undefined) m.set(k, [e]);
+    else list.push(e);
+  }
+  return m;
+}
+
+/** Pairs each unpaired base with the first free head of its key. */
+function pairByKey(
+  p: Pairing,
+  idx: Map<string, Entry[]>,
+  key: (b: Entry) => string,
+  only: (b: Entry) => boolean = () => true,
+): void {
+  for (const b of p.bases) {
+    if (p.paired.has(b) || !only(b)) continue;
+    const list = idx.get(key(b));
+    let h = list?.shift();
+    while (h !== undefined && p.taken.has(h)) h = list?.shift();
+    if (h !== undefined) {
+      p.paired.set(b, h);
+      p.taken.add(h);
     }
-    return m;
-  };
-  const run = (
-    idx: Map<string, Entry[]>,
-    key: (b: Entry) => string,
-    only: (b: Entry) => boolean = () => true,
-  ): void => {
-    for (const b of bases) {
-      if (paired.has(b) || !only(b)) continue;
-      const list = idx.get(key(b));
-      let h = list?.shift();
-      while (h !== undefined && taken.has(h)) h = list?.shift();
-      if (h !== undefined) {
-        paired.set(b, h);
-        taken.add(h);
-      }
-    }
-  };
-  const inFile = (path: string, name: string): string => `${path}\u0000${name}`;
-  // 1. same full name in the same file, as a multiset.
-  run(
-    index((h) => inFile(h.headPath, h.test.name)),
-    (b) => inFile(b.headPath, b.test.name),
-    sameFile,
+  }
+}
+
+/** Pairs the candidates best score first; a tie by head path and line, then base path and line. */
+function assignBest(p: Pairing, scored: Scored[]): void {
+  scored.sort(
+    (x, y) =>
+      y.score - x.score ||
+      byHead(x.h, y.h) ||
+      compare(x.b.basePath, y.b.basePath) ||
+      compare(x.b.test.line, y.b.test.line),
   );
-  // 2. a move: same full name, then same leaf, in any changed test file.
-  run(
-    index((h) => h.test.name),
-    (b) => b.test.name,
-  );
-  run(
-    index((h) => h.test.leaf),
-    (b) => b.test.leaf,
-  );
-  /** Pairs the candidates best score first; a tie by head path and line, then base path and line. */
-  const assign = (scored: Scored[]): void => {
-    scored.sort(
-      (x, y) =>
-        y.score - x.score ||
-        byHead(x.h, y.h) ||
-        compare(x.b.basePath, y.b.basePath) ||
-        compare(x.b.test.line, y.b.test.line),
-    );
-    for (const { b, h } of scored) {
-      if (paired.has(b) || taken.has(h)) continue;
-      paired.set(b, h);
-      taken.add(h);
-    }
-  };
-  // 3. body similarity: the Dice score of the bodies' lines or of their tokens, the higher (M5). A
-  // body held in one string is one token, but an edit inside the string leaves most lines alike.
-  const left = bases.filter((b) => !paired.has(b) && b.test.body.length > 0);
-  const right = heads.filter((h) => !taken.has(h) && h.test.body.length > 0);
-  if (left.length * right.length <= SIMILARITY_MAX_COMPARISONS) {
-    const withCounts = (e: Entry) => {
-      const tokens = bodyTokens(e.test.body, e.grammar);
-      return {
-        e,
-        lines: counts(e.test.body),
-        lineCount: e.test.body.length,
-        tokens: counts(tokens),
-        tokenCount: tokens.length,
-      };
+  for (const { b, h } of scored) {
+    if (p.paired.has(b) || p.taken.has(h)) continue;
+    p.paired.set(b, h);
+    p.taken.add(h);
+  }
+}
+
+/**
+ * Step 3: the body similarity: the Dice score of the bodies' lines or of their tokens, the higher
+ * (M5). A body held in one string is one token, but an edit inside the string leaves most lines
+ * alike.
+ */
+function bodyCandidates(left: readonly Entry[], right: readonly Entry[]): Scored[] {
+  const withCounts = (e: Entry) => {
+    const tokens = bodyTokens(e.test.body, e.grammar);
+    return {
+      e,
+      lines: counts(e.test.body),
+      lineCount: e.test.body.length,
+      tokens: counts(tokens),
+      tokenCount: tokens.length,
     };
-    const rightCounts = right.map(withCounts);
-    const scored: Scored[] = [];
-    for (const b of left.map(withCounts)) {
-      for (const h of rightCounts) {
-        const score = Math.max(
-          dice(b.lines, b.lineCount, h.lines, h.lineCount),
-          dice(b.tokens, b.tokenCount, h.tokens, h.tokenCount),
-        );
-        if (score >= RENAME_SIMILARITY) scored.push({ b: b.e, h: h.e, score });
-      }
+  };
+  const rightCounts = right.map(withCounts);
+  const scored: Scored[] = [];
+  for (const b of left.map(withCounts)) {
+    for (const h of rightCounts) {
+      const score = Math.max(
+        dice(b.lines, b.lineCount, h.lines, h.lineCount),
+        dice(b.tokens, b.tokenCount, h.tokens, h.tokenCount),
+      );
+      if (score >= RENAME_SIMILARITY) scored.push({ b: b.e, h: h.e, score });
     }
-    assign(scored);
   }
-  // 4. a title reworded in place: the same file and parent, and the Dice score of the title words.
+  return scored;
+}
+
+/**
+ * Step 4: a title reworded in place: the same file and parent, and the Dice score of the title
+ * words. Null when there would be more comparisons than the step allows.
+ */
+function titleCandidates(p: Pairing, sameFile: (b: Entry) => boolean): Scored[] | null {
   const placeOf = (e: Entry): string => inFile(e.headPath, parentOf(e.test));
-  const placed = new Map<string, Entry[]>();
-  for (const h of heads) {
-    if (taken.has(h)) continue;
-    const place = placeOf(h);
-    const list = placed.get(place);
-    if (list === undefined) placed.set(place, [h]);
-    else list.push(h);
-  }
-  const rest = bases.filter((b) => !paired.has(b) && sameFile(b));
+  const placed = indexEntries(
+    p.heads.filter((h) => !p.taken.has(h)),
+    placeOf,
+  );
+  const rest = p.bases.filter((b) => !p.paired.has(b) && sameFile(b));
   const comparisons = rest.reduce((n, b) => n + (placed.get(placeOf(b))?.length ?? 0), 0);
-  if (comparisons > SIMILARITY_MAX_COMPARISONS) return paired;
+  if (comparisons > SIMILARITY_MAX_COMPARISONS) return null;
   const words = new Map<Entry, { counts: Map<string, number>; size: number }>();
   const wordsOf = (e: Entry) => {
     let found = words.get(e);
@@ -275,8 +263,52 @@ function pair(
       if (score >= TITLE_SIMILARITY) scored.push({ b, h, score });
     }
   }
-  assign(scored);
-  return paired;
+  return scored;
+}
+
+/** R8: pairs base entries with head entries; returns base -> head. */
+function pair(
+  baseEntries: Entry[],
+  headEntries: Entry[],
+  sameFile: (b: Entry) => boolean,
+): Map<Entry, Entry> {
+  const p: Pairing = {
+    paired: new Map<Entry, Entry>(),
+    taken: new Set<Entry>(),
+    bases: [...baseEntries].sort(
+      (a, b) =>
+        byHead(a, b) || compare(a.basePath, b.basePath) || compare(a.test.line, b.test.line),
+    ),
+    heads: [...headEntries].sort(byHead),
+  };
+  // 1. same full name in the same file, as a multiset.
+  pairByKey(
+    p,
+    indexEntries(p.heads, (h) => inFile(h.headPath, h.test.name)),
+    (b) => inFile(b.headPath, b.test.name),
+    sameFile,
+  );
+  // 2. a move: same full name, then same leaf, in any changed test file.
+  pairByKey(
+    p,
+    indexEntries(p.heads, (h) => h.test.name),
+    (b) => b.test.name,
+  );
+  pairByKey(
+    p,
+    indexEntries(p.heads, (h) => h.test.leaf),
+    (b) => b.test.leaf,
+  );
+  // 3. body similarity.
+  const left = p.bases.filter((b) => !p.paired.has(b) && b.test.body.length > 0);
+  const right = p.heads.filter((h) => !p.taken.has(h) && h.test.body.length > 0);
+  if (left.length * right.length <= SIMILARITY_MAX_COMPARISONS) {
+    assignBest(p, bodyCandidates(left, right));
+  }
+  // 4. title similarity.
+  const titled = titleCandidates(p, sameFile);
+  if (titled !== null) assignBest(p, titled);
+  return p.paired;
 }
 
 /** Where a finding without a location says it is: the file, in the words of the rule. */
@@ -374,92 +406,123 @@ function assertionsMessage(
 const isLocated = (known: ReadonlySet<string>, path: string, line: number | null): boolean =>
   line !== null && known.has(path);
 
-export function testFindings(
-  files: readonly TestFileChange[],
-  o: { knownPaths: ReadonlySet<string>; hunks: ReadonlyMap<string, Hunk[]> },
-): { findings: ReportFinding[]; warnings: NormalizeWarning[] } {
-  const warnings: NormalizeWarning[] = [];
-  const findings: ReportFinding[] = [];
-  const baseEntries: Entry[] = [];
-  const headEntries: Entry[] = [];
+/** What the files of a change hold, sorted into the entries to pair and the findings met on the way. */
+interface Collected {
+  baseEntries: Entry[];
+  headEntries: Entry[];
   /** Gone files whose base could not be parsed into tests: the message without test names. */
-  const plainGone: { path: string; how: GoneHow }[] = [];
+  plainGone: { path: string; how: GoneHow }[];
   /** Gone files with parsed tests (deleted, renamed out, a type change), reported after pairing. */
-  const goneFiles: { path: string; how: GoneHow; entries: Entry[] }[] = [];
+  goneFiles: { path: string; how: GoneHow; entries: Entry[] }[];
   /** Files in `M`/`R` with both sides read, by head path, with their base tests. */
-  const modified = new Map<string, Entry[]>();
+  modified: Map<string, Entry[]>;
+  findings: ReportFinding[];
+  warnings: NormalizeWarning[];
+}
 
-  const sorted = [...files].sort((a, b) => compare(a.change.path, b.change.path));
-  for (const f of sorted) {
-    const { change } = f;
-    const basePath = change.from ?? change.path;
-    const gone = f.head === null;
-    const entry = (test: TestUnit): Entry => ({
-      headPath: gone ? basePath : change.path,
-      basePath,
-      gone,
-      test,
-      grammar: f.grammar,
-    });
-    const failed = [f.base, f.head]
-      .map((s) => s?.skipped)
-      .find((s) => s === 'parse_error' || s === 'parse_timeout');
-    if (failed !== undefined) {
-      warnings.push({
-        code: 'GUARD_PARSE_ERROR',
-        message: `test protection skipped ${gone ? basePath : change.path}: ${PARSE_FAILURE[failed]}`,
-        count: 1,
-      });
-    }
-    if (gone) {
-      // Deleted, renamed out of the test rules or turned into a link (Rulings P16, P47, P49).
-      const how = goneHow(f);
-      if (readable(f.base)) {
-        const entries = f.base.tests.map(entry);
-        baseEntries.push(...entries);
-        if (entries.length > 0) goneFiles.push({ path: basePath, how, entries });
-      } else if (deletionReported(f.grammar)) {
-        plainGone.push({ path: basePath, how });
-      }
-      continue;
-    }
-    if (f.base === null) {
-      if (readable(f.head)) headEntries.push(...f.head.tests.map(entry));
-      continue;
-    }
-    if (!readable(f.base) || !readable(f.head)) {
-      // Ruling P45: tests the head no longer lets the rules read are reported, never paired.
-      const skipped = f.head?.skipped;
-      if (readable(f.base) && f.base.tests.length > 0 && isUnreadable(skipped)) {
-        const names = f.base.tests.map((t) => t.name);
-        const words = UNREADABLE_WORDS[skipped];
-        findings.push(
-          guardFinding({
-            ruleId: 'test-removed',
-            path: change.path,
-            line: null,
-            message: unreadableMessage(change.path, words, names),
-            names: [`unreadable:${words}`, ...names],
-            knownPaths: o.knownPaths,
-          }),
-        );
-      }
-      continue;
-    }
-    const base = f.base.tests.map(entry);
-    baseEntries.push(...base);
-    modified.set(change.path, base);
-    headEntries.push(...f.head.tests.map(entry));
+interface FindingContext {
+  knownPaths: ReadonlySet<string>;
+  hunks: ReadonlyMap<string, Hunk[]>;
+}
+
+/** The warning for a file with a side that did not parse; null when both sides did. */
+function parseFailureWarning(f: TestFileChange, path: string): NormalizeWarning | null {
+  const failed = [f.base, f.head]
+    .map((s) => s?.skipped)
+    .find((s) => s === 'parse_error' || s === 'parse_timeout');
+  if (failed === undefined) return null;
+  return {
+    code: 'GUARD_PARSE_ERROR',
+    message: `test protection skipped ${path}: ${PARSE_FAILURE[failed]}`,
+    count: 1,
+  };
+}
+
+/**
+ * Ruling P45: the finding for a test file whose head the rules can no longer read, when the base
+ * held tests; such tests are reported, never paired.
+ */
+function unreadableFinding(
+  f: TestFileChange,
+  knownPaths: ReadonlySet<string>,
+): ReportFinding | null {
+  const skipped = f.head?.skipped;
+  if (!readable(f.base) || f.base.tests.length === 0 || !isUnreadable(skipped)) return null;
+  const path = f.change.path;
+  const names = f.base.tests.map((t) => t.name);
+  const words = UNREADABLE_WORDS[skipped];
+  return guardFinding({
+    ruleId: 'test-removed',
+    path,
+    line: null,
+    message: unreadableMessage(path, words, names),
+    names: [`unreadable:${words}`, ...names],
+    knownPaths,
+  });
+}
+
+/** Deleted, renamed out of the test rules or turned into a link (Rulings P16, P47, P49). */
+function collectGone(
+  f: TestFileChange,
+  basePath: string,
+  entry: (test: TestUnit) => Entry,
+  c: Collected,
+): void {
+  const how = goneHow(f);
+  if (readable(f.base)) {
+    const entries = f.base.tests.map(entry);
+    c.baseEntries.push(...entries);
+    if (entries.length > 0) c.goneFiles.push({ path: basePath, how, entries });
+  } else if (deletionReported(f.grammar)) {
+    c.plainGone.push({ path: basePath, how });
   }
+}
 
-  const paired = pair(baseEntries, headEntries, (b) => !b.gone);
-  const pairedHeads = new Set(paired.values());
+function collectFile(f: TestFileChange, c: Collected, knownPaths: ReadonlySet<string>): void {
+  const { change } = f;
+  const basePath = change.from ?? change.path;
+  const gone = f.head === null;
+  const entry = (test: TestUnit): Entry => ({
+    headPath: gone ? basePath : change.path,
+    basePath,
+    gone,
+    test,
+    grammar: f.grammar,
+  });
+  const warning = parseFailureWarning(f, gone ? basePath : change.path);
+  if (warning !== null) c.warnings.push(warning);
+  if (gone) {
+    collectGone(f, basePath, entry, c);
+    return;
+  }
+  if (f.base === null) {
+    if (readable(f.head)) c.headEntries.push(...f.head.tests.map(entry));
+    return;
+  }
+  if (!readable(f.base) || !readable(f.head)) {
+    const found = unreadableFinding(f, knownPaths);
+    if (found !== null) c.findings.push(found);
+    return;
+  }
+  const base = f.base.tests.map(entry);
+  c.baseEntries.push(...base);
+  c.modified.set(change.path, base);
+  c.headEntries.push(...f.head.tests.map(entry));
+}
 
-  // test-removed
-  const unpairedOf = (entries: readonly Entry[]): Entry[] =>
-    entries.filter((e) => !paired.has(e)).sort((a, b) => compare(a.test.line, b.test.line));
-  for (const [path, entries] of modified) {
-    const gone = unpairedOf(entries);
+/** The entries no pairing took, by line. */
+const unpairedOf = (entries: readonly Entry[], paired: ReadonlyMap<Entry, Entry>): Entry[] =>
+  entries.filter((e) => !paired.has(e)).sort((a, b) => compare(a.test.line, b.test.line));
+
+/** test-removed: the tests of changed files that have no counterpart, and of files that are gone. */
+function removedFindings(
+  c: Collected,
+  paired: ReadonlyMap<Entry, Entry>,
+  o: FindingContext,
+): ReportFinding[] {
+  const findings: ReportFinding[] = [];
+  for (const [path, entries] of c.modified) {
+    const gone = unpairedOf(entries, paired);
     const [first] = gone;
     if (first === undefined) continue;
     const names = gone.map((e) => e.test.name);
@@ -475,8 +538,8 @@ export function testFindings(
       }),
     );
   }
-  for (const g of goneFiles) {
-    const gone = unpairedOf(g.entries);
+  for (const g of c.goneFiles) {
+    const gone = unpairedOf(g.entries, paired);
     if (gone.length === 0) continue;
     const names = gone.map((e) => e.test.name);
     const all = gone.length === g.entries.length;
@@ -491,7 +554,7 @@ export function testFindings(
       }),
     );
   }
-  for (const { path, how } of plainGone) {
+  for (const { path, how } of c.plainGone) {
     findings.push(
       guardFinding({
         ruleId: 'test-removed',
@@ -503,15 +566,32 @@ export function testFindings(
       }),
     );
   }
+  return findings;
+}
 
-  // test-skipped and assertions-removed, per head file
-  const pairs = [...paired.entries()].sort(([, a], [, b]) => byHead(a, b));
-  const byFile = new Map<string, { b: Entry; h: Entry }[]>();
-  for (const [b, h] of pairs) {
+/** A base test and the head test it was paired with. */
+interface Pair {
+  b: Entry;
+  h: Entry;
+}
+
+/** The pairs by head file, in the order of `byHead`. */
+function pairsByFile(paired: ReadonlyMap<Entry, Entry>): Map<string, Pair[]> {
+  const byFile = new Map<string, Pair[]>();
+  for (const [b, h] of [...paired.entries()].sort(([, a], [, b]) => byHead(a, b))) {
     const list = byFile.get(h.headPath) ?? [];
     list.push({ b, h });
     byFile.set(h.headPath, list);
   }
+  return byFile;
+}
+
+/** The head tests no base test was paired with, by file. */
+function newTestsByFile(
+  headEntries: readonly Entry[],
+  paired: ReadonlyMap<Entry, Entry>,
+): Map<string, Entry[]> {
+  const pairedHeads = new Set(paired.values());
   const newByFile = new Map<string, Entry[]>();
   for (const h of headEntries) {
     if (pairedHeads.has(h)) continue;
@@ -519,6 +599,12 @@ export function testFindings(
     list.push(h);
     newByFile.set(h.headPath, list);
   }
+  return newByFile;
+}
+
+/** test-skipped: the paired tests that a skip marker switched off. */
+function skippedFindings(byFile: ReadonlyMap<string, Pair[]>, o: FindingContext): ReportFinding[] {
+  const findings: ReportFinding[] = [];
   for (const [path, list] of byFile) {
     const off = list.flatMap(({ b, h }) =>
       h.test.skip !== null && b.test.skip === null ? [{ test: h.test, marker: h.test.skip }] : [],
@@ -539,14 +625,27 @@ export function testFindings(
       }),
     );
   }
+  return findings;
+}
+
+/** The assertions the head file's tests hold: its paired tests and its new tests not switched off. */
+function assertionsAfter(list: readonly Pair[], added: readonly Entry[]): number {
+  return (
+    list.reduce((n, { h }) => n + h.test.assertions, 0) +
+    added.reduce((n, h) => n + (h.test.skip === null ? h.test.assertions : 0), 0)
+  );
+}
+
+/** assertions-removed: the files whose paired tests hold fewer assertions than before. */
+function assertionFindings(
+  byFile: ReadonlyMap<string, Pair[]>,
+  newByFile: ReadonlyMap<string, Entry[]>,
+  o: FindingContext,
+): ReportFinding[] {
+  const findings: ReportFinding[] = [];
   for (const [path, list] of byFile) {
     const before = list.reduce((n, { b }) => n + b.test.assertions, 0);
-    const after =
-      list.reduce((n, { h }) => n + h.test.assertions, 0) +
-      (newByFile.get(path) ?? []).reduce(
-        (n, h) => n + (h.test.skip === null ? h.test.assertions : 0),
-        0,
-      );
+    const after = assertionsAfter(list, newByFile.get(path) ?? []);
     const fell = list.filter(({ b, h }) => h.test.assertions < b.test.assertions);
     const [first] = fell;
     if (after >= before || first === undefined) continue;
@@ -569,7 +668,35 @@ export function testFindings(
       }),
     );
   }
-  return { findings: ordered(findings), warnings };
+  return findings;
+}
+
+export function testFindings(
+  files: readonly TestFileChange[],
+  o: FindingContext,
+): { findings: ReportFinding[]; warnings: NormalizeWarning[] } {
+  const c: Collected = {
+    baseEntries: [],
+    headEntries: [],
+    plainGone: [],
+    goneFiles: [],
+    modified: new Map(),
+    findings: [],
+    warnings: [],
+  };
+  for (const f of [...files].sort((a, b) => compare(a.change.path, b.change.path))) {
+    collectFile(f, c, o.knownPaths);
+  }
+
+  const paired = pair(c.baseEntries, c.headEntries, (b) => !b.gone);
+  const byFile = pairsByFile(paired);
+  const findings = [
+    ...c.findings,
+    ...removedFindings(c, paired, o),
+    ...skippedFindings(byFile, o),
+    ...assertionFindings(byFile, newTestsByFile(c.headEntries, paired), o),
+  ];
+  return { findings: ordered(findings), warnings: c.warnings };
 }
 
 const RULE_ORDER: readonly string[] = ['test-removed', 'test-skipped', 'assertions-removed'];
