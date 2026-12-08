@@ -614,9 +614,11 @@ export async function runTaskEval(
 
 // ─── Printing ────────────────────────────────────────────────────────────────
 
+const percentText = (x: number, y: number): string =>
+  y === 0 ? '-' : `${((100 * x) / y).toFixed(1)}%`;
+
 /** `x/y (p%)`, to a tenth of a percent so that a share just under the bar never reads as on it. */
-const share = (x: number, y: number): string =>
-  `${x}/${y} (${y === 0 ? '-' : `${((100 * x) / y).toFixed(1)}%`})`;
+const share = (x: number, y: number): string => `${x}/${y} (${percentText(x, y)})`;
 
 /** Why the evaluation stopped, in words. */
 function stopText(reason: NonNullable<TaskEvalReport['stopReason']>): string {
@@ -638,7 +640,8 @@ function unscoredLine(unscored: Record<string, number>): string | null {
   const reasons = Object.entries(unscored).sort(([a], [b]) => compareText(a, b));
   const count = reasons.reduce((sum, [, n]) => sum + n, 0);
   if (count === 0) return null;
-  return `checks not scored: ${count} (${reasons.map(([why, n]) => `${why} ${n}`).join(', ')})`;
+  const listed = reasons.map(([why, n]) => `${why} ${n}`).join(', ');
+  return `checks not scored: ${count} (${listed})`;
 }
 
 /**
