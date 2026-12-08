@@ -5,7 +5,7 @@ import picomatch from 'picomatch';
 import { MAX_ANALYZED_BYTES, type ScopeFile } from '../discovery/discover';
 import { copyCheckedFiles, copyTarget, crlfToLf } from './checked-copy';
 import { deadProxyEnv } from './offline';
-import { detailLine, shown, stderrLines } from './reason';
+import { configurationSkip, detailLine, shown, stderrLines } from './reason';
 import { checkSwiftlintConfig, loadSwiftlintConfig, type SwiftlintPlan } from './swiftlint-config';
 import { swiftlintSarif } from './swiftlint-sarif';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
@@ -208,8 +208,8 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   // `qualor scan` stops with exit 2 on a configFile that is a URL or outside the repository
   // (checkConfig) before any analyzer runs; this is the same check for any other caller.
   const plan = loadSwiftlintConfig(ctx.root, settings.configFile);
-  if ('error' in plan) return { skip: plan.error };
-  if ('skip' in plan) return plan;
+  if ('error' in plan) return configurationSkip(plan.error);
+  if ('skip' in plan) return configurationSkip(plan.skip);
   const binary = await resolveSwiftlint(ctx);
   if (!('version' in binary)) return binary;
   const { swiftlint, version } = binary;

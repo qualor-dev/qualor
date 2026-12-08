@@ -36,7 +36,7 @@ function run(
     configs: cfgs,
     changed: [modified('qualor.yml')],
     ranEngines: new Set(['eslint']),
-    skippedInPreparation: new Set<string>(),
+    skippedForConfiguration: new Set<string>(),
     dependenciesInstalled: true,
     env: {},
     texts: { base: none, head: none },
@@ -614,10 +614,10 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
   /** A package.json that asks for ESLint: the project's own ESLint ran at the merge base. */
   const ASKS = '{"devDependencies": {"eslint": "^9.12.0"}}';
   const messages = (found: ReturnType<typeof run>) => found.map((f) => f.message);
-  /** The head's scan skipped `ids` in their own preparation, and ran none of them (Ruling V36). */
+  /** The head's scan skipped `ids` for their configuration, and ran none of them (Rulings V36, V40). */
   const skipped = (...ids: string[]) => ({
     ranEngines: new Set<string>(),
-    skippedInPreparation: new Set(ids),
+    skippedForConfiguration: new Set(ids),
   });
 
   it('deleting the only ESLint configuration switches ESLint off, while the head skipped it', () => {
@@ -642,7 +642,7 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
       ]),
     );
     // ESLint still ran at the head: the change did not switch it off.
-    const ran = { ranEngines: new Set(['eslint']), skippedInPreparation: new Set<string>() };
+    const ran = { ranEngines: new Set(['eslint']), skippedForConfiguration: new Set<string>() };
     expect(run(configs({}, {}), { ...input, ...ran })).toEqual([]);
   });
 
@@ -796,7 +796,7 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
     const found = run(configs(rules, rules), {
       changed: [deleted('rules/detekt.yml')],
       ranEngines: new Set(['semgrep']),
-      skippedInPreparation: new Set(['detekt']),
+      skippedForConfiguration: new Set(['detekt']),
       analyzerFiles: new Map([['semgrep', ['rules']]]),
       texts: files({ 'rules/detekt.yml': 'style: {}\n' }, {}),
     });
@@ -863,9 +863,9 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
     });
 
     it('an analyzer the head skipped for another reason gets no statement', () => {
-      // No file of its languages in scope, `enabled: false` and unavailable are no skip of its own
-      // preparation, so the scan leaves it out of `skippedInPreparation`.
-      const other = { ranEngines: new Set<string>(), skippedInPreparation: new Set<string>() };
+      // No file of its languages in scope, `enabled: false`, unavailable, a version Qualor does
+      // not run or a missing compile database: the scan leaves it out of `skippedForConfiguration`.
+      const other = { ranEngines: new Set<string>(), skippedForConfiguration: new Set<string>() };
       const eslint = run(configs({}, {}), {
         changed: [deleted('eslint.config.js')],
         ...other,

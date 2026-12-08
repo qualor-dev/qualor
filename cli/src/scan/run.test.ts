@@ -35,6 +35,7 @@ import { CliError } from '../errors';
 import { VERSION } from '../index';
 import { createLogger, silentLogger } from '../log';
 import { main } from '../main';
+import { clangTidyAnalyzer } from '../analyzers/clang-tidy';
 import { eslintAnalyzer } from '../analyzers/eslint';
 import { pmdAnalyzer } from '../analyzers/pmd';
 import type { ProcessResult, ProcessSpec } from '../analyzers/process';
@@ -2130,27 +2131,58 @@ describe('qualor scan: test protection on a merge request', () => {
     expect(report.findings).toEqual([]);
   });
 
-  it('an analyzer the head skipped as unavailable gets no switch-off statement (Ruling V36)', async () => {
-    const repo = mrRepo({ '.swiftlint.yml': 'parent_config: shared.yml\n' }, [], {
+  /** A repository whose change leaves a `.swiftlint.yml` that SwiftLint refuses. */
+  const refusedSwiftlintRepo = () =>
+    mrRepo({ '.swiftlint.yml': 'parent_config: shared.yml\n' }, [], {
       'src/a.ts': 'export const a = 1;\n',
       '.swiftlint.yml': 'disabled_rules: [todo]\n',
     });
-    const swiftlint = (prep: Preparation): Analyzer => ({
-      id: 'swiftlint',
-      languages: [],
-      prepare: () => Promise.resolve(prep),
-    });
+  /** A SwiftLint whose preparation answers `prep`. */
+  const fakeSwiftlint = (prep: Preparation): Analyzer => ({
+    id: 'swiftlint',
+    languages: [],
+    prepare: () => Promise.resolve(prep),
+  });
+
+  it('an analyzer the head skipped as unavailable gets no switch-off statement (Ruling V36)', async () => {
+    const repo = refusedSwiftlintRepo();
     const absent = await mrScan(repo, {
-      analyzers: [swiftlint({ unavailable: 'SwiftLint is not installed' })],
+      analyzers: [fakeSwiftlint({ unavailable: 'SwiftLint is not installed' })],
     });
     expect(absent.code, absent.stderr).toBe(0);
     expect(absent.report.findings).toEqual([]);
     // Its own preparation skipped it, for the configuration the change leaves.
     const refused = await mrScan(repo, {
-      analyzers: [swiftlint({ skip: 'SwiftLint refuses .swiftlint.yml' })],
+      analyzers: [
+        fakeSwiftlint({ skip: 'SwiftLint refuses .swiftlint.yml', cause: 'configuration' }),
+      ],
     });
     expect(refused.report.findings.map((f) => f.message)).toEqual([
       'This change switches SwiftLint off in the scan: SwiftLint refuses `.swiftlint.yml` as the change leaves it.',
     ]);
+  });
+
+  it('an analyzer the head skipped for its version gets no switch-off statement (Ruling V40)', async () => {
+    const repo = refusedSwiftlintRepo();
+    const { code, stderr, report } = await mrScan(repo, {
+      analyzers: [fakeSwiftlint({ skip: 'SwiftLint 0.50.0 is not supported' })],
+    });
+    expect(code, stderr).toBe(0);
+    expect(report.findings).toEqual([]);
+  });
+
+  it('clang-tidy without a compile database, with its configFile deleted, states nothing (Ruling V40)', async () => {
+    const repo = mrRepo({}, ['tools/tidy.yml'], {
+      'qualor.yml': 'version: 1\nanalyzers:\n  clang-tidy:\n    configFile: tools/tidy.yml\n',
+      'tools/tidy.yml': "Checks: '-*,bugprone-*'\n",
+      'src/a.cpp': 'int a;\n',
+    });
+    const { code, stderr, report } = await mrScan(repo, { analyzers: [clangTidyAnalyzer] });
+    expect(code, stderr).toBe(0);
+    // clang-tidy never ran at the merge base either: it needs the project's compile database.
+    expect(report.engines.find((e) => e.id === 'clang-tidy')?.reason).toMatch(
+      /^no compile database/,
+    );
+    expect(report.findings).toEqual([]);
   });
 });

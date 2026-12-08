@@ -4,7 +4,7 @@ import { compareCodeUnits } from '@qualor/shared';
 import { z } from 'zod';
 import type { Logger } from '../log';
 import { staysInside } from './binary';
-import { shown } from './reason';
+import { configurationSkip, shown } from './reason';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 /** ESLint's flat config names (v9+), in its own lookup order. */
@@ -297,7 +297,7 @@ async function commandOf(
 async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   const settings = ctx.config.analyzers.eslint;
   const config = configOf(ctx);
-  if ('skip' in config) return config;
+  if ('skip' in config) return configurationSkip(config.skip);
   const configName = config.name;
   const outFile = path.join(ctx.workDir, 'eslint.json');
   const args = [
@@ -316,9 +316,9 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   if (started.script !== null) args.unshift(started.script);
   const major = majorVersion(version);
   if (isLegacyConfig(configName) && !readsEslintrc(major, ctx.env)) {
-    return {
-      skip: `${shown(configName)} is a legacy eslintrc configuration, which ESLint ${major} does not read (migrate to eslint.config.js)`,
-    };
+    return configurationSkip(
+      `${shown(configName)} is a legacy eslintrc configuration, which ESLint ${major} does not read (migrate to eslint.config.js)`,
+    );
   }
   return {
     run: {

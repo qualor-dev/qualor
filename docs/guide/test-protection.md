@@ -172,9 +172,10 @@ change of `tests.include` or `tests.exclude` counts in either direction.
 **"Switches off"**: the scan skips an analyzer because of the change. It is stated only when the
 change caused the skip:
 
-- The analyzer itself skipped the run, as it does without a configuration it reads. One skipped
-  for another reason gets no statement: no file of its languages in scope, `enabled: false`, or
-  the scan found it not installed.
+- The analyzer skipped itself because of its configuration: one that is missing, refused, not read
+  or outside the repository, or a `configFile` that does not exist. A skip for another reason gets
+  no statement, such as no file of its languages in scope, `enabled: false`, a missing program, a
+  version Qualor does not run, or clang-tidy without a compile database.
 - ESLint runs only as the project's own. So a statement about ESLint also needs two facts: the
   merge base's `package.json` asks for ESLint in `devDependencies` or `dependencies`, and the
   checkout has a `node_modules` folder at its root.
@@ -405,12 +406,16 @@ paths of the merge base and of the head both count, so a renamed or deleted file
   `// nosec` to `// #nosec`.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
-- An analyzer switched off in another way is not reported: a `configFile` pointed at a missing
-  file, an `eslintConfig` key removed from `package.json`, or a configuration that an analyzer
-  other than SwiftLint refuses.
-- On a host without the scanner image, an analyzer other than ESLint that is not installed can
-  still get a switch-off statement: the scan cannot always tell that skip from one for its
-  configuration.
+- Some other ways to switch an analyzer off are not reported. Examples:
+  - a `configFile` pointed at a missing file;
+  - an `eslintConfig` key removed from `package.json`;
+  - a configuration that an analyzer other than SwiftLint refuses;
+  - a `package.json` change that moves ESLint to 9 or later while only a legacy configuration
+    exists;
+  - an ESLint `configFile` removed from `qualor.yml` when no root configuration exists.
+- Gitleaks, detekt, SwiftLint and clang-tidy check their configuration before their program. So
+  one that is not installed, or whose version Qualor does not run, can still get a switch-off
+  statement. The scanner image installs all of them but clang-tidy.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.
 - Test-runner configuration is not watched, such as Jest's `testMatch` and
   `testPathIgnorePatterns`, Vitest's `include` and `exclude`, pytest's `--ignore` or Maven

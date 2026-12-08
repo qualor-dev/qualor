@@ -5,7 +5,7 @@ import { real, staysInside, within } from './binary';
 import type { ScopeFile } from '../discovery/discover';
 import { gitleaksExtends, MAX_GITLEAKS_CONFIG_BYTES } from './gitleaks-config';
 import { deadProxyEnv } from './offline';
-import { shown } from './reason';
+import { configurationSkip, shown } from './reason';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 /** At most this many configs are followed through `[extend] path` (Gitleaks stops at depth 2). */
@@ -211,7 +211,7 @@ async function prepare(ctx: AnalyzerContext, target: 'tree' | 'file'): Promise<P
   // `qualor scan` stops with exit 2 on these before any analyzer runs (checkConfig); this is
   // the same check for any other caller of the runner.
   const problem = checkGitleaksConfig(ctx.root, ctx.config, ctx.env);
-  if (problem !== null) return { skip: problem };
+  if (problem !== null) return configurationSkip(problem);
   if (target === 'file' && ctx.files.length !== 1) {
     return { skip: 'exactly one file must be in scope' };
   }
@@ -220,7 +220,7 @@ async function prepare(ctx: AnalyzerContext, target: 'tree' | 'file'): Promise<P
   const configArgs: string[] = [];
   const file = repoConfig(ctx.root, ctx.config, ctx.env);
   if (file !== null && typeof file !== 'string')
-    return 'skip' in file ? file : { skip: file.error };
+    return configurationSkip('skip' in file ? file.skip : file.error);
   if (file !== null) configArgs.push('--config', file);
   const gitleaks = ctx.resolveBinary('gitleaks');
   if (gitleaks === null) {

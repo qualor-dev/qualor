@@ -74,7 +74,7 @@ async function replayAndScan(root: string, pair: { base: string; head: string },
     env: {},
     files,
     ranEngines: engines.ran,
-    skippedInPreparation: engines.skippedInPreparation,
+    skippedForConfiguration: engines.skippedForConfiguration,
     serverVersion: null,
     parsers,
   });
@@ -258,9 +258,9 @@ describe('enginesAt', () => {
       );
   const ASKS = JSON.stringify({ devDependencies: { eslint: '^9.12.0' } });
   const FLAT = { 'eslint.config.js': 'export default [];', 'package.json': ASKS };
-  /** Whether `id` ran, was skipped in its own preparation, or neither. */
+  /** Whether `id` ran, was skipped for its configuration, or neither. */
   const outcome = (engines: Awaited<ReturnType<typeof enginesAt>>, id: string) =>
-    engines.ran.has(id) ? 'ran' : engines.skippedInPreparation.has(id) ? 'skipped' : 'neither';
+    engines.ran.has(id) ? 'ran' : engines.skippedForConfiguration.has(id) ? 'skipped' : 'neither';
 
   it('counts an auto analyzer only when the head has its languages', async () => {
     const config = parseConfig({ version: 1 });

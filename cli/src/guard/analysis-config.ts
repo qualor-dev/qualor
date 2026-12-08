@@ -649,15 +649,16 @@ interface FileStatement {
 }
 
 /**
- * The analyzers the change switches off: each one the head's scan skipped in its own preparation
- * whose configuration existed at the merge base, when the change deletes the only configuration
- * it reads, leaves ESLint only a legacy one, or leaves SwiftLint one it refuses. Ruling V36: only
- * when the change caused it, so ESLint also has to have run at the merge base.
+ * The analyzers the change switches off: each one the head's scan skipped for its own
+ * configuration whose configuration existed at the merge base, when the change deletes the only
+ * configuration it reads, leaves ESLint only a legacy one, or leaves SwiftLint one it refuses.
+ * Rulings V36, V40: only when the change caused it, so ESLint also has to have run at the merge
+ * base.
  */
 function switchOffStatements(input: {
   configs: GuardConfigs;
   changed: readonly GuardChange[];
-  skippedInPreparation: ReadonlySet<string>;
+  skippedForConfiguration: ReadonlySet<string>;
   dependenciesInstalled: boolean;
   env: NodeJS.ProcessEnv;
   texts: { base: Texts; head: Texts };
@@ -679,8 +680,9 @@ function switchOffStatements(input: {
   const eslintRan = baseEslint !== null && input.dependenciesInstalled;
   const found: FileStatement[] = [];
   for (const id of CONFIG_FILE_ANALYZERS) {
-    // Skipped for no file in scope, `enabled: false` or as unavailable: not the change's doing.
-    if (!input.skippedInPreparation.has(id)) continue;
+    // Skipped for anything but its configuration (no file in scope, `enabled: false`, a missing
+    // program, its version, clang-tidy's compile database): not the change's doing.
+    if (!input.skippedForConfiguration.has(id)) continue;
     // Off at the merge base already, or switched off in qualor.yml, which says so itself.
     if (base.analyzers[id].enabled === false || head.analyzers[id].enabled === false) continue;
     if (id === 'eslint' && !eslintRan) continue;
@@ -798,7 +800,7 @@ export function analysisConfigFindings(input: {
   configs: GuardConfigs;
   changed: readonly GuardChange[];
   ranEngines: ReadonlySet<string>;
-  skippedInPreparation: ReadonlySet<string>;
+  skippedForConfiguration: ReadonlySet<string>;
   dependenciesInstalled: boolean;
   env: NodeJS.ProcessEnv;
   texts: { base: Texts; head: Texts };

@@ -62,8 +62,8 @@ export interface GuardSides {
   /** files[]: located findings must be in it. */
   headFiles: ReadonlySet<string>;
   ranEngines: ReadonlySet<string>;
-  /** Ruling V36: the analyzers the head's scan skipped in their own preparation. */
-  skippedInPreparation: ReadonlySet<string>;
+  /** Rulings V36, V40: the analyzers the head's scan skipped for their own configuration. */
+  skippedForConfiguration: ReadonlySet<string>;
   /**
    * Ruling V36: the checkout has the project's dependencies installed (a `node_modules` folder at
    * its root), so the project's own ESLint could run. A replay cannot tell and takes it as true.
@@ -390,7 +390,7 @@ export async function allGuardFindings(
       configs,
       changed: changes,
       ranEngines: sides.ranEngines,
-      skippedInPreparation: sides.skippedInPreparation,
+      skippedForConfiguration: sides.skippedForConfiguration,
       dependenciesInstalled: sides.dependenciesInstalled,
       env: sides.env,
       texts: { base: baseTexts, head: headTexts },
@@ -458,8 +458,8 @@ export interface GuardPassInput {
   /** The head's files[] with their kind. */
   files: readonly ScopeFile[];
   ranEngines: ReadonlySet<string>;
-  /** Ruling V36: the analyzers whose own preparation skipped them (`SarifCapture`). */
-  skippedInPreparation: ReadonlySet<string>;
+  /** Rulings V36, V40: the analyzers skipped for their own configuration (`SarifCapture`). */
+  skippedForConfiguration: ReadonlySet<string>;
   serverVersion: string | null;
   parsers?: Parsers;
 }
@@ -541,7 +541,7 @@ async function scanSides(
     configPath: configPath ?? 'qualor.yml',
     headFiles: new Set(input.files.map((f) => f.path)),
     ranEngines: input.ranEngines,
-    skippedInPreparation: input.skippedInPreparation,
+    skippedForConfiguration: input.skippedForConfiguration,
     dependenciesInstalled: isDirectory(abs('node_modules')),
     env,
     texts: async (side, paths) =>

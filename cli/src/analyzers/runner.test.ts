@@ -607,20 +607,24 @@ describe('runAnalyzers', () => {
     expect(requiredFailures(captures)).toEqual(['pmd']);
   });
 
-  it("marks a skip of the analyzer's own preparation, and no other skip (Ruling V36)", async () => {
+  it('marks a skip its configuration causes, and no other skip (Rulings V36, V40)', async () => {
     const { root, files } = setup();
     const prepared = (id: AnalyzerId, prep: Preparation, languages: Language[] = []): Analyzer => ({
       id,
       languages,
       prepare: () => Promise.resolve(prep),
     });
+    const configuration = (skip: string): Preparation => ({ skip, cause: 'configuration' });
     const captures = await runAnalyzers(
       [
-        prepared('eslint', { skip: 'the repository has no ESLint configuration' }),
-        prepared('pmd', { skip: 'no PMD rulesets' }),
+        prepared('eslint', configuration('the repository has no ESLint configuration')),
+        // Skipped by their own preparation, but not for their configuration.
+        prepared('clang-tidy', { skip: 'no compile database' }),
+        prepared('detekt', { skip: 'detekt is not installed (qualor/scanner image)' }),
+        prepared('pmd', configuration('no PMD rulesets')),
         prepared('semgrep', { unavailable: 'semgrep is not installed' }),
-        prepared('spotbugs', { skip: 'no compiled classes' }),
-        prepared('swiftlint', { skip: 'SwiftLint refuses .swiftlint.yml' }, ['swift']),
+        prepared('spotbugs', configuration('no compiled classes')),
+        prepared('swiftlint', configuration('SwiftLint refuses .swiftlint.yml'), ['swift']),
       ],
       {
         root,
@@ -629,8 +633,11 @@ describe('runAnalyzers', () => {
         log: silentLogger,
       },
     );
-    expect(captures.map((c) => [c.engineId, c.status, c.skippedInPreparation ?? false])).toEqual([
+    const marked = captures.map((c) => [c.engineId, c.status, c.skippedForConfiguration ?? false]);
+    expect(marked).toEqual([
       ['eslint', 'skipped', true],
+      ['clang-tidy', 'skipped', false],
+      ['detekt', 'skipped', false],
       // Required: the skip is a failure, which counts as having run.
       ['pmd', 'failed', false],
       ['semgrep', 'skipped', false],

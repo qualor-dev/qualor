@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { resolveHtmlhintRules } from './htmlhint-config';
+import { configurationSkip } from './reason';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 import { logWeblintSummary, weblintFailureDetail, weblintScript } from './weblint';
 
@@ -17,7 +18,7 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   const files = ctx.files.filter((f) => f.language === 'html').map((f) => f.absPath);
   if (files.length === 0) return { skip: 'no HTML files in scope' };
   const resolved = resolveHtmlhintRules(ctx.root, ctx.config.analyzers.htmlhint.configFile);
-  if ('skip' in resolved) return resolved;
+  if ('skip' in resolved) return configurationSkip(resolved.skip);
   ctx.log.debug(`htmlhint: rules from ${resolved.source}`);
   const list = path.join(ctx.workDir, 'htmlhint-files.json');
   const rules = path.join(ctx.workDir, 'htmlhint-rules.json');

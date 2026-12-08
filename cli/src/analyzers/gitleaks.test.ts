@@ -169,7 +169,7 @@ describe('gitleaksAnalyzer.prepare', () => {
       await gitleaksAnalyzer.prepare(
         fakeContext(root, { config: { analyzers: { gitleaks: { configFile: 'gl.toml' } } } }),
       ),
-    ).toEqual({ skip: 'configFile gl.toml does not exist' });
+    ).toEqual({ skip: 'configFile gl.toml does not exist', cause: 'configuration' });
     expect(await gitleaksAnalyzer.prepare(fakeContext(root))).toEqual({
       unavailable: 'Gitleaks is not installed (gitleaks on PATH or in the scanner image)',
     });
@@ -198,6 +198,7 @@ describe('gitleaksAnalyzer.prepare', () => {
       ),
     ).toEqual({
       skip: 'Gitleaks config .gitleaks.toml: extend.path "/etc/gitleaks.toml" is an absolute path (only repository files)',
+      cause: 'configuration',
     });
     expect(gitleaksAnalyzer.checkConfig).toBe(checkGitleaksConfig);
   });

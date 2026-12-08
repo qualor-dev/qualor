@@ -203,14 +203,23 @@ export interface AnalyzerPart {
   partKeptNote: string;
 }
 
+/**
+ * What a `prepare` skip comes from. `configuration`: the analyzer's own configuration, one that is
+ * missing, refused, unread or outside the repository, or a `configFile` that does not exist. A skip
+ * for anything else (no file it can be given, a version Qualor does not run, a program or a
+ * compile database that is missing) carries no cause.
+ */
+export type SkipCause = 'configuration';
+
 export type Preparation =
   | { run: AnalyzerCommand; part?: AnalyzerPart }
   /**
    * The scan did what the configuration asked and there is nothing to run (no ESLint
    * configuration, no PMD rulesets, no compiled classes, no Semgrep rules...): skipped under
-   * auto, failed under true. Complete for ruling G6.
+   * auto, failed under true. Complete for ruling G6. `cause`: what the skip comes from, when it
+   * is the analyzer's own configuration (`configurationSkip`, Ruling V40).
    */
-  | { skip: string; warnings?: readonly NormalizeWarning[] }
+  | { skip: string; cause?: SkipCause; warnings?: readonly NormalizeWarning[] }
   /**
    * The tool cannot run here at all (not installed, or a runtime it needs, such as java, is
    * missing): skipped under auto, failed under true, and marked `unavailable` on the capture, so
@@ -285,9 +294,10 @@ export interface SarifCapture {
    */
   unavailable?: boolean;
   /**
-   * The analyzer's own `prepare` skipped it (a `Preparation` of `skip`), such as ESLint without a
-   * configuration: test protection tells a switch-off by it (Ruling V36). Never set for an
-   * analyzer that is disabled, has no file of its languages in scope, is unavailable or failed.
+   * The analyzer's own `prepare` skipped it for its configuration (a `skip` whose `cause` is
+   * `configuration`), such as ESLint without a configuration: test protection tells a switch-off
+   * by it (Rulings V36, V40). Never set for another skip, nor for an analyzer that is disabled, has
+   * no file of its languages in scope, is unavailable or failed.
    */
-  skippedInPreparation?: boolean;
+  skippedForConfiguration?: boolean;
 }

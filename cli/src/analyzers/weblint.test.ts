@@ -165,6 +165,7 @@ describe('stylelint and htmlhint prepare (config.md §6, plan 8D)', () => {
     );
     expect(p).toEqual({
       skip: expect.stringContaining('stylelint.config.js is executable configuration'),
+      cause: 'configuration',
     });
   });
 
@@ -194,7 +195,7 @@ describe('stylelint and htmlhint prepare (config.md §6, plan 8D)', () => {
     const p = await htmlhintAnalyzer.prepare(
       ctx(root, [file(root, 'index.html', 'html')], { QUALOR_WEBLINT_DIR: fakeWeblintDir() }),
     );
-    expect(p).toEqual({ skip: expect.stringContaining('.htmlhintrc') });
+    expect(p).toEqual({ skip: expect.stringContaining('.htmlhintrc'), cause: 'configuration' });
   });
 
   it('normalises recorded runs with the category and rule tables', () => {

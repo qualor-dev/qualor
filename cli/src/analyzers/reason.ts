@@ -9,6 +9,14 @@ export function shown(name: string): string {
 }
 
 /**
+ * A `prepare` skip that the analyzer's own configuration causes (`SkipCause`). Test protection
+ * states that a change switches an analyzer off only for such a skip (Ruling V40).
+ */
+export function configurationSkip(skip: string): { skip: string; cause: 'configuration' } {
+  return { skip, cause: 'configuration' };
+}
+
+/**
  * Thrown by a command's `transform` when the run did not do what it was asked (ast-grep skipped a
  * file it was given): the engine fails with `reason`, a fixed text of the adapter's that never
  * quotes tool output (config.md §6), instead of the conversion failure.

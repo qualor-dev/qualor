@@ -10,7 +10,7 @@ import {
 } from './detekt-config';
 import { detektSarif } from './detekt-sarif';
 import { DEAD_PROXY_PROPERTIES, javaBinary } from './jvm';
-import { detailLine, shown, stderrLines } from './reason';
+import { configurationSkip, detailLine, shown, stderrLines } from './reason';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 /** Where tools/analyzers/install.sh puts detekt's CLI jar (config.md §4). */
@@ -94,7 +94,7 @@ function prepareWith(defaultJar: string) {
 function prepareSync(ctx: AnalyzerContext, defaultJar: string): Preparation {
   const config = detektConfig(ctx.root, ctx.config);
   // `error` (a configFile outside the repository) already stopped `qualor scan` with exit 2.
-  if (config.kind === 'error' || config.kind === 'skip') return { skip: config.reason };
+  if (config.kind === 'error' || config.kind === 'skip') return configurationSkip(config.reason);
   let jar = defaultJar;
   const override = ctx.env['QUALOR_DETEKT_JAR'];
   if (override !== undefined && override !== '') {

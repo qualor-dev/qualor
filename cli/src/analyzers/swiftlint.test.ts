@@ -470,14 +470,17 @@ describe('swiftlintAnalyzer.prepare (config.md §6, plan 8F)', () => {
     const parent = await swiftlintAnalyzer.prepare(
       context({ 'A.swift': 'x\n', '.swiftlint.yml': 'parent_config: p.yml\n' }).ctx,
     );
-    expect(parent).toMatchObject({ skip: expect.stringContaining('configFile: qualor-default') });
+    expect(parent).toEqual({
+      skip: expect.stringContaining('configFile: qualor-default'),
+      cause: 'configuration',
+    });
     const missing = await swiftlintAnalyzer.prepare(
       context(
         { 'A.swift': 'x\n' },
         { config: { analyzers: { swiftlint: { configFile: 'no.yml' } } } },
       ).ctx,
     );
-    expect(missing).toEqual({ skip: 'configFile no.yml does not exist' });
+    expect(missing).toEqual({ skip: 'configFile no.yml does not exist', cause: 'configuration' });
   });
 
   it('skips when the configuration leaves no file to lint', async () => {

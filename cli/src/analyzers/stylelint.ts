@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { configurationSkip } from './reason';
 import { resolveStylelintConfig } from './stylelint-config';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 import { logWeblintSummary, weblintFailureDetail, weblintScript } from './weblint';
@@ -18,7 +19,7 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   const files = ctx.files.filter((f) => f.language === 'css').map((f) => f.absPath);
   if (files.length === 0) return { skip: 'no CSS or SCSS files in scope' };
   const resolved = resolveStylelintConfig(ctx.root, ctx.config.analyzers.stylelint.configFile);
-  if ('skip' in resolved) return resolved;
+  if ('skip' in resolved) return configurationSkip(resolved.skip);
   ctx.log.debug(`stylelint: configuration from ${resolved.source}`);
   const list = path.join(ctx.workDir, 'stylelint-files.json');
   const config = path.join(ctx.workDir, 'stylelint-config.json');

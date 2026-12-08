@@ -12,7 +12,7 @@ import {
 import { checkClangTidyConfig, loadClangTidyConfig, type ClangTidyPlan } from './clang-tidy-config';
 import { clangTidyFixesToSarif } from './clang-tidy-fixes';
 import { findCompileCommands, readCompileCommands } from './compile-commands';
-import { detailLine, shown, stderrLines } from './reason';
+import { configurationSkip, detailLine, shown, stderrLines } from './reason';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 const NOT_INSTALLED =
@@ -133,8 +133,8 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
     };
   }
   const plan = loadClangTidyConfig(ctx.root, settings.configFile);
-  if ('error' in plan) return { skip: plan.error };
-  if ('skip' in plan) return plan;
+  if ('error' in plan) return configurationSkip(plan.error);
+  if ('skip' in plan) return configurationSkip(plan.skip);
   const found = await findClangTidy(ctx);
   if (!('bin' in found)) return found;
   const { bin, version } = found;

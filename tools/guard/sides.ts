@@ -76,11 +76,11 @@ function gitleaksFilesAt(
   return found.filter((p) => atHead.has(p));
 }
 
-/** R3: the analyzers that count as having run at the head, and those their preparation skipped. */
+/** R3: the analyzers that count as having run at the head, and those skipped for their configuration. */
 export interface HeadEngines {
   ran: Set<string>;
-  /** The analyzers whose own preparation skipped them, as `SarifCapture.skippedInPreparation`. */
-  skippedInPreparation: Set<string>;
+  /** Skipped for their own configuration, as `SarifCapture.skippedForConfiguration`. */
+  skippedForConfiguration: Set<string>;
 }
 
 /**
@@ -93,6 +93,8 @@ export interface HeadEngines {
  * - Ruling V36: ESLint runs only as the project's own, so an ESLint the head's `package.json` does
  *   not ask for does not run. Its preparation still skips it without a configuration: it looks for
  *   one first.
+ * - Ruling V40: these are the skips the configuration causes. A replay takes every analyzer as
+ *   installed, in a version Qualor runs, and clang-tidy's compile database as built.
  *
  * Under `enabled: true`, a skip is a failure, which counts as having run.
  */
@@ -108,7 +110,7 @@ export async function enginesAt(
     if (language !== 'other') languages.add(language);
   }
   const ran = new Set<string>();
-  const skippedInPreparation = new Set<string>();
+  const skippedForConfiguration = new Set<string>();
   for (const analyzer of builtinAnalyzers()) {
     const { enabled } = config.analyzers[analyzer.id];
     if (enabled === false) continue;
@@ -124,7 +126,7 @@ export async function enginesAt(
   const judged = CONFIG_FILE_ANALYZERS.filter(
     (id) => ran.has(id) && config.analyzers[id].enabled === 'auto',
   );
-  if (judged.length === 0) return { ran, skippedInPreparation };
+  if (judged.length === 0) return { ran, skippedForConfiguration };
   const texts = await read(configurationPaths(config));
   const text = (p: string) => texts.get(p);
   const eslint = eslintAskedFor(text('package.json'));
@@ -133,15 +135,15 @@ export async function enginesAt(
     if (reading === null) continue;
     if (reading.kind === 'none' || reading.kind === 'refused') {
       ran.delete(id);
-      skippedInPreparation.add(id);
+      skippedForConfiguration.add(id);
     } else if (id === 'eslint' && eslint === null) {
       ran.delete(id);
     } else if (reading.kind === 'legacy' && !readsEslintrc(eslint?.major ?? null, env)) {
       ran.delete(id);
-      skippedInPreparation.add(id);
+      skippedForConfiguration.add(id);
     }
   }
-  return { ran, skippedInPreparation };
+  return { ran, skippedForConfiguration };
 }
 
 /**
@@ -216,7 +218,7 @@ export async function sidesAtCommits(
     configPath: CONFIG_PATH,
     headFiles,
     ranEngines,
-    skippedInPreparation: engines.skippedInPreparation,
+    skippedForConfiguration: engines.skippedForConfiguration,
     // Ruling V36: a replay cannot see a checkout's node_modules; package.json alone decides.
     dependenciesInstalled: true,
     env: o.env,

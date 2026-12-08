@@ -196,6 +196,7 @@ describe('detekt prepare (config.md §6)', () => {
     const s = setup({ 'detekt.yml': '- 1\n' });
     expect(await detektAnalyzer.prepare(ctxFor(s))).toEqual({
       skip: 'detekt.yml is not a YAML mapping',
+      cause: 'configuration',
     });
     expect(detektAnalyzer.checkConfig?.(s.root, fakeContext(s.root).config)).toBeNull();
   });

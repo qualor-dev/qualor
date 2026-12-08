@@ -164,13 +164,17 @@ describe('eslintAnalyzer.prepare', () => {
     const root = tmp();
     expect(await eslintAnalyzer.prepare(fakeContext(root))).toEqual({
       skip: 'the repository has no ESLint configuration (none is bundled)',
+      cause: 'configuration',
     });
   });
 
   it('skips a configured configFile that does not exist', async () => {
     const root = tmp();
     const ctx = fakeContext(root, { config: { analyzers: { eslint: { configFile: 'x.js' } } } });
-    expect(await eslintAnalyzer.prepare(ctx)).toEqual({ skip: 'configFile x.js does not exist' });
+    expect(await eslintAnalyzer.prepare(ctx)).toEqual({
+      skip: 'configFile x.js does not exist',
+      cause: 'configuration',
+    });
   });
 
   it('runs the project ESLint with node, the JSON formatter, the args and the config', async () => {
@@ -327,18 +331,22 @@ describe('ESLint hardening (fix round 1)', () => {
     const rel = path.relative(root, path.join(outside, 'eslint.config.js'));
     expect(await eslintAnalyzer.prepare(ctx(rel))).toEqual({
       skip: `configFile ${rel} is outside the repository`,
+      cause: 'configuration',
     });
     const abs = path.join(outside, 'eslint.config.js');
     expect(await eslintAnalyzer.prepare(ctx(abs))).toEqual({
       skip: `configFile ${abs} is outside the repository`,
+      cause: 'configuration',
     });
     expect(await eslintAnalyzer.prepare(ctx('linked/eslint.config.js'))).toEqual({
       skip: 'configFile linked/eslint.config.js is outside the repository',
+      cause: 'configuration',
     });
     // A user-supplied name is bounded in the reason (fix round 2).
     const long = `${'x'.repeat(300)}.js`;
     expect(await eslintAnalyzer.prepare(ctx(long))).toEqual({
       skip: `configFile ${'x'.repeat(199)}… does not exist`,
+      cause: 'configuration',
     });
   });
 
@@ -383,9 +391,11 @@ describe('ESLint hardening (fix round 1)', () => {
     };
     expect(await legacy('9.9.0', { '.eslintrc.json': '{}\n' })).toEqual({
       skip: '.eslintrc.json is a legacy eslintrc configuration, which ESLint 9 does not read (migrate to eslint.config.js)',
+      cause: 'configuration',
     });
     expect(await legacy('10.0.0', { 'package.json': '{"eslintConfig": {}}\n' })).toEqual({
       skip: 'package.json is a legacy eslintrc configuration, which ESLint 10 does not read (migrate to eslint.config.js)',
+      cause: 'configuration',
     });
     expect(await legacy('8.57.0', { '.eslintrc.json': '{}\n' })).toHaveProperty('run');
     // ESLint 9 still reads eslintrc with ESLINT_USE_FLAT_CONFIG=false (fix round 2); 10 never does.
@@ -393,6 +403,7 @@ describe('ESLint hardening (fix round 1)', () => {
     expect(await legacy('9.9.0', { '.eslintrc.json': '{}\n' }, off)).toHaveProperty('run');
     expect(await legacy('10.0.0', { '.eslintrc.json': '{}\n' }, off)).toEqual({
       skip: '.eslintrc.json is a legacy eslintrc configuration, which ESLint 10 does not read (migrate to eslint.config.js)',
+      cause: 'configuration',
     });
     // A flat config wins over a leftover eslintrc, as in ESLint itself.
     expect(

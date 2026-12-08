@@ -198,6 +198,24 @@ describe('clangTidyAnalyzer.prepare (config.md §6.2, plan 9D)', () => {
     });
   });
 
+  it('marks a skip its configuration causes (Ruling V40)', async () => {
+    const withDb = {
+      'a.cpp': 'int a;\n',
+      'compile_commands.json': DB([{ directory: '.', file: 'a.cpp', command: 'c++ -c a.cpp' }]),
+    };
+    const configFile = 'tools/tidy.yml';
+    const missing = context(withDb, { config: { analyzers: { 'clang-tidy': { configFile } } } });
+    expect(await clangTidyAnalyzer.prepare(missing.ctx)).toEqual({
+      skip: 'configFile tools/tidy.yml does not exist',
+      cause: 'configuration',
+    });
+    const refused = context({ ...withDb, '.clang-tidy': 'HeaderFileExtensions: [../x]\n' });
+    expect(await clangTidyAnalyzer.prepare(refused.ctx)).toEqual({
+      skip: '.clang-tidy: HeaderFileExtensions must be a list of extensions',
+      cause: 'configuration',
+    });
+  });
+
   it('skips a database without a file of the scan, and logs the arguments it dropped', async () => {
     const lines: string[] = [];
     expect(

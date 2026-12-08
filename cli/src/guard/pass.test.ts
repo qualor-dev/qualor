@@ -49,7 +49,7 @@ function input(over: { scm: Scm; serverVersion?: string | null }) {
     env: {},
     files: [],
     ranEngines: new Set<string>(),
-    skippedInPreparation: new Set<string>(),
+    skippedForConfiguration: new Set<string>(),
     serverVersion: over.serverVersion ?? null,
   };
 }
@@ -122,7 +122,7 @@ describe('rules left out of 0.19 (Rulings PF21, PF30)', () => {
       env: {},
       files: [{ path: 'src/a.spec.ts' }] as ScopeFile[],
       ranEngines: new Set<string>(),
-      skippedInPreparation: new Set<string>(),
+      skippedForConfiguration: new Set<string>(),
       serverVersion: null,
       parsers: await testParsers(),
     });
@@ -173,7 +173,7 @@ function sides(
     configPath: 'qualor.yml',
     headFiles: new Set<string>(),
     ranEngines: new Set<string>(),
-    skippedInPreparation: new Set<string>(),
+    skippedForConfiguration: new Set<string>(),
     dependenciesInstalled: true,
     env: {},
     texts: (side, paths) => (side === 'base' ? baseTexts(paths) : headTexts(paths)),
@@ -1477,7 +1477,7 @@ describe('a type change is read from its git modes (Rulings P55, P56)', () => {
       env: {},
       files: [{ path: 'src/a.spec.ts' }, { path: 'target.ts' }] as ScopeFile[],
       ranEngines: new Set<string>(),
-      skippedInPreparation: new Set<string>(),
+      skippedForConfiguration: new Set<string>(),
       serverVersion: null,
       parsers: await testParsers(),
     });
@@ -1688,7 +1688,7 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
     const deleting = sides({
       changes: [{ status: 'D', path: 'eslint.config.js', from: null }],
       headFiles: new Set(['src/a.ts']),
-      skippedInPreparation: new Set(['eslint']),
+      skippedForConfiguration: new Set(['eslint']),
       base: { 'eslint.config.js': 'export default [];', 'package.json': asks },
       head: { 'package.json': asks },
     });

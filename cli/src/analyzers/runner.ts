@@ -591,7 +591,8 @@ async function prepareSafely(
 
 /**
  * A preparation of `skip` or `unavailable`: skipped when the analyzer is not required, else
- * failed; a salvaged SARIF and the warnings are kept either way.
+ * failed; a salvaged SARIF and the warnings are kept either way. A skipped capture is marked
+ * `skippedForConfiguration` when the analyzer's configuration caused the skip (Ruling V40).
  */
 function notRunCapture(
   state: CaptureState,
@@ -609,7 +610,7 @@ function notRunCapture(
     return {
       ...s,
       ...kept,
-      ...(!unavailable && { skippedInPreparation: true }),
+      ...('cause' in prep && prep.cause === 'configuration' && { skippedForConfiguration: true }),
       ...(kept.salvaged === true && { reason: withNote(reason, note) }),
     };
   }
