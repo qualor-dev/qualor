@@ -69,6 +69,30 @@ const NAMESPACE = 'qualor';
 /** Ruling R-ORDER: the one non-moving tag an image has before it is signed. */
 export const stagingTag = (v: Version): string => `staging-${v.text}`;
 
+/**
+ * How long publish() waits for Docker Hub to list a signature or attestation among an artifact's
+ * referrers: 180 tries 10 s apart, 30 minutes. Two minutes were not enough for the server image
+ * of 0.16.0, ten not for the chart on 2026-12-08 (about 17 minutes; the images took 6).
+ */
+export const LISTING = { tries: 180, waitMs: 10_000 } as const;
+
+/**
+ * Runs a cosign verification until it passes, or fails for another reason than Docker Hub not
+ * listing the signature or attestation yet, at most `tries` times with `waitMs` in between.
+ * Returns the last result.
+ */
+export function untilListed(
+  verify: () => RunResult,
+  o: { tries: number; waitMs: number; sleep: (ms: number) => void },
+): RunResult {
+  for (let attempt = 1; ; attempt++) {
+    const r = verify();
+    const notYet = /no (signatures|attestations|matching attestations) found/i.test(r.stderr);
+    if (r.code === 0 || !notYet || attempt >= o.tries) return r;
+    o.sleep(o.waitMs);
+  }
+}
+
 export function publishGateProblems(
   env: Record<string, string | undefined>,
   version: string,
@@ -356,18 +380,14 @@ export async function publish(
     must(exec('docker', args, { env: dockerEnv }), what);
   const cosign = (args: string[], what: string): RunResult =>
     must(exec('cosign', args, { env: cosignEnv }), what);
-  // Docker Hub lists a signature or attestation among an artifact's referrers a little after it
-  // was pushed; a verification right away can find none. Retried while that is the only problem,
-  // for up to ten minutes (two were not enough for the server image of 0.16.0); any other
-  // failure fails at once.
-  const verifyListed = (args: string[], what: string): RunResult => {
-    for (let attempt = 1; ; attempt++) {
-      const r = exec('cosign', args, { env: cosignEnv });
-      const notYet = /no (signatures|attestations|matching attestations) found/i.test(r.stderr);
-      if (r.code === 0 || !notYet || attempt === 60) return must(r, what);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
-    }
+  const sleep = (ms: number): void => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   };
+  const verifyListed = (args: string[], what: string): RunResult =>
+    must(
+      untilListed(() => exec('cosign', args, { env: cosignEnv }), { ...LISTING, sleep }),
+      what,
+    );
 
   // A directory left by a crashed run may hold an old key with other permissions: start clean.
   rmSync(secrets, { recursive: true, force: true });

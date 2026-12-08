@@ -16,12 +16,14 @@ import { PLAIN_HTTP, SIGN_OFFLINE, VERIFY_OFFLINE } from './cosign';
 import { RELEASE_ORDER } from './images';
 import {
   CHART_REPOSITORY,
+  LISTING,
   publish,
   publishGateProblems,
   REKOR_FOR_REAL_RELEASES,
   REQUIRED_SECRETS,
   SECRET_NAMES,
   takeSecrets,
+  untilListed,
   type Exec,
   type RepoFacts,
 } from './publish';
@@ -682,5 +684,52 @@ describe('registry flags and Rekor (R-REGOPTS)', () => {
     for (const c of cosign.filter((x) => x.args[0]?.startsWith('verify'))) {
       expect(c.args).toEqual(expect.arrayContaining([...VERIFY_OFFLINE]));
     }
+  });
+});
+
+describe('waiting for Docker Hub to list a signature (untilListed)', () => {
+  const notYet: RunResult = { code: 10, stdout: '', stderr: 'Error: no signatures found\n' };
+  const noAttestation: RunResult = {
+    code: 1,
+    stdout: '',
+    stderr: 'Error: no matching attestations found\n',
+  };
+  const ok: RunResult = { code: 0, stdout: 'verified', stderr: '' };
+
+  it('tries again while the signature or attestation is not listed yet, waiting in between', () => {
+    const results = [notYet, noAttestation, ok];
+    const waits: number[] = [];
+    const r = untilListed(() => results.shift() ?? ok, {
+      tries: 5,
+      waitMs: 7,
+      sleep: (ms) => waits.push(ms),
+    });
+    expect(r).toBe(ok);
+    expect(waits).toEqual([7, 7]);
+  });
+
+  it('returns any other failure at once', () => {
+    const denied: RunResult = { code: 1, stdout: '', stderr: 'Error: UNAUTHORIZED\n' };
+    const waits: number[] = [];
+    const r = untilListed(() => denied, { tries: 5, waitMs: 7, sleep: (ms) => waits.push(ms) });
+    expect(r).toBe(denied);
+    expect(waits).toEqual([]);
+  });
+
+  it('gives up after the last try with what cosign said', () => {
+    let calls = 0;
+    const r = untilListed(
+      () => {
+        calls++;
+        return notYet;
+      },
+      { tries: 3, waitMs: 7, sleep: () => undefined },
+    );
+    expect(r).toBe(notYet);
+    expect(calls).toBe(3);
+  });
+
+  it("waits at least 30 minutes: a chart's signature was once listed after about 17", () => {
+    expect(LISTING.tries * LISTING.waitMs).toBeGreaterThanOrEqual(30 * 60_000);
   });
 });
