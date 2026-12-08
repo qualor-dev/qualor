@@ -107,25 +107,101 @@ function charEnd(text: string, i: number): number {
   return -1;
 }
 
-/**
- * Reads a test file for its string literals and its code, by the path's extension. It scans left
- * to right, so the first opener wins: a `//` inside a literal is text, and a quote inside a
- * comment is comment.
- */
-export function lexTestFile(path: string, text: string): LexedFile {
-  const syntax = syntaxOf(path);
-  const literals: Literal[] = [];
-  const chars = text.split('');
-  const blank = (from: number, to: number): void => {
-    for (let k = from; k < to; k++) if (!isBreak(chars[k] ?? '')) chars[k] = ' ';
-  };
+interface StringOptions {
+  lineEnd: boolean;
+  escapes: boolean;
+  doubled: boolean;
+}
+
+/** The end of the line that starts at `from`: the first line break, or the end of the text. */
+function lineEnd(text: string, from: number): number {
+  let end = from;
+  while (end < text.length && !isBreak(text.charAt(end))) end++;
+  return end;
+}
+
+/** Reads one file left to right, collecting the string literals and blanking literals and comments. */
+class Lexer {
+  readonly literals: Literal[] = [];
+  private readonly chars: string[];
+
+  constructor(
+    private readonly syntax: Syntax,
+    private readonly text: string,
+  ) {
+    this.chars = text.split('');
+  }
+
+  run(): LexedFile {
+    const { text } = this;
+    let i = 0;
+    while (i < text.length) {
+      const end = this.tokenEnd(i);
+      if (end === -1) {
+        i += 1;
+        continue;
+      }
+      const stop = Math.min(end, text.length);
+      this.blank(i, stop);
+      i = stop;
+    }
+    return { literals: this.literals, code: this.chars.join('') };
+  }
+
+  private blank(from: number, to: number): void {
+    for (let k = from; k < to; k++) if (!isBreak(this.chars[k] ?? '')) this.chars[k] = ' ';
+  }
+
+  /** The end of the comment or literal that opens at `i`, or -1 where nothing opens. */
+  private tokenEnd(i: number): number {
+    const { text, syntax } = this;
+    const ch = text.charAt(i);
+    const two = text.slice(i, i + 2);
+    if (syntax.slash && two === '//') return lineEnd(text, i);
+    if (syntax.slash && two === '/*') {
+      const close = text.indexOf('*/', i + 2);
+      return close === -1 ? text.length : close + 2;
+    }
+    if (this.opensHashComment(ch, i)) return lineEnd(text, i);
+    if (ch === '"' || ch === "'") return this.quotedEnd(i, ch);
+    if (ch === '`' && syntax.backtick !== 'none') {
+      return this.readString(i + 1, '`', {
+        lineEnd: false,
+        escapes: syntax.backtick === 'multi',
+        doubled: false,
+      });
+    }
+    return -1;
+  }
+
+  private opensHashComment(ch: string, i: number): boolean {
+    const { hash } = this.syntax;
+    if (hash === 'none' || ch !== '#') return false;
+    return !(hash === 'attribute-safe' && this.text.charAt(i + 1) === '[');
+  }
+
+  /** The end of the string or char literal whose quote `ch` is at `i`, or -1 for a lone quote. */
+  private quotedEnd(i: number, ch: string): number {
+    const { text, syntax } = this;
+    const triple = syntax.triple.find((t) => text.startsWith(t, i));
+    const mode = ch === '"' ? syntax.double : syntax.single;
+    if (
+      ch === '"' &&
+      syntax.verbatim &&
+      (text.charAt(i - 1) === '@' || text.slice(i - 2, i) === '@$')
+    ) {
+      return this.readString(i + 1, '"', { lineEnd: false, escapes: false, doubled: true });
+    }
+    if (triple !== undefined) {
+      return this.readString(i + 3, triple, { lineEnd: false, escapes: true, doubled: false });
+    }
+    if (mode === 'char') return charEnd(text, i);
+    return this.readString(i + 1, ch, { lineEnd: mode === 'line', escapes: true, doubled: false });
+  }
 
   /** Reads a literal whose content starts at `from`; returns the end of the whole literal. */
-  const readString = (
-    from: number,
-    close: string,
-    opts: { lineEnd: boolean; escapes: boolean; doubled: boolean },
-  ): number => {
+  private readString(from: number, close: string, opts: StringOptions): number {
+    const { text } = this;
     let j = from;
     while (j < text.length) {
       const ch = text.charAt(j);
@@ -139,68 +215,22 @@ export function lexTestFile(path: string, text: string): LexedFile {
           j += 2 * close.length;
           continue;
         }
-        literals.push({ start: from, end: j, content: text.slice(from, j) });
+        this.literals.push({ start: from, end: j, content: text.slice(from, j) });
         return j + close.length;
       }
       j += 1;
     }
     const end = Math.min(j, text.length);
-    literals.push({ start: from, end, content: text.slice(from, end) });
+    this.literals.push({ start: from, end, content: text.slice(from, end) });
     return end;
-  };
-
-  let i = 0;
-  while (i < text.length) {
-    const ch = text.charAt(i);
-    const two = text.slice(i, i + 2);
-    let end = -1;
-    if (syntax.slash && two === '//') {
-      end = i;
-      while (end < text.length && !isBreak(text.charAt(end))) end++;
-    } else if (syntax.slash && two === '/*') {
-      const close = text.indexOf('*/', i + 2);
-      end = close === -1 ? text.length : close + 2;
-    } else if (
-      syntax.hash !== 'none' &&
-      ch === '#' &&
-      !(syntax.hash === 'attribute-safe' && text.charAt(i + 1) === '[')
-    ) {
-      end = i;
-      while (end < text.length && !isBreak(text.charAt(end))) end++;
-    } else if (ch === '"' || ch === "'") {
-      const triple = syntax.triple.find((t) => text.startsWith(t, i));
-      const mode = ch === '"' ? syntax.double : syntax.single;
-      if (
-        ch === '"' &&
-        syntax.verbatim &&
-        (text.charAt(i - 1) === '@' || text.slice(i - 2, i) === '@$')
-      ) {
-        end = readString(i + 1, '"', { lineEnd: false, escapes: false, doubled: true });
-      } else if (triple !== undefined) {
-        end = readString(i + 3, triple, { lineEnd: false, escapes: true, doubled: false });
-      } else if (mode === 'char') {
-        end = charEnd(text, i);
-        if (end === -1) {
-          i += 1;
-          continue;
-        }
-      } else {
-        end = readString(i + 1, ch, { lineEnd: mode === 'line', escapes: true, doubled: false });
-      }
-    } else if (ch === '`' && syntax.backtick !== 'none') {
-      end = readString(i + 1, '`', {
-        lineEnd: false,
-        escapes: syntax.backtick === 'multi',
-        doubled: false,
-      });
-    }
-    if (end === -1) {
-      i += 1;
-      continue;
-    }
-    end = Math.min(end, text.length);
-    blank(i, end);
-    i = end;
   }
-  return { literals, code: chars.join('') };
+}
+
+/**
+ * Reads a test file for its string literals and its code, by the path's extension. It scans left
+ * to right, so the first opener wins: a `//` inside a literal is text, and a quote inside a
+ * comment is comment.
+ */
+export function lexTestFile(path: string, text: string): LexedFile {
+  return new Lexer(syntaxOf(path), text).run();
 }
