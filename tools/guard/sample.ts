@@ -59,7 +59,10 @@ function streamFor(seed: number, ruleId: string): () => number {
   return mulberry32(digest.readUInt32BE(0));
 }
 
-const compare = (a: string | number, b: string | number) => (a < b ? -1 : a > b ? 1 : 0);
+function compare(a: string | number, b: string | number): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
 
 function byCanonical(a: SampledFinding, b: SampledFinding): number {
   return (
@@ -124,24 +127,12 @@ export function allocate(shares: Share[], perRule: number): void {
   }
   for (;;) {
     const sum = shares.reduce((n, s) => n + s.take, 0);
-    const chosen =
-      sum < perRule
-        ? pick(
-            shares.filter((s) => s.take < s.count),
-            total,
-            perRule,
-            true,
-          )
-        : sum > perRule
-          ? pick(
-              shares.filter((s) => s.take > 1),
-              total,
-              perRule,
-              false,
-            )
-          : undefined;
+    if (sum === perRule) return;
+    const grow = sum < perRule;
+    const pool = shares.filter((s) => (grow ? s.take < s.count : s.take > 1));
+    const chosen = pick(pool, total, perRule, grow);
     if (chosen === undefined) return;
-    chosen.take += sum < perRule ? 1 : -1;
+    chosen.take += grow ? 1 : -1;
   }
 }
 
@@ -296,7 +287,7 @@ export function cutExcerpt(diff: string, line: number | null): string {
     if (m === null) continue;
     const start = Number(m[1]);
     const end = lines.findIndex((x, k) => k > h && x.startsWith('@@'));
-    const body = lines.slice(h + 1, end === -1 ? undefined : end);
+    const body = end === -1 ? lines.slice(h + 1) : lines.slice(h + 1, end);
     const at = hunkIndexOf(body, start, line);
     if (at === -1) continue;
     const from = Math.max(0, Math.min(at - 18, body.length - (EXCERPT_LINES - 1)));
