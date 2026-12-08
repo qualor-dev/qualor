@@ -172,6 +172,11 @@ export interface AnalyzeFileDeps {
   probes?: ProbeCache;
   /** The secret texts the engines found, for log masking only; never in the result. */
   onSecrets?: (texts: readonly string[]) => void;
+  /**
+   * Caps every engine's qualor.yml timeout; LSP_ENGINE_TIMEOUT_SECONDS by default. The tests that
+   * run the real engines raise it: a loaded CI runner takes longer than an editor.
+   */
+  maxTimeoutSeconds?: number;
 }
 
 /** What the editor's adapters need besides the engines: the folder, the work directory, trust. */
@@ -585,6 +590,8 @@ interface Run {
    * for each pass's engines, which may start java, go, node and git.
    */
   confineRoots: readonly string[];
+  /** The cap on every engine's timeout (`AnalyzeFileDeps.maxTimeoutSeconds`). */
+  maxTimeoutSeconds: number;
 }
 
 /** What one pass found, normalised as the scan normalises it. */
@@ -629,7 +636,7 @@ async function runPass(r: Run, site: PassSite): Promise<Normalise> {
     signal,
     resolveBinary: site.resolveBinary,
     confineRoots: r.confineRoots,
-    maxTimeoutSeconds: LSP_ENGINE_TIMEOUT_SECONDS,
+    maxTimeoutSeconds: r.maxTimeoutSeconds,
     ...(r.probes !== undefined && { probes: r.probes }),
   });
   signal.throwIfAborted();
@@ -879,7 +886,15 @@ export async function analyzeFile(
   }
 
   const confineRoots = [...new Set([root, ...folders.map((f) => f.root)])];
-  const run = { input, file: scope.file, env, log, probes: deps.probes, confineRoots };
+  const run = {
+    input,
+    file: scope.file,
+    env,
+    log,
+    probes: deps.probes,
+    confineRoots,
+    maxTimeoutSeconds: deps.maxTimeoutSeconds ?? LSP_ENGINE_TIMEOUT_SECONDS,
+  };
   const on = { file: scope.file, size: bytes.length, env, tools, node: deps.trusted?.node, log };
   const ran = await runPasses(
     {

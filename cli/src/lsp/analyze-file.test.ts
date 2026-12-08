@@ -1348,6 +1348,18 @@ describe('analyzeFile', () => {
     }
   });
 
+  it('caps the engines at the maxTimeoutSeconds a caller gives', { timeout: 20_000 }, async () => {
+    const repo = repoWith({ 'app/a.py': 'import os\n' });
+    const hanging = analyzer('gitleaks', (ctx) =>
+      Promise.resolve(nodeRun(ctx, 'setInterval(() => {}, 1000);')),
+    );
+    const result = await analyzeFile(input(repo, 'app/a.py', { enabled: ['gitleaks'] }), {
+      analyzers: { gitleaks: hanging },
+      maxTimeoutSeconds: 1,
+    });
+    expect(result.skipped).toEqual([{ engine: 'gitleaks', reason: 'timed out after 1 s' }]);
+  });
+
   it("reports a missing engine as skipped and still returns the others' findings", async () => {
     const repo = repoWith({ 'app/a.py': `import os\nkey = "${SECRET}"\n` });
     // The real Ruff adapter; the engines directory holds no ruff (an empty one counts as not given).

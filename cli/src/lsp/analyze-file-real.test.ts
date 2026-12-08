@@ -53,6 +53,11 @@ import { JAVA_MIN_FEATURE, parseJavaFeature } from './toolchains';
 const tmp = useTempDirs();
 
 const ALL: readonly LocalEngine[] = ['qualor', 'gitleaks', 'ruff'];
+/**
+ * The engines' timeout cap here: a loaded CI runner, under coverage, once took OpenGrep and the
+ * pack past the editor's 60 s on one file.
+ */
+const MAX_TIMEOUT_SECONDS = 300;
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 /** The engine each fixture is there for: its findings must not be empty. */
 const FIXTURE_ENGINE: Readonly<Record<string, LocalEngine>> = {
@@ -129,7 +134,7 @@ function analyze(
       workDir: tmp('qualor-lsp-work-'),
       signal: new AbortController().signal,
     },
-    { env: e.env },
+    { env: e.env, maxTimeoutSeconds: MAX_TIMEOUT_SECONDS },
   );
 }
 
@@ -418,7 +423,7 @@ describe.skipIf(testAstGrep() === null)(
           workDir: tmp('qualor-lsp-work-'),
           signal: new AbortController().signal,
         },
-        { env },
+        { env, maxTimeoutSeconds: MAX_TIMEOUT_SECONDS },
       );
       expect(result.skipped).toEqual([]);
       expect(result.findings.every((f) => f.source === 'quality')).toBe(true);
@@ -481,7 +486,7 @@ describe.skipIf(testAstGrep() === null)(
             workDir: tmp('qualor-lsp-work-'),
             signal: new AbortController().signal,
           },
-          { env },
+          { env, maxTimeoutSeconds: MAX_TIMEOUT_SECONDS },
         );
       for (const [file, { text, line }] of Object.entries(documents)) {
         const expected = reportRows(report, file);
@@ -596,7 +601,7 @@ describe.skipIf(sonarjsPass() === null)(
             workDir: tmp('qualor-lsp-work-'),
             signal: new AbortController().signal,
           },
-          { env, sonarjs: worker },
+          { env, sonarjs: worker, maxTimeoutSeconds: MAX_TIMEOUT_SECONDS },
         );
         expect(result.skipped).toEqual([]);
         expect(result.findings.every((f) => f.source === 'sonarjs')).toBe(true);
@@ -722,6 +727,7 @@ function analyzeTrusted(
     {
       env,
       trusted: { node: process.execPath, folders: [{ root: repo, uri: pathToFileURL(repo).href }] },
+      maxTimeoutSeconds: MAX_TIMEOUT_SECONDS,
     },
   );
 }
