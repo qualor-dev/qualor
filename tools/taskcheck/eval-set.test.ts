@@ -235,13 +235,14 @@ describe('the Task check evaluation set', () => {
   });
 
   it('the set covers every seeded kind in two languages', () => {
+    const gaps: string[] = [];
     for (const kind of SEEDED_KINDS) {
       const seeded = withSeed(kind);
-      expect.soft(seeded.length, `${kind}: cases`).toBeGreaterThanOrEqual(2);
-      expect
-        .soft(new Set(seeded.map((c) => c.language)).size, `${kind}: languages`)
-        .toBeGreaterThanOrEqual(2);
+      if (seeded.length < 2) gaps.push(`${kind}: ${seeded.length} cases`);
+      const languages = new Set(seeded.map((c) => c.language)).size;
+      if (languages < 2) gaps.push(`${kind}: ${languages} languages`);
     }
+    expect(gaps, 'every seeded kind has two cases in two languages').toEqual([]);
   });
 
   it('loadTaskCases refuses a branch line past the file or outside every range', () => {
