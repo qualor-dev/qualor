@@ -649,11 +649,36 @@ interface FileStatement {
 }
 
 /**
+ * Ruling V50: the `configFile` that qualor.yml now gives `id`, as written, when the head cannot
+ * read it: a path outside the repository, or one with no file at the head. Null when the change
+ * leaves `configFile` as it was, or points it at a file that exists.
+ */
+function pointedAway(
+  id: AnalyzerId,
+  base: QualorConfig,
+  head: QualorConfig,
+  text: SideText,
+): { path: string; outside: boolean } | null {
+  const written = (config: QualorConfig) => analyzerSection(config, id)['configFile'] ?? null;
+  const value = written(head);
+  if (typeof value !== 'string' || value === written(base)) return null;
+  const own = configFileOf(head, id);
+  if (own === null || own === 'default') return null;
+  const file = repoEntry(own);
+  // `repoEntry` refuses the root too, which is inside the repository and no file.
+  const root = path.posix.normalize(own.replaceAll('\\', '/')).replace(/\/+$/, '') === '.';
+  if (file === null) return { path: value, outside: !root };
+  const found = text(file);
+  return found === undefined || found === 'missing' ? { path: value, outside: false } : null;
+}
+
+/**
  * The analyzers the change switches off: each one the head's scan skipped for its own
- * configuration whose configuration existed at the merge base, when the change deletes the only
- * configuration it reads, leaves ESLint only a legacy one, or leaves SwiftLint one it refuses.
- * Rulings V36, V40: only when the change caused it, so ESLint also has to have run at the merge
- * base.
+ * configuration whose configuration existed at the merge base, when qualor.yml points its
+ * `configFile` at a path with no file at the head or outside the repository, when the change
+ * deletes the only configuration it reads, leaves ESLint only a legacy one, or leaves SwiftLint one
+ * it refuses. Rulings V36, V40, V50: only when the change caused it, so ESLint also has to have run
+ * at the merge base.
  */
 function switchOffStatements(input: {
   configs: GuardConfigs;
@@ -666,6 +691,7 @@ function switchOffStatements(input: {
 }): FileStatement[] {
   if (switchOffReads(input).head.length === 0) return [];
   const head = input.configs.head.config;
+  const headText = input.configs.head.text;
   const base = input.configs.base?.config ?? head;
   // The paths the change deletes or renames away.
   const gone = new Set(
@@ -687,14 +713,28 @@ function switchOffStatements(input: {
     if (base.analyzers[id].enabled === false || head.analyzers[id].enabled === false) continue;
     if (id === 'eslint' && !eslintRan) continue;
     const before = configurationRead(id, base, (p) => input.texts.base.get(p));
-    const after = configurationRead(id, head, (p) => input.texts.head.get(p));
-    if (before === null || after === null) continue;
+    if (before === null) continue;
     const name = ANALYZER_NAMES[id];
     const off = `This change switches ${name} off in the scan:`;
     // A legacy ESLint configuration was read only by an ESLint that reads eslintrc.
     const read =
       before.kind === 'reads' ||
       (before.kind === 'legacy' && readsEslintrc(baseEslint?.major ?? null, input.env));
+    // Ruling V50: qualor.yml points `configFile` where the head has no file. That edit is stated,
+    // also when the change deletes the file it points at.
+    const pointed = read ? pointedAway(id, base, head, (p) => input.texts.head.get(p)) : null;
+    if (pointed !== null) {
+      const where = pointed.outside ? 'is outside the repository' : 'does not exist';
+      found.push({
+        file: input.configPath,
+        line: headText === null ? 1 : lineOfKey(headText, ['analyzers', id, 'configFile']),
+        text: `${off} it points ${bt('configFile')} in ${bt(input.configPath)} at ${bt(pointed.path)}, which ${where}.`,
+        names: [`off:${id}`, `points:${pointed.path}`],
+      });
+      continue;
+    }
+    const after = configurationRead(id, head, (p) => input.texts.head.get(p));
+    if (after === null) continue;
     const deleted = after.kind === 'none' ? (after.file ?? before.file) : null;
     if (read && deleted !== null && gone.has(deleted)) {
       found.push({

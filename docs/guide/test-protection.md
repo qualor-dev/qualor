@@ -211,6 +211,8 @@ change caused the skip:
   or outside the repository, or a `configFile` that does not exist. A skip for another reason gets
   no statement, such as no file of its languages in scope, `enabled: false`, a missing program, a
   version Qualor does not run, or clang-tidy without a compile database.
+- At the merge base, the analyzer had a configuration it reads, its defaults included. One that its
+  configuration had already switched off there gets no statement.
 - ESLint runs only as the project's own. So a statement about ESLint also needs two facts: the
   merge base's `package.json` asks for ESLint in `devDependencies` or `dependencies`, and the
   checkout has a `node_modules` folder at its root.
@@ -220,10 +222,16 @@ change caused the skip:
 
 | The change | The message |
 |---|---|
+| points an analyzer's `configFile` in `qualor.yml` at a file that does not exist, or at a path outside the repository | This change switches ESLint off in the scan: it points `configFile` in `qualor.yml` at `config/eslint.config.js`, which does not exist. |
 | deletes the only configuration an analyzer reads: ESLint's root configuration, or the file an analyzer's `configFile` names | This change switches ESLint off in the scan: it deletes `eslint.config.js`, the only configuration ESLint reads. |
 | deletes ESLint's flat configuration and leaves only a legacy `.eslintrc*` or `eslintConfig`, which the scan's ESLint does not read | This change switches ESLint off in the scan: it deletes `eslint.config.js` and leaves only `.eslintrc.json`, which ESLint does not read. |
 | leaves a SwiftLint configuration that SwiftLint refuses ([Swift](./languages-and-analyzers.md#swift-swiftlint)) | This change switches SwiftLint off in the scan: SwiftLint refuses `.swiftlint.yml` as the change leaves it. |
 
+- For a path outside the repository, the message ends "which is outside the repository." Only
+  ESLint, stylelint and HTMLHint skip themselves for such a path. For Gitleaks, detekt, SwiftLint
+  and clang-tidy, it stops the scan with exit 2.
+- When the change points `configFile` at a file and also deletes that file, the message is the one
+  about `configFile`.
 - A file renamed to another path counts as deleted.
 - An analyzer with `enabled: true` is not skipped. It fails, and the analysis shows the failure.
 
@@ -447,7 +455,6 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
 - Some other ways to switch an analyzer off are not reported. Examples:
-  - a `configFile` pointed at a missing file;
   - an `eslintConfig` key removed from `package.json`;
   - a configuration that an analyzer other than SwiftLint refuses;
   - a `package.json` change that moves ESLint to 9 or later while only a legacy configuration

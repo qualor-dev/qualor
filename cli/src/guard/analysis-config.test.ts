@@ -883,4 +883,171 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
       expect(swiftlint).toEqual([]);
     });
   });
+
+  describe('a configFile qualor.yml points at a missing file or outside the repository (Ruling V50)', () => {
+    /** ESLint read the root eslint.config.js at the merge base, and the change leaves it there. */
+    const ROOT = { 'eslint.config.js': FLAT, 'package.json': ASKS };
+    const pointing = (configFile: string): Raw => ({ analyzers: { eslint: { configFile } } });
+    const MISSING =
+      'This change switches ESLint off in the scan: it points `configFile` in `qualor.yml` at `config/eslint.config.js`, which does not exist.';
+    const OUTSIDE = (name: string, p: string) =>
+      `This change switches ${name} off in the scan: it points \`configFile\` in \`qualor.yml\` at \`${p}\`, which is outside the repository.`;
+    /** A change of qualor.yml alone, which the head's scan answered by skipping ESLint for its configuration. */
+    const pointsAt = (
+      base: Raw,
+      head: Raw,
+      sides: { base: Record<string, string>; head: Record<string, string> } = {
+        base: ROOT,
+        head: ROOT,
+      },
+      extra: Partial<Parameters<typeof analysisConfigFindings>[0]> = {},
+    ) =>
+      run(configs(base, head), {
+        changed: [modified('qualor.yml')],
+        ...skipped('eslint'),
+        texts: files(sides.base, sides.head),
+        ...extra,
+      });
+
+    it('a missing file is stated at the line of configFile in qualor.yml, one finding for all analyzers', () => {
+      const head = pointing('config/eslint.config.js');
+      const found = pointsAt({}, head);
+      expect(messages(found)).toEqual([MISSING]);
+      const lines = side(head).text.split('\n');
+      const line = lines.findIndex((l) => l.includes('configFile:')) + 1;
+      expect(found[0]?.location).toEqual({ path: 'qualor.yml', startLine: line });
+      expect(found[0]?.lineHash).toBe(
+        guardIdentity('analysis-config-changed', 'qualor.yml', [
+          'off:eslint',
+          'points:config/eslint.config.js',
+        ]),
+      );
+      // stylelint read its defaults at the merge base.
+      const two = {
+        analyzers: {
+          eslint: { configFile: 'config/eslint.config.js' },
+          stylelint: { configFile: './conf/stylelint.json' },
+        },
+      };
+      const both = pointsAt({}, two, undefined, skipped('eslint', 'stylelint'));
+      expect(messages(both)).toEqual([
+        `${MISSING} This change switches stylelint off in the scan: it points \`configFile\` in \`qualor.yml\` at \`./conf/stylelint.json\`, which does not exist.`,
+      ]);
+      expect(both[0]?.lineHash).toBe(
+        guardIdentity('analysis-config-changed', 'qualor.yml', [
+          'off:eslint',
+          'points:config/eslint.config.js',
+          'off:stylelint',
+          'points:./conf/stylelint.json',
+        ]),
+      );
+      // The repository's root is a directory, not a file, and not outside the repository.
+      for (const p of ['.', '']) {
+        expect(messages(pointsAt({}, pointing(p))), p).toEqual([
+          `This change switches ESLint off in the scan: it points \`configFile\` in \`qualor.yml\` at \`${p}\`, which does not exist.`,
+        ]);
+      }
+      // The change also deletes the file it points at: the edit of qualor.yml is what it states.
+      const deleting = run(configs({}, head), {
+        changed: [modified('qualor.yml'), deleted('config/eslint.config.js')],
+        ...skipped('eslint'),
+        texts: files({ ...ROOT, 'config/eslint.config.js': FLAT }, ROOT),
+      });
+      expect(messages(deleting)).toEqual([MISSING]);
+    });
+
+    it('a path outside the repository is stated', () => {
+      for (const p of [
+        '../shared/eslint.config.js',
+        '/etc/eslint.config.js',
+        'C:/lint/eslint.config.js',
+      ]) {
+        expect(messages(pointsAt({}, pointing(p))), p).toEqual([OUTSIDE('ESLint', p)]);
+      }
+      expect(pointsAt({}, pointing('../shared/eslint.config.js'))[0]?.lineHash).toBe(
+        guardIdentity('analysis-config-changed', 'qualor.yml', [
+          'off:eslint',
+          'points:../shared/eslint.config.js',
+        ]),
+      );
+      // HTMLHint read Qualor's own rules at the merge base.
+      const htmlhint = { analyzers: { htmlhint: { configFile: '../lint/.htmlhintrc' } } };
+      expect(messages(pointsAt({}, htmlhint, undefined, skipped('htmlhint')))).toEqual([
+        OUTSIDE('HTMLHint', '../lint/.htmlhintrc'),
+      ]);
+    });
+
+    it('a configFile pointed at another file that exists, while the analyzer ran, keeps the edits statement', () => {
+      const head = pointing('config/eslint.config.js');
+      const there = { ...ROOT, 'config/eslint.config.js': FLAT };
+      const ran = pointsAt(
+        {},
+        head,
+        { base: ROOT, head: there },
+        { ranEngines: new Set(['eslint']), skippedForConfiguration: new Set<string>() },
+      );
+      expect(messages(ran)).toEqual([
+        'This change edits `qualor.yml`, which configures ESLint in this scan.',
+      ]);
+      expect(ran[0]?.lineHash).toBe(
+        guardIdentity('analysis-config-changed', 'qualor.yml', [
+          'analyzers.eslint.configFile=config/eslint.config.js',
+        ]),
+      );
+      // The same edit without the file: the head skipped ESLint, and the switch-off is stated.
+      expect(messages(pointsAt({}, head))).toEqual([MISSING]);
+    });
+
+    it('a configFile the change leaves as it was, missing on both sides, gets no statement', () => {
+      const cfg = pointing('config/eslint.config.js');
+      // Not the change's doing: the merge base skipped ESLint for the same file.
+      expect(pointsAt(cfg, cfg)).toEqual([]);
+      expect(messages(pointsAt({}, cfg))).toEqual([MISSING]);
+    });
+
+    it("ESLint is stated only on Ruling V36's facts", () => {
+      const head = pointing('config/eslint.config.js');
+      const at = (files: Record<string, string>, installed = true) =>
+        messages(
+          pointsAt({}, head, { base: files, head: files }, { dependenciesInstalled: installed }),
+        );
+      // The merge base's package.json does not ask for ESLint, or the checkout has no node_modules.
+      expect(at({ ...ROOT, 'package.json': '{"devDependencies": {"vitest": "^4.0.0"}}' })).toEqual(
+        [],
+      );
+      expect(at(ROOT, false)).toEqual([]);
+      expect(at(ROOT)).toEqual([MISSING]);
+      // A legacy configuration at the merge base counts only when that ESLint reads it.
+      const legacy = (eslint: string) =>
+        at({
+          '.eslintrc.json': '{}',
+          'package.json': JSON.stringify({ devDependencies: { eslint } }),
+        });
+      expect(legacy('^9.12.0')).toEqual([]);
+      expect(legacy('^8.57.0')).toEqual([MISSING]);
+    });
+
+    it('an analyzer the head skipped for another reason, or one off at the merge base, gets no statement', () => {
+      const head = pointing('config/eslint.config.js');
+      const other = { ranEngines: new Set<string>(), skippedForConfiguration: new Set<string>() };
+      expect(pointsAt({}, head, undefined, other)).toEqual([]);
+      const off = { analyzers: { eslint: { enabled: false } } };
+      expect(pointsAt(off, head)).toEqual([]);
+      expect(messages(pointsAt({}, head))).toEqual([MISSING]);
+    });
+
+    it('an analyzer the merge base skipped for its configuration too gets no statement', () => {
+      const head = pointing('config/eslint.config.js');
+      // Its old configFile was missing too, or outside the repository, or ESLint had none.
+      expect(pointsAt(pointing('old/eslint.config.js'), head)).toEqual([]);
+      expect(pointsAt(pointing('../old/eslint.config.js'), head)).toEqual([]);
+      const bare = { 'package.json': ASKS };
+      expect(pointsAt({}, head, { base: bare, head: bare })).toEqual([]);
+      // It read its old configFile at the merge base.
+      const old = { ...ROOT, 'old/eslint.config.js': FLAT };
+      expect(
+        messages(pointsAt(pointing('old/eslint.config.js'), head, { base: old, head: old })),
+      ).toEqual([MISSING]);
+    });
+  });
 });
