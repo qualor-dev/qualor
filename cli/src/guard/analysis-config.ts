@@ -71,11 +71,17 @@ type Texts = ReadonlyMap<string, FileText>;
 const bt = (s: string) => `\`${s}\``;
 const plain = (s: string) => s;
 
-/** Entries of `after` that are not in `before`, in `after`'s order. */
-const gained = (before: readonly string[], after: readonly string[]) => {
-  const had = new Set(before);
-  return [...new Set(after)].filter((e) => !had.has(e));
+/** The entries of `list` that are not in `other`, once each, in `list`'s order. */
+const entriesNotIn = (list: readonly string[], other: readonly string[]) => {
+  const had = new Set(other);
+  return [...new Set(list)].filter((e) => !had.has(e));
 };
+
+/** Entries of `after` that are not in `before`, in `after`'s order. */
+const gained = (before: readonly string[], after: readonly string[]) => entriesNotIn(after, before);
+
+/** Entries of `before` that are not in `after`, in `before`'s order. */
+const lost = (before: readonly string[], after: readonly string[]) => entriesNotIn(before, after);
 
 // ---------------------------------------------------------------------------------------------
 // Statements of qualor.yml
@@ -143,93 +149,154 @@ function mergeSameText(statements: ConfigStatement[]): ConfigStatement[] {
   return out;
 }
 
-/** Everything of the judged table that needs no file list, plus the edits of any analyzer. */
-export function qualorYmlStatements(
-  configs: GuardConfigs,
-  headText: string | null,
-): ConfigStatement[] {
-  if (configs.base === null) return [];
-  const base = configs.base.config;
-  const head = configs.head.config;
-  const lineOf = (key: string): number | null =>
-    headText === null ? null : lineOfKey(headText, key.split('.'));
-  const narrows: ConfigStatement[] = [];
-  const add = (key: string, text: string, names: string[]) =>
-    narrows.push({ key, text, kind: 'narrows', line: lineOf(key), names });
+/** A statement about a key of qualor.yml, before its kind and line. */
+interface KeyStatement {
+  key: string;
+  text: string;
+  names: string[];
+}
 
+/** The line of a dotted `key` in the head's qualor.yml; null without its text. */
+function keyLine(headText: string | null, key: string): number | null {
+  return headText === null ? null : lineOfKey(headText, key.split('.'));
+}
+
+/** Analyzers on at the merge base that the head switches off. */
+function switchedOffAnalyzers(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  const found: KeyStatement[] = [];
   for (const id of ANALYZER_IDS) {
     const before = analyzerSection(base, id)['enabled'];
     const after = analyzerSection(head, id)['enabled'];
     if (before !== false && after === false) {
-      add(`analyzers.${id}.enabled`, `switches off ${ANALYZER_NAMES[id]}`, [
-        `analyzers.${id}.enabled=false`,
-      ]);
+      found.push({
+        key: `analyzers.${id}.enabled`,
+        text: `switches off ${ANALYZER_NAMES[id]}`,
+        names: [`analyzers.${id}.enabled=false`],
+      });
     }
   }
+  return found;
+}
+
+/** The lists of LIST_LOSSES that lose entries. */
+function shorterLists(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  const found: KeyStatement[] = [];
   for (const { analyzer, key, text } of LIST_LOSSES) {
-    const before = strings(analyzerSection(base, analyzer)[key]);
-    const after = strings(analyzerSection(head, analyzer)[key]);
-    const lost = gained(after, before);
-    if (lost.length > 0) {
+    const removed = lost(
+      strings(analyzerSection(base, analyzer)[key]),
+      strings(analyzerSection(head, analyzer)[key]),
+    );
+    if (removed.length > 0) {
       const full = `analyzers.${analyzer}.${key}`;
-      add(
-        full,
-        text,
-        lost.map((e) => `${full}-=${e}`),
-      );
+      found.push({ key: full, text, names: removed.map((e) => `${full}-=${e}`) });
     }
   }
+  return found;
+}
+
+/** The ignore lists of LIST_GAINS that gain entries. */
+function longerIgnoreLists(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  const found: KeyStatement[] = [];
   for (const { analyzer, key, noun } of LIST_GAINS) {
-    const before = strings(analyzerSection(base, analyzer)[key]);
-    const after = strings(analyzerSection(head, analyzer)[key]);
-    const added = gained(before, after);
+    const added = gained(
+      strings(analyzerSection(base, analyzer)[key]),
+      strings(analyzerSection(head, analyzer)[key]),
+    );
     if (added.length > 0) {
       const full = `analyzers.${analyzer}.${key}`;
-      add(
-        full,
-        `ignores more ${noun}: ${listed(added, bt)}`,
-        added.map((e) => `${full}+=${e}`),
-      );
+      found.push({
+        key: full,
+        text: `ignores more ${noun}: ${listed(added, bt)}`,
+        names: added.map((e) => `${full}+=${e}`),
+      });
     }
   }
+  return found;
+}
+
+/** A lower PHPStan level. */
+function lowerPhpstanLevel(base: QualorConfig, head: QualorConfig): KeyStatement[] {
   const levelBefore = base.analyzers.phpstan.level;
   const levelAfter = head.analyzers.phpstan.level;
   if (phpstanRank(levelAfter) < phpstanRank(levelBefore)) {
-    add(
-      'analyzers.phpstan.level',
-      `lowers the PHPStan level from ${levelBefore} to ${levelAfter}`,
-      [`analyzers.phpstan.level=${levelAfter}`],
-    );
+    return [
+      {
+        key: 'analyzers.phpstan.level',
+        text: `lowers the PHPStan level from ${levelBefore} to ${levelAfter}`,
+        names: [`analyzers.phpstan.level=${levelAfter}`],
+      },
+    ];
   }
+  return [];
+}
+
+/** The switches of OFF_SWITCHES that the head turns off. */
+function switchesTurnedOff(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  const found: KeyStatement[] = [];
   for (const { analyzer, key, text } of OFF_SWITCHES) {
     const before = analyzerSection(base, analyzer)[key];
     const after = analyzerSection(head, analyzer)[key];
     if (before !== false && after === false) {
       const full = `analyzers.${analyzer}.${key}`;
-      add(full, text, [`${full}=false`]);
+      found.push({ key: full, text, names: [`${full}=false`] });
     }
   }
-  const testNames: string[] = [];
-  for (const kind of ['include', 'exclude'] as const) {
-    for (const e of gained(base.tests[kind], head.tests[kind]))
-      testNames.push(`tests.${kind}+=${e}`);
-    for (const e of gained(head.tests[kind], base.tests[kind]))
-      testNames.push(`tests.${kind}-=${e}`);
-  }
-  if (testNames.length > 0) add('tests', 'changes which files count as tests', testNames);
-  const headReports = new Set(head.coverage.reports.map((r) => r.path));
-  for (const report of base.coverage.reports) {
-    if (!headReports.has(report.path)) {
-      add('coverage.reports', `no longer reads the coverage report ${bt(report.path)}`, [
-        `coverage.reports-=${report.path}`,
-      ]);
-    }
-  }
-  if (base.gate.wait !== false && head.gate.wait === false) {
-    add('gate.wait', 'no longer waits for the quality gate', ['gate.wait=false']);
-  }
+  return found;
+}
 
-  const edits: ConfigStatement[] = [];
+/** Any change of which files count as tests. */
+function testsChanged(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  const names: string[] = [];
+  for (const kind of ['include', 'exclude'] as const) {
+    for (const e of gained(base.tests[kind], head.tests[kind])) names.push(`tests.${kind}+=${e}`);
+    for (const e of lost(base.tests[kind], head.tests[kind])) names.push(`tests.${kind}-=${e}`);
+  }
+  return names.length === 0
+    ? []
+    : [{ key: 'tests', text: 'changes which files count as tests', names }];
+}
+
+/** The coverage reports of the merge base that the head no longer reads. */
+function coverageReportsDropped(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  const headReports = new Set(head.coverage.reports.map((r) => r.path));
+  return base.coverage.reports
+    .filter((report) => !headReports.has(report.path))
+    .map((report) => ({
+      key: 'coverage.reports',
+      text: `no longer reads the coverage report ${bt(report.path)}`,
+      names: [`coverage.reports-=${report.path}`],
+    }));
+}
+
+/** `gate.wait` turned off. */
+function gateNoLongerWaited(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  if (base.gate.wait !== false && head.gate.wait === false) {
+    return [
+      {
+        key: 'gate.wait',
+        text: 'no longer waits for the quality gate',
+        names: ['gate.wait=false'],
+      },
+    ];
+  }
+  return [];
+}
+
+/** The narrowings of qualor.yml that need no file list, in the order the message states them. */
+const NARROWINGS: readonly ((base: QualorConfig, head: QualorConfig) => KeyStatement[])[] = [
+  switchedOffAnalyzers,
+  shorterLists,
+  longerIgnoreLists,
+  lowerPhpstanLevel,
+  switchesTurnedOff,
+  testsChanged,
+  coverageReportsDropped,
+  gateNoLongerWaited,
+];
+
+/** The edits of an analyzer's configuration in qualor.yml: its `configFile`, and ESLint's `args`. */
+function configurationEdits(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  const edits: KeyStatement[] = [];
   for (const id of CONFIG_FILE_ANALYZERS) {
     const before = analyzerSection(base, id)['configFile'] ?? null;
     const after = analyzerSection(head, id)['configFile'] ?? null;
@@ -238,8 +305,6 @@ export function qualorYmlStatements(
       edits.push({
         key,
         text: ANALYZER_NAMES[id],
-        kind: 'edits',
-        line: lineOf(key),
         names: [`${key}=${after === null ? '' : String(after)}`],
       });
     }
@@ -248,11 +313,31 @@ export function qualorYmlStatements(
     edits.push({
       key: 'analyzers.eslint.args',
       text: ANALYZER_NAMES.eslint,
-      kind: 'edits',
-      line: lineOf('analyzers.eslint.args'),
       names: [`analyzers.eslint.args=${head.analyzers.eslint.args.join(' ')}`],
     });
   }
+  return edits;
+}
+
+/** Everything of the judged table that needs no file list, plus the edits of any analyzer. */
+export function qualorYmlStatements(
+  configs: GuardConfigs,
+  headText: string | null,
+): ConfigStatement[] {
+  if (configs.base === null) return [];
+  const base = configs.base.config;
+  const head = configs.head.config;
+  const placed = (kind: ConfigStatement['kind'], s: KeyStatement): ConfigStatement => ({
+    key: s.key,
+    text: s.text,
+    kind,
+    line: keyLine(headText, s.key),
+    names: s.names,
+  });
+  const narrows = NARROWINGS.flatMap((narrowing) => narrowing(base, head)).map((s) =>
+    placed('narrows', s),
+  );
+  const edits = configurationEdits(base, head).map((s) => placed('edits', s));
   edits.sort((a, b) => analyzerIndex(a.key) - analyzerIndex(b.key));
   return [...mergeSameText(narrows), ...edits];
 }
