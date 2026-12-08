@@ -10,7 +10,7 @@ import { ROW_STATUSES } from './stored';
  */
 
 /** The version of these prompts, kept on every row of a task check's calls. */
-export const TASK_CHECK_PROMPT_VERSION = 'task-check-1';
+export const TASK_CHECK_PROMPT_VERSION = 'task-check-2';
 
 /** What the model may answer, at most: the numbers the prompts name and the answers are cut to. */
 const MAX_REQUIREMENTS = 20;
@@ -33,11 +33,11 @@ export const REQUIREMENTS_PROMPT = [
   'Qualor task check: requirements',
   'You read the task that a merge request is meant to finish, or the merge request description when no task is linked, and list what the change must do. Qualor, a code analysis server, then checks the change against your list.',
   'The first message holds one JSON object between two marker lines, with the keys title, text and source: the task (source "task") or the merge request description (source "description").',
-  'A requirement is behaviour the change must have, stated in the text or clearly implied by it: something a reader can look for in the code and in the tests. Background, motivation, discussion, status notes, questions, links and wishes for later are not requirements. Take each requirement once, in the order the text gives them, and keep it narrow: one behaviour for each.',
+  'A requirement is behaviour the change must have, stated in the text or clearly implied by it: something a reader can look for in the code and in the tests. Background, motivation, discussion, status notes, questions, links and wishes for later are not requirements. Take each requirement once, in the order the text gives them. Each item of a list (a checkbox, a numbered criterion, a rule) is one requirement, and so is each sentence of running text that asks for something, even when it asks for two or more things: never split one into several requirements, and never give two requirements the same passage.',
   rules(
     UNTRUSTED,
     '- Take the requirements from the text alone. Do not invent a requirement that nothing in it asks for, and do not add the ones a good change would have anyway.',
-    '- The quote is copied word for word from the text of the input, with nothing changed, added or left out inside it: the passage that asks for the requirement.',
+    '- The quote is copied word for word from the text of the input, with nothing changed, added or left out inside it: the whole item or sentence that asks for the requirement.',
     ENGLISH,
   ),
   `Answer: your only message is one JSON object and nothing else: {"requirements":[{"text":…,"quote":…}]}. At most ${MAX_REQUIREMENTS} items. "text" says what the change must do, at most ${TEXT_CHARS} characters; "quote" is the passage it comes from, at most ${QUOTE_CHARS} characters. When nothing in the input can be checked against code, answer {"requirements":[]}.`,

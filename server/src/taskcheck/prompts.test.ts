@@ -33,6 +33,17 @@ describe('the prompts of a task check', () => {
     expect(traceUser(trace, nonce)).toContain(`<<<QUALOR-DATA-${nonce}`);
   });
 
+  it('the requirements prompt keeps each item of the task whole', () => {
+    // Tuned on the eval set (TC-6 Task 4): a list item split into several requirements showed one
+    // passage twice, and the part that was done hid the part that was not.
+    expect(REQUIREMENTS_PROMPT).toContain(
+      'never split one into several requirements, and never give two requirements the same passage',
+    );
+    expect(REQUIREMENTS_PROMPT).toContain(
+      'the whole item or sentence that asks for the requirement',
+    );
+  });
+
   it('no prompt or user text mentions coverage', () => {
     const nonce = newNonce();
     const all = [
