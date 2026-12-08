@@ -61,34 +61,40 @@ function parseSheet(markdown: string): Section[] {
       fence = open;
       continue;
     }
-    const section = sections.at(-1);
-    const id = ruleIdOf(SECTION.exec(line)?.[1] ?? '');
-    if (id !== undefined) {
-      sections.push({ ruleId: id, target: SAMPLE_PER_RULE, rows: [] });
-      continue;
-    }
-    const target = TARGET.exec(line)?.[1];
-    if (section !== undefined && target !== undefined && section.rows.length === 0) {
-      section.target = Number(target);
-      continue;
-    }
-    const rowNumber = ROW.exec(line)?.[1];
-    if (section !== undefined && rowNumber !== undefined) {
-      section.rows.push({ number: Number(rowNumber), answers: new Map() });
-      continue;
-    }
-    const answer = ANSWER.exec(line);
-    const row = section?.rows.at(-1);
-    if (answer !== null && row !== undefined) {
-      row.answers.set((answer[1] ?? '').toLowerCase(), answer[2] ?? '');
-    }
+    readSheetLine(sections, line);
   }
   return sections;
 }
 
+/** Applies one line outside a fence to the sheet read so far: a section, target, row or answer. */
+function readSheetLine(sections: Section[], line: string): void {
+  const section = sections.at(-1);
+  const id = ruleIdOf(SECTION.exec(line)?.[1] ?? '');
+  if (id !== undefined) {
+    sections.push({ ruleId: id, target: SAMPLE_PER_RULE, rows: [] });
+    return;
+  }
+  const target = TARGET.exec(line)?.[1];
+  if (section !== undefined && target !== undefined && section.rows.length === 0) {
+    section.target = Number(target);
+    return;
+  }
+  const rowNumber = ROW.exec(line)?.[1];
+  if (section !== undefined && rowNumber !== undefined) {
+    section.rows.push({ number: Number(rowNumber), answers: new Map() });
+    return;
+  }
+  const answer = ANSWER.exec(line);
+  const row = section?.rows.at(-1);
+  if (answer !== null && row !== undefined) {
+    row.answers.set((answer[1] ?? '').toLowerCase(), answer[2] ?? '');
+  }
+}
+
 const yesNo = (value: string | undefined): boolean | undefined => {
   const v = value?.trim().toLowerCase();
-  return v === 'yes' ? true : v === 'no' ? false : undefined;
+  if (v === 'yes') return true;
+  return v === 'no' ? false : undefined;
 };
 
 /** One message per row whose `true` or `wanted` is not yes or no. */
