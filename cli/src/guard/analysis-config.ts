@@ -1033,12 +1033,12 @@ function ignoreLines(text: string): string[] {
     .filter((l) => l !== '' && !l.startsWith('#'));
 }
 
-/** The lines of `after` beyond those of `before`, as multisets. */
-function multisetDiff(before: readonly string[], after: readonly string[]): string[] {
+/** The lines of `list` beyond those of `other`, as multisets. */
+function linesBeyond(list: readonly string[], other: readonly string[]): string[] {
   const counts = new Map<string, number>();
-  for (const l of before) counts.set(l, (counts.get(l) ?? 0) + 1);
+  for (const l of other) counts.set(l, (counts.get(l) ?? 0) + 1);
   const out: string[] = [];
-  for (const l of after) {
+  for (const l of list) {
     const n = counts.get(l) ?? 0;
     if (n > 0) counts.set(l, n - 1);
     else out.push(l);
@@ -1079,7 +1079,8 @@ const PACKAGE_KEYS: Partial<Record<AnalyzerId, string>> = {
   stylelint: 'stylelint',
 };
 
-export function analysisConfigFindings(input: {
+/** What `analysisConfigFindings` reads: both sides of the change and what the head's scan did. */
+interface AnalysisConfigInput {
   configs: GuardConfigs;
   changed: readonly GuardChange[];
   ranEngines: ReadonlySet<string>;
@@ -1092,192 +1093,278 @@ export function analysisConfigFindings(input: {
   configPath: string;
   knownPaths: ReadonlySet<string>;
   reportEdits: boolean;
-}): ReportFinding[] {
-  const findings: ReportFinding[] = [];
-  const emit = (file: string, line: number | null, message: string, names: string[]) =>
-    findings.push(
-      guardFinding({
-        ruleId: 'analysis-config-changed',
-        path: file,
-        line,
-        message,
-        names,
-        knownPaths: input.knownPaths,
-      }),
-    );
+}
 
-  // A file this change adds (or renames into place) that the change then hides (Ruling P35).
-  const isNew = (p: string) =>
-    input.changed.some((c) => c.path === p && (c.status === 'A' || c.status === 'R'));
-  const hides = (p: string) => `hides:${p}`;
+/** Whether the change adds `path` or renames a file into place there (Ruling P35). */
+type IsNew = (path: string) => boolean;
 
-  // qualor.yml
-  const headText = input.configs.head.text;
-  const judged = qualorYmlStatements(input.configs, headText);
-  const narrows = judged.filter((s) => s.kind === 'narrows');
-  const base = input.configs.base?.config;
-  if (base !== undefined && input.leaving.byQualorYml.length > 0) {
-    const head = input.configs.head.config;
-    const leavingFiles = input.leaving.byQualorYml;
-    const lineOf = (key: string) =>
-      headText === null ? null : lineOfKey(headText, key.split('.'));
-    const explaining: string[] = [];
-    const hidden = new Set<string>();
-    const explained = new Set<string>();
-    for (const entry of gained(base.sources.exclude, head.sources.exclude)) {
-      const match = globMatcher([entry], true);
-      const hits = leavingFiles.filter((f) => match(f));
-      if (hits.length === 0) continue;
-      explaining.push(entry);
-      for (const h of hits) explained.add(h);
-      for (const h of hits) if (isNew(h)) hidden.add(h);
-    }
-    if (explaining.length > 0) {
-      narrows.push({
-        key: 'sources.exclude',
-        text: `excludes ${listed(explaining, bt)}`,
-        kind: 'narrows',
-        line: lineOf('sources.exclude'),
-        names: [
-          ...explaining.map((e) => `sources.exclude+=${e}`),
-          ...[...hidden].sort().map(hides),
-        ],
-      });
-    }
-    const unexplained = leavingFiles.filter((f) => !explained.has(f));
-    if (unexplained.length > 0) {
-      narrows.push({
-        key: 'sources',
-        text: takesOut(unexplained),
-        kind: 'narrows',
-        line: lineOf('sources'),
-        names: [`sources=${JSON.stringify(head.sources)}`, ...unexplained.filter(isNew).map(hides)],
-      });
-    }
+const hides = (p: string) => `hides:${p}`;
+
+/** "takes `a` out of the scan" or "takes 3 files out of the scan, such as `a`". */
+function takesOut(files: readonly string[]): string {
+  const first = files.toSorted(compareCodeUnits)[0] ?? '';
+  return files.length === 1
+    ? `takes ${bt(first)} out of the scan`
+    : `takes ${files.length} files out of the scan, such as ${bt(first)}`;
+}
+
+/** The added excludes that match files leaving the scan, and the files they match. */
+function explainedByExcludes(
+  added: readonly string[],
+  leavingFiles: readonly string[],
+): { entries: string[]; files: Set<string> } {
+  const entries: string[] = [];
+  const files = new Set<string>();
+  for (const entry of added) {
+    const match = globMatcher([entry], true);
+    const hits = leavingFiles.filter((f) => match(f));
+    if (hits.length === 0) continue;
+    entries.push(entry);
+    for (const h of hits) files.add(h);
   }
+  return { entries, files };
+}
+
+/**
+ * The statements about the files qualor.yml takes out of the scan: the added excludes that match
+ * them, then `sources` for the others. The new files among them join the identity.
+ */
+function leavingStatements(
+  configs: GuardConfigs,
+  leavingFiles: readonly string[],
+  isNew: IsNew,
+): ConfigStatement[] {
+  const base = configs.base?.config;
+  if (base === undefined || leavingFiles.length === 0) return [];
+  const head = configs.head.config;
+  const headText = configs.head.text;
+  const statements: ConfigStatement[] = [];
+  const explained = explainedByExcludes(
+    gained(base.sources.exclude, head.sources.exclude),
+    leavingFiles,
+  );
+  if (explained.entries.length > 0) {
+    const hidden = [...explained.files].filter(isNew).sort(compareCodeUnits);
+    statements.push({
+      key: 'sources.exclude',
+      text: `excludes ${listed(explained.entries, bt)}`,
+      kind: 'narrows',
+      line: keyLine(headText, 'sources.exclude'),
+      names: [...explained.entries.map((e) => `sources.exclude+=${e}`), ...hidden.map(hides)],
+    });
+  }
+  const unexplained = leavingFiles.filter((f) => !explained.files.has(f));
+  if (unexplained.length > 0) {
+    statements.push({
+      key: 'sources',
+      text: takesOut(unexplained),
+      kind: 'narrows',
+      line: keyLine(headText, 'sources'),
+      names: [`sources=${JSON.stringify(head.sources)}`, ...unexplained.filter(isNew).map(hides)],
+    });
+  }
+  return statements;
+}
+
+/** The noun after the "and N more" that `listed` writes for four statements or more. */
+function moreNoun(count: number): string {
+  if (count > 4) return ' changes';
+  return count === 4 ? ' change' : '';
+}
+
+/** The finding on qualor.yml: what it narrows, then which analyzers' configuration it edits. */
+function qualorYmlDrafts(input: AnalysisConfigInput, isNew: IsNew): FileStatement[] {
+  const judged = qualorYmlStatements(input.configs, input.configs.head.text);
+  const narrows = [
+    ...judged.filter((s) => s.kind === 'narrows'),
+    ...leavingStatements(input.configs, input.leaving.byQualorYml, isNew),
+  ];
   const edits = input.reportEdits
     ? judged.filter((s) => s.kind === 'edits' && input.ranEngines.has(s.key.split('.')[1] ?? ''))
     : [];
-  if (narrows.length > 0 || edits.length > 0) {
-    const parts: string[] = [];
-    if (narrows.length > 0) {
-      const joined = listed(
-        narrows.map((s) => s.text),
-        plain,
-      );
-      const more = narrows.length > 4 ? ' changes' : narrows.length === 4 ? ' change' : '';
-      parts.push(`This change narrows the analysis: ${bt(input.configPath)} now ${joined}${more}.`);
-    }
-    if (edits.length > 0) {
-      const ids = ANALYZER_IDS.filter((id) => edits.some((e) => e.key.split('.')[1] === id));
-      parts.push(
-        `This change edits ${bt(input.configPath)}, which configures ${sentenceNames(ids)} in this scan.`,
-      );
-    }
-    const first = narrows[0] ?? edits[0];
-    emit(
-      input.configPath,
-      first?.line ?? null,
-      parts.join(' '),
-      [...narrows, ...edits].flatMap((s) => s.names),
+  if (narrows.length === 0 && edits.length === 0) return [];
+  const parts: string[] = [];
+  if (narrows.length > 0) {
+    const joined = listed(
+      narrows.map((s) => s.text),
+      plain,
+    );
+    const more = moreNoun(narrows.length);
+    parts.push(`This change narrows the analysis: ${bt(input.configPath)} now ${joined}${more}.`);
+  }
+  if (edits.length > 0) {
+    const ids = ANALYZER_IDS.filter((id) => edits.some((e) => e.key.split('.')[1] === id));
+    parts.push(
+      `This change edits ${bt(input.configPath)}, which configures ${sentenceNames(ids)} in this scan.`,
     );
   }
+  const first = narrows[0] ?? edits[0];
+  return [
+    {
+      file: input.configPath,
+      line: first?.line ?? null,
+      text: parts.join(' '),
+      names: [...narrows, ...edits].flatMap((s) => s.names),
+    },
+  ];
+}
 
-  // .gitignore files
+/** The entries of a .gitignore on one side; none when it is missing or unreadable. */
+function ignoreLinesAt(texts: Texts, p: string): string[] {
+  const text = textOrNull(texts.get(p));
+  return text === null ? [] : ignoreLines(text);
+}
+
+/** One finding per changed .gitignore that takes files out of the scan. */
+function gitignoreDrafts(input: AnalysisConfigInput, isNew: IsNew): FileStatement[] {
+  const drafts: FileStatement[] = [];
   for (const [file, files] of input.leaving.byGitignore) {
     if (files.length === 0) continue;
     const change = input.changed.find((c) => c.path === file || c.from === file);
-    const lines = (p: string, texts: Texts) => {
-      const text = textOrNull(texts.get(p));
-      return text === null ? [] : ignoreLines(text);
-    };
-    const before = lines(change?.from ?? change?.path ?? file, input.texts.base);
-    const after = change?.status === 'D' ? [] : lines(change?.path ?? file, input.texts.head);
+    const before = ignoreLinesAt(input.texts.base, change?.from ?? change?.path ?? file);
+    const after =
+      change?.status === 'D' ? [] : ignoreLinesAt(input.texts.head, change?.path ?? file);
     const entryChanges = [
-      ...multisetDiff(before, after).map((l) => `+${l}`),
-      ...multisetDiff(after, before).map((l) => `-${l}`),
+      ...linesBeyond(after, before).map((l) => `+${l}`),
+      ...linesBeyond(before, after).map((l) => `-${l}`),
     ];
     const named = entryChanges.length === 0 ? files : files.filter(isNew);
-    emit(file, 1, `This change narrows the analysis: ${bt(file)} now ${takesOut(files)}.`, [
-      ...entryChanges,
-      ...named.map(hides),
-    ]);
+    drafts.push({
+      file,
+      line: 1,
+      text: `This change narrows the analysis: ${bt(file)} now ${takesOut(files)}.`,
+      names: [...entryChanges, ...named.map(hides)],
+    });
   }
+  return drafts;
+}
 
-  // The root .trivyignore
-  const changedPaths = (p: string) => input.changed.some((c) => c.path === p || c.from === p);
-  if (
-    changedPaths('.trivyignore') &&
-    (input.ranEngines.has('trivy') || input.ranEngines.has('trivy-iac'))
-  ) {
-    const before = input.texts.base.get('.trivyignore');
-    const after = input.texts.head.get('.trivyignore');
-    if (!isUnreadable(before) && !isUnreadable(after)) {
-      const added = gained(
-        trivyignoreEntries(textOrNull(before)),
-        trivyignoreEntries(textOrNull(after)),
-      );
-      if (added.length > 0) {
-        emit(
-          '.trivyignore',
-          1,
-          `This change narrows the analysis: ${bt('.trivyignore')} now ignores ${listed(added, bt)}.`,
-          added,
-        );
-      }
-    }
+/** The finding on the root .trivyignore while Trivy ran: the entries the change adds to it. */
+function trivyignoreDrafts(input: AnalysisConfigInput): FileStatement[] {
+  const changed = input.changed.some((c) => c.path === '.trivyignore' || c.from === '.trivyignore');
+  const ran = input.ranEngines.has('trivy') || input.ranEngines.has('trivy-iac');
+  if (!changed || !ran) return [];
+  const before = input.texts.base.get('.trivyignore');
+  const after = input.texts.head.get('.trivyignore');
+  if (isUnreadable(before) || isUnreadable(after)) return [];
+  const added = gained(
+    trivyignoreEntries(textOrNull(before)),
+    trivyignoreEntries(textOrNull(after)),
+  );
+  if (added.length === 0) return [];
+  return [
+    {
+      file: '.trivyignore',
+      line: 1,
+      text: `This change narrows the analysis: ${bt('.trivyignore')} now ignores ${listed(added, bt)}.`,
+      names: added,
+    },
+  ];
+}
+
+/** Whether a change of `file` edits what `id` loads through `entry`: package.json only through its key. */
+function editsThrough(
+  entry: string,
+  file: string,
+  id: AnalyzerId,
+  editedKeys: ReadonlySet<AnalyzerId>,
+): boolean {
+  if (!entryMatches(entry, file)) return false;
+  return !(entry === 'package.json' && id in PACKAGE_KEYS) || editedKeys.has(id);
+}
+
+/** The analyzers that ran and load a file the change edits. */
+function analyzersEditedBy(
+  change: GuardChange,
+  input: AnalysisConfigInput,
+  editedKeys: ReadonlySet<AnalyzerId>,
+): AnalyzerId[] {
+  const paths = [change.path, ...(change.from === null ? [] : [change.from])];
+  return ANALYZER_IDS.filter((id) => {
+    if (!input.ranEngines.has(id)) return false;
+    const entries = input.analyzerFiles.get(id) ?? [];
+    return entries.some((entry) => paths.some((p) => editsThrough(entry, p, id, editedKeys)));
+  });
+}
+
+/** The sentence that the change edits `file`, which configures the analyzers `ids`. */
+function editSentence(file: string, ids: readonly AnalyzerId[]): string {
+  const names = sentenceNames(ids);
+  const packageOnly = file === 'package.json' && ids.every((id) => id in PACKAGE_KEYS);
+  if (!packageOnly) return `This change edits ${bt(file)}, which configures ${names} in this scan.`;
+  const verb = ids.length === 1 ? 'uses' : 'use';
+  return `This change edits the ${names} configuration in ${bt('package.json')}, which ${names} ${verb} in this scan.`;
+}
+
+/** One statement per changed file, besides qualor.yml, that an analyzer which ran loads. */
+function editStatements(input: AnalysisConfigInput): FileStatement[] {
+  const editedKeys = new Set(
+    ANALYZER_IDS.filter((id) => {
+      const key = PACKAGE_KEYS[id];
+      return key !== undefined && packageKeyEdited(input.texts, key);
+    }),
+  );
+  const found: FileStatement[] = [];
+  for (const change of input.changed) {
+    if (change.path === input.configPath) continue;
+    const ids = analyzersEditedBy(change, input, editedKeys);
+    if (ids.length === 0) continue;
+    found.push({
+      file: change.path,
+      line: 1,
+      text: editSentence(change.path, ids),
+      names: [change.path],
+    });
   }
+  return found;
+}
 
-  // Analyzers the change switches off (Ruling PF43), then edited analyzer files: one finding per
-  // file, which joins the statements about it.
+/**
+ * Analyzers the change switches off (Ruling PF43), then edited analyzer files: one finding per
+ * file, which joins the statements about it.
+ */
+function analyzerFileDrafts(input: AnalysisConfigInput): FileStatement[] {
+  const statements = [
+    ...switchOffStatements(input),
+    ...(input.reportEdits ? editStatements(input) : []),
+  ];
   const byFile = new Map<string, Omit<FileStatement, 'file' | 'text'> & { texts: string[] }>();
-  const add = (s: FileStatement) => {
+  for (const s of statements) {
     const known = byFile.get(s.file);
     if (known === undefined) {
       byFile.set(s.file, { line: s.line, texts: [s.text], names: [...s.names] });
-      return;
+      continue;
     }
     known.line ??= s.line;
     known.texts.push(s.text);
     known.names.push(...s.names);
-  };
-  for (const s of switchOffStatements(input)) add(s);
-  if (input.reportEdits) {
-    const editedKeys = new Set(
-      ANALYZER_IDS.filter((id) => {
-        const key = PACKAGE_KEYS[id];
-        return key !== undefined && packageKeyEdited(input.texts, key);
-      }),
-    );
-    for (const change of input.changed) {
-      if (change.path === input.configPath) continue;
-      const ids = ANALYZER_IDS.filter((id) => {
-        if (!input.ranEngines.has(id)) return false;
-        const entries = input.analyzerFiles.get(id) ?? [];
-        const paths = [change.path, ...(change.from === null ? [] : [change.from])];
-        return entries.some((entry) =>
-          paths.some((p) => {
-            if (!entryMatches(entry, p)) return false;
-            return !(entry === 'package.json' && id in PACKAGE_KEYS) || editedKeys.has(id);
-          }),
-        );
-      });
-      if (ids.length === 0) continue;
-      const packageOnly = change.path === 'package.json' && ids.every((id) => id in PACKAGE_KEYS);
-      const text = packageOnly
-        ? `This change edits the ${sentenceNames(ids)} configuration in ${bt('package.json')}, which ${sentenceNames(ids)} ${ids.length === 1 ? 'uses' : 'use'} in this scan.`
-        : `This change edits ${bt(change.path)}, which configures ${sentenceNames(ids)} in this scan.`;
-      add({ file: change.path, line: 1, text, names: [change.path] });
-    }
   }
-  for (const [file, s] of byFile) emit(file, s.line, s.texts.join(' '), s.names);
-  return findings;
+  return [...byFile].map(([file, s]) => ({
+    file,
+    line: s.line,
+    text: s.texts.join(' '),
+    names: s.names,
+  }));
 }
 
-/** "takes `a` out of the scan" or "takes 3 files out of the scan, such as `a`". */
-function takesOut(files: readonly string[]): string {
-  const first = [...files].sort()[0] ?? '';
-  return files.length === 1
-    ? `takes ${bt(first)} out of the scan`
-    : `takes ${files.length} files out of the scan, such as ${bt(first)}`;
+export function analysisConfigFindings(input: AnalysisConfigInput): ReportFinding[] {
+  // A file this change adds (or renames into place) that the change then hides (Ruling P35).
+  const isNew: IsNew = (p) =>
+    input.changed.some((c) => c.path === p && (c.status === 'A' || c.status === 'R'));
+  const drafts = [
+    ...qualorYmlDrafts(input, isNew),
+    ...gitignoreDrafts(input, isNew),
+    ...trivyignoreDrafts(input),
+    ...analyzerFileDrafts(input),
+  ];
+  return drafts.map((d) =>
+    guardFinding({
+      ruleId: 'analysis-config-changed',
+      path: d.file,
+      line: d.line,
+      message: d.text,
+      names: d.names,
+      knownPaths: input.knownPaths,
+    }),
+  );
 }
