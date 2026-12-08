@@ -60,6 +60,34 @@ paths = [
 ]
 
 [[allowlists]]
+description = "the fake secret of the test protection pass's masking test, and the fake provider keys of the Task check tests, which must never reach a prompt or a result"
+condition = "AND"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = [
+  # A cut of the mixed-secrets fixture's fake secret.
+  '''^Zx9Qe4Lr8Tn2Vb7Mk$''',
+  '''^sk-test-0123456789abcdef$''',
+  '''^sk-test-KEY-MARKER-0123456789$''',
+]
+paths = [
+  '''^cli/src/guard/pass\.test\.ts$''',
+  '''^server/src/taskcheck/check\.test\.ts$''',
+  '''^tools/taskcheck/eval\.test\.ts$''',
+]
+
+[[allowlists]]
+description = "a common password the Task check eval fixture's password policy rejects (fixtures/task-check-eval)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^qwertyuiop12$''']
+paths = [
+  '''^fixtures/task-check-eval/java-password-policy-description/head/src/main/java/dev/acme/auth/PasswordPolicy\.java$''',
+  '''^fixtures/task-check-eval/java-password-policy-description/patch\.diff$''',
+]
+
+[[allowlists]]
 description = "the fake AWS key of the SARIF normalisation tests (it must be redacted)"
 condition = "AND"
 targetRules = ["aws-access-token"]
