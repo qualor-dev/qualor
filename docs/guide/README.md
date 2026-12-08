@@ -1,16 +1,20 @@
 # Qualor documentation
 
-Qualor is one self-hosted server for code quality, AI code review and dependency vulnerability
-tracking. It runs in your CI and comments on GitLab merge requests, GitHub pull requests and Azure
-DevOps pull requests. There is no lines-of-code licence.
+Qualor is a self-hosted quality server for code people and AI agents write. It runs in your CI and
+checks every merge request: the quality gate on new code, security rules, dependency
+vulnerabilities and AI review. Task check shows which requirements of the linked task the change
+implements and tests. Test protection fails a change that weakens its own checks. Qualor comments
+on GitLab merge requests, GitHub pull requests and Azure DevOps pull requests. There is no
+lines-of-code licence.
 
 | Part | What it does | Read |
 |---|---|---|
-| Code quality and security | Runs open-source analyzers you already know, such as ESLint, PMD, SpotBugs, Ruff, staticcheck and Gitleaks, plus Qualor's own security rules and any tool that writes SARIF. Trivy checks infrastructure as code: Terraform, CloudFormation, Kubernetes, Helm, Dockerfiles and Azure ARM. Tracks their issues across commits, measures coverage, duplication and complexity, and applies a quality gate to **new code** | [Languages and analyzers](./languages-and-analyzers.md), [Quality gates, profiles and issues](./quality-gates.md) |
+| Code quality and security | Runs open-source analyzers you already know, such as ESLint, PMD, SpotBugs, Ruff, staticcheck and Gitleaks, plus Qualor's own security rules and any tool that writes SARIF. Trivy checks infrastructure as code: Terraform, CloudFormation, Kubernetes, Helm, Dockerfiles and Azure ARM. Tracks their issues across commits, measures coverage, duplication and complexity, and applies a quality gate to **new code**. Test protection fails a change that switches off tests, silences findings or narrows the analysis | [Languages and analyzers](./languages-and-analyzers.md), [Quality gates, profiles and issues](./quality-gates.md), [Test protection](./test-protection.md) |
 | AI code review | A model of your choice, hosted or local, reviews merge and pull requests in threads with suggested changes. Task check shows which requirements of the linked task a change implements and tests. The AI assistant explains an issue or suggests a fix, and the MCP server lets coding agents read the gate and the issues | [AI review](./ai-review.md), [Task check](./task-check.md), [AI assistant](./ai-assistant.md), [MCP server for AI agents](./mcp.md) |
 | Dependency vulnerability tracking | Keeps the dependency list of the main branch, chosen branches and released versions. The server re-checks them against its own copy of the vulnerability database, without a new scan. Each vulnerability is triaged once, with a VEX reason. Uploaded SBOMs, such as an image's, are tracked the same way. **Packages** shows where a package is used. Qualor opens merge and pull requests that bump a vulnerable dependency. Vulnerabilities and code issues become Jira issues or Azure Boards work items. | [Dependency vulnerabilities](./dependency-vulnerabilities.md), [SBOM upload](./sbom-upload.md), [The vulnerability database](./vulnerability-database.md), [Releases and versions](./releases.md), [Dependency licences](./dependency-licenses.md), [Fix merge requests](./fix-merge-requests.md), [Jira](./jira.md), [Azure Boards](./azure-devops.md#azure-boards) |
 
 AI review is off by default in every edition, and its findings never count in the quality gate.
+Task check is off by default too, and it never counts in the gate. Test protection is on by default and fails the gate until a person accepts the change.
 [Enterprise](./enterprise.md) lists what each edition adds.
 
 This guide is in [`docs/guide/`](https://github.com/qualor-dev/qualor/tree/main/docs/guide) of the

@@ -137,6 +137,8 @@ From then on, every merge request or pull request gets a verdict on the code it 
 pipeline fails when the gate fails. Once the GitLab, GitHub or Azure DevOps connection is set up,
 reviewers also see a summary comment and comments on the changed lines.
 
+On a merge request, the scan also runs test protection: a change that switches off tests, silences findings or narrows the analysis fails the gate until a person accepts it ([Test protection](./test-protection.md)). To check merge requests against their tasks, switch on [Task check](./task-check.md).
+
 ## What next
 
 - Tune what "good" means: [Quality gates, profiles and issues](./quality-gates.md).
