@@ -28,14 +28,15 @@ All notable changes to Qualor are listed here, newest first. The format follows
   `jssecurity`/`tssecurity:S2078`, `S2091`, `S5335`, `S5696`, `S6096`; `pythonsecurity:S2078`,
   `S5147`; `roslyn.sonaranalyzer.security.cs:S5147`, `S5334`, `S6096`, `S6173`, `S7044`), and
   all remaining curated rule mappings are reviewed.
-- Test protection: on a merge request scan, the scanner reports switched-off tests, added
+- Test protection: on a merge request scan, the scanner reports switched-off tests, added or moved
   suppressions and a narrowed analysis as issues of the new built-in engine `guard`. A suppression
   is a comment, annotation, attribute or marker that hides findings or takes lines out of coverage.
-  Tests are read in JavaScript, TypeScript, Python, Java, Kotlin, C# and Go; suppressions and
-  analysis changes count in every language. A person accepts these issues in Qualor:
-  `qualor_transition_issue` refuses them, and the AI assistant suggests no fix for them. The merge
-  request comment and the merge request's page list them under "Tests in this change". The `*`
-  quality profile switches each rule off ([Test protection](docs/guide/test-protection.md)).
+  A suppression kept on a line the change edits is reported too. Tests are read in JavaScript,
+  TypeScript, Python, Java, Kotlin, C# and Go; suppressions and analysis changes count in every
+  language. A person accepts these issues in Qualor: `qualor_transition_issue` refuses them, and
+  the AI assistant suggests no fix for them. The merge request comment and the merge request's page
+  list them under "Tests in this change". The `*` quality profile switches each rule off
+  ([Test protection](docs/guide/test-protection.md)).
 - Task check: Qualor reads the task linked to a merge request (a GitHub or GitLab issue, an Azure
   Boards work item, a Jira issue) and shows which of its requirements the change implements and
   tests, in the merge request's comment, on its page in Qualor and through the MCP tool

@@ -55,7 +55,7 @@ const COMPUTED_RULES: readonly RuleMeta[] = [
   rule(
     'suppression-added',
     'Suppressions added',
-    'A new comment, annotation, attribute or marker hides findings or takes lines out of coverage.',
+    'A comment, annotation, attribute or marker that hides findings or takes lines out of coverage is added, moved, or kept on an edited line.',
   ),
   rule(
     'analysis-config-changed',

@@ -891,16 +891,6 @@ export function narrowings(
   return pairs;
 }
 
-/** The gained markers, in line order, that no removed marker covers (`narrowings`). */
-export function withoutNarrowed(
-  added: readonly Marker[],
-  lost: readonly Marker[],
-  hunks: readonly Hunk[],
-): Marker[] {
-  const narrowed = narrowings(added, lost, hunks);
-  return [...added].sort((a, b) => a.line - b.line).filter((marker) => !narrowed.has(marker));
-}
-
 /**
  * Ruling PF47: the markers a change keeps that hide one line each. `edited` stay in place over code
  * the change edits; `moved` hide other code on another line of the file.
@@ -921,7 +911,7 @@ function statement(change: Change, markers: readonly [Marker, ...Marker[]]): str
     const text = `\`${shown(first.text)}\``;
     return {
       adds: `This change adds ${noun} that hides ${where}: ${text}.`,
-      edits: `This change edits a line that ${noun} hides ${where}: ${text}.`,
+      edits: `This change edits a line where ${noun} hides ${where}: ${text}.`,
       moves: `This change moves ${noun} that hides ${where} onto another line: ${text}.`,
     }[change];
   }
@@ -938,7 +928,7 @@ function statement(change: Change, markers: readonly [Marker, ...Marker[]]): str
   const n = markers.length;
   return {
     adds: `This change adds ${n} markers that hide ${where}: ${list}.`,
-    edits: `This change edits lines that ${n} markers hide ${where}: ${list}.`,
+    edits: `This change edits lines where ${n} markers hide ${where}: ${list}.`,
     moves: `This change moves ${n} markers that hide ${where} onto other lines: ${list}.`,
   }[change];
 }

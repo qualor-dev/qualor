@@ -247,7 +247,7 @@ describe('sidesAtCommits', () => {
         .sort(byRuleAndPath)
         .map((f) => `${f.location?.path}:${f.location?.startLine} ${f.message}`),
     ).toEqual([
-      'src/config.py:3 This change edits a line that a marker hides findings: `gitleaks:allow`.',
+      'src/config.py:3 This change edits a line where a marker hides findings: `gitleaks:allow`.',
       'src/names.py:5 This change moves a comment that hides findings onto another line: `noqa: E501`.',
     ]);
     expect([...replayed].sort(byRuleAndPath)).toEqual([...scan].sort(byRuleAndPath));

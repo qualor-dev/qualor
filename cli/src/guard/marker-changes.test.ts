@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { testParsers } from '../../test/parsers';
 import type { GrammarId } from '../parse/grammars';
+import { addedAtHead, mapBaseLine, removedAtBase } from './git';
 import {
   diffMatters,
   lineScopes,
   markerChanges,
+  places,
   type Covered,
   type MarkerChanges,
   type MarkerSide,
@@ -315,6 +317,77 @@ describe('what a change does to a marker that hides one line (Ruling PF47)', () 
     expect(await changes('python', before, after)).toEqual(nothing);
   });
 
+  it("a formatter's edit of blanks is neither edited nor moved; a blank between two words is code (Ruling V43)", async () => {
+    const one = [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1 }];
+    const formatted = [
+      ['python', 'x=1  # noqa', 'x = 1  # noqa'],
+      ['python', 'f(a,b)  # noqa', 'f(a, b)  # noqa'],
+      ['python', 'y = g( a )  # noqa', 'y = g(a)  # noqa'],
+      [
+        'typescript',
+        'const o = {a:1}; // eslint-disable-line',
+        'const o = { a: 1 }; // eslint-disable-line',
+      ],
+    ] as const;
+    for (const [grammar, before, after] of formatted) {
+      expect(await changes(grammar, lines(before), lines(after), one)).toEqual(nothing);
+      expect(await changes(grammar, lines(before), lines(after))).toEqual(nothing);
+    }
+    // Letters and digits of any script, and `_`, are word characters.
+    const words = [
+      ['s = "ab cd"  # noqa', 's = "abcd"  # noqa'],
+      ['s = "é b"  # noqa', 's = "éb"  # noqa'],
+      ['s = "snake_ case"  # noqa', 's = "snake_case"  # noqa'],
+      ['s = "a 1"  # noqa', 's = "a1"  # noqa'],
+    ] as const;
+    for (const [before, after] of words) {
+      expect(await changes('python', lines(before), lines(after), one)).toEqual({
+        ...nothing,
+        edited: ['1 noqa'],
+      });
+    }
+  });
+
+  it('a marker whose line stops opening a block, so that it hides that line, is edited (Ruling V44)', async () => {
+    const before = lines('if x:  # pragma: no cover', '    run()');
+    const after = lines('y = 1  # pragma: no cover', 'run()');
+    const hunk = [{ oldStart: 1, oldCount: 2, newStart: 1, newCount: 2 }];
+    expect(await changes('python', before, after, hunk)).toEqual({
+      ...nothing,
+      edited: ['1 pragma: no cover'],
+    });
+  });
+
+  it('a next-line marker on an unchanged line is edited with the line it hides, however far edits above shift it', async () => {
+    const file = (top: readonly string[], call: string) =>
+      lines(...top, '// eslint-disable-next-line no-console', call);
+    const consts = ['const a = 1;', 'const b = 2;'];
+    const inserted = [
+      { oldStart: 0, oldCount: 0, newStart: 1, newCount: 2 },
+      { oldStart: 2, oldCount: 1, newStart: 4, newCount: 1 },
+    ];
+    expect(
+      await changes(
+        'typescript',
+        file([], 'console.log(a);'),
+        file(consts, 'console.log(b);'),
+        inserted,
+      ),
+    ).toEqual({ ...nothing, edited: ['3 eslint-disable-next-line no-console'] });
+    const deleted = [
+      { oldStart: 1, oldCount: 2, newStart: 0, newCount: 0 },
+      { oldStart: 4, oldCount: 1, newStart: 2, newCount: 1 },
+    ];
+    expect(
+      await changes(
+        'typescript',
+        file(consts, 'console.log(a);'),
+        file([], 'console.log(b);'),
+        deleted,
+      ),
+    ).toEqual({ ...nothing, edited: ['1 eslint-disable-next-line no-console'] });
+  });
+
   it('a marker kept on a line whose code the change edits is edited', async () => {
     const file = (value: string) => lines('import os', `TOKEN = "${value}"  # gitleaks:allow`);
     const hunk = [{ oldStart: 2, oldCount: 1, newStart: 2, newCount: 1 }];
@@ -415,6 +488,42 @@ describe('what a change does to a marker that hides one line (Ruling PF47)', () 
     );
     const split = [{ oldStart: 4, oldCount: 1, newStart: 4, newCount: 2 }];
     expect(await changes('go', inline, own, split)).toEqual(nothing);
+  });
+});
+
+describe('places in a diff (Ruling V44)', () => {
+  it('a base and a head line share a place when one hunk holds both, or neither changed and the base line lands on the head line', () => {
+    const lists: Hunk[][] = [
+      [],
+      [{ oldStart: 0, oldCount: 0, newStart: 1, newCount: 2 }],
+      [{ oldStart: 3, oldCount: 2, newStart: 2, newCount: 0 }],
+      [
+        { oldStart: 2, oldCount: 1, newStart: 2, newCount: 3 },
+        { oldStart: 5, oldCount: 0, newStart: 8, newCount: 1 },
+        { oldStart: 7, oldCount: 2, newStart: 9, newCount: 0 },
+        { oldStart: 12, oldCount: 1, newStart: 13, newCount: 1 },
+      ],
+    ];
+    const wrong: string[] = [];
+    for (const [i, hunks] of lists.entries()) {
+      const where = places(hunks);
+      for (let line = 1; line <= 16; line++) {
+        if (where.removed(line) !== removedAtBase(hunks, line)) wrong.push(`${i} removed ${line}`);
+        if (where.added(line) !== addedAtHead(hunks, line)) wrong.push(`${i} added ${line}`);
+      }
+      for (let base = 1; base <= 16; base++) {
+        // The reference: one hunk holds both lines, or neither changed and the base line lands there.
+        const hunk = hunks.find((h) => base >= h.oldStart && base < h.oldStart + h.oldCount);
+        for (let head = 1; head <= 16; head++) {
+          const same =
+            hunk === undefined
+              ? !addedAtHead(hunks, head) && mapBaseLine(hunks, base) === head
+              : head >= hunk.newStart && head < hunk.newStart + hunk.newCount;
+          if ((where.base(base) === where.head(head)) !== same) wrong.push(`${i} ${base} ${head}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
   });
 });
 

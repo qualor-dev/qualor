@@ -18,7 +18,7 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 | Rule | Name | Reports | Example message |
 |---|---|---|---|
 | `guard:test-skipped` | Tests switched off | a test that ran at the merge base is now switched off by a skip marker or a skip call | This change switches off the test “exports a large report” (`it.skip`). |
-| `guard:suppression-added` | Suppressions added | a new comment, annotation, attribute or marker hides findings or takes lines out of coverage | This change adds a comment that hides findings: `eslint-disable-next-line no-console`. |
+| `guard:suppression-added` | Suppressions added | a comment, annotation, attribute or marker that hides findings or takes lines out of coverage is added, moved, or kept on an edited line | This change adds a comment that hides findings: `eslint-disable-next-line no-console`. |
 | `guard:analysis-config-changed` | Analysis narrowed or its configuration edited | the change makes the analysis see less, or edits a configuration file an analyzer of this scan loads | This change narrows the analysis: `qualor.yml` now excludes `src/legacy/**`. |
 
 - **One issue per file per rule.** The message names the first three tests, markers or statements
@@ -154,11 +154,13 @@ onto another line of the file.
 | `nosemgrep`, `ast-grep-ignore`, `cppcheck-suppress`, `@phpstan-ignore` | its own line after code, else the next line that holds code |
 
 - **Edited**: the marker stays in place, and the code of the line it hides changes. "This change
-  edits a line that a marker hides findings: `gitleaks:allow`."
+  edits a line where a marker hides findings: `gitleaks:allow`."
 - **Moved**: the marker leaves its line and hides other code elsewhere in the file. "This change
   moves a comment that hides findings onto another line: `noqa`."
-- The code of a line is the line without its markers and their comment delimiters, with blanks
-  collapsed. So a change of blanks alone edits nothing.
+- The code of a line is the line without its markers and their comment delimiters. Code is
+  compared with every run of blanks dropped, except a run between two word characters (letters,
+  digits and `_`, of any script), which counts as one blank. So `x=1` and `x = 1` are the same
+  code, as are `{a:1}` and `{ a: 1 }`, but `"ab cd"` and `"abcd"` are not.
 - The same marker over the same code is never reported, however far the change shifts it.
 - In place means the marker's line is unchanged, or its old and new line are in the same block of
   changed lines. Copies of one marker in one block pair in line order.
@@ -168,9 +170,10 @@ onto another line of the file.
   nor a `//` comment, as TypeScript reads `@ts-ignore`.
 - A marker of the table in another place reaches more than one line, such as `//nolint` alone on
   its line or `# pragma: no cover` after `if x:`. Like every marker the table does not list, it is
-  compared by its text alone.
+  compared by its text alone. When the change edits its line so that it hides that line alone, as
+  `if x:` to `y = 1`, it is edited.
 - One issue holds the statements of its file: "This change adds a comment that hides findings:
-  `NOSONAR`. This change edits a line that a comment hides findings: `noqa: E501`."
+  `NOSONAR`. This change edits a line where a comment hides findings: `noqa: E501`."
 
 ### The analysis
 
@@ -433,9 +436,12 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - Code edited under a marker that stays and reaches more than one line is not reported, since the
   marker is not new. Examples: a block under `/* eslint-disable */`, a method under
   `@SuppressWarnings`.
-- An accepted edit of a line that a marker hides stays accepted when a later push edits that line
-  again. So does an accepted move when the marker moves again. The finding names the marker, not
-  its line.
+- A marker that hides one line can hide findings its tool reports for a whole statement that spans
+  several lines. Examples: mypy's `# type: ignore` on the statement's first line, and flake8's
+  `# noqa` after a multi-line string. An edit of the statement's other lines is not reported.
+- An accepted edit of a line that a marker hides stays accepted when a later push edits any line
+  that a marker of the same text hides in that file. So does an accepted move, for a later move of
+  any marker of the same text in that file. The finding names the marker's text, not its line.
 - A directive that was dormant and is turned on without changing its own words is not seen.
   Examples: `// note: eslint-disable-next-line x` to `// eslint-disable-next-line x`, and Go
   `// nosec` to `// #nosec`.

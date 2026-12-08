@@ -1,4 +1,3 @@
-import { addedAtHead, mapBaseLine, removedAtBase } from './git';
 import { addedMarkers, ALLOW, narrowings, normalized, type Marker } from './suppressions';
 import type { Hunk } from './types';
 
@@ -145,6 +144,26 @@ function codeOf(row: string, spans: ReadonlyArray<readonly [number, number]>): s
   return normalized(pieces.join(' '));
 }
 
+/** A word character first or last: a letter, a digit or `_`, of any script. */
+const WORD_START = /^[\p{L}\p{Nd}_]/u;
+const WORD_END = /[\p{L}\p{Nd}_]$/u;
+
+/**
+ * Ruling V43: a line's code as it is compared. Every run of blanks is dropped, but a run between two
+ * word characters (letters, digits, `_`, of any script) counts as one blank. So `x=1` is `x = 1` and
+ * `{a:1}` is `{ a: 1 }`, as a formatter writes them, but `"ab cd"` is not `"abcd"`.
+ */
+function compared(code: string): string {
+  let out = '';
+  for (const piece of code.split(/\s+/u)) {
+    if (piece === '') continue;
+    // The last character of `out` lies in its last two code units.
+    const blank = WORD_END.test(out.slice(-2)) && WORD_START.test(piece);
+    out += blank ? ` ${piece}` : piece;
+  }
+  return out;
+}
+
 /** Whether the comment around a marker is a block comment still open where the marker starts. */
 function insideBlock(before: string): boolean {
   const opener = Math.max(before.lastIndexOf('/*'), before.lastIndexOf('<!--'));
@@ -231,24 +250,117 @@ export function lineScopes(side: MarkerSide): Map<Marker, Covered> {
   return covered;
 }
 
-/**
- * Whether a base and a head marker sit in the same place: the base line unchanged and landing on
- * the head line, or both lines in one block of changed lines (a hunk).
- */
-function samePlace(base: Marker, head: Marker, hunks: readonly Hunk[]): boolean {
-  const hunk = hunks.find((h) => base.line >= h.oldStart && base.line < h.oldStart + h.oldCount);
-  if (hunk !== undefined) {
-    return head.line >= hunk.newStart && head.line < hunk.newStart + hunk.newCount;
+/** Where the lines of a file sit in its diff. A base and a head line in the same place share a key. */
+export interface Places {
+  /** Whether the change removed a base line: one of the old lines of a hunk. */
+  removed: (line: number) => boolean;
+  /** Whether the change added a head line: one of the new lines of a hunk. */
+  added: (line: number) => boolean;
+  /** The key of a base line's place. */
+  base: (line: number) => string;
+  /** The key of a head line's place. */
+  head: (line: number) => string;
+}
+
+/** How many of the numbers, in ascending order, are at most `value`. */
+function countAtMost(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if ((sorted[middle] ?? Infinity) <= value) low = middle + 1;
+    else high = middle;
   }
-  return !addedAtHead(hunks, head.line) && mapBaseLine(hunks, base.line) === head.line;
+  return low;
+}
+
+/**
+ * Ruling V44: the places of a file's lines, from its `-U0` hunks in git's order. A base and a head
+ * line are in the same place when one hunk holds both, among its old and its new lines, or when
+ * neither line changed and the base line lands on the head line, as `mapBaseLine` maps it. Each
+ * look-up is a binary search, so pairing many markers over many hunks stays near linear.
+ */
+export function places(hunks: readonly Hunk[]): Places {
+  // A hunk with no old lines inserts after `oldStart`: it shifts the base lines from the next one.
+  const firsts = hunks.map((h) => (h.oldCount === 0 ? h.oldStart + 1 : h.oldStart));
+  const shifts = [0];
+  let shift = 0;
+  for (const h of hunks) {
+    shift += h.newCount - h.oldCount;
+    shifts.push(shift);
+  }
+  const writing = hunks.flatMap((h, index) => (h.newCount === 0 ? [] : [{ h, index }]));
+  const starts = writing.map(({ h }) => h.newStart);
+  // The index of the hunk whose old lines, or new lines, hold a line; -1 when none does.
+  const oldHunk = (line: number): number => {
+    const before = countAtMost(firsts, line);
+    const h = hunks[before - 1];
+    return h !== undefined && line < h.oldStart + h.oldCount ? before - 1 : -1;
+  };
+  const newHunk = (line: number): number => {
+    const found = writing[countAtMost(starts, line) - 1];
+    return found !== undefined && line < found.h.newStart + found.h.newCount ? found.index : -1;
+  };
+  return {
+    removed: (line) => oldHunk(line) !== -1,
+    added: (line) => newHunk(line) !== -1,
+    base: (line) => {
+      const index = oldHunk(line);
+      if (index !== -1) return `hunk ${index}`;
+      return `line ${line + (shifts[countAtMost(firsts, line)] ?? 0)}`;
+    },
+    head: (line) => {
+      const index = newHunk(line);
+      return index === -1 ? `line ${line}` : `hunk ${index}`;
+    },
+  };
+}
+
+const byLine = (a: Marker, b: Marker): number => a.line - b.line;
+
+/** The markers in line order, those on lines the change did not write first. */
+function unchangedFirst(markers: readonly Marker[], written: (line: number) => boolean): Marker[] {
+  const sorted = [...markers].sort(byLine);
+  return [...sorted.filter((m) => !written(m.line)), ...sorted.filter((m) => written(m.line))];
+}
+
+/**
+ * Pairs head markers with base markers under the same key: each head marker, in the order given,
+ * takes the first base marker left under its key. A marker without a key pairs with none.
+ */
+function pairsByKey(
+  bases: readonly Marker[],
+  heads: readonly Marker[],
+  baseKey: (marker: Marker) => string | undefined,
+  headKey: (marker: Marker) => string | undefined,
+): [head: Marker, base: Marker][] {
+  const queues = new Map<string, { markers: Marker[]; next: number }>();
+  for (const marker of bases) {
+    const key = baseKey(marker);
+    if (key === undefined) continue;
+    const queue = queues.get(key);
+    if (queue === undefined) queues.set(key, { markers: [marker], next: 0 });
+    else queue.markers.push(marker);
+  }
+  return heads.flatMap((head): [Marker, Marker][] => {
+    const key = headKey(head);
+    const queue = key === undefined ? undefined : queues.get(key);
+    const base = queue?.markers[queue.next];
+    if (queue === undefined || base === undefined) return [];
+    queue.next++;
+    return [[head, base]];
+  });
 }
 
 /**
  * Ruling PF47: what a change does to a file's markers. Of the markers that hide one line:
- * 1. One over the same code at the head is shifted, wherever it sits: nothing happened to it.
- * 2. Of the rest, a base and a head marker with the same text in the same place are edited, paired
- *    in line order.
- * 3. A head marker left that the base accounts for by its text (Ruling PF20) is moved.
+ * 1. One over the same code at the head is shifted, wherever it sits: nothing happened to it. Code
+ *    compares without the blanks a formatter changes (`compared`, Ruling V43).
+ * 2. Of the rest, a base and a head marker with the same text in the same place (`places`) are
+ *    edited, paired in line order.
+ * 3. So is a head marker left with a base marker of its text left in its place, which may hide more:
+ *    its reach changed on a line the change edited (Ruling V44). Any other head marker left that the
+ *    base accounts for by its text (Ruling PF20) is moved.
  * Every other marker compares by its text. One the base does not account for is added, unless a
  * removed marker covers it in place (Rulings PF29 to PF38). A covered marker that hides one line is
  * edited when the code of its line changed. Without hunks no place is known, so nothing is edited.
@@ -260,70 +372,55 @@ export function markerChanges(
 ): MarkerChanges {
   const was = lineScopes(base);
   const now = lineScopes(head);
-  const byLine = (a: Marker, b: Marker) => a.line - b.line;
-  const removed = (m: Marker) => hunks !== undefined && removedAtBase(hunks, m.line);
-  const gained = (m: Marker) => hunks !== undefined && addedAtHead(hunks, m.line);
+  const where = hunks === undefined ? undefined : places(hunks);
   // Markers on unchanged lines pair first, so the ones left sit on lines the change wrote.
-  const bases = [...base.markers]
-    .sort(byLine)
-    .sort((a, b) => Number(removed(a)) - Number(removed(b)));
-  const heads = [...head.markers]
-    .sort(byLine)
-    .sort((a, b) => Number(gained(a)) - Number(gained(b)));
+  const bases = unchangedFirst(base.markers, (line) => where?.removed(line) ?? false);
+  const heads = unchangedFirst(head.markers, (line) => where?.added(line) ?? false);
   const done = new Set<Marker>();
+  const left = (markers: readonly Marker[], scopes?: ReadonlyMap<Marker, Covered>): Marker[] =>
+    markers.filter((m) => !done.has(m) && (scopes === undefined || scopes.has(m)));
+  const pairOff = (pairs: readonly [Marker, Marker][]): Marker[] =>
+    pairs.map(([kept, old]) => {
+      done.add(kept).add(old);
+      return kept;
+    });
+  const codeKey = (covered: Covered | undefined) =>
+    covered === undefined ? undefined : compared(covered.code);
 
-  // 1. Shifted: the same text over the same code.
-  const queues = new Map<string, { markers: Marker[]; next: number }>();
-  for (const marker of bases) {
-    const covered = was.get(marker);
-    if (covered === undefined) continue;
-    // Neither a text nor a code holds a line break.
-    const key = `${marker.text}\n${covered.code}`;
-    const queue = queues.get(key);
-    if (queue === undefined) queues.set(key, { markers: [marker], next: 0 });
-    else queue.markers.push(marker);
-  }
-  for (const marker of heads) {
-    const covered = now.get(marker);
-    if (covered === undefined) continue;
-    const queue = queues.get(`${marker.text}\n${covered.code}`);
-    const match = queue?.markers[queue.next];
-    if (queue === undefined || match === undefined) continue;
-    queue.next++;
-    done.add(match).add(marker);
-  }
+  // 1. Shifted: the same text over the same code. Neither a text nor a code holds a line break.
+  const overCode = (scopes: ReadonlyMap<Marker, Covered>) => (m: Marker) => {
+    const code = codeKey(scopes.get(m));
+    return code === undefined ? undefined : `${m.text}\n${code}`;
+  };
+  pairOff(pairsByKey(bases, heads, overCode(was), overCode(now)));
 
-  // 2. Edited: kept in place over other code.
   const edited: Marker[] = [];
-  if (hunks !== undefined) {
-    const used = new Set<Marker>();
-    const kept = bases.filter((m) => was.has(m) && !done.has(m)).sort(byLine);
-    for (const marker of heads.filter((m) => now.has(m) && !done.has(m)).sort(byLine)) {
-      const match = kept.find(
-        (m) => !used.has(m) && m.text === marker.text && samePlace(m, marker, hunks),
+  if (where !== undefined) {
+    const inPlace = (side: 'base' | 'head') => (m: Marker) => `${m.text}\n${where[side](m.line)}`;
+    const inPlacePairs = (from: readonly Marker[]) =>
+      pairsByKey(
+        from.toSorted(byLine),
+        left(heads, now).toSorted(byLine),
+        inPlace('base'),
+        inPlace('head'),
       );
-      if (match === undefined) continue;
-      used.add(match);
-      done.add(match).add(marker);
-      edited.push(marker);
-    }
+    // 2. Edited: kept in place over other code.
+    edited.push(...pairOff(inPlacePairs(left(bases, was))));
+    // 3. Edited: kept in place, from a base marker that may hide more (Ruling V44).
+    edited.push(...pairOff(inPlacePairs(left(bases))));
   }
 
-  // 3. Moved, and every other marker by its text.
-  const restBase = bases.filter((m) => !done.has(m));
-  const restHead = heads.filter((m) => !done.has(m));
-  const unpaired = addedMarkers(restBase, restHead, hunks && ((l) => addedAtHead(hunks, l)));
-  const lost = addedMarkers(restHead, restBase, hunks && ((l) => removedAtBase(hunks, l)));
+  // 3, continued: moved, and every other marker by its text.
+  const restBase = left(bases);
+  const restHead = left(heads);
+  const unpaired = addedMarkers(restBase, restHead, where?.added);
+  const lost = addedMarkers(restHead, restBase, where?.removed);
   const fresh = new Set(unpaired);
   const moved = restHead.filter((m) => now.has(m) && !fresh.has(m)).sort(byLine);
   const covers =
     hunks === undefined ? new Map<Marker, Marker>() : narrowings(unpaired, lost, hunks);
   for (const [marker, old] of covers) {
-    const after = now.get(marker);
-    const before = was.get(old);
-    if ((after !== undefined || before !== undefined) && after?.code !== before?.code) {
-      edited.push(marker);
-    }
+    if (codeKey(now.get(marker)) !== codeKey(was.get(old))) edited.push(marker);
   }
   return {
     added: unpaired.filter((m) => !covers.has(m)),

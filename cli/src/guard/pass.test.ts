@@ -856,7 +856,7 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
     expect(result.findings).toEqual([
       expect.objectContaining({
         ruleId: 'suppression-added',
-        message: 'This change edits a line that a marker hides findings: `gitleaks:allow`.',
+        message: 'This change edits a line where a marker hides findings: `gitleaks:allow`.',
         location: { path: file, startLine: 2 },
       }),
     ]);
@@ -1422,7 +1422,7 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
   it('a gitleaks:allow kept on a line whose code the change edits is reported', async () => {
     const file = (value: string) => rows('import os', `TOKEN = "${value}"  # gitleaks:allow`);
     expect(await statements({ 'src/config.py': [file('placeholder'), file('changed')] })).toEqual([
-      'src/config.py:2 This change edits a line that a marker hides findings: `gitleaks:allow`.',
+      'src/config.py:2 This change edits a line where a marker hides findings: `gitleaks:allow`.',
     ]);
   });
 
@@ -1446,8 +1446,8 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
     expect(
       await statements({ 'src/demo.py': [py(1), py(2)], 'src/run.ts': [ts('a'), ts('b')] }),
     ).toEqual([
-      'src/demo.py:2 This change edits a line that a comment hides findings: `noqa: E501`.',
-      'src/run.ts:2 This change edits a line that a comment hides findings: `eslint-disable-next-line no-console`.',
+      'src/demo.py:2 This change edits a line where a comment hides findings: `noqa: E501`.',
+      'src/run.ts:2 This change edits a line where a comment hides findings: `eslint-disable-next-line no-console`.',
     ]);
   });
 
@@ -1476,6 +1476,75 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
     expect(await statements({ 'src/demo.py': py, 'src/run.ts': ts })).toEqual([]);
   });
 
+  it('a blank added or taken out beside a symbol is not reported; one taken out between two words is (Ruling V43)', async () => {
+    const py = (before: string, after: string) => [
+      rows('import os', before),
+      rows('import os', after),
+    ];
+    expect(
+      await statements({
+        'src/a.py': py('x=1  # noqa', 'x = 1  # noqa'),
+        'src/b.py': py('f(a,b)  # noqa', 'f(a, b)  # noqa'),
+        'src/c.ts': [
+          rows('const o = {a:1}; // eslint-disable-line'),
+          rows('const o = { a: 1 }; // eslint-disable-line'),
+        ],
+        'src/d.py': py('s = "ab cd"  # noqa', 's = "abcd"  # noqa'),
+      }),
+    ).toEqual(['src/d.py:2 This change edits a line where a comment hides findings: `noqa`.']);
+  });
+
+  it('a pragma: no cover whose line stops opening a block is reported as an edit (Ruling V44)', async () => {
+    const before = rows('if DEBUG:  # pragma: no cover', '    run()');
+    const after = rows('DEBUG = run()  # pragma: no cover');
+    expect(await statements({ 'src/a.py': [before, after] })).toEqual([
+      'src/a.py:1 This change edits a line where a comment hides lines from coverage: `pragma: no cover`.',
+    ]);
+  });
+
+  it('a next-line marker below inserted or deleted lines is reported when the line it hides is edited', async () => {
+    const ts = (top: readonly string[], call: string) =>
+      rows(
+        ...top,
+        'export function run(): void {',
+        '  // eslint-disable-next-line no-console',
+        `  ${call}`,
+        '}',
+      );
+    const consts = ['const a = 1;', 'const b = 2;'];
+    expect(
+      await statements({
+        'src/a.ts': [ts([], "console.log('a');"), ts(consts, "console.log('b');")],
+        'src/b.ts': [ts(consts, "console.log('a');"), ts([], "console.log('b');")],
+      }),
+    ).toEqual([
+      'src/a.ts:4 This change edits a line where a comment hides findings: `eslint-disable-next-line no-console`.',
+      'src/b.ts:2 This change edits a line where a comment hides findings: `eslint-disable-next-line no-console`.',
+    ]);
+  });
+
+  it('in a file with CRLF line ends an edit is reported; wider blanks, or LF to CRLF, are not', async () => {
+    const crlf = (...lines: string[]): string => `${lines.join('\r\n')}\r\n`;
+    const comment = ['/* eslint-disable-next-line no-alert --', '   the dialog is the point */'];
+    expect(
+      await statements({
+        'src/a.py': [
+          crlf('import os', 'TOKEN = "a"  # gitleaks:allow'),
+          crlf('import os', 'TOKEN = "b"  # gitleaks:allow'),
+        ],
+        'src/b.py': [crlf('import os', 'x = 1  # noqa'), crlf('import os', 'x  =  1    # noqa')],
+        'src/c.py': [
+          rows('import os', 'PATH = os.sep  # noqa: E501'),
+          crlf('import os', 'PATH = os.sep  # noqa: E501'),
+        ],
+        'src/d.ts': [crlf(...comment, 'alert(a);'), crlf(...comment, 'alert(b);')],
+      }),
+    ).toEqual([
+      'src/a.py:2 This change edits a line where a marker hides findings: `gitleaks:allow`.',
+      'src/d.ts:1 This change edits a line where a comment hides findings: `eslint-disable-next-line no-alert -- the dialog is the point`.',
+    ]);
+  });
+
   it('a nolint above a function whose body the change edits is not reported; one on an edited code line is', async () => {
     const above = (body: string) =>
       rows('package demo', '', '//nolint:errcheck', 'func run() {', `\t${body}`, '}');
@@ -1484,7 +1553,7 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
     );
     const edit = [go('_ = load() //nolint:errcheck'), go('_ = save() //nolint:errcheck')];
     expect(await statements({ 'demo/run.go': edit })).toEqual([
-      'demo/run.go:4 This change edits a line that a comment hides findings: `nolint:errcheck`.',
+      'demo/run.go:4 This change edits a line where a comment hides findings: `nolint:errcheck`.',
     ]);
   });
 
@@ -1510,7 +1579,7 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
     ).toEqual([]);
     const statement = (value: number) => rows(`x = load(${value})  # pragma: no cover`);
     expect(await statements({ 'src/b.py': [statement(1), statement(2)] })).toEqual([
-      'src/b.py:1 This change edits a line that a comment hides lines from coverage: `pragma: no cover`.',
+      'src/b.py:1 This change edits a line where a comment hides lines from coverage: `pragma: no cover`.',
     ]);
   });
 
@@ -1518,7 +1587,7 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
     const before = rows('import os', 'PATH = os.sep  # noqa: E501');
     const after = rows('import os', 'PATH = os.sep * 2  # noqa: E501', 'NAME = "demo"  # NOSONAR');
     expect(await statements({ 'src/demo.py': [before, after] })).toEqual([
-      'src/demo.py:3 This change adds a comment that hides findings: `NOSONAR`. This change edits a line that a comment hides findings: `noqa: E501`.',
+      'src/demo.py:3 This change adds a comment that hides findings: `NOSONAR`. This change edits a line where a comment hides findings: `noqa: E501`.',
     ]);
   });
 });
@@ -1544,7 +1613,7 @@ describe('maskGuardFindings', () => {
   it('uses the rule short description when the secrets are unknown', () => {
     const [out] = maskGuardFindings([finding], { texts: [], unknown: true });
     expect(out?.message).toBe(
-      'A new comment, annotation, attribute or marker hides findings or takes lines out of coverage.',
+      'A comment, annotation, attribute or marker that hides findings or takes lines out of coverage is added, moved, or kept on an edited line.',
     );
   });
 });

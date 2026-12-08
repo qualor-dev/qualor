@@ -13,9 +13,9 @@ import {
   proseMarkers,
   reachOf,
   suppressionFinding,
-  withoutNarrowed,
   type Marker,
 } from './suppressions';
+import type { Hunk } from './types';
 
 /** The markers of a source; without a grammar it is read line by line as the file `path`. */
 async function scan(grammar: GrammarId | null, source: string, path = 'a.yml'): Promise<Marker[]> {
@@ -1169,69 +1169,66 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     expect(old !== null && swapped !== null && covers(old, swapped)).toBe(false);
   });
 
+  /** Each gained marker that a removed marker covers in place, as the two lines (`narrowings`). */
+  const narrowed = (gained: readonly Marker[], lost: readonly Marker[], hunks: readonly Hunk[]) =>
+    [...narrowings(gained, lost, hunks)].map(([m, old]) => [m.line, old.line]);
+
   it('a removed marker covers one narrower marker of the same hunk, in line order', () => {
     const hunk = { oldStart: 4, oldCount: 1, newStart: 4, newCount: 2 };
-    const lost = [marker('nolint:errcheck,gosec', 4)];
-    const gained = [marker('nolint:errcheck', 4), marker('nolint:gosec', 5)];
-    expect(withoutNarrowed(gained, lost, [hunk])).toEqual([marker('nolint:gosec', 5)]);
+    const was = marker('nolint:errcheck,gosec', 4);
+    const narrower = marker('nolint:errcheck', 4);
+    expect(narrowings([narrower, marker('nolint:gosec', 5)], [was], [hunk])).toEqual(
+      new Map([[narrower, was]]),
+    );
     // A gained marker outside the removed marker's hunk is new.
     const far = [hunk, { oldStart: 9, oldCount: 0, newStart: 11, newCount: 1 }];
-    expect(withoutNarrowed([marker('nolint:errcheck', 11)], lost, far)).toEqual([
-      marker('nolint:errcheck', 11),
-    ]);
+    expect(narrowed([marker('nolint:errcheck', 11)], [was], far)).toEqual([]);
     // With no hunks, nothing is covered.
-    expect(withoutNarrowed([marker('nolint:errcheck', 4)], lost, [])).toEqual([
-      marker('nolint:errcheck', 4),
-    ]);
+    expect(narrowed([narrower], [was], [])).toEqual([]);
     // A comment never covers an annotation, whatever their directives read.
     const annotation = marker('@NOSONAR("demo")', 4, 'annotation');
-    expect(withoutNarrowed([annotation], [marker('NOSONAR', 4)], [hunk])).toEqual([annotation]);
+    expect(narrowed([annotation], [marker('NOSONAR', 4)], [hunk])).toEqual([]);
     // A comment read line by line, when one side's parse took too long, is still a comment.
-    const read = [marker('nolint:errcheck,gosec', 4, 'line')];
-    expect(withoutNarrowed([marker('nolint:errcheck', 4, 'line')], lost, [hunk])).toEqual([]);
-    expect(withoutNarrowed([marker('nolint:errcheck', 4)], read, [hunk])).toEqual([]);
+    const read = marker('nolint:errcheck,gosec', 4, 'line');
+    expect(narrowed([marker('nolint:errcheck', 4, 'line')], [was], [hunk])).toEqual([[4, 4]]);
+    expect(narrowed([narrower], [read], [hunk])).toEqual([[4, 4]]);
   });
 
   it('a removed marker covers a gained one only at the same offset in the same hunk (Ruling PF32)', () => {
     // One hunk replaces lines 3 to 6 with four new lines.
     const hunk = { oldStart: 3, oldCount: 4, newStart: 3, newCount: 4 };
     const lost = [marker('nolint:errcheck,gosec', 3)];
-    expect(withoutNarrowed([marker('nolint:errcheck', 3)], lost, [hunk])).toEqual([]);
-    expect(withoutNarrowed([marker('nolint:errcheck', 5)], lost, [hunk])).toEqual([
-      marker('nolint:errcheck', 5),
-    ]);
+    expect(narrowed([marker('nolint:errcheck', 3)], lost, [hunk])).toEqual([[3, 3]]);
+    expect(narrowed([marker('nolint:errcheck', 5)], lost, [hunk])).toEqual([]);
     // The offset counts from each side's first line, wherever the hunk sits.
     const lower = { oldStart: 3, oldCount: 2, newStart: 8, newCount: 2 };
     const old = [marker('nolint:errcheck,gosec', 4)];
-    expect(withoutNarrowed([marker('nolint:errcheck', 9)], old, [lower])).toEqual([]);
-    expect(withoutNarrowed([marker('nolint:errcheck', 8)], old, [lower])).toEqual([
-      marker('nolint:errcheck', 8),
-    ]);
+    expect(narrowed([marker('nolint:errcheck', 9)], old, [lower])).toEqual([[9, 4]]);
+    expect(narrowed([marker('nolint:errcheck', 8)], old, [lower])).toEqual([]);
     // A hunk that grows has no old line past its old ones: the next hunk's removed line is not it.
     const grows = { oldStart: 3, oldCount: 1, newStart: 3, newCount: 3 };
     const next = { oldStart: 5, oldCount: 1, newStart: 7, newCount: 1 };
     const there = [marker('nolint:errcheck,gosec', 5)];
-    expect(withoutNarrowed([marker('nolint:errcheck', 5)], there, [grows, next])).toEqual([
-      marker('nolint:errcheck', 5),
-    ]);
+    expect(narrowed([marker('nolint:errcheck', 5)], there, [grows, next])).toEqual([]);
   });
 
   it('a removed marker covers a gained one only with the same text before each (Rulings PF37, PF38)', () => {
     const hunk = { oldStart: 4, oldCount: 1, newStart: 4, newCount: 1 };
     const was = marker('nolint:errcheck,gosec', 4, 'comment', '\t_ = load() //');
     const same = marker('nolint:errcheck', 4, 'comment', '\t_ = load() //');
-    expect(withoutNarrowed([same], [was], [hunk])).toEqual([]);
+    expect(narrowed([same], [was], [hunk])).toEqual([[4, 4]]);
     // Alone on its line, behind a blank, after other code or indented otherwise, it is new.
     for (const before of ['\t//', '\t_ = load() // ', '\t_ = save() //', '    _ = load() //']) {
-      const gained = marker('nolint:errcheck', 4, 'comment', before);
-      expect(withoutNarrowed([gained], [was], [hunk])).toEqual([gained]);
+      expect(narrowed([marker('nolint:errcheck', 4, 'comment', before)], [was], [hunk])).toEqual(
+        [],
+      );
     }
     // A marker whose place is not known neither covers nor is covered.
     const unknown: Marker = { ...same, before: undefined };
     const lostUnknown: Marker = { ...was, before: undefined };
-    expect(withoutNarrowed([unknown], [lostUnknown], [hunk])).toEqual([unknown]);
-    expect(withoutNarrowed([same], [lostUnknown], [hunk])).toEqual([same]);
-    expect(withoutNarrowed([unknown], [was], [hunk])).toEqual([unknown]);
+    expect(narrowed([unknown], [lostUnknown], [hunk])).toEqual([]);
+    expect(narrowed([same], [lostUnknown], [hunk])).toEqual([]);
+    expect(narrowed([unknown], [was], [hunk])).toEqual([]);
   });
 
   it('each marker carries the text before it, from the first line of its comment or attribute list (Rulings PF37, PF38)', async () => {
@@ -1339,7 +1336,7 @@ describe('markers kept on an edited line or moved (Ruling PF47)', () => {
     expect(edited).toMatchObject({
       ruleId: 'suppression-added',
       location: { path: 'src/a.ts', startLine: 2 },
-      message: 'This change edits a line that a marker hides findings: `gitleaks:allow`.',
+      message: 'This change edits a line where a marker hides findings: `gitleaks:allow`.',
     });
     const moved = suppressionFinding('src/a.ts', [], known, { moved: [marker('noqa', 4)] });
     expect(moved?.message).toBe(
@@ -1349,7 +1346,7 @@ describe('markers kept on an edited line or moved (Ruling PF47)', () => {
       edited: [marker('pragma: no cover', 1, 'comment', 'coverage')],
     });
     expect(cover?.message).toBe(
-      'This change edits a line that a comment hides lines from coverage: `pragma: no cover`.',
+      'This change edits a line where a comment hides lines from coverage: `pragma: no cover`.',
     );
     expect(suppressionFinding('src/a.ts', [], known, { edited: [], moved: [] })).toBeNull();
   });
@@ -1362,7 +1359,7 @@ describe('markers kept on an edited line or moved (Ruling PF47)', () => {
     expect(finding).toMatchObject({
       location: { path: 'src/a.ts', startLine: 7 },
       message:
-        'This change adds a comment that hides findings: `NOSONAR`. This change edits lines that 2 markers hide findings: `noqa` (2). This change moves a marker that hides findings onto another line: `gitleaks:allow`.',
+        'This change adds a comment that hides findings: `NOSONAR`. This change edits lines where 2 markers hide findings: `noqa` (2). This change moves a marker that hides findings onto another line: `gitleaks:allow`.',
     });
     const two = suppressionFinding('src/a.ts', [], known, {
       moved: [marker('noqa', 3), marker('NOSONAR', 8)],
@@ -1380,14 +1377,5 @@ describe('markers kept on an edited line or moved (Ruling PF47)', () => {
     expect(new Set([added?.lineHash, edited?.lineHash, moved?.lineHash]).size).toBe(3);
     const lower = suppressionFinding('src/a.ts', [], known, { edited: [marker('noqa', 9)] });
     expect(lower?.lineHash).toBe(edited?.lineHash);
-  });
-
-  it('pairs each gained marker with the removed marker that covers it in place', () => {
-    const hunk = { oldStart: 4, oldCount: 1, newStart: 4, newCount: 2 };
-    const was = marker('nolint:errcheck,gosec', 4);
-    const narrower = marker('nolint:errcheck', 4);
-    expect(narrowings([marker('nolint:gosec', 5), narrower], [was], [hunk])).toEqual(
-      new Map([[narrower, was]]),
-    );
   });
 });
