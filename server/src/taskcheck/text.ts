@@ -154,6 +154,50 @@ function entityAt(source: string, start: number): { text: string; end: number } 
 const SCRIPT_END = /<\/script/gi;
 const STYLE_END = /<\/style/gi;
 
+/** The end of a comment, doctype or processing instruction at `start`; undefined for any other `<`. */
+function specialEnd(source: string, start: number): number | undefined {
+  if (source.startsWith('<!--', start)) {
+    const close = source.indexOf('-->', start + 4);
+    return close === -1 ? -1 : close + 3;
+  }
+  const second = source[start + 1] ?? '';
+  if (second === '!' || second === '?') {
+    const close = source.indexOf('>', start + 2);
+    return close === -1 ? -1 : close + 1;
+  }
+  return undefined;
+}
+
+const isAsciiLetter = (code: number): boolean =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+
+/** The end of a script or style element, whose body is not markup; -1 when it is never closed. */
+function rawTextEnd(source: string, name: string, openEnd: number): number {
+  const pattern = name === 'script' ? SCRIPT_END : STYLE_END;
+  pattern.lastIndex = openEnd + 1;
+  const end = pattern.exec(source);
+  if (end === null) return -1;
+  const endClose = source.indexOf('>', end.index);
+  return endClose === -1 ? -1 : endClose + 1;
+}
+
+/** What a tag adds to the text: a line break, a space, or a list bullet. */
+function emitTagText(
+  name: string,
+  closing: boolean,
+  emit: (piece: string) => void,
+  lineBreak: () => void,
+  lastChar: () => string,
+): void {
+  if (name === 'br' && !closing) lineBreak();
+  else if (closing && BLOCK_END_TAGS.has(name)) lineBreak();
+  else if (closing && (name === 'td' || name === 'th')) emit(' ');
+  else if (!closing && name === 'li') {
+    if (lastChar() !== '' && lastChar() !== '\n') lineBreak();
+    emit('- ');
+  }
+}
+
 /**
  * Handles the `<` at `start`. Returns the index after what it consumed, `start` when the `<` is
  * plain text, or -1 when the rest of the input is dropped (no closing `>`, or an unclosed script,
@@ -166,40 +210,20 @@ function tagAt(
   lineBreak: () => void,
   lastChar: () => string,
 ): number {
-  const second = source[start + 1] ?? '';
-  if (source.startsWith('<!--', start)) {
-    const close = source.indexOf('-->', start + 4);
-    return close === -1 ? -1 : close + 3;
-  }
-  if (second === '!' || second === '?') {
-    const close = source.indexOf('>', start + 2);
-    return close === -1 ? -1 : close + 1;
-  }
-  const closing = second === '/';
+  const special = specialEnd(source, start);
+  if (special !== undefined) return special;
+  const closing = source[start + 1] === '/';
   const nameStart = start + (closing ? 2 : 1);
-  const first = source.charCodeAt(nameStart);
-  if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122))) return start;
+  if (!isAsciiLetter(source.charCodeAt(nameStart))) return start;
   let nameEnd = nameStart + 1;
   while (nameEnd < source.length && /[A-Za-z0-9]/.test(source.charAt(nameEnd))) nameEnd += 1;
   const name = source.slice(nameStart, nameEnd).toLowerCase();
   const close = source.indexOf('>', nameEnd);
   if (close === -1) return -1;
   const selfClosed = source[close - 1] === '/';
-
   if (!closing && !selfClosed && (name === 'script' || name === 'style')) {
-    const pattern = name === 'script' ? SCRIPT_END : STYLE_END;
-    pattern.lastIndex = close + 1;
-    const end = pattern.exec(source);
-    if (end === null) return -1;
-    const endClose = source.indexOf('>', end.index);
-    return endClose === -1 ? -1 : endClose + 1;
+    return rawTextEnd(source, name, close);
   }
-  if (name === 'br' && !closing) lineBreak();
-  else if (closing && BLOCK_END_TAGS.has(name)) lineBreak();
-  else if (closing && (name === 'td' || name === 'th')) emit(' ');
-  else if (!closing && name === 'li') {
-    if (lastChar() !== '' && lastChar() !== '\n') lineBreak();
-    emit('- ');
-  }
+  emitTagText(name, closing, emit, lineBreak, lastChar);
   return close + 1;
 }
