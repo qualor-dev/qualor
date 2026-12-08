@@ -95,6 +95,15 @@ function isAssertion(call: Node): boolean {
     : head === 'assert';
 }
 
+/** The object a statement `<object>.skip()` calls skip on; null for any other statement. */
+function skippedObject(statement: Node): Node | null {
+  const call = statement.type === 'expression_statement' ? statement.namedChildren[0] : undefined;
+  const fn = call?.type === 'call_expression' ? call.childForFieldName('function') : null;
+  if (fn?.type !== 'member_expression') return null;
+  if (fn.childForFieldName('property')?.text !== 'skip') return null;
+  return fn.childForFieldName('object');
+}
+
 /**
  * A skip call that is a direct statement of the callback body: `this.skip()` in a `function`
  * (Mocha) or `<p>.skip()` with `<p>` the first parameter (Vitest's context, node:test's `t`).
@@ -109,11 +118,7 @@ function skipCallOf(callback: Node, body: Node): string | null {
   const context = first?.type === 'identifier' ? first.text : null;
   const allowThis = callback.type !== 'arrow_function';
   for (const statement of body.namedChildren) {
-    const call = statement.type === 'expression_statement' ? statement.namedChildren[0] : undefined;
-    const fn = call?.type === 'call_expression' ? call.childForFieldName('function') : null;
-    if (call === undefined || fn === null || fn.type !== 'member_expression') continue;
-    if (fn.childForFieldName('property')?.text !== 'skip') continue;
-    const object = fn.childForFieldName('object');
+    const object = skippedObject(statement);
     if (object === null) continue;
     if (
       (object.type === 'this' && allowThis) ||
@@ -126,8 +131,8 @@ function skipCallOf(callback: Node, body: Node): string | null {
 }
 
 /**
- * Modifiers that switch a test off, in the order a marker is named. `todo` with a callback keeps
- * the test from running (Ruling V30). `fails` is Vitest's and `failing` Jest's: a test expected to
+ * Modifiers that switch a test off, in the order a marker is named. The to-do modifier with a
+ * callback keeps the test from running (Ruling V30). `fails` is Vitest's and `failing` Jest's: a test expected to
  * fail, like Python's `xfail`.
  */
 const SKIP_MODIFIERS = ['skip', 'todo', 'skipIf', 'runIf', 'fails', 'failing'];
@@ -168,8 +173,8 @@ function keyOf(property: Node): string | null {
 }
 
 /**
- * The options objects before the callback (node:test, Vitest): `skip` or `todo` switches the test
- * off unless its value is off as written; `only: true` counts as `.only`.
+ * The options objects before the callback (node:test, Vitest): `skip` or the to-do option switches
+ * the test off unless its value is off as written; `only: true` counts as `.only`.
  */
 function optionsMarker(
   options: readonly Node[],
@@ -204,49 +209,84 @@ function markerOf(
   };
 }
 
+/** A call that opens a suite or a test: what it calls and with which arguments. */
+interface CallHead {
+  fn: Node | null;
+  args: Node;
+  callee: Callee;
+  kind: 'suite' | 'test';
+  title: Node;
+  /** The options objects between the title and the callback. */
+  options: Node[];
+  callback: Node | undefined;
+}
+
+const kindOfBase = (base: string): 'suite' | 'test' | null => {
+  if (SUITES.has(base)) return 'suite';
+  return TESTS.has(base) ? 'test' : null;
+};
+
+/** The parts of a suite or test call; null for any other call, and for a placeholder. */
+function callHead(call: Node): CallHead | null {
+  const fn = call.childForFieldName('function');
+  const args = call.childForFieldName('arguments');
+  const callee = fn === null ? null : calleeOf(fn);
+  if (callee === null || args === null) return null;
+  const kind = kindOfBase(callee.base);
+  const [title, ...rest] = args.namedChildren;
+  if (kind === null || title === undefined || args.type !== 'arguments') return null;
+  const at = rest.findIndex((a) => CALLBACKS.has(a.type));
+  const callback = at < 0 ? undefined : rest[at];
+  if (kind === 'suite' && callback === undefined) return null;
+  // A test with its title alone is a placeholder (the to-do modifier of Vitest and Jest), not a test.
+  if (kind === 'test' && rest.length === 0) return null;
+  return { fn, args, callee, kind, title, options: at < 0 ? rest : rest.slice(0, at), callback };
+}
+
 export function extractEcmascript(root: Node, text: string): TestUnit[] {
   const units: TestUnit[] = [];
   const underOnly: boolean[] = [];
   let hasOnly = false;
 
-  const readCall = (call: Node, ctx: Context): Visit<Context>[] | undefined => {
-    const fn = call.childForFieldName('function');
-    const args = call.childForFieldName('arguments');
-    const callee = fn === null ? null : calleeOf(fn);
-    if (callee === null || args === null) return undefined;
-    const kind = SUITES.has(callee.base) ? 'suite' : TESTS.has(callee.base) ? 'test' : null;
-    const [title, ...rest] = args.namedChildren;
-    if (kind === null || title === undefined || args.type !== 'arguments') return undefined;
-    const at = rest.findIndex((a) => CALLBACKS.has(a.type));
-    const callback = at < 0 ? undefined : rest[at];
-    if (kind === 'suite' && callback === undefined) return undefined;
-    // A test with its title alone is a placeholder (`it.todo('later')`), not a test.
-    if (kind === 'test' && rest.length === 0) return undefined;
+  /** Starts the unit of a test call and returns the context of its callback. */
+  const startTest = (
+    head: CallHead,
+    call: Node,
+    own: string,
+    marker: { skip: string | null },
+    ctx: Context,
+    only: boolean,
+  ): Context => {
+    const { callback } = head;
+    const body = callback?.childForFieldName('body') ?? null;
+    const called = callback === undefined || body === null ? null : skipCallOf(callback, body);
+    const unit: TestUnit = {
+      name: [...ctx.names, own].join(SEPARATOR),
+      leaf: own,
+      line: call.startPosition.row + 1,
+      endLine: call.endPosition.row + 1,
+      skip: marker.skip ?? called ?? ctx.skip,
+      assertions: 0,
+      body: body === null ? [] : bodyLines(sourceOf(text, body), body.type === 'statement_block'),
+    };
+    units.push(unit);
+    underOnly.push(only);
+    return { ...ctx, skip: unit.skip, only, test: unit };
+  };
 
-    const marker = markerOf(callee, at < 0 ? rest : rest.slice(0, at), text);
+  const readCall = (call: Node, ctx: Context): Visit<Context>[] | undefined => {
+    const head = callHead(call);
+    if (head === null) return undefined;
+    const { fn, args, callee, kind, title, callback } = head;
+    const marker = markerOf(callee, head.options, text);
     const own = titleOf(text, title);
     const skip = marker.skip ?? ctx.skip;
     const only = ctx.only || marker.only;
     hasOnly ||= marker.only;
-    let inner: Context;
-    if (kind === 'suite') {
-      inner = { names: [...ctx.names, own], skip, only, test: null };
-    } else {
-      const body = callback?.childForFieldName('body') ?? null;
-      const called = callback === undefined || body === null ? null : skipCallOf(callback, body);
-      const unit: TestUnit = {
-        name: [...ctx.names, own].join(SEPARATOR),
-        leaf: own,
-        line: call.startPosition.row + 1,
-        endLine: call.endPosition.row + 1,
-        skip: marker.skip ?? called ?? ctx.skip,
-        assertions: 0,
-        body: body === null ? [] : bodyLines(sourceOf(text, body), body.type === 'statement_block'),
-      };
-      units.push(unit);
-      underOnly.push(only);
-      inner = { ...ctx, skip: unit.skip, only, test: unit };
-    }
+    const inner: Context =
+      kind === 'suite'
+        ? { names: [...ctx.names, own], skip, only, test: null }
+        : startTest(head, call, own, marker, ctx, only);
     const children: Visit<Context>[] = [];
     if (fn !== null) children.push({ node: fn, ctx });
     for (const arg of args.namedChildren)

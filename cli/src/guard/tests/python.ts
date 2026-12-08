@@ -49,19 +49,22 @@ function markerOfDecorators(decorated: Node): string | null {
 /** A module-level `pytestmark = pytest.mark.skip` (also in a list or tuple): its marker. */
 function pytestmarkOf(root: Node): string | null {
   for (const statement of root.namedChildren) {
-    const assignment =
-      statement.type === 'expression_statement' ? statement.namedChildren[0] : null;
-    if (assignment?.type !== 'assignment') continue;
-    if (assignment.childForFieldName('left')?.text !== 'pytestmark') continue;
-    const right = assignment.childForFieldName('right');
-    if (right === null) continue;
-    const items = right.type === 'list' || right.type === 'tuple' ? right.namedChildren : [right];
-    for (const item of items) {
+    for (const item of pytestmarkItems(statement)) {
       const marker = markerOfExpression(item);
       if (marker !== null) return marker;
     }
   }
   return null;
+}
+
+/** The marks a statement assigns to `pytestmark`: the items of a list or tuple, else the value. */
+function pytestmarkItems(statement: Node): Node[] {
+  const assignment = statement.type === 'expression_statement' ? statement.namedChildren[0] : null;
+  if (assignment?.type !== 'assignment') return [];
+  if (assignment.childForFieldName('left')?.text !== 'pytestmark') return [];
+  const right = assignment.childForFieldName('right');
+  if (right === null) return [];
+  return right.type === 'list' || right.type === 'tuple' ? right.namedChildren : [right];
 }
 
 function qualifiesAsClass(cls: Node): boolean {
@@ -70,7 +73,7 @@ function qualifiesAsClass(cls: Node): boolean {
   const bases = cls.childForFieldName('superclasses');
   return (bases?.namedChildren ?? []).some((base) => {
     const dotted = dottedName(base);
-    return dotted !== null && dotted.endsWith('TestCase');
+    return dotted?.endsWith('TestCase') === true;
   });
 }
 
