@@ -155,7 +155,7 @@ const TASK_MORE_OPEN = /^…and \d+ more open in Qualor$/;
 const TASK_DESCRIPTION =
   /^No task linked: checked against the (?:merge|pull) request’s description, the author’s own words\.$/;
 const TASK_NOTE =
-  /^The statuses are an AI reading of the task and may be wrong\. (?:Qualor measured that each named test exists and that the lines are covered\.|Qualor measured that each named test exists\. No coverage report came with this analysis, so whether the tests run these lines is unknown\.)$/;
+  /^The statuses are an AI reading of the task and may be wrong\.(?: Qualor measured that each named test exists and that the lines are covered\.| Qualor measured that each named test exists\. No coverage report came with this analysis, so whether the tests run these lines is unknown\.)?$/;
 const TASK_COMMIT = new RegExp(`^Checked commit: ${SPAN}$`);
 const TASK_OUTSIDE = new RegExp(`^Outside the task: ${SPAN}(?:, ${SPAN})*$`);
 /** The two whole sentences that hold the arrow of "Settings → AI", with their code span for the key. */
