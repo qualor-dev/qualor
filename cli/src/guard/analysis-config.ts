@@ -513,6 +513,130 @@ function configFileOf(config: QualorConfig, id: AnalyzerId): string | null {
   return typeof value === 'string' && value !== 'qualor-default' ? value : null;
 }
 
+/** One side of a scan as `analyzerConfigFiles` reads it: its configuration and its files. */
+interface ListedSide {
+  config: QualorConfig;
+  exists(path: string): boolean;
+}
+
+/** What a lister reads, and the entries it adds the files of one analyzer to, in order. */
+interface Listing {
+  /** The merge base's side first, when it has a configuration, then the head's. */
+  sides: readonly ListedSide[];
+  /** Whether the merge base has a configuration. */
+  hasBase: boolean;
+  existsAtBase(path: string): boolean;
+  gitleaksFiles: readonly string[];
+  entries: Set<string>;
+}
+
+/** Adds a configured path as its repository entry; nothing for none or one outside the repository. */
+function putEntry(entries: Set<string>, raw: string | null | undefined): void {
+  const entry = raw === null || raw === undefined ? null : repoEntry(raw);
+  if (entry !== null) entries.add(entry);
+}
+
+const firstOf = (list: readonly string[], exists: (p: string) => boolean) =>
+  list.find((p) => exists(p));
+
+/** ESLint: its `configFile`, else the first root configuration, else package.json. */
+function eslintEntries({ sides, entries }: Listing): void {
+  for (const { config, exists } of sides) {
+    putEntry(
+      entries,
+      configFileOf(config, 'eslint') ??
+        firstOf([...FLAT_CONFIGS, ...LEGACY_CONFIGS], exists) ??
+        'package.json',
+    );
+  }
+}
+
+/** Gitleaks: the files the scan hands it, and the root files of the merge base. */
+function gitleaksEntries({ hasBase, existsAtBase, gitleaksFiles, entries }: Listing): void {
+  for (const f of gitleaksFiles) entries.add(f);
+  for (const f of ['.gitleaks.toml', '.gitleaksignore']) {
+    if (hasBase && existsAtBase(f)) entries.add(f);
+  }
+}
+
+/**
+ * stylelint: its `configFile`, else the first root configuration and package.json, nothing of the
+ * two under qualor-default; and .stylelintignore.
+ */
+function stylelintEntries({ sides, entries }: Listing): void {
+  for (const { config, exists } of sides) {
+    if (usesQualorDefault(config, 'stylelint')) continue;
+    const own = configFileOf(config, 'stylelint');
+    if (own !== null) putEntry(entries, own);
+    else {
+      putEntry(
+        entries,
+        firstOf(
+          STYLELINT_CONFIG_FILES.filter((f) => f !== 'package.json'),
+          exists,
+        ),
+      );
+      putEntry(entries, 'package.json');
+    }
+  }
+  entries.add('.stylelintignore');
+}
+
+/** An analyzer that reads its `configFile`, else `rootFile`, and neither under qualor-default. */
+function ownOrRootEntry(id: AnalyzerId, rootFile: string): (listing: Listing) => void {
+  return ({ sides, entries }) => {
+    for (const { config } of sides) {
+      if (!usesQualorDefault(config, id)) putEntry(entries, configFileOf(config, id) ?? rootFile);
+    }
+  };
+}
+
+/** detekt: its `configFile`, else the first of its root candidates. */
+function detektEntries({ sides, entries }: Listing): void {
+  for (const { config, exists } of sides) {
+    putEntry(entries, configFileOf(config, 'detekt') ?? firstOf(DETEKT_CONFIG_CANDIDATES, exists));
+  }
+}
+
+/** An analyzer that loads the same entries whatever its configuration. */
+function fixedEntries(...fixed: string[]): (listing: Listing) => void {
+  return ({ entries }) => {
+    for (const entry of fixed) entries.add(entry);
+  };
+}
+
+/** Semgrep: .semgrepignore and the configurations of the repository it is given. */
+function semgrepEntries({ sides, entries }: Listing): void {
+  entries.add('.semgrepignore');
+  for (const { config } of sides) {
+    for (const c of config.analyzers.semgrep.configs) {
+      if (c !== 'qualor-default') putEntry(entries, c);
+    }
+  }
+}
+
+/** PMD: the rulesets of the repository it is given. */
+function pmdEntries({ sides, entries }: Listing): void {
+  for (const { config } of sides) {
+    for (const r of config.analyzers.pmd.rulesets) if (r !== 'qualor-default') putEntry(entries, r);
+  }
+}
+
+/** How each analyzer that loads files of the repository lists them; the others load none. */
+const ENTRY_LISTERS: Partial<Record<AnalyzerId, (listing: Listing) => void>> = {
+  eslint: eslintEntries,
+  gitleaks: gitleaksEntries,
+  stylelint: stylelintEntries,
+  htmlhint: ownOrRootEntry('htmlhint', '.htmlhintrc'),
+  detekt: detektEntries,
+  swiftlint: ownOrRootEntry('swiftlint', '.swiftlint.yml'),
+  'clang-tidy': ownOrRootEntry('clang-tidy', '.clang-tidy'),
+  roslyn: fixedEntries('**/.editorconfig', '**/.globalconfig'),
+  staticcheck: fixedEntries('**/staticcheck.conf'),
+  semgrep: semgrepEntries,
+  pmd: pmdEntries,
+};
+
 /** Engine id → the repository paths it loads at the base or the head (`**\/<name>` is every such file). */
 export function analyzerConfigFiles(input: {
   configs: GuardConfigs;
@@ -521,96 +645,23 @@ export function analyzerConfigFiles(input: {
   existsAtHead(path: string): boolean;
   gitleaksFiles: readonly string[];
 }): Map<string, string[]> {
-  const sides = [
-    ...(input.configs.base === null
-      ? []
-      : [{ config: input.configs.base.config, exists: input.existsAtBase }]),
+  const base = input.configs.base;
+  const sides: ListedSide[] = [
+    ...(base === null ? [] : [{ config: base.config, exists: input.existsAtBase }]),
     { config: input.configs.head.config, exists: input.existsAtHead },
   ];
   const out = new Map<string, string[]>();
   for (const id of ANALYZER_IDS) {
-    if (!input.ranEngines.has(id)) continue;
+    const lister = ENTRY_LISTERS[id];
+    if (!input.ranEngines.has(id) || lister === undefined) continue;
     const entries = new Set<string>();
-    const put = (raw: string | null | undefined) => {
-      const entry = raw === null || raw === undefined ? null : repoEntry(raw);
-      if (entry !== null) entries.add(entry);
-    };
-    const configFile = (config: QualorConfig) => configFileOf(config, id);
-    const putConfig = (config: QualorConfig, fallback: string) => {
-      if (!usesQualorDefault(config, id)) put(configFile(config) ?? fallback);
-    };
-    const firstOf = (list: readonly string[], exists: (p: string) => boolean) =>
-      list.find((p) => exists(p));
-    switch (id) {
-      case 'eslint':
-        for (const { config, exists } of sides) {
-          const own = configFile(config);
-          if (own !== null) put(own);
-          else {
-            const found = firstOf([...FLAT_CONFIGS, ...LEGACY_CONFIGS], exists);
-            put(found ?? 'package.json');
-          }
-        }
-        break;
-      case 'gitleaks':
-        for (const f of input.gitleaksFiles) entries.add(f);
-        for (const f of ['.gitleaks.toml', '.gitleaksignore']) {
-          if (input.configs.base !== null && input.existsAtBase(f)) entries.add(f);
-        }
-        break;
-      case 'stylelint':
-        for (const { config, exists } of sides) {
-          if (usesQualorDefault(config, id)) continue;
-          const own = configFile(config);
-          if (own !== null) put(own);
-          else {
-            put(
-              firstOf(
-                STYLELINT_CONFIG_FILES.filter((f) => f !== 'package.json'),
-                exists,
-              ),
-            );
-            put('package.json');
-          }
-        }
-        entries.add('.stylelintignore');
-        break;
-      case 'htmlhint':
-        for (const { config } of sides) putConfig(config, '.htmlhintrc');
-        break;
-      case 'detekt':
-        for (const { config, exists } of sides) {
-          const own = configFile(config);
-          if (own !== null) put(own);
-          else put(firstOf(DETEKT_CONFIG_CANDIDATES, exists));
-        }
-        break;
-      case 'swiftlint':
-        for (const { config } of sides) putConfig(config, '.swiftlint.yml');
-        break;
-      case 'clang-tidy':
-        for (const { config } of sides) putConfig(config, '.clang-tidy');
-        break;
-      case 'roslyn':
-        entries.add('**/.editorconfig').add('**/.globalconfig');
-        break;
-      case 'staticcheck':
-        entries.add('**/staticcheck.conf');
-        break;
-      case 'semgrep':
-        entries.add('.semgrepignore');
-        for (const { config } of sides) {
-          for (const c of config.analyzers.semgrep.configs) if (c !== 'qualor-default') put(c);
-        }
-        break;
-      case 'pmd':
-        for (const { config } of sides) {
-          for (const r of config.analyzers.pmd.rulesets) if (r !== 'qualor-default') put(r);
-        }
-        break;
-      default:
-        break;
-    }
+    lister({
+      sides,
+      hasBase: base !== null,
+      existsAtBase: input.existsAtBase,
+      gitleaksFiles: input.gitleaksFiles,
+      entries,
+    });
     if (entries.size > 0) out.set(id, [...entries]);
   }
   return out;
