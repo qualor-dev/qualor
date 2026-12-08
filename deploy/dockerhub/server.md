@@ -1,14 +1,15 @@
 # qualor/server
 
-Short description: Self-hosted code quality, AI review and dependency vulnerability tracking. SonarQube alternative.
+Short description: Self-hosted quality server: gates, security, AI review, task checks. SonarQube alternative
 
 Categories: Developer tools, Integration & delivery, Security
 
 ## Overview
 
-**Code quality, AI code review and dependency vulnerability tracking in one self-hosted server.**
+**The self-hosted quality server: code quality, AI code review, task checks and dependency vulnerability tracking in one server.**
 
-Qualor is an open-source, self-hosted SonarQube alternative for GitLab, GitHub and Azure DevOps. It
+Qualor is an open-source, self-hosted quality server for code people and AI agents write, and a
+SonarQube alternative, for GitLab, GitHub and Azure DevOps. It
 runs the analyzers you already trust, follows every issue across commits, and fails the merge
 request that makes the code worse. An AI reviewer comments on the same merge requests, on a model
 you choose. The server keeps checking the dependencies of your branches and releases for new
@@ -17,6 +18,10 @@ vulnerabilities. MIT licensed, with no limit on lines, users or projects.
 - **An AI reviewer on your own model.** It reads the change and the files it needs, and comments in
   threads with suggested changes you apply in one click. It answers replies. Any OpenAI-compatible
   or Anthropic model, hosted with your key or local. Off by default, in every edition.
+- **Task check.** It shows which requirements of the linked task a change implements and tests.
+  Off by default, and it never counts in the quality gate.
+- **Test protection.** A change that switches off tests, silences findings or narrows the analysis
+  fails the gate until a person accepts it.
 - **Vulnerabilities found without a scan.** The main branch, chosen branches and released versions
   keep their dependency lists. The server keeps its own copy of the Trivy vulnerability database
   fresh, from the official source, a mirror or an uploaded file, and re-checks the lists against

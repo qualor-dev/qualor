@@ -1,14 +1,15 @@
 # qualor/qualor
 
-Short description: Helm chart for Qualor: code quality, AI review, vulnerability tracking. SonarQube alternative
+Short description: Helm chart for Qualor, the self-hosted quality server. SonarQube alternative
 
 Categories: Developer tools, Integration & delivery, Security
 
 ## Overview
 
-The Helm chart of [Qualor](https://qualor.dev): code quality, AI code review and dependency
-vulnerability tracking in one self-hosted server, an open-source SonarQube alternative with no
-lines-of-code licence. It runs the [`qualor/server`](https://hub.docker.com/r/qualor/server)
+The Helm chart of [Qualor](https://qualor.dev): the self-hosted quality server for code
+people and AI agents write: code quality, AI code review, task checks and dependency vulnerability
+tracking in one server, an open-source SonarQube alternative with no lines-of-code licence. It runs
+the [`qualor/server`](https://hub.docker.com/r/qualor/server)
 image, and its version is the server's version. It needs Kubernetes 1.29 or later and a default
 StorageClass.
 
