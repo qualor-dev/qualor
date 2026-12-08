@@ -19,15 +19,31 @@ export function missingKeys(
   skip: ReadonlySet<string> = new Set(),
   path = '',
 ): string[] {
-  if (Array.isArray(shape)) {
-    if (!Array.isArray(answer)) return [path === '' ? '(array)' : path];
-    const [first] = shape as unknown[];
-    const [real] = answer as unknown[];
-    if (first === undefined || real === undefined) return [];
-    return missingKeys(first, real, skip, `${path}[]`);
-  }
+  if (Array.isArray(shape)) return missingInArray(shape as unknown[], answer, skip, path);
   if (!isObject(shape)) return [];
   if (!isObject(answer)) return [path === '' ? '(object)' : path];
+  return missingInObject(shape, answer, skip, path);
+}
+
+function missingInArray(
+  shape: readonly unknown[],
+  answer: unknown,
+  skip: ReadonlySet<string>,
+  path: string,
+): string[] {
+  if (!Array.isArray(answer)) return [path === '' ? '(array)' : path];
+  const [first] = shape;
+  const [real] = answer as unknown[];
+  if (first === undefined || real === undefined) return [];
+  return missingKeys(first, real, skip, `${path}[]`);
+}
+
+function missingInObject(
+  shape: Record<string, unknown>,
+  answer: Record<string, unknown>,
+  skip: ReadonlySet<string>,
+  path: string,
+): string[] {
   const missing: string[] = [];
   for (const key of Object.keys(shape)) {
     const here = path === '' ? key : `${path}.${key}`;
