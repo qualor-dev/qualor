@@ -35,6 +35,56 @@ async function asAdmin(
   }
 }
 
+/** The AI review PUT (not the Task check one, whose address goes on from it). */
+const isReviewPut = (request: { method(): string; url(): string }): boolean =>
+  request.method() === 'PUT' && /\/ai\/review$/.test(new URL(request.url()).pathname);
+
+/** The Task check PUT that a ticked Confirm sends after the AI review one. */
+const isTaskCheckPut = (request: { method(): string; url(): string }): boolean =>
+  request.method() === 'PUT' && /\/ai\/review\/task-check$/.test(new URL(request.url()).pathname);
+
+/**
+ * Puts the Default organisation's AI review and Task check back off through the API, as the seed
+ * has them, whatever a test did: a failure midway must never leave them on in the shared e2e
+ * database, where the AI provider specs would find the consent and ask for it again. The consent
+ * stays stored, as a switch-off leaves it.
+ */
+async function switchEverythingOff(admin: APIRequestContext): Promise<void> {
+  const me = (await (await admin.get('/api/v0/auth/me')).json()) as { csrfToken: string };
+  const headers = { 'x-qualor-csrf': me.csrfToken };
+  const orgs = (await (await admin.get('/api/v0/organizations')).json()) as {
+    items: { id: string; name: string }[];
+  };
+  const id = (orgs.items.find((o) => o.name === 'Default') ?? orgs.items[0]!).id;
+  const url = `/api/v0/organizations/${id}/ai/review`;
+  const stored = (await (await admin.get(url)).json()) as {
+    enabled: boolean;
+    scope: string;
+    projectIds: string[];
+    budgets: object;
+    taskCheck: { enabled: boolean; jiraProjects: { id: string; key: string }[] | null };
+  };
+  if (stored.taskCheck.enabled) {
+    const off = await admin.put(`${url}/task-check`, {
+      headers,
+      data: { enabled: false, jiraProjects: stored.taskCheck.jiraProjects },
+    });
+    expect(off.status(), await off.text()).toBe(200);
+  }
+  if (stored.enabled) {
+    const off = await admin.put(url, {
+      headers,
+      data: {
+        enabled: false,
+        scope: stored.scope,
+        projectIds: stored.projectIds,
+        budgets: stored.budgets,
+      },
+    });
+    expect(off.status(), await off.text()).toBe(200);
+  }
+}
+
 /** Payments API's or Web Shop's settings, through the project's own tabs. */
 async function openProjectSettings(page: Page, name: string): Promise<void> {
   await page.goto('/projects');
@@ -70,14 +120,20 @@ async function switchOff(page: Page): Promise<void> {
 test.describe('as people other than the instance admin', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
+  // A failure midway, a timeout too, must never leave AI review or Task check on in the shared e2e
+  // database: the specs after this one (ai.spec.ts, the project specs) start from both off.
+  test.afterEach(async ({ playwright, baseURL }) => {
+    await asAdmin(playwright.request, baseURL, switchEverythingOff);
+  });
+
   test('an organisation admin switches AI review on with the button and finds it saved after a reload', async ({
     page,
   }) => {
     const puts: string[] = [];
+    const taskCheckPuts: string[] = [];
     page.on('request', (request) => {
-      if (request.method() === 'PUT' && request.url().includes('/ai/review')) {
-        puts.push(request.postData() ?? '');
-      }
+      if (isReviewPut(request)) puts.push(request.postData() ?? '');
+      if (isTaskCheckPut(request)) taskCheckPuts.push(request.postData() ?? '');
     });
     await signIn(page, OLGA);
 
@@ -156,6 +212,10 @@ test.describe('as people other than the instance admin', () => {
     await test.step('Confirm acknowledges the host and model the dialog named', async () => {
       await switchOn.click();
       await expect(dialog).toBeVisible();
+      // Task check goes on with the same Confirm: its tick is set from the start (spec §7.9).
+      await expect(
+        dialog.getByRole('checkbox', { name: 'Also switch on Task check' }),
+      ).toBeChecked();
       await confirm.click();
       await expect(dialog).toBeHidden();
       await expect(reviewState(page)).toHaveText('On');
@@ -168,6 +228,17 @@ test.describe('as people other than the instance admin', () => {
       expect(sent.enabled).toBe(true);
       expect(sent.acknowledgeDataSharing.host).toMatch(/^127\.0\.0\.1:\d+$/);
       expect(sent.acknowledgeDataSharing.model).toBe('fake-model');
+      // The second PUT, after the first one's answer: Task check on, no Jira project chosen yet,
+      // the same provider acknowledged.
+      await expect.poll(() => taskCheckPuts.length).toBe(1);
+      const sentTaskCheck = JSON.parse(taskCheckPuts[0]!) as {
+        enabled: boolean;
+        jiraProjects: unknown;
+        acknowledgeDataSharing: { host: string; model: string };
+      };
+      expect(sentTaskCheck.enabled).toBe(true);
+      expect(sentTaskCheck.jiraProjects).toBeNull();
+      expect(sentTaskCheck.acknowledgeDataSharing).toEqual(sent.acknowledgeDataSharing);
       await expect(reviewLine(page).locator('.st-sub')).toHaveText(
         /^Confirmed on \w{3} \d{1,2}, \d{4} \(by you\) for 127\.0\.0\.1:\d+ \(fake-model\)\.$/,
       );
@@ -295,11 +366,11 @@ test.describe('as people other than the instance admin', () => {
       playwright,
       baseURL,
     }) => {
+      // Only the AI review PUTs: this test is about the models its acknowledgement names, and the
+      // Task check PUT that Confirm may send after them is the first test's to pin.
       const puts: string[] = [];
       page.on('request', (request) => {
-        if (request.method() === 'PUT' && request.url().includes('/ai/review')) {
-          puts.push(request.postData() ?? '');
-        }
+        if (isReviewPut(request)) puts.push(request.postData() ?? '');
       });
       // The instance admin gives the strong and the fast tier a model each (the seed has one model).
       await asAdmin(playwright.request, baseURL, (admin) =>

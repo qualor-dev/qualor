@@ -187,7 +187,7 @@ test('the Business plan shows no fix suggestions section, and the status says th
   await expect(page.locator('#fix-suggestions')).toHaveCount(0);
   await expect(page.getByLabel('Post fix suggestions automatically')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'On this page' }).getByRole('link')).toHaveText(
-    ['AI review', 'Assistant'],
+    ['AI review', 'Task check', 'Assistant'],
   );
   await expect(page.getByRole('link', { name: 'Automatic fixes' })).toHaveCount(0);
   await expectAccessible(page);
