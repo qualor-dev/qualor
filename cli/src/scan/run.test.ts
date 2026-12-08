@@ -2066,7 +2066,7 @@ describe('qualor scan: test protection on a merge request', () => {
     const lines: string[] = [];
     const { code, stderr, report } = await mrScan(
       repo,
-      { guardPass: (input) => runGuardPass({ ...input, serverVersion: '0.18.1' }) },
+      { guardPass: (input) => runGuardPass({ ...input, serverVersion: '0.18.0' }) },
       [],
       createLogger('info', (t) => lines.push(t)),
     );
@@ -2079,7 +2079,7 @@ describe('qualor scan: test protection on a merge request', () => {
       }),
     ]);
     expect(lines.filter((l) => l.includes('guard: skipped'))).toEqual([
-      'warn: guard: skipped (the server is older than 0.19)\n',
+      'guard: skipped (the server is older than 0.19)\n',
     ]);
   });
 
@@ -2096,7 +2096,7 @@ describe('qualor scan: test protection on a merge request', () => {
     expect(code, stderr).toBe(0);
     expect(report.engines).toEqual([expect.objectContaining({ id: 'guard', status: 'skipped' })]);
     expect(lines.filter((l) => l.includes('guard: skipped'))).toEqual([
-      "warn: guard: skipped (no merge base: the target branch's history is not in this checkout)\n",
+      "guard: skipped (no merge base: the target branch's history is not in this checkout)\n",
     ]);
   });
 
