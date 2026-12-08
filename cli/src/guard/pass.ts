@@ -49,8 +49,8 @@ import {
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
 import { extractTests, TEST_GRAMMARS } from './tests';
 import {
+  isMissing,
   isUnreadable,
-  NO_TEXT,
   textOrNull,
   textsOf,
   UNREADABLE_WORDS,
@@ -183,7 +183,7 @@ function testFileChange(
   if (change.status === 'T') {
     // A regular file at the head means the base was the link or the submodule: an addition.
     const head = o.headTexts.get(change.path);
-    const regular = change.headRegular ?? (head !== undefined && head !== NO_TEXT.missing);
+    const regular = change.headRegular ?? (head !== undefined && !isMissing(head));
     if (regular) {
       return { change, base: null, head: headSide(), ...of(change.path) };
     }
@@ -217,7 +217,7 @@ function baseTextOf(change: GuardChange, baseTexts: Texts): string | null {
   if (change.status === 'A') return '';
   const read = baseTexts.get(change.from ?? change.path);
   // A type change from a link or a submodule has no base text: compared as an addition (P56).
-  if (change.status === 'T' && read === NO_TEXT.missing) return '';
+  if (change.status === 'T' && isMissing(read)) return '';
   return textOrNull(read);
 }
 

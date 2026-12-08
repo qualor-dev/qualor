@@ -951,6 +951,12 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
         ...extra,
       });
 
+    it('a configFile whose whole text is `missing` is a file like any other, not a missing one', () => {
+      const head = pointing('config/eslint.config.js');
+      const sides = { base: ROOT, head: { ...ROOT, 'config/eslint.config.js': 'missing' } };
+      expect(messages(pointsAt({}, head, sides))).toEqual([]);
+    });
+
     it('a missing file is stated at the line of configFile in qualor.yml, one finding for all analyzers', () => {
       const head = pointing('config/eslint.config.js');
       const found = pointsAt({}, head);

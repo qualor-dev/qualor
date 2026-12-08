@@ -14,7 +14,14 @@ import { globMatcher } from '../discovery/discover';
 import { isIgnored, type IgnoreLayer } from '../discovery/gitignore';
 import { lineOfKey, scopeMatcher, type GuardConfigs } from './config';
 import { guardFinding, listed } from './findings';
-import { isUnreadable, NO_TEXT, textOrNull, type FileText, type GuardChange } from './types';
+import {
+  isMissing,
+  isUnreadable,
+  skipOf,
+  textOrNull,
+  type FileText,
+  type GuardChange,
+} from './types';
 
 /** TC-2 may set this false: the second kind (edits to configuration) can be left out (§8.2). */
 export const GUARD_REPORTS_CONFIG_EDITS = true;
@@ -713,7 +720,8 @@ export function configurationPaths(config: QualorConfig): string[] {
  * UTF-8, or a YAML document that Qualor's plan refuses. A binary file cannot be judged: read.
  */
 function swiftlintVerdict(file: string, read: FileText | undefined): ConfigurationRead {
-  if (read === NO_TEXT.too_large || read === NO_TEXT.not_utf8) return { kind: 'refused', file };
+  const skip = skipOf(read);
+  if (skip === 'too_large' || skip === 'not_utf8') return { kind: 'refused', file };
   const text = textOrNull(read);
   if (text === null) return { kind: 'reads', file };
   const bytes = new TextEncoder().encode(text);
@@ -727,7 +735,7 @@ function swiftlintVerdict(file: string, read: FileText | undefined): Configurati
 /** Whether the side has a file at `p`. */
 function hasFile(text: SideText, p: string): boolean {
   const value = text(p);
-  return value !== undefined && value !== NO_TEXT.missing;
+  return value !== undefined && !isMissing(value);
 }
 
 /** What an analyzer reads through the `configFile` it is given (`own`, as written). */

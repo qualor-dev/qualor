@@ -11,8 +11,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - Test protection mistook a file whose whole text was one of the words it used internally
   (`binary`, `missing`, `too_large`, `not_utf8`, `skipped`, `unreadable`) for a file it could not
   read or did not find. A suppression added to such a file went unreported, a test file got a
-  false "binary" warning, and such a `.gitignore`, `.trivyignore`, `.swiftlint.yml` or
-  `qualor.yml` was not compared.
+  false "binary" warning, and such a `qualor.yml`, ignore file or analyzer configuration was not
+  compared or was taken for a missing one.
 - Test protection took `configFile: default` for `configFile: qualor-default`. A configuration
   file named `default` is now read and compared like any other.
 

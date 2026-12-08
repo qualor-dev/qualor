@@ -25,7 +25,10 @@ export interface NoText {
 
 const noText = (skip: TextSkip): NoText => Object.freeze({ skip });
 
-/** The one value per reason: the readers return these, so `===` tells them apart. */
+/**
+ * The one value per reason, which the readers return. Checks read `skip` (`skipOf`), never the
+ * object's identity, so an equal value built elsewhere means the same.
+ */
 export const NO_TEXT: Readonly<Record<TextSkip, NoText>> = Object.freeze({
   too_large: noText('too_large'),
   binary: noText('binary'),
@@ -44,9 +47,18 @@ export function textOrNull(read: FileText | undefined): string | null {
   return read !== undefined && 'text' in read ? read.text : null;
 }
 
+/** Why a file has no text; null when it was read as text, or not read at all. */
+export function skipOf(read: FileText | undefined): TextSkip | null {
+  return read !== undefined && 'skip' in read ? read.skip : null;
+}
+
+/** Whether the readers found no file at the path: not one they found and could not read. */
+export const isMissing = (read: FileText | undefined): boolean => skipOf(read) === 'missing';
+
 /** Whether a file is there but could not be read: over 2 MiB, binary or not UTF-8. */
 export function isUnreadable(read: FileText | undefined): boolean {
-  return read !== undefined && 'skip' in read && read !== NO_TEXT.missing;
+  const skip = skipOf(read);
+  return skip !== null && skip !== 'missing';
 }
 
 /** The texts of the files read as text, by path; the others are left out. */
