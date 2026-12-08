@@ -129,15 +129,20 @@ async function reconcileSummary(
   return threads;
 }
 
+/** What the summary comment is built from. */
+interface SummaryParts {
+  loaded: Loaded;
+  data: SummaryData;
+  review: Awaited<ReturnType<typeof loadReviewSummary>>;
+  taskCheck: TaskCheckSummaryState | null;
+  pull: AzurePullRequest;
+  inline: Inline;
+  aiNotPosted: readonly DesiredAiIssue[];
+}
+
 function summaryFor(
   deps: DecorationDeps,
-  loaded: Loaded,
-  data: SummaryData,
-  review: Awaited<ReturnType<typeof loadReviewSummary>>,
-  taskCheck: TaskCheckSummaryState | null,
-  pull: AzurePullRequest,
-  inline: Inline,
-  aiNotPosted: readonly DesiredAiIssue[],
+  { loaded, data, review, taskCheck, pull, inline, aiNotPosted }: SummaryParts,
 ): string {
   const head = pull.headSha?.toLowerCase() ?? null;
   return summaryBody({
@@ -404,7 +409,15 @@ async function decorateAzureSteps(
     const data = await summaryData(deps.db, loaded, deps.publicUrl);
     const review = await loadReviewSummary(deps.db, analysis.id, deps.publicUrl);
     const taskCheck = await loadTaskCheckSummary(deps.db, analysis.id);
-    const body = summaryFor(deps, loaded, data, review, taskCheck, pull, inline, aiNotPosted);
+    const body = summaryFor(deps, {
+      loaded,
+      data,
+      review,
+      taskCheck,
+      pull,
+      inline,
+      aiNotPosted,
+    });
     const threads = await attempt(failures, () =>
       reconcileSummary(client, repositoryId, prId, loaded, identity.id, body),
     );
