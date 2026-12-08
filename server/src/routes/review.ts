@@ -209,6 +209,11 @@ const taskCheckBody = z.strictObject({
   }),
 });
 
+/** The entries of a list once per id: the first entry of an id stays. */
+function firstOfEachId<T extends { id: string }>(items: readonly T[]): T[] {
+  return items.filter((item, i) => items.findIndex((other) => other.id === item.id) === i);
+}
+
 const jiraProjectsAnswer = z.object({
   items: z.array(jiraProjectRef),
   mapped: z.array(jiraProjectRef).meta({
@@ -623,12 +628,7 @@ export const reviewRoutes: FastifyPluginAsyncZod<{
           };
         }
         // Each Jira project once, by id: the first entry stays.
-        const jiraProjects =
-          body.jiraProjects === null
-            ? null
-            : body.jiraProjects.filter(
-                (project, i, all) => all.findIndex((p) => p.id === project.id) === i,
-              );
+        const jiraProjects = body.jiraProjects === null ? null : firstOfEachId(body.jiraProjects);
         const next: ReviewSettings = {
           ...current,
           taskCheck: { enabled: body.enabled, consent, jiraProjects },
