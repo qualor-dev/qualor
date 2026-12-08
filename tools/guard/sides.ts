@@ -13,6 +13,8 @@ import {
   configurationRead,
   eslintAskedFor,
   GUARD_REPORTS_CONFIG_EDITS,
+  type AnalyzerId,
+  type ConfigurationRead,
 } from '../../cli/src/guard/analysis-config';
 import { guardConfigs, inScopeUnder } from '../../cli/src/guard/config';
 import {
@@ -79,6 +81,49 @@ export interface HeadEngines {
 }
 
 /**
+ * The analyzers whose `enabled` is not `false` and that, under `auto`, have a file of one of their
+ * languages among `headFiles` (the rule of `notApplicableCapture` in `cli/src/analyzers/runner.ts`).
+ */
+function analyzersRunningOn(config: QualorConfig, headFiles: readonly string[]): Set<string> {
+  const languages = new Set<Language>();
+  for (const file of headFiles) {
+    const { language } = detectLanguage(file, config.languages);
+    if (language !== 'other') languages.add(language);
+  }
+  const ran = new Set<string>();
+  for (const analyzer of builtinAnalyzers()) {
+    const { enabled } = config.analyzers[analyzer.id];
+    if (enabled === false) continue;
+    if (
+      enabled === 'auto' &&
+      analyzer.languages.length > 0 &&
+      !analyzer.languages.some((l) => languages.has(l))
+    ) {
+      continue;
+    }
+    ran.add(analyzer.id);
+  }
+  return ran;
+}
+
+/**
+ * What the preparation of an analyzer under `auto` makes of what it reads at the head: it runs, it
+ * is skipped for its configuration, or it does not run (Ruling V36: an ESLint the head's
+ * `package.json` does not ask for).
+ */
+function preparationOf(
+  id: AnalyzerId,
+  reading: ConfigurationRead,
+  eslint: { major: number | null } | null,
+  env: NodeJS.ProcessEnv,
+): 'runs' | 'skipped' | 'not_run' {
+  if (reading.kind === 'none' || reading.kind === 'refused') return 'skipped';
+  if (id === 'eslint' && eslint === null) return 'not_run';
+  if (reading.kind === 'legacy' && !readsEslintrc(eslint?.major ?? null, env)) return 'skipped';
+  return 'runs';
+}
+
+/**
  * R3: which analyzers ran at the head. An analyzer runs when its `enabled` is not `false` and,
  * under `auto`, the head has a file of one of its languages (the rule of `notApplicableCapture` in
  * `cli/src/analyzers/runner.ts`) and a configuration it reads.
@@ -99,25 +144,8 @@ export async function enginesAt(
   read: (paths: readonly string[]) => Promise<ReadonlyMap<string, FileText>>,
   env: NodeJS.ProcessEnv,
 ): Promise<HeadEngines> {
-  const languages = new Set<Language>();
-  for (const file of headFiles) {
-    const { language } = detectLanguage(file, config.languages);
-    if (language !== 'other') languages.add(language);
-  }
-  const ran = new Set<string>();
+  const ran = analyzersRunningOn(config, headFiles);
   const skippedForConfiguration = new Set<string>();
-  for (const analyzer of builtinAnalyzers()) {
-    const { enabled } = config.analyzers[analyzer.id];
-    if (enabled === false) continue;
-    if (
-      enabled === 'auto' &&
-      analyzer.languages.length > 0 &&
-      !analyzer.languages.some((l) => languages.has(l))
-    ) {
-      continue;
-    }
-    ran.add(analyzer.id);
-  }
   const judged = CONFIG_FILE_ANALYZERS.filter(
     (id) => ran.has(id) && config.analyzers[id].enabled === 'auto',
   );
@@ -128,15 +156,9 @@ export async function enginesAt(
   for (const id of judged) {
     const reading = configurationRead(id, config, text);
     if (reading === null) continue;
-    if (reading.kind === 'none' || reading.kind === 'refused') {
-      ran.delete(id);
-      skippedForConfiguration.add(id);
-    } else if (id === 'eslint' && eslint === null) {
-      ran.delete(id);
-    } else if (reading.kind === 'legacy' && !readsEslintrc(eslint?.major ?? null, env)) {
-      ran.delete(id);
-      skippedForConfiguration.add(id);
-    }
+    const preparation = preparationOf(id, reading, eslint, env);
+    if (preparation !== 'runs') ran.delete(id);
+    if (preparation === 'skipped') skippedForConfiguration.add(id);
   }
   return { ran, skippedForConfiguration };
 }
