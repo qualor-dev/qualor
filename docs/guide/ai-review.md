@@ -331,8 +331,9 @@ When the review did not run or failed, the section says so in one sentence. AI f
 the summary's count of new issues.
 
 The summary ends with a collapsed **Prompt for an AI agent**, to paste into a coding agent. It
-follows the sections, and comes only when there is room. It lists up to 20 open findings. From
-Qualor 0.19 (not released yet), it lists the open rows of
+follows the sections, and comes only when there is room. It lists up to 20 open findings, only
+when the review finished on the newest commit. A review that did not run again on a push lists
+none. From Qualor 0.19 (not released yet), it lists the open rows of
 [Task check](./task-check.md#where-the-result-shows) first.
 
 ### Threads

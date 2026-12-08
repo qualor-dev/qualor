@@ -156,8 +156,10 @@ A row is **open** when it is Done, no test, Partly done or Not found.
   cites reuses that check's requirements and trace, and calls no model. Code checks the reused rows
   again on the new push ([What code checks](#what-code-checks)). A changed task text lists its
   requirements again.
-- **Check again.** It runs the check alone for the newest analysis, with a fresh trace. It runs on
-  a draft merge request and skips a closed one.
+- **Check again.** It redoes the check of the newest analysis: it reads the task, lists the
+  requirements and traces them again. It keeps the requirements of an unchanged task that an earlier
+  done check listed. It runs on a draft merge request and skips a closed one
+  ([Check again](#check-again)).
 
 ## Where the result shows
 
@@ -181,8 +183,9 @@ outside the task, then open rows from the end. The counts and the link stay.
 
 The comment ends with a folded **Prompt for an AI agent**, to paste into a coding agent. It lists
 the open rows of the newest check, then the open findings of
-[AI review](./ai-review.md#the-summary). It holds at most 4 KiB, and it is the first part dropped
-when the comment is full.
+[AI review](./ai-review.md#the-summary), but only when that review finished on the newest commit. A
+review that did not run again on a push adds none. It holds at most 4 KiB, and it is the first part
+dropped when the comment is full.
 
 ### On the merge request page
 
@@ -214,10 +217,17 @@ has an analysis.
 
 ### Check again
 
-**Check again** runs the check alone for the newest analysis of a merge request
+**Check again** clears the result of the newest analysis of a merge request and makes it again
 ([Between pushes](#between-pushes)). It shows in every state but Running, to Maintainers and above
 (`ai.use`), while Task check is on.
 
+- **What it redoes.** It reads the task and traces the requirements again. It lists them again,
+  unless an earlier done check of the merge request listed the same task text. Then it keeps that
+  listing.
+- **The numbers.** A requirement keeps its number (`r1`) when it is reused. A requirement listed
+  again keeps the number of an earlier one with the same quote from the task, whitespace ignored.
+  Any other requirement gets the next free number.
+- **The wording.** A requirement that is listed again can be worded differently.
 - **The limit.** At most 6 an hour per merge request. After that, the card says when to try again.
 - **No stored code.** When the server no longer holds the merge request's code, the press fails.
   Push again.
