@@ -854,6 +854,126 @@ function pointedAway(
   return hasFile(text, file) ? null : { path: value, outside: false };
 }
 
+/** What the switch-off statement of each analyzer reads, the same for all of them. */
+interface SwitchOffContext {
+  base: QualorConfig;
+  head: QualorConfig;
+  headText: string | null;
+  texts: { base: Texts; head: Texts };
+  skippedForConfiguration: ReadonlySet<string>;
+  /** The paths the change deletes or renames away. */
+  gone: ReadonlySet<string>;
+  /** The ESLint the merge base's package.json asks for. */
+  baseEslint: { major: number | null } | null;
+  /** Whether ESLint ran at the merge base. */
+  eslintRan: boolean;
+  env: NodeJS.ProcessEnv;
+  configPath: string;
+}
+
+/** The paths the change deletes or renames away. */
+function removedPaths(changed: readonly GuardChange[]): Set<string> {
+  return new Set(
+    changed.flatMap((c) => {
+      if (c.status === 'D') return [c.path];
+      return c.status === 'R' && c.from !== null ? [c.from] : [];
+    }),
+  );
+}
+
+/** Whether the change can have switched `id` off: the head skipped it for its configuration only. */
+function switchedOffByConfiguration(id: AnalyzerId, ctx: SwitchOffContext): boolean {
+  // Skipped for anything but its configuration (no file in scope, `enabled: false`, a missing
+  // program, its version, clang-tidy's compile database): not the change's doing.
+  if (!ctx.skippedForConfiguration.has(id)) return false;
+  // Off at the merge base already, or switched off in qualor.yml, which says so itself.
+  if (ctx.base.analyzers[id].enabled === false || ctx.head.analyzers[id].enabled === false) {
+    return false;
+  }
+  return id !== 'eslint' || ctx.eslintRan;
+}
+
+const switchesOff = (id: AnalyzerId) =>
+  `This change switches ${ANALYZER_NAMES[id]} off in the scan:`;
+
+/** Ruling V50: the statement that qualor.yml points `configFile` where the head has no file. */
+function pointedStatement(
+  id: AnalyzerId,
+  pointed: { path: string; outside: boolean },
+  ctx: SwitchOffContext,
+): FileStatement {
+  const where = pointed.outside ? 'is outside the repository' : 'does not exist';
+  return {
+    file: ctx.configPath,
+    line: ctx.headText === null ? 1 : lineOfKey(ctx.headText, ['analyzers', id, 'configFile']),
+    text: `${switchesOff(id)} it points ${bt('configFile')} in ${bt(ctx.configPath)} at ${bt(pointed.path)}, which ${where}.`,
+    names: [`off:${id}`, `points:${pointed.path}`],
+  };
+}
+
+/**
+ * The statement that the change leaves `id` no configuration it reads: it deletes the only one,
+ * leaves ESLint only a legacy one, or leaves SwiftLint one it refuses. Null for none of these.
+ */
+function removalStatement(
+  id: AnalyzerId,
+  sides: { before: ConfigurationRead; after: ConfigurationRead; read: boolean },
+  gone: ReadonlySet<string>,
+): FileStatement | null {
+  const { before, after, read } = sides;
+  const name = ANALYZER_NAMES[id];
+  const off = switchesOff(id);
+  const deleted = after.kind === 'none' ? (after.file ?? before.file) : null;
+  if (read && deleted !== null && gone.has(deleted)) {
+    return {
+      file: deleted,
+      line: null,
+      text: `${off} it deletes ${bt(deleted)}, the only configuration ${name} reads.`,
+      names: [`off:${id}`, `deletes:${deleted}`],
+    };
+  }
+  if (
+    after.kind === 'legacy' &&
+    before.kind === 'reads' &&
+    before.file !== null &&
+    gone.has(before.file)
+  ) {
+    return {
+      file: before.file,
+      line: null,
+      text: `${off} it deletes ${bt(before.file)} and leaves only ${bt(after.file)}, which ${name} does not read.`,
+      names: [`off:${id}`, `deletes:${before.file}`, `leaves:${after.file}`],
+    };
+  }
+  if (after.kind === 'refused' && before.kind === 'reads') {
+    return {
+      file: after.file,
+      line: 1,
+      text: `${off} ${name} refuses ${bt(after.file)} as the change leaves it.`,
+      names: [`off:${id}`, `refuses:${after.file}`],
+    };
+  }
+  return null;
+}
+
+/** The statement that the change switches `id` off; null when it does not. */
+function switchOffStatement(id: AnalyzerId, ctx: SwitchOffContext): FileStatement | null {
+  if (!switchedOffByConfiguration(id, ctx)) return null;
+  const before = configurationRead(id, ctx.base, (p) => ctx.texts.base.get(p));
+  if (before === null) return null;
+  // A legacy ESLint configuration was read only by an ESLint that reads eslintrc.
+  const read =
+    before.kind === 'reads' ||
+    (before.kind === 'legacy' && readsEslintrc(ctx.baseEslint?.major ?? null, ctx.env));
+  // Ruling V50: qualor.yml points `configFile` where the head has no file. That edit is stated,
+  // also when the change deletes the file it points at.
+  const pointed = read ? pointedAway(id, ctx.base, ctx.head, (p) => ctx.texts.head.get(p)) : null;
+  if (pointed !== null) return pointedStatement(id, pointed, ctx);
+  const after = configurationRead(id, ctx.head, (p) => ctx.texts.head.get(p));
+  if (after === null) return null;
+  return removalStatement(id, { before, after, read }, ctx.gone);
+}
+
 /**
  * The analyzers the change switches off: each one the head's scan skipped for its own
  * configuration whose configuration existed at the merge base, when qualor.yml points its
@@ -873,78 +993,25 @@ function switchOffStatements(input: {
 }): FileStatement[] {
   if (switchOffReads(input).head.length === 0) return [];
   const head = input.configs.head.config;
-  const headText = input.configs.head.text;
-  const base = input.configs.base?.config ?? head;
-  // The paths the change deletes or renames away.
-  const gone = new Set(
-    input.changed.flatMap((c) => {
-      if (c.status === 'D') return [c.path];
-      return c.status === 'R' && c.from !== null ? [c.from] : [];
-    }),
-  );
   // ESLint runs only as the project's own: it ran at the merge base when that package.json asks
   // for it and the checkout has the project's dependencies installed.
   const baseEslint = eslintAskedFor(input.texts.base.get('package.json'));
-  const eslintRan = baseEslint !== null && input.dependenciesInstalled;
+  const ctx: SwitchOffContext = {
+    base: input.configs.base?.config ?? head,
+    head,
+    headText: input.configs.head.text,
+    texts: input.texts,
+    skippedForConfiguration: input.skippedForConfiguration,
+    gone: removedPaths(input.changed),
+    baseEslint,
+    eslintRan: baseEslint !== null && input.dependenciesInstalled,
+    env: input.env,
+    configPath: input.configPath,
+  };
   const found: FileStatement[] = [];
   for (const id of CONFIG_FILE_ANALYZERS) {
-    // Skipped for anything but its configuration (no file in scope, `enabled: false`, a missing
-    // program, its version, clang-tidy's compile database): not the change's doing.
-    if (!input.skippedForConfiguration.has(id)) continue;
-    // Off at the merge base already, or switched off in qualor.yml, which says so itself.
-    if (base.analyzers[id].enabled === false || head.analyzers[id].enabled === false) continue;
-    if (id === 'eslint' && !eslintRan) continue;
-    const before = configurationRead(id, base, (p) => input.texts.base.get(p));
-    if (before === null) continue;
-    const name = ANALYZER_NAMES[id];
-    const off = `This change switches ${name} off in the scan:`;
-    // A legacy ESLint configuration was read only by an ESLint that reads eslintrc.
-    const read =
-      before.kind === 'reads' ||
-      (before.kind === 'legacy' && readsEslintrc(baseEslint?.major ?? null, input.env));
-    // Ruling V50: qualor.yml points `configFile` where the head has no file. That edit is stated,
-    // also when the change deletes the file it points at.
-    const pointed = read ? pointedAway(id, base, head, (p) => input.texts.head.get(p)) : null;
-    if (pointed !== null) {
-      const where = pointed.outside ? 'is outside the repository' : 'does not exist';
-      found.push({
-        file: input.configPath,
-        line: headText === null ? 1 : lineOfKey(headText, ['analyzers', id, 'configFile']),
-        text: `${off} it points ${bt('configFile')} in ${bt(input.configPath)} at ${bt(pointed.path)}, which ${where}.`,
-        names: [`off:${id}`, `points:${pointed.path}`],
-      });
-      continue;
-    }
-    const after = configurationRead(id, head, (p) => input.texts.head.get(p));
-    if (after === null) continue;
-    const deleted = after.kind === 'none' ? (after.file ?? before.file) : null;
-    if (read && deleted !== null && gone.has(deleted)) {
-      found.push({
-        file: deleted,
-        line: null,
-        text: `${off} it deletes ${bt(deleted)}, the only configuration ${name} reads.`,
-        names: [`off:${id}`, `deletes:${deleted}`],
-      });
-    } else if (
-      after.kind === 'legacy' &&
-      before.kind === 'reads' &&
-      before.file !== null &&
-      gone.has(before.file)
-    ) {
-      found.push({
-        file: before.file,
-        line: null,
-        text: `${off} it deletes ${bt(before.file)} and leaves only ${bt(after.file)}, which ${name} does not read.`,
-        names: [`off:${id}`, `deletes:${before.file}`, `leaves:${after.file}`],
-      });
-    } else if (after.kind === 'refused' && before.kind === 'reads') {
-      found.push({
-        file: after.file,
-        line: 1,
-        text: `${off} ${name} refuses ${bt(after.file)} as the change leaves it.`,
-        names: [`off:${id}`, `refuses:${after.file}`],
-      });
-    }
+    const statement = switchOffStatement(id, ctx);
+    if (statement !== null) found.push(statement);
   }
   return found;
 }
