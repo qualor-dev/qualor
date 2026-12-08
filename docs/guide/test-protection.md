@@ -258,6 +258,8 @@ inside the repository.
 | a merge request scan against a server before 0.19 | skipped, with the reason "the server is older than 0.19" |
 | any other scan: a branch, the main branch, a tag | does not run: the analysis has no `guard` engine |
 
+A skipped pass says so in the scan's log, as a warning. Example for an older server: `guard: skipped (the server is older than 0.19)`.
+
 - The merge base needs the target branch's history in the checkout. Run CI with the full history
   (`GIT_DEPTH: 0`, `fetch-depth: 0`), as [new code](./quality-gates.md#new-code) needs.
 - A local scan is a merge request scan with `--mr ID --mr-target BRANCH`

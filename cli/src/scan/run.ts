@@ -483,6 +483,10 @@ async function buildReport(inputs: {
   if (guard?.engine.status === 'failed' && typeof guard.engine.reason === 'string') {
     log.warn(guard.engine.reason);
   }
+  // A skipped pass switches test protection off for the merge request, so it says so too.
+  if (guard?.engine.status === 'skipped' && typeof guard.engine.reason === 'string') {
+    log.warn(`guard: skipped (${guard.engine.reason})`);
+  }
 
   const report = validateReport(
     scrubRuleIds(

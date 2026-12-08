@@ -34,6 +34,7 @@ import { parseCommandLine, type ScanFlags } from '../args';
 import { CliError } from '../errors';
 import { VERSION } from '../index';
 import { createLogger, silentLogger } from '../log';
+import { runGuardPass } from '../guard/pass';
 import { main } from '../main';
 import { clangTidyAnalyzer } from '../analyzers/clang-tidy';
 import { eslintAnalyzer } from '../analyzers/eslint';
@@ -2054,6 +2055,48 @@ describe('qualor scan: test protection on a merge request', () => {
     expect(code, stderr).toBe(0);
     expect(lines.filter((l) => l.includes('test protection'))).toEqual([
       'warn: test protection failed: boom\n',
+    ]);
+  });
+
+  // E2E 2026-12-08: a skipped pass left no line in the CI log, while every skipped analyzer logs
+  // "<engine>: skipped (<reason>)" (analyzers/runner.ts, scan/dependencies.ts). A shallow CI
+  // checkout (no merge base) or an older server then switches test protection off unseen.
+  it('a skipped guard pass says so in the CI log, as a skipped analyzer does', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_SKIPPED });
+    const lines: string[] = [];
+    const { code, stderr, report } = await mrScan(
+      repo,
+      { guardPass: (input) => runGuardPass({ ...input, serverVersion: '0.18.1' }) },
+      [],
+      createLogger('info', (t) => lines.push(t)),
+    );
+    expect(code, stderr).toBe(0);
+    expect(report.engines).toEqual([
+      expect.objectContaining({
+        id: 'guard',
+        status: 'skipped',
+        reason: 'the server is older than 0.19',
+      }),
+    ]);
+    expect(lines.filter((l) => l.includes('guard: skipped'))).toEqual([
+      'warn: guard: skipped (the server is older than 0.19)\n',
+    ]);
+  });
+
+  it('a merge request scan without the merge base logs guard: skipped (no merge base)', async () => {
+    const repo = mrRepo({ 'src/a.spec.ts': SPEC_SKIPPED });
+    gitSync(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
+    const lines: string[] = [];
+    const { code, stderr, report } = await mrScan(
+      repo,
+      {},
+      [],
+      createLogger('info', (t) => lines.push(t)),
+    );
+    expect(code, stderr).toBe(0);
+    expect(report.engines).toEqual([expect.objectContaining({ id: 'guard', status: 'skipped' })]);
+    expect(lines.filter((l) => l.includes('guard: skipped'))).toEqual([
+      "warn: guard: skipped (no merge base: the target branch's history is not in this checkout)\n",
     ]);
   });
 
