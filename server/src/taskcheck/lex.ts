@@ -120,6 +120,11 @@ function lineEnd(text: string, from: number): number {
   return end;
 }
 
+/** The length of the backslash escape at `at`: the backslash and the character it escapes, or a CRLF. */
+function escapeLength(text: string, at: number): number {
+  return text.startsWith('\r\n', at + 1) ? 3 : 2;
+}
+
 /** Reads one file left to right, collecting the string literals and blanking literals and comments. */
 class Lexer {
   readonly literals: Literal[] = [];
@@ -206,15 +211,15 @@ class Lexer {
     while (j < text.length) {
       const ch = text.charAt(j);
       if (opts.escapes && ch === '\\') {
-        j += text.startsWith('\r\n', j + 1) ? 3 : 2;
+        j += escapeLength(text, j);
         continue;
       }
       if (opts.lineEnd && isBreak(ch)) break;
+      if (opts.doubled && text.startsWith(close, j) && text.startsWith(close, j + close.length)) {
+        j += 2 * close.length;
+        continue;
+      }
       if (text.startsWith(close, j)) {
-        if (opts.doubled && text.startsWith(close, j + close.length)) {
-          j += 2 * close.length;
-          continue;
-        }
         this.literals.push({ start: from, end: j, content: text.slice(from, j) });
         return j + close.length;
       }
