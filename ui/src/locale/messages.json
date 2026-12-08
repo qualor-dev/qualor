@@ -1500,6 +1500,7 @@
     "taskCheck.card.state.skipped": "Skipped",
     "taskCheck.card.state.notFinished": "Not finished",
     "taskCheck.card.state.off": "Off",
+    "taskCheck.card.state.paused": "Paused",
     "taskCheck.card.request.merge": "merge request",
     "taskCheck.card.request.pull": "pull request",
     "taskCheck.card.hint.azure": "link a work item to the pull request",

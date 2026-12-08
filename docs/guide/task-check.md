@@ -199,12 +199,12 @@ has an analysis.
 | Skipped | the merge request is a draft, the day's budget is spent, **Tokens per review** is too small, or no usable code came with the analysis | one sentence, such as "This merge request is a draft. Task check runs when it is marked ready." |
 | Not finished | the check failed | the reason, then "Task check runs again with the next push." |
 | Off | Task check is off. Organisation admins see this | what Task check does, and **Switch on in Settings → AI** |
+| Paused | the AI provider or its models changed since Task check was switched on ([A new provider](#switching-it-on)). Organisation admins see this | "Task check is paused: the AI provider or its models changed since it was switched on." and **Confirm in Settings → AI** |
 | Not run | the analysis is older than Task check, or a newer analysis replaced its check | "Task check did not run for this analysis." |
 
-- **No card.** For everyone but an organisation admin, an off Task check shows only the panel. So
-  does a check that stopped because Task check was switched off or paused, and one skipped
-  because the merge request is closed.
-- **Paused.** When the provider or its models changed ([A new provider](#switching-it-on)), an organisation admin sees the Off card with a link to **Confirm** in **Settings → AI**.
+- **No card.** For everyone but an organisation admin, an off or paused Task check shows only the
+  panel. So does a check that stopped because Task check was switched off or paused, and one
+  skipped because the merge request is closed.
 - **A done card.** Its head says **AI-generated, may be wrong**. A row has the requirement's number,
   its text, the status, the code, the test and what Qualor measured. **Details** opens the quote
   from the task, the cited code with the uncovered lines marked, the test and the reason. Below the

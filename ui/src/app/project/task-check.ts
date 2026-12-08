@@ -19,6 +19,7 @@ export type CardState =
   | 'skipped'
   | 'not_finished'
   | 'off'
+  | 'paused'
   | 'none'
   | 'hidden';
 
@@ -31,7 +32,9 @@ export function cardState(a: TaskCheckResult): CardState {
     case 'none':
       return 'none';
     case 'off':
-      return a.adminHint ? 'off' : 'hidden';
+      if (!a.adminHint) return 'hidden';
+      // A lapsed consent: Settings → AI says Paused for it too.
+      return a.reason === 'task_check_consent' ? 'paused' : 'off';
     case 'failed':
       return 'not_finished';
     case 'skipped':
@@ -65,6 +68,8 @@ export function stateWord(state: CardState): string | null {
       return $localize`:@@taskCheck.card.state.notFinished:Not finished`;
     case 'off':
       return $localize`:@@taskCheck.card.state.off:Off`;
+    case 'paused':
+      return $localize`:@@taskCheck.card.state.paused:Paused`;
     default:
       return null;
   }
@@ -427,10 +432,9 @@ export function stateText(a: TaskCheckResult, state: CardState): string {
   switch (state) {
     case 'running':
       return $localize`:@@taskCheck.card.running:Qualor is reading the task and the change. It usually takes a minute or two. The quality gate does not wait for it.`;
+    case 'paused':
+      return $localize`:@@taskCheck.card.consent:Task check is paused: the AI provider or its models changed since it was switched on.`;
     case 'off':
-      if (a.reason === 'task_check_consent') {
-        return $localize`:@@taskCheck.card.consent:Task check is paused: the AI provider or its models changed since it was switched on.`;
-      }
       return $localize`:@@taskCheck.card.off:Task check shows which requirements of the task this change implements and tests.`;
     case 'none':
       return $localize`:@@taskCheck.card.none:Task check did not run for this analysis.`;

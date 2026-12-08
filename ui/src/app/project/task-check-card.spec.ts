@@ -539,6 +539,19 @@ describe('TaskCheckCard', () => {
       expect(link.getAttribute('href')).toBe('/settings/ai-review#task-check');
     });
 
+    it('an admin sees a lapsed consent as Paused, with the link to confirm in Settings → AI', async () => {
+      const { root } = await render(
+        taskCheckResult({ status: 'off', reason: 'task_check_consent', adminHint: true }),
+      );
+      expect(text(root.querySelector('h2'))).toBe('Task check · Paused');
+      expect(text(root.querySelector('.state-text'))).toBe(
+        'Task check is paused: the AI provider or its models changed since it was switched on.',
+      );
+      const link = root.querySelector('.state-actions a')!;
+      expect(text(link)).toBe('Confirm in Settings → AI');
+      expect(link.getAttribute('href')).toBe('/settings/ai-review#task-check');
+    });
+
     it('anyone else sees only the test protection panel', async () => {
       const { root } = await render(taskCheckResult({ status: 'off', reason: 'task_check_off' }));
       expect(card(root)).toBeNull();

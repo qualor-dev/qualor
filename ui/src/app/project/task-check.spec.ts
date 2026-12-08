@@ -9,6 +9,7 @@ import {
   failedText,
   cardState,
   stateText,
+  stateWord,
   switchOnLink,
 } from './task-check';
 
@@ -196,6 +197,8 @@ describe('task-check helpers', () => {
     expect(state({ status: 'none' })).toBe('none');
     expect(state({ status: 'off', reason: 'task_check_off', adminHint: true })).toBe('off');
     expect(state({ status: 'off', reason: 'task_check_off' })).toBe('hidden');
+    expect(state({ status: 'off', reason: 'task_check_consent', adminHint: true })).toBe('paused');
+    expect(state({ status: 'off', reason: 'task_check_consent' })).toBe('hidden');
     expect(state({ status: 'skipped', reason: 'inactive' })).toBe('hidden');
     expect(state({ status: 'skipped', reason: 'closed' })).toBe('hidden');
     expect(state({ status: 'skipped', reason: 'task_not_read' })).toBe('not_read');
@@ -207,14 +210,16 @@ describe('task-check helpers', () => {
     expect(state({ status: 'failed', reason: 'bad_answer' })).toBe('not_finished');
   });
 
-  it('a lapsed consent shows the paused text and the Confirm link, and a switched-off check keeps its own', () => {
+  it('a lapsed consent reads Paused, with the paused text and the Confirm link, and a switched-off check keeps its own', () => {
     const paused = taskCheckResult({
       status: 'off',
       reason: 'task_check_consent',
       adminHint: true,
     });
-    expect(cardState(paused)).toBe('off');
-    expect(stateText(paused, 'off')).toBe(
+    expect(cardState(paused)).toBe('paused');
+    // The word Settings → AI shows for the same state.
+    expect(stateWord('paused')).toBe('Paused');
+    expect(stateText(paused, 'paused')).toBe(
       'Task check is paused: the AI provider or its models changed since it was switched on.',
     );
     expect(switchOnLink(paused)).toEqual({
@@ -224,6 +229,7 @@ describe('task-check helpers', () => {
       label: 'Confirm in Settings → AI',
     });
     const off = taskCheckResult({ status: 'off', reason: 'task_check_off', adminHint: true });
+    expect(stateWord('off')).toBe('Off');
     expect(stateText(off, 'off')).toBe(
       'Task check shows which requirements of the task this change implements and tests.',
     );
