@@ -95,15 +95,8 @@ function parseWalk(text: string): { sha: string; parents: string[] }[] {
     });
 }
 
-export async function replay(
-  o: ReplayOptions,
-  onChange: (r: ChangeRecord) => void,
-): Promise<ReplayResult> {
-  const git = createGit(o.repo);
-  const walk = parseWalk(await gitText(git, ['rev-list', '--first-parent', '--parents', o.ref]));
-  const findFiles = o.guardFindingsOverride ?? guardFindings;
-  const parsers = await loadParsers();
-  const rates = new Map<GuardRuleId, RuleRate>(
+function newRates(): Map<GuardRuleId, RuleRate> {
+  return new Map<GuardRuleId, RuleRate>(
     GUARD_RULES.map((r) => [
       r.id as GuardRuleId,
       {
@@ -116,6 +109,82 @@ export async function replay(
       },
     ]),
   );
+}
+
+/** Counts one replayed change into every rule's rates. */
+function tallyRates(rates: Map<GuardRuleId, RuleRate>, record: ChangeRecord): void {
+  const hit = new Set(record.findings.map((f) => f.ruleId));
+  for (const rate of rates.values()) {
+    rate.allChanges += 1;
+    if (record.prLike) rate.prLikeChanges += 1;
+    if (hit.has(rate.ruleId)) {
+      rate.allWithFinding += 1;
+      if (record.prLike) rate.prLikeWithFinding += 1;
+    }
+  }
+  for (const f of record.findings) {
+    const rate = rates.get(f.ruleId);
+    if (rate !== undefined) rate.findings += 1;
+  }
+}
+
+function toRecordFinding(
+  f: Parameters<typeof guardStatementOf>[0],
+): ChangeRecord['findings'][number] {
+  const s = guardStatementOf(f);
+  if (s === undefined) throw new Error(`a ${f.ruleId} finding has no statement`);
+  return { ruleId: s.ruleId, path: s.path, line: s.line, message: s.message, names: [...s.names] };
+}
+
+/**
+ * Replays one change against its first parent and fills `record`. A failure becomes an `error`
+ * outcome with its message; a change over the file limit stays `skipped`.
+ */
+async function replayChange(
+  o: ReplayOptions,
+  git: ReturnType<typeof createGit>,
+  parsers: Awaited<ReturnType<typeof loadParsers>>,
+  record: ChangeRecord,
+  base: string,
+): Promise<void> {
+  const findFiles = o.guardFindingsOverride ?? guardFindings;
+  const sha = record.sha;
+  try {
+    const changed = (await gitText(git, ['diff', '--name-only', '-z', '--no-renames', base, sha]))
+      .split('\u0000')
+      .filter((p) => p !== '');
+    record.files = changed.length;
+    if (changed.length > o.maxFiles) {
+      record.reason = 'too many files';
+      return;
+    }
+    const started = performance.now();
+    const sides = await sidesAtCommits(
+      git,
+      { base, head: sha },
+      { env: {}, reportEdits: o.reportEdits },
+    );
+    const { findings, warnings } = await findFiles(sides, parsers);
+    record.durationMs = performance.now() - started;
+    record.findings = findings.map(toRecordFinding);
+    record.warnings = warnings.map((w) => w.code);
+    record.outcome = 'replayed';
+  } catch (error) {
+    record.outcome = 'error';
+    record.reason = error instanceof Error ? error.message : String(error);
+    record.findings = [];
+    record.warnings = [];
+  }
+}
+
+export async function replay(
+  o: ReplayOptions,
+  onChange: (r: ChangeRecord) => void,
+): Promise<ReplayResult> {
+  const git = createGit(o.repo);
+  const walk = parseWalk(await gitText(git, ['rev-list', '--first-parent', '--parents', o.ref]));
+  const parsers = await loadParsers();
+  const rates = newRates();
   const durations: number[] = [];
   let skipped = 0;
   let errors = 0;
@@ -138,67 +207,13 @@ export async function replay(
         warnings: [],
       };
       const base = parents[0];
-      if (base === undefined) {
-        record.reason = 'no parent';
-        skipped += 1;
-      } else {
-        try {
-          const changed = (
-            await gitText(git, ['diff', '--name-only', '-z', '--no-renames', base, sha])
-          )
-            .split('\u0000')
-            .filter((p) => p !== '');
-          record.files = changed.length;
-          if (changed.length > o.maxFiles) {
-            record.reason = 'too many files';
-            skipped += 1;
-          } else {
-            const started = performance.now();
-            const sides = await sidesAtCommits(
-              git,
-              { base, head: sha },
-              {
-                env: {},
-                reportEdits: o.reportEdits,
-              },
-            );
-            const { findings, warnings } = await findFiles(sides, parsers);
-            record.durationMs = performance.now() - started;
-            record.findings = findings.map((f) => {
-              const s = guardStatementOf(f);
-              if (s === undefined) throw new Error(`a ${f.ruleId} finding has no statement`);
-              return {
-                ruleId: s.ruleId,
-                path: s.path,
-                line: s.line,
-                message: s.message,
-                names: [...s.names],
-              };
-            });
-            record.warnings = warnings.map((w) => w.code);
-            record.outcome = 'replayed';
-            durations.push(record.durationMs);
-            const hit = new Set(record.findings.map((f) => f.ruleId));
-            for (const rate of rates.values()) {
-              rate.allChanges += 1;
-              if (prLike) rate.prLikeChanges += 1;
-              if (hit.has(rate.ruleId)) {
-                rate.allWithFinding += 1;
-                if (prLike) rate.prLikeWithFinding += 1;
-              }
-            }
-            for (const f of record.findings) {
-              const rate = rates.get(f.ruleId);
-              if (rate !== undefined) rate.findings += 1;
-            }
-          }
-        } catch (error) {
-          record.outcome = 'error';
-          record.reason = error instanceof Error ? error.message : String(error);
-          record.findings = [];
-          record.warnings = [];
-          errors += 1;
-        }
+      if (base === undefined) record.reason = 'no parent';
+      else await replayChange(o, git, parsers, record, base);
+      if (record.outcome === 'skipped') skipped += 1;
+      else if (record.outcome === 'error') errors += 1;
+      else {
+        durations.push(record.durationMs);
+        tallyRates(rates, record);
       }
       onChange(record);
       if (prLikeSeen >= o.limit) break;
@@ -243,7 +258,7 @@ export function loadRepoEntries(file: string): { entries: RepoEntry[]; refused: 
   };
 }
 
-const isUrl = (repo: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(repo) || /^git@/.test(repo);
+const isUrl = (repo: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(repo) || repo.startsWith('git@');
 
 /** A label from a folder or a URL's last segment, without `.git`. */
 export function nameFromRepo(repo: string): string {
@@ -354,7 +369,9 @@ async function main(): Promise<void> {
   }
   const limit = Number(values.limit);
   const maxFiles = Number(values['max-files']);
-  if (!(limit >= 1) || !(maxFiles >= 1)) throw new Error('--limit and --max-files are positive');
+  // NaN (a non-number argument) must be refused too, so `< 1` alone would not do.
+  if (Number.isNaN(limit) || Number.isNaN(maxFiles) || limit < 1 || maxFiles < 1)
+    throw new Error('--limit and --max-files are positive');
   const common = {
     limit,
     maxFiles,
