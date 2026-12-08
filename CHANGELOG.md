@@ -6,6 +6,16 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Test protection mistook a file whose whole text was one of the words it used internally
+  (`binary`, `missing`, `too_large`, `not_utf8`, `skipped`, `unreadable`) for a file it could not
+  read or did not find. A suppression added to such a file went unreported, a test file got a
+  false "binary" warning, and such a `.gitignore`, `.trivyignore`, `.swiftlint.yml` or
+  `qualor.yml` was not compared.
+- Test protection took `configFile: default` for `configFile: qualor-default`. A configuration
+  file named `default` is now read and compared like any other.
+
 ## [0.19.0] - 2026-12-08
 
 Qualor 0.19: the quality server for AI coding agents. Task check shows which requirements of the linked task a merge request implements and tests, and test protection fails a change that switches off tests, silences findings or narrows the analysis. Both are free in every edition.
