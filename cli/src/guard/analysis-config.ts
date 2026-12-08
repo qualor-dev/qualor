@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { QualorConfig, ReportFinding } from '@qualor/shared';
+import { compareCodeUnits, type QualorConfig, type ReportFinding } from '@qualor/shared';
 import ignore from 'ignore';
 import { FLAT_CONFIGS, isLegacyConfig, LEGACY_CONFIGS, readsEslintrc } from '../analyzers/eslint';
 import { DETEKT_CONFIG_CANDIDATES } from '../analyzers/detekt-config';
@@ -396,6 +396,48 @@ export function filesLeavingTriggered(input: {
   );
 }
 
+/** The changed .gitignore nearest above `file`: the one in its deepest folder; null for none. */
+function nearestGitignore(changedIgnores: ReadonlySet<string>, file: string): string | null {
+  let nearest: string | null = null;
+  for (const g of changedIgnores) {
+    if (!under(dirOf(g), file)) continue;
+    if (nearest === null || dirOf(g).length > dirOf(nearest).length) nearest = g;
+  }
+  return nearest;
+}
+
+/** Whether a file is in scope under one side's configuration and one side's .gitignore files. */
+interface LeavingScopes {
+  baseInBase(file: string): boolean;
+  headInBase(file: string): boolean;
+  baseInHead(file: string): boolean;
+}
+
+/**
+ * Why a file the head's scan leaves out left it: the head's qualor.yml (`byYml`), the nearest
+ * changed .gitignore (`gitignore`), or both. Null when the merge base's scan left it out too, or
+ * when neither took it out.
+ */
+function leavingReason(
+  file: string,
+  scopes: LeavingScopes,
+  changedIgnores: ReadonlySet<string>,
+): { byYml: boolean; gitignore: string | null } | null {
+  if (!scopes.baseInBase(file)) return null;
+  const byYml = !scopes.headInBase(file);
+  const gitignore = scopes.baseInHead(file) ? null : nearestGitignore(changedIgnores, file);
+  return byYml || gitignore !== null ? { byYml, gitignore } : null;
+}
+
+/** The files of each .gitignore by path, the paths and each list in code-unit order. */
+function sortedByGitignore(byIgnore: ReadonlyMap<string, string[]>): Map<string, string[]> {
+  const sorted = new Map<string, string[]>();
+  for (const key of [...byIgnore.keys()].sort(compareCodeUnits)) {
+    sorted.set(key, (byIgnore.get(key) ?? []).sort(compareCodeUnits));
+  }
+  return sorted;
+}
+
 /** Pure: the caller lists the head's regular files and both sides' .gitignore texts. */
 export function filesLeavingScan(input: {
   configs: GuardConfigs;
@@ -405,42 +447,33 @@ export function filesLeavingScan(input: {
   isBinaryAtHead(path: string): boolean;
   gitignores: { base: ReadonlyMap<string, string>; head: ReadonlyMap<string, string> };
 }): Leaving {
-  const result: Leaving = { byQualorYml: [], byGitignore: new Map() };
-  if (!filesLeavingTriggered(input)) return result;
+  if (!filesLeavingTriggered(input)) return { byQualorYml: [], byGitignore: new Map() };
   const head = input.configs.head.config;
   const base = input.configs.base?.config ?? head;
   const changedIgnores = changedGitignores(input.changed);
 
   const baseLayers = layersFrom(input.gitignores.base);
   const headLayers = layersFrom(input.gitignores.head);
+  const scopes: LeavingScopes = {
+    baseInBase: scopeWith(base, baseLayers),
+    headInBase: scopeWith(head, baseLayers),
+    baseInHead: scopeWith(base, headLayers),
+  };
+  const byQualorYml: string[] = [];
   const byIgnore = new Map<string, string[]>();
-  const baseInBase = scopeWith(base, baseLayers);
-  const headInBase = scopeWith(head, baseLayers);
-  const baseInHead = scopeWith(base, headLayers);
   for (const file of input.headTracked) {
-    if (input.headFiles.has(file) || !baseInBase(file)) continue;
-    const byYml = !headInBase(file);
-    let nearest: string | null = null;
-    if (!baseInHead(file)) {
-      for (const g of changedIgnores) {
-        if (!under(dirOf(g), file)) continue;
-        if (nearest === null || dirOf(g).length > dirOf(nearest).length) nearest = g;
-      }
-    }
-    if (!byYml && nearest === null) continue;
-    if (input.isBinaryAtHead(file)) continue;
-    if (byYml) result.byQualorYml.push(file);
-    if (nearest !== null) {
-      let list = byIgnore.get(nearest);
-      if (list === undefined) byIgnore.set(nearest, (list = []));
+    if (input.headFiles.has(file)) continue;
+    const reason = leavingReason(file, scopes, changedIgnores);
+    if (reason === null || input.isBinaryAtHead(file)) continue;
+    if (reason.byYml) byQualorYml.push(file);
+    if (reason.gitignore !== null) {
+      const list = byIgnore.get(reason.gitignore) ?? [];
       list.push(file);
+      byIgnore.set(reason.gitignore, list);
     }
   }
-  result.byQualorYml.sort();
-  for (const key of [...byIgnore.keys()].sort()) {
-    result.byGitignore.set(key, (byIgnore.get(key) ?? []).sort());
-  }
-  return result;
+  byQualorYml.sort(compareCodeUnits);
+  return { byQualorYml, byGitignore: sortedByGitignore(byIgnore) };
 }
 
 // ---------------------------------------------------------------------------------------------
