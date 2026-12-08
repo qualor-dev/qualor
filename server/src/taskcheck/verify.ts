@@ -229,48 +229,74 @@ export async function verifyClaims(input: VerifyInput): Promise<StoredRow[]> {
   return rows;
 }
 
-async function verifyClaim(
+type SnapshotOf = (path: string) => Promise<Snapshot>;
+type CodeEntry = StoredRow['code'][number];
+type CitedCode = TraceClaim['code'][number];
+type ReadFile = NonNullable<Snapshot>;
+
+/** The coverage of a cited range: known only when the scanned file is the one in the snapshot. */
+function judgeCoverage(
+  input: VerifyInput,
+  cited: CitedCode,
+  file: ReadFile,
+): { coverage: Coverage; uncovered: Range[] } {
+  const facts = input.facts.get(cited.path);
+  const scannedHere =
+    input.coverageKnown &&
+    facts !== undefined &&
+    facts.coverage !== null &&
+    sha256Of(file.stored) === facts.sha256;
+  if (!scannedHere) return { coverage: 'unknown', uncovered: [] };
+  return coverageOf([cited.startLine, cited.endLine], facts?.coverage ?? null);
+}
+
+/** True when any line of the cited range was added or changed by the snapshot's change. */
+function touchesChange(changed: ReadonlySet<number> | null, cited: CitedCode): boolean {
+  if (changed === null) return false;
+  for (let line = cited.startLine; line <= cited.endLine; line++) {
+    if (changed.has(line)) return true;
+  }
+  return false;
+}
+
+/** The first lines of the cited range, as they are stored. */
+function excerptOf(file: ReadFile, cited: CitedCode): string[] {
+  const last = Math.min(cited.endLine, cited.startLine + MAX_EXCERPT_LINES - 1);
+  const lines: string[] = [];
+  for (let line = cited.startLine; line <= last; line++) {
+    lines.push(excerptLine(file.masked.line(line - 1)));
+  }
+  return lines;
+}
+
+/** The stored row of one cited range, or null where the range cannot be checked. */
+async function verifyCited(
+  input: VerifyInput,
+  cited: CitedCode,
+  snapshot: SnapshotOf,
+): Promise<CodeEntry | null> {
+  // The model cannot have read code its tools refuse to read.
+  if (input.excluded(cited.path)) return null;
+  const file = await snapshot(cited.path);
+  if (file === null || cited.endLine > file.masked.lineCount) return null;
+  const judged = judgeCoverage(input, cited, file);
+  return {
+    path: cited.path,
+    startLine: cited.startLine,
+    endLine: cited.endLine,
+    inChange: touchesChange(input.changedLines(cited.path), cited),
+    coverage: judged.coverage,
+    uncovered: judged.uncovered,
+    excerpt: { startLine: cited.startLine, lines: excerptOf(file, cited) },
+  };
+}
+
+/** The tests the claim names that are test files of the scan and hold a test of that name. */
+async function verifyTests(
   input: VerifyInput,
   claim: TraceClaim,
-  snapshot: (path: string) => Promise<Snapshot>,
-): Promise<StoredRow> {
-  const code: StoredRow['code'] = [];
-  for (const cited of claim.code) {
-    // The model cannot have read code its tools refuse to read.
-    if (input.excluded(cited.path)) continue;
-    const file = await snapshot(cited.path);
-    if (file === null || cited.endLine > file.masked.lineCount) continue;
-    const facts = input.facts.get(cited.path);
-    const judged =
-      input.coverageKnown &&
-      facts !== undefined &&
-      facts.coverage !== null &&
-      sha256Of(file.stored) === facts.sha256
-        ? coverageOf([cited.startLine, cited.endLine], facts.coverage)
-        : { coverage: 'unknown' as const, uncovered: [] };
-    const changed = input.changedLines(cited.path);
-    let inChange = false;
-    if (changed !== null) {
-      for (let line = cited.startLine; line <= cited.endLine && !inChange; line++) {
-        inChange = changed.has(line);
-      }
-    }
-    const last = Math.min(cited.endLine, cited.startLine + MAX_EXCERPT_LINES - 1);
-    const lines: string[] = [];
-    for (let line = cited.startLine; line <= last; line++) {
-      lines.push(excerptLine(file.masked.line(line - 1)));
-    }
-    code.push({
-      path: cited.path,
-      startLine: cited.startLine,
-      endLine: cited.endLine,
-      inChange,
-      coverage: judged.coverage,
-      uncovered: judged.uncovered,
-      excerpt: { startLine: cited.startLine, lines },
-    });
-  }
-
+  snapshot: SnapshotOf,
+): Promise<{ tests: StoredRow['tests']; unreadable: boolean }> {
   const tests: StoredRow['tests'] = [];
   let unreadable = false;
   for (const named of claim.tests) {
@@ -283,7 +309,16 @@ async function verifyClaim(
     const line = findTest(named.path, file.stored, named.name);
     if (line !== null) tests.push({ path: named.path, name: named.name, line });
   }
+  return { tests, unreadable };
+}
 
+/** What the checks found does to the model's status: downgrades it and says why. */
+function judgeStatus(
+  input: VerifyInput,
+  claim: TraceClaim,
+  found: { code: StoredRow['code']; tests: StoredRow['tests']; unreadable: boolean },
+): { status: RowStatus; notes: Set<RowNote> } {
+  const { code, tests, unreadable } = found;
   const notes = new Set<RowNote>();
   let status: RowStatus = claim.status;
   if (claim.status === 'cant_check' && !claim.answered) notes.add('not_answered');
@@ -309,7 +344,21 @@ async function verifyClaim(
   ) {
     notes.add('coverage_unknown');
   }
+  return { status, notes };
+}
 
+async function verifyClaim(
+  input: VerifyInput,
+  claim: TraceClaim,
+  snapshot: SnapshotOf,
+): Promise<StoredRow> {
+  const code: StoredRow['code'] = [];
+  for (const cited of claim.code) {
+    const entry = await verifyCited(input, cited, snapshot);
+    if (entry !== null) code.push(entry);
+  }
+  const { tests, unreadable } = await verifyTests(input, claim, snapshot);
+  const { status, notes } = judgeStatus(input, claim, { code, tests, unreadable });
   return {
     id: claim.id,
     status,
