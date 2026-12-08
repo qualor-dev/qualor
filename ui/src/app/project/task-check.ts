@@ -115,22 +115,21 @@ export function openIn(source: Source): string {
   return $localize`:@@taskCheck.card.openIn:Open in ${place}:place:`;
 }
 
-/** The two lines of the headline: how many requirements are tested, then what is left. */
-export function headline(a: TaskCheckResult): { main: string; rest: string } {
-  const { requirements: total, tested, doneNoTest, partlyDone, notFound, cantCheck } = a.counts;
-  const description = a.subject === 'description';
-  let main: string;
+/** The first line of the headline: how many requirements (or statements) are tested. */
+function headlineMain(total: number, tested: number, description: boolean): string {
   if (description) {
-    main =
-      total === 1
-        ? $localize`:@@taskCheck.card.headline.statement.one:${tested}:tested: of 1 statement is tested`
-        : $localize`:@@taskCheck.card.headline.statement.many:${tested}:tested: of ${total}:total: statements are tested`;
-  } else {
-    main =
-      total === 1
-        ? $localize`:@@taskCheck.card.headline.requirement.one:${tested}:tested: of 1 requirement is tested`
-        : $localize`:@@taskCheck.card.headline.requirement.many:${tested}:tested: of ${total}:total: requirements are tested`;
+    return total === 1
+      ? $localize`:@@taskCheck.card.headline.statement.one:${tested}:tested: of 1 statement is tested`
+      : $localize`:@@taskCheck.card.headline.statement.many:${tested}:tested: of ${total}:total: statements are tested`;
   }
+  return total === 1
+    ? $localize`:@@taskCheck.card.headline.requirement.one:${tested}:tested: of 1 requirement is tested`
+    : $localize`:@@taskCheck.card.headline.requirement.many:${tested}:tested: of ${total}:total: requirements are tested`;
+}
+
+/** The parts of the second line: what is not tested, each part only when its count is above 0. */
+function headlineRest(c: TaskCheckResult['counts']): string[] {
+  const { doneNoTest, partlyDone, notFound, cantCheck } = c;
   const rest: string[] = [];
   if (doneNoTest > 0) {
     rest.push(
@@ -158,7 +157,13 @@ export function headline(a: TaskCheckResult): { main: string; rest: string } {
       $localize`:@@taskCheck.card.rest.cantCheck:${cantCheck}:count: can't be checked from code`,
     );
   }
-  return { main, rest: rest.join(' · ') };
+  return rest;
+}
+
+/** The two lines of the headline: how many requirements are tested, then what is left. */
+export function headline(a: TaskCheckResult): { main: string; rest: string } {
+  const main = headlineMain(a.counts.requirements, a.counts.tested, a.subject === 'description');
+  return { main, rest: headlineRest(a.counts).join(' · ') };
 }
 
 /** The label of a row's status. */
