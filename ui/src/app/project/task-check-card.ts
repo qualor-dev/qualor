@@ -243,6 +243,9 @@ export class TaskCheckCard {
     }));
   });
 
+  /** The no-coverage notice is about measured tests, so it needs a row that names one. */
+  protected readonly namesTest = computed(() => this.rows().some((r) => r.test !== null));
+
   constructor() {
     inject(DestroyRef).onDestroy(() => (this.destroyed = true));
     // A press's message belongs to the analysis it was made on (U40), and so does its hold on the

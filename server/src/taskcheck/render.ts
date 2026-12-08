@@ -387,7 +387,10 @@ function doneSection(
   const testedItems = tested.map((row) => testedItem(state, row));
   const outside = outsideLine(state.outside);
   const link = qualorLink(LINK_LABEL, branchUrl);
-  const note = `${NOTE_STATUSES} ${state.coverageKnown ? NOTE_COVERED : NOTE_UNKNOWN}`;
+  // Only a row that names a test has a measured test to claim.
+  const namesTest = state.rows.some((row) => row.tests.length > 0);
+  const measured = state.coverageKnown ? NOTE_COVERED : NOTE_UNKNOWN;
+  const note = namesTest ? `${NOTE_STATUSES} ${measured}` : NOTE_STATUSES;
   const footer = broken([
     link === null ? note : `${note}${SEPARATOR}${link}`,
     ...(state.headSha === ''

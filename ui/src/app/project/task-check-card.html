@@ -254,7 +254,7 @@
           The statuses are an AI reading of the task. It may be wrong, and it never counts in the
           quality gate. Whether a test exists and whether the lines are covered is measured.
         </p>
-        @if (!a.coverageKnown) {
+        @if (!a.coverageKnown && namesTest()) {
           <p class="task-check-notice muted" i18n="@@taskCheck.card.noCoverage">
             No coverage report came with this analysis, so Qualor could not measure whether a test
             runs these lines.

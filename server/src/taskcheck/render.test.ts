@@ -262,6 +262,27 @@ describe('taskCheckSection', () => {
     for (const line of lines) expect(checkTaskCheckLine(line), line).toBe(true);
   });
 
+  it('claims no measured test when no row names one, known coverage or not', () => {
+    const untested = mockup().rows.map((r) => ({
+      ...r,
+      status: 'done_no_test' as const,
+      tests: [],
+    }));
+    for (const coverageKnown of [true, false]) {
+      const lines = section(mockup({ rows: untested, coverageKnown }));
+      const note = lines.find((line) => line.startsWith('The statuses'));
+      expect(note).toBe(`The statuses are an AI reading of the task and may be wrong. · ${LINK}\\`);
+    }
+  });
+
+  it('claims the measured test when a row names one and the coverage is unknown', () => {
+    const rows = mockup().rows.map((r, i) => (i === 3 ? r : { ...r, tests: [] }));
+    const lines = section(mockup({ rows, coverageKnown: false }));
+    expect(lines.find((line) => line.startsWith('The statuses'))).toContain(
+      'Qualor measured that each named test exists. No coverage report came',
+    );
+  });
+
   it('leaves the link out without a branch URL, and the note and the commit stay', () => {
     const lines = section(mockup(), 'github', TASK_CHECK_SECTION_MAX_BYTES, null);
     expect(lines.slice(-2)).toEqual([`${NOTE_COVERED}\\`, 'Checked commit: ` a1b2c3d4e5f6 `']);

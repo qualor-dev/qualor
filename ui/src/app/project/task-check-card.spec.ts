@@ -340,6 +340,20 @@ describe('TaskCheckCard', () => {
     );
   });
 
+  const NO_COVERAGE =
+    'No coverage report came with this analysis, so Qualor could not measure whether a test runs these lines.';
+
+  it('the no-coverage notice is absent when no row names a test', async () => {
+    const rows = mockupRows().map((r) => ({ ...r, tests: [] }));
+    const { root } = await render(done({ rows, coverageKnown: false }));
+    expect([...root.querySelectorAll('.task-check-notice')].map(text)).not.toContain(NO_COVERAGE);
+  });
+
+  it('the no-coverage notice shows when a row names a test and the coverage is unknown', async () => {
+    const { root } = await render(done({ coverageKnown: false }));
+    expect([...root.querySelectorAll('.task-check-notice')].map(text)).toContain(NO_COVERAGE);
+  });
+
   describe('the states', () => {
     const head = (root: HTMLElement) => text(root.querySelector('h2'));
     const body = (root: HTMLElement) => text(root.querySelector('.state-text'));
