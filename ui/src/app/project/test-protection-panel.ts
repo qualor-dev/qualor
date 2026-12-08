@@ -3,6 +3,7 @@ import { Component, computed, inject, input, resource } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api, ok } from '../api/api';
 import { TEST_PROTECTION_ENGINE } from '../issues/test-protection';
+import { compareCodeUnits } from '../shared/text';
 
 /** The guard rules in the order the panel lists them, with the name each one is shown by. */
 const RULES: { key: string; name: string }[] = [
@@ -60,7 +61,7 @@ export class TestProtectionPanel {
     const known = new Set(RULES.map((r) => r.key));
     const extra = [...new Set([...open.keys(), ...accepted.keys()])]
       .filter((key) => !known.has(key))
-      .sort()
+      .sort(compareCodeUnits)
       .map((key) => ({ key, name: key }));
     return [...RULES, ...extra]
       .map((r) => ({
