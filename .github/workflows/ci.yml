@@ -334,10 +334,11 @@ jobs:
       - run: docker build -f deploy/server/Dockerfile -t qualor/server:dev .
       - run: pnpm helm:smoke
   # Plan 1F: the UI against a real server with seeded data (Playwright 1.63.0, its pinned
-  # Chromium), then one PNG per screen.
+  # Chromium), then one PNG per screen. 30 minutes: on a slow Ubuntu mirror, Playwright's system
+  # packages alone took 13 (2026-12-08).
   ui-e2e:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:18-alpine
