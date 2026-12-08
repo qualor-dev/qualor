@@ -1,5 +1,5 @@
 import type { Node } from 'web-tree-sitter';
-import type { ReportFinding } from '@qualor/shared';
+import { compareCodeUnits, type ReportFinding } from '@qualor/shared';
 import { FAMILY_RULES, familyOf } from '../metrics/rules';
 import type { GrammarId } from '../parse/grammars';
 import { guardFinding, listed } from './findings';
@@ -259,7 +259,8 @@ function commentMarkers(
   // `hides` is null for a `gitleaks:allow`, which only ends the text of the marker before it.
   const starts: { start: number; hides: Marker['hides'] | null }[] = [];
   for (const match of comment.matchAll(COMMENT_PATTERN)) {
-    const group = match.slice(1).findIndex((g) => g !== undefined);
+    // A group that did not take part in the match is undefined, whatever the type says.
+    const group = (match.slice(1) as (string | undefined)[]).findIndex((g) => g !== undefined);
     if (group === COMMENT_MARKERS.length) {
       starts.push({ start: match.index, hides: null });
       continue;
@@ -370,58 +371,71 @@ function kotlinAnnotations(text: string, node: Node): { name: string; argued: bo
   });
 }
 
-function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null {
-  const line = node.startPosition.row + 1;
+function javaMarker(node: Node, text: string): Marker | null {
   const written = sourceOf(text, node);
+  const name = /^@\s*([\w.]+)/.exec(written)?.[1];
+  if (name === undefined || !JAVA_SUPPRESS.has(simpleName(name))) return null;
+  return {
+    text: normalized(written),
+    line: node.startPosition.row + 1,
+    kind: 'annotation',
+    hides: 'findings',
+    before: lineBefore(text, node),
+  };
+}
+
+function kotlinMarker(node: Node, text: string): Marker | null {
+  // The whole node is the marker, its use-site target and other annotations in brackets too.
+  // Ruling PF48: a suppression with no argument names nothing, so it hides nothing.
+  const annotations = kotlinAnnotations(text, node);
+  if (!annotations.some((a) => a.argued && KOTLIN_SUPPRESS.has(a.name))) return null;
+  return {
+    text: normalized(annotationText(text, node)),
+    line: node.startPosition.row + 1,
+    kind: 'annotation',
+    hides: 'findings',
+    before: lineBefore(text, node),
+  };
+}
+
+function csharpAttributeMarker(node: Node, text: string): Marker | null {
+  const written = sourceOf(text, node);
+  const name = ATTRIBUTE_NAME.exec(written)?.[1];
+  const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
+  if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
+  // Ruling PF45: the text is the attribute with its list's target, `[assembly: …]`, which widens
+  // what it hides. Another attribute before it in its list is in `before`, with the target, on
+  // the attribute's line or above it.
+  const target = listTarget(text, node);
+  return {
+    text: normalized(target === undefined ? `[${written}]` : `[${target}: ${written}]`),
+    line: node.startPosition.row + 1,
+    kind: 'attribute',
+    hides: simple === 'SuppressMessage' ? 'findings' : 'coverage',
+    before: listBefore(text, node),
+  };
+}
+
+function csharpPragmaMarker(node: Node, text: string): Marker | null {
+  const written = sourceOf(text, node);
+  if (!/^#pragma\s+warning\s+disable\b/.test(written)) return null;
+  return {
+    text: normalized(written),
+    line: node.startPosition.row + 1,
+    kind: 'pragma',
+    hides: 'findings',
+    before: lineBefore(text, node),
+  };
+}
+
+function nodeMarker(grammar: GrammarId, node: Node, text: string): Marker | null {
   if (grammar === 'java' && (node.type === 'annotation' || node.type === 'marker_annotation')) {
-    const name = /^@\s*([\w.]+)/.exec(written)?.[1];
-    if (name === undefined || !JAVA_SUPPRESS.has(simpleName(name))) return null;
-    return {
-      text: normalized(written),
-      line,
-      kind: 'annotation',
-      hides: 'findings',
-      before: lineBefore(text, node),
-    };
+    return javaMarker(node, text);
   }
-  if (grammar === 'kotlin' && KOTLIN_ANNOTATIONS.has(node.type)) {
-    // The whole node is the marker, its use-site target and other annotations in brackets too.
-    // Ruling PF48: a suppression with no argument names nothing, so it hides nothing.
-    const annotations = kotlinAnnotations(text, node);
-    if (!annotations.some((a) => a.argued && KOTLIN_SUPPRESS.has(a.name))) return null;
-    return {
-      text: normalized(annotationText(text, node)),
-      line,
-      kind: 'annotation',
-      hides: 'findings',
-      before: lineBefore(text, node),
-    };
-  }
-  if (grammar === 'csharp' && node.type === 'attribute') {
-    const name = ATTRIBUTE_NAME.exec(written)?.[1];
-    const simple = name === undefined ? '' : simpleName(name).replace(/Attribute$/, '');
-    if (simple !== 'SuppressMessage' && simple !== 'ExcludeFromCodeCoverage') return null;
-    // Ruling PF45: the text is the attribute with its list's target, `[assembly: …]`, which widens
-    // what it hides. Another attribute before it in its list is in `before`, with the target, on
-    // the attribute's line or above it.
-    const target = listTarget(text, node);
-    return {
-      text: normalized(target === undefined ? `[${written}]` : `[${target}: ${written}]`),
-      line,
-      kind: 'attribute',
-      hides: simple === 'SuppressMessage' ? 'findings' : 'coverage',
-      before: listBefore(text, node),
-    };
-  }
+  if (grammar === 'kotlin' && KOTLIN_ANNOTATIONS.has(node.type)) return kotlinMarker(node, text);
+  if (grammar === 'csharp' && node.type === 'attribute') return csharpAttributeMarker(node, text);
   if (grammar === 'csharp' && node.type === 'preproc_pragma') {
-    if (!/^#pragma\s+warning\s+disable\b/.test(written)) return null;
-    return {
-      text: normalized(written),
-      line,
-      kind: 'pragma',
-      hides: 'findings',
-      before: lineBefore(text, node),
-    };
+    return csharpPragmaMarker(node, text);
   }
   return null;
 }
@@ -615,28 +629,34 @@ function namesOf(
   separator: RegExp,
   name: RegExp,
   all?: 'anywhere' | 'alone',
-): Reach['rules'] | null {
+): Named | null {
   const items = list
     .trim()
     .split(separator)
     .map((item) => item.trim());
   if (!items.every((item) => name.test(item))) return null;
   const everyRule = all === 'alone' ? items.length === 1 : all === 'anywhere';
-  return everyRule && items.includes('all') ? 'all' : new Set(items);
+  return { every: everyRule && items.includes('all'), names: new Set(items) };
 }
 
-/** A directive that names no rule hides everything its tool hides with it. */
-const bareOr = (
-  list: string | undefined,
-  read: (list: string) => Reach['rules'] | null,
-): Reach['rules'] | null => (list === undefined ? 'all' : read(list));
+/** The rules a list names: `every` when it names them all, else `names`. */
+interface Named {
+  every: boolean;
+  names: ReadonlySet<string>;
+}
 
-const reach = (directive: string, rules: Reach['rules'] | null): Reach | null =>
-  rules === null ? null : { directive, rules };
+const EVERY_RULE: Named = { every: true, names: new Set() };
+
+/** A directive that names no rule hides everything its tool hides with it. */
+const bareOr = (list: string | undefined, read: (list: string) => Named | null): Named | null =>
+  list === undefined ? EVERY_RULE : read(list);
+
+const reach = (directive: string, named: Named | null): Reach | null =>
+  named === null ? null : { directive, rules: named.every ? 'all' : named.names };
 
 function eslintReach(directive: string, rest: string | undefined): Reach | null {
   const list = ` ${rest ?? ''}`.split(DESCRIPTION)[0]?.trim() ?? '';
-  return reach(directive, list === '' ? 'all' : namesOf(list, /,/, RULE));
+  return reach(directive, list === '' ? EVERY_RULE : namesOf(list, /,/, RULE));
 }
 
 /**
@@ -645,7 +665,7 @@ function eslintReach(directive: string, rest: string | undefined): Reach | null 
  */
 function nosecReach(rest: string): Reach | null {
   const ids = (rest.replace(/^\s*:/, '').split(JUSTIFICATION)[0] ?? '').trim();
-  return reach('nosec', ids === '' ? 'all' : namesOf(ids, /[\s,]+/, GOSEC));
+  return reach('nosec', ids === '' ? EVERY_RULE : namesOf(ids, /[\s,]+/, GOSEC));
 }
 
 function phpstanReach(variant: string | undefined, rest: string | undefined): Reach | null {
@@ -741,8 +761,18 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
 
 const ANNOTATION = /^@\s*(?:(\w+)\s*:\s*)?([\w.]+)\s*(?:\(([\s\S]*)\))?$/;
 /** An annotation's arguments: string literals, braces, `value =`; `justification` is no rule. */
-const ANNOTATION_TOKEN =
-  /\s+|,|[{}[\]]|(?:value|names)\s*=|justification\s*=\s*"(?:[^"\\]|\\.)*"|"((?:[^"\\]|\\.)*)"/y;
+const JAVA_STRING_BODY = String.raw`(?:[^"\\]|\\.)*`;
+const ANNOTATION_TOKEN = new RegExp(
+  [
+    String.raw`\s+`,
+    ',',
+    String.raw`[{}[\]]`,
+    String.raw`(?:value|names)\s*=`,
+    String.raw`justification\s*=\s*"${JAVA_STRING_BODY}"`,
+    `"(${JAVA_STRING_BODY})"`,
+  ].join('|'),
+  'y',
+);
 
 /**
  * Java and Kotlin: the string literals; a Kotlin use-site target is part of the directive. Without
@@ -752,7 +782,8 @@ const ANNOTATION_TOKEN =
 function annotationReach(text: string): Reach | null {
   const m = ANNOTATION.exec(text);
   if (m === null) return null;
-  const directive = `${m[1] === undefined ? '' : `${m[1]}:`}${simpleName(m[2] ?? '')}`;
+  const target = m[1] === undefined ? '' : `${m[1]}:`;
+  const directive = `${target}${simpleName(m[2] ?? '')}`;
   const args = m[3] ?? '';
   const rules = new Set<string>();
   ANNOTATION_TOKEN.lastIndex = 0;
@@ -808,7 +839,9 @@ function attributeReach(text: string): Reach | null {
   }
   const [category, check] = positional;
   if (positional.length !== 2 || category === undefined || check === undefined) return null;
-  const directive = `${target}${place.length === 0 ? name : `${name}(${place.sort().join(', ')})`}`;
+  const narrowed =
+    place.length === 0 ? name : `${name}(${place.toSorted(compareCodeUnits).join(', ')})`;
+  const directive = `${target}${narrowed}`;
   return { directive, rules: new Set([`${category}:${check.split(':')[0] ?? check}`]) };
 }
 
@@ -816,7 +849,7 @@ function pragmaReach(text: string): Reach | null {
   const m = /^#pragma\s+warning\s+disable\b(.*)$/.exec(text);
   if (m === null) return null;
   const codes = ((m[1] ?? '').split('//')[0] ?? '').trim();
-  return reach('#pragma warning disable', codes === '' ? 'all' : namesOf(codes, /,/, WORD));
+  return reach('#pragma warning disable', codes === '' ? EVERY_RULE : namesOf(codes, /,/, WORD));
 }
 
 /** What a marker hides (Ruling PF31); null when its rules cannot be read with confidence. */
@@ -921,10 +954,11 @@ function statement(change: Change, markers: readonly [Marker, ...Marker[]]): str
     const text = shown(marker.text);
     counts.set(text, (counts.get(text) ?? 0) + 1);
   }
-  const list = listed(
-    [...counts.keys()],
-    (text) => `\`${text}\`${(counts.get(text) as number) > 1 ? ` (${counts.get(text)})` : ''}`,
-  );
+  const list = listed([...counts.keys()], (text) => {
+    const times = counts.get(text) as number;
+    const suffix = times > 1 ? ` (${times})` : '';
+    return `\`${text}\`${suffix}`;
+  });
   const n = markers.length;
   return {
     adds: `This change adds ${n} markers that hide ${where}: ${list}.`,

@@ -1074,6 +1074,26 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     expect(read(marker(text, 1, 'annotation'))).toBeNull();
   });
 
+  it('the arguments of an annotation are read token by token', () => {
+    const rules = (text: string) => read(marker(text, 1, 'annotation'))?.rules;
+    // Blanks, commas, braces and brackets separate; `value =` and `names =` are skipped.
+    expect(rules('@Suppress( "A" ,\n  "B" )')).toEqual(['A', 'B']);
+    expect(rules('@SuppressWarnings(value = {"a", "b"})')).toEqual(['a', 'b']);
+    expect(rules('@Suppress(names=["X"])')).toEqual(['X']);
+    // A justification is no rule, whatever it holds, escaped quotes included.
+    expect(rules('@SuppressFBWarnings(justification = "say \\"no\\"", value = "R")')).toEqual([
+      'R',
+    ]);
+    // An escape inside a literal stays part of it.
+    expect(rules('@Suppress("a\\"b")')).toEqual(['a\\"b']);
+    // Anything else is not a token: the annotation cannot be read.
+    expect(rules('@Suppress(NAME)')).toBeUndefined();
+    expect(rules('@Suppress("A" + "B")')).toBeUndefined();
+    expect(rules('@Suppress(other = "A")')).toBeUndefined();
+    expect(rules('@Suppress("A)')).toBeUndefined();
+    expect(rules('@Suppress(justification = "only")')).toBeUndefined();
+  });
+
   it('annotations, attributes and pragmas have their rules read too', () => {
     expect(read(marker('@SuppressWarnings({"unchecked", "rawtypes"})', 1, 'annotation'))).toEqual({
       directive: 'SuppressWarnings',
