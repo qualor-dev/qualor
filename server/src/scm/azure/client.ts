@@ -869,6 +869,12 @@ function checkWorkItemId(id: number): void {
   }
 }
 
+/** A linked work item's id as a number: a number as it is, a string of 1 to 10 digits without a leading zero, else 0. */
+function workItemNumber(raw: string | number): number {
+  if (typeof raw === 'number') return raw;
+  return /^[1-9]\d{0,9}$/.test(raw) ? Number(raw) : 0;
+}
+
 function definitionOf(d: z.infer<typeof definitionAnswer>): AzureDefinition {
   return {
     id: d.id,
@@ -2273,8 +2279,7 @@ export class AzureDevOpsClient {
     );
     const ids: number[] = [];
     for (const { id: raw } of answer.value) {
-      const parsed =
-        typeof raw === 'number' ? raw : /^[1-9][0-9]{0,9}$/.test(raw) ? Number(raw) : 0;
+      const parsed = workItemNumber(raw);
       if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 2_147_483_647) ids.push(parsed);
       if (ids.length === MAX_PR_WORK_ITEMS) break;
     }
