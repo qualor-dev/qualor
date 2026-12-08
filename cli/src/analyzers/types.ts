@@ -284,4 +284,10 @@ export interface SarifCapture {
    * as incomplete, like a failure or a timeout. Never set for a disabled analyzer.
    */
   unavailable?: boolean;
+  /**
+   * The analyzer's own `prepare` skipped it (a `Preparation` of `skip`), such as ESLint without a
+   * configuration: test protection tells a switch-off by it (Ruling V36). Never set for an
+   * analyzer that is disabled, has no file of its languages in scope, is unavailable or failed.
+   */
+  skippedInPreparation?: boolean;
 }

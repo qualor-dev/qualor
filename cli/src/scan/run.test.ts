@@ -35,11 +35,12 @@ import { CliError } from '../errors';
 import { VERSION } from '../index';
 import { createLogger, silentLogger } from '../log';
 import { main } from '../main';
+import { eslintAnalyzer } from '../analyzers/eslint';
 import { pmdAnalyzer } from '../analyzers/pmd';
 import type { ProcessResult, ProcessSpec } from '../analyzers/process';
 import { builtinAnalyzers } from '../analyzers/registry';
 import { trivyJsonToSarif } from '../analyzers/trivy-output';
-import type { Analyzer } from '../analyzers/types';
+import type { Analyzer, Preparation } from '../analyzers/types';
 import { ANALYZER_OUTPUT_DIR } from '../../test/analyzers';
 import { logDiscoverySummary, runScan, unnamedHead } from './run';
 import { resolveVulnerabilityDb } from './vulndb';
@@ -1917,10 +1918,17 @@ describe('qualor scan: test protection on a merge request', () => {
   const SPEC_HEAD = SPEC_BASE.split('\n').slice(0, 4).join('\n') + '\n';
   const SPEC_SKIPPED = SPEC_BASE.replace("it('subtracts'", "it.skip('subtracts'");
 
-  /** main with one spec file; `feature` (the head, checked out) changes it and removes `remove`. */
-  function mrRepo(change: Record<string, string>, remove: readonly string[] = []): string {
+  /** main with `files` (one spec file); `feature` (the head, checked out) changes it and removes `remove`. */
+  function mrRepo(
+    change: Record<string, string>,
+    remove: readonly string[] = [],
+    files: Record<string, string> = {
+      'src/a.ts': 'export const a = 1;\n',
+      'src/a.spec.ts': SPEC_BASE,
+    },
+  ): string {
     const repo = path.join(tmp(), 'repo');
-    writeTree(repo, { 'src/a.ts': 'export const a = 1;\n', 'src/a.spec.ts': SPEC_BASE });
+    writeTree(repo, files);
     initRepo(repo);
     const base = commitAll(repo, 'base');
     gitSync(repo, 'update-ref', 'refs/remotes/origin/main', base);
@@ -2070,5 +2078,79 @@ describe('qualor scan: test protection on a merge request', () => {
         message: 'test protection skipped src/big.spec.ts at the head: over 2 MiB',
       }),
     );
+  });
+
+  // Ruling V36: a switch-off is stated only when the change caused it.
+  const ESLINT_BASE = {
+    'README.md': '# demo\n',
+    'src/a.ts': 'export const a = 1;\n',
+    'eslint.config.js': 'export default [];\n',
+    'package.json': '{"devDependencies": {"eslint": "^9.12.0"}}\n',
+  };
+  const ESLINT_OFF =
+    'This change switches ESLint off in the scan: it deletes `eslint.config.js`, the only configuration ESLint reads.';
+
+  it('deleting the only ESLint configuration is stated only when the checkout has node_modules (Ruling V36)', async () => {
+    const repo = mrRepo({}, ['eslint.config.js'], ESLINT_BASE);
+    // ESLint runs only as the project's own: without the dependencies it never ran.
+    const bare = await mrScan(repo, { analyzers: [eslintAnalyzer] });
+    expect(bare.code, bare.stderr).toBe(0);
+    expect(bare.report.findings).toEqual([]);
+    mkdirSync(path.join(repo, 'node_modules'));
+    const installed = await mrScan(repo, { analyzers: [eslintAnalyzer] });
+    expect(installed.code, installed.stderr).toBe(0);
+    expect(installed.report.findings.map((f) => [f.ruleId, f.message])).toEqual([
+      ['analysis-config-changed', ESLINT_OFF],
+    ]);
+  });
+
+  it('deleting the only ESLint configuration with every JavaScript and TypeScript file states nothing (Ruling V36)', async () => {
+    const repo = mrRepo({}, ['eslint.config.js', 'src/a.ts'], ESLINT_BASE);
+    mkdirSync(path.join(repo, 'node_modules'));
+    const { code, stderr, report } = await mrScan(repo, { analyzers: [eslintAnalyzer] });
+    expect(code, stderr).toBe(0);
+    expect(report.engines.find((e) => e.id === 'eslint')?.reason).toBe(
+      'no typescript/javascript files in scope',
+    );
+    expect(report.findings).toEqual([]);
+  });
+
+  it('a deleted .eslintrc.json in a repository without JavaScript or TypeScript files states nothing (Ruling V36)', async () => {
+    const repo = mrRepo({}, ['.eslintrc.json'], {
+      'README.md': '# demo\n',
+      '.eslintrc.json': '{}\n',
+      'package.json': '{"devDependencies": {"eslint": "^8.57.0"}}\n',
+    });
+    mkdirSync(path.join(repo, 'node_modules'));
+    const { code, stderr, report } = await mrScan(repo, { analyzers: [eslintAnalyzer] });
+    expect(code, stderr).toBe(0);
+    expect(report.engines.find((e) => e.id === 'eslint')?.reason).toBe(
+      'no typescript/javascript files in scope',
+    );
+    expect(report.findings).toEqual([]);
+  });
+
+  it('an analyzer the head skipped as unavailable gets no switch-off statement (Ruling V36)', async () => {
+    const repo = mrRepo({ '.swiftlint.yml': 'parent_config: shared.yml\n' }, [], {
+      'src/a.ts': 'export const a = 1;\n',
+      '.swiftlint.yml': 'disabled_rules: [todo]\n',
+    });
+    const swiftlint = (prep: Preparation): Analyzer => ({
+      id: 'swiftlint',
+      languages: [],
+      prepare: () => Promise.resolve(prep),
+    });
+    const absent = await mrScan(repo, {
+      analyzers: [swiftlint({ unavailable: 'SwiftLint is not installed' })],
+    });
+    expect(absent.code, absent.stderr).toBe(0);
+    expect(absent.report.findings).toEqual([]);
+    // Its own preparation skipped it, for the configuration the change leaves.
+    const refused = await mrScan(repo, {
+      analyzers: [swiftlint({ skip: 'SwiftLint refuses .swiftlint.yml' })],
+    });
+    expect(refused.report.findings.map((f) => f.message)).toEqual([
+      'This change switches SwiftLint off in the scan: SwiftLint refuses `.swiftlint.yml` as the change leaves it.',
+    ]);
   });
 });

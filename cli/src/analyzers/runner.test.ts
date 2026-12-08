@@ -35,7 +35,7 @@ import {
   SALVAGE_NOTE,
   spawnFailureReason,
 } from './runner';
-import type { Analyzer, AnalyzerCommand, AnalyzerId, SarifCapture } from './types';
+import type { Analyzer, AnalyzerCommand, AnalyzerId, Preparation, SarifCapture } from './types';
 
 const tmp = useTempDirs();
 
@@ -605,6 +605,39 @@ describe('runAnalyzers', () => {
       ],
     );
     expect(requiredFailures(captures)).toEqual(['pmd']);
+  });
+
+  it("marks a skip of the analyzer's own preparation, and no other skip (Ruling V36)", async () => {
+    const { root, files } = setup();
+    const prepared = (id: AnalyzerId, prep: Preparation, languages: Language[] = []): Analyzer => ({
+      id,
+      languages,
+      prepare: () => Promise.resolve(prep),
+    });
+    const captures = await runAnalyzers(
+      [
+        prepared('eslint', { skip: 'the repository has no ESLint configuration' }),
+        prepared('pmd', { skip: 'no PMD rulesets' }),
+        prepared('semgrep', { unavailable: 'semgrep is not installed' }),
+        prepared('spotbugs', { skip: 'no compiled classes' }),
+        prepared('swiftlint', { skip: 'SwiftLint refuses .swiftlint.yml' }, ['swift']),
+      ],
+      {
+        root,
+        files,
+        config: config({ pmd: { enabled: true }, spotbugs: { enabled: false } }),
+        log: silentLogger,
+      },
+    );
+    expect(captures.map((c) => [c.engineId, c.status, c.skippedInPreparation ?? false])).toEqual([
+      ['eslint', 'skipped', true],
+      // Required: the skip is a failure, which counts as having run.
+      ['pmd', 'failed', false],
+      ['semgrep', 'skipped', false],
+      // Disabled, and no file of its languages in scope: its preparation never ran.
+      ['spotbugs', 'skipped', false],
+      ['swiftlint', 'skipped', false],
+    ]);
   });
 
   it('skips detekt without the image under auto and fails it under enabled: true (plan 8E Review Focus 5)', async () => {

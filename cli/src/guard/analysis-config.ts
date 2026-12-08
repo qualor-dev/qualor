@@ -2,7 +2,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { QualorConfig, ReportFinding } from '@qualor/shared';
 import ignore from 'ignore';
-import { FLAT_CONFIGS, isLegacyConfig, LEGACY_CONFIGS } from '../analyzers/eslint';
+import { FLAT_CONFIGS, isLegacyConfig, LEGACY_CONFIGS, readsEslintrc } from '../analyzers/eslint';
 import { DETEKT_CONFIG_CANDIDATES } from '../analyzers/detekt-config';
 import { STYLELINT_CONFIG_FILES } from '../analyzers/stylelint-config';
 import {
@@ -592,6 +592,32 @@ export function configurationRead(
   return { kind: 'reads', file: null };
 }
 
+/** The leading major of a trimmed version range such as `^9.12.0`, `~8.57.0`, `>=9` or `9.x`. */
+const RANGE_MAJOR = /^(?:[~^=v]|>=?)?(\d+)(?:[.\s]|$)/;
+
+/**
+ * Ruling V36: the ESLint a `package.json` asks for, in `devDependencies`, else `dependencies`: null
+ * when it asks for none, else the major of its range, null for a range without a plain one
+ * (`latest`, `workspace:*`).
+ */
+export function eslintAskedFor(
+  text: string | TextSkip | undefined,
+): { major: number | null } | null {
+  const pkg = text === undefined || TEXT_SKIPS.has(text) ? null : parseObject(text);
+  if (pkg === null) return null;
+  for (const key of ['devDependencies', 'dependencies']) {
+    const deps = pkg[key];
+    const range =
+      typeof deps === 'object' && deps !== null
+        ? (deps as Record<string, unknown>)['eslint']
+        : undefined;
+    if (typeof range !== 'string') continue;
+    const major = RANGE_MAJOR.exec(range.trim())?.[1];
+    return { major: major === undefined ? null : Number(major) };
+  }
+  return null;
+}
+
 /**
  * The files to read on each side for the switch-off statements: those of `configurationPaths`,
  * when the change touches one of them or the configuration file. Most merge requests touch none,
@@ -623,14 +649,17 @@ interface FileStatement {
 }
 
 /**
- * The analyzers the change switches off: each one the scan skipped whose configuration existed at
- * the merge base, when the change deletes the only configuration it reads, leaves ESLint only a
- * legacy one, or leaves SwiftLint one it refuses.
+ * The analyzers the change switches off: each one the head's scan skipped in its own preparation
+ * whose configuration existed at the merge base, when the change deletes the only configuration
+ * it reads, leaves ESLint only a legacy one, or leaves SwiftLint one it refuses. Ruling V36: only
+ * when the change caused it, so ESLint also has to have run at the merge base.
  */
 function switchOffStatements(input: {
   configs: GuardConfigs;
   changed: readonly GuardChange[];
-  ranEngines: ReadonlySet<string>;
+  skippedInPreparation: ReadonlySet<string>;
+  dependenciesInstalled: boolean;
+  env: NodeJS.ProcessEnv;
   texts: { base: Texts; head: Texts };
   configPath: string;
 }): FileStatement[] {
@@ -644,17 +673,26 @@ function switchOffStatements(input: {
       return c.status === 'R' && c.from !== null ? [c.from] : [];
     }),
   );
+  // ESLint runs only as the project's own: it ran at the merge base when that package.json asks
+  // for it and the checkout has the project's dependencies installed.
+  const baseEslint = eslintAskedFor(input.texts.base.get('package.json'));
+  const eslintRan = baseEslint !== null && input.dependenciesInstalled;
   const found: FileStatement[] = [];
   for (const id of CONFIG_FILE_ANALYZERS) {
-    if (input.ranEngines.has(id)) continue;
+    // Skipped for no file in scope, `enabled: false` or as unavailable: not the change's doing.
+    if (!input.skippedInPreparation.has(id)) continue;
     // Off at the merge base already, or switched off in qualor.yml, which says so itself.
     if (base.analyzers[id].enabled === false || head.analyzers[id].enabled === false) continue;
+    if (id === 'eslint' && !eslintRan) continue;
     const before = configurationRead(id, base, (p) => input.texts.base.get(p));
     const after = configurationRead(id, head, (p) => input.texts.head.get(p));
     if (before === null || after === null) continue;
     const name = ANALYZER_NAMES[id];
     const off = `This change switches ${name} off in the scan:`;
-    const read = before.kind === 'reads' || before.kind === 'legacy';
+    // A legacy ESLint configuration was read only by an ESLint that reads eslintrc.
+    const read =
+      before.kind === 'reads' ||
+      (before.kind === 'legacy' && readsEslintrc(baseEslint?.major ?? null, input.env));
     const deleted = after.kind === 'none' ? (after.file ?? before.file) : null;
     if (read && deleted !== null && gone.has(deleted)) {
       found.push({
@@ -760,6 +798,9 @@ export function analysisConfigFindings(input: {
   configs: GuardConfigs;
   changed: readonly GuardChange[];
   ranEngines: ReadonlySet<string>;
+  skippedInPreparation: ReadonlySet<string>;
+  dependenciesInstalled: boolean;
+  env: NodeJS.ProcessEnv;
   texts: { base: Texts; head: Texts };
   leaving: Leaving;
   analyzerFiles: ReadonlyMap<string, readonly string[]>;

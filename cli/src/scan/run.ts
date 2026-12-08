@@ -462,6 +462,10 @@ async function buildReport(inputs: {
       .filter((e) => e.status !== 'skipped')
       .map((e) => e.id),
   );
+  // Ruling V36: a switch-off is stated only for an analyzer its own preparation skipped.
+  const skippedInPreparation = new Set(
+    captures.filter((c) => c.skippedInPreparation === true).map((c) => c.engineId),
+  );
   const guard = await guardPassSafely(deps.guardPass ?? runGuardPass, {
     git,
     root,
@@ -470,6 +474,7 @@ async function buildReport(inputs: {
     env: io.env,
     files,
     ranEngines,
+    skippedInPreparation,
     serverVersion: inputs.serverVersion,
     ...(deps.parsers !== undefined && { parsers: deps.parsers }),
   });

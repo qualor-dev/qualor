@@ -169,8 +169,18 @@ change of `tests.include` or `tests.exclude` counts in either direction.
 - So does a new entry in the root `.trivyignore`, when Trivy ran: "This change narrows the
   analysis: `.trivyignore` now ignores `CVE-2026-1234`."
 
-**"Switches off"**: the scan skips an analyzer because of the change, while the analyzer had a
-configuration at the merge base.
+**"Switches off"**: the scan skips an analyzer because of the change. It is stated only when the
+change caused the skip:
+
+- The analyzer itself skipped the run, as it does without a configuration it reads. One skipped
+  for another reason gets no statement: no file of its languages in scope, `enabled: false`, or
+  the scan found it not installed.
+- ESLint runs only as the project's own. So a statement about ESLint also needs two facts: the
+  merge base's `package.json` asks for ESLint in `devDependencies` or `dependencies`, and the
+  checkout has a `node_modules` folder at its root.
+- A legacy `.eslintrc*` or `eslintConfig` at the merge base counts only when the ESLint that
+  `package.json` asks for reads it: ESLint 8 or earlier, or ESLint 9 with
+  `ESLINT_USE_FLAT_CONFIG=false`. A range without a plain version, such as `latest`, counts.
 
 | The change | The message |
 |---|---|
@@ -398,6 +408,9 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - An analyzer switched off in another way is not reported: a `configFile` pointed at a missing
   file, an `eslintConfig` key removed from `package.json`, or a configuration that an analyzer
   other than SwiftLint refuses.
+- On a host without the scanner image, an analyzer other than ESLint that is not installed can
+  still get a switch-off statement: the scan cannot always tell that skip from one for its
+  configuration.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.
 - Test-runner configuration is not watched, such as Jest's `testMatch` and
   `testPathIgnorePatterns`, Vitest's `include` and `exclude`, pytest's `--ignore` or Maven

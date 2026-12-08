@@ -11,6 +11,7 @@ import {
   CONFIG_FILE_ANALYZERS,
   configurationPaths,
   configurationRead,
+  eslintAskedFor,
   GUARD_REPORTS_CONFIG_EDITS,
 } from '../../cli/src/guard/analysis-config';
 import { guardConfigs, inScopeUnder } from '../../cli/src/guard/config';
@@ -75,56 +76,39 @@ function gitleaksFilesAt(
   return found.filter((p) => atHead.has(p));
 }
 
-/** The leading major of a trimmed version range such as `^9.12.0`, `~8.57.0`, `>=9` or `9.x`. */
-const RANGE_MAJOR = /^(?:[~^=v]|>=?)?(\d+)(?:[.\s]|$)/;
-
-/**
- * The ESLint major the head's `package.json` asks for (`devDependencies`, else `dependencies`); null
- * when it names no ESLint or no plain range (`latest`, `workspace:*`).
- */
-function eslintMajorAt(text: string | TextSkip | undefined): number | null {
-  if (text === undefined || isSkip(text)) return null;
-  let pkg: unknown;
-  try {
-    pkg = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (typeof pkg !== 'object' || pkg === null) return null;
-  for (const key of ['devDependencies', 'dependencies']) {
-    const deps: unknown = (pkg as Record<string, unknown>)[key];
-    const range =
-      typeof deps === 'object' && deps !== null
-        ? (deps as Record<string, unknown>)['eslint']
-        : null;
-    if (typeof range !== 'string') continue;
-    const major = RANGE_MAJOR.exec(range.trim())?.[1];
-    return major === undefined ? null : Number(major);
-  }
-  return null;
+/** R3: the analyzers that count as having run at the head, and those their preparation skipped. */
+export interface HeadEngines {
+  ran: Set<string>;
+  /** The analyzers whose own preparation skipped them, as `SarifCapture.skippedInPreparation`. */
+  skippedInPreparation: Set<string>;
 }
 
 /**
- * R3: the analyzers that count as having run at the head. An analyzer runs when its `enabled` is
- * not `false` and, under `auto`, the head has a file of one of its languages (the rule of
- * `notApplicableCapture` in `cli/src/analyzers/runner.ts`) and a configuration it reads (Ruling
- * PF43): an analyzer whose `configFile` is missing, ESLint without a configuration and SwiftLint
- * with one it refuses are skipped. ESLint reads a legacy configuration unless the head's
- * `package.json` asks for ESLint 9 or later (`ESLINT_USE_FLAT_CONFIG=false` keeps it for 9). Under
- * `enabled: true`, such a skip is a failure, which counts as having run.
+ * R3: which analyzers ran at the head. An analyzer runs when its `enabled` is not `false` and,
+ * under `auto`, the head has a file of one of its languages (the rule of `notApplicableCapture` in
+ * `cli/src/analyzers/runner.ts`) and a configuration it reads.
+ * - Ruling PF43: its preparation skips an analyzer whose `configFile` is missing, ESLint without a
+ *   configuration and SwiftLint with one it refuses. ESLint reads a legacy configuration unless the
+ *   head's `package.json` asks for ESLint 9 or later (`ESLINT_USE_FLAT_CONFIG=false` keeps it for 9).
+ * - Ruling V36: ESLint runs only as the project's own, so an ESLint the head's `package.json` does
+ *   not ask for does not run. Its preparation still skips it without a configuration: it looks for
+ *   one first.
+ *
+ * Under `enabled: true`, a skip is a failure, which counts as having run.
  */
-export async function ranEnginesAt(
+export async function enginesAt(
   config: QualorConfig,
   headFiles: readonly string[],
   read: (paths: readonly string[]) => Promise<ReadonlyMap<string, string | TextSkip>>,
   env: NodeJS.ProcessEnv,
-): Promise<Set<string>> {
+): Promise<HeadEngines> {
   const languages = new Set<Language>();
   for (const file of headFiles) {
     const { language } = detectLanguage(file, config.languages);
     if (language !== 'other') languages.add(language);
   }
   const ran = new Set<string>();
+  const skippedInPreparation = new Set<string>();
   for (const analyzer of builtinAnalyzers()) {
     const { enabled } = config.analyzers[analyzer.id];
     if (enabled === false) continue;
@@ -140,18 +124,24 @@ export async function ranEnginesAt(
   const judged = CONFIG_FILE_ANALYZERS.filter(
     (id) => ran.has(id) && config.analyzers[id].enabled === 'auto',
   );
-  if (judged.length === 0) return ran;
+  if (judged.length === 0) return { ran, skippedInPreparation };
   const texts = await read(configurationPaths(config));
   const text = (p: string) => texts.get(p);
+  const eslint = eslintAskedFor(text('package.json'));
   for (const id of judged) {
     const reading = configurationRead(id, config, text);
-    if (reading === null || reading.kind === 'reads') continue;
-    if (reading.kind === 'legacy' && readsEslintrc(eslintMajorAt(text('package.json')), env)) {
-      continue;
+    if (reading === null) continue;
+    if (reading.kind === 'none' || reading.kind === 'refused') {
+      ran.delete(id);
+      skippedInPreparation.add(id);
+    } else if (id === 'eslint' && eslint === null) {
+      ran.delete(id);
+    } else if (reading.kind === 'legacy' && !readsEslintrc(eslint?.major ?? null, env)) {
+      ran.delete(id);
+      skippedInPreparation.add(id);
     }
-    ran.delete(id);
   }
-  return ran;
+  return { ran, skippedInPreparation };
 }
 
 /**
@@ -213,18 +203,23 @@ export async function sidesAtCommits(
   const keepText = (map: Map<string, string | TextSkip>): Map<string, string> =>
     new Map([...map].filter((e): e is [string, string] => !isSkip(e[1])));
 
-  const ranEngines = await ranEnginesAt(
+  const engines = await enginesAt(
     configs.head.config,
     [...headFiles],
     (paths) => readTextsAt(git, head, paths),
     o.env,
   );
+  const ranEngines = engines.ran;
   return {
     changes: await readGuardChanges(git, base, head),
     configs,
     configPath: CONFIG_PATH,
     headFiles,
     ranEngines,
+    skippedInPreparation: engines.skippedInPreparation,
+    // Ruling V36: a replay cannot see a checkout's node_modules; package.json alone decides.
+    dependenciesInstalled: true,
+    env: o.env,
     texts: (side, paths) => readTextsAt(git, side === 'base' ? base : head, paths),
     hunks: (paths) => removalHunks(git, base, head, paths),
     headTracked,

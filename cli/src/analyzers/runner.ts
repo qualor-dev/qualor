@@ -606,7 +606,12 @@ function notRunCapture(
   };
   if (!state.base.required) {
     const s = skippedCapture(state.base, state.log, reason, false, unavailable);
-    return { ...s, ...kept, ...(kept.salvaged === true && { reason: withNote(reason, note) }) };
+    return {
+      ...s,
+      ...kept,
+      ...(!unavailable && { skippedInPreparation: true }),
+      ...(kept.salvaged === true && { reason: withNote(reason, note) }),
+    };
   }
   state.log.error(`${state.analyzer.id}: ${reason}`);
   return {

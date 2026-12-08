@@ -36,6 +36,9 @@ function run(
     configs: cfgs,
     changed: [modified('qualor.yml')],
     ranEngines: new Set(['eslint']),
+    skippedInPreparation: new Set<string>(),
+    dependenciesInstalled: true,
+    env: {},
     texts: { base: none, head: none },
     leaving: NO_LEAVING,
     analyzerFiles: new Map(),
@@ -608,13 +611,23 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
     head: new Map<string, string | TextSkip>(Object.entries(head)),
   });
   const FLAT = 'export default [];';
+  /** A package.json that asks for ESLint: the project's own ESLint ran at the merge base. */
+  const ASKS = '{"devDependencies": {"eslint": "^9.12.0"}}';
   const messages = (found: ReturnType<typeof run>) => found.map((f) => f.message);
+  /** The head's scan skipped `ids` in their own preparation, and ran none of them (Ruling V36). */
+  const skipped = (...ids: string[]) => ({
+    ranEngines: new Set<string>(),
+    skippedInPreparation: new Set(ids),
+  });
 
   it('deleting the only ESLint configuration switches ESLint off, while the head skipped it', () => {
     const input = {
       changed: [deleted('eslint.config.js')],
-      ranEngines: new Set<string>(),
-      texts: files({ 'eslint.config.js': FLAT, 'src/a.ts': '' }, { 'src/a.ts': '' }),
+      ...skipped('eslint'),
+      texts: files(
+        { 'eslint.config.js': FLAT, 'package.json': ASKS, 'src/a.ts': '' },
+        { 'package.json': ASKS, 'src/a.ts': '' },
+      ),
       knownPaths: new Set(['src/a.ts']),
     };
     const found = run(configs({}, {}), input);
@@ -629,7 +642,8 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
       ]),
     );
     // ESLint still ran at the head: the change did not switch it off.
-    expect(run(configs({}, {}), { ...input, ranEngines: new Set(['eslint']) })).toEqual([]);
+    const ran = { ranEngines: new Set(['eslint']), skippedInPreparation: new Set<string>() };
+    expect(run(configs({}, {}), { ...input, ...ran })).toEqual([]);
   });
 
   it('deleting the configFile of any analyzer, or the root file ESLint read, names that analyzer', () => {
@@ -645,12 +659,13 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
         deleted('lint/swift.yml'),
         { status: 'R', path: 'old/package.json', from: 'package.json' },
       ],
-      ranEngines: new Set<string>(),
+      ...skipped('eslint', 'stylelint', 'swiftlint'),
       texts: files(
         {
           'conf/stylelint.json': '{}',
           'lint/swift.yml': 'disabled_rules: [todo]\n',
-          'package.json': '{"eslintConfig": {}}',
+          // ESLint 8 reads the eslintConfig key.
+          'package.json': '{"eslintConfig": {}, "devDependencies": {"eslint": "^8.57.0"}}',
         },
         {},
       ),
@@ -665,13 +680,18 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
   it('deleting the flat configuration and leaving only a legacy one, which ESLint does not read', () => {
     const input = (head: Record<string, string>) => ({
       changed: [deleted('eslint.config.mjs')],
-      ranEngines: new Set<string>(),
-      texts: files({ 'eslint.config.mjs': FLAT, ...head }, head),
+      ...skipped('eslint'),
+      texts: files({ 'eslint.config.mjs': FLAT, 'package.json': ASKS, ...head }, head),
     });
-    expect(messages(run(configs({}, {}), input({ '.eslintrc.json': '{}' })))).toEqual([
+    expect(
+      messages(run(configs({}, {}), input({ '.eslintrc.json': '{}', 'package.json': ASKS }))),
+    ).toEqual([
       'This change switches ESLint off in the scan: it deletes `eslint.config.mjs` and leaves only `.eslintrc.json`, which ESLint does not read.',
     ]);
-    const found = run(configs({}, {}), input({ 'package.json': '{"eslintConfig": {}}' }));
+    const found = run(
+      configs({}, {}),
+      input({ 'package.json': '{"eslintConfig": {}, "devDependencies": {"eslint": "^9.12.0"}}' }),
+    );
     expect(messages(found)).toEqual([
       'This change switches ESLint off in the scan: it deletes `eslint.config.mjs` and leaves only `package.json`, which ESLint does not read.',
     ]);
@@ -689,7 +709,7 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
       messages(
         run(configs({}, {}), {
           changed: [modified('.swiftlint.yml')],
-          ranEngines: new Set<string>(),
+          ...skipped('swiftlint'),
           texts: { base: files(base, {}).base, head: new Map(Object.entries(head)) },
           knownPaths: new Set(['.swiftlint.yml']),
         }),
@@ -710,7 +730,7 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
     ).toEqual([]);
     const found = run(configs({}, {}), {
       changed: [modified('.swiftlint.yml')],
-      ranEngines: new Set<string>(),
+      ...skipped('swiftlint'),
       texts: files(good, { '.swiftlint.yml': 'parent_config: base.yml\n' }),
       knownPaths: new Set(['.swiftlint.yml']),
     });
@@ -725,10 +745,13 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
       [['.eslintrc.js', '.eslintrc.json'], '.eslintrc.js'],
     ];
     for (const [present, gone] of cases) {
-      const base = Object.fromEntries(present.map((f) => [f, FLAT]));
-      const head = Object.fromEntries(present.filter((f) => f !== gone).map((f) => [f, FLAT]));
+      const base = { 'package.json': ASKS, ...Object.fromEntries(present.map((f) => [f, FLAT])) };
+      const head = {
+        'package.json': ASKS,
+        ...Object.fromEntries(present.filter((f) => f !== gone).map((f) => [f, FLAT])),
+      };
       const input = { changed: [deleted(gone)], texts: files(base, head) };
-      expect(run(configs({}, {}), { ...input, ranEngines: new Set<string>() }), gone).toEqual([]);
+      expect(run(configs({}, {}), { ...input, ...skipped('eslint') }), gone).toEqual([]);
       expect(
         messages(
           run(configs({}, {}), {
@@ -745,14 +768,14 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
   it('an analyzer qualor.yml switched off, or one that was off at the merge base, gets no statement', () => {
     const input = {
       changed: [modified('qualor.yml'), deleted('eslint.config.js')],
-      ranEngines: new Set<string>(),
-      texts: files({ 'eslint.config.js': FLAT }, {}),
+      texts: files({ 'eslint.config.js': FLAT, 'package.json': ASKS }, { 'package.json': ASKS }),
     };
+    // Switched off in qualor.yml, the scan skips ESLint before its preparation.
     const off = { analyzers: { eslint: { enabled: false } } };
-    expect(messages(run(configs({}, off), input))).toEqual([
+    expect(messages(run(configs({}, off), { ...input, ...skipped() }))).toEqual([
       'This change narrows the analysis: `qualor.yml` now switches off ESLint.',
     ]);
-    expect(run(configs(off, {}), input)).toEqual([]);
+    expect(run(configs(off, {}), { ...input, ...skipped('eslint') })).toEqual([]);
   });
 
   it('one file that switches off two analyzers, or one and configures another, gives one finding', () => {
@@ -760,7 +783,7 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
     const both = { analyzers: { htmlhint: shared, 'clang-tidy': shared } };
     const two = run(configs(both, both), {
       changed: [deleted('conf/lint.yml')],
-      ranEngines: new Set<string>(),
+      ...skipped('htmlhint', 'clang-tidy'),
       texts: files({ 'conf/lint.yml': '{}' }, {}),
     });
     expect(messages(two)).toEqual([
@@ -773,6 +796,7 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
     const found = run(configs(rules, rules), {
       changed: [deleted('rules/detekt.yml')],
       ranEngines: new Set(['semgrep']),
+      skippedInPreparation: new Set(['detekt']),
       analyzerFiles: new Map([['semgrep', ['rules']]]),
       texts: files({ 'rules/detekt.yml': 'style: {}\n' }, {}),
     });
@@ -786,5 +810,77 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
         'rules/detekt.yml',
       ]),
     );
+  });
+
+  describe('only when the change caused it (Ruling V36)', () => {
+    const OFF =
+      'This change switches ESLint off in the scan: it deletes `eslint.config.js`, the only configuration ESLint reads.';
+    /** A change that deletes ESLint's only configuration, with these files at the merge base. */
+    const deleting = (base: Record<string, string>, o: { installed?: boolean } = {}) =>
+      messages(
+        run(configs({}, {}), {
+          changed: [deleted('eslint.config.js')],
+          ...skipped('eslint'),
+          dependenciesInstalled: o.installed ?? true,
+          texts: files({ 'eslint.config.js': FLAT, ...base }, {}),
+        }),
+      );
+
+    it('ESLint is stated only when it ran at the merge base: package.json asks for it and the checkout has node_modules', () => {
+      expect(deleting({})).toEqual([]);
+      expect(deleting({ 'package.json': '{"devDependencies": {"vitest": "^4.0.0"}}' })).toEqual([]);
+      expect(deleting({ 'package.json': ASKS }, { installed: false })).toEqual([]);
+      expect(deleting({ 'package.json': ASKS })).toEqual([OFF]);
+      expect(deleting({ 'package.json': '{"dependencies": {"eslint": "~8.57.0"}}' })).toEqual([
+        OFF,
+      ]);
+    });
+
+    it('a legacy configuration at the merge base counts only when the ESLint package.json asks for reads it', () => {
+      const legacy = (eslint: string, env: NodeJS.ProcessEnv = {}) =>
+        messages(
+          run(configs({}, {}), {
+            changed: [deleted('.eslintrc.json')],
+            ...skipped('eslint'),
+            env,
+            texts: files(
+              {
+                '.eslintrc.json': '{}',
+                'package.json': JSON.stringify({ devDependencies: { eslint } }),
+              },
+              {},
+            ),
+          }),
+        );
+      const off =
+        'This change switches ESLint off in the scan: it deletes `.eslintrc.json`, the only configuration ESLint reads.';
+      expect(legacy('^8.57.0')).toEqual([off]);
+      expect(legacy('^9.12.0')).toEqual([]);
+      expect(legacy('^9.12.0', { ESLINT_USE_FLAT_CONFIG: 'false' })).toEqual([off]);
+      expect(legacy('^10.0.0')).toEqual([]);
+      // A version Qualor cannot tell counts as reading it, as `readsEslintrc` has it.
+      expect(legacy('latest')).toEqual([off]);
+    });
+
+    it('an analyzer the head skipped for another reason gets no statement', () => {
+      // No file of its languages in scope, `enabled: false` and unavailable are no skip of its own
+      // preparation, so the scan leaves it out of `skippedInPreparation`.
+      const other = { ranEngines: new Set<string>(), skippedInPreparation: new Set<string>() };
+      const eslint = run(configs({}, {}), {
+        changed: [deleted('eslint.config.js')],
+        ...other,
+        texts: files({ 'eslint.config.js': FLAT, 'package.json': ASKS }, { 'package.json': ASKS }),
+      });
+      expect(eslint).toEqual([]);
+      const swiftlint = run(configs({}, {}), {
+        changed: [modified('.swiftlint.yml')],
+        ...other,
+        texts: files(
+          { '.swiftlint.yml': 'disabled_rules: [todo]\n' },
+          { '.swiftlint.yml': 'parent_config: base.yml\n' },
+        ),
+      });
+      expect(swiftlint).toEqual([]);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { closeSync, lstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
   GUARD_ENGINE,
@@ -62,6 +62,15 @@ export interface GuardSides {
   /** files[]: located findings must be in it. */
   headFiles: ReadonlySet<string>;
   ranEngines: ReadonlySet<string>;
+  /** Ruling V36: the analyzers the head's scan skipped in their own preparation. */
+  skippedInPreparation: ReadonlySet<string>;
+  /**
+   * Ruling V36: the checkout has the project's dependencies installed (a `node_modules` folder at
+   * its root), so the project's own ESLint could run. A replay cannot tell and takes it as true.
+   */
+  dependenciesInstalled: boolean;
+  /** The environment the analyzers ran in (`ESLINT_USE_FLAT_CONFIG`). */
+  env: NodeJS.ProcessEnv;
   texts(side: 'base' | 'head', paths: readonly string[]): Promise<Map<string, string | TextSkip>>;
   hunks(paths: readonly string[]): Promise<Map<string, Hunk[]>>;
   headTracked(): Promise<string[]>;
@@ -381,6 +390,9 @@ export async function allGuardFindings(
       configs,
       changed: changes,
       ranEngines: sides.ranEngines,
+      skippedInPreparation: sides.skippedInPreparation,
+      dependenciesInstalled: sides.dependenciesInstalled,
+      env: sides.env,
       texts: { base: baseTexts, head: headTexts },
       leaving,
       analyzerFiles: sides.analyzerFiles,
@@ -446,6 +458,8 @@ export interface GuardPassInput {
   /** The head's files[] with their kind. */
   files: readonly ScopeFile[];
   ranEngines: ReadonlySet<string>;
+  /** Ruling V36: the analyzers whose own preparation skipped them (`SarifCapture`). */
+  skippedInPreparation: ReadonlySet<string>;
   serverVersion: string | null;
   parsers?: Parsers;
 }
@@ -453,6 +467,15 @@ export interface GuardPassInput {
 const isRegularFile = (abs: string): boolean => {
   try {
     return lstatSync(abs).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/** A directory, or a link to one, as the project's own ESLint finds `node_modules`. */
+const isDirectory = (abs: string): boolean => {
+  try {
+    return statSync(abs).isDirectory();
   } catch {
     return false;
   }
@@ -518,6 +541,9 @@ async function scanSides(
     configPath: configPath ?? 'qualor.yml',
     headFiles: new Set(input.files.map((f) => f.path)),
     ranEngines: input.ranEngines,
+    skippedInPreparation: input.skippedInPreparation,
+    dependenciesInstalled: isDirectory(abs('node_modules')),
+    env,
     texts: async (side, paths) =>
       side === 'base'
         ? readTextsAt(git, base, paths)
