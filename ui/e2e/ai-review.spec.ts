@@ -37,11 +37,11 @@ async function asAdmin(
 
 /** The AI review PUT (not the Task check one, whose address goes on from it). */
 const isReviewPut = (request: { method(): string; url(): string }): boolean =>
-  request.method() === 'PUT' && /\/ai\/review$/.test(new URL(request.url()).pathname);
+  request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/ai/review');
 
 /** The Task check PUT that a ticked Confirm sends after the AI review one. */
 const isTaskCheckPut = (request: { method(): string; url(): string }): boolean =>
-  request.method() === 'PUT' && /\/ai\/review\/task-check$/.test(new URL(request.url()).pathname);
+  request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/ai/review/task-check');
 
 /**
  * Puts the Default organisation's AI review and Task check back off through the API, as the seed
