@@ -39,6 +39,7 @@ one, no Jira task is read until an organisation admin saves a list with **Change
   is on or paused, also while AI review is off. A running check stops: it makes no more model calls
   and stores no result.
 - **Jira projects.** **Change** edits the list without switching anything.
+- **API.** `PUT /organizations/{id}/ai/review/task-check` does the same ([API](./webhooks-and-api.md)).
 - **A new provider.** A confirmation covers one provider and its models. When an instance admin
   changes either, Task check pauses until an organisation admin presses **Confirm**. The tick
   **Keep Task check on** in AI review's confirmation does the same.
@@ -174,7 +175,11 @@ Qualor's summary comment gets a section **Task check**, after **Tests in this ch
 - the counts, such as `Requirements: 3 tested · 1 done without a test · 1 not found`;
 - the open rows, each with its status, the requirement and its first cited place;
 - the tested rows in a folded list, the files outside the task, a link to Qualor and the checked
-  commit.
+  commit;
+- `Not read:` and the keys of the linked tasks Qualor could not read, each with the reason, such as
+  `PROJ-9 (no access)`. It lists 5, then says `and N more`;
+- when the task lists more than 20 requirements, the note `The task lists more requirements; Qualor
+  checked the first 20.`
 
 A check that has not finished, or did not run, shows one sentence instead.
 
@@ -248,7 +253,7 @@ Its `checkedAgainst` is `description`. On GitLab the line says "merge request".
 |---|---|
 | `pending` | CI has not analysed the commit yet, or the check is still running. Ask again in a minute |
 | `done` | the check finished: read the open rows |
-| `no_task` | no task is linked and the description is empty |
+| `no_task` | no task is linked and the description is empty, or the task names nothing Qualor can check in code |
 | `skipped` | the check did not run. The `reason` says why |
 | `failed` | the check did not finish, or the analysis of the commit failed (`analysis_failed`) |
 | `off` | Task check is off for the project |

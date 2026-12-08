@@ -561,6 +561,8 @@ With an [external PostgreSQL](#external-postgresql), use its own tools: `pg_dump
    and the server are different releases. The user menu (your name, top right) shows the server's
    version.
 
+After the upgrade to 0.19, test protection is on: a merge request that switches off tests, adds suppressions or narrows the analysis fails "Qualor way" until a person accepts it ([Test protection](./test-protection.md#when-you-upgrade)).
+
 Migrations only go forward. To roll back, set `QUALOR_VERSION` back to the previous version and
 restore the backup you took before the upgrade.
 

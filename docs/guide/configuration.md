@@ -128,6 +128,8 @@ gate:
   failOnError: true                 # a gate in "error" fails the job
 ```
 
+`tests.include` and `tests.exclude` also decide which files [test protection](./test-protection.md#tests) and [Task check](./task-check.md#what-code-checks) treat as tests.
+
 There is no licence policy in `qualor.yml`: an organisation admin sets it on the server. For
 `analyzers.trivy.licenses` and `licenseTimeoutSeconds`, see
 [Dependency licences](./dependency-licenses.md#settings).

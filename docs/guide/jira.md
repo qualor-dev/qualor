@@ -251,7 +251,7 @@ never are.
 ## Task check
 
 [Task check](./task-check.md) reads the Jira issues of a merge request with this connection. It
-reads only the Jira projects ticked in its settings, which an organisation admin chooses in
+reads only the Jira projects ticked in its settings ([Switching it on](./task-check.md#switching-it-on)), which an organisation admin chooses in
 **Settings → AI**.
 
 ## Troubleshooting

@@ -255,6 +255,7 @@ inside the repository.
 |---|---|
 | a merge request scan with its merge base, against a server of 0.19 or later | runs |
 | a merge request scan without the merge base | skipped, with the reason "no merge base: the target branch's history is not in this checkout" |
+| a merge request scan with its merge base and no server (a dry run), or against a server whose version cannot be read | runs |
 | a merge request scan against a server before 0.19 | skipped, with the reason "the server is older than 0.19" |
 | any other scan: a branch, the main branch, a tag | does not run: the analysis has no `guard` engine |
 

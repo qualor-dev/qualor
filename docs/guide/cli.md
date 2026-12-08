@@ -27,7 +27,7 @@ as a [version](./releases.md) instead.
 | `--sarif PATH` | an extra SARIF 2.1.0 file, added to `qualor.yml`'s list. Repeatable |
 | `--coverage PATH` | an extra coverage report. Repeatable |
 | `--branch NAME` | the branch name, when CI detection does not give it |
-| `--mr ID --mr-target BRANCH` | analyse as a merge or pull request into `BRANCH` |
+| `--mr ID --mr-target BRANCH` | analyse as a merge or pull request into `BRANCH`. The scan also runs [test protection](./test-protection.md#when-it-runs); the log says `guard: skipped (<reason>)` when it does not |
 | `--tag NAME` | record the checkout as the [version](./releases.md) of tag `NAME`, so check out the tag first. Not with `--branch` or `--mr` |
 | `--no-wait` | exit 0 once the server has queued the analysis, without waiting for the gate |
 | `--token-file PATH` | read the token from a file (overrides `QUALOR_TOKEN`) |
