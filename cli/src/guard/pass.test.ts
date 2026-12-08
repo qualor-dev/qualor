@@ -483,20 +483,21 @@ describe('a test file that leaves protection (Rulings P47, P49)', () => {
   });
 });
 
-describe('a .todo callee with a callback switches tests off (Ruling V30)', () => {
-  async function shipped(base: string, head: string) {
-    const result = await guardFindings(
-      sides({
-        changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
-        headFiles: new Set(['src/a.spec.ts']),
-        base: { 'src/a.spec.ts': base },
-        head: { 'src/a.spec.ts': head },
-      }),
-      await testParsers(),
-    );
-    return result.findings.map((f) => [f.ruleId, f.message, f.location?.startLine]);
-  }
+/** The shipped rules' findings over one edited test file, `src/a.spec.ts`: rule, message, line. */
+async function shipped(base: string, head: string) {
+  const result = await guardFindings(
+    sides({
+      changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
+      headFiles: new Set(['src/a.spec.ts']),
+      base: { 'src/a.spec.ts': base },
+      head: { 'src/a.spec.ts': head },
+    }),
+    await testParsers(),
+  );
+  return result.findings.map((f) => [f.ruleId, f.message, f.location?.startLine]);
+}
 
+describe('a .todo callee with a callback switches tests off (Ruling V30)', () => {
   it('a test turned into it.todo with its callback is reported', async () => {
     const head = SPEC.replace("it('subtracts'", "it.todo('subtracts'");
     expect(await shipped(SPEC, head)).toEqual([
@@ -517,6 +518,30 @@ describe('a .todo callee with a callback switches tests off (Ruling V30)', () =>
 
   it('an it.todo added with no callback reports nothing', async () => {
     expect(await shipped(SPEC, `${SPEC}it.todo('multiplies');\n`)).toEqual([]);
+  });
+});
+
+describe('a test whose body is one string (M5)', () => {
+  it('renamed, edited inside its string and switched off, it is reported', async () => {
+    const test = (callee: string, title: string, total: string) =>
+      [
+        `${callee}('${title}', () =>`,
+        '  snapshot(`',
+        '    Invoice 7',
+        `    Total: ${total}`,
+        '    Paid: no',
+        '    Due: in 30 days',
+        '  `));',
+        '',
+      ].join('\n');
+    expect(
+      await shipped(
+        test('it', 'renders the summary', '120'),
+        test('it.skip', 'prints totals', '125'),
+      ),
+    ).toEqual([
+      ['test-skipped', 'This change switches off the test “prints totals” (`it.skip`).', 1],
+    ]);
   });
 });
 

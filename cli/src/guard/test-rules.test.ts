@@ -479,6 +479,40 @@ describe('renamed tests whose titles or bodies were edited (Ruling PF20)', () =>
     expect(messages([f], ['a.spec.ts'])).toEqual([]);
   });
 
+  it('a renamed test whose body is one string, edited inside it and switched off, is paired by its lines (M5)', () => {
+    // The body's tokens are `snapshot` and the string, so an edit inside the string halves them.
+    const body = (total: string) => [
+      'snapshot(`',
+      'Invoice 7',
+      `Total: ${total}`,
+      'Paid: no',
+      'Due: in 30 days',
+      '`)',
+    ];
+    const f = modified(
+      'a.spec.ts',
+      [unit('invoice › renders the summary', { body: body('120') })],
+      [unit('invoice › prints totals', { body: body('125'), skip: 'it.skip' })],
+    );
+    expect(messages([f], ['a.spec.ts'])).toEqual([
+      'This change switches off the test “invoice › prints totals” (`it.skip`).',
+    ]);
+    // Two unrelated tests, each one string, do not pair.
+    const other = modified(
+      'a.spec.ts',
+      [unit('invoice › renders the summary', { body: body('120') })],
+      [
+        unit('mail › sends a reminder', {
+          body: ['send(`', 'Dear customer,', 'your invoice is due.', 'Regards', '`)'],
+          skip: 'it.skip',
+        }),
+      ],
+    );
+    expect(messages([other], ['a.spec.ts'])).toEqual([
+      'This change removes the test “invoice › renders the summary”.',
+    ]);
+  });
+
   it('a renamed test with its one-line body edited is paired by its tokens', () => {
     const f = modified(
       'a.spec.ts',

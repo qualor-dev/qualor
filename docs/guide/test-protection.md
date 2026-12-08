@@ -42,8 +42,9 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - **Moved.** A test that appears under the same name in another changed test file is the same
   test. A test file renamed to another test file is followed.
 - **Renamed.** A test whose name changed is the same test when its body stayed at least 70 % the
-  same. Bodies are compared by their names, keywords, numbers and strings: punctuation, blanks and
-  comments do not count. A renamed test may also have moved to another changed test file.
+  same. Bodies are compared by their lines, and by their names, keywords, numbers and strings
+  without punctuation, blanks or comments. The higher of the two scores counts. A renamed test may
+  also have moved to another changed test file.
 - **Reworded in place.** A test whose title changed in the same file and the same `describe` block
   or class is the same test when the old and the new title share at least half their words. Short
   words such as "the" and "is" do not count, nor do "test" and "should".

@@ -35,7 +35,10 @@ export interface TestFileChange {
   leaves?: 'renamed' | 'type_changed';
 }
 
-/** Minimum Dice score of the body tokens for two tests with different names to count as one test. */
+/**
+ * Minimum Dice score of the body lines or of the body tokens, the higher, for two tests with
+ * different names to count as one test.
+ */
 export const RENAME_SIMILARITY = 0.7;
 
 /** Minimum Dice score of the title words for two tests in the same place to count as one test. */
@@ -212,19 +215,29 @@ function pair(
       taken.add(h);
     }
   };
-  // 3. body similarity: the Dice score of the bodies' tokens.
+  // 3. body similarity: the Dice score of the bodies' lines or of their tokens, the higher (M5). A
+  // body held in one string is one token, but an edit inside the string leaves most lines alike.
   const left = bases.filter((b) => !paired.has(b) && b.test.body.length > 0);
   const right = heads.filter((h) => !taken.has(h) && h.test.body.length > 0);
   if (left.length * right.length <= SIMILARITY_MAX_COMPARISONS) {
     const withCounts = (e: Entry) => {
       const tokens = bodyTokens(e.test.body, e.grammar);
-      return { e, tokens: counts(tokens), size: tokens.length };
+      return {
+        e,
+        lines: counts(e.test.body),
+        lineCount: e.test.body.length,
+        tokens: counts(tokens),
+        tokenCount: tokens.length,
+      };
     };
     const rightCounts = right.map(withCounts);
     const scored: Scored[] = [];
     for (const b of left.map(withCounts)) {
       for (const h of rightCounts) {
-        const score = dice(b.tokens, b.size, h.tokens, h.size);
+        const score = Math.max(
+          dice(b.lines, b.lineCount, h.lines, h.lineCount),
+          dice(b.tokens, b.tokenCount, h.tokens, h.tokenCount),
+        );
         if (score >= RENAME_SIMILARITY) scored.push({ b: b.e, h: h.e, score });
       }
     }
