@@ -171,6 +171,39 @@ export function readWorkingText(root: string, repoPath: string): FileText {
 
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
+/** A hunk header line of a `-U0` diff; null when the line is none. */
+function parseHunk(line: string): Hunk | null {
+  const m = HUNK.exec(line);
+  if (m === null) return null;
+  return {
+    oldStart: Number(m[1]),
+    oldCount: m[2] === undefined ? 1 : Number(m[2]),
+    newStart: Number(m[3]),
+    newCount: m[4] === undefined ? 1 : Number(m[4]),
+  };
+}
+
+/** Adds the hunk headers of one `git diff -U0` output to `result`, keyed by the head path. */
+function addHunks(diff: string, result: Map<string, Hunk[]>): void {
+  let current: string | null = null;
+  let inBody = false;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      current = null;
+      inBody = false;
+    } else if (!inBody && line.startsWith('+++ ')) {
+      current = newSidePath(line.slice(4));
+    } else if (line.startsWith('@@')) {
+      inBody = true;
+      const hunk = parseHunk(line);
+      if (hunk === null || current === null) continue;
+      const list = result.get(current) ?? [];
+      list.push(hunk);
+      result.set(current, list);
+    }
+  }
+}
+
 /**
  * The hunk headers of `git diff -U0` per file, keyed by the head path (the `+++` side). Pass both
  * paths of a renamed file. A file deleted at the head has no key.
@@ -203,28 +236,7 @@ export async function removalHunks(
       '--',
       ...part,
     ]);
-    let current: string | null = null;
-    let inBody = false;
-    for (const line of out.split('\n')) {
-      if (line.startsWith('diff --git ')) {
-        current = null;
-        inBody = false;
-      } else if (!inBody && line.startsWith('+++ ')) {
-        current = newSidePath(line.slice(4));
-      } else if (line.startsWith('@@')) {
-        inBody = true;
-        const m = HUNK.exec(line);
-        if (m === null || current === null) continue;
-        const list = result.get(current) ?? [];
-        list.push({
-          oldStart: Number(m[1]),
-          oldCount: m[2] === undefined ? 1 : Number(m[2]),
-          newStart: Number(m[3]),
-          newCount: m[4] === undefined ? 1 : Number(m[4]),
-        });
-        result.set(current, list);
-      }
-    }
+    addHunks(out, result);
   }
   return result;
 }
