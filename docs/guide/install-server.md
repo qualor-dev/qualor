@@ -542,7 +542,7 @@ With an [external PostgreSQL](#external-postgresql), use its own tools: `pg_dump
 1. Read the release notes.
 2. [Back up](#backups) the database.
 3. Set the new version in `.env`: `QUALOR_VERSION=0.19.0`, or the minor tag `0.19`, which takes
-   patch releases (`0.19.0`, `0.19.1`) without a change here. Then:
+   patch releases (`0.19.1`, `0.19.2`) without a change here. Then:
 
    ```sh
    docker compose pull server
