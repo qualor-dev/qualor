@@ -24,7 +24,7 @@ it, for that one issue.
 Triage and fix need an **open** issue. A fix also needs the issue's file, line and surrounding
 code. Qualor never commits, pushes, or opens a branch or merge request of its own.
 
-From Qualor 0.19 (not released yet), there is no fix for a [test protection](./test-protection.md)
+There is no fix for a [test protection](./test-protection.md)
 issue, on a click or [automatically](#automatic-fix-suggestions-enterprise): a person decides on
 it. **Explain** and **Suggest triage** still work.
 

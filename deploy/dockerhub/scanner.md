@@ -25,7 +25,7 @@ codes): <https://qualor.dev/docs/configuration>
 
 ### Tags
 
-Every release has its full version tag, such as `0.18.1`, and a minor tag, such as `0.18`, that
+Every release has its full version tag, such as `0.19.0`, and a minor tag, such as `0.19`, that
 follows its patch releases. There is no `latest` tag. For C#, use
 [`qualor/scanner-dotnet`](https://hub.docker.com/r/qualor/scanner-dotnet) with the same tag.
 
@@ -36,16 +36,16 @@ in GitLab's merge request widget:
 
 ```yaml
 include:
-  - component: gitlab.com/qualor/qualor/qualor@0.18
+  - component: gitlab.com/qualor/qualor/qualor@0.19
     inputs:
-      image-tag: '0.18'
+      image-tag: '0.19'
 ```
 
 Or run the image in a job of your own:
 
 ```yaml
 qualor:
-  image: { name: qualor/scanner:0.18, entrypoint: [''] }
+  image: { name: qualor/scanner:0.19, entrypoint: [''] }
   variables: { GIT_DEPTH: 0 }
   script: [qualor scan]
 ```
@@ -58,7 +58,7 @@ that merge request pipelines get the token too). The GitLab guide: <https://qual
 ```yaml
 qualor:
   runs-on: ubuntu-latest
-  container: { image: qualor/scanner:0.18, options: --user 1001 }
+  container: { image: qualor/scanner:0.19, options: --user 1001 }
   steps:
     - uses: actions/checkout@v5 # pin it to a commit SHA
       with: { fetch-depth: 0 }

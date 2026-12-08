@@ -22,7 +22,7 @@
     "sonarqube",
     "quality gate"
   ],
-  "version": "0.18.1",
+  "version": "0.19.0",
   "license": "MIT",
   "type": "commonjs",
   "main": "./dist/extension.js",

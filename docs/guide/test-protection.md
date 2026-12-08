@@ -1,5 +1,3 @@
-Test protection is not released yet. It ships in Qualor 0.19.
-
 # Test protection
 
 Test protection fails a merge request that weakens its own checks. When a change switches off a

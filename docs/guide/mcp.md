@@ -75,18 +75,17 @@ the box unticked.
 | `qualor_gate_status` | Whether the quality gate of a branch or merge request passes, and which conditions fail. With a commit SHA, also whether CI has analysed that commit yet | read |
 | `qualor_issues` | The issues of a branch or merge request, most severe first. By default the open issues in new code, which is what the gate counts. Security hotspots, which the gate does not count, are listed with `kind: hotspot`. Findings of the [AI review](./ai-review.md) are marked `AI`: they may be wrong, and the gate never counts them | read |
 | `qualor_issue` | One issue in full: the code, secondary locations, the rule and its history. For a finding of the AI review, also the review's text, what it assumes, the second check, the suggested change and the commit it read | read |
-| `qualor_task_check` | The requirements of a merge request's task that are still open, with their code and what Qualor measured. Takes the `project`, the `mergeRequest` and, optionally, the pushed `commit`; without it, the last successful analysis is read, so pass the pushed commit. From Qualor 0.19 (not released yet); see [Task check](./task-check.md#for-agents) | read |
+| `qualor_task_check` | The requirements of a merge request's task that are still open, with their code and what Qualor measured. Takes the `project`, the `mergeRequest` and, optionally, the pushed `commit`; without it, the last successful analysis is read, so pass the pushed commit. See [Task check](./task-check.md#for-agents) | read |
 | `qualor_rule` | What a rule checks and how to fix what it reports | read |
 | `qualor_measures` | Coverage, duplication and ratings; for a file, its covered and uncovered lines | read |
 | `qualor_package_usages` | Where a package is used: the projects, branches and versions you can read that hold it, with their open vulnerabilities. Takes a name or purl, and optionally an ecosystem and a version. Returns the first 50 rows and the total ([Where used](./dependency-vulnerabilities.md#where-used)) | read |
 | `qualor_explain` | Asks the AI assistant to explain an issue | read, and the AI assistant on |
 | `qualor_suggest_fix` | Asks the AI assistant for a fix. Nothing is posted anywhere | read, and the AI assistant on |
-| `qualor_transition_issue` | Marks an issue false positive or won't fix, or reopens it, with a mandatory comment. The optional `reason` (a VEX justification) is required for a false positive on a Trivy issue of the main branch or a tracked branch ([Dependency vulnerabilities](./dependency-vulnerabilities.md#statuses-and-reasons)). From Qualor 0.19 (not released yet), it refuses a [test protection](./test-protection.md#an-agent-cannot-accept) issue: a person decides on it in Qualor | change issue statuses |
+| `qualor_transition_issue` | Marks an issue false positive or won't fix, or reopens it, with a mandatory comment. The optional `reason` (a VEX justification) is required for a false positive on a Trivy issue of the main branch or a tracked branch ([Dependency vulnerabilities](./dependency-vulnerabilities.md#statuses-and-reasons)). It refuses a [test protection](./test-protection.md#an-agent-cannot-accept) issue: a person decides on it in Qualor | change issue statuses |
 
 The server also offers one ready-made prompt, **Fix the quality gate** (`fix_quality_gate`), which
 clients show as a command or a menu entry. It tells the agent to read the failed conditions, fix
-the issues in new code, push, and check the gate again after CI. From Qualor 0.19 (not released
-yet), it also tells the agent to undo the change a test protection issue names, and to finish the
+the issues in new code, push, and check the gate again after CI. It also tells the agent to undo the change a test protection issue names, and to finish the
 open requirements `qualor_task_check` lists.
 
 A branch is named by its name, a merge or pull request by its number. With neither, the agent looks
@@ -138,7 +137,7 @@ the agent works in a loop:
    `in_progress`, CI has not delivered yet: it waits a minute or two and asks again.
 4. At `analyzed` it reads the gate and the failed conditions.
 5. On a merge request it calls `qualor_task_check` with the same SHA and reads the open
-   requirements. From Qualor 0.19 (not released yet); see [Task check](./task-check.md#for-agents).
+   requirements. See [Task check](./task-check.md#for-agents).
 6. It goes back to step 1 if the gate still fails or a requirement is open.
 
 | State of a commit | Meaning |
@@ -205,7 +204,7 @@ its export.
 | "Project … has no analysed branch" | CI has not run `qualor scan` on that branch or merge request yet |
 | "Matches several commits" (`AMBIGUOUS_COMMIT`) | The short SHA fits more than one commit. The agent should send more characters |
 | "Searched the first … branches" (`SEARCH_INCOMPLETE`) | The project has very many branches or analyses, and the one asked for was not among the newest. Name it exactly |
-| Forbidden when changing an issue | Your role in the project cannot triage, or the app may only read. Connect the app again and tick **Change issue statuses** (shown only if the app asks for it). From Qualor 0.19 (not released yet), `PERSON_DECIDES` means a [test protection](./test-protection.md#an-agent-cannot-accept) issue, which only a person accepts, in Qualor |
+| Forbidden when changing an issue | Your role in the project cannot triage, or the app may only read. Connect the app again and tick **Change issue statuses** (shown only if the app asks for it). `PERSON_DECIDES` means a [test protection](./test-protection.md#an-agent-cannot-accept) issue, which only a person accepts, in Qualor |
 | An agent that runs several processes with one login is signed out from time to time | Qualor ends a login when a replaced refresh token is used again, which is what a stolen token looks like. Renewals of one login within 30 seconds of each other are accepted, so processes that renew at about the same moment are fine. A replaced refresh token used later than that ends the login. Connect again; if it happens often, run the agent's MCP connection in one process |
 
 More errors are in [Troubleshooting](./troubleshooting.md).

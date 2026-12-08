@@ -1,5 +1,3 @@
-Task check is not released yet. It ships in Qualor 0.19.
-
 # Task check
 
 Task check reads the task linked to a merge request and sends its title and description to the AI

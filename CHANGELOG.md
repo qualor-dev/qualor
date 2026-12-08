@@ -6,6 +6,10 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-08
+
+Qualor 0.19: the quality server for AI coding agents. Task check shows which requirements of the linked task a merge request implements and tests, and test protection fails a change that switches off tests, silences findings or narrows the analysis. Both are free in every edition.
+
 ### Added
 
 - Qualor's own security rules (`qualor-rules` 2026.12.1): 59 new security rules across JavaScript,

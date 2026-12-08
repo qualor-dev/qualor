@@ -1,4 +1,4 @@
-export const VERSION = '0.18.1';
+export const VERSION = '0.19.0';
 export * from './paths';
 export * from './trim';
 export * from './hash';

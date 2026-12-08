@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "qualor",
   "publisher": "qualor",
-  "version": "0.18.1",
+  "version": "0.19.0",
   "name": "Qualor",
   "description": "Scan every pull request and branch with Qualor, the self-hosted quality server.",
   "categories": ["Azure Pipelines"],

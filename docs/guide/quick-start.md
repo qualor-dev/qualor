@@ -18,7 +18,7 @@ mkdir -p ~/qualor && cd ~/qualor
 curl -fsSLO https://raw.githubusercontent.com/qualor-dev/qualor/main/deploy/server/compose.yml
 umask 077
 cat > .env <<EOF
-QUALOR_VERSION=0.18
+QUALOR_VERSION=0.19
 QUALOR_SECRET_KEY=$(openssl rand -hex 32)
 QUALOR_BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 16)
 EOF
@@ -77,7 +77,7 @@ GitLab and Azure DevOps, or to see each part.
 ### 2. Pull the scanner
 
 ```sh
-docker pull qualor/scanner:0.18
+docker pull qualor/scanner:0.19
 ```
 
 It is about 2.7 GB, 91 MiB of which is Trivy's vulnerability database. CI runners pull it the same
@@ -111,7 +111,7 @@ docker run --rm --network host \
   -e QUALOR_URL=http://127.0.0.1:8080 \
   -e QUALOR_TOKEN=<token> \
   -e QUALOR_PROJECT_KEY=<project key> \
-  qualor/scanner:0.18 scan
+  qualor/scanner:0.19 scan
 ```
 
 `--network host` lets the container reach the server on `127.0.0.1`, on Linux. With Docker

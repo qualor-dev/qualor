@@ -51,13 +51,12 @@ guide of its own release, under **Docs** in the top bar (`/docs`, for signed-in 
 16. [Quality gates, profiles and issues](./quality-gates.md): metrics, new code, gates, profiles and
     issue statuses.
 17. [Test protection](./test-protection.md): a merge request that switches off tests, adds
-    suppressions or narrows the analysis fails the gate until a person accepts it. Not released yet:
-    it ships in Qualor 0.19.
+    suppressions or narrows the analysis fails the gate until a person accepts it.
 18. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
     model.
 19. [AI review](./ai-review.md): a model reviews merge requests and answers replies.
 20. [Task check](./task-check.md): which requirements of the linked task a merge request implements
-    and tests. Not released yet: it ships in Qualor 0.19.
+    and tests.
 21. [Email](./email.md): the SMTP server, account emails, notifications and alerts.
 22. [CLI reference](./cli.md): commands, options and exit codes.
 23. [Migrating from SonarQube](./migrate-from-sonarqube.md): `qualor import sonarqube`.
