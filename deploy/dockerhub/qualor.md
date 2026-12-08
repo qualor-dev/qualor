@@ -6,7 +6,7 @@ Categories: Developer tools, Integration & delivery, Security
 
 ## Overview
 
-The Helm chart of [Qualor](https://qualor.dev): the self-hosted quality server for code
+The Helm chart of [Qualor](https://qualor.dev), the self-hosted quality server for code
 people and AI agents write: code quality, AI code review, task checks and dependency vulnerability
 tracking in one server, an open-source SonarQube alternative with no lines-of-code licence. It runs
 the [`qualor/server`](https://hub.docker.com/r/qualor/server)
