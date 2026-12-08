@@ -157,7 +157,10 @@ describe('regularFilesAt', () => {
     const blob = gitSync(repo, 'rev-parse', ':app/a.ts');
     gitSync(repo, 'update-index', '--add', '--cacheinfo', `120000,${blob},app/link.ts`);
     gitSync(repo, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},app/submodule`);
-    const head = commitAll(repo, 'more');
+    // The index as staged: `git add -A` would drop the entries the work tree lacks and, where git
+    // tracks file modes (Linux), undo the chmod.
+    gitSync(repo, 'commit', '-q', '-m', 'more');
+    const head = gitSync(repo, 'rev-parse', 'HEAD');
     const expected = ['a.ts', 'run.sh', 'sub/b.ts'];
     expect((await regularFilesAt(git, head)).sort()).toEqual(expected);
     expect((await regularFilesAt(git, null)).sort()).toEqual(expected);
