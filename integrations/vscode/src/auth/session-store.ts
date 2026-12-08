@@ -71,48 +71,73 @@ function parseSession(raw: string, serverUrl: string): StoredSession | null {
 /**
  * Sessions in SecretStorage: one entry per server, plus an index of the server URLs. The index
  * read-modify-write is not atomic across windows; a lost entry heals on that session's next write.
+ * In one window the operations run one at a time: VS Code lists the sessions again after every
+ * change, so a list() runs while a sign-out and the next sign-in do, and a listing that found the
+ * old session gone must not drop the new one from the index.
  */
 export class SessionStore {
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly store: SecretStore) {}
 
-  async read(serverUrl: string): Promise<StoredSession | null> {
-    const key = SECRET_KEYS.session(serverUrl);
-    const raw = await this.store.get(key);
-    if (raw === undefined) return null;
-    const session = parseSession(raw, serverUrl);
-    if (session === null) await this.store.delete(key);
-    return session;
+  read(serverUrl: string): Promise<StoredSession | null> {
+    return this.exclusive(() => this.readNow(serverUrl));
   }
 
-  async write(session: StoredSession): Promise<void> {
-    await this.store.store(SECRET_KEYS.session(session.serverUrl), JSON.stringify(session));
-    const index = await this.readIndex();
-    if (!index.includes(session.serverUrl)) {
-      await this.writeIndex([...index, session.serverUrl]);
-    }
+  write(session: StoredSession): Promise<void> {
+    return this.exclusive(async () => {
+      await this.store.store(SECRET_KEYS.session(session.serverUrl), JSON.stringify(session));
+      const index = await this.readIndex();
+      if (!index.includes(session.serverUrl)) {
+        await this.writeIndex([...index, session.serverUrl]);
+      }
+    });
   }
 
-  async remove(serverUrl: string): Promise<void> {
-    await this.store.delete(SECRET_KEYS.session(serverUrl));
-    await this.dropFromIndex([serverUrl]);
+  remove(serverUrl: string): Promise<void> {
+    return this.exclusive(async () => {
+      await this.store.delete(SECRET_KEYS.session(serverUrl));
+      await this.dropFromIndex([serverUrl]);
+    });
   }
 
-  async list(): Promise<StoredSession[]> {
-    const out: StoredSession[] = [];
-    const missing: string[] = [];
-    for (const url of await this.readIndex()) {
-      const session = await this.read(url);
-      if (session) out.push(session);
-      else missing.push(url);
-    }
-    if (missing.length > 0) await this.dropFromIndex(missing);
-    return out;
+  list(): Promise<StoredSession[]> {
+    return this.exclusive(async () => {
+      const out: StoredSession[] = [];
+      const missing: string[] = [];
+      for (const url of await this.readIndex()) {
+        const session = await this.readNow(url);
+        if (session) out.push(session);
+        else missing.push(url);
+      }
+      if (missing.length > 0) await this.dropFromIndex(missing);
+      return out;
+    });
   }
 
   onDidChange(listener: (serverUrl: string) => void): { dispose(): void } {
     return this.store.onDidChange((key) => {
       if (key.startsWith(SESSION_PREFIX)) listener(key.slice(SESSION_PREFIX.length));
     });
+  }
+
+  /** Runs op after every earlier operation of this store has settled. */
+  private exclusive<T>(op: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(op);
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async readNow(serverUrl: string): Promise<StoredSession | null> {
+    const key = SECRET_KEYS.session(serverUrl);
+    const raw = await this.store.get(key);
+    if (raw === undefined) return null;
+    const session = parseSession(raw, serverUrl);
+    if (session === null) await this.store.delete(key);
+    return session;
   }
 
   private async readIndex(): Promise<string[]> {

@@ -61,6 +61,12 @@ Qualor 0.19: the quality server for AI coding agents. Task check shows which req
 - Telemetry counts Task check and test protection, in numbers only
   ([Telemetry](docs/guide/telemetry.md)).
 
+### Fixed
+
+- VS Code: a sign-in right after a sign-out of the same server keeps its session. Before, the
+  session list that VS Code reads after every change could drop the new session: the account was
+  missing from the Accounts menu, and signing out did not find it, so its token stayed valid.
+
 ### Upgrade notes
 
 - After the server and the scanner move to 0.19, a merge request that switches off a test, adds a
