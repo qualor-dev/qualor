@@ -724,6 +724,38 @@ function swiftlintVerdict(file: string, read: FileText | undefined): Configurati
   return 'skip' in plan ? { kind: 'refused', file } : { kind: 'reads', file };
 }
 
+/** Whether the side has a file at `p`. */
+function hasFile(text: SideText, p: string): boolean {
+  const value = text(p);
+  return value !== undefined && value !== NO_TEXT.missing;
+}
+
+/** What an analyzer reads through the `configFile` it is given (`own`, as written). */
+function namedConfigurationRead(
+  analyzer: AnalyzerId,
+  own: string,
+  text: SideText,
+): ConfigurationRead | null {
+  const file = repoEntry(own);
+  if (file === null) return null;
+  if (!hasFile(text, file)) return { kind: 'none', file };
+  if (analyzer === 'swiftlint') return swiftlintVerdict(file, text(file));
+  const legacy = analyzer === 'eslint' && isLegacyConfig(file);
+  return legacy ? { kind: 'legacy', file } : { kind: 'reads', file };
+}
+
+/** What ESLint finds without a `configFile`: a flat configuration, else a legacy one, else none. */
+function eslintRootRead(text: SideText): ConfigurationRead {
+  const exists = (p: string) => hasFile(text, p);
+  const flat = FLAT_CONFIGS.find(exists);
+  if (flat !== undefined) return { kind: 'reads', file: flat };
+  const pkg = parseObject(textOrNull(text('package.json')));
+  const legacy =
+    LEGACY_CONFIGS.find(exists) ??
+    (pkg !== null && Object.hasOwn(pkg, 'eslintConfig') ? 'package.json' : undefined);
+  return legacy === undefined ? { kind: 'none', file: null } : { kind: 'legacy', file: legacy };
+}
+
 /**
  * What `id` reads on one side, found as its analyzer looks for it, from that side's files. Null for
  * an analyzer without a `configFile`, or for one outside the repository.
@@ -735,30 +767,11 @@ export function configurationRead(
 ): ConfigurationRead | null {
   const analyzer = CONFIG_FILE_ANALYZERS.find((a) => a === id);
   if (analyzer === undefined) return null;
-  const exists = (p: string) => {
-    const value = text(p);
-    return value !== undefined && value !== NO_TEXT.missing;
-  };
   if (usesQualorDefault(config, analyzer)) return { kind: 'reads', file: null };
   const own = configFileOf(config, analyzer);
-  if (own !== null) {
-    const file = repoEntry(own);
-    if (file === null) return null;
-    if (!exists(file)) return { kind: 'none', file };
-    if (analyzer === 'swiftlint') return swiftlintVerdict(file, text(file));
-    const legacy = analyzer === 'eslint' && isLegacyConfig(file);
-    return legacy ? { kind: 'legacy', file } : { kind: 'reads', file };
-  }
-  if (analyzer === 'eslint') {
-    const flat = FLAT_CONFIGS.find(exists);
-    if (flat !== undefined) return { kind: 'reads', file: flat };
-    const pkg = parseObject(textOrNull(text('package.json')));
-    const legacy =
-      LEGACY_CONFIGS.find(exists) ??
-      (pkg !== null && Object.hasOwn(pkg, 'eslintConfig') ? 'package.json' : undefined);
-    return legacy === undefined ? { kind: 'none', file: null } : { kind: 'legacy', file: legacy };
-  }
-  if (analyzer === 'swiftlint' && exists(SWIFTLINT_ROOT_CONFIG)) {
+  if (own !== null) return namedConfigurationRead(analyzer, own, text);
+  if (analyzer === 'eslint') return eslintRootRead(text);
+  if (analyzer === 'swiftlint' && hasFile(text, SWIFTLINT_ROOT_CONFIG)) {
     return swiftlintVerdict(SWIFTLINT_ROOT_CONFIG, text(SWIFTLINT_ROOT_CONFIG));
   }
   return { kind: 'reads', file: null };
@@ -838,8 +851,7 @@ function pointedAway(
   // `repoEntry` refuses the root too, which is inside the repository and no file.
   const root = path.posix.normalize(own.replaceAll('\\', '/')).replace(/\/+$/, '') === '.';
   if (file === null) return { path: value, outside: !root };
-  const found = text(file);
-  return found === undefined || found === NO_TEXT.missing ? { path: value, outside: false } : null;
+  return hasFile(text, file) ? null : { path: value, outside: false };
 }
 
 /**
