@@ -13,7 +13,7 @@ import {
   removalHunks,
   removedAtBase,
 } from './git';
-import { GUARD_MAX_FILE_BYTES } from './types';
+import { GUARD_MAX_FILE_BYTES, NO_TEXT } from './types';
 
 const tmp = useTempDirs();
 
@@ -121,11 +121,11 @@ describe('readTextsAt', () => {
       'nope.ts',
     ]);
     expect(Object.fromEntries(got)).toEqual({
-      'ok.ts': 'a\nb\nc\n',
-      'bom.ts': 'hello\n',
-      'bin.dat': 'binary',
-      'latin.txt': 'not_utf8',
-      'nope.ts': 'missing',
+      'ok.ts': { text: 'a\nb\nc\n' },
+      'bom.ts': { text: 'hello\n' },
+      'bin.dat': NO_TEXT.binary,
+      'latin.txt': NO_TEXT.not_utf8,
+      'nope.ts': NO_TEXT.missing,
     });
   });
 });
@@ -138,10 +138,27 @@ describe('readWorkingText', () => {
       'bin.dat': Buffer.from([0, 1]),
       'latin.txt': Buffer.from([0xe9]),
     });
-    expect(readWorkingText(root, 'a.ts')).toBe('x\ny\nz\n');
-    expect(readWorkingText(root, 'bin.dat')).toBe('binary');
-    expect(readWorkingText(root, 'latin.txt')).toBe('not_utf8');
-    expect(readWorkingText(root, 'nope.ts')).toBe('missing');
+    expect(readWorkingText(root, 'a.ts')).toEqual({ text: 'x\ny\nz\n' });
+    expect(readWorkingText(root, 'bin.dat')).toBe(NO_TEXT.binary);
+    expect(readWorkingText(root, 'latin.txt')).toBe(NO_TEXT.not_utf8);
+    expect(readWorkingText(root, 'nope.ts')).toBe(NO_TEXT.missing);
+  });
+});
+
+describe('a file whose whole text is the name of a reason', () => {
+  // The readers once returned the reason as a string, which such a file's text equalled.
+  it('reads as that text from both readers', async () => {
+    const words = {
+      'a.txt': 'binary',
+      'b.txt': 'missing',
+      'c.txt': 'too_large',
+      'd.txt': 'not_utf8',
+    };
+    const { repo, base, git } = repoWithRoot('', words);
+    const paths = Object.keys(words);
+    const read = Object.fromEntries(Object.entries(words).map(([p, word]) => [p, { text: word }]));
+    expect(Object.fromEntries(await readTextsAt(git, base, paths))).toEqual(read);
+    expect(Object.fromEntries(paths.map((p) => [p, readWorkingText(repo, p)]))).toEqual(read);
   });
 });
 
@@ -172,10 +189,10 @@ describe('a file over 2 MiB on either side reads as too_large', () => {
     const big = 'a'.repeat(GUARD_MAX_FILE_BYTES + 1);
     const { repo, base, git } = repoWithRoot('', { 'big.ts': big, 'small.ts': 'x\n' });
     const got = await readTextsAt(git, base, ['big.ts', 'small.ts']);
-    expect(got.get('big.ts')).toBe('too_large');
-    expect(got.get('small.ts')).toBe('x\n');
-    expect(readWorkingText(repo, 'big.ts')).toBe('too_large');
-    expect(readWorkingText(repo, 'small.ts')).toBe('x\n');
+    expect(got.get('big.ts')).toBe(NO_TEXT.too_large);
+    expect(got.get('small.ts')).toEqual({ text: 'x\n' });
+    expect(readWorkingText(repo, 'big.ts')).toBe(NO_TEXT.too_large);
+    expect(readWorkingText(repo, 'small.ts')).toEqual({ text: 'x\n' });
   });
 });
 
@@ -231,9 +248,9 @@ describe('removalHunks', () => {
     expect([...hunks.keys()]).toEqual(['src/[id].test.ts']);
     const texts = await readTextsAt(git, base, ['src/[id].test.ts']);
     expect([...texts.keys()]).toEqual(['src/[id].test.ts']);
-    expect(texts.get('src/[id].test.ts')).toBe(lines(10));
+    expect(texts.get('src/[id].test.ts')).toEqual({ text: lines(10) });
     const glob = await readTextsAt(git, base, ['src/[i]d.test.ts']);
-    expect(glob.get('src/[i]d.test.ts')).toBe('missing');
+    expect(glob.get('src/[i]d.test.ts')).toBe(NO_TEXT.missing);
   });
 
   it('works against a head commit', async () => {

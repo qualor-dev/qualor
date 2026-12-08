@@ -326,9 +326,9 @@ describe('extractTests for JavaScript and TypeScript', () => {
       'bom.test.ts': `\uFEFF${source.replace(/\n/g, '\r\n')}`,
     });
     const read = (name: string): string => {
-      const text = readWorkingText(root, name);
-      if (typeof text !== 'string') throw new Error(`skipped: ${text}`);
-      return text;
+      const file = readWorkingText(root, name);
+      if (!('text' in file)) throw new Error(`skipped: ${file.skip}`);
+      return file.text;
     };
     const lf = await tests(read('lf.test.ts'));
     expect(lf).toHaveLength(1);

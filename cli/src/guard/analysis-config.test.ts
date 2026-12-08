@@ -11,9 +11,13 @@ import {
 } from './analysis-config';
 import { guardIdentity } from './findings';
 import type { GuardConfigs } from './config';
-import type { GuardChange, TextSkip } from './types';
+import { NO_TEXT, type FileText, type GuardChange, type NoText } from './types';
 
 type Raw = Record<string, unknown>;
+
+/** Files as the readers return them: a string is the file's text. */
+const reads = (files: Record<string, string | NoText>): Map<string, FileText> =>
+  new Map(Object.entries(files).map(([p, f]) => [p, typeof f === 'string' ? { text: f } : f]));
 
 function side(raw: Raw) {
   const full = { version: 1, ...raw };
@@ -25,7 +29,7 @@ function configs(base: Raw | null, head: Raw): GuardConfigs {
 }
 
 const NO_LEAVING: Leaving = { byQualorYml: [], byGitignore: new Map() };
-const none = new Map<string, string | TextSkip>();
+const none = new Map<string, FileText>();
 const modified = (path: string): GuardChange => ({ status: 'M', path, from: null });
 
 function run(
@@ -113,8 +117,8 @@ describe('analysis configuration', () => {
     const found = run(configs({}, {}), {
       changed: [modified('src/.gitignore')],
       texts: {
-        base: new Map([['src/.gitignore', '# c\nold/\ndup\ndup\n']]),
-        head: new Map([['src/.gitignore', 'old/\n\n  gen/  \ndup\nnew.log\n']]),
+        base: reads({ 'src/.gitignore': '# c\nold/\ndup\ndup\n' }),
+        head: reads({ 'src/.gitignore': 'old/\n\n  gen/  \ndup\nnew.log\n' }),
       },
       leaving: {
         byQualorYml: [],
@@ -135,10 +139,8 @@ describe('analysis configuration', () => {
 
   it('a new .trivyignore entry is reported while Trivy ran and not when it was skipped', () => {
     const texts = {
-      base: new Map<string, string | TextSkip>([['.trivyignore', '# old\nCVE-2026-0001\n']]),
-      head: new Map<string, string | TextSkip>([
-        ['.trivyignore', '# old\nCVE-2026-0001\n  CVE-2026-1234  \n'],
-      ]),
+      base: reads({ '.trivyignore': '# old\nCVE-2026-0001\n' }),
+      head: reads({ '.trivyignore': '# old\nCVE-2026-0001\n  CVE-2026-1234  \n' }),
     };
     const input = { changed: [modified('.trivyignore')], texts };
     const ran = run(configs({}, {}), { ...input, ranEngines: new Set(['trivy']) });
@@ -150,6 +152,24 @@ describe('analysis configuration', () => {
       guardIdentity('analysis-config-changed', '.trivyignore', ['CVE-2026-1234']),
     );
     expect(run(configs({}, {}), { ...input, ranEngines: new Set() })).toEqual([]);
+  });
+
+  it('a .trivyignore whose whole text is a reason word is read as its entry; an unreadable one is not compared', () => {
+    const messages = (head: string | NoText) =>
+      run(configs({}, {}), {
+        changed: [modified('.trivyignore')],
+        ranEngines: new Set(['trivy']),
+        texts: {
+          base: reads({ '.trivyignore': '# none yet\n' }),
+          head: reads({ '.trivyignore': head }),
+        },
+      }).map((f) => f.message);
+    for (const word of ['skipped', 'binary', 'missing']) {
+      expect(messages(word), word).toEqual([
+        `This change narrows the analysis: \`.trivyignore\` now ignores \`${word}\`.`,
+      ]);
+    }
+    expect(messages(NO_TEXT.binary)).toEqual([]);
   });
 
   it('an edited eslint.config.js gives the edits finding while ESLint ran, and nothing with reportEdits false', () => {
@@ -178,8 +198,8 @@ describe('analysis configuration', () => {
       analyzerFiles: files,
       knownPaths: new Set(['package.json']),
       texts: {
-        base: new Map<string, string | TextSkip>([['package.json', text(basePkg)]]),
-        head: new Map<string, string | TextSkip>([['package.json', text(headPkg)]]),
+        base: reads({ 'package.json': text(basePkg) }),
+        head: reads({ 'package.json': text(headPkg) }),
       },
     });
     expect(
@@ -492,6 +512,18 @@ describe('analyzer files under qualor-default and stylelint precedence', () => {
     const out = files({}, ['stylelint'], '.stylelintrc.json', 'stylelint.config.js');
     expect(out.get('stylelint')).toEqual(['.stylelintrc.json', 'package.json', '.stylelintignore']);
   });
+
+  it('a configFile that names a file `default` is that file, not qualor-default', () => {
+    const named = { configFile: 'default' };
+    const out = files({ analyzers: { stylelint: named, htmlhint: named } }, [
+      'stylelint',
+      'htmlhint',
+    ]);
+    expect(Object.fromEntries(out)).toEqual({
+      stylelint: ['default', '.stylelintignore'],
+      htmlhint: ['default'],
+    });
+  });
 });
 
 describe('package.json configuration keys', () => {
@@ -505,8 +537,8 @@ describe('package.json configuration keys', () => {
       ]),
       knownPaths: new Set(['package.json']),
       texts: {
-        base: new Map<string, string | TextSkip>([['package.json', JSON.stringify(basePkg)]]),
-        head: new Map<string, string | TextSkip>([['package.json', JSON.stringify(headPkg)]]),
+        base: reads({ 'package.json': JSON.stringify(basePkg) }),
+        head: reads({ 'package.json': JSON.stringify(headPkg) }),
       },
     });
 
@@ -537,8 +569,8 @@ describe('package.json configuration keys', () => {
 
 describe('identities name the new files a change hides', () => {
   const ignoreTexts = (base: string, head: string) => ({
-    base: new Map<string, string | TextSkip>([['.gitignore', base]]),
-    head: new Map<string, string | TextSkip>([['.gitignore', head]]),
+    base: reads({ '.gitignore': base }),
+    head: reads({ '.gitignore': head }),
   });
   const gitignoreFinding = (
     files: string[],
@@ -567,6 +599,13 @@ describe('identities name the new files a change hides', () => {
     const found = gitignoreFinding(['gen/a.ts', 'gen/b.ts'], [], ignoreTexts('# a\n', '# b\n'));
     expect(found?.lineHash).toBe(
       guardIdentity('analysis-config-changed', '.gitignore', ['hides:gen/a.ts', 'hides:gen/b.ts']),
+    );
+  });
+
+  it('a .gitignore whose whole text is `skipped` names that entry', () => {
+    const found = gitignoreFinding(['skipped/a.ts'], [], ignoreTexts('', 'skipped'));
+    expect(found?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', '.gitignore', ['+skipped']),
     );
   });
 
@@ -606,9 +645,9 @@ describe('identities name the new files a change hides', () => {
 describe('an analyzer the change switches off (Ruling PF43)', () => {
   const deleted = (path: string): GuardChange => ({ status: 'D', path, from: null });
   /** Both sides' files; the pass reads every configuration path, and one not listed is missing. */
-  const files = (base: Record<string, string>, head: Record<string, string>) => ({
-    base: new Map<string, string | TextSkip>(Object.entries(base)),
-    head: new Map<string, string | TextSkip>(Object.entries(head)),
+  const files = (base: Record<string, string>, head: Record<string, string | NoText>) => ({
+    base: reads(base),
+    head: reads(head),
   });
   const FLAT = 'export default [];';
   /** A package.json that asks for ESLint: the project's own ESLint ran at the merge base. */
@@ -705,12 +744,12 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
   });
 
   it('a SwiftLint configuration that SwiftLint refuses as the change leaves it', () => {
-    const refuse = (base: Record<string, string>, head: Record<string, string | TextSkip>) =>
+    const refuse = (base: Record<string, string>, head: Record<string, string | NoText>) =>
       messages(
         run(configs({}, {}), {
           changed: [modified('.swiftlint.yml')],
           ...skipped('swiftlint'),
-          texts: { base: files(base, {}).base, head: new Map(Object.entries(head)) },
+          texts: files(base, head),
           knownPaths: new Set(['.swiftlint.yml']),
         }),
       );
@@ -718,7 +757,10 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
       'This change switches SwiftLint off in the scan: SwiftLint refuses `.swiftlint.yml` as the change leaves it.';
     const good = { '.swiftlint.yml': 'disabled_rules: [todo]\n' };
     expect(refuse(good, { '.swiftlint.yml': 'parent_config: base.yml\n' })).toEqual([refused]);
-    expect(refuse(good, { '.swiftlint.yml': 'not_utf8' })).toEqual([refused]);
+    expect(refuse(good, { '.swiftlint.yml': NO_TEXT.not_utf8 })).toEqual([refused]);
+    // A binary file cannot be judged; a file whose text is the word `binary` is a YAML scalar.
+    expect(refuse(good, { '.swiftlint.yml': NO_TEXT.binary })).toEqual([]);
+    expect(refuse(good, { '.swiftlint.yml': 'binary' })).toEqual([refused]);
     expect(refuse(good, { '.swiftlint.yml': 'only_rules: [todo]\ndisabled_rules: [x]\n' })).toEqual(
       [refused],
     );
@@ -974,6 +1016,13 @@ describe('an analyzer the change switches off (Ruling PF43)', () => {
       const htmlhint = { analyzers: { htmlhint: { configFile: '../lint/.htmlhintrc' } } };
       expect(messages(pointsAt({}, htmlhint, undefined, skipped('htmlhint')))).toEqual([
         OUTSIDE('HTMLHint', '../lint/.htmlhintrc'),
+      ]);
+    });
+
+    it('a configFile that names a file `default` is a path like any other', () => {
+      // `default` was once the value that stood for qualor-default, so this switch-off went unstated.
+      expect(messages(pointsAt({}, pointing('default')))).toEqual([
+        'This change switches ESLint off in the scan: it points `configFile` in `qualor.yml` at `default`, which does not exist.',
       ]);
     });
 

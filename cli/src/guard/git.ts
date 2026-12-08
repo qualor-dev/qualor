@@ -3,7 +3,7 @@ import path from 'node:path';
 import { newSidePath, parseNameStatusZ } from '../git/diff';
 import { gitText, type Git } from '../git/git';
 import { parseLsTreeLong, readObjects } from '../git/objects';
-import { GUARD_MAX_FILE_BYTES, type GuardChange, type Hunk, type TextSkip } from './types';
+import { GUARD_MAX_FILE_BYTES, NO_TEXT, type FileText, type GuardChange, type Hunk } from './types';
 
 const REGULAR_FILE = /^100(?:644|755)$/;
 /** Paths per git call, so a long list stays within the command line limit. */
@@ -106,17 +106,17 @@ async function headRegularFiles(
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
 
 /** The checks both readers share: size, NUL, UTF-8, then BOM and line endings. */
-function decodeText(bytes: Uint8Array): string | TextSkip {
-  if (bytes.length > GUARD_MAX_FILE_BYTES) return 'too_large';
-  if (bytes.includes(0)) return 'binary';
+function decodeText(bytes: Uint8Array): FileText {
+  if (bytes.length > GUARD_MAX_FILE_BYTES) return NO_TEXT.too_large;
+  if (bytes.includes(0)) return NO_TEXT.binary;
   let text: string;
   try {
     text = UTF8.decode(bytes);
   } catch {
-    return 'not_utf8';
+    return NO_TEXT.not_utf8;
   }
   if (text.startsWith('\uFEFF')) text = text.slice(1);
-  return text.replace(/\r\n?/g, '\n');
+  return { text: text.replace(/\r\n?/g, '\n') };
 }
 
 /** The text of each path's blob at `rev`; a path that is no regular file there reads as `missing`. */
@@ -124,8 +124,8 @@ export async function readTextsAt(
   git: Git,
   rev: string,
   paths: readonly string[],
-): Promise<Map<string, string | TextSkip>> {
-  const result = new Map<string, string | TextSkip>();
+): Promise<Map<string, FileText>> {
+  const result = new Map<string, FileText>();
   const wanted = [...new Set(paths)];
   const found: { path: string; oid: string }[] = [];
   for (const part of chunks(wanted, PATH_CHUNK)) {
@@ -136,9 +136,9 @@ export async function readTextsAt(
     for (const p of part) {
       const entry = byPath.get(p);
       if (entry === undefined || entry.type !== 'blob' || !REGULAR_FILE.test(entry.mode)) {
-        result.set(p, 'missing');
+        result.set(p, NO_TEXT.missing);
       } else if ((entry.size ?? 0) > GUARD_MAX_FILE_BYTES) {
-        result.set(p, 'too_large');
+        result.set(p, NO_TEXT.too_large);
       } else {
         found.push({ path: p, oid: entry.oid });
       }
@@ -149,7 +149,7 @@ export async function readTextsAt(
     found.map((f) => f.oid),
     (i, content) => {
       const p = found[i]?.path;
-      if (p !== undefined) result.set(p, content === null ? 'missing' : decodeText(content));
+      if (p !== undefined) result.set(p, content === null ? NO_TEXT.missing : decodeText(content));
       return true;
     },
   );
@@ -157,15 +157,15 @@ export async function readTextsAt(
 }
 
 /** The text of a file of the working tree, with the checks of `readTextsAt`. */
-export function readWorkingText(root: string, repoPath: string): string | TextSkip {
+export function readWorkingText(root: string, repoPath: string): FileText {
   const abs = path.join(root, ...repoPath.split('/'));
   try {
     const stat = lstatSync(abs);
-    if (!stat.isFile()) return 'missing';
-    if (stat.size > GUARD_MAX_FILE_BYTES) return 'too_large';
+    if (!stat.isFile()) return NO_TEXT.missing;
+    if (stat.size > GUARD_MAX_FILE_BYTES) return NO_TEXT.too_large;
     return decodeText(readFileSync(abs));
   } catch {
-    return 'missing';
+    return NO_TEXT.missing;
   }
 }
 

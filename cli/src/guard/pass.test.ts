@@ -18,7 +18,7 @@ import {
   runGuardPass,
   type GuardSides,
 } from './pass';
-import type { GuardChange, TextSkip } from './types';
+import { NO_TEXT, type FileText, type GuardChange, type NoText } from './types';
 
 const tmp = useTempDirs();
 
@@ -151,19 +151,20 @@ describe('rules left out of 0.19 (Rulings PF21, PF30)', () => {
 
 const COMMENT = '// eslint-disable-next-line no-console';
 
+/** A fixture file as the readers return it: a string is its text, and an absent file is missing. */
+function fileText(file: string | NoText | undefined): FileText {
+  if (file === undefined) return NO_TEXT.missing;
+  return typeof file === 'string' ? { text: file } : file;
+}
+
 function sides(
   over: Partial<GuardSides> & {
-    base?: Record<string, string | TextSkip>;
-    head?: Record<string, string | TextSkip>;
+    base?: Record<string, string | NoText>;
+    head?: Record<string, string | NoText>;
   },
 ): GuardSides {
-  const read =
-    (files: Record<string, string | TextSkip> | undefined) => (paths: readonly string[]) =>
-      Promise.resolve(
-        new Map(
-          paths.map((p) => [p, files?.[p] ?? ('missing' as const)] as [string, string | TextSkip]),
-        ),
-      );
+  const read = (files: Record<string, string | NoText> | undefined) => (paths: readonly string[]) =>
+    Promise.resolve(new Map(paths.map((p) => [p, fileText(files?.[p])] as const)));
   const { configs } = guardConfigs({ baseText: null, headText: null, baseReadable: true, env: {} });
   const baseTexts = read(over.base);
   const headTexts = read(over.head);
@@ -278,8 +279,8 @@ describe('guardFindings', () => {
     const result = await guardFindings(
       sides({
         changes: [{ status: 'M', path: 'src/__tests__/logo.png', from: null }],
-        base: { 'src/__tests__/logo.png': 'binary' },
-        head: { 'src/__tests__/logo.png': 'binary' },
+        base: { 'src/__tests__/logo.png': NO_TEXT.binary },
+        head: { 'src/__tests__/logo.png': NO_TEXT.binary },
       }),
       await testParsers(),
     );
@@ -291,7 +292,7 @@ describe('guardFindings', () => {
       sides({
         changes: [{ status: 'M', path: 'src/a.ts', from: null }],
         headFiles: new Set(['src/a.ts']),
-        base: { 'src/a.ts': 'too_large' },
+        base: { 'src/a.ts': NO_TEXT.too_large },
         head: { 'src/a.ts': 'x\n' },
       }),
       await testParsers(),
@@ -585,7 +586,7 @@ describe('a test file made unreadable (Ruling P45)', () => {
           changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
           headFiles: new Set(['src/a.spec.ts']),
           base: { 'src/a.spec.ts': SPEC },
-          head: { 'src/a.spec.ts': skip },
+          head: { 'src/a.spec.ts': NO_TEXT[skip] },
         }),
         await testParsers(),
       );
@@ -617,7 +618,7 @@ describe('a test file made unreadable (Ruling P45)', () => {
       sides({
         changes: [{ status: 'R', path: 'src/b.spec.ts', from: 'src/a.spec.ts' }],
         base: { 'src/a.spec.ts': one },
-        head: { 'src/b.spec.ts': 'binary' },
+        head: { 'src/b.spec.ts': NO_TEXT.binary },
       }),
       await testParsers(),
     );
@@ -631,8 +632,8 @@ describe('a test file made unreadable (Ruling P45)', () => {
       sides({
         changes: [{ status: 'M', path: 'src/a.spec.ts', from: null }],
         headFiles: new Set(['src/a.spec.ts']),
-        base: { 'src/a.spec.ts': 'binary' },
-        head: { 'src/a.spec.ts': 'binary' },
+        base: { 'src/a.spec.ts': NO_TEXT.binary },
+        head: { 'src/a.spec.ts': NO_TEXT.binary },
       }),
       await testParsers(),
     );
@@ -678,6 +679,78 @@ describe('a test file made unreadable (Ruling P45)', () => {
     );
     expect(result.findings).toEqual([]);
     expect(result.warnings.map((w) => w.code)).toEqual(['GUARD_PARSE_ERROR']);
+  });
+});
+
+// The readers once returned why a file had no text as a string, so a file whose whole text was
+// that word read as skipped. A scan reads its merge base from git objects, its head from disk.
+describe('a file whose whole text is a word the readers once used for a skip', () => {
+  async function scanOf(
+    base: Record<string, string>,
+    head: Record<string, string>,
+    files: readonly string[],
+  ) {
+    const repo = tmp();
+    initRepo(repo);
+    writeTree(repo, base);
+    const revision = commitAll(repo, 'base');
+    writeTree(repo, head);
+    return runGuardPass({
+      git: createGit(repo, GIT_TEST_ENV),
+      root: repo,
+      scm: scm({ mergeRequest: MR, baseline: { revision, kind: 'merge_base', status: 'ok' } }),
+      settings: settingsFor(repo),
+      env: {},
+      files: files.map((path) => ({ path })) as ScopeFile[],
+      ranEngines: new Set<string>(),
+      skippedForConfiguration: new Set<string>(),
+      serverVersion: null,
+      parsers: await testParsers(),
+    });
+  }
+
+  it('is text at the merge base: the marker a change adds to it is reported', async () => {
+    const pass = await scanOf(
+      { 'src/a.ts': 'binary', 'src/b.ts': 'missing' },
+      { 'src/a.ts': '// @ts-ignore\nbinary', 'src/b.ts': '// @ts-ignore\nmissing' },
+      ['src/a.ts', 'src/b.ts'],
+    );
+    expect(pass?.warnings).toEqual([]);
+    expect(
+      pass?.findings.map((f) => `${f.location?.path}:${f.location?.startLine} ${f.message}`),
+    ).toEqual([
+      'src/a.ts:1 This change adds a comment that hides findings: `@ts-ignore`.',
+      'src/b.ts:1 This change adds a comment that hides findings: `@ts-ignore`.',
+    ]);
+  });
+
+  it('is text at the head: a test file is read, and a .gitignore takes files out of the scan', async () => {
+    const pass = await scanOf(
+      { 'src/a.spec.ts': SPEC, '.gitignore': '*.log\n', 'binary/x.ts': 'export const x = 1;\n' },
+      { 'src/a.spec.ts': 'binary', '.gitignore': 'binary' },
+      ['src/a.spec.ts'],
+    );
+    // Neither file is skipped as binary.
+    expect(pass?.warnings).toEqual([]);
+    expect(pass?.findings.map((f) => f.message)).toEqual([
+      'This change narrows the analysis: `.gitignore` now takes `binary/x.ts` out of the scan.',
+    ]);
+  });
+
+  it('a qualor.yml whose whole text is `skipped` is parsed, not taken for one that cannot be read', async () => {
+    const pass = await scanOf({ 'qualor.yml': 'skipped' }, {}, []);
+    expect(pass?.warnings).toEqual([
+      {
+        code: 'GUARD_BASE_CONFIG_UNREADABLE',
+        message: "the merge base's qualor.yml could not be read: the top level must be a mapping",
+        count: 1,
+      },
+      {
+        code: 'GUARD_HEAD_CONFIG_UNREADABLE',
+        message: "the head's qualor.yml could not be read: the top level must be a mapping",
+        count: 1,
+      },
+    ]);
   });
 });
 

@@ -48,7 +48,16 @@ import {
 } from './suppressions';
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
 import { extractTests, TEST_GRAMMARS } from './tests';
-import { UNREADABLE_WORDS, type GuardChange, type Hunk, type TextSkip } from './types';
+import {
+  isUnreadable,
+  NO_TEXT,
+  textOrNull,
+  textsOf,
+  UNREADABLE_WORDS,
+  type FileText,
+  type GuardChange,
+  type Hunk,
+} from './types';
 
 /** Everything the rules need, read by the caller: a scan reads the head from disk, TC-2's replay from a commit. */
 export interface GuardSides {
@@ -68,7 +77,7 @@ export interface GuardSides {
   dependenciesInstalled: boolean;
   /** The environment the analyzers ran in (`ESLINT_USE_FLAT_CONFIG`). */
   env: NodeJS.ProcessEnv;
-  texts(side: 'base' | 'head', paths: readonly string[]): Promise<Map<string, string | TextSkip>>;
+  texts(side: 'base' | 'head', paths: readonly string[]): Promise<Map<string, FileText>>;
   hunks(paths: readonly string[]): Promise<Map<string, Hunk[]>>;
   headTracked(): Promise<string[]>;
   isBinaryAtHead(path: string): boolean;
@@ -98,13 +107,10 @@ const elapsed = (started: number): number => Math.max(0, Math.round(performance.
 const NO_MERGE_BASE = "no merge base: the target branch's history is not in this checkout";
 const SERVER_TOO_OLD = 'the server is older than 0.19';
 
-const isSkip = (value: string): value is TextSkip =>
-  value === 'too_large' || value === 'binary' || value === 'not_utf8' || value === 'missing';
-
 const GITIGNORE = /(?:^|\/)\.gitignore$/;
 const ROOT_FILES: ReadonlySet<string> = new Set(['.trivyignore', 'package.json']);
 
-type Texts = Map<string, string | TextSkip>;
+type Texts = Map<string, FileText>;
 
 /** Parses `text`, runs `use` on the root and frees the tree; null when the parse timed out. */
 function withTree<T>(
@@ -131,9 +137,10 @@ function testSide(parsers: Parsers, filePath: string, texts: Texts): TestSide {
   if (grammar === null || !TEST_GRAMMARS.has(grammar)) {
     return { path: filePath, tests: null, skipped: null };
   }
-  const text = texts.get(filePath);
-  if (text === undefined) return { path: filePath, tests: null, skipped: 'missing' };
-  if (isSkip(text)) return { path: filePath, tests: null, skipped: text };
+  const read = texts.get(filePath);
+  if (read === undefined) return { path: filePath, tests: null, skipped: 'missing' };
+  if ('skip' in read) return { path: filePath, tests: null, skipped: read.skip };
+  const { text } = read;
   const parsed = withTree(parsers, grammar, text, (root, parseErrors) =>
     parseErrors ? 'parse_error' : extractTests(grammar, root, text),
   );
@@ -176,7 +183,7 @@ function testFileChange(
   if (change.status === 'T') {
     // A regular file at the head means the base was the link or the submodule: an addition.
     const head = o.headTexts.get(change.path);
-    const regular = change.headRegular ?? (head !== undefined && head !== 'missing');
+    const regular = change.headRegular ?? (head !== undefined && head !== NO_TEXT.missing);
     if (regular) {
       return { change, base: null, head: headSide(), ...of(change.path) };
     }
@@ -205,6 +212,15 @@ interface MarkerChange {
   found: MarkerChanges;
 }
 
+/** The base text a change's markers are compared with; null when it has none to compare. */
+function baseTextOf(change: GuardChange, baseTexts: Texts): string | null {
+  if (change.status === 'A') return '';
+  const read = baseTexts.get(change.from ?? change.path);
+  // A type change from a link or a submodule has no base text: compared as an addition (P56).
+  if (change.status === 'T' && read === NO_TEXT.missing) return '';
+  return textOrNull(read);
+}
+
 /**
  * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31, PF32, PF34,
  * PF37, PF38, PF40, PF47). A file gains the markers its head has more of than its base. When the
@@ -223,12 +239,9 @@ async function suppressionFindings(
   const files: MarkerChange[] = [];
   for (const change of o.changes) {
     const basePath = change.from ?? change.path;
-    // A type change from a link or a submodule has no base text: compared as an addition (P56).
-    let baseText = change.status === 'A' ? '' : o.baseTexts.get(basePath);
-    if (change.status === 'T' && baseText === 'missing') baseText = '';
-    const headText = o.headTexts.get(change.path);
-    if (baseText === undefined || headText === undefined) continue;
-    if (isSkip(baseText) || isSkip(headText)) continue;
+    const baseText = baseTextOf(change, o.baseTexts);
+    const headText = textOrNull(o.headTexts.get(change.path));
+    if (baseText === null || headText === null) continue;
     const base = { text: baseText, markers: markersOf(parsers, basePath, baseText) };
     const head = { text: headText, markers: markersOf(parsers, change.path, headText) };
     files.push({ change, base, head, found: markerChanges(base, head) });
@@ -259,11 +272,11 @@ async function suppressionFindings(
 function skipWarnings(side: 'base' | 'head', texts: Texts): NormalizeWarning[] {
   const where = side === 'base' ? 'the merge base' : 'the head';
   const warnings: NormalizeWarning[] = [];
-  for (const [file, text] of texts) {
-    if (!isSkip(text) || text === 'missing') continue;
+  for (const [file, read] of texts) {
+    if (!('skip' in read) || read.skip === 'missing') continue;
     warnings.push({
       code: 'GUARD_FILE_SKIPPED',
-      message: `test protection skipped ${file} at ${where}: ${UNREADABLE_WORDS[text]}`,
+      message: `test protection skipped ${file} at ${where}: ${UNREADABLE_WORDS[read.skip]}`,
       count: 1,
     });
   }
@@ -493,11 +506,6 @@ function binaryAt(abs: string): boolean {
   }
 }
 
-const textOrNull = (value: string | TextSkip | undefined): string | null | 'skipped' => {
-  if (value === undefined || value === 'missing') return null;
-  return isSkip(value) ? 'skipped' : value;
-};
-
 /** The sides of a scan: the merge base from git objects, the head from the working tree. */
 async function scanSides(
   input: GuardPassInput,
@@ -512,11 +520,10 @@ async function scanSides(
   let baseReadable = configPath !== null;
   let headText: string | null = null;
   if (configPath !== null) {
-    const read = textOrNull((await readTextsAt(git, base, [configPath])).get(configPath));
-    if (read === 'skipped') baseReadable = false;
-    else baseText = read;
-    const head = textOrNull(readWorkingText(root, configPath));
-    headText = head === 'skipped' ? null : head;
+    const read = (await readTextsAt(git, base, [configPath])).get(configPath);
+    baseReadable = !isUnreadable(read);
+    baseText = textOrNull(read);
+    headText = textOrNull(readWorkingText(root, configPath));
   } else if (settings.configPath !== null) {
     try {
       headText = readFileSync(settings.configPath, 'utf8');
@@ -529,8 +536,6 @@ async function scanSides(
   let tracked: Promise<string[]> | undefined;
   const headTracked = () =>
     (tracked ??= regularFilesAt(git, null).then((all) => all.filter((p) => isRegularFile(abs(p)))));
-  const keepText = (map: Texts): Map<string, string> =>
-    new Map([...map].filter((e): e is [string, string] => !isSkip(e[1])));
 
   const sides: GuardSides = {
     changes: await readGuardChanges(git, base, null),
@@ -552,8 +557,8 @@ async function scanSides(
       const baseIgnores = [...baseFiles].filter((p) => GITIGNORE.test(p));
       const headIgnores = (await headTracked()).filter((p) => GITIGNORE.test(p));
       return {
-        base: keepText(await readTextsAt(git, base, baseIgnores)),
-        head: keepText(new Map(headIgnores.map((p) => [p, readWorkingText(root, p)] as const))),
+        base: textsOf(await readTextsAt(git, base, baseIgnores)),
+        head: textsOf(new Map(headIgnores.map((p) => [p, readWorkingText(root, p)] as const))),
       };
     },
     analyzerFiles: new Map(),

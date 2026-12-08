@@ -18,6 +18,46 @@ export interface GuardChange {
 /** Why a file's text could not be read: `missing` is no skip, the others are. */
 export type TextSkip = 'too_large' | 'binary' | 'not_utf8' | 'missing';
 
+/** A file the readers return no text for, and why. */
+export interface NoText {
+  readonly skip: TextSkip;
+}
+
+const noText = (skip: TextSkip): NoText => Object.freeze({ skip });
+
+/** The one value per reason: the readers return these, so `===` tells them apart. */
+export const NO_TEXT: Readonly<Record<TextSkip, NoText>> = Object.freeze({
+  too_large: noText('too_large'),
+  binary: noText('binary'),
+  not_utf8: noText('not_utf8'),
+  missing: noText('missing'),
+});
+
+/**
+ * A file as the readers return it: its text, or why there is none. Both are objects, so a file
+ * whose whole text is `binary` or `missing` is never taken for a skip.
+ */
+export type FileText = { readonly text: string } | NoText;
+
+/** The text of a file read as text; null when it is missing or could not be read. */
+export function textOrNull(read: FileText | undefined): string | null {
+  return read !== undefined && 'text' in read ? read.text : null;
+}
+
+/** Whether a file is there but could not be read: over 2 MiB, binary or not UTF-8. */
+export function isUnreadable(read: FileText | undefined): boolean {
+  return read !== undefined && 'skip' in read && read !== NO_TEXT.missing;
+}
+
+/** The texts of the files read as text, by path; the others are left out. */
+export function textsOf(reads: ReadonlyMap<string, FileText>): Map<string, string> {
+  const texts = new Map<string, string>();
+  for (const [file, read] of reads) {
+    if ('text' in read) texts.set(file, read.text);
+  }
+  return texts;
+}
+
 /** The skips that make a file unreadable, in the words the warning and the finding use. */
 export const UNREADABLE_WORDS: Readonly<Record<Exclude<TextSkip, 'missing'>, string>> = {
   too_large: 'over 2 MiB',

@@ -22,7 +22,7 @@ import {
   removalHunks,
 } from '../../cli/src/guard/git';
 import type { GuardSides } from '../../cli/src/guard/pass';
-import { type TextSkip } from '../../cli/src/guard/types';
+import { isUnreadable, textOrNull, textsOf, type FileText } from '../../cli/src/guard/types';
 
 /** One change: a commit and the parent it is compared with. */
 export interface CommitPair {
@@ -36,14 +36,9 @@ const GITIGNORE = /(?:^|\/)\.gitignore$/;
 /** The scan's `binaryAt` looks at this many leading bytes. */
 const BINARY_SNIFF_BYTES = 8000;
 
-const isSkip = (value: string | TextSkip): value is TextSkip =>
-  value === 'too_large' || value === 'binary' || value === 'not_utf8' || value === 'missing';
-
-/** The text of a readable file, else null (the scan's `textOrNull` for a configuration file). */
-async function configTextAt(git: Git, rev: string): Promise<string | null | 'unreadable'> {
-  const read = (await readTextsAt(git, rev, [CONFIG_PATH])).get(CONFIG_PATH);
-  if (read === undefined || read === 'missing') return null;
-  return isSkip(read) ? 'unreadable' : read;
+/** The configuration file at `rev`, as the scan reads its merge base's. */
+async function configTextAt(git: Git, rev: string): Promise<FileText | undefined> {
+  return (await readTextsAt(git, rev, [CONFIG_PATH])).get(CONFIG_PATH);
 }
 
 /**
@@ -101,7 +96,7 @@ export interface HeadEngines {
 export async function enginesAt(
   config: QualorConfig,
   headFiles: readonly string[],
-  read: (paths: readonly string[]) => Promise<ReadonlyMap<string, string | TextSkip>>,
+  read: (paths: readonly string[]) => Promise<ReadonlyMap<string, FileText>>,
   env: NodeJS.ProcessEnv,
 ): Promise<HeadEngines> {
   const languages = new Set<Language>();
@@ -170,9 +165,9 @@ export async function sidesAtCommits(
   const headAll = new Set(headRegular.map((e) => e.path));
 
   const { configs } = guardConfigs({
-    baseText: baseText === 'unreadable' ? null : baseText,
-    headText: headText === 'unreadable' ? null : headText,
-    baseReadable: baseText !== 'unreadable',
+    baseText: textOrNull(baseText),
+    headText: textOrNull(headText),
+    baseReadable: !isUnreadable(baseText),
     env: o.env,
   });
 
@@ -202,8 +197,6 @@ export async function sidesAtCommits(
       );
       return [...headAll];
     })());
-  const keepText = (map: Map<string, string | TextSkip>): Map<string, string> =>
-    new Map([...map].filter((e): e is [string, string] => !isSkip(e[1])));
 
   const engines = await enginesAt(
     configs.head.config,
@@ -227,14 +220,14 @@ export async function sidesAtCommits(
     headTracked,
     isBinaryAtHead: (p) => binaryAtHead.get(p) ?? false,
     gitignores: async () => ({
-      base: keepText(
+      base: textsOf(
         await readTextsAt(
           git,
           base,
           [...baseFiles].filter((p) => GITIGNORE.test(p)),
         ),
       ),
-      head: keepText(
+      head: textsOf(
         await readTextsAt(
           git,
           head,

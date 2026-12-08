@@ -9,7 +9,7 @@ import { useTempDirs, writeTree } from '../../cli/test/tmp';
 import { discoverFiles } from '../../cli/src/discovery/discover';
 import { createGit } from '../../cli/src/git/git';
 import { readWorkingText } from '../../cli/src/guard/git';
-import type { TextSkip } from '../../cli/src/guard/types';
+import { NO_TEXT, type FileText } from '../../cli/src/guard/types';
 import { guardFindings, runGuardPass } from '../../cli/src/guard/pass';
 import { silentLogger } from '../../cli/src/log';
 import { Warnings } from '../../cli/src/warnings';
@@ -37,6 +37,10 @@ const byRuleAndPath = (a: ReportFinding, b: ReportFinding) =>
   `${a.ruleId}|${a.location?.path ?? ''}|${a.message}`.localeCompare(
     `${b.ruleId}|${b.location?.path ?? ''}|${b.message}`,
   );
+
+/** A file with this text as the readers return it, or a missing one. */
+const fileText = (text: string | undefined): FileText =>
+  text === undefined ? NO_TEXT.missing : { text };
 
 /** The head texts of a scan: the working tree, read as the pass reads it. */
 const workingTexts = (root: string) => (paths: readonly string[]) =>
@@ -206,6 +210,19 @@ describe('sidesAtCommits', () => {
     expect([...replayed].sort(byRuleAndPath)).toEqual([...scan].sort(byRuleAndPath));
   });
 
+  it('keeps a qualor.yml whose whole text is `unreadable` as written', async () => {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, { 'qualor.yml': 'unreadable', 'src/a.ts': 'export const a = 1;\n' });
+    const base = commitAll(root, 'base');
+    writeTree(root, { 'src/a.ts': 'export const a = 2;\n' });
+    const head = commitAll(root, 'head');
+    const sides = await sidesAtCommits(createGit(root, GIT_TEST_ENV), { base, head }, { env: {} });
+    // The word once marked a file the readers could not read, and the replay dropped its text.
+    expect(sides.configs.head.text).toBe('unreadable');
+    expect(sides.configs.base).toBeNull();
+  });
+
   it('reads nothing from a checkout: the working tree may differ from both commits', async () => {
     const root = tmp();
     initRepo(root);
@@ -291,9 +308,7 @@ describe('enginesAt', () => {
   const at =
     (files: Record<string, string> = {}) =>
     (paths: readonly string[]) =>
-      Promise.resolve(
-        new Map(paths.map((p) => [p, files[p] ?? 'missing'] as [string, string | TextSkip])),
-      );
+      Promise.resolve(new Map(paths.map((p) => [p, fileText(files[p])] as const)));
   const ASKS = JSON.stringify({ devDependencies: { eslint: '^9.12.0' } });
   const FLAT = { 'eslint.config.js': 'export default [];', 'package.json': ASKS };
   /** Whether `id` ran, was skipped for its configuration, or neither. */

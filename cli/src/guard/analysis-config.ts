@@ -14,7 +14,7 @@ import { globMatcher } from '../discovery/discover';
 import { isIgnored, type IgnoreLayer } from '../discovery/gitignore';
 import { lineOfKey, scopeMatcher, type GuardConfigs } from './config';
 import { guardFinding, listed } from './findings';
-import type { GuardChange, TextSkip } from './types';
+import { isUnreadable, NO_TEXT, textOrNull, type FileText, type GuardChange } from './types';
 
 /** TC-2 may set this false: the second kind (edits to configuration) can be left out (§8.2). */
 export const GUARD_REPORTS_CONFIG_EDITS = true;
@@ -66,9 +66,7 @@ export interface Leaving {
   byGitignore: Map<string, string[]>;
 }
 
-type Texts = ReadonlyMap<string, string | TextSkip>;
-
-const TEXT_SKIPS: ReadonlySet<string> = new Set(['too_large', 'binary', 'not_utf8', 'missing']);
+type Texts = ReadonlyMap<string, FileText>;
 
 const bt = (s: string) => `\`${s}\``;
 const plain = (s: string) => s;
@@ -381,15 +379,20 @@ const FORCES_DEFAULT: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * An analyzer's `configFile`: a repository path as written, 'default' (qualor-default: Qualor's own
- * configuration, no root file is read; only for the analyzers whose schema accepts it) or null (the
- * root fallback).
+ * Whether `configFile: qualor-default` makes `id` read Qualor's own configuration and no root file
+ * (only the analyzers whose schema accepts it).
  */
-function configFileOf(config: QualorConfig, id: AnalyzerId): string | 'default' | null {
+function usesQualorDefault(config: QualorConfig, id: AnalyzerId): boolean {
+  return FORCES_DEFAULT.has(id) && analyzerSection(config, id)['configFile'] === 'qualor-default';
+}
+
+/**
+ * An analyzer's `configFile`: a repository path as written, or null for the root fallback and for
+ * `qualor-default` (see `usesQualorDefault`). A file named `default` stays a path.
+ */
+function configFileOf(config: QualorConfig, id: AnalyzerId): string | null {
   const value = analyzerSection(config, id)['configFile'];
-  if (typeof value !== 'string') return null;
-  if (value !== 'qualor-default') return value;
-  return FORCES_DEFAULT.has(id) ? 'default' : null;
+  return typeof value === 'string' && value !== 'qualor-default' ? value : null;
 }
 
 /** Engine id → the repository paths it loads at the base or the head (`**\/<name>` is every such file). */
@@ -415,8 +418,8 @@ export function analyzerConfigFiles(input: {
       if (entry !== null) entries.add(entry);
     };
     const configFile = (config: QualorConfig) => configFileOf(config, id);
-    const putConfig = (own: string | 'default' | null, fallback: string) => {
-      if (own !== 'default') put(own ?? fallback);
+    const putConfig = (config: QualorConfig, fallback: string) => {
+      if (!usesQualorDefault(config, id)) put(configFile(config) ?? fallback);
     };
     const firstOf = (list: readonly string[], exists: (p: string) => boolean) =>
       list.find((p) => exists(p));
@@ -439,8 +442,8 @@ export function analyzerConfigFiles(input: {
         break;
       case 'stylelint':
         for (const { config, exists } of sides) {
+          if (usesQualorDefault(config, id)) continue;
           const own = configFile(config);
-          if (own === 'default') continue;
           if (own !== null) put(own);
           else {
             put(
@@ -455,7 +458,7 @@ export function analyzerConfigFiles(input: {
         entries.add('.stylelintignore');
         break;
       case 'htmlhint':
-        for (const { config } of sides) putConfig(configFile(config), '.htmlhintrc');
+        for (const { config } of sides) putConfig(config, '.htmlhintrc');
         break;
       case 'detekt':
         for (const { config, exists } of sides) {
@@ -465,10 +468,10 @@ export function analyzerConfigFiles(input: {
         }
         break;
       case 'swiftlint':
-        for (const { config } of sides) putConfig(configFile(config), '.swiftlint.yml');
+        for (const { config } of sides) putConfig(config, '.swiftlint.yml');
         break;
       case 'clang-tidy':
-        for (const { config } of sides) putConfig(configFile(config), '.clang-tidy');
+        for (const { config } of sides) putConfig(config, '.clang-tidy');
         break;
       case 'roslyn':
         entries.add('**/.editorconfig').add('**/.globalconfig');
@@ -518,7 +521,7 @@ export type ConfigurationRead =
   | { kind: 'refused'; file: string };
 
 /** One side's text of a path; undefined or `missing` when the file is not there. */
-type SideText = (path: string) => string | TextSkip | undefined;
+type SideText = (path: string) => FileText | undefined;
 
 /** The files `configurationRead` reads on a side with this configuration. */
 export function configurationPaths(config: QualorConfig): string[] {
@@ -530,7 +533,7 @@ export function configurationPaths(config: QualorConfig): string[] {
   ]);
   for (const id of CONFIG_FILE_ANALYZERS) {
     const own = configFileOf(config, id);
-    const entry = own === null || own === 'default' ? null : repoEntry(own);
+    const entry = own === null ? null : repoEntry(own);
     if (entry !== null) paths.add(entry);
   }
   return [...paths];
@@ -540,9 +543,10 @@ export function configurationPaths(config: QualorConfig): string[] {
  * How SwiftLint takes `file`, as `loadSwiftlintConfig` does: refused when it is over 1 MiB, not
  * UTF-8, or a YAML document that Qualor's plan refuses. A binary file cannot be judged: read.
  */
-function swiftlintVerdict(file: string, text: string | TextSkip | undefined): ConfigurationRead {
-  if (text === 'too_large' || text === 'not_utf8') return { kind: 'refused', file };
-  if (text === undefined || TEXT_SKIPS.has(text)) return { kind: 'reads', file };
+function swiftlintVerdict(file: string, read: FileText | undefined): ConfigurationRead {
+  if (read === NO_TEXT.too_large || read === NO_TEXT.not_utf8) return { kind: 'refused', file };
+  const text = textOrNull(read);
+  if (text === null) return { kind: 'reads', file };
   const bytes = new TextEncoder().encode(text);
   if (bytes.length > MAX_SWIFTLINT_CONFIG_BYTES) return { kind: 'refused', file };
   const parsed = parseSwiftlintYaml(bytes);
@@ -564,10 +568,10 @@ export function configurationRead(
   if (analyzer === undefined) return null;
   const exists = (p: string) => {
     const value = text(p);
-    return value !== undefined && value !== 'missing';
+    return value !== undefined && value !== NO_TEXT.missing;
   };
+  if (usesQualorDefault(config, analyzer)) return { kind: 'reads', file: null };
   const own = configFileOf(config, analyzer);
-  if (own === 'default') return { kind: 'reads', file: null };
   if (own !== null) {
     const file = repoEntry(own);
     if (file === null) return null;
@@ -579,8 +583,7 @@ export function configurationRead(
   if (analyzer === 'eslint') {
     const flat = FLAT_CONFIGS.find(exists);
     if (flat !== undefined) return { kind: 'reads', file: flat };
-    const pkgText = text('package.json');
-    const pkg = pkgText === undefined || TEXT_SKIPS.has(pkgText) ? null : parseObject(pkgText);
+    const pkg = parseObject(textOrNull(text('package.json')));
     const legacy =
       LEGACY_CONFIGS.find(exists) ??
       (pkg !== null && Object.hasOwn(pkg, 'eslintConfig') ? 'package.json' : undefined);
@@ -600,10 +603,8 @@ const RANGE_MAJOR = /^(?:[~^=v]|>=?)?(\d+)(?:[.\s]|$)/;
  * when it asks for none, else the major of its range, null for a range without a plain one
  * (`latest`, `workspace:*`).
  */
-export function eslintAskedFor(
-  text: string | TextSkip | undefined,
-): { major: number | null } | null {
-  const pkg = text === undefined || TEXT_SKIPS.has(text) ? null : parseObject(text);
+export function eslintAskedFor(text: FileText | undefined): { major: number | null } | null {
+  const pkg = parseObject(textOrNull(text));
   if (pkg === null) return null;
   for (const key of ['devDependencies', 'dependencies']) {
     const deps = pkg[key];
@@ -663,13 +664,13 @@ function pointedAway(
   const value = written(head);
   if (typeof value !== 'string' || value === written(base)) return null;
   const own = configFileOf(head, id);
-  if (own === null || own === 'default') return null;
+  if (own === null) return null;
   const file = repoEntry(own);
   // `repoEntry` refuses the root too, which is inside the repository and no file.
   const root = path.posix.normalize(own.replaceAll('\\', '/')).replace(/\/+$/, '') === '.';
   if (file === null) return { path: value, outside: !root };
   const found = text(file);
-  return found === undefined || found === 'missing' ? { path: value, outside: false } : null;
+  return found === undefined || found === NO_TEXT.missing ? { path: value, outside: false } : null;
 }
 
 /**
@@ -777,12 +778,6 @@ function sentenceNames(ids: readonly AnalyzerId[]): string {
   );
 }
 
-function textOrNull(texts: Texts, file: string): string | null | 'skipped' {
-  const value = texts.get(file);
-  if (value === undefined || value === 'missing') return null;
-  return TEXT_SKIPS.has(value) ? 'skipped' : value;
-}
-
 function ignoreLines(text: string): string[] {
   return text
     .split(/\r?\n/)
@@ -811,8 +806,8 @@ function trivyignoreEntries(text: string | null): string[] {
     .filter((l) => l !== '' && !l.startsWith('#'));
 }
 
-function parseObject(text: string | null | 'skipped'): Record<string, unknown> | null {
-  if (text === null || text === 'skipped') return null;
+function parseObject(text: string | null): Record<string, unknown> | null {
+  if (text === null) return null;
   try {
     const value: unknown = JSON.parse(text);
     return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -825,8 +820,8 @@ function parseObject(text: string | null | 'skipped'): Record<string, unknown> |
 
 /** True when package.json parses on both sides and its `key` value differs. */
 function packageKeyEdited(texts: { base: Texts; head: Texts }, key: string): boolean {
-  const before = parseObject(textOrNull(texts.base, 'package.json'));
-  const after = parseObject(textOrNull(texts.head, 'package.json'));
+  const before = parseObject(textOrNull(texts.base.get('package.json')));
+  const after = parseObject(textOrNull(texts.head.get('package.json')));
   if (before === null || after === null) return false;
   return !isDeepStrictEqual(before[key], after[key]);
 }
@@ -945,8 +940,8 @@ export function analysisConfigFindings(input: {
     if (files.length === 0) continue;
     const change = input.changed.find((c) => c.path === file || c.from === file);
     const lines = (p: string, texts: Texts) => {
-      const text = textOrNull(texts, p);
-      return text === null || text === 'skipped' ? [] : ignoreLines(text);
+      const text = textOrNull(texts.get(p));
+      return text === null ? [] : ignoreLines(text);
     };
     const before = lines(change?.from ?? change?.path ?? file, input.texts.base);
     const after = change?.status === 'D' ? [] : lines(change?.path ?? file, input.texts.head);
@@ -967,10 +962,13 @@ export function analysisConfigFindings(input: {
     changedPaths('.trivyignore') &&
     (input.ranEngines.has('trivy') || input.ranEngines.has('trivy-iac'))
   ) {
-    const before = textOrNull(input.texts.base, '.trivyignore');
-    const after = textOrNull(input.texts.head, '.trivyignore');
-    if (before !== 'skipped' && after !== 'skipped') {
-      const added = gained(trivyignoreEntries(before), trivyignoreEntries(after));
+    const before = input.texts.base.get('.trivyignore');
+    const after = input.texts.head.get('.trivyignore');
+    if (!isUnreadable(before) && !isUnreadable(after)) {
+      const added = gained(
+        trivyignoreEntries(textOrNull(before)),
+        trivyignoreEntries(textOrNull(after)),
+      );
       if (added.length > 0) {
         emit(
           '.trivyignore',
