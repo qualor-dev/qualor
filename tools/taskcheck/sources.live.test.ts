@@ -118,9 +118,9 @@ function required(name: string): string {
   return value;
 }
 /** The Azure DevOps credentials come from the env files, as `pnpm azure:live` loads them. */
-const ENV_FILE_VARIABLES = /^AZURE_PROBE_/;
+const isEnvFileVariable = (name: string): boolean => name.startsWith('AZURE_PROBE_');
 function valueOf(name: string): string {
-  return ENV_FILE_VARIABLES.test(name) ? (process.env[name] ?? '') : variable(name);
+  return isEnvFileVariable(name) ? (process.env[name] ?? '') : variable(name);
 }
 if (variable('AZURE_ENV_FILES') !== '') {
   for (const file of variable('AZURE_ENV_FILES').split(';')) {
@@ -139,7 +139,7 @@ if (variable('AZURE_ENV_FILES') !== '') {
 function gate(source: string, ...names: string[]): boolean {
   const missing = names.filter((name) => valueOf(name) === '');
   if (missing.length > 0) {
-    const shown = missing.map((n) => (ENV_FILE_VARIABLES.test(n) ? n : `QUALOR_LIVE_${n}`));
+    const shown = missing.map((n) => (isEnvFileVariable(n) ? n : `QUALOR_LIVE_${n}`));
     console.info(`taskcheck-sources-live ${source}: skipped, not set: ${shown.join(', ')}`);
   }
   return missing.length === 0;
