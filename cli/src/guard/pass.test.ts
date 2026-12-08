@@ -1265,6 +1265,16 @@ describe('markers edited in place or moved into another file (Rulings PF29, PF31
     expect(await found({ Dockerfile: [narrow, wide] })).toEqual([['Dockerfile', 3]]);
   });
 
+  it('in a kind not known to lack block comments, a directive on a later line of one is new when narrowed (Ruling V35)', async () => {
+    const rust = (first: string, second: string) => rows(first, second, 'fn main() {}');
+    const edit = [
+      rust('/* note:', '   nosemgrep: rule-a, rule-b */'),
+      rust('/*', '   nosemgrep: rule-a */'),
+    ];
+    expect(await found({ 'src/main.rs': edit })).toEqual([['src/main.rs', 2]]);
+    expect(await found({ 'src/main.unknown': edit })).toEqual([['src/main.unknown', 2]]);
+  });
+
   it('a marker moved between two files the change keeps is new', async () => {
     const result = await guardFindings(
       sides({

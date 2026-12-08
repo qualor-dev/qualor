@@ -583,42 +583,83 @@ describe('block comments in files read line by line (Ruling PF44)', () => {
   });
 });
 
-describe('block comments only where the syntax has them (Ruling PF48)', () => {
+describe('block comments in every kind but those without them (Rulings PF48, V35)', () => {
   const before = (path: string, ...rows: string[]) =>
     markersByLine(path, lines(...rows)).map((m) => m.before);
 
-  it('a glob or a string opens no block comment in YAML, a Dockerfile or another #-comment kind', () => {
+  it('a glob or a string opens no block comment in YAML, a Dockerfile or another kind without block comments', () => {
     expect(before('.github/workflows/ci.yml', "paths: ['docs/**']", 'a: 1 # nosec')).toEqual([
       'a: 1 # ',
     ]);
     expect(before('Dockerfile', 'COPY src/* ./', 'RUN make # nosec')).toEqual(['RUN make # ']);
-    expect(before('build.sh', 'rm -rf dist/*', 'make # nosec')).toEqual(['make # ']);
-    expect(before('pyproject.toml', 'include = ["src/**"]', 'a = 1 # nosec')).toEqual(['a = 1 # ']);
-    expect(before('setup.cfg', 'exclude = build/*', 'a = 1 # nosec')).toEqual(['a = 1 # ']);
-    expect(before('app.properties', 'path=/*', 'a=1 # nosec')).toEqual(['a=1 # ']);
+    expect(before('a.yml', '<!-- not a comment', 'a: 1 # nosec')).toEqual(['a: 1 # ']);
+    const kinds = [
+      'deploy/values.yaml',
+      'docker/Dockerfile.prod',
+      'api.dockerfile',
+      'Containerfile',
+      'build.sh',
+      'scripts/ci.bash',
+      'pyproject.toml',
+      'tox.ini',
+      'setup.cfg',
+      'nginx.conf',
+      '.editorconfig',
+      'app.properties',
+      '.env',
+      '.env.local',
+      'prod.env',
+      'src/glob.py',
+      'lib/glob.rb',
+      'Gemfile',
+      'Rakefile',
+      'tools/glob.pl',
+      'R/glob.R',
+      'build.ps1',
+      'Makefile',
+      'rules.mk',
+      '.gitignore',
+      'web/.dockerignore',
+      '.prettierignore',
+    ];
+    for (const path of kinds) {
+      expect([path, before(path, "GLOB = 'src/*' <!--", 'a = 1 # nosec')]).toEqual([
+        path,
+        ['a = 1 # '],
+      ]);
+    }
+  });
+
+  it('every other kind keeps them, an unknown one too, and a grammar language read after its parse took too long', () => {
+    const kinds = [
+      'a.css',
+      'a.scss',
+      'a.less',
+      'a.html',
+      'a.xml',
+      'a.vue',
+      'a.svelte',
+      'src/main.rs',
+      'db/schema.sql',
+      'infra/main.tf',
+      'build.gradle',
+      'Views/Index.cshtml',
+      'a.unknown',
+      'LICENSE',
+      'src/big.ts',
+      'src/Big.java',
+    ];
+    for (const path of kinds) {
+      expect([path, before(path, '/* a', 'stylelint-disable b */')]).toEqual([path, [undefined]]);
+      expect([path, before(path, '<!-- a', 'eslint-disable-next-line b -->')]).toEqual([
+        path,
+        [undefined],
+      ]);
+    }
+    // An S3 ARN in Terraform opens one too: the markers below it have no place, which reports more.
     expect(
       before('infra/main.tf', 'resources = ["arn:aws:s3:::logs/*"]', '#trivy:ignore:x'),
-    ).toEqual(['#']);
-    expect(before('a.yml', '<!-- not a comment', 'a: 1 # nosec')).toEqual(['a: 1 # ']);
-  });
-
-  it('CSS, SCSS and Less follow `/* */`; HTML, Vue and Svelte both kinds; XML `<!-- -->`', () => {
-    for (const path of ['a.css', 'a.scss', 'a.less', 'a.html', 'a.vue', 'a.svelte']) {
-      expect(before(path, '/* a', 'stylelint-disable b */')).toEqual([undefined]);
-    }
-    for (const path of ['a.html', 'a.xml', 'a.vue', 'a.svelte', 'a.csproj']) {
-      expect(before(path, '<!-- a', 'eslint-disable-next-line b -->')).toEqual([undefined]);
-    }
-    // A glob in XML opens nothing, nor does `<!--` in CSS.
-    expect(before('a.csproj', '<Compile Include="src/**/*.cs" />', '<!-- NOSONAR -->')).toEqual([
-      '<!-- ',
-    ]);
-    expect(before('a.css', '<!-- a', '/* stylelint-disable b */')).toEqual(['/* ']);
-  });
-
-  it('a file whose parse took too long keeps the block comments of its language', () => {
-    expect(before('src/big.ts', '/* a', 'eslint-disable b */')).toEqual([undefined]);
-    expect(before('src/big.py', "GLOB = 'src/*'", 'x = 1  # noqa')).toEqual(['x = 1  # ']);
+    ).toEqual([undefined]);
   });
 });
 

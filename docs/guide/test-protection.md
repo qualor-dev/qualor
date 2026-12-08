@@ -98,9 +98,10 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - In a file read line by line, the text before a marker runs from the start of its own line. A
   marker on a line that starts inside a block comment opened above has no place. So its edit is
   always new.
-- Block comments count only where the syntax has them: `/* … */` in CSS, SCSS, Less and the
-  C-like languages, `<!-- … -->` in XML, both in HTML, Vue and Svelte. In YAML, a Dockerfile, a
-  shell script and the other files, `src/*` opens nothing.
+- `/* … */` and `<!-- … -->` count as block comments in every file but those whose syntax has
+  neither: YAML, TOML, INI and other `.cfg` or `.conf` files, `.properties`, `.env`, Dockerfiles,
+  makefiles, shell scripts, Python, Ruby, Perl, R, PowerShell and ignore files such as
+  `.gitignore`. There `src/*` opens nothing.
 - A narrower marker on another line of that block is new. So is one with other text before it,
   even if only the indentation differs: `_ = load() //nolint:errcheck,gosec` to
   `//nolint:errcheck` on a line of its own.
