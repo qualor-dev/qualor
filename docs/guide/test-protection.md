@@ -157,10 +157,17 @@ onto another line of the file.
   edits a line where a marker hides findings: `gitleaks:allow`."
 - **Moved**: the marker leaves its line and hides other code elsewhere in the file. "This change
   moves a comment that hides findings onto another line: `noqa`."
-- The code of a line is the line without its markers and their comment delimiters. Code is
-  compared with every run of blanks dropped, except a run between two word characters (letters,
-  digits and `_`, of any script), which counts as one blank. So `x=1` and `x = 1` are the same
-  code, as are `{a:1}` and `{ a: 1 }`, but `"ab cd"` and `"abcd"` are not.
+- The code of a line is the line without its markers and their comment delimiters. Its blanks
+  compare by three rules:
+  1. A string compares exactly, blanks included, so `"ab cd"` and `"abcd"` are not the same code.
+     It runs from a `"`, `'` or `` ` `` to the next same quote on the line that a backslash does
+     not escape, or to the end of the line when no quote closes it.
+  2. Outside strings, a run of blanks counts as one blank between two word characters (letters,
+     combining marks, digits and `_`, of any script) and between two operator characters
+     (`+ - * / % < > = ! & | ^ ~ ? : . @`). Every other run is dropped. So `x=1` and `x = 1` are
+     the same code, as are `{a:1}` and `{ a: 1 }`, but `a - -b` and `a --b` are not.
+  3. In a Python file (`.py`, `.pyi`, `.pyw`), the line's leading blanks compare exactly, because
+     they place the line in its block.
 - The same marker over the same code is never reported, however far the change shifts it.
 - In place means the marker's line is unchanged, or its old and new line are in the same block of
   changed lines. Copies of one marker in one block pair in line order.
@@ -439,6 +446,9 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - A marker that hides one line can hide findings its tool reports for a whole statement that spans
   several lines. Examples: mypy's `# type: ignore` on the statement's first line, and flake8's
   `# noqa` after a multi-line string. An edit of the statement's other lines is not reported.
+- The blanks of a regular expression literal compare as code, not as a string, so a blank-only
+  edit such as `/a +b/` to `/a+b/` is not reported. The guard does not tell a regular expression
+  from a division.
 - An accepted edit of a line that a marker hides stays accepted when a later push edits any line
   that a marker of the same text hides in that file. So does an accepted move, for a later move of
   any marker of the same text in that file. The finding names the marker's text, not its line.

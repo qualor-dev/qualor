@@ -1490,8 +1490,37 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
           rows('const o = { a: 1 }; // eslint-disable-line'),
         ],
         'src/d.py': py('s = "ab cd"  # noqa', 's = "abcd"  # noqa'),
+        'src/e.ts': [
+          rows('if (x){ run(); } // eslint-disable-line'),
+          rows('if (x) { run(); } // eslint-disable-line'),
+        ],
+        'src/f.ts': [
+          rows('run(); // eslint-disable-line'),
+          rows('    run(); // eslint-disable-line'),
+        ],
       }),
     ).toEqual(['src/d.py:2 This change edits a line where a comment hides findings: `noqa`.']);
+  });
+
+  it('a blank edit that changes what code does is reported: in a string, between operators, in Python indentation (Ruling V47)', async () => {
+    const block = (top: readonly string[], indent: string) =>
+      rows(...top, 'if ready:', '    prepare()', `${indent}run(cmd)  # nosec`);
+    const next = (code: string) => rows('// eslint-disable-next-line no-undef', code);
+    expect(
+      await statements({
+        'src/a.py': [
+          rows('import os', 'os.system("rm -rf /tmp")  # nosec'),
+          rows('import os', 'os.system("rm -rf / tmp")  # nosec'),
+        ],
+        'src/b.py': [block([], '    '), block(['import os', 'import sys'], '')],
+        'src/c.ts': [next('x = a - -b;'), next('x = a --b;')],
+        'src/d.py': [block([], '    '), block(['import os', 'import sys'], '    ')],
+      }),
+    ).toEqual([
+      'src/a.py:2 This change edits a line where a comment hides findings: `nosec`.',
+      'src/b.py:5 This change edits a line where a comment hides findings: `nosec`.',
+      'src/c.ts:1 This change edits a line where a comment hides findings: `eslint-disable-next-line no-undef`.',
+    ]);
   });
 
   it('a pragma: no cover whose line stops opening a block is reported as an edit (Ruling V44)', async () => {

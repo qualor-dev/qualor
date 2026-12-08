@@ -1,16 +1,22 @@
 import { addedMarkers, ALLOW, narrowings, normalized, type Marker } from './suppressions';
 import type { Hunk } from './types';
 
-/** One side of a changed file: its text and its markers. */
+/** One side of a changed file: its path, its text and its markers. */
 export interface MarkerSide {
+  /** In a Python file, a line's indentation is code (Ruling V47). */
+  path: string;
   text: string;
   markers: readonly Marker[];
 }
 
-/** The line a marker hides, 0 when no line below holds code, and that line's code. */
+/**
+ * The line a marker hides, 0 when no line below holds code, and that line's code: with its blanks
+ * collapsed, and as it is compared (`compared`, Rulings V43, V47).
+ */
 export interface Covered {
   line: number;
   code: string;
+  compared: string;
 }
 
 /** What a change does to the markers of one file (Rulings PF20, PF29, PF47). */
@@ -130,7 +136,7 @@ function textEnd(rows: readonly string[], start: Point, text: string): Point | u
 
 /**
  * A row's code: the row without its markers, the comment opener right before each and the closer
- * right after each, blanks collapsed. `spans` are the columns each marker starting there covers.
+ * right after each. `spans` are the columns each marker starting there covers.
  */
 function codeOf(row: string, spans: ReadonlyArray<readonly [number, number]>): string {
   const pieces: string[] = [];
@@ -141,25 +147,61 @@ function codeOf(row: string, spans: ReadonlyArray<readonly [number, number]>): s
     at = end + (CLOSER_AFTER.exec(row.slice(end))?.[0].length ?? 0);
   }
   pieces.push(row.slice(at));
-  return normalized(pieces.join(' '));
+  return pieces.join(' ');
 }
 
-/** A word character first or last: a letter, a digit or `_`, of any script. */
-const WORD_START = /^[\p{L}\p{Nd}_]/u;
-const WORD_END = /[\p{L}\p{Nd}_]$/u;
+/** The files where a line's indentation places it in its block (Ruling V47). */
+const PYTHON = /\.(?:py|pyi|pyw)$/i;
+const BLANK = /\s/u;
+/** A word character: a letter, a combining mark, a digit or `_`, of any script. */
+const WORD = /^[\p{L}\p{M}\p{Nd}_]$/u;
+const OPERATORS = new Set([...'+-*/%<>=!&|^~?:.@']);
+const QUOTES = new Set(['"', "'", '`']);
+
+/** Whether a run of blanks outside strings, between these two characters, counts as one blank. */
+const keepsBlank = (before: string, after: string): boolean =>
+  (WORD.test(before) && WORD.test(after)) || (OPERATORS.has(before) && OPERATORS.has(after));
 
 /**
- * Ruling V43: a line's code as it is compared. Every run of blanks is dropped, but a run between two
- * word characters (letters, digits, `_`, of any script) counts as one blank. So `x=1` is `x = 1` and
- * `{a:1}` is `{ a: 1 }`, as a formatter writes them, but `"ab cd"` is not `"abcd"`.
+ * Where the string that opens at `start` ends: after the next same quote that a backslash does not
+ * escape, or at the end of the line when no quote closes it.
  */
-function compared(code: string): string {
-  let out = '';
-  for (const piece of code.split(/\s+/u)) {
-    if (piece === '') continue;
-    // The last character of `out` lies in its last two code units.
-    const blank = WORD_END.test(out.slice(-2)) && WORD_START.test(piece);
-    out += blank ? ` ${piece}` : piece;
+function stringEnd(chars: readonly string[], start: number): number {
+  const quote = chars[start];
+  let at = start + 1;
+  while (at < chars.length && chars[at] !== quote) at += chars[at] === '\\' ? 2 : 1;
+  return Math.min(at + 1, chars.length);
+}
+
+/**
+ * Rulings V43, V47: a line's code as it is compared, so that only the blanks a formatter changes
+ * drop out. The blanks before a marker's comment end the code: they are in no string.
+ * 1. A string runs from a `"`, `'` or `` ` `` to the next same quote that a backslash does not
+ *    escape, or to the end of the line. It compares exactly, blanks included.
+ * 2. Outside strings, a run of blanks counts as one blank between two word characters and between
+ *    two operator characters. Every other run is dropped: `x=1` is `x = 1`, `x - -y` is not `x --y`.
+ * 3. In a Python file, the leading blanks compare exactly: they place the line in its block.
+ */
+function compared(raw: string, python: boolean): string {
+  const code = raw.trimEnd();
+  const text = code.trimStart();
+  const chars = Array.from(text);
+  let out = python ? code.slice(0, code.length - text.length) : '';
+  let previous = '';
+  let blanks = false;
+  for (let at = 0; at < chars.length;) {
+    const char = chars[at] ?? '';
+    if (BLANK.test(char)) {
+      blanks = true;
+      at++;
+      continue;
+    }
+    if (blanks && keepsBlank(previous, char)) out += ' ';
+    blanks = false;
+    const end = QUOTES.has(char) ? stringEnd(chars, at) : at + 1;
+    out += chars.slice(at, end).join('');
+    previous = chars[end - 1] ?? '';
+    at = end;
   }
   return out;
 }
@@ -196,6 +238,10 @@ function nextCodeLine(rows: readonly string[], line: number): number {
   return 0;
 }
 
+/** A line's code: blanks collapsed, and as it is compared. */
+type LineCode = Omit<Covered, 'line'>;
+const NO_CODE: LineCode = { code: '', compared: '' };
+
 /**
  * Ruling PF47: the markers of a side that hide one line, each with that line and its code. A
  * marker on a line hides its own line. A next-line marker hides the next line that holds code
@@ -222,11 +268,13 @@ export function lineScopes(side: MarkerSide): Map<Marker, Covered> {
     const last = end.line === marker.line ? end.column : (rows[marker.line - 1] ?? '').length;
     spans.set(marker.line, [...(spans.get(marker.line) ?? []), [column, last]]);
   }
-  const codes = new Map<number, string>();
-  const code = (line: number): string => {
+  const python = PYTHON.test(side.path);
+  const codes = new Map<number, LineCode>();
+  const code = (line: number): LineCode => {
     const known = codes.get(line);
     if (known !== undefined) return known;
-    const found = codeOf(rows[line - 1] ?? '', spans.get(line) ?? []);
+    const raw = codeOf(rows[line - 1] ?? '', spans.get(line) ?? []);
+    const found = { code: normalized(raw), compared: compared(raw, python) };
     codes.set(line, found);
     return found;
   };
@@ -234,17 +282,17 @@ export function lineScopes(side: MarkerSide): Map<Marker, Covered> {
   for (const { marker, reach } of scoped) {
     const own = code(marker.line);
     // A marker without a place sits in a block comment opened above (Ruling PF44): no code before.
-    const onCode = ends.has(marker) && holdsCode(own);
-    const opensBlock = own.endsWith(':') || own.startsWith('@');
+    const onCode = ends.has(marker) && holdsCode(own.code);
+    const opensBlock = own.code.endsWith(':') || own.code.startsWith('@');
     if (
       reach === 'own' ||
       (onCode && (reach === 'code' || reach === 'either')) ||
       (onCode && reach === 'statement' && !opensBlock)
     ) {
-      covered.set(marker, { line: marker.line, code: own });
+      covered.set(marker, { line: marker.line, ...own });
     } else if (reach === 'next' || reach === 'either') {
       const line = nextCodeLine(rows, commentEnd(rows, marker, ends.get(marker)));
-      covered.set(marker, { line, code: line === 0 ? '' : code(line) });
+      covered.set(marker, { line, ...(line === 0 ? NO_CODE : code(line)) });
     }
   }
   return covered;
@@ -355,7 +403,7 @@ function pairsByKey(
 /**
  * Ruling PF47: what a change does to a file's markers. Of the markers that hide one line:
  * 1. One over the same code at the head is shifted, wherever it sits: nothing happened to it. Code
- *    compares without the blanks a formatter changes (`compared`, Ruling V43).
+ *    compares without the blanks a formatter changes (`compared`, Rulings V43, V47).
  * 2. Of the rest, a base and a head marker with the same text in the same place (`places`) are
  *    edited, paired in line order.
  * 3. So is a head marker left with a base marker of its text left in its place, which may hide more:
@@ -384,12 +432,10 @@ export function markerChanges(
       done.add(kept).add(old);
       return kept;
     });
-  const codeKey = (covered: Covered | undefined) =>
-    covered === undefined ? undefined : compared(covered.code);
 
   // 1. Shifted: the same text over the same code. Neither a text nor a code holds a line break.
   const overCode = (scopes: ReadonlyMap<Marker, Covered>) => (m: Marker) => {
-    const code = codeKey(scopes.get(m));
+    const code = scopes.get(m)?.compared;
     return code === undefined ? undefined : `${m.text}\n${code}`;
   };
   pairOff(pairsByKey(bases, heads, overCode(was), overCode(now)));
@@ -420,7 +466,7 @@ export function markerChanges(
   const covers =
     hunks === undefined ? new Map<Marker, Marker>() : narrowings(unpaired, lost, hunks);
   for (const [marker, old] of covers) {
-    if (codeKey(now.get(marker)) !== codeKey(was.get(old))) edited.push(marker);
+    if (now.get(marker)?.compared !== was.get(old)?.compared) edited.push(marker);
   }
   return {
     added: unpaired.filter((m) => !covers.has(m)),
