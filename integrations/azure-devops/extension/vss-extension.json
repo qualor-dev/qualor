@@ -4,7 +4,7 @@
   "publisher": "qualor",
   "version": "0.18.1",
   "name": "Qualor",
-  "description": "Scan every pull request and branch with Qualor, the self-hosted code quality and security server.",
+  "description": "Scan every pull request and branch with Qualor, the self-hosted quality server.",
   "categories": ["Azure Pipelines"],
   "targets": [{ "id": "Microsoft.VisualStudio.Services" }],
   "icons": { "default": "images/icon.png" },

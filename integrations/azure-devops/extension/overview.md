@@ -1,6 +1,6 @@
 # Qualor for Azure Pipelines
 
-Qualor is self-hosted code quality and security for your team. This extension adds the `Qualor@0`
+Qualor is the self-hosted quality server for your team. This extension adds the `Qualor@0`
 task: it scans your repository in a pipeline and sends the report to your Qualor server.
 
 ## On pull requests
