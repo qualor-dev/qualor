@@ -181,21 +181,24 @@ function rawTextEnd(source: string, name: string, openEnd: number): number {
   return endClose === -1 ? -1 : endClose + 1;
 }
 
-/** What a tag adds to the text: a line break, a space, or a list bullet. */
-function emitTagText(
+/** What an opening tag adds to the text: a line break, or a list bullet. */
+function emitOpeningText(
   name: string,
-  closing: boolean,
   emit: (piece: string) => void,
   lineBreak: () => void,
   lastChar: () => string,
 ): void {
-  if (name === 'br' && !closing) lineBreak();
-  else if (closing && BLOCK_END_TAGS.has(name)) lineBreak();
-  else if (closing && (name === 'td' || name === 'th')) emit(' ');
-  else if (!closing && name === 'li') {
+  if (name === 'br') lineBreak();
+  else if (name === 'li') {
     if (lastChar() !== '' && lastChar() !== '\n') lineBreak();
     emit('- ');
   }
+}
+
+/** What a closing tag adds to the text: a line break, or a space between cells. */
+function emitClosingText(name: string, emit: (piece: string) => void, lineBreak: () => void): void {
+  if (BLOCK_END_TAGS.has(name)) lineBreak();
+  else if (name === 'td' || name === 'th') emit(' ');
 }
 
 /**
@@ -224,6 +227,7 @@ function tagAt(
   if (!closing && !selfClosed && (name === 'script' || name === 'style')) {
     return rawTextEnd(source, name, close);
   }
-  emitTagText(name, closing, emit, lineBreak, lastChar);
+  if (closing) emitClosingText(name, emit, lineBreak);
+  else emitOpeningText(name, emit, lineBreak, lastChar);
   return close + 1;
 }
