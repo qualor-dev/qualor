@@ -51,6 +51,9 @@ All notable changes to Qualor are listed here, newest first. The format follows
   VSCodium, Cursor and Windsurf ([Install](docs/guide/vscode.md#install)).
 - The "Prompt for an AI agent" block of the summary comment now follows the AI review section and
   also lists Task check's open requirements ([AI review](docs/guide/ai-review.md)).
+- Masking finds more secrets before text goes to an AI provider: AWS secret keys next to their key
+  ID, and values of 8 characters or more after a label such as `password:` in prose
+  ([AI review](docs/guide/ai-review.md#how-secrets-are-masked)).
 - Telemetry counts Task check and test protection, in numbers only
   ([Telemetry](docs/guide/telemetry.md)).
 

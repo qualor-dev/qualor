@@ -263,9 +263,9 @@ Whoever switches Task check on confirms this text, which the API returns too:
 > `<organisation>`'s connections. It does not read comments or attachments. Text that looks like a
 > key, token or password is masked.
 
-Masking recognises keys and tokens in known formats, and values after a label such as `password:`
-that mix letters with digits or symbols. A plain word used as a password, or a secret written as
-plain prose, may not be recognised, so do not put secrets in tasks.
+Masking recognises keys and tokens in known formats, and values of 8 characters or more after a
+label such as `password:` that mix letters with digits or symbols. A plain word used as a password,
+or a secret written as plain prose, may not be recognised, so do not put secrets in tasks.
 
 - `<host>` and `<models>` are the provider's address and its models, as in
   [AI review's warning](./ai-review.md#the-warning).

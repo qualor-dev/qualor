@@ -170,7 +170,7 @@ Names of users, organisations, projects, repositories or branches, email address
 names, model names, the AI provider's address, MCP client names, mail addresses, subjects and
 texts, webhook addresses, the digest time zone, licence policy lists, source code, file paths,
 issues, prompts, model answers and review text, a task's key, title or text, the requirements,
-file paths, tokens, secrets and the licence key.
+tokens, secrets and the licence key.
 
 ## Update check
 
