@@ -241,13 +241,11 @@ function judgeCoverage(
   file: ReadFile,
 ): { coverage: Coverage; uncovered: Range[] } {
   const facts = input.facts.get(cited.path);
+  const coverage = facts?.coverage ?? null;
   const scannedHere =
-    input.coverageKnown &&
-    facts !== undefined &&
-    facts.coverage !== null &&
-    sha256Of(file.stored) === facts.sha256;
+    input.coverageKnown && coverage !== null && sha256Of(file.stored) === facts?.sha256;
   if (!scannedHere) return { coverage: 'unknown', uncovered: [] };
-  return coverageOf([cited.startLine, cited.endLine], facts?.coverage ?? null);
+  return coverageOf([cited.startLine, cited.endLine], coverage);
 }
 
 /** True when any line of the cited range was added or changed by the snapshot's change. */
