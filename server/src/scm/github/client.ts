@@ -1105,9 +1105,7 @@ export class GitHubClient {
       { mutation },
     );
     const answer = this.parse(graphqlAnswer, json);
-    const [failure] = (answer.errors ?? []).filter(
-      (error) => tolerates?.(error, answer.data) !== true,
-    );
+    const failure = (answer.errors ?? []).find((error) => tolerates?.(error, answer.data) !== true);
     if (failure !== undefined) {
       throw graphqlFailure(failure, [this.#token ?? '', this.#jwt ?? ''], headers, this.now());
     }
