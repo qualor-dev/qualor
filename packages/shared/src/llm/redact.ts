@@ -73,6 +73,8 @@ const STRONG_WORD =
 /** A name or a member chain, maybe with an index or type arguments (`tokens[0]`, `Token$1<T>`). */
 const IDENT_CHAIN =
   /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$/;
+/** Whether a value is a name or a member chain, maybe with an index or type arguments. */
+export const isIdentChain = (value: string): boolean => IDENT_CHAIN.test(value);
 /** The start of a call: a name or a member chain and its `(`. */
 const CALL_HEAD = /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}\(/;
 /** What a call's arguments hold when it is code: names, strings, member chains, brackets, no symbols of a password. */
@@ -103,6 +105,10 @@ const PLACEHOLDER_FORM =
  */
 const CLOSED_TEMPLATE =
   /\$\{[^{}\s]{0,256}\}(?::[A-Za-z_]{1,64}(?:_\d{1,4})?:)?|\$\{\{[^{}]{0,256}\}\}|\{\{[^{}]{0,256}\}\}|\$\([A-Za-z_][\w.-]{0,256}\)|%\(\w{1,64}\)[a-z]/g;
+/** Whether a value is a placeholder: `<…>`, `{name}`, `$NAME`, `$env:NAME`, `%NAME%`. */
+export const isPlaceholderForm = (value: string): boolean => PLACEHOLDER_FORM.test(value);
+/** `value` with each closed template (left to right, in one pass) turned into one space. */
+export const spaceClosedTemplates = (value: string): string => value.replace(CLOSED_TEMPLATE, ' ');
 /**
  * A value of closed templates once each of them is a space: joined by `-:/@._,` (`${USER}:${PASS}`)
  * and the escapes `\n`, `\r`, `\t`, then what closes the text around them and a mark
@@ -125,7 +131,7 @@ const TEMPLATE_CODE = /^(?:\$\{\{?|\{\{\.?)/;
  * template followed by other text is none: `${a}Hunter2pass!` and `${Xy7k-L9mN2q` are passwords.
  */
 function isTemplate(value: string): boolean {
-  if (ONLY_TEMPLATES.test(value.replace(CLOSED_TEMPLATE, ' ')) || TEMPLATE_OPEN.test(value)) {
+  if (ONLY_TEMPLATES.test(spaceClosedTemplates(value)) || TEMPLATE_OPEN.test(value)) {
     return true;
   }
   const start = TEMPLATE_CODE.exec(value);
@@ -138,7 +144,7 @@ function isTemplate(value: string): boolean {
     isCall(code) ||
     OPEN_GENERIC.test(code) ||
     /^[A-Za-z_]{1,256}$/.test(code) ||
-    (/[.[<]/.test(code) && IDENT_CHAIN.test(code))
+    (/[.[<]/.test(code) && isIdentChain(code))
   );
 }
 /** A spread or an opening of an object or array literal (`[...secrets,`, `{...a`). */
@@ -185,7 +191,7 @@ function labelledValue(value: string, next = ''): boolean {
   const core = trimmedEnd(value, ')]}>?' + QUOTES + '.,;:');
   const plain = trimmedEnd(value, QUOTES);
   if (ENV_ACCESS.test(value) || PLACEHOLDER.test(value) || /^[*xX.•-]+$/.test(value)) return false;
-  if (PLACEHOLDER_FORM.test(plain) || PLACEHOLDER_FORM.test(core)) return false;
+  if (isPlaceholderForm(plain) || isPlaceholderForm(core)) return false;
   if (isTemplate(value) || BRACKET_WORDS.test(value) || SPREAD.test(value)) return false;
   if (
     TAGGED_TEMPLATE.test(value) ||
@@ -195,7 +201,7 @@ function labelledValue(value: string, next = ''): boolean {
   )
     return false;
   const inner = trimmedEnd(value, ')]}?' + QUOTES + '.,;:');
-  if (/[.[<]/.test(value) && [value, core, inner].some((v) => IDENT_CHAIN.test(v))) return false;
+  if (/[.[<]/.test(value) && [value, core, inner].some(isIdentChain)) return false;
   // A constant in capitals that ends a code statement (`SUBMIT_PASSWORD_V2,`); a password of
   // letters, digits and `_` before a comma is none (`Pass_w0rd2026, then deploy`, ruling V20).
   if (/[,;]/.test(next) && /^[A-Z_][A-Z0-9_]*$/.test(core) && core.includes('_')) return false;
