@@ -80,6 +80,72 @@ function cleanItems(raw: unknown[], task: TaskText): { kept: Omit<Item, 'id'>[];
   return { kept, dropped };
 }
 
+type TaskListing =
+  | { kind: 'cleaned'; cleaned: { kept: Omit<Item, 'id'>[]; dropped: number } }
+  | { kind: 'failed'; reason: 'provider_error' | 'bad_answer' | 'time_limit' }
+  | { kind: 'stopped' };
+
+/** One `task-requirements` call for a task: its cleaned items, or why the listing ended. */
+async function listTask(
+  task: TaskText,
+  call: Pick<CheckCall, 'tokenBudget' | 'deadline'> & {
+    converse: Converse;
+    providerKey: string | null;
+  },
+): Promise<TaskListing> {
+  const { converse, providerKey } = call;
+  const nonce = newNonce();
+  const result = await converse({
+    role: 'task-requirements',
+    user: requirementsUser(task, nonce),
+    keptUser: requirementsUser({ ...task, text: TEXT_NOT_KEPT }, nonce),
+    nonce,
+    tokenBudget: call.tokenBudget,
+    accept: (text) => readAnswer(text, providerKey) !== undefined,
+    deadline: call.deadline,
+  });
+  if (result.kind === 'stopped') return { kind: 'stopped' };
+  if (result.kind === 'failed') {
+    if (result.timeLimit === true) return { kind: 'failed', reason: 'time_limit' };
+    return {
+      kind: 'failed',
+      reason: result.reason === 'bad_answer' ? 'bad_answer' : 'provider_error',
+    };
+  }
+  const raw = readAnswer(result.text, providerKey);
+  if (raw === undefined) return { kind: 'failed', reason: 'bad_answer' };
+  return { kind: 'cleaned', cleaned: cleanItems(raw, task) };
+}
+
+/**
+ * Gives each chosen item its id: the one it kept, else the id of an item of `ids` with the same
+ * normalised quote that no kept item uses, else the next `r<n>`.
+ */
+function assignIds(
+  chosen: readonly { id: string | null; item: Omit<Item, 'id'> }[],
+  ids: StoredRequirements | null,
+  previous: StoredRequirements | null,
+): { items: Item[]; nextId: number } {
+  // Ids a previous item had, by its quote, that no kept item has used yet.
+  const free = new Map<string, string[]>();
+  const used = new Set(chosen.flatMap((entry) => (entry.id === null ? [] : [entry.id])));
+  for (const old of ids?.items ?? []) {
+    if (used.has(old.id)) continue;
+    const key = normalizeWs(old.quote);
+    free.set(key, [...(free.get(key) ?? []), old.id]);
+  }
+  let nextId = Math.max(ids?.nextId ?? 1, previous?.nextId ?? 1);
+  const items = chosen.map(({ id, item }): Item => {
+    if (id !== null) return { id, ...item };
+    const taken = free.get(normalizeWs(item.quote))?.shift();
+    if (taken !== undefined) return { id: taken, ...item };
+    const fresh = `r${nextId}`;
+    nextId += 1;
+    return { id: fresh, ...item };
+  });
+  return { items, nextId };
+}
+
 /**
  * The requirements of the tasks, each with a quote the task contains. A task whose sha256 is the
  * previous check's keeps its items; the others are listed by one `task-requirements` call each.
@@ -122,29 +188,15 @@ export async function listRequirements(input: {
       listed.push(own.map(({ id, ...item }) => ({ id, item })));
       continue;
     }
-    const nonce = newNonce();
-    const result = await converse({
-      role: 'task-requirements',
-      user: requirementsUser(task, nonce),
-      keptUser: requirementsUser({ ...task, text: TEXT_NOT_KEPT }, nonce),
-      nonce,
+    const one = await listTask(task, {
+      converse,
       tokenBudget,
-      accept: (text) => readAnswer(text, providerKey) !== undefined,
+      providerKey,
       deadline: input.deadline,
     });
-    if (result.kind === 'stopped') return { kind: 'stopped' };
-    if (result.kind === 'failed') {
-      if (result.timeLimit === true) return { kind: 'failed', reason: 'time_limit' };
-      return {
-        kind: 'failed',
-        reason: result.reason === 'bad_answer' ? 'bad_answer' : 'provider_error',
-      };
-    }
-    const raw = readAnswer(result.text, providerKey);
-    if (raw === undefined) return { kind: 'failed', reason: 'bad_answer' };
-    const cleaned = cleanItems(raw, task);
-    dropped += cleaned.dropped;
-    listed.push(cleaned.kept.map((item) => ({ id: null, item })));
+    if (one.kind !== 'cleaned') return one;
+    dropped += one.cleaned.dropped;
+    listed.push(one.cleaned.kept.map((item) => ({ id: null, item })));
   }
   if (calls === 0 && previous !== null) {
     dropped = previous.dropped;
@@ -156,22 +208,6 @@ export async function listRequirements(input: {
   if (flat.length > MAX_REQUIREMENTS) more = true;
   const chosen = flat.slice(0, MAX_REQUIREMENTS);
 
-  // Ids a previous item had, by its quote, that no kept item has used yet.
-  const free = new Map<string, string[]>();
-  const used = new Set(chosen.flatMap((entry) => (entry.id === null ? [] : [entry.id])));
-  for (const old of input.ids?.items ?? []) {
-    if (used.has(old.id)) continue;
-    const key = normalizeWs(old.quote);
-    free.set(key, [...(free.get(key) ?? []), old.id]);
-  }
-  let nextId = Math.max(input.ids?.nextId ?? 1, previous?.nextId ?? 1);
-  const items = chosen.map(({ id, item }): Item => {
-    if (id !== null) return { id, ...item };
-    const taken = free.get(normalizeWs(item.quote))?.shift();
-    if (taken !== undefined) return { id: taken, ...item };
-    const fresh = `r${nextId}`;
-    nextId += 1;
-    return { id: fresh, ...item };
-  });
+  const { items, nextId } = assignIds(chosen, input.ids, previous);
   return { kind: 'listed', requirements: { items, more, dropped, nextId } };
 }
