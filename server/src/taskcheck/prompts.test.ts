@@ -53,6 +53,14 @@ describe('the prompts of a task check', () => {
     );
   });
 
+  it('the trace prompt does not count a stand-in or a stub as doing the requirement', () => {
+    // Tuned on the eval set (TC-6 Task 4): code that could stand in for a requirement was shown as
+    // doing it, so a requirement with nothing behind it came out Done.
+    expect(TRACE_PROMPT).toContain(
+      'Nor is code that does something else in its place, or a stub that does not do the work yet: then the status is not_found, or partly_done when part of what is asked is there',
+    );
+  });
+
   it('no prompt or user text mentions coverage', () => {
     const nonce = newNonce();
     const all = [
