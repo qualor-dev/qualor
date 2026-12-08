@@ -8,12 +8,17 @@ import { isIdentChain, isPlaceholderForm, spaceClosedTemplates } from './redact'
  * The reference regexes below are the one-piece originals; the functions must agree with them on
  * every value, by example and on a generated corpus.
  */
-const REFERENCE_IDENT_CHAIN =
-  /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$/;
-const REFERENCE_PLACEHOLDER_FORM =
-  /^(?:<[^<>]{0,256}>|\{[\w.-]{1,256}\}|\$(?:[A-Z_][A-Z0-9_]{0,256}|[a-z_][a-z_]{0,256})|\$[eE][nN][vV]:\S{1,256}|%[A-Za-z_]\w{0,256}%)$/;
-const REFERENCE_CLOSED_TEMPLATE =
-  /\$\{[^{}\s]{0,256}\}(?::[A-Za-z_]{1,64}(?:_\d{1,4})?:)?|\$\{\{[^{}]{0,256}\}\}|\{\{[^{}]{0,256}\}\}|\$\([A-Za-z_][\w.-]{0,256}\)|%\(\w{1,64}\)[a-z]/g;
+// Built from strings so that the originals stay in one piece, as they were.
+const REFERENCE_IDENT_CHAIN = new RegExp(
+  String.raw`^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$`,
+);
+const REFERENCE_PLACEHOLDER_FORM = new RegExp(
+  String.raw`^(?:<[^<>]{0,256}>|\{[\w.-]{1,256}\}|\$(?:[A-Z_][A-Z0-9_]{0,256}|[a-z_][a-z_]{0,256})|\$[eE][nN][vV]:\S{1,256}|%[A-Za-z_]\w{0,256}%)$`,
+);
+const REFERENCE_CLOSED_TEMPLATE = new RegExp(
+  String.raw`\$\{[^{}\s]{0,256}\}(?::[A-Za-z_]{1,64}(?:_\d{1,4})?:)?|\$\{\{[^{}]{0,256}\}\}|\{\{[^{}]{0,256}\}\}|\$\([A-Za-z_][\w.-]{0,256}\)|%\(\w{1,64}\)[a-z]`,
+  'g',
+);
 
 const reference = {
   identChain: (v: string) => REFERENCE_IDENT_CHAIN.test(v),

@@ -71,10 +71,17 @@ const STRONG_WORD =
   '(?:password|passphrase|passwd|pwd|secret|token|api[_.-]?key|apikey|private[_.-]?key|credential)';
 
 /** A name or a member chain, maybe with an index or type arguments (`tokens[0]`, `Token$1<T>`). */
-const IDENT_CHAIN =
-  /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$/;
-/** Whether a value is a name or a member chain, maybe with an index or type arguments. */
-export const isIdentChain = (value: string): boolean => IDENT_CHAIN.test(value);
+const IDENT_HEAD = /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}/;
+/** The indexes and type arguments to the end of a value (`[0]`, `<T>`, `[0]<T>`). */
+const IDENT_TAIL = /^(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$/;
+/**
+ * Whether a value is a name or a member chain, maybe with an index or type arguments. No character
+ * of the head is a `[` or a `<`, so where the head ends is not a choice and the split changes nothing.
+ */
+export function isIdentChain(value: string): boolean {
+  const head = IDENT_HEAD.exec(value);
+  return head !== null && IDENT_TAIL.test(value.slice(head[0].length));
+}
 /** The start of a call: a name or a member chain and its `(`. */
 const CALL_HEAD = /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,16}\(/;
 /** What a call's arguments hold when it is code: names, strings, member chains, brackets, no symbols of a password. */
@@ -97,16 +104,31 @@ const OPEN_GENERIC = /^[A-Za-z_$][\w$.]{0,256}[<[][\w$.,[?\]<{: ]{0,64}$/;
  * What stands for a value and is not one: `<…>`, `{name}`, `$NAME`, `$name` (lower case without a
  * digit: `$hunter2go` is a password, ruling V20), `$env:NAME`, `%NAME%`.
  */
-const PLACEHOLDER_FORM =
-  /^(?:<[^<>]{0,256}>|\{[\w.-]{1,256}\}|\$(?:[A-Z_][A-Z0-9_]{0,256}|[a-z_][a-z_]{0,256})|\$[eE][nN][vV]:\S{1,256}|%[A-Za-z_]\w{0,256}%)$/;
+const PLACEHOLDER_FORMS: readonly RegExp[] = [
+  /^<[^<>]{0,256}>$/,
+  /^\{[\w.-]{1,256}\}$/,
+  /^\$[A-Z_][A-Z0-9_]{0,256}$/,
+  /^\$[a-z_][a-z_]{0,256}$/,
+  /^\$[eE][nN][vV]:\S{1,256}$/,
+  /^%[A-Za-z_]\w{0,256}%$/,
+];
 /**
  * One closed template: `${…}`, with the name `$localize` gives it (letters and `_`, maybe `_1`:
  * `${names}:names:`); `${{…}}`; `{{…}}`; `$(NAME)`; `%(name)s`.
  */
-const CLOSED_TEMPLATE =
-  /\$\{[^{}\s]{0,256}\}(?::[A-Za-z_]{1,64}(?:_\d{1,4})?:)?|\$\{\{[^{}]{0,256}\}\}|\{\{[^{}]{0,256}\}\}|\$\([A-Za-z_][\w.-]{0,256}\)|%\(\w{1,64}\)[a-z]/g;
+const CLOSED_TEMPLATE = new RegExp(
+  [
+    String.raw`\$\{[^{}\s]{0,256}\}(?::[A-Za-z_]{1,64}(?:_\d{1,4})?:)?`,
+    String.raw`\$\{\{[^{}]{0,256}\}\}`,
+    String.raw`\{\{[^{}]{0,256}\}\}`,
+    String.raw`\$\([A-Za-z_][\w.-]{0,256}\)`,
+    String.raw`%\(\w{1,64}\)[a-z]`,
+  ].join('|'),
+  'g',
+);
 /** Whether a value is a placeholder: `<…>`, `{name}`, `$NAME`, `$env:NAME`, `%NAME%`. */
-export const isPlaceholderForm = (value: string): boolean => PLACEHOLDER_FORM.test(value);
+export const isPlaceholderForm = (value: string): boolean =>
+  PLACEHOLDER_FORMS.some((form) => form.test(value));
 /** `value` with each closed template (left to right, in one pass) turned into one space. */
 export const spaceClosedTemplates = (value: string): string => value.replace(CLOSED_TEMPLATE, ' ');
 /**
