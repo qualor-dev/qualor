@@ -498,7 +498,8 @@ export async function reconcileStuckTaskChecks(db: Db, logger: SweepLogger): Pro
       or(isNull(reviewRuns.id), notInArray(reviewRuns.status, ['waiting', 'running'])),
     ),
   );
-  const noLiveJob = sql`NOT ${liveJobFor({ id: sql`${taskChecks.id}`, runId: sql`${taskChecks.runId}` })}`;
+  const checkRef = { id: sql`${taskChecks.id}`, runId: sql`${taskChecks.runId}` };
+  const noLiveJob = sql`NOT ${liveJobFor(checkRef)}`;
   const stuck = await db
     .select({ id: taskChecks.id, branchId: taskChecks.branchId })
     .from(taskChecks)

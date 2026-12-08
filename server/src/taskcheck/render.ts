@@ -273,7 +273,8 @@ function skippedText(state: SkipFacts, provider: ScmProvider, words: Words): str
       return nothingToCheck(state.sources, words);
     case 'task_names_nothing': {
       const keys = (state.sources?.tasks ?? []).map((task) => key(task.key)).join(', ');
-      return `The task${keys === '' ? '' : ` ${keys}`} names nothing Qualor can check in code.`;
+      const listed = keys === '' ? '' : ` ${keys}`;
+      return `The task${listed} names nothing Qualor can check in code.`;
     }
     case 'task_not_read': {
       const why = state.sources === null ? '' : notReadSentence(state.sources, provider);
@@ -311,7 +312,8 @@ function taskLines(state: Done, words: Words): string[] {
     const tasks = sources.tasks.map((task) => {
       const title = inlineProse(task.title, TITLE_CHARS);
       const edited = task.edited ? ' (edited since the previous check)' : '';
-      return `${key(task.key)}${title === '' ? '' : ` ${title}`}${edited}`;
+      const titled = title === '' ? '' : ` ${title}`;
+      return `${key(task.key)}${titled}${edited}`;
     });
     lines.push(`${sources.tasks.length > 1 ? 'Tasks' : 'Task'}: ${tasks.join(SEPARATOR)}`);
   }
@@ -323,7 +325,8 @@ function taskLines(state: Done, words: Words): string[] {
       return `${key(entry.key)} (${reason})`;
     });
     const more = sources.notRead.length - listed.length;
-    lines.push(`Not read: ${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
+    const rest = more > 0 ? ` and ${more} more` : '';
+    lines.push(`Not read: ${listed.join(', ')}${rest}`);
   }
   return lines;
 }
