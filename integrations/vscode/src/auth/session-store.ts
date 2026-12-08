@@ -69,16 +69,30 @@ function parseSession(raw: string, serverUrl: string): StoredSession | null {
 }
 
 /**
+ * How long this window answers its own write of a key instead of asking SecretStorage. Right after
+ * a write, VS Code's SecretStorage can answer the value before it for a moment: the window takes
+ * back the main process's change event for an earlier write of the same key (a sign-out, then a
+ * sign-in about 0.2 s later). Another window's change of that key shows once this time is over.
+ */
+export const OWN_WRITE_MS = 2_000;
+
+/**
  * Sessions in SecretStorage: one entry per server, plus an index of the server URLs. The index
  * read-modify-write is not atomic across windows; a lost entry heals on that session's next write.
  * In one window the operations run one at a time: VS Code lists the sessions again after every
  * change, so a list() runs while a sign-out and the next sign-in do, and a listing that found the
- * old session gone must not drop the new one from the index.
+ * old session gone must not drop the new one from the index. For OWN_WRITE_MS after this window
+ * writes or deletes a key, it reads that key as it left it.
  */
 export class SessionStore {
   private queue: Promise<unknown> = Promise.resolve();
+  /** This window's writes of the last OWN_WRITE_MS, per key; `undefined` for a delete. */
+  private readonly own = new Map<string, { value: string | undefined; until: number }>();
 
-  constructor(private readonly store: SecretStore) {}
+  constructor(
+    private readonly store: SecretStore,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   read(serverUrl: string): Promise<StoredSession | null> {
     return this.exclusive(() => this.readNow(serverUrl));
@@ -86,7 +100,7 @@ export class SessionStore {
 
   write(session: StoredSession): Promise<void> {
     return this.exclusive(async () => {
-      await this.store.store(SECRET_KEYS.session(session.serverUrl), JSON.stringify(session));
+      await this.set(SECRET_KEYS.session(session.serverUrl), JSON.stringify(session));
       const index = await this.readIndex();
       if (!index.includes(session.serverUrl)) {
         await this.writeIndex([...index, session.serverUrl]);
@@ -96,7 +110,7 @@ export class SessionStore {
 
   remove(serverUrl: string): Promise<void> {
     return this.exclusive(async () => {
-      await this.store.delete(SECRET_KEYS.session(serverUrl));
+      await this.set(SECRET_KEYS.session(serverUrl), undefined);
       await this.dropFromIndex([serverUrl]);
     });
   }
@@ -131,17 +145,34 @@ export class SessionStore {
     return run;
   }
 
+  /** The key's value: this window's own write of the last OWN_WRITE_MS, else SecretStorage's. */
+  private async get(key: string): Promise<string | undefined> {
+    const own = this.own.get(key);
+    if (own !== undefined) {
+      if (this.now() < own.until) return own.value;
+      this.own.delete(key);
+    }
+    return this.store.get(key);
+  }
+
+  /** Stores the value, or deletes the key for `undefined`, and remembers it for OWN_WRITE_MS. */
+  private async set(key: string, value: string | undefined): Promise<void> {
+    if (value === undefined) await this.store.delete(key);
+    else await this.store.store(key, value);
+    this.own.set(key, { value, until: this.now() + OWN_WRITE_MS });
+  }
+
   private async readNow(serverUrl: string): Promise<StoredSession | null> {
     const key = SECRET_KEYS.session(serverUrl);
-    const raw = await this.store.get(key);
+    const raw = await this.get(key);
     if (raw === undefined) return null;
     const session = parseSession(raw, serverUrl);
-    if (session === null) await this.store.delete(key);
+    if (session === null) await this.set(key, undefined);
     return session;
   }
 
   private async readIndex(): Promise<string[]> {
-    const raw = await this.store.get(SECRET_KEYS.sessionIndex);
+    const raw = await this.get(SECRET_KEYS.sessionIndex);
     if (raw === undefined) return [];
     try {
       const v: unknown = JSON.parse(raw);
@@ -153,7 +184,7 @@ export class SessionStore {
   }
 
   private writeIndex(urls: string[]): Promise<void> {
-    return this.store.store(SECRET_KEYS.sessionIndex, JSON.stringify(urls));
+    return this.set(SECRET_KEYS.sessionIndex, JSON.stringify(urls));
   }
 
   private async dropFromIndex(urls: string[]): Promise<void> {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FakeSecretStore } from '../../test/helpers/fake-secrets';
 import type { SecretStore } from './secret-store';
-import { SessionStore, type StoredSession } from './session-store';
+import { OWN_WRITE_MS, SessionStore, type StoredSession } from './session-store';
 
 const URL_A = 'https://q.example.com';
 const URL_B = 'https://other.example.com';
@@ -88,7 +88,6 @@ describe('SessionStore', () => {
 
   it('drops a stored value that is not a session', async () => {
     const backing = new FakeSecretStore();
-    const store = new SessionStore(backing);
     const key = `qualor.session.${URL_A}`;
     for (const bad of [
       'not json',
@@ -100,16 +99,20 @@ describe('SessionStore', () => {
       JSON.stringify(session(URL_B)),
     ]) {
       backing.data.set(key, bad);
+      // A new window each time: a window reads a key it just deleted as deleted for OWN_WRITE_MS.
+      const store = new SessionStore(backing);
       expect(await store.read(URL_A)).toBeNull();
       expect(backing.data.has(key)).toBe(false);
     }
   });
 
   it('skips and cleans index entries whose session is missing', async () => {
+    let now = 1_000;
     const backing = new FakeSecretStore();
-    const store = new SessionStore(backing);
+    const store = new SessionStore(backing, () => now);
     await store.write(session(URL_A));
     backing.data.set('qualor.sessions', JSON.stringify([URL_B, URL_A]));
+    now += OWN_WRITE_MS;
     expect((await store.list()).map((s) => s.serverUrl)).toEqual([URL_A]);
     expect(JSON.parse(backing.data.get('qualor.sessions')!)).toEqual([URL_A]);
   });
@@ -143,6 +146,50 @@ describe('SessionStore', () => {
         `seed ${seed}`,
       ).toEqual([[URL_A, `qlr_oat_${'a'.repeat(32)}`]]);
     }
+  });
+
+  it("answers its own writes while VS Code's storage still holds the previous value", async () => {
+    // VS Code's SecretStorage can answer the previous value for a moment after a write: the window
+    // takes back the main process's change event for an earlier write of the same key. Here a
+    // sign-out and the next sign-in run back to back, then the storage goes back to the sign-out.
+    let now = 1_000;
+    const backing = new FakeSecretStore();
+    const store = new SessionStore(backing, () => now);
+    await store.write(session(URL_A, { accessToken: `qlr_oat_${'o'.repeat(32)}` }));
+    await store.remove(URL_A);
+    await store.write(session(URL_A));
+    backing.data.delete(`qualor.session.${URL_A}`);
+    backing.data.set('qualor.sessions', '[]');
+    now += OWN_WRITE_MS - 1;
+    expect((await store.list()).map((s) => s.accessToken)).toEqual([`qlr_oat_${'a'.repeat(32)}`]);
+    expect((await store.read(URL_A))?.accessToken).toBe(`qlr_oat_${'a'.repeat(32)}`);
+  });
+
+  it('answers a delete of its own while the storage still holds the session', async () => {
+    const now = 1_000;
+    const backing = new FakeSecretStore();
+    const store = new SessionStore(backing, () => now);
+    await store.write(session(URL_A));
+    const stored = backing.data.get(`qualor.session.${URL_A}`)!;
+    await store.remove(URL_A);
+    backing.data.set(`qualor.session.${URL_A}`, stored);
+    backing.data.set('qualor.sessions', JSON.stringify([URL_A]));
+    expect(await store.list()).toEqual([]);
+    expect(await store.read(URL_A)).toBeNull();
+  });
+
+  it("reads another window's change once its own write is OWN_WRITE_MS old", async () => {
+    let now = 1_000;
+    const backing = new FakeSecretStore();
+    const store = new SessionStore(backing, () => now);
+    await store.write(session(URL_A));
+    // Another window signs out of the server.
+    backing.data.delete(`qualor.session.${URL_A}`);
+    backing.data.set('qualor.sessions', '[]');
+    expect(await store.read(URL_A)).not.toBeNull();
+    now += OWN_WRITE_MS;
+    expect(await store.read(URL_A)).toBeNull();
+    expect(await store.list()).toEqual([]);
   });
 
   it('tells listeners which server changed', async () => {
