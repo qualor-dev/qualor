@@ -1,4 +1,5 @@
 import {
+  compareCodeUnits,
   GUARD_ENGINE,
   hex32,
   REPORT_BOUNDS,
@@ -69,7 +70,9 @@ export const GUARD_RULES: readonly RuleMeta[] = COMPUTED_RULES.filter((r) => !is
 
 /** Identity of a finding: the rule, the file and the sorted names (duplicates stay). */
 export function guardIdentity(ruleId: GuardRuleId, path: string, names: readonly string[]): string {
-  return hex32([`${GUARD_ENGINE}:${ruleId}`, path, ...[...names].sort()].join('\u0000'));
+  return hex32(
+    [`${GUARD_ENGINE}:${ruleId}`, path, ...names.toSorted(compareCodeUnits)].join('\u0000'),
+  );
 }
 
 /** What a finding states: the input of `guardFinding`, with the message as the finding carries it. */

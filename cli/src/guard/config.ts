@@ -40,7 +40,7 @@ function parseText(
   try {
     if (text === null) return { config: parseConfig({ version: 1 }), error: null };
     const doc: unknown = parseYaml(text, YAML_OPTIONS);
-    const raw = doc === null || doc === undefined ? {} : doc;
+    const raw = doc ?? {};
     if (typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Error('the top level must be a mapping');
     }
@@ -130,6 +130,24 @@ export function testFileUnder(configs: GuardConfigs): (repoPath: string) => bool
   return (repoPath) => sides.some((isTest) => isTest(repoPath));
 }
 
+/** The child of a YAML map or sequence node at `segment`, with the offset of its key or itself. */
+function yamlChild(
+  node: unknown,
+  segment: string | number,
+): { next: unknown; offset: number | undefined } | null {
+  if (isMap(node)) {
+    const pair = node.items.find((p) => isScalar(p.key) && String(p.key.value) === String(segment));
+    if (pair === undefined) return null;
+    return { next: pair.value, offset: isScalar(pair.key) ? pair.key.range?.[0] : undefined };
+  }
+  if (isSeq(node) && typeof segment === 'number') {
+    const next: unknown = node.items[segment];
+    if (next === undefined) return null;
+    return { next, offset: (next as { range?: [number, number, number] | null }).range?.[0] };
+  }
+  return null;
+}
+
 /** 1-based line of the key at `keyPath`; the nearest existing ancestor's line, else 1. */
 export function lineOfKey(text: string, keyPath: readonly (string | number)[]): number {
   const lineCounter = new LineCounter();
@@ -137,22 +155,10 @@ export function lineOfKey(text: string, keyPath: readonly (string | number)[]): 
   let node: unknown = doc.contents;
   let line = 1;
   for (const segment of keyPath) {
-    let next: unknown;
-    let offset: number | undefined;
-    if (isMap(node)) {
-      const pair = node.items.find(
-        (p) => isScalar(p.key) && String(p.key.value) === String(segment),
-      );
-      if (pair === undefined) break;
-      next = pair.value;
-      offset = isScalar(pair.key) ? pair.key.range?.[0] : undefined;
-    } else if (isSeq(node) && typeof segment === 'number') {
-      next = node.items[segment];
-      if (next === undefined) break;
-      offset = (next as { range?: [number, number, number] | null }).range?.[0];
-    } else break;
-    if (offset !== undefined) line = lineCounter.linePos(offset).line;
-    node = next;
+    const child = yamlChild(node, segment);
+    if (child === null) break;
+    if (child.offset !== undefined) line = lineCounter.linePos(child.offset).line;
+    node = child.next;
   }
   return line;
 }

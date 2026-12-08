@@ -111,25 +111,34 @@ interface Point {
  * run of blanks, line breaks included. Undefined when the rows do not hold the text there.
  */
 function textEnd(rows: readonly string[], start: Point, text: string): Point | undefined {
-  let row = start.line - 1;
-  let column = start.column;
+  let at = { row: start.line - 1, column: start.column };
   // By UTF-16 code unit, as the rows are indexed.
   for (const char of text.split('')) {
     if (char === ' ') {
-      const from = { row, column };
-      for (;;) {
-        const current = rows[row] ?? '';
-        if (column < current.length && /\s/.test(current.charAt(column))) column++;
-        else if (column >= current.length && row + 1 < rows.length) {
-          row++;
-          column = 0;
-        } else break;
-      }
-      if (row === from.row && column === from.column) return undefined;
-    } else if (rows[row]?.charAt(column) === char) column++;
+      const moved = skipBlanks(rows, at);
+      if (moved.row === at.row && moved.column === at.column) return undefined;
+      at = moved;
+    } else if (rows[at.row]?.charAt(at.column) === char)
+      at = { row: at.row, column: at.column + 1 };
     else return undefined;
   }
-  return { line: row + 1, column };
+  return { line: at.row + 1, column: at.column };
+}
+
+/** The place after the run of blanks at `from`, line breaks included. */
+function skipBlanks(
+  rows: readonly string[],
+  from: { row: number; column: number },
+): { row: number; column: number } {
+  let { row, column } = from;
+  for (;;) {
+    const current = rows[row] ?? '';
+    if (column < current.length && /\s/.test(current.charAt(column))) column++;
+    else if (column >= current.length && row + 1 < rows.length) {
+      row++;
+      column = 0;
+    } else return { row, column };
+  }
 }
 
 /**
@@ -185,6 +194,35 @@ type LineCode = Omit<Covered, 'line'>;
 const NO_CODE: LineCode = { code: '', compared: '' };
 
 /**
+ * The columns each marker of a known place covers on its first line (by line), and where its text
+ * ends.
+ */
+function markerPlaces(
+  rows: readonly string[],
+  markers: readonly Marker[],
+): { spans: Map<number, [number, number][]>; ends: Map<Marker, Point> } {
+  const spans = new Map<number, [number, number][]>();
+  const ends = new Map<Marker, Point>();
+  for (const marker of markers) {
+    const column = columnOf(marker);
+    if (column === undefined) continue;
+    const end = textEnd(rows, { line: marker.line, column }, marker.text);
+    if (end === undefined) continue;
+    ends.set(marker, end);
+    const last = end.line === marker.line ? end.column : (rows[marker.line - 1] ?? '').length;
+    spans.set(marker.line, [...(spans.get(marker.line) ?? []), [column, last]]);
+  }
+  return { spans, ends };
+}
+
+/** Whether a marker of this reach hides the line it stands on, given what that line holds. */
+function hidesOwnLine(reach: LineReach, onCode: boolean, opensBlock: boolean): boolean {
+  if (reach === 'own') return true;
+  if (!onCode) return false;
+  return reach === 'code' || reach === 'either' || (reach === 'statement' && !opensBlock);
+}
+
+/**
  * Ruling PF47: the markers of a side that hide one line, each with that line and its code. A
  * marker on a line hides its own line. A next-line marker hides the next line that holds code
  * after its comment ends, past blank lines and `//` comments, as TypeScript reads `@ts-ignore`.
@@ -198,18 +236,7 @@ export function lineScopes(side: MarkerSide): Map<Marker, Covered> {
   if (scoped.length === 0) return covered;
 
   const rows = side.text.split(/\r?\n/);
-  // The columns each marker of a known place covers on its first line, and where its text ends.
-  const spans = new Map<number, [number, number][]>();
-  const ends = new Map<Marker, Point>();
-  for (const marker of side.markers) {
-    const column = columnOf(marker);
-    if (column === undefined) continue;
-    const end = textEnd(rows, { line: marker.line, column }, marker.text);
-    if (end === undefined) continue;
-    ends.set(marker, end);
-    const last = end.line === marker.line ? end.column : (rows[marker.line - 1] ?? '').length;
-    spans.set(marker.line, [...(spans.get(marker.line) ?? []), [column, last]]);
-  }
+  const { spans, ends } = markerPlaces(rows, side.markers);
   const codes = new Map<number, LineCode>();
   const code = (line: number): LineCode => {
     const known = codes.get(line);
@@ -227,11 +254,7 @@ export function lineScopes(side: MarkerSide): Map<Marker, Covered> {
     // A marker without a place sits in a block comment opened above (Ruling PF44): no code before.
     const onCode = ends.has(marker) && holdsCode(own.code);
     const opensBlock = own.code.endsWith(':') || own.code.startsWith('@');
-    if (
-      reach === 'own' ||
-      (onCode && (reach === 'code' || reach === 'either')) ||
-      (onCode && reach === 'statement' && !opensBlock)
-    ) {
+    if (hidesOwnLine(reach, onCode, opensBlock)) {
       covered.set(marker, { line: marker.line, ...own });
     } else if (reach === 'next' || reach === 'either') {
       const line = nextCodeLine(rows, commentEnd(rows, marker, ends.get(marker)));
@@ -405,7 +428,7 @@ export function markerChanges(
   const unpaired = addedMarkers(restBase, restHead, where?.added);
   const lost = addedMarkers(restHead, restBase, where?.removed);
   const fresh = new Set(unpaired);
-  const moved = restHead.filter((m) => now.has(m) && !fresh.has(m)).sort(byLine);
+  const moved = restHead.filter((m) => now.has(m) && !fresh.has(m)).toSorted(byLine);
   const covers =
     hunks === undefined ? new Map<Marker, Marker>() : narrowings(unpaired, lost, hunks);
   for (const [marker, old] of covers) {
@@ -413,7 +436,7 @@ export function markerChanges(
   }
   return {
     added: unpaired.filter((m) => !covers.has(m)),
-    edited: edited.sort(byLine),
+    edited: edited.toSorted(byLine),
     moved,
     lost,
   };
