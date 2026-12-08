@@ -10,8 +10,8 @@ import {
 import { MAX_REQUIREMENT_TEXT, OPEN_STATUSES } from '../../taskcheck/stored';
 import type { TaskCheckResult } from '../../taskcheck/result';
 import { MAX_MESSAGE_CHARS, MAX_PATH_CHARS, plainValue } from '../../scm/markdown';
-import { unwrap } from '../inject';
-import { branchOf, projectByKey, targetInput } from '../resolve';
+import { unwrap, type McpCaller } from '../inject';
+import { branchOf, projectByKey, targetInput, type BranchRef } from '../resolve';
 import type { McpTool, ToolOutput } from '../tool';
 import { commitAnalysis, type Analysis, type CommitInfo } from './gate-status';
 
@@ -158,7 +158,16 @@ function outsideLine(outside: TaskCheckResult['outside']): string | null {
   if (outside.length === 0) return null;
   const shown = outside.slice(0, OUTSIDE_LISTED).map((o) => oneLine(o.path, MAX_PATH_CHARS));
   const more = outside.length - shown.length;
-  return `Outside the task: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
+  const rest = more > 0 ? ` and ${more} more` : '';
+  return `Outside the task: ${shown.join(', ')}${rest}.`;
+}
+
+/** What the check was made against, in the structured answer's word for it. */
+function checkedAgainstOf(
+  subject: TaskCheckResult['subject'] | null,
+): 'task' | 'description' | null {
+  if (subject === null) return null;
+  return subject === 'tasks' ? 'task' : 'description';
 }
 
 /** The structured answer: the same shape in every state, empty where the state has nothing. */
@@ -173,7 +182,7 @@ function structuredOf(
     status: state.status,
     reason: state.reason,
     commit,
-    checkedAgainst: subject === null ? null : subject === 'tasks' ? 'task' : 'description',
+    checkedAgainst: checkedAgainstOf(subject),
     taskEdited: answer?.tasks.some((task) => task.edited) ?? false,
     task: (answer?.tasks ?? []).map(({ source, key, title, url }) => ({ source, key, title, url })),
     notRead: answer?.notRead ?? [],
@@ -239,6 +248,44 @@ function unreadState(state: CommitInfo['state'], sha: string): State | null {
   }
 }
 
+/** Where the check is read: an analysis to ask for, or the answer already known without one. */
+type Located = { analysisId: string | null; revision: string | null } | { early: ToolOutput };
+
+/** The analysis of the commit the caller named, or why there is none yet. */
+async function locateCommit(call: McpCaller, branch: BranchRef, sha: string): Promise<Located> {
+  const { commit, analysis } = await commitAnalysis(call, branch.id, sha);
+  const unread = unreadState(commit.state, sha);
+  if (unread !== null) return { early: bare(unread, sha) };
+  return { analysisId: analysis?.id ?? null, revision: analysis?.revision ?? null };
+}
+
+/** No analysis succeeded (lastAnalysisId is set only on success): the newest one tells why. */
+async function locateWithoutSuccess(call: McpCaller, branch: BranchRef): Promise<Located> {
+  const page = unwrap(
+    await call.get<{ items: Analysis[] }>(`/api/v0/branches/${branch.id}/analyses`, { limit: 1 }),
+  );
+  const newest = page.items[0];
+  if (newest === undefined) {
+    const text = `Merge request ${branch.name} has no analysis yet; ask again in a minute.`;
+    return { early: bare({ status: 'pending', reason: null, text }, null) };
+  }
+  const sha = newest.revision ?? newest.id;
+  const unread = unreadState(newest.status === 'failed' ? 'failed' : 'in_progress', sha);
+  if (unread !== null) return { early: bare(unread, newest.revision) };
+  return { analysisId: null, revision: null };
+}
+
+/** The analysis whose check is read: the named commit's, else the last successful one. */
+async function locateAnalysis(
+  call: McpCaller,
+  branch: BranchRef,
+  commit: string | undefined,
+): Promise<Located> {
+  if (commit) return locateCommit(call, branch, commit);
+  if (branch.lastAnalysisId === null) return locateWithoutSuccess(call, branch);
+  return { analysisId: branch.lastAnalysisId, revision: null };
+}
+
 /** Task check of a merge request: the requirements of its task that are still open (TC-5, R8). */
 export const taskCheckTool: McpTool<typeof input> = {
   name: 'qualor_task_check',
@@ -254,36 +301,9 @@ export const taskCheckTool: McpTool<typeof input> = {
   async run(args, { call }) {
     const project = await projectByKey(call, args.project);
     const branch = await branchOf(call, project, { mergeRequest: args.mergeRequest });
-    let analysisId: string | null = branch.lastAnalysisId;
-    let revision: string | null = null;
-    if (args.commit) {
-      const { commit, analysis } = await commitAnalysis(call, branch.id, args.commit);
-      const unread = unreadState(commit.state, args.commit);
-      if (unread !== null) return bare(unread, args.commit);
-      analysisId = analysis?.id ?? null;
-      revision = analysis?.revision ?? null;
-    } else if (analysisId === null) {
-      // No analysis succeeded (lastAnalysisId is set only on success): the newest one tells why.
-      const page = unwrap(
-        await call.get<{ items: Analysis[] }>(`/api/v0/branches/${branch.id}/analyses`, {
-          limit: 1,
-        }),
-      );
-      const newest = page.items[0];
-      if (newest === undefined) {
-        return bare(
-          {
-            status: 'pending',
-            reason: null,
-            text: `Merge request ${branch.name} has no analysis yet; ask again in a minute.`,
-          },
-          null,
-        );
-      }
-      const sha = newest.revision ?? newest.id;
-      const unread = unreadState(newest.status === 'failed' ? 'failed' : 'in_progress', sha);
-      if (unread !== null) return bare(unread, newest.revision);
-    }
+    const located = await locateAnalysis(call, branch, args.commit);
+    if ('early' in located) return located.early;
+    const { analysisId, revision } = located;
     if (analysisId === null) {
       // Not reachable: an analysed commit has its analysis, and the newest one is handled above.
       return bare({ status: 'pending', reason: null, text: PENDING_TEXT }, null);
