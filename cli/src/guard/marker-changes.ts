@@ -1,17 +1,15 @@
 import { addedMarkers, ALLOW, narrowings, normalized, type Marker } from './suppressions';
 import type { Hunk } from './types';
 
-/** One side of a changed file: its path, its text and its markers. */
+/** One side of a changed file: its text and its markers. */
 export interface MarkerSide {
-  /** In a Python file, a line's indentation is code (Ruling V47). */
-  path: string;
   text: string;
   markers: readonly Marker[];
 }
 
 /**
  * The line a marker hides, 0 when no line below holds code, and that line's code: with its blanks
- * collapsed, and as it is compared (`compared`, Rulings V43, V47).
+ * collapsed, and as it is compared, which is as written but for the blanks at its end (Ruling V48).
  */
 export interface Covered {
   line: number;
@@ -150,62 +148,6 @@ function codeOf(row: string, spans: ReadonlyArray<readonly [number, number]>): s
   return pieces.join(' ');
 }
 
-/** The files where a line's indentation places it in its block (Ruling V47). */
-const PYTHON = /\.(?:py|pyi|pyw)$/i;
-const BLANK = /\s/u;
-/** A word character: a letter, a combining mark, a digit or `_`, of any script. */
-const WORD = /^[\p{L}\p{M}\p{Nd}_]$/u;
-const OPERATORS = new Set([...'+-*/%<>=!&|^~?:.@']);
-const QUOTES = new Set(['"', "'", '`']);
-
-/** Whether a run of blanks outside strings, between these two characters, counts as one blank. */
-const keepsBlank = (before: string, after: string): boolean =>
-  (WORD.test(before) && WORD.test(after)) || (OPERATORS.has(before) && OPERATORS.has(after));
-
-/**
- * Where the string that opens at `start` ends: after the next same quote that a backslash does not
- * escape, or at the end of the line when no quote closes it.
- */
-function stringEnd(chars: readonly string[], start: number): number {
-  const quote = chars[start];
-  let at = start + 1;
-  while (at < chars.length && chars[at] !== quote) at += chars[at] === '\\' ? 2 : 1;
-  return Math.min(at + 1, chars.length);
-}
-
-/**
- * Rulings V43, V47: a line's code as it is compared, so that only the blanks a formatter changes
- * drop out. The blanks before a marker's comment end the code: they are in no string.
- * 1. A string runs from a `"`, `'` or `` ` `` to the next same quote that a backslash does not
- *    escape, or to the end of the line. It compares exactly, blanks included.
- * 2. Outside strings, a run of blanks counts as one blank between two word characters and between
- *    two operator characters. Every other run is dropped: `x=1` is `x = 1`, `x - -y` is not `x --y`.
- * 3. In a Python file, the leading blanks compare exactly: they place the line in its block.
- */
-function compared(raw: string, python: boolean): string {
-  const code = raw.trimEnd();
-  const text = code.trimStart();
-  const chars = Array.from(text);
-  let out = python ? code.slice(0, code.length - text.length) : '';
-  let previous = '';
-  let blanks = false;
-  for (let at = 0; at < chars.length;) {
-    const char = chars[at] ?? '';
-    if (BLANK.test(char)) {
-      blanks = true;
-      at++;
-      continue;
-    }
-    if (blanks && keepsBlank(previous, char)) out += ' ';
-    blanks = false;
-    const end = QUOTES.has(char) ? stringEnd(chars, at) : at + 1;
-    out += chars.slice(at, end).join('');
-    previous = chars[end - 1] ?? '';
-    at = end;
-  }
-  return out;
-}
-
 /** Whether the comment around a marker is a block comment still open where the marker starts. */
 function insideBlock(before: string): boolean {
   const opener = Math.max(before.lastIndexOf('/*'), before.lastIndexOf('<!--'));
@@ -268,13 +210,14 @@ export function lineScopes(side: MarkerSide): Map<Marker, Covered> {
     const last = end.line === marker.line ? end.column : (rows[marker.line - 1] ?? '').length;
     spans.set(marker.line, [...(spans.get(marker.line) ?? []), [column, last]]);
   }
-  const python = PYTHON.test(side.path);
   const codes = new Map<number, LineCode>();
   const code = (line: number): LineCode => {
     const known = codes.get(line);
     if (known !== undefined) return known;
     const raw = codeOf(rows[line - 1] ?? '', spans.get(line) ?? []);
-    const found = { code: normalized(raw), compared: compared(raw, python) };
+    // Ruling V48: code compares as written, but for the blanks at its end. A rule that drops other
+    // blanks lets an edit of blanks alone change what the code does.
+    const found = { code: normalized(raw), compared: raw.trimEnd() };
     codes.set(line, found);
     return found;
   };
@@ -403,7 +346,7 @@ function pairsByKey(
 /**
  * Ruling PF47: what a change does to a file's markers. Of the markers that hide one line:
  * 1. One over the same code at the head is shifted, wherever it sits: nothing happened to it. Code
- *    compares without the blanks a formatter changes (`compared`, Rulings V43, V47).
+ *    compares as written, but for the blanks at the end of its line (Ruling V48).
  * 2. Of the rest, a base and a head marker with the same text in the same place (`places`) are
  *    edited, paired in line order.
  * 3. So is a head marker left with a base marker of its text left in its place, which may hide more:

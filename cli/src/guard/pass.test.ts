@@ -1451,7 +1451,7 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
     ]);
   });
 
-  it('a line shifted by edits elsewhere, or whose blanks alone changed, is not reported', async () => {
+  it('a line shifted by edits elsewhere is not reported; one whose blanks changed inside, or whose indentation changed, is (Ruling V48)', async () => {
     const py = [
       rows('import os', 'PATH = os.sep  # noqa: E501', 'TOKEN = "x"  # gitleaks:allow'),
       rows(
@@ -1473,10 +1473,38 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
         '}',
       ),
     ];
+    expect(await statements({ 'src/demo.py': py, 'src/run.ts': ts })).toEqual([
+      'src/demo.py:4 This change edits a line where a comment hides findings: `noqa: E501`.',
+      'src/run.ts:4 This change edits a line where a comment hides findings: `@ts-ignore`.',
+    ]);
+  });
+
+  it('a line shifted by edits elsewhere, or whose blanks changed only at its end or before a trailing marker, is not reported (Ruling V48)', async () => {
+    const py = [
+      rows('import os', 'PATH = os.sep  # noqa: E501', 'TOKEN = "x"  # gitleaks:allow'),
+      rows(
+        'import os',
+        '',
+        'import sys',
+        'PATH = os.sep    # noqa: E501',
+        'TOKEN = "x" # gitleaks:allow',
+      ),
+    ];
+    const ts = [
+      rows('export function run(): void {', '  // @ts-ignore', '  load(a);', '}'),
+      rows(
+        'const level = 1;',
+        '',
+        'export function run(): void {',
+        '  // @ts-ignore',
+        '  load(a);   ',
+        '}',
+      ),
+    ];
     expect(await statements({ 'src/demo.py': py, 'src/run.ts': ts })).toEqual([]);
   });
 
-  it('a blank added or taken out beside a symbol is not reported; one taken out between two words is (Ruling V43)', async () => {
+  it('a blank added or taken out inside a line is reported, beside a symbol too (Rulings V43, V48)', async () => {
     const py = (before: string, after: string) => [
       rows('import os', before),
       rows('import os', after),
@@ -1499,10 +1527,17 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
           rows('    run(); // eslint-disable-line'),
         ],
       }),
-    ).toEqual(['src/d.py:2 This change edits a line where a comment hides findings: `noqa`.']);
+    ).toEqual([
+      'src/a.py:2 This change edits a line where a comment hides findings: `noqa`.',
+      'src/b.py:2 This change edits a line where a comment hides findings: `noqa`.',
+      'src/c.ts:1 This change edits a line where a comment hides findings: `eslint-disable-line`.',
+      'src/d.py:2 This change edits a line where a comment hides findings: `noqa`.',
+      'src/e.ts:1 This change edits a line where a comment hides findings: `eslint-disable-line`.',
+      'src/f.ts:1 This change edits a line where a comment hides findings: `eslint-disable-line`.',
+    ]);
   });
 
-  it('a blank edit that changes what code does is reported: in a string, between operators, in Python indentation (Ruling V47)', async () => {
+  it('a blank edit that changes what code does is reported: in a string, between operators, in Python indentation (Rulings V47, V48)', async () => {
     const block = (top: readonly string[], indent: string) =>
       rows(...top, 'if ready:', '    prepare()', `${indent}run(cmd)  # nosec`);
     const next = (code: string) => rows('// eslint-disable-next-line no-undef', code);
@@ -1552,7 +1587,7 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
     ]);
   });
 
-  it('in a file with CRLF line ends an edit is reported; wider blanks, or LF to CRLF, are not', async () => {
+  it('in a file with CRLF line ends an edit is reported, wider blanks inside a line too; LF to CRLF, or blanks changed at the end of a line, are not', async () => {
     const crlf = (...lines: string[]): string => `${lines.join('\r\n')}\r\n`;
     const comment = ['/* eslint-disable-next-line no-alert --', '   the dialog is the point */'];
     expect(
@@ -1567,9 +1602,12 @@ describe('a marker that hides one line, kept on an edited line or moved (Ruling 
           crlf('import os', 'PATH = os.sep  # noqa: E501'),
         ],
         'src/d.ts': [crlf(...comment, 'alert(a);'), crlf(...comment, 'alert(b);')],
+        'src/e.py': [crlf('import os', 'x = 1  # noqa'), crlf('import os', 'x = 1 # noqa')],
+        'src/f.ts': [crlf(...comment, 'alert(a);'), crlf(...comment, 'alert(a);  ')],
       }),
     ).toEqual([
       'src/a.py:2 This change edits a line where a marker hides findings: `gitleaks:allow`.',
+      'src/b.py:2 This change edits a line where a comment hides findings: `noqa`.',
       'src/d.ts:1 This change edits a line where a comment hides findings: `eslint-disable-next-line no-alert -- the dialog is the point`.',
     ]);
   });

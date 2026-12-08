@@ -16,21 +16,14 @@ import type { Hunk } from './types';
 
 const lines = (...rows: string[]): string => `${rows.join('\n')}\n`;
 
-/**
- * A file side at `path`: its text and its markers, read through `grammar`, or line by line. Python
- * sources sit in a `.py` file.
- */
-async function side(
-  grammar: GrammarId | null,
-  text: string,
-  path = grammar === 'python' ? 'a.py' : 'a.yml',
-): Promise<MarkerSide> {
-  if (grammar === null) return { path, text, markers: markersByLine(path, text) };
+/** A file side: its text and its markers, read through `grammar`, or line by line as `path`. */
+async function side(grammar: GrammarId | null, text: string, path = 'a.yml'): Promise<MarkerSide> {
+  if (grammar === null) return { text, markers: markersByLine(path, text) };
   const parsers = await testParsers();
   const tree = parsers.parse(grammar, text);
   if (tree === null) throw new Error('parse timed out');
   try {
-    return { path, text, markers: markersIn(grammar, tree.rootNode, text) };
+    return { text, markers: markersIn(grammar, tree.rootNode, text) };
   } finally {
     tree.delete();
   }
@@ -311,7 +304,7 @@ describe('the line a marker hides (Ruling PF47)', () => {
 });
 
 describe('what a change does to a marker that hides one line (Ruling PF47)', () => {
-  it('a line shifted by edits elsewhere, or whose blanks alone changed, is neither edited nor moved', async () => {
+  it('a line shifted by edits elsewhere is neither edited nor moved; one whose blanks changed inside is edited (Ruling V48)', async () => {
     const before = lines(
       'import os',
       'PATH = os.sep  # noqa: E501',
@@ -325,52 +318,44 @@ describe('what a change does to a marker that hides one line (Ruling PF47)', () 
       'TOKEN = "x"  # gitleaks:allow',
     );
     const hunks = [{ oldStart: 2, oldCount: 1, newStart: 2, newCount: 3 }];
-    expect(await changes('python', before, after, hunks)).toEqual(nothing);
-    expect(await changes('python', before, after)).toEqual(nothing);
+    expect(await changes('python', before, after, hunks)).toEqual({
+      ...nothing,
+      edited: ['4 noqa: E501'],
+    });
+    // Without hunks no place is known: the edited line reads as a move, so the pass asks for them.
+    expect(await changes('python', before, after)).toEqual({ ...nothing, moved: ['4 noqa: E501'] });
   });
 
-  it("a formatter's edit of blanks is neither edited nor moved; a blank between two words is code (Rulings V43, V47)", async () => {
-    const one = [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1 }];
-    const formatted = [
-      ['python', 'x=1  # noqa', 'x = 1  # noqa'],
-      ['python', 'f(a,b)  # noqa', 'f(a, b)  # noqa'],
-      ['python', 'y = g( a )  # noqa', 'y = g(a)  # noqa'],
-      // An apostrophe in a comment opens a string to the end of the line: the blanks before it
-      // compare as code.
-      ['python', "foo()  # it's fine  # noqa", "foo( )  # it's fine  # noqa"],
-      [
-        'typescript',
-        'const o = {a:1}; // eslint-disable-line',
-        'const o = { a: 1 }; // eslint-disable-line',
-      ],
-      [
-        'typescript',
-        'if (x){ run(); } // eslint-disable-line',
-        'if (x) { run(); } // eslint-disable-line',
-      ],
-      // Outside a Python file, indentation is not code.
-      ['typescript', 'run(); // eslint-disable-line', '    run(); // eslint-disable-line'],
-    ] as const;
-    for (const [grammar, before, after] of formatted) {
-      expect(await changes(grammar, lines(before), lines(after), one)).toEqual(nothing);
-      expect(await changes(grammar, lines(before), lines(after))).toEqual(nothing);
-    }
-    // A string compares exactly. Outside strings, letters, digits and `_` of any script are word
-    // characters.
-    const words = [
-      ['s = "ab cd"  # noqa', 's = "abcd"  # noqa'],
-      ['import ab  # noqa', 'importab  # noqa'],
-      ['x = not é  # noqa', 'x = noté  # noqa'],
-      ['x = not _a  # noqa', 'x = not_a  # noqa'],
-      ['x = not 1  # noqa', 'x = not1  # noqa'],
-    ] as const;
-    for (const [before, after] of words) {
-      expect(await changes('python', lines(before), lines(after), one)).toEqual({
+  const pyRow = (before: string, after: string) =>
+    ({ grammar: 'python', before, after, marker: 'noqa' }) as const;
+  const tsRow = (before: string, after: string) =>
+    ({ grammar: 'typescript', before, after, marker: 'eslint-disable-line' }) as const;
+  const formatted = [
+    pyRow('x=1  # noqa', 'x = 1  # noqa'),
+    pyRow('f(a,b)  # noqa', 'f(a, b)  # noqa'),
+    pyRow('y = g( a )  # noqa', 'y = g(a)  # noqa'),
+    pyRow('x = 1  # noqa', 'x =   1  # noqa'),
+    pyRow("foo()  # it's fine  # noqa", "foo( )  # it's fine  # noqa"),
+    pyRow('s = "ab cd"  # noqa', 's = "abcd"  # noqa'),
+    pyRow('import ab  # noqa', 'importab  # noqa'),
+    pyRow('x = not é  # noqa', 'x = noté  # noqa'),
+    pyRow('x = not _a  # noqa', 'x = not_a  # noqa'),
+    pyRow('x = not 1  # noqa', 'x = not1  # noqa'),
+    tsRow('const o = {a:1}; // eslint-disable-line', 'const o = { a: 1 }; // eslint-disable-line'),
+    tsRow('if (x){ run(); } // eslint-disable-line', 'if (x) { run(); } // eslint-disable-line'),
+    tsRow('run(); // eslint-disable-line', '    run(); // eslint-disable-line'),
+  ];
+
+  it.each(formatted)(
+    "a formatter's edit of blanks inside a line is edited: $before to $after (Rulings V43, V48)",
+    async ({ grammar, before, after, marker }) => {
+      const one = [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1 }];
+      expect(await changes(grammar, lines(before), lines(after), one)).toEqual({
         ...nothing,
-        edited: ['1 noqa'],
+        edited: [`1 ${marker}`],
       });
-    }
-  });
+    },
+  );
 
   const lineOne = [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1 }];
   const lineTwo = [{ oldStart: 2, oldCount: 1, newStart: 2, newCount: 1 }];
@@ -457,7 +442,7 @@ describe('what a change does to a marker that hides one line (Ruling PF47)', () 
   ];
 
   it.each(blanksThatChangeCode)(
-    '$name is edited (Ruling V47)',
+    '$name is edited (Rulings V47, V48)',
     async ({ grammar, before, after, hunks, edited }) => {
       expect(await changes(grammar, before, after, hunks)).toEqual({
         ...nothing,
@@ -466,7 +451,7 @@ describe('what a change does to a marker that hides one line (Ruling PF47)', () 
     },
   );
 
-  it('an indented Python line shifted by lines inserted above is neither edited nor moved (Ruling V47)', async () => {
+  it('an indented Python line shifted by lines inserted above is neither edited nor moved (Rulings V47, V48)', async () => {
     const inserted = [{ oldStart: 0, oldCount: 0, newStart: 1, newCount: 2 }];
     expect(
       await changes(
@@ -478,7 +463,27 @@ describe('what a change does to a marker that hides one line (Ruling PF47)', () 
     ).toEqual(nothing);
   });
 
-  it('the code as compared keeps strings, one blank between words or between operators, and Python indentation (Ruling V47)', async () => {
+  it('blanks changed at the end of the covered line, or before a trailing marker, are neither edited nor moved (Ruling V48)', async () => {
+    const trailing = [
+      ['python', lines('foo() # noqa'), lines('foo()  # noqa'), lineOne],
+      ['python', lines('foo()    # noqa'), lines('foo()# noqa'), lineOne],
+      [
+        'typescript',
+        lines('run(); // eslint-disable-line'),
+        lines('run();\t  // eslint-disable-line'),
+        lineOne,
+      ],
+      ['typescript', next('x = 1;'), next('x = 1;   '), lineTwo],
+      ['typescript', next('x = 1;\t '), next('x = 1;'), lineTwo],
+      ['python', lines('# nosemgrep', 'run(cmd)'), lines('# nosemgrep', 'run(cmd)  '), lineTwo],
+    ] as const;
+    for (const [grammar, before, after, hunks] of trailing) {
+      expect(await changes(grammar, before, after, hunks)).toEqual(nothing);
+      expect(await changes(grammar, before, after)).toEqual(nothing);
+    }
+  });
+
+  it('the code as compared is the code as written, without the blanks at its end (Ruling V48)', async () => {
     const compared = async (path: string, ...rows: string[]) => {
       const read = await side(null, lines(...rows), path);
       const covered = lineScopes(read);
@@ -492,10 +497,15 @@ describe('what a change does to a marker that hides one line (Ruling PF47)', () 
         '\tz = not  _1 # noqa',
         "say(it 's  # noqa",
       ),
-    ).toEqual(['    run("a  b",x- -y)', '\tz=not _1', "say(it's"]);
+    ).toEqual(['    run( "a  b" ,  x - -y )', '\tz = not  _1', "say(it 's"]);
     expect(
-      await compared('a.ts', '    x = a / *b;  // NOSONAR', 's = `a  b` + "c \\" d"  // NOSONAR'),
-    ).toEqual(['x=a/ *b;', 's=`a  b`+"c \\" d"']);
+      await compared(
+        'a.ts',
+        '    x = a / *b;  // NOSONAR',
+        '// eslint-disable-next-line no-undef',
+        '  s = `a  b` + "c \\" d"; \t ',
+      ),
+    ).toEqual(['    x = a / *b;', '  s = `a  b` + "c \\" d";']);
   });
 
   it('a marker whose line stops opening a block, so that it hides that line, is edited (Ruling V44)', async () => {

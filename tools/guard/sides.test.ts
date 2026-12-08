@@ -231,13 +231,16 @@ describe('sidesAtCommits', () => {
       'src/config.py': config('placeholder'),
       'src/names.py': names('  # noqa: E501', ''),
       'src/run.ts': run('', '  '),
+      'src/shift.ts': run('', '  '),
     });
     const base = commitAll(root, 'base');
     writeTree(root, {
       'src/config.py': config('changed'),
       'src/names.py': names('', '  # noqa: E501'),
-      // One line down and indented further: the same marker over the same code.
+      // One line down and indented further: a re-indented line is edited (Ruling V48).
       'src/run.ts': run('const level = 1;\n', '    '),
+      // One line down: the same marker over the same code.
+      'src/shift.ts': run('const level = 1;\n', '  '),
     });
     const head = commitAll(root, 'head');
 
@@ -249,6 +252,7 @@ describe('sidesAtCommits', () => {
     ).toEqual([
       'src/config.py:3 This change edits a line where a marker hides findings: `gitleaks:allow`.',
       'src/names.py:5 This change moves a comment that hides findings onto another line: `noqa: E501`.',
+      'src/run.ts:3 This change edits a line where a comment hides findings: `eslint-disable-next-line no-console`.',
     ]);
     expect([...replayed].sort(byRuleAndPath)).toEqual([...scan].sort(byRuleAndPath));
   });

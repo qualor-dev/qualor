@@ -229,16 +229,8 @@ async function suppressionFindings(
     const headText = o.headTexts.get(change.path);
     if (baseText === undefined || headText === undefined) continue;
     if (isSkip(baseText) || isSkip(headText)) continue;
-    const base = {
-      path: basePath,
-      text: baseText,
-      markers: markersOf(parsers, basePath, baseText),
-    };
-    const head = {
-      path: change.path,
-      text: headText,
-      markers: markersOf(parsers, change.path, headText),
-    };
+    const base = { text: baseText, markers: markersOf(parsers, basePath, baseText) };
+    const head = { text: headText, markers: markersOf(parsers, change.path, headText) };
     files.push({ change, base, head, found: markerChanges(base, head) });
   }
 
