@@ -50,7 +50,8 @@ export interface RoleCall {
   tokenBudget: number;
   /**
    * The caller's check of an answer (`ConversationInput.accept`): `true` takes it; `false`, or a
-   * text, asks once more, with the loop's own words or with that text.
+   * text, asks once more, with the loop's own words or with that text. A blank text is no text: it
+   * asks with the loop's own words, as `false` does.
    */
   accept: (text: string) => boolean | string;
   /** When the review's time is up, on the io's clock (`limits.deadline`); absent: no limit. */

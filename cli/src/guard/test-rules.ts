@@ -406,7 +406,9 @@ function assertionsMessage(
 const isLocated = (known: ReadonlySet<string>, path: string, line: number | null): boolean =>
   line !== null && known.has(path);
 
-/** What the files of a change hold, sorted into the entries to pair and the findings met on the way. */
+/**
+ * What the files of a change hold, sorted into the entries to pair and the findings met on the way.
+ */
 interface Collected {
   baseEntries: Entry[];
   headEntries: Entry[];
@@ -514,7 +516,9 @@ function collectFile(f: TestFileChange, c: Collected, knownPaths: ReadonlySet<st
 const unpairedOf = (entries: readonly Entry[], paired: ReadonlyMap<Entry, Entry>): Entry[] =>
   entries.filter((e) => !paired.has(e)).sort((a, b) => compare(a.test.line, b.test.line));
 
-/** test-removed: the tests of changed files that have no counterpart, and of files that are gone. */
+/**
+ * test-removed: the tests of changed files that have no counterpart, and of files that are gone.
+ */
 function removedFindings(
   c: Collected,
   paired: ReadonlyMap<Entry, Entry>,
@@ -628,7 +632,9 @@ function skippedFindings(byFile: ReadonlyMap<string, Pair[]>, o: FindingContext)
   return findings;
 }
 
-/** The assertions the head file's tests hold: its paired tests and its new tests not switched off. */
+/**
+ * The assertions the head file's tests hold: its paired tests and its new tests not switched off.
+ */
 function assertionsAfter(list: readonly Pair[], added: readonly Entry[]): number {
   return (
     list.reduce((n, { h }) => n + h.test.assertions, 0) +

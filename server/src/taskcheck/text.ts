@@ -154,7 +154,9 @@ function entityAt(source: string, start: number): { text: string; end: number } 
 const SCRIPT_END = /<\/script/gi;
 const STYLE_END = /<\/style/gi;
 
-/** The end of a comment, doctype or processing instruction at `start`; undefined for any other `<`. */
+/**
+ * The end of a comment, doctype or processing instruction at `start`; undefined for any other `<`.
+ */
 function specialEnd(source: string, start: number): number | undefined {
   if (source.startsWith('<!--', start)) {
     const close = source.indexOf('-->', start + 4);

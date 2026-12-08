@@ -120,12 +120,12 @@ function lineEnd(text: string, from: number): number {
   return end;
 }
 
-/** The length of the backslash escape at `at`: the backslash and the character it escapes, or a CRLF. */
+/** The length of the escape at `at`: the backslash and the character it escapes, or a CRLF. */
 function escapeLength(text: string, at: number): number {
   return text.startsWith('\r\n', at + 1) ? 3 : 2;
 }
 
-/** Reads one file left to right, collecting the string literals and blanking literals and comments. */
+/** Reads a file left to right: collects its string literals, blanks literals and comments. */
 class Lexer {
   readonly literals: Literal[] = [];
   private readonly chars: string[];

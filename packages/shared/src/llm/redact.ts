@@ -76,7 +76,8 @@ const IDENT_HEAD = /^!?[A-Za-z_$][\w$]{0,256}(?:\??\.[A-Za-z_$][\w$]{0,256}){0,1
 const IDENT_TAIL = /^(?:\[[^\]]{0,64}\]|<[^>]{0,64}>)*$/;
 /**
  * Whether a value is a name or a member chain, maybe with an index or type arguments. No character
- * of the head is a `[` or a `<`, so where the head ends is not a choice and the split changes nothing.
+ * of the head is a `[` or a `<`, and each of its quantifiers stops at a character it cannot take,
+ * so the head that `exec` finds is the only one the tail can follow: the split changes nothing.
  */
 export function isIdentChain(value: string): boolean {
   const head = IDENT_HEAD.exec(value);

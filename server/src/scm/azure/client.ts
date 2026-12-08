@@ -869,7 +869,10 @@ function checkWorkItemId(id: number): void {
   }
 }
 
-/** A linked work item's id as a number: a number as it is, a string of 1 to 10 digits without a leading zero, else 0. */
+/**
+ * A linked work item's id as a number: a number as it is, a string of 1 to 10 digits without a
+ * leading zero, else 0.
+ */
 function workItemNumber(raw: string | number): number {
   if (typeof raw === 'number') return raw;
   return /^[1-9]\d{0,9}$/.test(raw) ? Number(raw) : 0;

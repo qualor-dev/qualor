@@ -132,8 +132,8 @@ function skipCallOf(callback: Node, body: Node): string | null {
 
 /**
  * Modifiers that switch a test off, in the order a marker is named. The to-do modifier with a
- * callback keeps the test from running (Ruling V30). `fails` is Vitest's and `failing` Jest's: a test expected to
- * fail, like Python's `xfail`.
+ * callback keeps the test from running (Ruling V30). `fails` is Vitest's and `failing` Jest's: a
+ * test expected to fail, like Python's `xfail`.
  */
 const SKIP_MODIFIERS = ['skip', 'todo', 'skipIf', 'runIf', 'fails', 'failing'];
 
@@ -238,7 +238,8 @@ function callHead(call: Node): CallHead | null {
   const at = rest.findIndex((a) => CALLBACKS.has(a.type));
   const callback = at < 0 ? undefined : rest[at];
   if (kind === 'suite' && callback === undefined) return null;
-  // A test with its title alone is a placeholder (the to-do modifier of Vitest and Jest), not a test.
+  // A test with its title alone is a placeholder (the to-do modifier of Vitest and Jest),
+  // not a test.
   if (kind === 'test' && rest.length === 0) return null;
   return { fn, args, callee, kind, title, options: at < 0 ? rest : rest.slice(0, at), callback };
 }
