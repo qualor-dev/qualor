@@ -30,9 +30,9 @@ All notable changes to Qualor are listed here, newest first. The format follows
   all remaining curated rule mappings are reviewed.
 - Test protection: on a merge request scan, the scanner reports switched-off tests, added
   suppressions and a narrowed analysis as issues of the new built-in engine `guard`. A suppression
-  is a comment, annotation or attribute that hides findings or takes lines out of coverage. Tests
-  are read in JavaScript, TypeScript, Python, Java, Kotlin, C# and Go; suppressions and analysis
-  changes count in every language. A person accepts these issues in Qualor:
+  is a comment, annotation, attribute or marker that hides findings or takes lines out of coverage.
+  Tests are read in JavaScript, TypeScript, Python, Java, Kotlin, C# and Go; suppressions and
+  analysis changes count in every language. A person accepts these issues in Qualor:
   `qualor_transition_issue` refuses them, and the AI assistant suggests no fix for them. The merge
   request comment and the merge request's page list them under "Tests in this change". The `*`
   quality profile switches each rule off ([Test protection](docs/guide/test-protection.md)).

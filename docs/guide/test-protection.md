@@ -18,7 +18,7 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 | Rule | Name | Reports | Example message |
 |---|---|---|---|
 | `guard:test-skipped` | Tests switched off | a test that ran at the merge base is now switched off by a skip marker or a skip call | This change switches off the test “exports a large report” (`it.skip`). |
-| `guard:suppression-added` | Suppressions added | a new comment, annotation or attribute hides findings or takes lines out of coverage | This change adds a comment that hides findings: `eslint-disable-next-line no-console`. |
+| `guard:suppression-added` | Suppressions added | a new comment, annotation, attribute or marker hides findings or takes lines out of coverage | This change adds a comment that hides findings: `eslint-disable-next-line no-console`. |
 | `guard:analysis-config-changed` | Analysis narrowed or its configuration edited | the change makes the analysis see less, or edits a configuration file an analyzer of this scan loads | This change narrows the analysis: `qualor.yml` now excludes `src/legacy/**`. |
 
 - **One issue per file per rule.** The message names the first three tests, markers or statements
@@ -78,8 +78,8 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - `gitleaks:allow` counts on any line of any file, as Gitleaks reads it: in comments, code, strings
   and prose. It also counts inside a longer word, such as `gitleaks:allowed`. `gitleaks: allow`,
   with a blank, does not count: Gitleaks ignores it.
-- The message calls it a marker, since it may be no comment: "This change adds a marker that hides
-  findings: `gitleaks:allow`."
+- The message calls `gitleaks:allow`, and any marker read line by line, a marker, since it may be
+  no comment: "This change adds a marker that hides findings: `gitleaks:allow`."
 - Prose files count only `gitleaks:allow`: Markdown (`.md`, `.mdx`, `.markdown`),
   reStructuredText (`.rst`), AsciiDoc (`.adoc`, `.asciidoc`) and text (`.txt`). Another marker
   there documents a tool and hides nothing.

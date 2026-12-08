@@ -1400,7 +1400,7 @@ describe('maskGuardFindings', () => {
   it('uses the rule short description when the secrets are unknown', () => {
     const [out] = maskGuardFindings([finding], { texts: [], unknown: true });
     expect(out?.message).toBe(
-      'A new comment, annotation or attribute hides findings or takes lines out of coverage.',
+      'A new comment, annotation, attribute or marker hides findings or takes lines out of coverage.',
     );
   });
 });
@@ -1491,6 +1491,8 @@ describe("the final review's probes (Rulings PF40 to PF45)", () => {
     return result.findings.map((f) => `${f.location?.path}:${f.location?.startLine} ${f.message}`);
   }
   const comment = (text: string) => `This change adds a comment that hides findings: \`${text}\`.`;
+  /** A marker in a file read line by line (Rulings PF48, PF49). */
+  const marker = (text: string) => `This change adds a marker that hides findings: \`${text}\`.`;
   const annotation = (text: string) =>
     `This change adds an annotation that hides findings: \`${text}\`.`;
 
@@ -1546,7 +1548,7 @@ describe("the final review's probes (Rulings PF40 to PF45)", () => {
       },
       { 'a.scss': '/*\n   stylelint-disable color-no-hex */\na { color: #fff; }\n' },
     );
-    expect(found).toEqual([`a.scss:2 ${comment('stylelint-disable color-no-hex')}`]);
+    expect(found).toEqual([`a.scss:2 ${marker('stylelint-disable color-no-hex')}`]);
   });
 
   it('7. SCSS: a directive with its own opener inside a comment opened above, narrowed, is new (PF44)', async () => {
@@ -1557,7 +1559,7 @@ describe("the final review's probes (Rulings PF40 to PF45)", () => {
       },
       { 'a.scss': '/* note: */\n/* stylelint-disable color-no-hex */\na { color: #fff; }\n' },
     );
-    expect(found).toEqual([`a.scss:2 ${comment('stylelint-disable color-no-hex')}`]);
+    expect(found).toEqual([`a.scss:2 ${marker('stylelint-disable color-no-hex')}`]);
   });
 
   it('8. CSS: the line above a directive edited, the directive unchanged, is not seen (a limit)', async () => {

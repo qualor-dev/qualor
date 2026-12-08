@@ -170,11 +170,19 @@ describe('suppressionFinding', () => {
   it('a YAML or shell file is scanned line by line', async () => {
     const yaml = await scan(null, lines('a: 1', 'b: 2 # nosemgrep: rule', 'echo hi # NOSONAR'));
     expect(yaml).toEqual([
-      { text: 'nosemgrep: rule', line: 2, kind: 'comment', hides: 'findings', before: 'b: 2 # ' },
-      { text: 'NOSONAR', line: 3, kind: 'comment', hides: 'findings', before: 'echo hi # ' },
+      { text: 'nosemgrep: rule', line: 2, kind: 'line', hides: 'findings', before: 'b: 2 # ' },
+      { text: 'NOSONAR', line: 3, kind: 'line', hides: 'findings', before: 'echo hi # ' },
     ]);
     const finding = await compare(null, 'a: 1', lines('a: 1', 'b: 2 # nosec'), 'src/b.ts');
     expect(finding?.location).toEqual({ path: 'src/b.ts', startLine: 2 });
+  });
+
+  it('a marker read line by line is called a marker, since it may sit in a string (Rulings PF48, PF49)', async () => {
+    const yaml = await compare(null, 'a: 1', lines('a: 1', 'run: echo "# nosec"'));
+    expect(yaml?.message).toBe('This change adds a marker that hides findings: `nosec"`.');
+    // Read through a grammar, it keeps its noun.
+    const ts = await compare('typescript', 'a();', lines('// nosec', 'a();'));
+    expect(ts?.message).toBe('This change adds a comment that hides findings: `nosec`.');
   });
 
   it('a renamed file compares with its old path', async () => {
@@ -277,7 +285,8 @@ describe('the markers and spellings of the analyzers Qualor runs (Ruling P50)', 
   ] as const)('%s is a marker', async (_label, grammar, source, text) => {
     const found = await scan(grammar, source);
     expect(found.map((m) => m.text)).toEqual([text]);
-    expect(found[0]?.kind).toBe('comment');
+    // Read line by line, without a grammar, it is a marker (Ruling PF49).
+    expect(found[0]?.kind).toBe(grammar === null ? 'line' : 'comment');
   });
 
   it.each([
@@ -1176,6 +1185,10 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     // A comment never covers an annotation, whatever their directives read.
     const annotation = marker('@NOSONAR("demo")', 4, 'annotation');
     expect(withoutNarrowed([annotation], [marker('NOSONAR', 4)], [hunk])).toEqual([annotation]);
+    // A comment read line by line, when one side's parse took too long, is still a comment.
+    const read = [marker('nolint:errcheck,gosec', 4, 'line')];
+    expect(withoutNarrowed([marker('nolint:errcheck', 4, 'line')], lost, [hunk])).toEqual([]);
+    expect(withoutNarrowed([marker('nolint:errcheck', 4)], read, [hunk])).toEqual([]);
   });
 
   it('a removed marker covers a gained one only at the same offset in the same hunk (Ruling PF32)', () => {

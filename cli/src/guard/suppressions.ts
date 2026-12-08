@@ -15,7 +15,10 @@ export interface Marker {
    */
   text: string;
   line: number;
-  /** `line`: read anywhere on a line, in code and strings too, as Gitleaks reads `gitleaks:allow`. */
+  /**
+   * `line`: read on a line without a grammar, so it may sit in code or a string (Rulings PF48,
+   * PF49). Every `gitleaks:allow` is one, as Gitleaks reads it anywhere on a line (Ruling PF41).
+   */
   kind: 'comment' | 'annotation' | 'attribute' | 'pragma' | 'line';
   hides: 'findings' | 'coverage';
   /**
@@ -240,11 +243,12 @@ function listTarget(text: string, attribute: Node): string | undefined {
 }
 
 /**
- * The markers inside one comment node (`node`) or one line read without a grammar. A marker's text
- * runs from its keyword to the next marker, the closing delimiter or the end, so the texts never
- * overlap and many markers on one line stay linear. `lead` is the text before the comment on its
- * first line. With the comment's text up to a marker, its earlier lines included, it is the
- * marker's `before` (Ruling PF38). Undefined when the place is not known: then no marker has one.
+ * The markers inside one comment node (`node`, kind `comment`) or one line read without a grammar
+ * (kind `line`). A marker's text runs from its keyword to the next marker, the closing delimiter or
+ * the end, so the texts never overlap and many markers on one line stay linear. `lead` is the text
+ * before the comment on its first line. With the comment's text up to a marker, its earlier lines
+ * included, it is the marker's `before` (Ruling PF38). Undefined when the place is not known: then
+ * no marker has one.
  */
 function commentMarkers(
   comment: string,
@@ -283,7 +287,7 @@ function commentMarkers(
       {
         text: normalized(comment.slice(start, end)),
         line: firstLine + lines,
-        kind: 'comment',
+        kind: node ? 'comment' : 'line',
         hides,
         before: lead === undefined ? undefined : lead + comment.slice(0, start),
       },
@@ -538,7 +542,8 @@ const NOUNS: Record<Marker['kind'], string> = {
   annotation: 'an annotation',
   attribute: 'an attribute',
   pragma: 'a pragma',
-  // A `gitleaks:allow` may sit in code or prose, which is no comment (Ruling PF41).
+  // A marker read line by line may sit in code, a string or prose, which is no comment (Rulings
+  // PF41, PF49).
   line: 'a marker',
 };
 
@@ -840,6 +845,12 @@ export function covers(old: Reach, edited: Reach): boolean {
 }
 
 /**
+ * The kind a marker is compared by: a comment read line by line, when one side's parse took too
+ * long, is compared with the same comment read through a grammar.
+ */
+const comparedKind = (kind: Marker['kind']): Marker['kind'] => (kind === 'line' ? 'comment' : kind);
+
+/**
  * Rulings PF31, PF32, PF37, PF38: the gained markers left once each removed marker covers, one for
  * one in line order, the gained marker of its kind at its place that hides nothing new. The place
  * is the same hunk and the same offset from its start (the removed marker in the old lines, the
@@ -864,7 +875,8 @@ export function withoutNarrowed(
       const line = hunk.oldStart + (marker.line - hunk.newStart);
       if (line >= hunk.oldStart + hunk.oldCount) return true;
       const old = removed.find((m) => {
-        if (used.has(m) || m.kind !== marker.kind || m.line !== line) return false;
+        if (used.has(m) || m.line !== line) return false;
+        if (comparedKind(m.kind) !== comparedKind(marker.kind)) return false;
         // Rulings PF37, PF38: what a marker reaches can also depend on what precedes it: code, the
         // comment opener, words before it in its comment, an `assembly:` target, also on an
         // earlier line of its comment or attribute list. Character for character; a marker whose
