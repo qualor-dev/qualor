@@ -6,6 +6,8 @@ import { testParsers } from '../../cli/test/parsers';
 import { useTempDirs, writeTree } from '../../cli/test/tmp';
 import { discoverFiles } from '../../cli/src/discovery/discover';
 import { createGit } from '../../cli/src/git/git';
+import { readWorkingText } from '../../cli/src/guard/git';
+import type { TextSkip } from '../../cli/src/guard/types';
 import { guardFindings, runGuardPass } from '../../cli/src/guard/pass';
 import { silentLogger } from '../../cli/src/log';
 import { Warnings } from '../../cli/src/warnings';
@@ -33,6 +35,45 @@ const byRuleAndPath = (a: ReportFinding, b: ReportFinding) =>
   `${a.ruleId}|${a.location?.path ?? ''}|${a.message}`.localeCompare(
     `${b.ruleId}|${b.location?.path ?? ''}|${b.message}`,
   );
+
+/** The head texts of a scan: the working tree, read as the pass reads it. */
+const workingTexts = (root: string) => (paths: readonly string[]) =>
+  Promise.resolve(new Map(paths.map((p) => [p, readWorkingText(root, p)] as const)));
+
+/** The findings of a replay from `base` to `head`, and of the scan of the head's checkout. */
+async function replayAndScan(root: string, pair: { base: string; head: string }, raw: object) {
+  const git = createGit(root, GIT_TEST_ENV);
+  const parsers = await testParsers();
+  const replayed = await guardFindings(await sidesAtCommits(git, pair, { env: {} }), parsers);
+  const config = parseConfig(raw);
+  const files = discoverFiles({ root, config, warnings: new Warnings(), log: silentLogger });
+  const scan = await runGuardPass({
+    git,
+    root,
+    scm: {
+      provider: 'none',
+      revision: pair.head,
+      branch: 'feature',
+      mainBranch: 'main',
+      mergeRequest: { id: '1', targetBranch: 'main', sourceBranch: 'feature' },
+      baseline: { revision: pair.base, kind: 'merge_base', status: 'ok' },
+      renames: [],
+    } as Report['scm'],
+    settings: settingsFor(root),
+    env: {},
+    files,
+    ranEngines: await ranEnginesAt(
+      config,
+      files.map((f) => f.path),
+      workingTexts(root),
+      {},
+    ),
+    serverVersion: null,
+    parsers,
+  });
+  expect(scan?.engine.status).toBe('ok');
+  return { replayed: replayed.findings, scan: scan?.findings ?? [] };
+}
 
 describe('sidesAtCommits', () => {
   it('two-commit sides give the same findings as a scan of the head checkout', async () => {
@@ -65,50 +106,66 @@ describe('sidesAtCommits', () => {
     gitSync(root, 'rm', '-q', 'src/b.spec.ts');
     const head = commitAll(root, 'head');
 
-    const git = createGit(root, GIT_TEST_ENV);
-    const parsers = await testParsers();
-    const replayed = await guardFindings(
-      await sidesAtCommits(git, { base, head }, { env: {} }),
-      parsers,
-    );
-
-    const config = parseConfig(headConfig);
-    const files = discoverFiles({ root, config, warnings: new Warnings(), log: silentLogger });
-    const scan = await runGuardPass({
-      git,
-      root,
-      scm: {
-        provider: 'none',
-        revision: head,
-        branch: 'feature',
-        mainBranch: 'main',
-        mergeRequest: { id: '1', targetBranch: 'main', sourceBranch: 'feature' },
-        baseline: { revision: base, kind: 'merge_base', status: 'ok' },
-        renames: [],
-      } as Report['scm'],
-      settings: settingsFor(root),
-      env: {},
-      files,
-      ranEngines: ranEnginesAt(
-        config,
-        files.map((f) => f.path),
-      ),
-      serverVersion: null,
-      parsers,
-    });
-
-    expect(scan?.engine.status).toBe('ok');
-    const rules = new Set(replayed.findings.map((f) => f.ruleId));
+    const { replayed, scan } = await replayAndScan(root, { base, head }, headConfig);
+    const rules = new Set(replayed.map((f) => f.ruleId));
     expect(rules.has('test-skipped')).toBe(true);
     expect(rules.has('suppression-added')).toBe(true);
     expect(rules.has('analysis-config-changed')).toBe(true);
-    expect([...replayed.findings].sort(byRuleAndPath)).toEqual(
-      [...(scan?.findings ?? [])].sort(byRuleAndPath),
-    );
+    expect([...replayed].sort(byRuleAndPath)).toEqual([...scan].sort(byRuleAndPath));
     // The commits' hunks and the working tree's agree: neither reports the narrowed marker.
     const paths = (findings: readonly ReportFinding[]) => findings.map((f) => f.location?.path);
-    expect(paths(replayed.findings)).not.toContain('src/d.ts');
-    expect(paths(scan?.findings ?? [])).not.toContain('src/d.ts');
+    expect(paths(replayed)).not.toContain('src/d.ts');
+    expect(paths(scan)).not.toContain('src/d.ts');
+  });
+
+  // Ruling PF43: the narrowed R3 and the scan's analyzers agree on the head's configuration.
+  it.each<{
+    name: string;
+    base: Record<string, string>;
+    /** null: the head commit deletes the file. */
+    head: Record<string, string | null>;
+    message: string;
+  }>([
+    {
+      name: 'deletes the only ESLint configuration',
+      base: { 'src/a.ts': 'export const a = 1;\n', 'eslint.config.js': 'export default [];\n' },
+      head: { 'eslint.config.js': null },
+      message:
+        'This change switches ESLint off in the scan: it deletes `eslint.config.js`, the only configuration ESLint reads.',
+    },
+    {
+      name: 'leaves only a legacy configuration that ESLint 9 does not read',
+      base: {
+        'src/a.ts': 'export const a = 1;\n',
+        'eslint.config.js': 'export default [];\n',
+        '.eslintrc.json': '{}\n',
+        'package.json': '{"devDependencies": {"eslint": "^9.12.0"}}\n',
+      },
+      head: { 'eslint.config.js': null },
+      message:
+        'This change switches ESLint off in the scan: it deletes `eslint.config.js` and leaves only `.eslintrc.json`, which ESLint does not read.',
+    },
+    {
+      name: 'leaves a SwiftLint configuration that SwiftLint refuses',
+      base: { 'Sources/a.swift': 'let a = 1\n', '.swiftlint.yml': 'disabled_rules: [todo]\n' },
+      head: { '.swiftlint.yml': 'parent_config: shared.yml\n' },
+      message:
+        'This change switches SwiftLint off in the scan: SwiftLint refuses `.swiftlint.yml` as the change leaves it.',
+    },
+  ])('a change that $name gives the same statement in a replay and a scan', async (c) => {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, c.base);
+    const base = commitAll(root, 'base');
+    for (const [file, text] of Object.entries(c.head)) {
+      if (text === null) gitSync(root, 'rm', '-q', file);
+      else writeTree(root, { [file]: text });
+    }
+    const head = commitAll(root, 'head');
+
+    const { replayed, scan } = await replayAndScan(root, { base, head }, { version: 1 });
+    expect(replayed.map((f) => f.message)).toEqual([c.message]);
+    expect([...replayed].sort(byRuleAndPath)).toEqual([...scan].sort(byRuleAndPath));
   });
 
   it('reads nothing from a checkout: the working tree may differ from both commits', async () => {
@@ -154,18 +211,67 @@ describe('the gitleaks files of a replay', () => {
 });
 
 describe('ranEnginesAt', () => {
-  it('counts an auto analyzer only when the head has its languages', () => {
+  /** A head whose files are `files`: every other path is missing. */
+  const at =
+    (files: Record<string, string> = {}) =>
+    (paths: readonly string[]) =>
+      Promise.resolve(
+        new Map(paths.map((p) => [p, files[p] ?? 'missing'] as [string, string | TextSkip])),
+      );
+  const FLAT = { 'eslint.config.js': 'export default [];' };
+
+  it('counts an auto analyzer only when the head has its languages', async () => {
     const config = parseConfig({ version: 1 });
-    const none = ranEnginesAt(config, ['README.md']);
+    const none = await ranEnginesAt(config, ['README.md'], at(FLAT), {});
     expect(none.has('eslint')).toBe(false);
     expect(none.has('ruff')).toBe(false);
-    const ts = ranEnginesAt(config, ['src/a.ts']);
+    const ts = await ranEnginesAt(config, ['src/a.ts'], at(FLAT), {});
     expect(ts.has('eslint')).toBe(true);
     expect(ts.has('ruff')).toBe(false);
-    const off = ranEnginesAt(
+    const off = await ranEnginesAt(
       parseConfig({ version: 1, analyzers: { eslint: { enabled: false } } }),
       ['src/a.ts'],
+      at(FLAT),
+      {},
     );
     expect(off.has('eslint')).toBe(false);
+  });
+
+  it('leaves out an auto analyzer that reads no configuration at the head (Ruling PF43)', async () => {
+    const config = parseConfig({ version: 1 });
+    const ran = (files: Record<string, string>, env: NodeJS.ProcessEnv = {}) =>
+      ranEnginesAt(config, ['src/a.ts', 'Sources/a.swift'], at(files), env);
+    expect((await ran({})).has('eslint')).toBe(false);
+    expect((await ran({ 'package.json': '{"eslintConfig": {}}' })).has('eslint')).toBe(true);
+    // A legacy configuration counts while package.json asks for an ESLint that reads it.
+    const legacy = (eslint: string) => ({
+      '.eslintrc.json': '{}',
+      'package.json': JSON.stringify({ devDependencies: { eslint } }),
+    });
+    expect((await ran(legacy('^8.57.0'))).has('eslint')).toBe(true);
+    expect((await ran(legacy('^9.12.0'))).has('eslint')).toBe(false);
+    expect((await ran(legacy('^9.12.0'), { ESLINT_USE_FLAT_CONFIG: 'false' })).has('eslint')).toBe(
+      true,
+    );
+    expect((await ran(legacy('latest'))).has('eslint')).toBe(true);
+    expect((await ran({ '.swiftlint.yml': 'disabled_rules: [todo]\n' })).has('swiftlint')).toBe(
+      true,
+    );
+    expect((await ran({ '.swiftlint.yml': 'parent_config: a.yml\n' })).has('swiftlint')).toBe(
+      false,
+    );
+    expect((await ran({})).has('swiftlint')).toBe(true);
+  });
+
+  it('leaves out an auto analyzer whose configFile is missing, and keeps one that must run', async () => {
+    const files = ['src/a.css', 'src/a.ts'];
+    const named = { configFile: 'conf/stylelint.json' };
+    const auto = parseConfig({ version: 1, analyzers: { stylelint: named } });
+    expect((await ranEnginesAt(auto, files, at(FLAT), {})).has('stylelint')).toBe(false);
+    const present = at({ ...FLAT, 'conf/stylelint.json': '{}' });
+    expect((await ranEnginesAt(auto, files, present, {})).has('stylelint')).toBe(true);
+    // `enabled: true` makes a skip a failure, which counts as having run.
+    const must = parseConfig({ version: 1, analyzers: { stylelint: { ...named, enabled: true } } });
+    expect((await ranEnginesAt(must, files, at(FLAT), {})).has('stylelint')).toBe(true);
   });
 });

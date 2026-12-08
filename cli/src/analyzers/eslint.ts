@@ -60,7 +60,7 @@ export function findEslintConfig(root: string): string | null {
 }
 
 /** An eslintrc-style configuration (ESLint ≤ 8, or 9 in eslintrc mode; ESLint 10 removed it). */
-function isLegacyConfig(name: string): boolean {
+export function isLegacyConfig(name: string): boolean {
   const base = path.basename(name);
   return base === 'package.json' || base.startsWith('.eslintrc');
 }
@@ -228,7 +228,7 @@ export function eslintJsonToSarif(
  * `ESLINT_USE_FLAT_CONFIG=false`, ESLint 10 never (it removed eslintrc). Unknown version: assume
  * it does, and let ESLint itself report a mismatch.
  */
-function readsEslintrc(major: number | null, env: AnalyzerContext['env']): boolean {
+export function readsEslintrc(major: number | null, env: AnalyzerContext['env']): boolean {
   if (major === null || major <= 8) return true;
   return major === 9 && env['ESLINT_USE_FLAT_CONFIG'] === 'false';
 }

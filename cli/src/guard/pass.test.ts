@@ -1660,3 +1660,34 @@ describe("the final review's probes (Rulings PF40 to PF45)", () => {
     expect(found).toEqual([`src/b.py:2 ${comment('type:ignore')}`]);
   });
 });
+
+describe('an analyzer the change switches off (Ruling PF43)', () => {
+  /** The paths each call of `texts` asked for. */
+  const asked = (texts: ReturnType<typeof vi.fn>): unknown[] =>
+    texts.mock.calls.flatMap((call) => call[1] as string[]);
+
+  it('reads the configuration files only when the change touches one, and states the switch-off', async () => {
+    const parsers = await testParsers();
+    const quiet = sides({
+      changes: [{ status: 'M', path: 'src/a.ts', from: null }],
+      headFiles: new Set(['src/a.ts']),
+      base: { 'src/a.ts': 'export const a = 1;\n', 'eslint.config.js': 'export default [];' },
+      head: { 'src/a.ts': 'export const a = 2;\n' },
+    });
+    const quietTexts = vi.fn(quiet.texts);
+    expect((await guardFindings({ ...quiet, texts: quietTexts }, parsers)).findings).toEqual([]);
+    expect(asked(quietTexts)).not.toContain('eslint.config.js');
+
+    const deleting = sides({
+      changes: [{ status: 'D', path: 'eslint.config.js', from: null }],
+      headFiles: new Set(['src/a.ts']),
+      base: { 'eslint.config.js': 'export default [];' },
+    });
+    const texts = vi.fn(deleting.texts);
+    const { findings } = await guardFindings({ ...deleting, texts }, parsers);
+    expect(findings.map((f) => f.message)).toEqual([
+      'This change switches ESLint off in the scan: it deletes `eslint.config.js`, the only configuration ESLint reads.',
+    ]);
+    expect(asked(texts)).toEqual(expect.arrayContaining(['eslint.config.mjs', '.eslintrc.json']));
+  });
+});

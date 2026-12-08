@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { Language, QualorConfig } from '@qualor/shared';
+import { readsEslintrc } from '../../cli/src/analyzers/eslint';
 import { builtinAnalyzers } from '../../cli/src/analyzers/registry';
 import { detectLanguage } from '../../cli/src/discovery/languages';
 import type { Git } from '../../cli/src/git/git';
@@ -7,6 +8,9 @@ import { gitText } from '../../cli/src/git/git';
 import { parseLsTreeLong, readObjects } from '../../cli/src/git/objects';
 import {
   analyzerConfigFiles,
+  CONFIG_FILE_ANALYZERS,
+  configurationPaths,
+  configurationRead,
   GUARD_REPORTS_CONFIG_EDITS,
 } from '../../cli/src/guard/analysis-config';
 import { guardConfigs, inScopeUnder } from '../../cli/src/guard/config';
@@ -71,12 +75,50 @@ function gitleaksFilesAt(
   return found.filter((p) => atHead.has(p));
 }
 
+/** The leading major of a trimmed version range such as `^9.12.0`, `~8.57.0`, `>=9` or `9.x`. */
+const RANGE_MAJOR = /^(?:[~^=v]|>=?)?(\d+)(?:[.\s]|$)/;
+
+/**
+ * The ESLint major the head's `package.json` asks for (`devDependencies`, else `dependencies`); null
+ * when it names no ESLint or no plain range (`latest`, `workspace:*`).
+ */
+function eslintMajorAt(text: string | TextSkip | undefined): number | null {
+  if (text === undefined || isSkip(text)) return null;
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof pkg !== 'object' || pkg === null) return null;
+  for (const key of ['devDependencies', 'dependencies']) {
+    const deps: unknown = (pkg as Record<string, unknown>)[key];
+    const range =
+      typeof deps === 'object' && deps !== null
+        ? (deps as Record<string, unknown>)['eslint']
+        : null;
+    if (typeof range !== 'string') continue;
+    const major = RANGE_MAJOR.exec(range.trim())?.[1];
+    return major === undefined ? null : Number(major);
+  }
+  return null;
+}
+
 /**
  * R3: the analyzers that count as having run at the head. An analyzer runs when its `enabled` is
  * not `false` and, under `auto`, the head has a file of one of its languages (the rule of
- * `notApplicableCapture` in `cli/src/analyzers/runner.ts`).
+ * `notApplicableCapture` in `cli/src/analyzers/runner.ts`) and a configuration it reads (Ruling
+ * PF43): an analyzer whose `configFile` is missing, ESLint without a configuration and SwiftLint
+ * with one it refuses are skipped. ESLint reads a legacy configuration unless the head's
+ * `package.json` asks for ESLint 9 or later (`ESLINT_USE_FLAT_CONFIG=false` keeps it for 9). Under
+ * `enabled: true`, such a skip is a failure, which counts as having run.
  */
-export function ranEnginesAt(config: QualorConfig, headFiles: readonly string[]): Set<string> {
+export async function ranEnginesAt(
+  config: QualorConfig,
+  headFiles: readonly string[],
+  read: (paths: readonly string[]) => Promise<ReadonlyMap<string, string | TextSkip>>,
+  env: NodeJS.ProcessEnv,
+): Promise<Set<string>> {
   const languages = new Set<Language>();
   for (const file of headFiles) {
     const { language } = detectLanguage(file, config.languages);
@@ -94,6 +136,20 @@ export function ranEnginesAt(config: QualorConfig, headFiles: readonly string[])
       continue;
     }
     ran.add(analyzer.id);
+  }
+  const judged = CONFIG_FILE_ANALYZERS.filter(
+    (id) => ran.has(id) && config.analyzers[id].enabled === 'auto',
+  );
+  if (judged.length === 0) return ran;
+  const texts = await read(configurationPaths(config));
+  const text = (p: string) => texts.get(p);
+  for (const id of judged) {
+    const reading = configurationRead(id, config, text);
+    if (reading === null || reading.kind === 'reads') continue;
+    if (reading.kind === 'legacy' && readsEslintrc(eslintMajorAt(text('package.json')), env)) {
+      continue;
+    }
+    ran.delete(id);
   }
   return ran;
 }
@@ -157,7 +213,12 @@ export async function sidesAtCommits(
   const keepText = (map: Map<string, string | TextSkip>): Map<string, string> =>
     new Map([...map].filter((e): e is [string, string] => !isSkip(e[1])));
 
-  const ranEngines = ranEnginesAt(configs.head.config, [...headFiles]);
+  const ranEngines = await ranEnginesAt(
+    configs.head.config,
+    [...headFiles],
+    (paths) => readTextsAt(git, head, paths),
+    o.env,
+  );
   return {
     changes: await readGuardChanges(git, base, head),
     configs,

@@ -141,7 +141,7 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 
 ### The analysis
 
-The rule makes two kinds of statement.
+The rule makes three kinds of statement.
 
 **"Narrows the analysis"**: Qualor can tell the direction, and widening is never reported. Only a
 change of `tests.include` or `tests.exclude` counts in either direction.
@@ -168,6 +168,18 @@ change of `tests.include` or `tests.exclude` counts in either direction.
   analysis: `src/.gitignore` now takes 3 files out of the scan, such as `src/gen/a.ts`."
 - So does a new entry in the root `.trivyignore`, when Trivy ran: "This change narrows the
   analysis: `.trivyignore` now ignores `CVE-2026-1234`."
+
+**"Switches off"**: the scan skips an analyzer because of the change, while the analyzer had a
+configuration at the merge base.
+
+| The change | The message |
+|---|---|
+| deletes the only configuration an analyzer reads: ESLint's root configuration, or the file an analyzer's `configFile` names | This change switches ESLint off in the scan: it deletes `eslint.config.js`, the only configuration ESLint reads. |
+| deletes ESLint's flat configuration and leaves only a legacy `.eslintrc*` or `eslintConfig`, which the scan's ESLint does not read | This change switches ESLint off in the scan: it deletes `eslint.config.js` and leaves only `.eslintrc.json`, which ESLint does not read. |
+| leaves a SwiftLint configuration that SwiftLint refuses ([Swift](./languages-and-analyzers.md#swift-swiftlint)) | This change switches SwiftLint off in the scan: SwiftLint refuses `.swiftlint.yml` as the change leaves it. |
+
+- A file renamed to another path counts as deleted.
+- An analyzer with `enabled: true` is not skipped. It fails, and the analysis shows the failure.
 
 **"Edits"**: Qualor cannot tell the direction of a change to an analyzer's own configuration. An
 ESLint configuration is a program. So a change to a file an analyzer of this scan loads is
@@ -269,6 +281,7 @@ An acceptance covers exactly the facts the finding names: its rule, its file and
 | Analysis narrowed, in `qualor.yml` | the statements with their values, such as `analyzers.eslint.enabled=false` or `sources.exclude+=src/legacy/**` |
 | Analysis narrowed, in a `.gitignore` | the entries the change adds or removes |
 | Analysis narrowed, in `.trivyignore` | the entries the change adds |
+| An analyzer switched off | the analyzer and the files the message names |
 | An analyzer's file edited | the file |
 
 - The same facts on a later push are the same issue, and it stays accepted.
@@ -382,9 +395,9 @@ paths of the merge base and of the head both count, so a renamed or deleted file
   `// nosec` to `// #nosec`.
 - `languages`, `gate.failOnError` and the timeouts in `qualor.yml`, and `NoWarn` in MSBuild files,
   are not watched: an analysis they narrow is not reported.
-- Deleting the only ESLint configuration, or leaving only a legacy `.eslintrc*`, switches ESLint
-  off in the scan with no statement. A SwiftLint configuration that SwiftLint refuses does the same
-  to SwiftLint.
+- An analyzer switched off in another way is not reported: a `configFile` pointed at a missing
+  file, an `eslintConfig` key removed from `package.json`, or a configuration that an analyzer
+  other than SwiftLint refuses.
 - `duplication` settings in `qualor.yml` and a removed `sarif:` entry are not watched.
 - Test-runner configuration is not watched, such as Jest's `testMatch` and
   `testPathIgnorePatterns`, Vitest's `include` and `exclude`, pytest's `--ignore` or Maven

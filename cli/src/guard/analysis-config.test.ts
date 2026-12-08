@@ -599,3 +599,192 @@ describe('identities name the new files a change hides', () => {
     );
   });
 });
+
+describe('an analyzer the change switches off (Ruling PF43)', () => {
+  const deleted = (path: string): GuardChange => ({ status: 'D', path, from: null });
+  /** Both sides' files; the pass reads every configuration path, and one not listed is missing. */
+  const files = (base: Record<string, string>, head: Record<string, string>) => ({
+    base: new Map<string, string | TextSkip>(Object.entries(base)),
+    head: new Map<string, string | TextSkip>(Object.entries(head)),
+  });
+  const FLAT = 'export default [];';
+  const messages = (found: ReturnType<typeof run>) => found.map((f) => f.message);
+
+  it('deleting the only ESLint configuration switches ESLint off, while the head skipped it', () => {
+    const input = {
+      changed: [deleted('eslint.config.js')],
+      ranEngines: new Set<string>(),
+      texts: files({ 'eslint.config.js': FLAT, 'src/a.ts': '' }, { 'src/a.ts': '' }),
+      knownPaths: new Set(['src/a.ts']),
+    };
+    const found = run(configs({}, {}), input);
+    expect(messages(found)).toEqual([
+      'This change switches ESLint off in the scan: it deletes `eslint.config.js`, the only configuration ESLint reads.',
+    ]);
+    expect(found[0]?.location).toBeNull();
+    expect(found[0]?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'eslint.config.js', [
+        'off:eslint',
+        'deletes:eslint.config.js',
+      ]),
+    );
+    // ESLint still ran at the head: the change did not switch it off.
+    expect(run(configs({}, {}), { ...input, ranEngines: new Set(['eslint']) })).toEqual([]);
+  });
+
+  it('deleting the configFile of any analyzer, or the root file ESLint read, names that analyzer', () => {
+    const cfg = {
+      analyzers: {
+        stylelint: { configFile: 'conf/stylelint.json' },
+        swiftlint: { configFile: './lint/swift.yml' },
+      },
+    };
+    const found = run(configs(cfg, cfg), {
+      changed: [
+        deleted('conf/stylelint.json'),
+        deleted('lint/swift.yml'),
+        { status: 'R', path: 'old/package.json', from: 'package.json' },
+      ],
+      ranEngines: new Set<string>(),
+      texts: files(
+        {
+          'conf/stylelint.json': '{}',
+          'lint/swift.yml': 'disabled_rules: [todo]\n',
+          'package.json': '{"eslintConfig": {}}',
+        },
+        {},
+      ),
+    });
+    expect(messages(found)).toEqual([
+      'This change switches ESLint off in the scan: it deletes `package.json`, the only configuration ESLint reads.',
+      'This change switches stylelint off in the scan: it deletes `conf/stylelint.json`, the only configuration stylelint reads.',
+      'This change switches SwiftLint off in the scan: it deletes `lint/swift.yml`, the only configuration SwiftLint reads.',
+    ]);
+  });
+
+  it('deleting the flat configuration and leaving only a legacy one, which ESLint does not read', () => {
+    const input = (head: Record<string, string>) => ({
+      changed: [deleted('eslint.config.mjs')],
+      ranEngines: new Set<string>(),
+      texts: files({ 'eslint.config.mjs': FLAT, ...head }, head),
+    });
+    expect(messages(run(configs({}, {}), input({ '.eslintrc.json': '{}' })))).toEqual([
+      'This change switches ESLint off in the scan: it deletes `eslint.config.mjs` and leaves only `.eslintrc.json`, which ESLint does not read.',
+    ]);
+    const found = run(configs({}, {}), input({ 'package.json': '{"eslintConfig": {}}' }));
+    expect(messages(found)).toEqual([
+      'This change switches ESLint off in the scan: it deletes `eslint.config.mjs` and leaves only `package.json`, which ESLint does not read.',
+    ]);
+    expect(found[0]?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'eslint.config.mjs', [
+        'off:eslint',
+        'deletes:eslint.config.mjs',
+        'leaves:package.json',
+      ]),
+    );
+  });
+
+  it('a SwiftLint configuration that SwiftLint refuses as the change leaves it', () => {
+    const refuse = (base: Record<string, string>, head: Record<string, string | TextSkip>) =>
+      messages(
+        run(configs({}, {}), {
+          changed: [modified('.swiftlint.yml')],
+          ranEngines: new Set<string>(),
+          texts: { base: files(base, {}).base, head: new Map(Object.entries(head)) },
+          knownPaths: new Set(['.swiftlint.yml']),
+        }),
+      );
+    const refused =
+      'This change switches SwiftLint off in the scan: SwiftLint refuses `.swiftlint.yml` as the change leaves it.';
+    const good = { '.swiftlint.yml': 'disabled_rules: [todo]\n' };
+    expect(refuse(good, { '.swiftlint.yml': 'parent_config: base.yml\n' })).toEqual([refused]);
+    expect(refuse(good, { '.swiftlint.yml': 'not_utf8' })).toEqual([refused]);
+    expect(refuse(good, { '.swiftlint.yml': 'only_rules: [todo]\ndisabled_rules: [x]\n' })).toEqual(
+      [refused],
+    );
+    // A new file SwiftLint refuses ends its defaults; one it refused at the merge base already
+    // switched it off there.
+    expect(refuse({}, { '.swiftlint.yml': 'parent_config: base.yml\n' })).toEqual([refused]);
+    expect(
+      refuse({ '.swiftlint.yml': 'child_config: a.yml\n' }, { '.swiftlint.yml': '[1]' }),
+    ).toEqual([]);
+    const found = run(configs({}, {}), {
+      changed: [modified('.swiftlint.yml')],
+      ranEngines: new Set<string>(),
+      texts: files(good, { '.swiftlint.yml': 'parent_config: base.yml\n' }),
+      knownPaths: new Set(['.swiftlint.yml']),
+    });
+    expect(found[0]?.location).toEqual({ path: '.swiftlint.yml', startLine: 1 });
+  });
+
+  it('deleting one of two configurations states nothing new', () => {
+    const cases: [string[], string][] = [
+      [['eslint.config.js', 'eslint.config.mjs'], 'eslint.config.js'],
+      [['eslint.config.js', '.eslintrc.json'], '.eslintrc.json'],
+      // ESLint read a legacy file at the merge base too: another legacy one changes nothing.
+      [['.eslintrc.js', '.eslintrc.json'], '.eslintrc.js'],
+    ];
+    for (const [present, gone] of cases) {
+      const base = Object.fromEntries(present.map((f) => [f, FLAT]));
+      const head = Object.fromEntries(present.filter((f) => f !== gone).map((f) => [f, FLAT]));
+      const input = { changed: [deleted(gone)], texts: files(base, head) };
+      expect(run(configs({}, {}), { ...input, ranEngines: new Set<string>() }), gone).toEqual([]);
+      expect(
+        messages(
+          run(configs({}, {}), {
+            ...input,
+            analyzerFiles: new Map([['eslint', [gone]]]),
+            knownPaths: new Set(),
+          }),
+        ),
+        gone,
+      ).toEqual([`This change edits \`${gone}\`, which configures ESLint in this scan.`]);
+    }
+  });
+
+  it('an analyzer qualor.yml switched off, or one that was off at the merge base, gets no statement', () => {
+    const input = {
+      changed: [modified('qualor.yml'), deleted('eslint.config.js')],
+      ranEngines: new Set<string>(),
+      texts: files({ 'eslint.config.js': FLAT }, {}),
+    };
+    const off = { analyzers: { eslint: { enabled: false } } };
+    expect(messages(run(configs({}, off), input))).toEqual([
+      'This change narrows the analysis: `qualor.yml` now switches off ESLint.',
+    ]);
+    expect(run(configs(off, {}), input)).toEqual([]);
+  });
+
+  it('one file that switches off two analyzers, or one and configures another, gives one finding', () => {
+    const shared = { configFile: 'conf/lint.yml' };
+    const both = { analyzers: { htmlhint: shared, 'clang-tidy': shared } };
+    const two = run(configs(both, both), {
+      changed: [deleted('conf/lint.yml')],
+      ranEngines: new Set<string>(),
+      texts: files({ 'conf/lint.yml': '{}' }, {}),
+    });
+    expect(messages(two)).toEqual([
+      'This change switches HTMLHint off in the scan: it deletes `conf/lint.yml`, the only configuration HTMLHint reads. This change switches clang-tidy off in the scan: it deletes `conf/lint.yml`, the only configuration clang-tidy reads.',
+    ]);
+    // A rules directory that Semgrep reads holds detekt's configuration.
+    const rules = {
+      analyzers: { detekt: { configFile: 'rules/detekt.yml' }, semgrep: { configs: ['rules/'] } },
+    };
+    const found = run(configs(rules, rules), {
+      changed: [deleted('rules/detekt.yml')],
+      ranEngines: new Set(['semgrep']),
+      analyzerFiles: new Map([['semgrep', ['rules']]]),
+      texts: files({ 'rules/detekt.yml': 'style: {}\n' }, {}),
+    });
+    expect(messages(found)).toEqual([
+      'This change switches detekt off in the scan: it deletes `rules/detekt.yml`, the only configuration detekt reads. This change edits `rules/detekt.yml`, which configures Semgrep in this scan.',
+    ]);
+    expect(found[0]?.lineHash).toBe(
+      guardIdentity('analysis-config-changed', 'rules/detekt.yml', [
+        'off:detekt',
+        'deletes:rules/detekt.yml',
+        'rules/detekt.yml',
+      ]),
+    );
+  });
+});

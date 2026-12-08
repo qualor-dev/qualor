@@ -25,6 +25,7 @@ import {
   filesLeavingScan,
   filesLeavingTriggered,
   GUARD_REPORTS_CONFIG_EDITS,
+  switchOffReads,
   type Leaving,
 } from './analysis-config';
 import { guardConfigs, repoConfigPath, testFileUnder, type GuardConfigs } from './config';
@@ -316,6 +317,14 @@ export async function allGuardFindings(
     if (c.status !== 'A' && parsedAsTests(c.from ?? c.path)) baseWanted.add(c.from ?? c.path);
     if (headNeeded(c)) headWanted.add(c.path);
   }
+  // Ruling PF43: the analyzers' configuration files, when the change may switch one off.
+  const configurationFiles = switchOffReads({
+    configs,
+    changed: changes,
+    configPath: sides.configPath,
+  });
+  for (const p of configurationFiles.base) baseWanted.add(p);
+  for (const p of configurationFiles.head) headWanted.add(p);
   const [baseTexts, headTexts] = await Promise.all([
     sides.texts('base', [...baseWanted]),
     sides.texts('head', [...headWanted]),

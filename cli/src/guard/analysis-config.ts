@@ -2,9 +2,14 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { QualorConfig, ReportFinding } from '@qualor/shared';
 import ignore from 'ignore';
-import { FLAT_CONFIGS, LEGACY_CONFIGS } from '../analyzers/eslint';
+import { FLAT_CONFIGS, isLegacyConfig, LEGACY_CONFIGS } from '../analyzers/eslint';
 import { DETEKT_CONFIG_CANDIDATES } from '../analyzers/detekt-config';
 import { STYLELINT_CONFIG_FILES } from '../analyzers/stylelint-config';
+import {
+  MAX_SWIFTLINT_CONFIG_BYTES,
+  parseSwiftlintYaml,
+  planSwiftlintConfig,
+} from '../analyzers/swiftlint-config';
 import { globMatcher } from '../discovery/discover';
 import { isIgnored, type IgnoreLayer } from '../discovery/gitignore';
 import { lineOfKey, scopeMatcher, type GuardConfigs } from './config';
@@ -43,7 +48,7 @@ export const ANALYZER_NAMES = {
   'clang-tidy': 'clang-tidy',
 } as const satisfies Record<keyof QualorConfig['analyzers'], string>;
 
-type AnalyzerId = keyof typeof ANALYZER_NAMES;
+export type AnalyzerId = keyof typeof ANALYZER_NAMES;
 const ANALYZER_IDS = Object.keys(ANALYZER_NAMES) as AnalyzerId[];
 
 export interface ConfigStatement {
@@ -107,7 +112,8 @@ const OFF_SWITCHES: { analyzer: AnalyzerId; key: string; text: string }[] = [
   { analyzer: 'roslyn', key: 'sonarAnalyzer', text: 'switches off SonarAnalyzer' },
 ];
 
-const CONFIG_FILE_ANALYZERS: AnalyzerId[] = [
+/** The analyzers with a `configFile`, whose configuration files can switch them off (PF43). */
+export const CONFIG_FILE_ANALYZERS: readonly AnalyzerId[] = [
   'eslint',
   'gitleaks',
   'stylelint',
@@ -366,7 +372,6 @@ function repoEntry(raw: string): string | null {
   return normal;
 }
 
-/** Engine id → the repository paths it loads at the base or the head (`**\/<name>` is every such file). */
 /** Analyzers whose `configFile: qualor-default` forces Qualor's own configuration. */
 const FORCES_DEFAULT: ReadonlySet<string> = new Set([
   'stylelint',
@@ -375,6 +380,19 @@ const FORCES_DEFAULT: ReadonlySet<string> = new Set([
   'clang-tidy',
 ]);
 
+/**
+ * An analyzer's `configFile`: a repository path as written, 'default' (qualor-default: Qualor's own
+ * configuration, no root file is read; only for the analyzers whose schema accepts it) or null (the
+ * root fallback).
+ */
+function configFileOf(config: QualorConfig, id: AnalyzerId): string | 'default' | null {
+  const value = analyzerSection(config, id)['configFile'];
+  if (typeof value !== 'string') return null;
+  if (value !== 'qualor-default') return value;
+  return FORCES_DEFAULT.has(id) ? 'default' : null;
+}
+
+/** Engine id → the repository paths it loads at the base or the head (`**\/<name>` is every such file). */
 export function analyzerConfigFiles(input: {
   configs: GuardConfigs;
   ranEngines: ReadonlySet<string>;
@@ -396,14 +414,7 @@ export function analyzerConfigFiles(input: {
       const entry = raw === null || raw === undefined ? null : repoEntry(raw);
       if (entry !== null) entries.add(entry);
     };
-    // A repository path, 'default' (qualor-default: Qualor's own configuration, no root file is
-    // read; only for the analyzers whose schema accepts it) or null (the root fallback).
-    const configFile = (config: QualorConfig): string | 'default' | null => {
-      const value = analyzerSection(config, id)['configFile'];
-      if (typeof value !== 'string') return null;
-      if (value !== 'qualor-default') return value;
-      return FORCES_DEFAULT.has(id) ? 'default' : null;
-    };
+    const configFile = (config: QualorConfig) => configFileOf(config, id);
     const putConfig = (own: string | 'default' | null, fallback: string) => {
       if (own !== 'default') put(own ?? fallback);
     };
@@ -487,6 +498,193 @@ export function analyzerConfigFiles(input: {
 function entryMatches(entry: string, file: string): boolean {
   if (entry.startsWith('**/')) return path.posix.basename(file) === entry.slice(3);
   return file === entry || file.startsWith(`${entry}/`);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Analyzers a change switches off (Ruling PF43)
+
+/** SwiftLint's root configuration, read when `configFile` is not set. */
+const SWIFTLINT_ROOT_CONFIG = '.swiftlint.yml';
+
+/**
+ * What an analyzer reads on one side: a configuration (`file`, or null for a root file it finds
+ * itself or its defaults), none (`file`: the missing `configFile`, or null when ESLint finds no
+ * configuration), only a legacy ESLint configuration, or a SwiftLint configuration it refuses.
+ */
+export type ConfigurationRead =
+  | { kind: 'reads'; file: string | null }
+  | { kind: 'none'; file: string | null }
+  | { kind: 'legacy'; file: string }
+  | { kind: 'refused'; file: string };
+
+/** One side's text of a path; undefined or `missing` when the file is not there. */
+type SideText = (path: string) => string | TextSkip | undefined;
+
+/** The files `configurationRead` reads on a side with this configuration. */
+export function configurationPaths(config: QualorConfig): string[] {
+  const paths = new Set<string>([
+    ...FLAT_CONFIGS,
+    ...LEGACY_CONFIGS,
+    'package.json',
+    SWIFTLINT_ROOT_CONFIG,
+  ]);
+  for (const id of CONFIG_FILE_ANALYZERS) {
+    const own = configFileOf(config, id);
+    const entry = own === null || own === 'default' ? null : repoEntry(own);
+    if (entry !== null) paths.add(entry);
+  }
+  return [...paths];
+}
+
+/**
+ * How SwiftLint takes `file`, as `loadSwiftlintConfig` does: refused when it is over 1 MiB, not
+ * UTF-8, or a YAML document that Qualor's plan refuses. A binary file cannot be judged: read.
+ */
+function swiftlintVerdict(file: string, text: string | TextSkip | undefined): ConfigurationRead {
+  if (text === 'too_large' || text === 'not_utf8') return { kind: 'refused', file };
+  if (text === undefined || TEXT_SKIPS.has(text)) return { kind: 'reads', file };
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length > MAX_SWIFTLINT_CONFIG_BYTES) return { kind: 'refused', file };
+  const parsed = parseSwiftlintYaml(bytes);
+  if ('error' in parsed) return { kind: 'refused', file };
+  const plan = planSwiftlintConfig(parsed.ok, dirOf(file), file);
+  return 'skip' in plan ? { kind: 'refused', file } : { kind: 'reads', file };
+}
+
+/**
+ * What `id` reads on one side, found as its analyzer looks for it, from that side's files. Null for
+ * an analyzer without a `configFile`, or for one outside the repository.
+ */
+export function configurationRead(
+  id: string,
+  config: QualorConfig,
+  text: SideText,
+): ConfigurationRead | null {
+  const analyzer = CONFIG_FILE_ANALYZERS.find((a) => a === id);
+  if (analyzer === undefined) return null;
+  const exists = (p: string) => {
+    const value = text(p);
+    return value !== undefined && value !== 'missing';
+  };
+  const own = configFileOf(config, analyzer);
+  if (own === 'default') return { kind: 'reads', file: null };
+  if (own !== null) {
+    const file = repoEntry(own);
+    if (file === null) return null;
+    if (!exists(file)) return { kind: 'none', file };
+    if (analyzer === 'swiftlint') return swiftlintVerdict(file, text(file));
+    const legacy = analyzer === 'eslint' && isLegacyConfig(file);
+    return legacy ? { kind: 'legacy', file } : { kind: 'reads', file };
+  }
+  if (analyzer === 'eslint') {
+    const flat = FLAT_CONFIGS.find(exists);
+    if (flat !== undefined) return { kind: 'reads', file: flat };
+    const pkgText = text('package.json');
+    const pkg = pkgText === undefined || TEXT_SKIPS.has(pkgText) ? null : parseObject(pkgText);
+    const legacy =
+      LEGACY_CONFIGS.find(exists) ??
+      (pkg !== null && Object.hasOwn(pkg, 'eslintConfig') ? 'package.json' : undefined);
+    return legacy === undefined ? { kind: 'none', file: null } : { kind: 'legacy', file: legacy };
+  }
+  if (analyzer === 'swiftlint' && exists(SWIFTLINT_ROOT_CONFIG)) {
+    return swiftlintVerdict(SWIFTLINT_ROOT_CONFIG, text(SWIFTLINT_ROOT_CONFIG));
+  }
+  return { kind: 'reads', file: null };
+}
+
+/**
+ * The files to read on each side for the switch-off statements: those of `configurationPaths`,
+ * when the change touches one of them or the configuration file. Most merge requests touch none,
+ * so the caller reads them only then.
+ */
+export function switchOffReads(input: {
+  configs: GuardConfigs;
+  changed: readonly GuardChange[];
+  configPath: string;
+}): { base: string[]; head: string[] } {
+  const head = input.configs.head.config;
+  const reads = {
+    base: configurationPaths(input.configs.base?.config ?? head),
+    head: configurationPaths(head),
+  };
+  const watched = new Set([...reads.base, ...reads.head, input.configPath]);
+  const touched = input.changed.some(
+    (c) => watched.has(c.path) || (c.from !== null && watched.has(c.from)),
+  );
+  return touched ? reads : { base: [], head: [] };
+}
+
+/** A statement about one file: its sentence and the names it adds to the finding's identity. */
+interface FileStatement {
+  file: string;
+  line: number | null;
+  text: string;
+  names: string[];
+}
+
+/**
+ * The analyzers the change switches off: each one the scan skipped whose configuration existed at
+ * the merge base, when the change deletes the only configuration it reads, leaves ESLint only a
+ * legacy one, or leaves SwiftLint one it refuses.
+ */
+function switchOffStatements(input: {
+  configs: GuardConfigs;
+  changed: readonly GuardChange[];
+  ranEngines: ReadonlySet<string>;
+  texts: { base: Texts; head: Texts };
+  configPath: string;
+}): FileStatement[] {
+  if (switchOffReads(input).head.length === 0) return [];
+  const head = input.configs.head.config;
+  const base = input.configs.base?.config ?? head;
+  // The paths the change deletes or renames away.
+  const gone = new Set(
+    input.changed.flatMap((c) => {
+      if (c.status === 'D') return [c.path];
+      return c.status === 'R' && c.from !== null ? [c.from] : [];
+    }),
+  );
+  const found: FileStatement[] = [];
+  for (const id of CONFIG_FILE_ANALYZERS) {
+    if (input.ranEngines.has(id)) continue;
+    // Off at the merge base already, or switched off in qualor.yml, which says so itself.
+    if (base.analyzers[id].enabled === false || head.analyzers[id].enabled === false) continue;
+    const before = configurationRead(id, base, (p) => input.texts.base.get(p));
+    const after = configurationRead(id, head, (p) => input.texts.head.get(p));
+    if (before === null || after === null) continue;
+    const name = ANALYZER_NAMES[id];
+    const off = `This change switches ${name} off in the scan:`;
+    const read = before.kind === 'reads' || before.kind === 'legacy';
+    const deleted = after.kind === 'none' ? (after.file ?? before.file) : null;
+    if (read && deleted !== null && gone.has(deleted)) {
+      found.push({
+        file: deleted,
+        line: null,
+        text: `${off} it deletes ${bt(deleted)}, the only configuration ${name} reads.`,
+        names: [`off:${id}`, `deletes:${deleted}`],
+      });
+    } else if (
+      after.kind === 'legacy' &&
+      before.kind === 'reads' &&
+      before.file !== null &&
+      gone.has(before.file)
+    ) {
+      found.push({
+        file: before.file,
+        line: null,
+        text: `${off} it deletes ${bt(before.file)} and leaves only ${bt(after.file)}, which ${name} does not read.`,
+        names: [`off:${id}`, `deletes:${before.file}`, `leaves:${after.file}`],
+      });
+    } else if (after.kind === 'refused' && before.kind === 'reads') {
+      found.push({
+        file: after.file,
+        line: 1,
+        text: `${off} ${name} refuses ${bt(after.file)} as the change leaves it.`,
+        names: [`off:${id}`, `refuses:${after.file}`],
+      });
+    }
+  }
+  return found;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -701,7 +899,20 @@ export function analysisConfigFindings(input: {
     }
   }
 
-  // Edited analyzer files
+  // Analyzers the change switches off (Ruling PF43), then edited analyzer files: one finding per
+  // file, which joins the statements about it.
+  const byFile = new Map<string, Omit<FileStatement, 'file' | 'text'> & { texts: string[] }>();
+  const add = (s: FileStatement) => {
+    const known = byFile.get(s.file);
+    if (known === undefined) {
+      byFile.set(s.file, { line: s.line, texts: [s.text], names: [...s.names] });
+      return;
+    }
+    known.line ??= s.line;
+    known.texts.push(s.text);
+    known.names.push(...s.names);
+  };
+  for (const s of switchOffStatements(input)) add(s);
   if (input.reportEdits) {
     const editedKeys = new Set(
       ANALYZER_IDS.filter((id) => {
@@ -724,12 +935,13 @@ export function analysisConfigFindings(input: {
       });
       if (ids.length === 0) continue;
       const packageOnly = change.path === 'package.json' && ids.every((id) => id in PACKAGE_KEYS);
-      const message = packageOnly
+      const text = packageOnly
         ? `This change edits the ${sentenceNames(ids)} configuration in ${bt('package.json')}, which ${sentenceNames(ids)} ${ids.length === 1 ? 'uses' : 'use'} in this scan.`
         : `This change edits ${bt(change.path)}, which configures ${sentenceNames(ids)} in this scan.`;
-      emit(change.path, 1, message, [change.path]);
+      add({ file: change.path, line: 1, text, names: [change.path] });
     }
   }
+  for (const [file, s] of byFile) emit(file, s.line, s.texts.join(' '), s.names);
   return findings;
 }
 
