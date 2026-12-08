@@ -146,6 +146,19 @@ function readTrace(
 }
 
 /**
+ * What `accept` answers for a trace that was read (or not): `true`, or what to tell the model. An
+ * answer that did not read has no words of its own: blank text makes the conversation use its
+ * generic retry text.
+ */
+function acceptTrace(read: ParsedTrace | undefined, order: readonly string[]): true | string {
+  if (read === undefined) return '';
+  const missing = order.filter((id) => !read.rows.has(id));
+  return missing.length === 0
+    ? true
+    : `Your answer has no row for these requirements: ${missing.join(', ')}. Answer again with one row for each requirement, in the required JSON.`;
+}
+
+/**
  * One `task-trace` conversation: where the merge request does each requirement and which test
  * proves it. An answer that misses requirements is asked for once more, naming the missing ids; if
  * a second answer is refused, the latest one that parsed is kept and its missing requirements are
@@ -170,12 +183,8 @@ export async function traceRequirements(input: {
     tokenBudget: input.tokenBudget,
     accept: (text) => {
       const read = readTrace(text, ids, providerKey);
-      if (read === undefined) return false;
-      kept.latest = read;
-      const missing = order.filter((id) => !read.rows.has(id));
-      return missing.length === 0
-        ? true
-        : `Your answer has no row for these requirements: ${missing.join(', ')}. Answer again with one row for each requirement, in the required JSON.`;
+      if (read !== undefined) kept.latest = read;
+      return acceptTrace(read, order);
     },
     deadline: input.deadline,
   });
