@@ -94,6 +94,10 @@ const findingsIntro = (request: string): string[] => [
 const location = (path: string, line: number): string =>
   Number.isSafeInteger(line) && line > 0 ? `${path}:${line}` : path;
 
+/** A path, and its line when there is one. */
+const placeOf = (path: string, line: number | null): string =>
+  line === null ? path : location(path, line);
+
 /** The lines of a body under its item, indented. */
 const indented = (body: string): string[] =>
   body === '' ? [] : body.split('\n').map((line) => (line === '' ? '' : `   ${line}`));
@@ -104,10 +108,7 @@ const indented = (body: string): string[] =>
  * cleaned (`plainProse`), the place not code-spanned.
  */
 function rowItem(row: PromptRow, index: number): string[] {
-  const where =
-    row.path === null
-      ? ''
-      : plainValue(row.line === null ? row.path : location(row.path, row.line), MAX_PATH_CHARS);
+  const where = row.path === null ? '' : plainValue(placeOf(row.path, row.line), MAX_PATH_CHARS);
   const text = plainProse(row.text, { maxChars: REQUIREMENT_CHARS, maxLines: 1 });
   const reason = plainProse(row.reason ?? '', {
     maxChars: PROMPT_BODY_CHARS,
