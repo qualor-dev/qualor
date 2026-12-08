@@ -10,7 +10,7 @@ import { ROW_STATUSES } from './stored';
  */
 
 /** The version of these prompts, kept on every row of a task check's calls. */
-export const TASK_CHECK_PROMPT_VERSION = 'task-check-2';
+export const TASK_CHECK_PROMPT_VERSION = 'task-check-3';
 
 /** What the model may answer, at most: the numbers the prompts name and the answers are cut to. */
 const MAX_REQUIREMENTS = 20;
@@ -33,7 +33,7 @@ export const REQUIREMENTS_PROMPT = [
   'Qualor task check: requirements',
   'You read the task that a merge request is meant to finish, or the merge request description when no task is linked, and list what the change must do. Qualor, a code analysis server, then checks the change against your list.',
   'The first message holds one JSON object between two marker lines, with the keys title, text and source: the task (source "task") or the merge request description (source "description").',
-  'A requirement is behaviour the change must have, stated in the text or clearly implied by it: something a reader can look for in the code and in the tests. Background, motivation, discussion, status notes, questions, links and wishes for later are not requirements. Take each requirement once, in the order the text gives them. Each item of a list (a checkbox, a numbered criterion, a rule) is one requirement, and so is each sentence of running text that asks for something, even when it asks for two or more things: never split one into several requirements, and never give two requirements the same passage.',
+  'A requirement is behaviour the change must have, stated in the text or clearly implied by it: something a reader can look for in the code and in the tests. Background, motivation, discussion, status notes, questions, links and wishes for later are not requirements. When the text lists what the change must do (a checklist, acceptance criteria, numbered rules), the requirements come from that list. The text around such a list explains it: an introduction or a user story that the list spells out, definitions of terms, examples and risks are not requirements of their own, and a sentence outside the list is one only when it asks for something the list leaves out. Take each requirement once, in the order the text gives them. Each item of a list (a checkbox, a numbered criterion, a rule) is one requirement, and so is each sentence of running text that asks for something, even when it asks for two or more things: never split one into several requirements, and never give two requirements the same passage.',
   rules(
     UNTRUSTED,
     '- Take the requirements from the text alone. Do not invent a requirement that nothing in it asks for, and do not add the ones a good change would have anyway.',

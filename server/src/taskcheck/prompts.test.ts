@@ -44,6 +44,15 @@ describe('the prompts of a task check', () => {
     );
   });
 
+  it('the requirements prompt takes them from the list of a task that has one', () => {
+    // Tuned on the eval set (TC-6 Task 4): a user story, an introduction or a definition next to a
+    // list of criteria gave a requirement of its own that repeated what the list asks for.
+    expect(REQUIREMENTS_PROMPT).toContain('the requirements come from that list');
+    expect(REQUIREMENTS_PROMPT).toContain(
+      'a sentence outside the list is one only when it asks for something the list leaves out',
+    );
+  });
+
   it('no prompt or user text mentions coverage', () => {
     const nonce = newNonce();
     const all = [
