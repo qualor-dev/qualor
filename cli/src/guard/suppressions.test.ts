@@ -9,6 +9,7 @@ import {
   listBefore,
   markersByLine,
   markersIn,
+  narrowings,
   proseMarkers,
   reachOf,
   suppressionFinding,
@@ -58,7 +59,7 @@ describe('suppressionFinding', () => {
     });
   });
 
-  it('a moved comment gives nothing; two added copies of one marker are counted', async () => {
+  it('a comment the file keeps is not added; two added copies of one marker are counted', async () => {
     const base = lines('// @ts-ignore', 'a();', 'b();');
     expect(await compare('typescript', base, lines('a();', '// @ts-ignore', 'b();'))).toBeNull();
     const two = await compare(
@@ -1320,5 +1321,73 @@ describe('what an edited marker hides (Rulings PF29, PF31, PF37)', () => {
     expect(at(6, 4)).toBeUndefined();
     expect(at(6, 7)).toBeUndefined();
     expect(lineBefore('ab', { startIndex: 1, startPosition: { row: 0, column: 1 } })).toBe('a');
+  });
+});
+
+describe('markers kept on an edited line or moved (Ruling PF47)', () => {
+  const marker = (
+    text: string,
+    line: number,
+    kind: Marker['kind'] = 'comment',
+    hides: Marker['hides'] = 'findings',
+  ): Marker => ({ text, line, kind, hides, before: '' });
+
+  it('a marker kept on an edited line, or moved onto another line, has its own statement', () => {
+    const edited = suppressionFinding('src/a.ts', [], known, {
+      edited: [marker('gitleaks:allow', 2, 'line')],
+    });
+    expect(edited).toMatchObject({
+      ruleId: 'suppression-added',
+      location: { path: 'src/a.ts', startLine: 2 },
+      message: 'This change edits a line that a marker hides findings: `gitleaks:allow`.',
+    });
+    const moved = suppressionFinding('src/a.ts', [], known, { moved: [marker('noqa', 4)] });
+    expect(moved?.message).toBe(
+      'This change moves a comment that hides findings onto another line: `noqa`.',
+    );
+    const cover = suppressionFinding('src/a.ts', [], known, {
+      edited: [marker('pragma: no cover', 1, 'comment', 'coverage')],
+    });
+    expect(cover?.message).toBe(
+      'This change edits a line that a comment hides lines from coverage: `pragma: no cover`.',
+    );
+    expect(suppressionFinding('src/a.ts', [], known, { edited: [], moved: [] })).toBeNull();
+  });
+
+  it('one finding holds a statement per change, at the first marker of the first statement', () => {
+    const finding = suppressionFinding('src/a.ts', [marker('NOSONAR', 7)], known, {
+      edited: [marker('noqa', 2), marker('noqa', 5)],
+      moved: [marker('gitleaks:allow', 9, 'line')],
+    });
+    expect(finding).toMatchObject({
+      location: { path: 'src/a.ts', startLine: 7 },
+      message:
+        'This change adds a comment that hides findings: `NOSONAR`. This change edits lines that 2 markers hide findings: `noqa` (2). This change moves a marker that hides findings onto another line: `gitleaks:allow`.',
+    });
+    const two = suppressionFinding('src/a.ts', [], known, {
+      moved: [marker('noqa', 3), marker('NOSONAR', 8)],
+    });
+    expect(two?.message).toBe(
+      'This change moves 2 markers that hide findings onto other lines: `noqa` and `NOSONAR`.',
+    );
+    expect(two?.location?.startLine).toBe(3);
+  });
+
+  it('the identity tells an added marker from one kept on an edited line or moved, not by line', () => {
+    const added = suppressionFinding('src/a.ts', [marker('noqa', 2)], known);
+    const edited = suppressionFinding('src/a.ts', [], known, { edited: [marker('noqa', 2)] });
+    const moved = suppressionFinding('src/a.ts', [], known, { moved: [marker('noqa', 2)] });
+    expect(new Set([added?.lineHash, edited?.lineHash, moved?.lineHash]).size).toBe(3);
+    const lower = suppressionFinding('src/a.ts', [], known, { edited: [marker('noqa', 9)] });
+    expect(lower?.lineHash).toBe(edited?.lineHash);
+  });
+
+  it('pairs each gained marker with the removed marker that covers it in place', () => {
+    const hunk = { oldStart: 4, oldCount: 1, newStart: 4, newCount: 2 };
+    const was = marker('nolint:errcheck,gosec', 4);
+    const narrower = marker('nolint:errcheck', 4);
+    expect(narrowings([marker('nolint:gosec', 5), narrower], [was], [hunk])).toEqual(
+      new Map([[narrower, was]]),
+    );
   });
 });

@@ -31,22 +31,19 @@ import {
 import { guardConfigs, repoConfigPath, testFileUnder, type GuardConfigs } from './config';
 import { GUARD_RULES, isLeftOut } from './findings';
 import {
-  addedAtHead,
   readGuardChanges,
   readTextsAt,
   readWorkingText,
   regularFilesAt,
   removalHunks,
-  removedAtBase,
 } from './git';
+import { diffMatters, markerChanges, type MarkerChanges, type MarkerSide } from './marker-changes';
 import {
-  addedMarkers,
   isProse,
   markersByLine,
   markersIn,
   proseMarkers,
   suppressionFinding,
-  withoutNarrowed,
   type Marker,
 } from './suppressions';
 import { deletionReported, testFindings, type TestFileChange, type TestSide } from './test-rules';
@@ -200,21 +197,23 @@ function markersOf(parsers: Parsers, filePath: string, text: string): Marker[] {
   return parsed ?? markersByLine(filePath, text);
 }
 
-/** One changed file's markers: both sides, and those the change adds. */
+/** One changed file's markers: both sides, and what the change does to them. */
 interface MarkerChange {
   change: GuardChange;
-  base: Marker[];
-  head: Marker[];
-  added: Marker[];
+  base: MarkerSide;
+  head: MarkerSide;
+  found: MarkerChanges;
 }
 
 /**
  * The suppression findings of the changed files of the scan (Rulings PF17, PF20, PF31, PF32, PF34,
- * PF37, PF38, PF40). A file gains the markers its head has more of than its base. When the base
- * already holds a marker's text, the file's diff decides which copies the change wrote. A gained
- * marker is not new when the same place of the same hunk, with the same text before the marker,
- * removes a marker that hides all it hides. A marker moved into another file is new, unless git
- * pairs the two files as a rename: then the file is compared with its old path.
+ * PF37, PF38, PF40, PF47). A file gains the markers its head has more of than its base. When the
+ * base already holds a marker's text, the file's diff decides which copies the change wrote. A
+ * gained marker is not new when the same place of the same hunk, with the same text before the
+ * marker, removes a marker that hides all it hides. A marker that hides one line is also reported
+ * when the change edits that line or moves the marker within the file. A marker moved into another
+ * file is new, unless git pairs the two files as a rename: then the file is compared with its old
+ * path.
  */
 async function suppressionFindings(
   sides: GuardSides,
@@ -230,18 +229,13 @@ async function suppressionFindings(
     const headText = o.headTexts.get(change.path);
     if (baseText === undefined || headText === undefined) continue;
     if (isSkip(baseText) || isSkip(headText)) continue;
-    const base = markersOf(parsers, basePath, baseText);
-    const head = markersOf(parsers, change.path, headText);
-    files.push({ change, base, head, added: addedMarkers(base, head) });
+    const base = { text: baseText, markers: markersOf(parsers, basePath, baseText) };
+    const head = { text: headText, markers: markersOf(parsers, change.path, headText) };
+    files.push({ change, base, head, found: markerChanges(base, head) });
   }
 
-  // The diff only of the files that gain a marker whose text the base already holds, or that gain
-  // and lose markers, which may be one marker edited.
-  const diffed = files.filter((f) => {
-    if (f.added.length === 0) return false;
-    const texts = new Set(f.base.map((m) => m.text));
-    return f.added.some((m) => texts.has(m.text)) || addedMarkers(f.head, f.base).length > 0;
-  });
+  // The diff only of the files where it can change what was found (`diffMatters`).
+  const diffed = files.filter((f) => diffMatters(f.found, f.base.markers));
   if (diffed.length > 0) {
     const hunks = await sides.hunks(
       diffed.flatMap(({ change }) =>
@@ -250,13 +244,16 @@ async function suppressionFindings(
     );
     for (const f of diffed) {
       const fileHunks = hunks.get(f.change.path);
-      if (fileHunks === undefined) continue;
-      const added = addedMarkers(f.base, f.head, (line) => addedAtHead(fileHunks, line));
-      const lost = addedMarkers(f.head, f.base, (line) => removedAtBase(fileHunks, line));
-      f.added = withoutNarrowed(added, lost, fileHunks);
+      if (fileHunks !== undefined) f.found = markerChanges(f.base, f.head, fileHunks);
     }
   }
-  return files.flatMap((f) => suppressionFinding(f.change.path, f.added, sides.headFiles) ?? []);
+  return files.flatMap(
+    (f) =>
+      suppressionFinding(f.change.path, f.found.added, sides.headFiles, {
+        edited: f.found.edited,
+        moved: f.found.moved,
+      }) ?? [],
+  );
 }
 
 function skipWarnings(side: 'base' | 'head', texts: Texts): NormalizeWarning[] {

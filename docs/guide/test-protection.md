@@ -86,7 +86,8 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
   there documents a tool and hides nothing.
 - A marker is its text from the keyword to the end of the comment or to the next marker, with blanks
   collapsed. A `gitleaks:allow` marker is those words alone, since Gitleaks reads nothing after
-  them. The rule counts the markers a file gains, so a comment that moves within a file is not new.
+  them. The rule counts the markers a file gains, so a marker that moves within a file is not new,
+  unless it hides one line ([Markers that hide one line](#markers-that-hide-one-line)).
 - A `noqa` marker starts at a `ruff:` or `flake8:` right before it. A C# attribute is written with
   its list's target, as `[assembly: SuppressMessage(…)]`. So adding a prefix or a target to a
   marker gives a new marker.
@@ -138,6 +139,38 @@ The engine is `guard`, shown as **Test protection**. Its three rules all have th
 - When a file gains a copy of a marker it already had, the issue points at a copy on a line the
   change added, not at an older one.
 - A message shows the first 80 characters of each marker.
+
+#### Markers that hide one line
+
+A marker that hides one line is also reported when the change edits that line, or moves the marker
+onto another line of the file.
+
+| Marker | Line it hides |
+|---|---|
+| `gitleaks:allow`, `noqa`, `NOSONAR`, `NOPMD`, `NOLINT`, `eslint-disable-line`, `stylelint-disable-line`, `@phpstan-ignore-line`, `swiftlint:disable:this` | its own line |
+| `nosec`, `nolint`, `type: ignore`, `rubocop:disable`, `rubocop:todo` | its own line, after code there |
+| `pragma: no cover` | its own line, after a statement that opens no block |
+| `eslint-disable-next-line`, `stylelint-disable-next-line`, `NOLINTNEXTLINE`, `@ts-ignore`, `@ts-expect-error`, `@phpstan-ignore-next-line`, `swiftlint:disable:next` | the next line that holds code |
+| `nosemgrep`, `ast-grep-ignore`, `cppcheck-suppress`, `@phpstan-ignore` | its own line after code, else the next line that holds code |
+
+- **Edited**: the marker stays in place, and the code of the line it hides changes. "This change
+  edits a line that a marker hides findings: `gitleaks:allow`."
+- **Moved**: the marker leaves its line and hides other code elsewhere in the file. "This change
+  moves a comment that hides findings onto another line: `noqa`."
+- The code of a line is the line without its markers and their comment delimiters, with blanks
+  collapsed. So a change of blanks alone edits nothing.
+- The same marker over the same code is never reported, however far the change shifts it.
+- In place means the marker's line is unchanged, or its old and new line are in the same block of
+  changed lines. Copies of one marker in one block pair in line order.
+- A marker narrowed in place over code the change edits is edited too:
+  `// eslint-disable-next-line no-console, no-alert` to `// eslint-disable-next-line no-console`.
+- The next line that holds code is the first line after the marker's comment that is neither blank
+  nor a `//` comment, as TypeScript reads `@ts-ignore`.
+- A marker of the table in another place reaches more than one line, such as `//nolint` alone on
+  its line or `# pragma: no cover` after `if x:`. Like every marker the table does not list, it is
+  compared by its text alone.
+- One issue holds the statements of its file: "This change adds a comment that hides findings:
+  `NOSONAR`. This change edits a line that a comment hides findings: `noqa: E501`."
 
 ### The analysis
 
@@ -394,13 +427,15 @@ paths of the merge base and of the head both count, so a renamed or deleted file
 - A comment that ends a range is not a marker: `eslint-enable`, `stylelint-enable`, `NOLINTEND`,
   `rubocop:enable`, `swiftlint:enable`, `#pragma warning restore`. Removing one, or moving it
   further down, widens what a marker hides, and it is not reported.
-- A suppression that keeps its words is not new when it moves within a file, even when its new
-  place reaches more. Examples: a `//nolint` moved from the end of a line to a line of its own, and
-  a range-opening comment moved up. Every `gitleaks:allow` has the same text, so one moved within a
-  file is not new.
-- Code edited under a marker that stays is not reported, since the marker is not new. This
-  includes the marker's own line. A line that keeps its `# noqa`, `// eslint-disable-line` or
-  `gitleaks:allow` while its code changes is not reported.
+- A suppression that keeps its words is not new when it moves within a file to a place that reaches
+  more than one line. Examples: a `//nolint` moved from the end of a line to a line of its own, and
+  a range-opening comment moved up.
+- Code edited under a marker that stays and reaches more than one line is not reported, since the
+  marker is not new. Examples: a block under `/* eslint-disable */`, a method under
+  `@SuppressWarnings`.
+- An accepted edit of a line that a marker hides stays accepted when a later push edits that line
+  again. So does an accepted move when the marker moves again. The finding names the marker, not
+  its line.
 - A directive that was dormant and is turned on without changing its own words is not seen.
   Examples: `// note: eslint-disable-next-line x` to `// eslint-disable-next-line x`, and Go
   `// nosec` to `// #nosec`.

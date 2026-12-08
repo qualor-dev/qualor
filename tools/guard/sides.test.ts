@@ -218,6 +218,40 @@ describe('sidesAtCommits', () => {
     const { findings } = await guardFindings(sides, await testParsers());
     expect(findings.map((f) => f.ruleId)).toEqual(['test-skipped']);
   });
+
+  it('a marker that hides one line, kept on an edited line, moved or shifted, gives the same statements in a replay and a scan (Ruling PF47)', async () => {
+    const root = tmp();
+    initRepo(root);
+    const config = (token: string) => `import os\n\nTOKEN = "${token}"  # gitleaks:allow\n`;
+    const names = (first: string, last: string) =>
+      `import os\n\nPATH = os.sep${first}\nSEP = "/"\nNAME = "demo"${last}\n`;
+    const run = (top: string, indent: string) =>
+      `${top}export function run(): void {\n${indent}// eslint-disable-next-line no-console\n${indent}console.log('x');\n}\n`;
+    writeTree(root, {
+      'src/config.py': config('placeholder'),
+      'src/names.py': names('  # noqa: E501', ''),
+      'src/run.ts': run('', '  '),
+    });
+    const base = commitAll(root, 'base');
+    writeTree(root, {
+      'src/config.py': config('changed'),
+      'src/names.py': names('', '  # noqa: E501'),
+      // One line down and indented further: the same marker over the same code.
+      'src/run.ts': run('const level = 1;\n', '    '),
+    });
+    const head = commitAll(root, 'head');
+
+    const { replayed, scan } = await replayAndScan(root, { base, head }, { version: 1 });
+    expect(
+      [...replayed]
+        .sort(byRuleAndPath)
+        .map((f) => `${f.location?.path}:${f.location?.startLine} ${f.message}`),
+    ).toEqual([
+      'src/config.py:3 This change edits a line that a marker hides findings: `gitleaks:allow`.',
+      'src/names.py:5 This change moves a comment that hides findings onto another line: `noqa: E501`.',
+    ]);
+    expect([...replayed].sort(byRuleAndPath)).toEqual([...scan].sort(byRuleAndPath));
+  });
 });
 
 describe('the gitleaks files of a replay', () => {

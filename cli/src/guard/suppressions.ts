@@ -51,7 +51,7 @@ export const isProse = (filePath: string): boolean => PROSE.test(filePath);
  * Rulings PF25, PF41: Gitleaks scans every file and skips a finding on any line that holds these
  * words, also inside a longer word or a string. It ignores `gitleaks: allow`, with a blank.
  */
-const ALLOW = 'gitleaks:allow';
+export const ALLOW = 'gitleaks:allow';
 
 /** Comment keywords from the tools' own documentation, as written there: case matters, blanks do not. */
 const COMMENT_KEYWORDS: ReadonlyArray<readonly [string, Marker['hides']]> = [
@@ -173,7 +173,7 @@ const COMMENT_PATTERN = new RegExp(
 const CLOSERS = /\*\/|-->/g;
 
 /** The text with every blank run collapsed to one space, trimmed. */
-function normalized(value: string): string {
+export function normalized(value: string): string {
   return value.replace(/\s+/g, ' ').trim();
 }
 
@@ -851,76 +851,136 @@ export function covers(old: Reach, edited: Reach): boolean {
 const comparedKind = (kind: Marker['kind']): Marker['kind'] => (kind === 'line' ? 'comment' : kind);
 
 /**
- * Rulings PF31, PF32, PF37, PF38: the gained markers left once each removed marker covers, one for
- * one in line order, the gained marker of its kind at its place that hides nothing new. The place
- * is the same hunk and the same offset from its start (the removed marker in the old lines, the
- * gained one in the new lines), with the same text before each (`Marker.before`). Without hunks,
- * nothing is covered.
+ * Rulings PF31, PF32, PF37, PF38: each gained marker that a removed marker covers, with that
+ * removed marker. One for one in line order, a removed marker covers the gained marker of its kind
+ * at its place that hides nothing new. The place is the same hunk and the same offset from its
+ * start (the removed marker in the old lines, the gained one in the new lines), with the same text
+ * before each (`Marker.before`). Without hunks, nothing is covered.
  */
+export function narrowings(
+  added: readonly Marker[],
+  lost: readonly Marker[],
+  hunks: readonly Hunk[],
+): Map<Marker, Marker> {
+  const removed = [...lost].sort((a, b) => a.line - b.line);
+  const pairs = new Map<Marker, Marker>();
+  const used = new Set<Marker>();
+  const inNew = (line: number, h: Hunk) => line >= h.newStart && line < h.newStart + h.newCount;
+  for (const marker of [...added].sort((a, b) => a.line - b.line)) {
+    const edited = reachOf(marker);
+    const hunk = hunks.find((h) => inNew(marker.line, h));
+    if (edited === null || hunk === undefined) continue;
+    // The old line at the gained marker's offset, when the hunk's old lines reach that far.
+    const line = hunk.oldStart + (marker.line - hunk.newStart);
+    if (line >= hunk.oldStart + hunk.oldCount) continue;
+    const old = removed.find((m) => {
+      if (used.has(m) || m.line !== line) return false;
+      if (comparedKind(m.kind) !== comparedKind(marker.kind)) return false;
+      // Rulings PF37, PF38: what a marker reaches can also depend on what precedes it: code, the
+      // comment opener, words before it in its comment, an `assembly:` target, also on an
+      // earlier line of its comment or attribute list. Character for character; a marker whose
+      // place is not known is not covered.
+      if (m.before === undefined || m.before !== marker.before) return false;
+      const was = reachOf(m);
+      return was !== null && covers(was, edited);
+    });
+    if (old === undefined) continue;
+    used.add(old);
+    pairs.set(marker, old);
+  }
+  return pairs;
+}
+
+/** The gained markers, in line order, that no removed marker covers (`narrowings`). */
 export function withoutNarrowed(
   added: readonly Marker[],
   lost: readonly Marker[],
   hunks: readonly Hunk[],
 ): Marker[] {
-  const removed = [...lost].sort((a, b) => a.line - b.line);
-  const used = new Set<Marker>();
-  const inNew = (line: number, h: Hunk) => line >= h.newStart && line < h.newStart + h.newCount;
-  return [...added]
-    .sort((a, b) => a.line - b.line)
-    .filter((marker) => {
-      const edited = reachOf(marker);
-      const hunk = hunks.find((h) => inNew(marker.line, h));
-      if (edited === null || hunk === undefined) return true;
-      // The old line at the gained marker's offset, when the hunk's old lines reach that far.
-      const line = hunk.oldStart + (marker.line - hunk.newStart);
-      if (line >= hunk.oldStart + hunk.oldCount) return true;
-      const old = removed.find((m) => {
-        if (used.has(m) || m.line !== line) return false;
-        if (comparedKind(m.kind) !== comparedKind(marker.kind)) return false;
-        // Rulings PF37, PF38: what a marker reaches can also depend on what precedes it: code, the
-        // comment opener, words before it in its comment, an `assembly:` target, also on an
-        // earlier line of its comment or attribute list. Character for character; a marker whose
-        // place is not known is not covered.
-        if (m.before === undefined || m.before !== marker.before) return false;
-        const was = reachOf(m);
-        return was !== null && covers(was, edited);
-      });
-      if (old === undefined) return true;
-      used.add(old);
-      return false;
-    });
+  const narrowed = narrowings(added, lost, hunks);
+  return [...added].sort((a, b) => a.line - b.line).filter((marker) => !narrowed.has(marker));
 }
 
-/** The finding of the markers a file gains, in head order; null when it gains none. */
+/**
+ * Ruling PF47: the markers a change keeps that hide one line each. `edited` stay in place over code
+ * the change edits; `moved` hide other code on another line of the file.
+ */
+export interface KeptMarkers {
+  edited?: readonly Marker[];
+  moved?: readonly Marker[];
+}
+
+type Change = 'adds' | 'edits' | 'moves';
+
+/** One statement of a finding: what the change does to these markers, in head order. */
+function statement(change: Change, markers: readonly [Marker, ...Marker[]]): string {
+  const [first] = markers;
+  const where = object(new Set(markers.map((marker) => marker.hides)));
+  if (markers.length === 1) {
+    const noun = NOUNS[first.kind];
+    const text = `\`${shown(first.text)}\``;
+    return {
+      adds: `This change adds ${noun} that hides ${where}: ${text}.`,
+      edits: `This change edits a line that ${noun} hides ${where}: ${text}.`,
+      moves: `This change moves ${noun} that hides ${where} onto another line: ${text}.`,
+    }[change];
+  }
+  // The message shows each text cut to MAX_TEXT; the identity uses all of it.
+  const counts = new Map<string, number>();
+  for (const marker of markers) {
+    const text = shown(marker.text);
+    counts.set(text, (counts.get(text) ?? 0) + 1);
+  }
+  const list = listed(
+    [...counts.keys()],
+    (text) => `\`${text}\`${(counts.get(text) as number) > 1 ? ` (${counts.get(text)})` : ''}`,
+  );
+  const n = markers.length;
+  return {
+    adds: `This change adds ${n} markers that hide ${where}: ${list}.`,
+    edits: `This change edits lines that ${n} markers hide ${where}: ${list}.`,
+    moves: `This change moves ${n} markers that hide ${where} onto other lines: ${list}.`,
+  }[change];
+}
+
+/**
+ * Ruling PF47: a name per marker for the identity. A kept marker's name says what the change did
+ * to it, so an accepted added marker does not cover one kept on an edited line, nor one moved.
+ */
+const NAMED: Record<Change, (text: string) => string> = {
+  adds: (text) => text,
+  edits: (text) => `edited: ${text}`,
+  moves: (text) => `moved: ${text}`,
+};
+
+/**
+ * The finding of the markers a file gains, keeps on a line the change edits, or moves onto another
+ * line (Ruling PF47), each list in head order; null when there are none. It holds one statement per
+ * list and points at the first marker of the first statement.
+ */
 export function suppressionFinding(
   path: string,
   added: readonly Marker[],
   knownPaths: ReadonlySet<string>,
+  kept: KeptMarkers = {},
 ): ReportFinding | null {
-  const first = added[0];
-  if (first === undefined) return null;
-
-  // The message shows each text cut to MAX_TEXT; the identity uses all of it.
-  const counts = new Map<string, number>();
-  for (const marker of added) {
-    const text = shown(marker.text);
-    counts.set(text, (counts.get(text) ?? 0) + 1);
-  }
-  const where = object(new Set(added.map((marker) => marker.hides)));
-  const message =
-    added.length === 1
-      ? `This change adds ${NOUNS[first.kind]} that hides ${where}: \`${shown(first.text)}\`.`
-      : `This change adds ${added.length} markers that hide ${where}: ${listed(
-          [...counts.keys()],
-          (text) =>
-            `\`${text}\`${(counts.get(text) as number) > 1 ? ` (${counts.get(text)})` : ''}`,
-        )}.`;
+  const lists: [Change, readonly Marker[]][] = [
+    ['adds', added],
+    ['edits', kept.edited ?? []],
+    ['moves', kept.moved ?? []],
+  ];
+  const parts = lists.flatMap(([change, markers]) => {
+    const [first, ...rest] = markers;
+    return first === undefined ? [] : [{ change, markers: [first, ...rest] as const }];
+  });
+  const lead = parts[0];
+  if (lead === undefined) return null;
   return guardFinding({
     ruleId: 'suppression-added',
     path,
-    line: first.line,
-    message,
-    names: added.map((marker) => marker.text),
+    line: lead.markers[0].line,
+    message: parts.map((p) => statement(p.change, p.markers)).join(' '),
+    names: parts.flatMap((p) => p.markers.map((marker) => NAMED[p.change](marker.text))),
     knownPaths,
   });
 }

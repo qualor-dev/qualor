@@ -187,6 +187,26 @@ function sides(
   };
 }
 
+/** Sides of modified files, each a base and a head text, with `-U0` hunks from git itself. */
+function edited(files: Record<string, readonly string[]>): GuardSides {
+  const root = tmp();
+  initRepo(root);
+  const side = (i: 0 | 1) =>
+    Object.fromEntries(Object.entries(files).map(([p, texts]) => [p, texts[i] ?? '']));
+  writeTree(root, side(0));
+  const base = commitAll(root, 'base');
+  writeTree(root, side(1));
+  const head = commitAll(root, 'head');
+  const git = createGit(root, GIT_TEST_ENV);
+  return sides({
+    changes: Object.keys(files).map((p) => ({ status: 'M' as const, path: p, from: null })),
+    headFiles: new Set(Object.keys(files)),
+    base: side(0),
+    head: side(1),
+    hunks: (paths) => removalHunks(git, base, head, paths),
+  });
+}
+
 describe('guardFindings', () => {
   it('a renamed file whose suppression comment moved with it gives no suppression-added finding', async () => {
     const change: GuardChange = { status: 'R', path: 'src/b.ts', from: 'src/a.ts' };
@@ -826,20 +846,20 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
     },
   );
 
-  it('a prose line whose words around a kept gitleaks:allow change hides nothing new (Ruling PF41)', async () => {
+  it('a prose line whose words around a kept gitleaks:allow change is a line it hides, edited (Rulings PF41, PF47)', async () => {
     const file = 'docs/setup.md';
-    const result = await guardFindings(
-      sides({
-        changes: [{ status: 'M', path: file, from: null }],
-        headFiles: new Set([file]),
-        base: { [file]: rows('Sample settings', allow) },
-        head: {
-          [file]: rows('Sample settings', 'In short: gitleaks:allow keeps a sample line out.'),
-        },
+    const edit = [
+      rows('Sample settings', allow),
+      rows('Sample settings', 'In short: gitleaks:allow keeps a sample line out.'),
+    ];
+    const result = await guardFindings(edited({ [file]: edit }), await testParsers());
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        ruleId: 'suppression-added',
+        message: 'This change edits a line that a marker hides findings: `gitleaks:allow`.',
+        location: { path: file, startLine: 2 },
       }),
-      await testParsers(),
-    );
-    expect(result.findings).toEqual([]);
+    ]);
   });
 
   it.each([
@@ -859,25 +879,6 @@ describe('gitleaks:allow in prose files (Ruling PF25)', () => {
 describe('markers edited in place or moved into another file (Rulings PF29, PF31 to PF34, PF37, PF38, PF40)', () => {
   const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
 
-  /** Sides of modified files, each a base and a head text, with `-U0` hunks from git itself. */
-  function edited(files: Record<string, readonly string[]>): GuardSides {
-    const root = tmp();
-    initRepo(root);
-    const side = (i: 0 | 1) =>
-      Object.fromEntries(Object.entries(files).map(([p, texts]) => [p, texts[i] ?? '']));
-    writeTree(root, side(0));
-    const base = commitAll(root, 'base');
-    writeTree(root, side(1));
-    const head = commitAll(root, 'head');
-    const git = createGit(root, GIT_TEST_ENV);
-    return sides({
-      changes: Object.keys(files).map((p) => ({ status: 'M' as const, path: p, from: null })),
-      headFiles: new Set(Object.keys(files)),
-      base: side(0),
-      head: side(1),
-      hunks: (paths) => removalHunks(git, base, head, paths),
-    });
-  }
   const found = async (files: Record<string, readonly string[]>) =>
     (await guardFindings(edited(files), await testParsers())).findings.map((f) => [
       f.location?.path,
@@ -1406,6 +1407,119 @@ describe('markers edited in place or moved into another file (Rulings PF29, PF31
       await testParsers(),
     );
     expect(result.findings).toEqual([]);
+  });
+});
+
+describe('a marker that hides one line, kept on an edited line or moved (Ruling PF47)', () => {
+  const rows = (...lines: string[]): string => `${lines.join('\n')}\n`;
+  /** Where each issue points and what it says. */
+  const statements = async (files: Record<string, readonly string[]>) =>
+    (await guardFindings(edited(files), await testParsers())).findings.map(
+      (f) => `${f.location?.path}:${f.location?.startLine} ${f.message}`,
+    );
+  const go = (line: string) => rows('package demo', '', 'func run() {', `\t${line}`, '}');
+
+  it('a gitleaks:allow kept on a line whose code the change edits is reported', async () => {
+    const file = (value: string) => rows('import os', `TOKEN = "${value}"  # gitleaks:allow`);
+    expect(await statements({ 'src/config.py': [file('placeholder'), file('changed')] })).toEqual([
+      'src/config.py:2 This change edits a line that a marker hides findings: `gitleaks:allow`.',
+    ]);
+  });
+
+  it('a gitleaks:allow moved onto another line of its file is reported', async () => {
+    const before = rows('A = "a"  # gitleaks:allow', 'B = "b"', 'C = "c"', 'D = "d"');
+    const after = rows('A = "a"', 'B = "b"', 'C = "c"', 'D = "d"  # gitleaks:allow');
+    expect(await statements({ 'src/config.py': [before, after] })).toEqual([
+      'src/config.py:4 This change moves a marker that hides findings onto another line: `gitleaks:allow`.',
+    ]);
+  });
+
+  it('a noqa on an edited line, and an eslint-disable-next-line over one, are reported', async () => {
+    const py = (value: number) => rows('import os', `PATH = os.sep * ${value}  # noqa: E501`);
+    const ts = (text: string) =>
+      rows(
+        'export function run(): void {',
+        '  // eslint-disable-next-line no-console',
+        `  console.log('${text}');`,
+        '}',
+      );
+    expect(
+      await statements({ 'src/demo.py': [py(1), py(2)], 'src/run.ts': [ts('a'), ts('b')] }),
+    ).toEqual([
+      'src/demo.py:2 This change edits a line that a comment hides findings: `noqa: E501`.',
+      'src/run.ts:2 This change edits a line that a comment hides findings: `eslint-disable-next-line no-console`.',
+    ]);
+  });
+
+  it('a line shifted by edits elsewhere, or whose blanks alone changed, is not reported', async () => {
+    const py = [
+      rows('import os', 'PATH = os.sep  # noqa: E501', 'TOKEN = "x"  # gitleaks:allow'),
+      rows(
+        'import os',
+        '',
+        'import sys',
+        'PATH  =  os.sep    # noqa: E501',
+        'TOKEN = "x"  # gitleaks:allow',
+      ),
+    ];
+    const ts = [
+      rows('export function run(): void {', '  // @ts-ignore', '  load(a);', '}'),
+      rows(
+        'const level = 1;',
+        '',
+        'export function run(): void {',
+        '    // @ts-ignore',
+        '    load(a);',
+        '}',
+      ),
+    ];
+    expect(await statements({ 'src/demo.py': py, 'src/run.ts': ts })).toEqual([]);
+  });
+
+  it('a nolint above a function whose body the change edits is not reported; one on an edited code line is', async () => {
+    const above = (body: string) =>
+      rows('package demo', '', '//nolint:errcheck', 'func run() {', `\t${body}`, '}');
+    expect(await statements({ 'demo/run.go': [above('_ = load()'), above('_ = save()')] })).toEqual(
+      [],
+    );
+    const edit = [go('_ = load() //nolint:errcheck'), go('_ = save() //nolint:errcheck')];
+    expect(await statements({ 'demo/run.go': edit })).toEqual([
+      'demo/run.go:4 This change edits a line that a comment hides findings: `nolint:errcheck`.',
+    ]);
+  });
+
+  it('a nolint moved from the end of a code line to a line of its own is not reported (a limit)', async () => {
+    const own = rows(
+      'package demo',
+      '',
+      'func run() {',
+      '\t//nolint:errcheck',
+      '\t_ = load()',
+      '}',
+    );
+    expect(await statements({ 'demo/run.go': [go('_ = load() //nolint:errcheck'), own] })).toEqual(
+      [],
+    );
+  });
+
+  it('a pragma: no cover on a block opener keeps its text identity; on a statement its edited line is reported', async () => {
+    const block = (test: string, call: string) =>
+      rows(`if ${test}:  # pragma: no cover`, `    ${call}`);
+    expect(
+      await statements({ 'src/a.py': [block('DEBUG', 'run(1)'), block('VERBOSE', 'run(2)')] }),
+    ).toEqual([]);
+    const statement = (value: number) => rows(`x = load(${value})  # pragma: no cover`);
+    expect(await statements({ 'src/b.py': [statement(1), statement(2)] })).toEqual([
+      'src/b.py:1 This change edits a line that a comment hides lines from coverage: `pragma: no cover`.',
+    ]);
+  });
+
+  it('a file that adds one marker and edits the line of another gives one issue with both statements', async () => {
+    const before = rows('import os', 'PATH = os.sep  # noqa: E501');
+    const after = rows('import os', 'PATH = os.sep * 2  # noqa: E501', 'NAME = "demo"  # NOSONAR');
+    expect(await statements({ 'src/demo.py': [before, after] })).toEqual([
+      'src/demo.py:3 This change adds a comment that hides findings: `NOSONAR`. This change edits a line that a comment hides findings: `noqa: E501`.',
+    ]);
   });
 });
 
