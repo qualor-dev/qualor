@@ -1476,6 +1476,7 @@
     "taskCheck.card.more": " The task lists more requirements. Qualor checked the first 20. ",
     "taskCheck.card.notRead": "Not read: {$INTERPOLATION}",
     "taskCheck.card.col.requirement": "Requirement",
+    "taskCheck.card.col.says": "The description says",
     "taskCheck.card.col.asks": "The task asks for",
     "taskCheck.card.col.status": "Status",
     "taskCheck.card.col.code": "Code",

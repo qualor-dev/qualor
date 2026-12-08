@@ -2,6 +2,7 @@ import type { ScmProvider } from '@qualor/shared';
 import { z } from 'zod';
 import {
   failedWhy,
+  requestWord,
   skipSentence,
   STATUS_LABEL,
   type SentenceSources,
@@ -107,7 +108,7 @@ function stateOf(answer: TaskCheckResult, provider: ScmProvider): State {
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
 /** The headline of a done check: how many requirements, and where they stand. */
-function headline(counts: TaskCheckResult['counts']): string {
+function headline(counts: TaskCheckResult['counts'], statements: boolean): string {
   const parts = [
     counts.tested > 0 ? `${counts.tested} tested` : null,
     counts.doneNoTest > 0 ? `${counts.doneNoTest} done without a test` : null,
@@ -115,7 +116,9 @@ function headline(counts: TaskCheckResult['counts']): string {
     counts.notFound > 0 ? `${counts.notFound} not found` : null,
     counts.cantCheck > 0 ? `${counts.cantCheck} not checkable from code` : null,
   ].filter((part): part is string => part !== null);
-  const total = plural(counts.requirements, 'requirement', 'requirements');
+  const total = statements
+    ? plural(counts.requirements, 'statement', 'statements')
+    : plural(counts.requirements, 'requirement', 'requirements');
   return parts.length === 0 ? total : `${total}, ${parts.join(', ')}`;
 }
 
@@ -293,9 +296,14 @@ export const taskCheckTool: McpTool<typeof input> = {
     const commit = answer.commit ?? revision;
     const done = state.status === 'done';
     const at = commit === null ? '' : ` at ${commit.slice(0, COMMIT_CHARS)}`;
+    // A check of the description names it, in the provider's word for the request.
+    const description = answer.subject === 'description';
+    const against = description
+      ? `, against the ${requestWord(provider)}'s description (no task linked)`
+      : '';
     const lines = done
       ? [
-          `Task check of ${REFERENCE[provider]}${branch.name}${at}: ${headline(answer.counts)}.`,
+          `Task check of ${REFERENCE[provider]}${branch.name}${at}${against}: ${headline(answer.counts, description)}.`,
           ...answer.rows.filter((row) => OPEN_STATUSES.has(row.status)).map(openRow),
         ]
       : [state.text];

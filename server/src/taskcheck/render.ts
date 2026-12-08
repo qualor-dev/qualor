@@ -87,6 +87,9 @@ const WORDS: Record<ScmProvider, Words> = {
   azure: { request: 'pull request', hint: 'link a work item to the pull request' },
 };
 
+/** The provider's word for a merge request: "merge request" on GitLab, "pull request" elsewhere. */
+export const requestWord = (provider: ScmProvider): string => WORDS[provider].request;
+
 const SOURCE_NAME: Record<TaskSourceKind, string> = {
   github: 'GitHub',
   gitlab: 'GitLab',

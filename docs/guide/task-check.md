@@ -230,6 +230,10 @@ merge request's last successful analysis, so pass the pushed commit. It lists ev
 its code and what Qualor measured, and counts the tested rows and the rows that cannot be checked
 from code. It also says how many test protection issues are open, which only a person decides on.
 
+When the check ran against the description, its first line says so and counts statements:
+`Task check of #9 at f9d1ce12, against the pull request's description (no task linked): 2 statements, 2 tested.`
+Its `checkedAgainst` is `description`. On GitLab the line says "merge request".
+
 | `status` | Means |
 |---|---|
 | `pending` | CI has not analysed the commit yet, or the check is still running. Ask again in a minute |

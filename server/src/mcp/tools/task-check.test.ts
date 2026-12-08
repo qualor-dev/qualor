@@ -255,6 +255,27 @@ describe('qualor_task_check', () => {
     }
   });
 
+  it('words a check of the description as one, with the provider word for the request', async () => {
+    const counts = { ...NO_ROWS, requirements: 2, tested: 2, cantCheck: 0 };
+    const first = async (provider: 'github' | 'gitlab' | 'azure') =>
+      (await run(callerWith(result({ provider, subject: 'description', counts })))).text.split(
+        '\n',
+      )[0];
+    expect(await first('github')).toBe(
+      "Task check of #7 at abcdef01, against the pull request's description (no task linked): 2 statements, 2 tested.",
+    );
+    expect(await first('gitlab')).toBe(
+      "Task check of !7 at abcdef01, against the merge request's description (no task linked): 2 statements, 2 tested.",
+    );
+    expect(await first('azure')).toContain("against the pull request's description");
+  });
+
+  it('keeps the line of a check against a task', async () => {
+    const counts = { ...NO_ROWS, requirements: 2, tested: 2, cantCheck: 0 };
+    const out = await run(callerWith(result({ provider: 'github', subject: 'tasks', counts })));
+    expect(out.text.split('\n')[0]).toBe('Task check of #7 at abcdef01: 2 requirements, 2 tested.');
+  });
+
   it('says one open issue in the singular and leaves the line out at none', async () => {
     const one = await run(callerWith(result({ testProtection: { openIssues: 1 } })));
     expect(one.text).toContain(

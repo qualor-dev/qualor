@@ -316,6 +316,7 @@ describe('TaskCheckCard', () => {
       "No task linked · Checked against the pull request's description",
     );
     expect(text(root.querySelector('.headline-main'))).toBe('1 of 2 statements are tested');
+    expect(text(root.querySelectorAll('thead th')[1])).toBe('The description says');
     expect(text(root.querySelector('.notes'))).toContain(
       "The description is the author's own words, so this check is weaker than a check against a task. To link a task, write “Closes #12” in the description or put the Jira key in the branch name.",
     );

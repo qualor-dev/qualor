@@ -93,7 +93,11 @@
                   >Requirement</span
                 >
               </th>
-              <th scope="col" i18n="@@taskCheck.card.col.asks">The task asks for</th>
+              @if (description()) {
+                <th scope="col" i18n="@@taskCheck.card.col.says">The description says</th>
+              } @else {
+                <th scope="col" i18n="@@taskCheck.card.col.asks">The task asks for</th>
+              }
               <th scope="col" i18n="@@taskCheck.card.col.status">Status</th>
               <th scope="col" i18n="@@taskCheck.card.col.code">Code</th>
               <th scope="col" i18n="@@taskCheck.card.col.test">Test</th>
