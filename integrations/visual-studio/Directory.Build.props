@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <QualorVersion>0.19.0</QualorVersion>
+    <Version>$(QualorVersion)</Version>
+    <Deterministic>true</Deterministic>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

@@ -21,3 +21,10 @@ tools/analyzers/sonarjs/scopes.json
 dist-ext/
 dist-node/
 .vscode-test/
+integrations/visual-studio/**/bin/
+integrations/visual-studio/**/obj/
+integrations/visual-studio/.vs/
+integrations/visual-studio/**/*.user
+integrations/visual-studio/**/*.vsix
+integrations/visual-studio/src/Qualor.VisualStudio/cli/
+integrations/visual-studio/src/Qualor.VisualStudio/runtime-manifest.json

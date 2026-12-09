@@ -40,3 +40,8 @@ enterprise/src/compliance/standards/*.json
 server/test/export-schemas/*.json
 dist-ext
 dist-node
+integrations/visual-studio/**/bin/
+integrations/visual-studio/**/obj/
+integrations/visual-studio/.vs/
+integrations/visual-studio/src/Qualor.VisualStudio/cli/
+integrations/visual-studio/src/Qualor.VisualStudio/runtime-manifest.json
