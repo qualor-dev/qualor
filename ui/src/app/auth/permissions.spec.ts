@@ -17,4 +17,8 @@ describe('permissions and role labels (rbac-audit.md §17)', () => {
   it('names a grant-only organisation', () => {
     expect(roleLabel(null)).toBe('Project access only');
   });
+
+  it('names the instance administrator role', () => {
+    expect(roleLabel('instance_admin')).toBe('Instance admin');
+  });
 });

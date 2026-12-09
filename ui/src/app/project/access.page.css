@@ -22,6 +22,17 @@
 .access-layout > * {
   margin: 0;
 }
+.access-panels {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.access-panels > * {
+  margin: 0;
+}
+.inherited-error {
+  margin: 12px 22px 0;
+}
 /* Beside the legend the grants need 72rem of screen; below it, the legend's roles sit in a row. */
 @media (max-width: 72rem) {
   .access-layout {

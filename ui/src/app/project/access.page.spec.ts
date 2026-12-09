@@ -12,8 +12,9 @@ import {
   provideFakeServer,
   settle,
 } from '../../testing/fake-server';
-import type { ProjectGrant } from '../api/types';
+import type { ProjectGrant, ProjectInheritedAccess } from '../api/types';
 import { SessionStore } from '../auth/session';
+import { OrgContext } from '../org/org-context';
 import { SEARCH_DELAY_MS } from '../shared/user-picker';
 import { AccessPage } from './access.page';
 import { ProjectPage } from './project.page';
@@ -22,18 +23,46 @@ const PROJECT = '0190a6c2-0000-7000-8000-0000000000f1';
 const BOB = '0190a6c2-0000-7000-8000-00000000000b';
 const CAROL = '0190a6c2-0000-7000-8000-00000000000c';
 const BEA = '0190a6c2-0000-7000-8000-0000000000be';
+const ROOT = '0190a6c2-0000-7000-8000-000000000002';
+const OLGA = '0190a6c2-0000-7000-8000-000000000003';
+const CONN = '0190a6c2-0000-7000-8000-0000000000c1';
+const OTHER_ORG = '0190a6c2-0000-7000-8000-000000000099';
 const MEMBERS = `/api/v0/projects/${PROJECT}/members`;
+const INHERITED = `/api/v0/projects/${PROJECT}/inherited-access`;
 
 function grant(userId: string, username: string, role: ProjectGrant['role']): ProjectGrant {
   return { userId, username, displayName: null, role, createdAt: '2026-09-01T00:00:00.000Z' };
 }
 
+function inheritedAccess(
+  userId: string,
+  username: string,
+  source: ProjectInheritedAccess['source'],
+  role: ProjectInheritedAccess['role'],
+  options: {
+    displayName?: string | null;
+    managedBy?: ProjectInheritedAccess['managedBy'];
+  } = {},
+): ProjectInheritedAccess {
+  return {
+    userId,
+    username,
+    displayName: options.displayName ?? null,
+    source,
+    role,
+    managedBy: options.managedBy ?? null,
+  };
+}
+
 interface Setup {
-  /** The caller's role in the project's organisation (never an instance admin here). */
+  /** The caller's role in the project's organisation. */
   role?: 'admin' | 'member';
+  /** Whether the caller is an instance administrator (false by default). */
+  isInstanceAdmin?: boolean;
   /** The active enterprise features; none (the community edition) by default. */
   features?: string[];
   grants?: ProjectGrant[];
+  inherited?: ProjectInheritedAccess[];
 }
 
 function setup(options: Setup = {}): FakeServer {
@@ -77,12 +106,19 @@ function setup(options: Setup = {}): FakeServer {
   server.on('GET', MEMBERS, {
     body: page(options.grants ?? [grant(BOB, 'bob', 'viewer')]),
   });
+  server.on('GET', INHERITED, {
+    body: page(options.inherited ?? []),
+  });
   TestBed.configureTestingModule({
     providers: [provideRouter([{ path: '**', children: [] }]), provideFakeServer(server)],
   });
-  const base = me();
+  const base = me({ admin: options.isInstanceAdmin ?? false });
   TestBed.inject(SessionStore).set({
     ...base,
+    user: {
+      ...base.user,
+      isInstanceAdmin: options.isInstanceAdmin ?? false,
+    },
     memberships: [
       {
         ...base.memberships[0]!,
@@ -657,6 +693,142 @@ describe('AccessPage (rbac-audit.md §16, §17)', () => {
     expect(server.requestsTo('GET', MEMBERS)).toEqual([]);
     expect(root.querySelector('form')).toBeNull();
     expect(root.querySelector('dialog')).toBeNull();
+  });
+
+  it('lists inherited access with role labels, source labels, SSO sync hint, and count', async () => {
+    setup({
+      grants: [grant(BOB, 'bob', 'member')],
+      inherited: [
+        inheritedAccess(ROOT, 'root', 'instance_admin', 'instance_admin', {
+          displayName: 'Root Admin',
+        }),
+        inheritedAccess(OLGA, 'olga', 'organization', 'admin', {
+          managedBy: { connectionId: CONN, connectionName: 'Okta' },
+        }),
+        inheritedAccess(BOB, 'bob', 'organization', 'viewer'),
+      ],
+    });
+    const { root } = await render();
+    const inheritedPanel = root.querySelector<HTMLElement>(
+      '[aria-labelledby="inherited-heading"]',
+    )!;
+    const directPanel = root.querySelector<HTMLElement>('[aria-labelledby="access-heading"]')!;
+    expect(inheritedPanel).not.toBeNull();
+
+    const rootRow = row(inheritedPanel, ROOT);
+    expect(rootRow.textContent).toContain('root');
+    expect(rootRow.textContent).toContain('Root Admin');
+    expect(rootRow.querySelector('.role-cell')?.textContent?.trim()).toBe('Instance admin');
+    expect(rootRow.querySelector('.since')?.textContent).toContain('Instance');
+
+    const olgaRow = row(inheritedPanel, OLGA);
+    expect(olgaRow.textContent).toContain('olga');
+    expect(olgaRow.textContent).toContain('From SSO group sync: Okta');
+    expect(olgaRow.querySelector('.role-cell')?.textContent?.trim()).toBe('Organization admin');
+    expect(olgaRow.querySelector('.since')?.textContent).toContain('Organization');
+
+    const bobInheritedRow = row(inheritedPanel, BOB);
+    expect(bobInheritedRow.textContent).toContain('bob');
+    expect(bobInheritedRow.querySelector('.role-cell')?.textContent?.trim()).toBe('Viewer');
+    expect(bobInheritedRow.querySelector('.since')?.textContent).toContain('Organization');
+
+    expect(inheritedPanel.querySelector('.panel-foot')?.textContent?.trim()).toBe('3 people');
+    expect(inheritedPanel.querySelectorAll('select')).toHaveLength(0);
+    expect(inheritedPanel.querySelectorAll('button')).toHaveLength(0);
+
+    const bobDirectRow = row(directPanel, BOB);
+    expect(bobDirectRow.querySelector('select')?.value).toBe('member');
+    expect(button(bobDirectRow, 'Remove')).toBeDefined();
+  });
+
+  it('links to Settings → Members (selecting the project organization) and shows Settings → Users only to instance admins', async () => {
+    localStorage.setItem('qualor.organizationId', OTHER_ORG);
+    try {
+      const server = setup({ isInstanceAdmin: false });
+      server.on('GET', '/api/v0/organizations', {
+        body: page([
+          { id: OTHER_ORG, key: 'other', name: 'Other', createdAt: '', updatedAt: '' },
+          { id: ORG_ID, key: 'default', name: 'Default', createdAt: '', updatedAt: '' },
+        ]),
+      });
+      const { fixture, root } = await render();
+      const org = TestBed.inject(OrgContext);
+      expect(org.currentId()).toBe(OTHER_ORG);
+
+      const panel = root.querySelector<HTMLElement>('[aria-labelledby="inherited-heading"]')!;
+      expect(panel).not.toBeNull();
+      expect(panel.textContent).toContain('No one has inherited access to this project.');
+      const links = [...panel.querySelectorAll('a')];
+      const membersLink = links.find((a) => a.textContent?.trim() === 'Settings → Members');
+      const usersLink = links.find((a) => a.textContent?.trim() === 'Settings → Users');
+      expect(membersLink?.getAttribute('href')).toBe('/settings/members');
+      expect(usersLink).toBeUndefined();
+
+      membersLink!.click();
+      await settle(fixture);
+      expect(org.currentId()).toBe(ORG_ID);
+      expect(localStorage.getItem('qualor.organizationId')).toBe(ORG_ID);
+    } finally {
+      localStorage.removeItem('qualor.organizationId');
+    }
+
+    TestBed.resetTestingModule();
+    setup({ isInstanceAdmin: true });
+    const { root: adminRoot } = await render();
+    const adminPanel = adminRoot.querySelector<HTMLElement>(
+      '[aria-labelledby="inherited-heading"]',
+    )!;
+    const adminLinks = [...adminPanel.querySelectorAll('a')];
+    expect(
+      adminLinks.find((a) => a.textContent?.trim() === 'Settings → Members')?.getAttribute('href'),
+    ).toBe('/settings/members');
+    expect(
+      adminLinks.find((a) => a.textContent?.trim() === 'Settings → Users')?.getAttribute('href'),
+    ).toBe('/settings/users');
+  });
+
+  it('does not load inherited access when the caller cannot read organization members', async () => {
+    const server = setup({ role: 'member' });
+    await render();
+    expect(server.requestsTo('GET', INHERITED)).toEqual([]);
+  });
+
+  it('loads more inherited access rows when paginated', async () => {
+    const server = setup();
+    server.on('GET', INHERITED, (req) => {
+      if (req.query.get('cursor') === 'c2') {
+        return { body: page([inheritedAccess(BOB, 'bob', 'organization', 'viewer')], null) };
+      }
+      return {
+        body: page([inheritedAccess(ROOT, 'root', 'instance_admin', 'instance_admin')], 'c2'),
+      };
+    });
+    const { fixture, root } = await render();
+    const panel = root.querySelector<HTMLElement>('[aria-labelledby="inherited-heading"]')!;
+    expect(panel).not.toBeNull();
+    expect(row(panel, ROOT).textContent).toContain('root');
+    expect(row(panel, BOB)).toBeNull();
+
+    button(panel, 'Load more').click();
+    await settle(fixture);
+
+    expect(row(panel, ROOT).textContent).toContain('root');
+    expect(row(panel, BOB).textContent).toContain('bob');
+    expect(button(panel, 'Load more')).toBeUndefined();
+    expect(panel.querySelector('.panel-foot')?.textContent?.trim()).toBe('2 people');
+  });
+
+  it('shows an inherited access error inside its panel without hiding direct grants', async () => {
+    const server = setup({ grants: [grant(BOB, 'bob', 'viewer')] });
+    server.on('GET', INHERITED, { status: 500, body: problem(500, 'INTERNAL') });
+    const { root } = await render();
+    const directPanel = root.querySelector<HTMLElement>('[aria-labelledby="access-heading"]')!;
+    expect(row(directPanel, BOB).textContent).toContain('bob');
+    const alert = root.querySelector('[aria-labelledby="inherited-heading"] [role="alert"]');
+    expect(alert?.textContent).toContain('The request failed (HTTP 500, INTERNAL).');
+    expect(root.querySelector('[aria-labelledby="inherited-heading"]')?.textContent).not.toContain(
+      'No one has inherited access to this project.',
+    );
   });
 });
 

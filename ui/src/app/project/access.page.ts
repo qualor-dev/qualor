@@ -12,11 +12,14 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { Api, done, ok } from '../api/api';
-import type { GrantRole, ProjectGrant } from '../api/types';
+import type { GrantRole, ProjectGrant, ProjectInheritedAccess } from '../api/types';
 import { ApiError, problemMessage } from '../api/errors';
 import { roleLabel } from '../auth/permissions';
 import { SessionStore } from '../auth/session';
+import { label } from '../i18n/labels';
+import { OrgContext } from '../org/org-context';
 import { DateTimePipe } from '../shared/date-time.pipe';
 import { closeModal, openAfterRender } from '../shared/dialog';
 import { keepFocus, rowAt, rowByKey } from '../shared/focus';
@@ -52,13 +55,14 @@ type Pending =
  */
 @Component({
   selector: 'q-access-page',
-  imports: [DateTimePipe, Icon, UserPicker],
+  imports: [DateTimePipe, Icon, RouterLink, UserPicker],
   templateUrl: './access.page.html',
   styleUrl: './access.page.css',
 })
 export class AccessPage {
   private readonly api = inject(Api);
   private readonly session = inject(SessionStore);
+  private readonly org = inject(OrgContext);
   private readonly store = inject(CurrentProject);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
@@ -70,6 +74,15 @@ export class AccessPage {
         params: { path: { id: projectId }, query: { limit: 100, ...(cursor ? { cursor } : {}) } },
       }),
     ),
+  );
+
+  protected readonly inherited = new KeysetList<ProjectInheritedAccess, string>(
+    (projectId, cursor) =>
+      ok(
+        this.api.client.GET('/api/v0/projects/{id}/inherited-access', {
+          params: { path: { id: projectId }, query: { limit: 100, ...(cursor ? { cursor } : {}) } },
+        }),
+      ),
   );
 
   protected readonly project = computed(() => {
@@ -102,6 +115,9 @@ export class AccessPage {
   protected readonly busy = signal(false);
   /** `GET /users/search` takes 2 characters, or 1 from an instance admin. */
   protected readonly searchMin = computed(() => (this.session.user()?.isInstanceAdmin ? 1 : 2));
+  protected readonly isInstanceAdmin = computed(
+    () => this.session.user()?.isInstanceAdmin === true,
+  );
   /**
    * The suggestions: the active users without a grant on this project yet (the server leaves the
    * granted ones out, so ten suggestions are ten people one can still give a role).
@@ -149,13 +165,28 @@ export class AccessPage {
         this.error.set(null);
         this.usernameError.set(null);
         this.chosen.set({});
-        if (projectId && allowed) void this.list.reset(projectId);
+        if (projectId && allowed) {
+          void this.list.reset(projectId);
+          void this.inherited.reset(projectId);
+        } else {
+          this.list.clear();
+          this.inherited.clear();
+        }
       });
     });
   }
 
   protected roleText(role: string): string {
     return roleLabel(role);
+  }
+
+  protected sourceText(source: ProjectInheritedAccess['source']): string {
+    return label('inheritedSource', source);
+  }
+
+  protected selectOrganization(): void {
+    const orgId = this.project()?.organizationId;
+    if (orgId) this.org.select(orgId);
   }
 
   protected chosenRole(grant: ProjectGrant): GrantRole {

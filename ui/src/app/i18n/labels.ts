@@ -14,6 +14,7 @@ export type LabelKind =
   | 'language'
   | 'metric'
   | 'role'
+  | 'inheritedSource'
   | 'gateWarning'
   | 'auditOutcome'
   | 'auditActor'
@@ -91,10 +92,16 @@ const LABELS: Record<LabelKind, Record<string, string>> = {
   },
   /** Organisation and project roles, the same in every edition (rbac-audit.md §17). */
   role: {
+    instance_admin: $localize`:@@label.role.instanceAdmin:Instance admin`,
     admin: $localize`:@@label.role.admin:Organization admin`,
     project_admin: $localize`:@@label.role.projectAdmin:Project admin`,
     member: $localize`:@@label.role.member:Maintainer`,
     viewer: $localize`:@@label.role.viewer:Viewer`,
+  },
+  /** Where an inherited project role comes from (Project → Access). */
+  inheritedSource: {
+    instance_admin: $localize`:@@label.inheritedSource.instanceAdmin:Instance`,
+    organization: $localize`:@@label.inheritedSource.organization:Organization`,
   },
   /** An audit event's outcome (rbac-audit.md §8). */
   auditOutcome: {
