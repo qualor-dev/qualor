@@ -29,6 +29,22 @@ test.describe('as people other than the instance admin', () => {
     await expect(page.getByText('No one has a role on this project alone yet.')).toBeVisible();
     await expect(page.getByText(/enterprise licence/)).toHaveCount(0);
 
+    const inherited = page.getByRole('region', { name: 'Inherited access' });
+    await expect(inherited).toBeVisible();
+    const adminRow = inherited.getByRole('row', { name: /^admin\b/ });
+    await expect(adminRow).toHaveCount(1);
+    await expect(adminRow).toContainText('Instance admin');
+    await expect(adminRow).toContainText('Instance');
+    const olgaRow = inherited.getByRole('row', { name: /olga/ });
+    await expect(olgaRow).toContainText('Organization admin');
+    await expect(olgaRow).toContainText('Organization');
+    const patRow = inherited.getByRole('row', { name: /pat/ });
+    await expect(patRow).toContainText('Project admin');
+    await expect(patRow).toContainText('Organization');
+    await expect(inherited.getByRole('combobox')).toHaveCount(0);
+    await expect(inherited.getByRole('link', { name: 'Settings → Members' })).toBeVisible();
+    await expect(inherited.getByRole('link', { name: 'Settings → Users' })).toHaveCount(0);
+
     // The add form is in the "Add member" dialog (step 5), which starts on the user name.
     await page.getByRole('button', { name: 'Add member' }).click();
     const add = page.getByRole('dialog', { name: 'Give someone a role on this project' });

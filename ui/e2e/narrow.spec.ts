@@ -97,15 +97,19 @@ async function inPanel(page: Page, controls: Locator[]): Promise<void> {
 test('the Access table fits its panel beside or above the roles legend', async ({ page }) => {
   const id = await ids(page);
   await page.goto(`/projects/${id.shop}/access`);
-  const scroll = page.locator('.panel-scroll').first();
-  await expect(scroll.locator('tbody tr').first()).toBeVisible();
+  const scrolls = page.locator('.panel-scroll');
+  await expect(scrolls).toHaveCount(2);
+  await expect(scrolls.nth(0).locator('tbody tr').first()).toBeVisible();
+  await expect(scrolls.nth(1).locator('tbody tr').first()).toBeVisible();
   for (const width of [1025, 1050, 1075, 1160, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    const { content, box } = await scroll.evaluate((el) => ({
-      content: el.scrollWidth,
-      box: el.clientWidth,
-    }));
-    expect(content, `${width}px`).toBeLessThanOrEqual(box);
+    for (let i = 0; i < 2; i++) {
+      const { content, box } = await scrolls.nth(i).evaluate((el) => ({
+        content: el.scrollWidth,
+        box: el.clientWidth,
+      }));
+      expect(content, `${width}px panel ${i}`).toBeLessThanOrEqual(box);
+    }
   }
 });
 
@@ -189,6 +193,17 @@ test.describe('on a phone', () => {
     await ask.getByRole('button', { name: 'Cancel' }).click();
     await expect(ask).toBeHidden();
     await expect(role).toHaveValue(stored);
+
+    const inherited = page.getByRole('region', { name: 'Inherited access' });
+    const inheritedScroll = inherited.locator('.panel-scroll');
+    const inheritedRow = inheritedScroll.locator('tbody tr').first();
+    await expect(inheritedRow).toBeVisible();
+    await expect(inheritedRow.getByText('From', { exact: true })).toBeVisible();
+    const { content, box } = await inheritedScroll.evaluate((el) => ({
+      content: el.scrollWidth,
+      box: el.clientWidth,
+    }));
+    expect(content).toBeLessThanOrEqual(box);
   });
 
   test("Members keeps a member's role and Remove in view; the role changes from its select", async ({
