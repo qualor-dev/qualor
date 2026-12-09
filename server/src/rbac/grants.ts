@@ -132,7 +132,7 @@ export async function listProjectInheritedAccess(
     .limit(page.limit + 1);
   const slice = rows.slice(0, page.limit);
   const items: ProjectInheritedAccess[] = slice.map((r) => {
-    if (r.isInstanceAdmin || r.orgRole === null) {
+    if (r.isInstanceAdmin) {
       return {
         userId: r.userId,
         username: r.username,
@@ -141,6 +141,9 @@ export async function listProjectInheritedAccess(
         role: 'instance_admin',
         managedBy: null,
       };
+    }
+    if (r.orgRole === null) {
+      throw new Error('Expected organization role for non-instance-admin inherited access row');
     }
     return {
       userId: r.userId,

@@ -33,14 +33,16 @@ test.describe('as people other than the instance admin', () => {
     await expect(inherited).toBeVisible();
     const adminRow = inherited.getByRole('row', { name: /^admin\b/ });
     await expect(adminRow).toHaveCount(1);
-    await expect(adminRow).toContainText('Instance admin');
-    await expect(adminRow).toContainText('Instance');
+    await expect(adminRow.getByRole('cell', { name: 'Instance admin', exact: true })).toBeVisible();
+    await expect(adminRow.getByRole('cell', { name: 'Instance', exact: true })).toBeVisible();
     const olgaRow = inherited.getByRole('row', { name: /olga/ });
-    await expect(olgaRow).toContainText('Organization admin');
-    await expect(olgaRow).toContainText('Organization');
+    await expect(
+      olgaRow.getByRole('cell', { name: 'Organization admin', exact: true }),
+    ).toBeVisible();
+    await expect(olgaRow.getByRole('cell', { name: 'Organization', exact: true })).toBeVisible();
     const patRow = inherited.getByRole('row', { name: /pat/ });
-    await expect(patRow).toContainText('Project admin');
-    await expect(patRow).toContainText('Organization');
+    await expect(patRow.getByRole('cell', { name: 'Project admin', exact: true })).toBeVisible();
+    await expect(patRow.getByRole('cell', { name: 'Organization', exact: true })).toBeVisible();
     await expect(inherited.getByRole('combobox')).toHaveCount(0);
     await expect(inherited.getByRole('link', { name: 'Settings → Members' })).toBeVisible();
     await expect(inherited.getByRole('link', { name: 'Settings → Users' })).toHaveCount(0);

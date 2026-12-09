@@ -9,6 +9,7 @@ import {
   createProjectToken,
   createTestContext,
   createUser,
+  DEFAULT_TEST_PASSWORD,
   login,
   organizationId,
   type Session,
@@ -601,9 +602,13 @@ describe('project grants in core (rbac-audit.md §16)', () => {
     });
 
     it('enforces project.read and org.members.read on inherited access', async () => {
+      const sysadminSession = await login(ctx, 'sysadmin', DEFAULT_TEST_PASSWORD);
+      const sysadminWrite = await personalToken(sysadminSession, ['write']);
+
       for (const [label, headers] of [
         ['session', s.orgadmin!.headers],
         ['admin token', tokens.orgadminAdmin!],
+        ['instance admin session', sysadminSession.headers],
       ] as const) {
         const ok = await call(headers, 'GET', `/projects/${p1.id}/inherited-access`);
         expect(ok.statusCode, label).toBe(200);
@@ -618,6 +623,7 @@ describe('project grants in core (rbac-audit.md §16)', () => {
       const cases: [string, Record<string, string>, string, number, string][] = [
         ['unauthenticated', {}, p1.id, 401, 'UNAUTHENTICATED'],
         ['orgadmin write token', tokens.orgadminWrite!, p1.id, 403, 'INSUFFICIENT_SCOPE'],
+        ['sysadmin write token', sysadminWrite, p1.id, 403, 'INSUFFICIENT_SCOPE'],
         ['project token', tokens.project!, p1.id, 403, 'TOKEN_NOT_ALLOWED'],
         ['padmin', s.padmin!.headers, p1.id, 403, 'FORBIDDEN'],
         ['maintainer', s.maintainer!.headers, p1.id, 403, 'FORBIDDEN'],

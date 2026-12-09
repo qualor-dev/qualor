@@ -2341,6 +2341,9 @@ input.switch[type='checkbox']:focus-visible {
   .roles-table tbody tr[data-key] > th {
     grid-area: person;
   }
+  .roles-table tbody tr[data-key]:not(:has(.actions-col)) > th {
+    grid-column: 1 / -1;
+  }
   .roles-table .person {
     min-width: 0;
   }

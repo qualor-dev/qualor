@@ -710,7 +710,7 @@ describe('AccessPage (rbac-audit.md §16, §17)', () => {
     });
     const { root } = await render();
     const inheritedPanel = root.querySelector<HTMLElement>(
-      '[aria-labelledby="inherited-heading"]',
+      'section[aria-labelledby="inherited-heading"]',
     )!;
     const directPanel = root.querySelector<HTMLElement>('[aria-labelledby="access-heading"]')!;
     expect(inheritedPanel).not.toBeNull();
@@ -741,7 +741,16 @@ describe('AccessPage (rbac-audit.md §16, §17)', () => {
     expect(button(bobDirectRow, 'Remove')).toBeDefined();
   });
 
-  it('links to Settings → Members (selecting the project organization) and shows Settings → Users only to instance admins', async () => {
+  it('shows the singular count when one user has inherited access', async () => {
+    setup({
+      inherited: [inheritedAccess(ROOT, 'root', 'instance_admin', 'instance_admin')],
+    });
+    const { root } = await render();
+    const panel = root.querySelector<HTMLElement>('section[aria-labelledby="inherited-heading"]')!;
+    expect(panel.querySelector('.panel-foot')?.textContent?.trim()).toBe('1 person');
+  });
+
+  it('links to Settings → Members (selecting the project organization) and omits Settings → Users for non-instance admins', async () => {
     localStorage.setItem('qualor.organizationId', OTHER_ORG);
     try {
       const server = setup({ isInstanceAdmin: false });
@@ -755,7 +764,9 @@ describe('AccessPage (rbac-audit.md §16, §17)', () => {
       const org = TestBed.inject(OrgContext);
       expect(org.currentId()).toBe(OTHER_ORG);
 
-      const panel = root.querySelector<HTMLElement>('[aria-labelledby="inherited-heading"]')!;
+      const panel = root.querySelector<HTMLElement>(
+        'section[aria-labelledby="inherited-heading"]',
+      )!;
       expect(panel).not.toBeNull();
       expect(panel.textContent).toContain('No one has inherited access to this project.');
       const links = [...panel.querySelectorAll('a')];
@@ -771,19 +782,18 @@ describe('AccessPage (rbac-audit.md §16, §17)', () => {
     } finally {
       localStorage.removeItem('qualor.organizationId');
     }
+  });
 
-    TestBed.resetTestingModule();
+  it('shows Settings → Members and Settings → Users to instance admins', async () => {
     setup({ isInstanceAdmin: true });
-    const { root: adminRoot } = await render();
-    const adminPanel = adminRoot.querySelector<HTMLElement>(
-      '[aria-labelledby="inherited-heading"]',
-    )!;
-    const adminLinks = [...adminPanel.querySelectorAll('a')];
+    const { root } = await render();
+    const panel = root.querySelector<HTMLElement>('section[aria-labelledby="inherited-heading"]')!;
+    const links = [...panel.querySelectorAll('a')];
     expect(
-      adminLinks.find((a) => a.textContent?.trim() === 'Settings → Members')?.getAttribute('href'),
+      links.find((a) => a.textContent?.trim() === 'Settings → Members')?.getAttribute('href'),
     ).toBe('/settings/members');
     expect(
-      adminLinks.find((a) => a.textContent?.trim() === 'Settings → Users')?.getAttribute('href'),
+      links.find((a) => a.textContent?.trim() === 'Settings → Users')?.getAttribute('href'),
     ).toBe('/settings/users');
   });
 
@@ -804,7 +814,7 @@ describe('AccessPage (rbac-audit.md §16, §17)', () => {
       };
     });
     const { fixture, root } = await render();
-    const panel = root.querySelector<HTMLElement>('[aria-labelledby="inherited-heading"]')!;
+    const panel = root.querySelector<HTMLElement>('section[aria-labelledby="inherited-heading"]')!;
     expect(panel).not.toBeNull();
     expect(row(panel, ROOT).textContent).toContain('root');
     expect(row(panel, BOB)).toBeNull();
@@ -824,11 +834,11 @@ describe('AccessPage (rbac-audit.md §16, §17)', () => {
     const { root } = await render();
     const directPanel = root.querySelector<HTMLElement>('[aria-labelledby="access-heading"]')!;
     expect(row(directPanel, BOB).textContent).toContain('bob');
-    const alert = root.querySelector('[aria-labelledby="inherited-heading"] [role="alert"]');
+    const alert = root.querySelector('section[aria-labelledby="inherited-heading"] [role="alert"]');
     expect(alert?.textContent).toContain('The request failed (HTTP 500, INTERNAL).');
-    expect(root.querySelector('[aria-labelledby="inherited-heading"]')?.textContent).not.toContain(
-      'No one has inherited access to this project.',
-    );
+    expect(
+      root.querySelector('section[aria-labelledby="inherited-heading"]')?.textContent,
+    ).not.toContain('No one has inherited access to this project.');
   });
 });
 
