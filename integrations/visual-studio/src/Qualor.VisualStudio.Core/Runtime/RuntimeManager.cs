@@ -157,7 +157,16 @@ public sealed class RuntimeManager
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var versionDir = Path.Combine(cacheRoot, manifest.Version);
+            var cacheRootWithSep = EnsureTrailingSeparator(cacheRoot);
+            var versionDir = Path.GetFullPath(Path.Combine(cacheRoot, manifest.Version));
+            var comparison = Path.DirectorySeparatorChar == '\\'
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!versionDir.StartsWith(cacheRootWithSep, comparison) || versionDir.Length <= cacheRootWithSep.Length)
+            {
+                return RuntimeResolveResult.Failure("Qualor runtime manifest 'version' resolves outside the cache directory.");
+            }
+
             if (TryGetCachedRuntime(versionDir, manifest.Sha256, out var cachedPaths))
             {
                 progress?.Report(new RuntimeDownloadProgress(manifest.SizeBytes, manifest.SizeBytes, RuntimeDownloadStage.Ready));
@@ -244,13 +253,15 @@ public sealed class RuntimeManager
         }
 
         var markerFile = Path.Combine(versionDir, VerifiedMarkerFileName);
-        if (File.Exists(markerFile))
+        if (!File.Exists(markerFile))
         {
-            var markerSha = File.ReadAllText(markerFile, Encoding.UTF8).Trim();
-            if (!string.Equals(markerSha, expectedSha256, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+            return false;
+        }
+
+        var markerSha = File.ReadAllText(markerFile, Encoding.UTF8).Trim();
+        if (!string.Equals(markerSha, expectedSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
         }
 
         var nodePath = Path.Combine(versionDir, "node.exe");

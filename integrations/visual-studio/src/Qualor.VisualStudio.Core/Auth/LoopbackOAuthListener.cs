@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -289,13 +290,25 @@ public sealed class LoopbackOAuthListener : IDisposable
     private static async Task WriteHtmlAsync(HttpListenerResponse response, int statusCode, string html)
     {
         var bytes = Encoding.UTF8.GetBytes(html);
-        response.StatusCode = statusCode;
-        response.ContentType = "text/html; charset=utf-8";
-        response.Headers["Cache-Control"] = "no-store";
-        response.ContentLength64 = bytes.Length;
         try
         {
+            response.StatusCode = statusCode;
+            response.ContentType = "text/html; charset=utf-8";
+            response.Headers["Cache-Control"] = "no-store";
+            response.ContentLength64 = bytes.Length;
             await response.OutputStream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+        }
+        catch (HttpListenerException)
+        {
+            // Ignore client disconnect during response write.
+        }
+        catch (IOException)
+        {
+            // Ignore aborted socket stream during response write.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Ignore disposed response stream.
         }
         finally
         {

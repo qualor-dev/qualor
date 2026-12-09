@@ -193,6 +193,11 @@ public sealed class RuntimeManagerTests : IDisposable
     [Theory]
     [InlineData("{}")]
     [InlineData("{\"version\":\"\",\"url\":\"https://example.com/a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sizeBytes\":10}")]
+    [InlineData("{\"version\":\".\",\"url\":\"https://example.com/a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sizeBytes\":10}")]
+    [InlineData("{\"version\":\"..\",\"url\":\"https://example.com/a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sizeBytes\":10}")]
+    [InlineData("{\"version\":\"C:foo\",\"url\":\"https://example.com/a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sizeBytes\":10}")]
+    [InlineData("{\"version\":\"0.19.0\\u0000\",\"url\":\"https://example.com/a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sizeBytes\":10}")]
+    [InlineData("{\"version\":\"0.19.0*bad\",\"url\":\"https://example.com/a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sizeBytes\":10}")]
     [InlineData("{\"version\":\"0.19.0\",\"url\":\"http://insecure.example.com/a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sizeBytes\":10}")]
     [InlineData("{\"version\":\"0.19.0\",\"url\":\"https://example.com/a.zip\",\"sha256\":\"bad-hash\",\"sizeBytes\":10}")]
     [InlineData("{\"version\":\"0.19.0\",\"url\":\"https://example.com/a.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sizeBytes\":0}")]
@@ -203,6 +208,59 @@ public sealed class RuntimeManagerTests : IDisposable
         File.WriteAllText(path, json);
 
         Assert.Throws<InvalidDataException>(() => RuntimeManifest.Load(path));
+    }
+
+    [Fact]
+    public async Task EnsureRuntimeAsync_MissingSha256Marker_NeverHitsCache_AndReinstallsCleanly()
+    {
+        var cacheRoot = Path.Combine(CreateTempDir(), "cache");
+        var unverifiedVersionDir = Path.Combine(cacheRoot, "0.19.0");
+        Directory.CreateDirectory(Path.Combine(unverifiedVersionDir, "engines"));
+        Directory.CreateDirectory(Path.Combine(unverifiedVersionDir, "rules"));
+        File.WriteAllText(Path.Combine(unverifiedVersionDir, "node.exe"), "unverified-tampered-node");
+
+        var zipBytes = CreateValidRuntimeZip();
+        var sha = ComputeSha256Hex(zipBytes);
+        var return503 = true;
+
+        using var server = new TestHttpServer(async ctx =>
+        {
+            if (return503)
+            {
+                ctx.Response.StatusCode = 503;
+                ctx.Response.Close();
+                return;
+            }
+
+            ctx.Response.StatusCode = 200;
+            ctx.Response.ContentLength64 = zipBytes.Length;
+            await ctx.Response.OutputStream.WriteAsync(zipBytes, 0, zipBytes.Length);
+            ctx.Response.Close();
+        });
+
+        var options = new RuntimeResolveOptions
+        {
+            CacheRoot = cacheRoot,
+            Manifest = new RuntimeManifest
+            {
+                Version = "0.19.0",
+                Url = $"{server.BaseUrl}/runtime.zip",
+                Sha256 = sha,
+                SizeBytes = zipBytes.Length,
+            },
+        };
+
+        var manager = new RuntimeManager();
+        var failWithoutMarker = await manager.EnsureRuntimeAsync(options, null, CancellationToken.None);
+        Assert.False(failWithoutMarker.Ok);
+        Assert.Equal(1, server.RequestCount);
+
+        return503 = false;
+        var reinstalled = await manager.EnsureRuntimeAsync(options, null, CancellationToken.None);
+        Assert.True(reinstalled.Ok, reinstalled.ErrorMessage);
+        Assert.Equal(2, server.RequestCount);
+        Assert.Equal("fake-node-binary", File.ReadAllText(reinstalled.Paths!.NodePath));
+        Assert.Equal(sha, File.ReadAllText(Path.Combine(unverifiedVersionDir, ".qualor-runtime-sha256")).Trim());
     }
 
     private sealed class SyncProgress<T> : IProgress<T>

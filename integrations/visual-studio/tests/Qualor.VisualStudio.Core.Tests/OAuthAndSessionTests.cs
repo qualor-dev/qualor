@@ -660,6 +660,41 @@ public sealed class OAuthAndSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task LoopbackOAuthListener_AbortedClientDisconnect_DoesNotKillActiveListener()
+    {
+        using var listener = new LoopbackOAuthListener();
+        const string expectedState = "state-survives-abort";
+        var waitTask = listener.WaitForCallbackAsync(expectedState, timeout: TimeSpan.FromSeconds(10));
+
+        // Simulate abrupt client disconnects on /favicon.ico and a mismatched-state request.
+        foreach (var pathAndQuery in new[] { "/favicon.ico", "/callback?code=bad&state=wrong" })
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                using var tcp = new TcpClient();
+                await tcp.ConnectAsync(IPAddress.Loopback, listener.Port);
+                var reqBytes = Encoding.ASCII.GetBytes(
+                    $"GET {pathAndQuery} HTTP/1.1\r\nHost: 127.0.0.1:{listener.Port}\r\nConnection: close\r\n\r\n");
+                await tcp.GetStream().WriteAsync(reqBytes, 0, reqBytes.Length);
+                await tcp.GetStream().FlushAsync();
+                tcp.Client.LingerState = new LingerOption(enable: true, seconds: 0);
+                tcp.Close();
+            }
+        }
+
+        await Task.Delay(50);
+        Assert.False(waitTask.IsCompleted);
+
+        using var http = new HttpClient();
+        var resp = await http.GetAsync($"{listener.RedirectUri}?code=ok-after-disconnect&state={expectedState}");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        var callback = await waitTask;
+        Assert.True(callback.Ok, callback.ErrorMessage);
+        Assert.Equal("ok-after-disconnect", callback.Code);
+    }
+
+    [Fact]
     public async Task OAuthClient_SignInAsync_CompletesCimdLoopbackFlow_AndSignOutRevokesAndClearsSession()
     {
         using var server = new FakeQualorOAuthServer(cimd: true, dcr: true);

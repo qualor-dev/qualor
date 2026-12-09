@@ -73,9 +73,7 @@ public sealed class RuntimeManifest
         }
 
         var trimmedVersion = manifest.Version.Trim();
-        if (trimmedVersion.IndexOf('/') >= 0 ||
-            trimmedVersion.IndexOf('\\') >= 0 ||
-            trimmedVersion.IndexOf("..", StringComparison.Ordinal) >= 0)
+        if (!IsSafeVersionSegment(trimmedVersion))
         {
             throw new InvalidDataException("Runtime manifest 'version' contains invalid path characters.");
         }
@@ -99,6 +97,33 @@ public sealed class RuntimeManifest
         manifest.Version = trimmedVersion;
         manifest.Url = manifest.Url.Trim();
         manifest.Sha256 = normalizedSha;
+    }
+
+    private static bool IsSafeVersionSegment(string version)
+    {
+        if (string.IsNullOrEmpty(version) ||
+            version == "." ||
+            version == ".." ||
+            version.IndexOf("..", StringComparison.Ordinal) >= 0 ||
+            version.IndexOf('/') >= 0 ||
+            version.IndexOf('\\') >= 0 ||
+            version.IndexOf(':') >= 0 ||
+            version.IndexOf('\0') >= 0 ||
+            version.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < version.Length; i++)
+        {
+            var c = version[i];
+            if (c < 0x20 || c == '<' || c == '>' || c == '"' || c == '|' || c == '*' || c == '?')
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     internal static bool IsAllowedDownloadUrl(string? url)
