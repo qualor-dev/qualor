@@ -396,7 +396,7 @@ other ids appear after the next database update.
 
 The same files come from the API. A project analysis token downloads the SBOM and VEX of its own
 project, so a release job needs no personal token. The parameters and an example are in
-[SBOM and VEX export](./webhooks-and-api.md#sbom-and-vex-export-enterprise).
+[SBOM and VEX export](./webhooks-and-api.md#sbom-and-vex-export-business-and-enterprise).
 
 ## The `.trivyignore` file
 

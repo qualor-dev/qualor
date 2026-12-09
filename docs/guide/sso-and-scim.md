@@ -345,7 +345,9 @@ Every mapping needs only `sso`: roles themselves need no licence
 ([Roles and the audit log](./roles-and-audit.md)). A mapping never makes anyone an instance admin.
 The group value is matched exactly, case included: a claim value, or a SCIM group's external id,
 else its display name. The value **`*`** matches everyone who signs in through the connection, a
-default membership. A connection holds up to 500 mappings.
+default membership. A connection holds up to 500 mappings. To manage mappings through the API, use
+`GET` and `PUT /api/v0/ee/sso/connections/{id}/mappings` with an instance admin's **Admin**-scoped
+token ([REST API](./webhooks-and-api.md#single-sign-on-and-scim-business-and-enterprise)).
 
 Sync gives each person the strongest mapped role per organisation and per project, and **owns only
 the memberships it created**:
@@ -653,4 +655,5 @@ connection signs people in, and nothing is deleted
   admin from a group.
 
 See [Troubleshooting](./troubleshooting.md#single-sign-on-and-scim) for every sign-in error and
-[Webhooks and REST API](./webhooks-and-api.md#single-sign-on-and-scim-enterprise) for the API.
+[Webhooks and REST API](./webhooks-and-api.md#single-sign-on-and-scim-business-and-enterprise) for
+the API.

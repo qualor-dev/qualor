@@ -139,8 +139,9 @@ event's `seq`. The body, the retries, what is never sent and the Business plan's
 ## REST API
 
 The API lives under `/api/v0`. It is JSON over HTTPS, described by OpenAPI 3.1 in
-[`server/openapi.json`](../../server/openapi.json). Authenticate with
-`Authorization: Bearer <token>`. Version 0 can change between releases.
+[`server/openapi.json`](../../server/openapi.json) and, for the `/api/v0/ee/*` endpoints
+(Business and Enterprise), [`enterprise/openapi.json`](../../enterprise/openapi.json). Authenticate
+with `Authorization: Bearer <token>`. Version 0 can change between releases.
 
 The [MCP server](./mcp.md) and its OAuth sign-in endpoints (`/mcp`, `/oauth/*` and `/.well-known/*`)
 are outside `/api/v0`. Two kinds of app sign in there, and each login works on one address only:
@@ -175,7 +176,7 @@ q "$QUALOR_URL/api/v0/issues?branchId=<id>&severity=blocker&severity=high&inNewC
 | Vulnerabilities | `GET /projects/{id}/vulnerabilities/targets`, `GET /projects/{id}/vulnerabilities` (read access), `PUT /projects/{id}/vulnerability-decisions` (`issue.triage`; 422 `REASON_REQUIRED` or `COMMENT_REQUIRED`). `POST /issues/{id}/transition` and `POST /issues/bulk-transition` accept `reason` ([Dependency vulnerabilities](./dependency-vulnerabilities.md#the-api)) |
 | SBOM upload | `PUT /projects/sbom?projectKey=&version=` takes a CycloneDX or SPDX JSON file; a project analysis token uploads to its own project ([SBOM upload](./sbom-upload.md#with-the-api)) |
 | Where used | `GET /packages/usages?q=`, with `ecosystem`, `version`, `page` and `pageSize`. Not for a project token ([Where used](./dependency-vulnerabilities.md#where-used)) |
-| SBOM and VEX (enterprise) | `GET /projects/sbom`, `GET /projects/vex`, addressed by `?projectKey=`; a project analysis token reads its own project ([below](#sbom-and-vex-export-enterprise)) |
+| SBOM and VEX (business and enterprise) | `GET /projects/sbom`, `GET /projects/vex`, addressed by `?projectKey=`; a project analysis token reads its own project ([below](#sbom-and-vex-export-business-and-enterprise)) |
 | Issues | `GET /issues` (each issue carries its `fingerprint`, `lineHash` and `contextHash`, how Qualor follows an issue as its file changes, and its rule's `cwe`), `GET /issues/{id}`, `POST /issues/{id}/transition`, `POST /issues/bulk-transition`, `PATCH /issues/{id}` (severity), `GET /issues/{id}/changelog` |
 | Rules, profiles, gates | `GET /rules`, `/quality-profiles…`, `/quality-gates…` (conditions, copy, set-default), `GET /metrics` |
 | Users and organisations | `GET/POST/PATCH /users` (each user with `hasPassword` and `sso`; `GET /users?signIn=no-password`), `GET /users/lookup?username=`, `GET /users/search?q=` ([below](#searching-users)), `GET /organizations`, `…/members` (each with `managedBy`; `?q=`, trimmed, keeps the active members that match, as `/users/search` does) |
@@ -191,9 +192,9 @@ q "$QUALOR_URL/api/v0/issues?branchId=<id>&severity=blocker&severity=high&inNewC
 | Email (instance admins) | `GET/PUT /system/mail`, `POST /system/mail/test`, `GET /system/mail/messages` ([Email](./email.md)) |
 | Automatic fix suggestions (enterprise) | `GET/PUT /organizations/{id}/ai/auto-fix` (organisation admins), `PUT /projects/{id}/ai/auto-fix` (project settings). The project object carries `autoFix`. Without `llm.auto-fix`: the organisation `GET` answers `available: false`, its `PUT` answers 403 `FEATURE_NOT_LICENSED` only when it would switch suggestions on, and the project `PUT` always answers 403 `FEATURE_NOT_LICENSED` ([Automatic fix suggestions](./ai-assistant.md#automatic-fix-suggestions-enterprise)) |
 | Licence policy (business and enterprise) | `GET /organizations/{id}/license-policy` (anyone in the organisation: the policy, the licence groups and the SPDX ids), `PUT /organizations/{id}/license-policy` (organisation admins, `org.licenses.manage`; `"policy": null` removes it). Without `license-policy`, the `GET` answers `available: false` and the `PUT` 403 `FEATURE_NOT_LICENSED`. An unknown licence id gives 400 `INVALID_LICENSE_ID` ([Dependency licences](./dependency-licenses.md#the-api)) |
-| Single sign-on (enterprise) | `/ee/sso/connections…`, `/ee/sso/settings`, `/ee/sso/me/identities`, `/ee/sso/users/{userId}/identities` ([below](#single-sign-on-and-scim-enterprise)) |
-| SCIM (enterprise) | `GET/POST /ee/scim/tokens`, `DELETE /ee/scim/tokens/{id}`, and the SCIM 2.0 service under `/ee/scim/v2` ([below](#single-sign-on-and-scim-enterprise)) |
-| Audit log (enterprise) | `GET /ee/audit/events`, `GET /ee/audit/export`, `GET /ee/audit/head`, `GET /ee/audit/verify`, `GET/PUT /ee/audit/settings`, `POST /ee/audit/settings/stream/{regenerate-secret,test}` ([Roles and the audit log](./roles-and-audit.md)). The two stream routes, and a `PUT` with a `stream` object, also need `audit-log.stream` (403 `FEATURE_NOT_LICENSED` without it). Retention alone and `"stream": null` need only `audit-log` |
+| Single sign-on (business and enterprise) | `/ee/sso/connections…`, `/ee/sso/settings`, `/ee/sso/me/identities`, `/ee/sso/users/{userId}/identities` ([below](#single-sign-on-and-scim-business-and-enterprise)) |
+| SCIM (enterprise) | `GET/POST /ee/scim/tokens`, `DELETE /ee/scim/tokens/{id}`, and the SCIM 2.0 service under `/ee/scim/v2` ([below](#single-sign-on-and-scim-business-and-enterprise)) |
+| Audit log (business and enterprise) | `GET /ee/audit/events`, `GET /ee/audit/export`, `GET /ee/audit/head`, `GET /ee/audit/verify`, `GET/PUT /ee/audit/settings`, `POST /ee/audit/settings/stream/{regenerate-secret,test}` ([Roles and the audit log](./roles-and-audit.md)). The two stream routes, and a `PUT` with a `stream` object, also need `audit-log.stream` (403 `FEATURE_NOT_LICENSED` without it). Retention alone and `"stream": null` need only `audit-log` |
 | Compliance reports (enterprise) | `GET/POST /ee/compliance/reports`, `GET/DELETE /ee/compliance/reports/{id}`, `GET /ee/compliance/reports/{id}/download` (`?format=json`, `csv` or `pdf`) ([Compliance reports](./compliance-reports.md#the-api)) |
 | Support bundle (business and enterprise) | `GET /ee/support/bundle`, for an instance admin. One bundle at a time: 429 `RATE_LIMITED` otherwise ([The support bundle](./support-bundle.md)) |
 | Portfolio reports (enterprise) | `GET /ee/portfolio`, `GET /ee/portfolio/projects`, `GET /ee/portfolio/export` (`?format=csv` or `pdf`), each with `?scope=organization&organizationId=…` or `?scope=all` ([Portfolio reports](./portfolio.md#the-api)) |
@@ -214,7 +215,7 @@ q -X POST "$QUALOR_URL/api/v0/issues/bulk-transition" \
   -d '{"ids":["<issue id>","<issue id>"],"to":"false_positive","comment":"Generated code, see ADR-12"}'
 ```
 
-### SBOM and VEX export (enterprise)
+### SBOM and VEX export (business and enterprise)
 
 `GET /projects/sbom` and `GET /projects/vex` download a file for a branch or a version. They need
 the `sbom` feature (403 `FEATURE_NOT_LICENSED` without it).
@@ -268,7 +269,7 @@ curl -fsS -H "Authorization: Bearer $QUALOR_ADMIN_TOKEN" \
   "$QUALOR_URL/api/v0/users/search?q=smi&excludeOrganization=<org id>"
 ```
 
-### Single sign-on and SCIM (enterprise)
+### Single sign-on and SCIM (business and enterprise)
 
 Instance admins manage single sign-on through these endpoints, below `/api/v0`, with a session or a
 personal token with the **Admin** scope ([Single sign-on and SCIM](./sso-and-scim.md)). They need a
@@ -282,7 +283,7 @@ are in the Enterprise plan only. Secrets are write-only: an answer says only whe
 | `GET/POST /ee/sso/connections`, `GET/PATCH/DELETE /ee/sso/connections/{id}` | the connections (at most 10). An answer's `urls` holds the values to copy into the IdP, or `null` while `QUALOR_PUBLIC_URL` is unset; `inEffect` says whether the connection signs people in ([One connection or several](./sso-and-scim.md#one-connection-or-several)) |
 | `POST /ee/sso/connections/{id}/test` | OIDC: reads discovery and the JWKS now, and lists the endpoints (the authorization endpoint the browser opens, and those Qualor will call); SAML: the certificates' fingerprints and expiry, and whether the SSO URL is allowed |
 | `POST /ee/sso/connections/{id}/saml/metadata` | reads the IdP's metadata URL and answers what it holds, for review; saving is a `PATCH` |
-| `GET/PUT /ee/sso/connections/{id}/mappings` | the group mappings; a `PUT` replaces the whole list (at most 500) |
+| `GET/PUT /ee/sso/connections/{id}/mappings` | the group mappings; a `PUT` replaces the whole list (at most 500) of `{ group, organizationId, projectId, role }`, with `projectId: null` for the whole organisation and `role` one of `admin` (organisation only), `project_admin`, `member` or `viewer` |
 | `GET/PUT /ee/sso/settings` | who may sign in with a password (`passwordSignIn`, `breakGlassUserIds`), and `forced` while `QUALOR_FORCE_PASSWORD_SIGN_IN` is set |
 | `GET /ee/sso/users/{userId}/identities`, `DELETE …/{identityId}` | a user's linked accounts; unlink one, a SCIM one included |
 | `GET /ee/sso/me/identities`, `DELETE …/{identityId}` | your own linked accounts (any signed-in user) |
@@ -311,8 +312,13 @@ browser and the IdP, not for scripts. A failed flow ends on the sign-in page wit
 | 403 `FEATURE_NOT_LICENSED` | the licence does not list `sso` (or `scim`, for the SCIM routes), or it lapsed |
 | 422 `VALIDATION_FAILED` | a field is not valid; `errors[].path` names it, such as `body.oidc.issuer`, or `body.breakGlassUserIds` when "break-glass admins only" has no usable admin |
 
-Example: list the sign-in methods (no token needed):
+Example: list the sign-in methods (no token needed), and replace a connection's group mappings:
 
 ```sh
 curl -fsS "$QUALOR_URL/api/v0/auth/methods"
+
+curl -fsS -X PUT -H "Authorization: Bearer $QUALOR_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '[{"group":"platform-admins","organizationId":"<org id>","projectId":null,"role":"admin"}]' \
+  "$QUALOR_URL/api/v0/ee/sso/connections/<connection id>/mappings"
 ```

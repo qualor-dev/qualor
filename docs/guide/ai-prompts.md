@@ -525,7 +525,7 @@ the API. The agent needs an instance admin's personal token with the **Admin** s
 Set up single sign-on and SCIM provisioning on our Qualor server
 through its REST API. First read
 https://qualor.dev/docs/sso-and-scim.md, and the "Single sign-on and
-SCIM (enterprise)" section of
+SCIM (business and enterprise)" section of
 https://qualor.dev/docs/webhooks-and-api.md.
 
 Inputs:
