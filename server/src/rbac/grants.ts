@@ -1,11 +1,20 @@
-import { and, asc, count, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gt, isNotNull, or, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import type { AuditActorContext, AuditRecorder } from '../audit/recorder';
 import { projectRefs } from '../audit/refs';
 import type { Db, Executor } from '../db/client';
 import { isForeignKeyViolation, pgErrorCode } from '../db/errors';
 import { LOCKS } from '../db/locks';
 import { first } from '../db/rows';
-import { projectMemberships, users, type ProjectRole } from '../db/schema';
+import {
+  memberships,
+  ORGANIZATION_ROLES,
+  projectMemberships,
+  ssoConnections,
+  users,
+  type ProjectRole,
+} from '../db/schema';
+import { decodeKeyset, encodeKeyset } from '../http/keyset';
 import { decodeCursor, encodeCursor } from '../http/pagination';
 import { conflict, notFound } from '../http/problem';
 import { iso } from '../http/schemas';
@@ -52,6 +61,102 @@ export async function listProjectGrants(
   const items = rows.slice(0, page.limit).map((r) => ({ ...r, createdAt: iso(r.createdAt) }));
   const last = items.at(-1);
   const nextCursor = rows.length > page.limit && last ? encodeCursor(last.userId) : null;
+  return { items, nextCursor };
+}
+
+export const INHERITED_ACCESS_SOURCES = ['instance_admin', 'organization'] as const;
+export type InheritedAccessSource = (typeof INHERITED_ACCESS_SOURCES)[number];
+export const INHERITED_ACCESS_ROLES = ['instance_admin', ...ORGANIZATION_ROLES] as const;
+export type InheritedAccessRole = (typeof INHERITED_ACCESS_ROLES)[number];
+
+export interface ProjectInheritedAccess {
+  userId: string;
+  username: string;
+  displayName: string | null;
+  source: InheritedAccessSource;
+  role: InheritedAccessRole;
+  managedBy: { connectionId: string; connectionName: string } | null;
+}
+
+const inheritedCursorSchema = z.strictObject({
+  rank: z.number().int().min(0).max(4),
+  id: z.uuid(),
+});
+
+const roleRank = sql<number>`CASE
+  WHEN ${users.isInstanceAdmin} THEN 0
+  WHEN ${memberships.role} = 'admin' THEN 1
+  WHEN ${memberships.role} = 'project_admin' THEN 2
+  WHEN ${memberships.role} = 'member' THEN 3
+  ELSE 4
+END`;
+
+/**
+ * Active users with inherited access to every project in `organizationId`: active instance admins
+ * first, then active organisation members ordered by role strength and `userId`. Overlaps appear
+ * once as `instance_admin` with `managedBy: null`.
+ */
+export async function listProjectInheritedAccess(
+  db: Executor,
+  organizationId: string,
+  page: { limit: number; cursor?: string },
+): Promise<{ items: ProjectInheritedAccess[]; nextCursor: string | null }> {
+  const after = decodeKeyset(page.cursor, inheritedCursorSchema);
+  const rows = await db
+    .select({
+      userId: users.id,
+      username: users.username,
+      displayName: users.displayName,
+      isInstanceAdmin: users.isInstanceAdmin,
+      orgRole: memberships.role,
+      connectionId: ssoConnections.id,
+      connectionName: ssoConnections.name,
+      rank: roleRank,
+    })
+    .from(users)
+    .leftJoin(
+      memberships,
+      and(eq(memberships.userId, users.id), eq(memberships.organizationId, organizationId)),
+    )
+    .leftJoin(ssoConnections, eq(ssoConnections.id, memberships.managedByConnectionId))
+    .where(
+      and(
+        eq(users.active, true),
+        or(eq(users.isInstanceAdmin, true), isNotNull(memberships.userId)),
+        after
+          ? or(gt(roleRank, after.rank), and(eq(roleRank, after.rank), gt(users.id, after.id)))
+          : undefined,
+      ),
+    )
+    .orderBy(asc(roleRank), asc(users.id))
+    .limit(page.limit + 1);
+  const slice = rows.slice(0, page.limit);
+  const items: ProjectInheritedAccess[] = slice.map((r) => {
+    if (r.isInstanceAdmin || r.orgRole === null) {
+      return {
+        userId: r.userId,
+        username: r.username,
+        displayName: r.displayName,
+        source: 'instance_admin',
+        role: 'instance_admin',
+        managedBy: null,
+      };
+    }
+    return {
+      userId: r.userId,
+      username: r.username,
+      displayName: r.displayName,
+      source: 'organization',
+      role: r.orgRole,
+      managedBy:
+        r.connectionId !== null && r.connectionName !== null
+          ? { connectionId: r.connectionId, connectionName: r.connectionName }
+          : null,
+    };
+  });
+  const last = slice.at(-1);
+  const nextCursor =
+    rows.length > page.limit && last ? encodeKeyset({ rank: last.rank, id: last.userId }) : null;
   return { items, nextCursor };
 }
 

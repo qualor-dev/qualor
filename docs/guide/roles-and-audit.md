@@ -73,7 +73,10 @@ organisation. Make someone else Organization admin first.
 for a role on one project. Its name field suggests active users the same way, members of the
 organisation or not, and leaves out those who already have a role on the project
 (`GET /users/search?excludeProject=`). A project takes at most **1 000** roles granted directly on
-it; beyond that, `PUT` answers 409 `PROJECT_GRANT_LIMIT_REACHED`.
+it; beyond that, `PUT` answers 409 `PROJECT_GRANT_LIMIT_REACHED`. **Inherited access** below it
+lists active instance admins and active members of the organisation, read-only, with the
+strongest role first (`Instance admin` down to `Viewer`) and overlaps shown once as
+`Instance admin`.
 
 Both screens use the same API, with a personal token that has the **Admin** scope:
 
@@ -89,8 +92,12 @@ curl -fsS -X PUT -H "Authorization: Bearer $QUALOR_ADMIN_TOKEN" -H 'Content-Type
 
 `GET /api/v0/projects/<project id>/members` lists a project's grants, 50 at a time: pass the
 `nextCursor` it returns as `?cursor=`. `DELETE /api/v0/projects/<project id>/members/<user id>`
-removes one. A grant made by single sign-on's group sync becomes a manual one when you change it
-by hand ([Group mappings and sync](./sso-and-scim.md#group-mappings-and-sync)).
+removes one. `GET /api/v0/projects/<project id>/inherited-access` lists active instance admins
+and active members of the project's organisation in the same paginated form (`source`, `role` and
+`managedBy`), strongest access first, deduplicated to `instance_admin` and returning only
+`userId`, `username` and `displayName`. A grant made by single sign-on's group sync becomes a
+manual one when you change it by hand
+([Group mappings and sync](./sso-and-scim.md#group-mappings-and-sync)).
 
 `GET /auth/me` lists the caller's own organisation memberships, with their effective
 `permissions`, and their `projectGrants` across every organisation: at most **1 000**, the first

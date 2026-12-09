@@ -16,17 +16,25 @@ import {
 } from '../../test/app';
 import { fillProjectGrants, grantProject } from '../../test/rbac';
 import { gzipJson, REPORT_CONTENT_TYPE, sampleReport } from '../../test/reports';
-import { projectMemberships } from '../db/schema';
+import { memberships, projectMemberships, ssoConnections } from '../db/schema';
 import { PROJECT_GRANT_LIMIT } from '../rbac/grants';
 import { communityLimits } from '../limits';
 
-type Method = 'GET' | 'PUT' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 type Grant = {
   userId: string;
   username: string;
   displayName: string | null;
   role: string;
   createdAt: string;
+};
+type InheritedAccessItem = {
+  userId: string;
+  username: string;
+  displayName: string | null;
+  source: string;
+  role: string;
+  managedBy: { connectionId: string; connectionName: string } | null;
 };
 
 /**
@@ -313,5 +321,315 @@ describe('project grants in core (rbac-audit.md §16)', () => {
       sql`SELECT count(*)::int AS n FROM audit_events`,
     );
     expect(counts.rows[0]).toEqual({ n: 0 });
+  });
+
+  describe('GET /projects/:id/inherited-access', () => {
+    let sysadminId: string;
+    let ssoAdminId: string;
+    let inactiveSysadminId: string;
+    let inactiveMemberId: string;
+    let ssoConnId: string;
+    const ssoConnName = 'Entra Group Sync';
+    let ssoMemberId: string;
+    let dualId: string;
+    let otherOrgMemberId: string;
+
+    beforeAll(async () => {
+      const sysadmin = await createUser(ctx, {
+        username: 'sysadmin',
+        displayName: 'System Admin',
+        email: 'sysadmin@example.com',
+        isInstanceAdmin: true,
+      });
+      sysadminId = sysadmin.id;
+
+      const ssoAdmin = await createUser(ctx, {
+        username: 'sso-admin',
+        displayName: 'SSO Admin',
+        email: 'sso-admin@example.com',
+        isInstanceAdmin: true,
+      });
+      ssoAdminId = ssoAdmin.id;
+
+      inactiveSysadminId = (
+        await createUser(ctx, {
+          username: 'gone-sysadmin',
+          isInstanceAdmin: true,
+          active: false,
+        })
+      ).id;
+
+      const inactiveMember = await createUser(ctx, {
+        username: 'gone-member',
+        active: false,
+      });
+      inactiveMemberId = inactiveMember.id;
+      await addMember(ctx, org, inactiveMemberId, 'viewer');
+
+      ssoConnId = randomUUID();
+      await ctx.db.insert(ssoConnections).values({
+        id: ssoConnId,
+        name: ssoConnName,
+        protocol: 'oidc',
+        config: {},
+      });
+
+      const ssoMember = await createUser(ctx, {
+        username: 'sso-member',
+        displayName: 'SSO Member',
+      });
+      ssoMemberId = ssoMember.id;
+      await ctx.db.insert(memberships).values([
+        {
+          organizationId: org,
+          userId: ssoMemberId,
+          role: 'member',
+          managedByConnectionId: ssoConnId,
+        },
+        {
+          organizationId: org,
+          userId: ssoAdminId,
+          role: 'viewer',
+          managedByConnectionId: ssoConnId,
+        },
+      ]);
+
+      const dual = await createUser(ctx, {
+        username: 'dual',
+        displayName: 'Dual Access',
+      });
+      dualId = dual.id;
+      await addMember(ctx, org, dualId, 'viewer');
+      await grantProject(ctx, p1.id, dualId, 'member');
+
+      const otherOrg = await call(root.headers, 'POST', '/organizations', {
+        key: 'other-org',
+        name: 'Other Org',
+      });
+      expect(otherOrg.statusCode, otherOrg.body).toBe(201);
+      const otherOrgId = (otherOrg.json() as { id: string }).id;
+      const otherOrgMember = await createUser(ctx, { username: 'other-org-member' });
+      otherOrgMemberId = otherOrgMember.id;
+      await addMember(ctx, otherOrgId, otherOrgMemberId, 'admin');
+    });
+
+    it('lists active instance admins and org members, deduplicates overlaps, excludes inactive and grant-only users', async () => {
+      const res = await call(
+        s.orgadmin!.headers,
+        'GET',
+        `/projects/${p1.id}/inherited-access?limit=500`,
+      );
+      expect(res.statusCode, res.body).toBe(200);
+      const body = res.json() as { items: InheritedAccessItem[]; nextCursor: string | null };
+      expect(body.nextCursor).toBeNull();
+
+      for (const item of body.items) {
+        expect(Object.keys(item).sort()).toEqual([
+          'displayName',
+          'managedBy',
+          'role',
+          'source',
+          'userId',
+          'username',
+        ]);
+      }
+
+      expect(body.items.filter((i) => i.userId === sysadminId)).toEqual([
+        {
+          userId: sysadminId,
+          username: 'sysadmin',
+          displayName: 'System Admin',
+          source: 'instance_admin',
+          role: 'instance_admin',
+          managedBy: null,
+        },
+      ]);
+      expect(body.items.filter((i) => i.userId === ctx.adminId)).toEqual([
+        {
+          userId: ctx.adminId,
+          username: 'admin',
+          displayName: 'Administrator',
+          source: 'instance_admin',
+          role: 'instance_admin',
+          managedBy: null,
+        },
+      ]);
+      expect(body.items.filter((i) => i.userId === ssoAdminId)).toEqual([
+        {
+          userId: ssoAdminId,
+          username: 'sso-admin',
+          displayName: 'SSO Admin',
+          source: 'instance_admin',
+          role: 'instance_admin',
+          managedBy: null,
+        },
+      ]);
+      expect(body.items.filter((i) => i.userId === ids.orgadmin)).toEqual([
+        {
+          userId: ids.orgadmin,
+          username: 'orgadmin',
+          displayName: null,
+          source: 'organization',
+          role: 'admin',
+          managedBy: null,
+        },
+      ]);
+      expect(body.items.filter((i) => i.userId === ids.padmin)).toEqual([
+        {
+          userId: ids.padmin,
+          username: 'padmin',
+          displayName: null,
+          source: 'organization',
+          role: 'project_admin',
+          managedBy: null,
+        },
+      ]);
+      expect(body.items.filter((i) => i.userId === ids.maintainer)).toEqual([
+        {
+          userId: ids.maintainer,
+          username: 'maintainer',
+          displayName: null,
+          source: 'organization',
+          role: 'member',
+          managedBy: null,
+        },
+      ]);
+      expect(body.items.filter((i) => i.userId === ids.viewer)).toEqual([
+        {
+          userId: ids.viewer,
+          username: 'viewer',
+          displayName: null,
+          source: 'organization',
+          role: 'viewer',
+          managedBy: null,
+        },
+      ]);
+      expect(body.items.filter((i) => i.userId === ssoMemberId)).toEqual([
+        {
+          userId: ssoMemberId,
+          username: 'sso-member',
+          displayName: 'SSO Member',
+          source: 'organization',
+          role: 'member',
+          managedBy: { connectionId: ssoConnId, connectionName: ssoConnName },
+        },
+      ]);
+      expect(body.items.filter((i) => i.userId === dualId)).toEqual([
+        {
+          userId: dualId,
+          username: 'dual',
+          displayName: 'Dual Access',
+          source: 'organization',
+          role: 'viewer',
+          managedBy: null,
+        },
+      ]);
+
+      const returnedIds = body.items.map((i) => i.userId);
+      for (const excludedId of [
+        inactiveSysadminId,
+        inactiveMemberId,
+        ids.gone!,
+        ids.granted!,
+        ids.outsider!,
+        otherOrgMemberId,
+      ]) {
+        expect(returnedIds).not.toContain(excludedId);
+      }
+
+      const expectedOrder = [
+        ...[ctx.adminId, sysadminId, ssoAdminId].sort(),
+        ids.orgadmin!,
+        ids.padmin!,
+        ...[ids.maintainer!, ssoMemberId].sort(),
+        ...[ids.viewer!, dualId].sort(),
+      ];
+      expect(returnedIds).toEqual(expectedOrder);
+    });
+
+    it('paginates inherited access with limit=1 across role boundaries and rejects invalid cursors', async () => {
+      const fullRes = await call(
+        s.orgadmin!.headers,
+        'GET',
+        `/projects/${p1.id}/inherited-access?limit=500`,
+      );
+      expect(fullRes.statusCode, fullRes.body).toBe(200);
+      const expectedIds = (fullRes.json() as { items: InheritedAccessItem[] }).items.map(
+        (i) => i.userId,
+      );
+
+      const collected: string[] = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const query: string = cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+        const page = await call(
+          s.orgadmin!.headers,
+          'GET',
+          `/projects/${p1.id}/inherited-access?limit=1${query}`,
+        );
+        expect(page.statusCode, page.body).toBe(200);
+        const body = page.json() as { items: InheritedAccessItem[]; nextCursor: string | null };
+        expect(body.items).toHaveLength(1);
+        collected.push(body.items[0]!.userId);
+        cursor = body.nextCursor;
+        pages += 1;
+      } while (cursor !== null && pages < 50);
+
+      expect(cursor).toBeNull();
+      expect(new Set(collected).size).toBe(collected.length);
+      expect(collected).toEqual(expectedIds);
+
+      const encodeBad = (v: unknown) =>
+        Buffer.from(JSON.stringify(v), 'utf8').toString('base64url');
+      for (const badCursor of [
+        'not-base64',
+        encodeBad({ rank: 5, id: ctx.adminId }),
+        encodeBad({ rank: -1, id: ctx.adminId }),
+        encodeBad({ rank: 0, id: 'bad' }),
+      ]) {
+        const res = await call(
+          s.orgadmin!.headers,
+          'GET',
+          `/projects/${p1.id}/inherited-access?cursor=${encodeURIComponent(badCursor)}`,
+        );
+        expect(res.statusCode, badCursor).toBe(422);
+        const problem = res.json() as { code: string; errors: { path: string }[] };
+        expect(problem.code).toBe('VALIDATION_FAILED');
+        expect(problem.errors[0]?.path).toBe('query.cursor');
+      }
+    });
+
+    it('enforces project.read and org.members.read on inherited access', async () => {
+      for (const [label, headers] of [
+        ['session', s.orgadmin!.headers],
+        ['admin token', tokens.orgadminAdmin!],
+      ] as const) {
+        const ok = await call(headers, 'GET', `/projects/${p1.id}/inherited-access`);
+        expect(ok.statusCode, label).toBe(200);
+        const returnedIds = (ok.json() as { items: InheritedAccessItem[] }).items.map(
+          (i) => i.userId,
+        );
+        expect(returnedIds).toContain(ctx.adminId);
+        expect(returnedIds).toContain(sysadminId);
+        expect(returnedIds).toContain(ssoAdminId);
+      }
+
+      const cases: [string, Record<string, string>, string, number, string][] = [
+        ['unauthenticated', {}, p1.id, 401, 'UNAUTHENTICATED'],
+        ['orgadmin write token', tokens.orgadminWrite!, p1.id, 403, 'INSUFFICIENT_SCOPE'],
+        ['project token', tokens.project!, p1.id, 403, 'TOKEN_NOT_ALLOWED'],
+        ['padmin', s.padmin!.headers, p1.id, 403, 'FORBIDDEN'],
+        ['maintainer', s.maintainer!.headers, p1.id, 403, 'FORBIDDEN'],
+        ['viewer', s.viewer!.headers, p1.id, 403, 'FORBIDDEN'],
+        ['grant-only user', s.granted!.headers, p1.id, 403, 'FORBIDDEN'],
+        ['outsider', s.outsider!.headers, p1.id, 404, 'NOT_FOUND'],
+        ['unknown project', s.orgadmin!.headers, randomUUID(), 404, 'NOT_FOUND'],
+      ];
+      for (const [who, headers, projectId, status, code] of cases) {
+        const res = await call(headers, 'GET', `/projects/${projectId}/inherited-access`);
+        expect([res.statusCode, res.json().code], who).toEqual([status, code]);
+      }
+    });
   });
 });

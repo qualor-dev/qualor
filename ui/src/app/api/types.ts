@@ -50,6 +50,8 @@ export type Organization = ItemOf<'/api/v0/organizations'>;
 export type ProjectGrant = ItemOf<'/api/v0/projects/{id}/members'>;
 /** The roles a project grant may carry: `admin` is organisation-wide only (§3.2). */
 export type GrantRole = ProjectGrant['role'];
+/** Inherited project access (`GET /projects/{id}/inherited-access`). */
+export type ProjectInheritedAccess = ItemOf<'/api/v0/projects/{id}/inherited-access'>;
 
 /**
  * `GET /projects/{id}/fixes/settings`: the project's fix MR settings, the preconditions of a request,

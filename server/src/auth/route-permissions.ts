@@ -136,6 +136,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RouteRule>> = Object.fre
   'PATCH /projects/:id': 'project.settings',
   'DELETE /projects/:id': 'project.delete',
   'GET /projects/:id/members': 'org.members.read',
+  'GET /projects/:id/inherited-access': 'org.members.read',
   'PUT /projects/:id/members/:userId': 'org.members.manage',
   'DELETE /projects/:id/members/:userId': 'org.members.manage',
   'GET /projects/:id/tokens': 'project.tokens.manage',

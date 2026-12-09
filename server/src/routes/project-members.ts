@@ -8,7 +8,14 @@ import { pageQuery, pageSchema } from '../http/pagination';
 import { notFound } from '../http/problem';
 import { idParams, noContent, timestamp } from '../http/schemas';
 import { projectForUser } from '../projects/access';
-import { listProjectGrants, removeProjectGrant, setProjectGrant } from '../rbac/grants';
+import {
+  INHERITED_ACCESS_ROLES,
+  INHERITED_ACCESS_SOURCES,
+  listProjectGrants,
+  listProjectInheritedAccess,
+  removeProjectGrant,
+  setProjectGrant,
+} from '../rbac/grants';
 
 // rbac-audit.md §2, §16: a grant's role is one of the three project roles; `admin` is an
 // organisation role only, so a body naming it is 422 on body.role.
@@ -19,6 +26,14 @@ const grantSchema = z.object({
   displayName: z.string().nullable(),
   role,
   createdAt: timestamp,
+});
+const inheritedAccessSchema = z.object({
+  userId: z.uuid(),
+  username: z.string(),
+  displayName: z.string().nullable(),
+  source: z.enum(INHERITED_ACCESS_SOURCES),
+  role: z.enum(INHERITED_ACCESS_ROLES),
+  managedBy: z.object({ connectionId: z.uuid(), connectionName: z.string() }).nullable(),
 });
 const grantParams = z.strictObject({ id: z.uuid(), userId: z.uuid() });
 
@@ -59,6 +74,37 @@ export const projectMemberRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
       );
       const { limit, cursor } = request.query;
       return listProjectGrants(deps.db, project.id, {
+        limit,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+    },
+  );
+
+  app.get(
+    '/projects/:id/inherited-access',
+    {
+      schema: {
+        tags: ['projects'],
+        summary: 'Users with inherited access to a project',
+        description:
+          'Active instance administrators and active members of the project organisation, deduplicated with instance_admin taking precedence, ordered by access strength then userId.',
+        params: idParams,
+        querystring: z.strictObject(pageQuery),
+        response: { 200: pageSchema(inheritedAccessSchema) },
+      },
+    },
+    async (request) => {
+      const principal = requireUser(request);
+      const access = accessOf(deps);
+      const project = await projectForUser(access, principal, request.params.id, 'project.read');
+      await requireOrganizationAccess(
+        access,
+        principal,
+        project.organizationId,
+        'org.members.read',
+      );
+      const { limit, cursor } = request.query;
+      return listProjectInheritedAccess(deps.db, project.organizationId, {
         limit,
         ...(cursor === undefined ? {} : { cursor }),
       });
