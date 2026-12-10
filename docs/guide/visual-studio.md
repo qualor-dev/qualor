@@ -156,8 +156,8 @@ has three sections:
 
 | Section | What it shows |
 | --- | --- |
-| **CONNECTION** | **Sign In**, **Refresh** and **Open in Qualor** buttons, plus **Server** and version, **Project** (with **Change**), **Branch**, **Last analysis**, **Quality gate** with failed conditions, and **Show Output** on errors |
-| **ISSUES** | Open branch issues with a count badge, **By File** / **By Severity** and **New Code Only** / **All Code** toggles. Double-click a row to open the file at its line |
+| **CONNECTION** | **Sign In** (when signed out), **Refresh** and **Open in Qualor** buttons, plus **Server** and version, **Project** (with **Change**), **Branch**, **Last analysis**, **Quality gate** with failed conditions, and **Show Output** on errors |
+| **ISSUES** | Open branch issues with a count badge, **By File** / **By Severity** and **New Code Only** / **All Code** toggles. Double-click a row to open the file and select the finding's range |
 | **LOCAL CHECKS** | Skipped or blocked local engines with reasons, plus **Show All** / **Problems Only** and **Options** |
 
 **LOCAL CHECKS** stays hidden while all engines are healthy or idle, and opens when any engine is

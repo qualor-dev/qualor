@@ -193,6 +193,7 @@ public partial class QualorToolWindowControl : UserControl
             return;
         }
 
+        SignInQuickButton.Visibility = vm.ShowSignInButton ? Visibility.Visible : Visibility.Collapsed;
         SignInQuickButton.IsEnabled = vm.CanSignIn;
         RefreshQuickButton.IsEnabled = vm.CanRefresh;
         OpenInQualorQuickButton.IsEnabled = vm.CanOpenInQualor;
@@ -681,10 +682,7 @@ public partial class QualorToolWindowControl : UserControl
                     textView ??= frame is not null ? VsShellUtilities.GetTextView(frame) : null;
                     if (textView is not null && row.Issue.StartLine is > 0)
                     {
-                        var line = Math.Max(0, row.Issue.StartLine.Value - 1);
-                        var col = Math.Max(0, (row.Issue.StartColumn ?? 1) - 1);
-                        textView.SetCaretPos(line, col);
-                        textView.CenterLines(line, 1);
+                        ApplyIssueSelection(textView, row.Issue);
                     }
 
                     return;
@@ -698,6 +696,64 @@ public partial class QualorToolWindowControl : UserControl
 
         var issueUrl = IssuesViewModel.BuildIssueUrl(row.ServerUrl, row.ProjectId, row.Issue.Id);
         MarkdownFlowRenderer.OpenSafeExternalUri(issueUrl);
+    }
+
+    private static void ApplyIssueSelection(IVsTextView textView, BranchIssue issue)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+
+        EditorSelectionRange? selection = null;
+        if (Microsoft.VisualStudio.ErrorHandler.Succeeded(textView.GetBuffer(out var textLines)) &&
+            textLines is not null &&
+            Microsoft.VisualStudio.ErrorHandler.Succeeded(textLines.GetLineCount(out var lineCount)) &&
+            lineCount > 0)
+        {
+            selection = IssueNavigationHelper.ComputeSelection(
+                issue,
+                lineCount,
+                line =>
+                {
+                    ThreadHelper.ThrowIfNotOnUIThread();
+                    return Microsoft.VisualStudio.ErrorHandler.Succeeded(textLines.GetLengthOfLine(line, out var len))
+                        ? len
+                        : 0;
+                },
+                line =>
+                {
+                    ThreadHelper.ThrowIfNotOnUIThread();
+                    if (!Microsoft.VisualStudio.ErrorHandler.Succeeded(textLines.GetLengthOfLine(line, out var len)) ||
+                        len <= 0)
+                    {
+                        return string.Empty;
+                    }
+
+                    return Microsoft.VisualStudio.ErrorHandler.Succeeded(textLines.GetLineText(line, 0, line, len, out var text))
+                        ? text
+                        : string.Empty;
+                });
+        }
+
+        if (selection is { } sel)
+        {
+            var span = new TextSpan
+            {
+                iStartLine = sel.StartLine,
+                iStartIndex = sel.StartColumn,
+                iEndLine = sel.EndLine,
+                iEndIndex = sel.EndColumn,
+            };
+            textView.EnsureSpanVisible(span);
+            textView.SetSelection(sel.StartLine, sel.StartColumn, sel.EndLine, sel.EndColumn);
+            textView.CenterLines(sel.StartLine, Math.Max(1, Math.Min(sel.EndLine - sel.StartLine + 1, 5)));
+            textView.SendExplicitFocus();
+            return;
+        }
+
+        var fallbackLine = Math.Max(0, (issue.StartLine ?? 1) - 1);
+        var fallbackCol = Math.Max(0, (issue.StartColumn ?? 1) - 1);
+        textView.SetCaretPos(fallbackLine, fallbackCol);
+        textView.CenterLines(fallbackLine, 1);
+        textView.SendExplicitFocus();
     }
 
     private string? TryResolveIssueFilePath(IssueRowItem row) =>

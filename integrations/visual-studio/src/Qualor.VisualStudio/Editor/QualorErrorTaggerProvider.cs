@@ -34,7 +34,7 @@ public sealed class QualorErrorTaggerProvider : ITaggerProvider
 
     public ITagger<T>? CreateTagger<T>(ITextBuffer buffer) where T : ITag
     {
-        if (buffer is null || typeof(T) != typeof(IErrorTag))
+        if (buffer is null || !typeof(T).IsAssignableFrom(typeof(ErrorTag)))
         {
             return null;
         }
@@ -49,7 +49,7 @@ public sealed class QualorErrorTaggerProvider : ITaggerProvider
         return new QualorErrorTagger(buffer, document, _extensionService.DiagnosticStore) as ITagger<T>;
     }
 
-    private sealed class QualorErrorTagger : ITagger<IErrorTag>, IDisposable
+    private sealed class QualorErrorTagger : ITagger<ErrorTag>, IDisposable
     {
         private readonly ITextBuffer _buffer;
         private readonly ITextDocument _document;
@@ -67,7 +67,7 @@ public sealed class QualorErrorTaggerProvider : ITaggerProvider
 
         public event EventHandler<SnapshotSpanEventArgs>? TagsChanged;
 
-        public IEnumerable<ITagSpan<IErrorTag>> GetTags(NormalizedSnapshotSpanCollection spans)
+        public IEnumerable<ITagSpan<ErrorTag>> GetTags(NormalizedSnapshotSpanCollection spans)
         {
             if (_disposed || spans is null || spans.Count == 0)
             {
@@ -106,7 +106,7 @@ public sealed class QualorErrorTaggerProvider : ITaggerProvider
 
                 var errorType = MapErrorType(diagnostic.Severity);
                 var tooltip = FormatTooltip(diagnostic);
-                yield return new TagSpan<IErrorTag>(diagSpan, new ErrorTag(errorType, tooltip));
+                yield return new TagSpan<ErrorTag>(diagSpan, new ErrorTag(errorType, tooltip));
             }
         }
 
@@ -222,7 +222,9 @@ public sealed class QualorErrorTaggerProvider : ITaggerProvider
         {
             1 => PredefinedErrorTypeNames.SyntaxError,
             2 => PredefinedErrorTypeNames.Warning,
-            3 => PredefinedErrorTypeNames.Suggestion,
+            // Visual Studio draws no adornment for PredefinedErrorTypeNames.Suggestion; use HintedSuggestion
+            // so low/info findings still show a visible indicator in the editor.
+            3 => PredefinedErrorTypeNames.HintedSuggestion,
             4 => PredefinedErrorTypeNames.HintedSuggestion,
             _ => PredefinedErrorTypeNames.Warning,
         };

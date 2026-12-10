@@ -859,4 +859,99 @@ public sealed class StateAndAiFixTests
         Assert.DoesNotContain("downloading", status.Text, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(StatusBarIcon.Loading, status.Icon);
     }
+
+    [Fact]
+    public void ConnectionViewModel_HidesSignInButtonWhenBound_AndShowsItWhenSignedOutOrLocal()
+    {
+        var conn = new ConnectionViewModel();
+        Assert.True(conn.ShowSignInButton);
+
+        conn.Update(QualorClientGate.None, SampleBinding(state: "local", serverUrl: null));
+        Assert.True(conn.ShowSignInButton);
+        Assert.True(conn.CanSignIn);
+
+        conn.Update(QualorClientGate.None, SampleBinding(state: "signedOut"));
+        Assert.True(conn.ShowSignInButton);
+        Assert.True(conn.CanSignIn);
+
+        conn.Update(QualorClientGate.None, SampleBinding(state: "connected"));
+        Assert.False(conn.ShowSignInButton);
+
+        conn.Update(QualorClientGate.None, SampleBinding(state: "limited"));
+        Assert.False(conn.ShowSignInButton);
+
+        conn.Update(QualorClientGate.None, SampleBinding(state: "error", message: "Cannot reach server."));
+        Assert.True(conn.ShowSignInButton);
+        Assert.True(conn.CanSignIn);
+
+        conn.Update(QualorClientGate.DownloadingRuntime, null);
+        Assert.True(conn.ShowSignInButton);
+        Assert.False(conn.CanSignIn);
+    }
+
+    [Fact]
+    public void IssueNavigationHelper_ComputesClampedEditorSelectionRanges()
+    {
+        var lines = new[]
+        {
+            "const a = 1;",
+            "    const query = \"SELECT \" + userId;",
+            "    run(query);",
+            "   ",
+        };
+
+        int GetLen(int line) => lines[line].Length;
+        string GetText(int line) => lines[line];
+
+        // Exact single-line span: 1-based inclusive columns -> 0-based start, 0-based exclusive end.
+        var exact = IssueNavigationHelper.ComputeSelection(
+            new BranchIssue { StartLine = 2, StartColumn = 11, EndLine = 2, EndColumn = 15 },
+            lines.Length,
+            GetLen,
+            GetText);
+        Assert.NotNull(exact);
+        Assert.Equal(new EditorSelectionRange(1, 10, 1, 15), exact!.Value);
+        Assert.True(exact.Value.IsNonEmpty);
+
+        // Multi-line span clamped safely past end of file / end of line.
+        var multi = IssueNavigationHelper.ComputeSelection(
+            new BranchIssue { StartLine = 2, StartColumn = 5, EndLine = 99, EndColumn = 500 },
+            lines.Length,
+            GetLen,
+            GetText);
+        Assert.NotNull(multi);
+        Assert.Equal(new EditorSelectionRange(1, 4, 3, 3), multi!.Value);
+
+        // Missing EndLine / EndColumn highlights code on the line (skipping leading whitespace when StartColumn absent).
+        var lineOnly = IssueNavigationHelper.ComputeSelection(
+            new BranchIssue { StartLine = 2, StartColumn = null, EndLine = null, EndColumn = null },
+            lines.Length,
+            GetLen,
+            GetText);
+        Assert.NotNull(lineOnly);
+        Assert.Equal(new EditorSelectionRange(1, 4, 1, lines[1].Length), lineOnly!.Value);
+
+        // Zero-width / collapsed columns expand to remaining non-empty line text so selection is visible.
+        var collapsed = IssueNavigationHelper.ComputeSelection(
+            new BranchIssue { StartLine = 1, StartColumn = 7, EndLine = 1, EndColumn = 6 },
+            lines.Length,
+            GetLen,
+            GetText);
+        Assert.NotNull(collapsed);
+        Assert.Equal(new EditorSelectionRange(0, 6, 0, lines[0].Length), collapsed!.Value);
+
+        // Whitespace-only line still produces a non-empty span over the line.
+        var blankLine = IssueNavigationHelper.ComputeSelection(
+            new BranchIssue { StartLine = 4 },
+            lines.Length,
+            GetLen,
+            GetText);
+        Assert.NotNull(blankLine);
+        Assert.Equal(new EditorSelectionRange(3, 0, 3, 3), blankLine!.Value);
+
+        // Missing or invalid StartLine / empty document returns null.
+        Assert.Null(IssueNavigationHelper.ComputeSelection(new BranchIssue { StartLine = null }, lines.Length, GetLen, GetText));
+        Assert.Null(IssueNavigationHelper.ComputeSelection(new BranchIssue { StartLine = 0 }, lines.Length, GetLen, GetText));
+        Assert.Null(IssueNavigationHelper.ComputeSelection(new BranchIssue { StartLine = 1 }, 0, GetLen, GetText));
+    }
 }

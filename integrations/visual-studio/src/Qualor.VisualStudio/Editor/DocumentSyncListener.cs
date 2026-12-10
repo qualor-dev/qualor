@@ -19,7 +19,7 @@ namespace Qualor.VisualStudio.Editor;
 /// </summary>
 [Export(typeof(IWpfTextViewCreationListener))]
 [ContentType("text")]
-[TextViewRole(PredefinedTextViewRoles.Editable)]
+[TextViewRole(PredefinedTextViewRoles.Document)]
 public sealed class DocumentSyncListener : IWpfTextViewCreationListener
 {
     private static readonly TimeSpan ChangeDebounceDelay = TimeSpan.FromMilliseconds(250);
@@ -45,13 +45,8 @@ public sealed class DocumentSyncListener : IWpfTextViewCreationListener
             return;
         }
 
-        var buffer = textView.TextDataModel?.DocumentBuffer;
-        if (buffer is null)
-        {
-            return;
-        }
-
-        if (!_textDocumentFactory.TryGetTextDocument(buffer, out var document) ||
+        if (!TryResolveDocumentBuffer(textView, out var buffer, out var document) ||
+            buffer is null ||
             document is null ||
             !IsTrackableFilePath(document.FilePath))
         {
@@ -104,7 +99,7 @@ public sealed class DocumentSyncListener : IWpfTextViewCreationListener
 
         textView.Closed -= OnTextViewClosed;
 
-        var buffer = textView.TextDataModel?.DocumentBuffer;
+        var buffer = ResolveTrackedBuffer(textView);
         if (buffer is null)
         {
             return;
@@ -129,6 +124,52 @@ public sealed class DocumentSyncListener : IWpfTextViewCreationListener
             toDetach.Detach();
             _extensionService.OnDocumentClosed(toDetach.CurrentPath);
         }
+    }
+
+    private bool TryResolveDocumentBuffer(IWpfTextView textView, out ITextBuffer? buffer, out ITextDocument? document)
+    {
+        var docBuffer = textView.TextDataModel?.DocumentBuffer;
+        if (docBuffer is not null &&
+            _textDocumentFactory.TryGetTextDocument(docBuffer, out document) &&
+            document is not null)
+        {
+            buffer = docBuffer;
+            return true;
+        }
+
+        var viewBuffer = textView.TextBuffer;
+        if (viewBuffer is not null &&
+            !ReferenceEquals(viewBuffer, docBuffer) &&
+            _textDocumentFactory.TryGetTextDocument(viewBuffer, out document) &&
+            document is not null)
+        {
+            buffer = viewBuffer;
+            return true;
+        }
+
+        buffer = null;
+        document = null;
+        return false;
+    }
+
+    private ITextBuffer? ResolveTrackedBuffer(IWpfTextView textView)
+    {
+        var docBuffer = textView.TextDataModel?.DocumentBuffer;
+        var viewBuffer = textView.TextBuffer;
+        lock (_gate)
+        {
+            if (docBuffer is not null && _buffers.ContainsKey(docBuffer))
+            {
+                return docBuffer;
+            }
+
+            if (viewBuffer is not null && _buffers.ContainsKey(viewBuffer))
+            {
+                return viewBuffer;
+            }
+        }
+
+        return docBuffer ?? viewBuffer;
     }
 
     private static bool IsTrackableFilePath(string? filePath)

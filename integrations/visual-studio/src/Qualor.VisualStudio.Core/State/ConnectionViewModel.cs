@@ -79,6 +79,7 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
     public string? RuntimeBannerText { get; private set; }
     public double? RuntimeDownloadPercent { get; private set; }
     public bool CanRetryRuntimeDownload { get; private set; }
+    public bool ShowSignInButton { get; private set; } = true;
     public bool CanSignIn { get; private set; }
     public bool CanRefresh { get; private set; }
     public bool CanOpenInQualor { get; private set; }
@@ -156,6 +157,7 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
         }
 
         CanRetryRuntimeDownload = gate == QualorClientGate.RuntimeDownloadFailed;
+        ShowSignInButton = !IsBound;
         CanSignIn = gate != QualorClientGate.NoFolder &&
                     gate != QualorClientGate.DownloadingRuntime &&
                     gate != QualorClientGate.RuntimeDownloadFailed;
