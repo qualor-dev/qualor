@@ -8,6 +8,7 @@ import { compareCodeUnits } from '../../packages/shared/src/rules/dedupe';
 
 interface Step {
   uses?: string;
+  shell?: string;
   run?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
@@ -107,8 +108,9 @@ const EXTENSIONS_STEP = {
   run: 'pnpm release:extensions --version "$VERSION"',
   env: { VERSION: '${{ inputs.version }}' },
 };
-/** The extensions-vs job's one publishing step (Decision 3A): the version as an env value only. */
+/** The extensions-vs job's one publishing step (Decision 3A): runs bash on windows-2025 so "$VERSION" expands cleanly. */
 const EXTENSIONS_VS_STEP = {
+  shell: 'bash',
   run: 'pnpm release:extensions:vs --version "$VERSION"',
   env: { VERSION: '${{ inputs.version }}' },
 };
@@ -587,6 +589,16 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
       }
     }
     expect(elsewhere).toEqual([]);
+    // No windows-2025 step may expand POSIX $VAR without shell: bash (pwsh treats "$VERSION" as empty).
+    for (const [jobName, job] of Object.entries(release.jobs)) {
+      if (job['runs-on'] !== 'windows-2025') continue;
+      for (const step of job.steps) {
+        if (!step.run) continue;
+        if (/\$[A-Za-z_][A-Za-z0-9_]*/.test(step.run) && step.shell !== 'bash') {
+          expect(step.shell, `${jobName}: ${step.run}`).toBe('bash');
+        }
+      }
+    }
     const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> })
       .scripts;
     expect(scripts['release:extensions:vs']).toBe('tsx tools/vs/publish.ts');

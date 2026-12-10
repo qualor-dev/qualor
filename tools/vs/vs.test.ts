@@ -8,6 +8,7 @@ import { ARTIFACT_SIGNING, THROWAWAY_SUBJECT } from '../release/authenticode';
 import { SUMS, SUMS_BUNDLE } from '../release/checksums';
 import { VERIFY_OFFLINE } from '../release/cosign';
 import { GALLERY_QUERY_URL } from '../release/extensions';
+import { zipEntries, zipListing } from '../release/vsix';
 import { FAKE_VERSION, fakeVsix, peHeader } from '../vscode/test-vsix';
 import { cliBundleDir, msbuildArgs, parsePackageVsArgs, signCliArgs } from './package';
 import {
@@ -47,6 +48,7 @@ import {
   parseVerifyVsArgs,
   peAuthProblems,
   runtimeManifestMatchesZip,
+  vsixPeCandidates,
   vsRuntimeProblems,
   vsRuntimeSigner,
   vsSizeCheck,
@@ -187,8 +189,6 @@ function fakeRuntimeZip(edit?: (files: Map<string, Buffer>) => void): Buffer {
   return writeZip(inputs);
 }
 
-// Helper using zipEntries from release/vsix to avoid duplication in test helpers
-import { zipEntries } from '../release/vsix';
 function requireEntries(zip: Buffer): { name: string; data: Buffer }[] {
   return [...zipEntries(zip).entries()].map(([name, data]) => ({ name, data }));
 }
@@ -459,6 +459,52 @@ describe('tools/vs/verify.ts VSIX layout, size, manifest, and signature checks',
         { version: v, runtimeZip: rt },
       ),
     ).toContain('VSIX has no OPC digital signature');
+  });
+
+  it('scans all PE binaries (.dll, .exe, and disguised MZ/PE entries) rather than a fixed 3-DLL list', () => {
+    const rt = fakeRuntimeZip();
+
+    // Extra unsigned DLL
+    const extraUnsigned = fakeVsVsix(rt, (f) => f.set('sub/extra.dll', peHeader(false)));
+    const pUnsigned = vsVsixProblems(extraUnsigned, { version: v, runtimeZip: rt });
+    expect(pUnsigned).toContain('sub/extra.dll: unexpected PE binary in thin VSIX');
+    expect(pUnsigned).toContain('sub/extra.dll is not signed (no Authenticode certificate table)');
+
+    // Extra signed DLL
+    const extraSigned = fakeVsVsix(rt, (f) => f.set('Newtonsoft.Json.dll', peHeader(true)));
+    expect(vsVsixProblems(extraSigned, { version: v, runtimeZip: rt })).toContain(
+      'Newtonsoft.Json.dll: unexpected PE binary in thin VSIX',
+    );
+
+    // Extra .exe
+    const extraExe = fakeVsVsix(rt, (f) => f.set('tools/helper.exe', peHeader(true)));
+    expect(vsVsixProblems(extraExe, { version: v, runtimeZip: rt })).toContain(
+      'tools/helper.exe: unexpected PE binary in thin VSIX',
+    );
+
+    // Disguised non-.dll/.exe PE header
+    const disguisedPe = fakeVsVsix(rt, (f) => f.set('cli/payload.bin', peHeader(true)));
+    expect(vsVsixProblems(disguisedPe, { version: v, runtimeZip: rt })).toContain(
+      'cli/payload.bin: unexpected PE binary in thin VSIX',
+    );
+
+    // Truncated/invalid .dll bytes
+    const corruptDll = fakeVsVsix(rt, (f) => f.set('Markdig.dll', Buffer.from('not-a-pe')));
+    expect(vsVsixProblems(corruptDll, { version: v, runtimeZip: rt })).toContain(
+      'Markdig.dll is not a valid PE binary',
+    );
+
+    // vsixPeCandidates exposes every PE/.dll/.exe inside the archive for live Authenticode checking
+    const candidates = vsixPeCandidates(zipListing(extraSigned)).map((e) => e.name);
+    expect(candidates).toContain('Newtonsoft.Json.dll');
+    expect(candidates).toEqual(
+      expect.arrayContaining([
+        'Qualor.VisualStudio.dll',
+        'Qualor.VisualStudio.Core.dll',
+        'Markdig.dll',
+        'Newtonsoft.Json.dll',
+      ]),
+    );
   });
 
   it('reads runtime manifest schema and signer safely', () => {

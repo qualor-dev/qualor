@@ -64,6 +64,36 @@ const SHA256_HEX = /^[0-9a-f]{64}$/;
 const HEAD_BYTES = 4096;
 const DIRECTORY_BINARIES: ReadonlySet<string> = new Set(['pmd/lib']);
 
+/** Exact set of .NET assemblies permitted inside `qualor-vs-<version>.vsix`. */
+export const VS_ALLOWED_ASSEMBLIES: ReadonlySet<string> = new Set([
+  'Qualor.VisualStudio.dll',
+  'Qualor.VisualStudio.Core.dll',
+  'Markdig.dll',
+]);
+
+const isPeFilename = (name: string): boolean => /\.(?:dll|exe)$/i.test(name);
+const isSpecificallyBannedPe = (name: string): boolean =>
+  name === 'node.exe' ||
+  name.startsWith('engines/') ||
+  path.posix.basename(name) === 'System.Text.Encodings.Web.dll';
+
+/** Lists every `.dll`, `.exe`, or PE-header binary inside a VSIX zip (skipping directories and unsafe paths). */
+export function vsixPeCandidates(
+  entries: readonly ZipEntry[],
+  readData: (entry: ZipEntry) => Buffer = (e) => e.data(),
+): { name: string; data: Buffer }[] {
+  const out: { name: string; data: Buffer }[] = [];
+  for (const entry of entries) {
+    const norm = entry.name.replaceAll('\\', '/');
+    if (norm.endsWith('/') || unsafeZipEntry(norm)) continue;
+    const data = readData(entry);
+    const hasPeHeader =
+      data.length >= 0x40 && peSecurityDirectory(data.subarray(0, HEAD_BYTES)) !== null;
+    if (isPeFilename(norm) || hasPeHeader) out.push({ name: norm, data });
+  }
+  return out;
+}
+
 const PROGRAM_KEY = {
   opengrep: 'opengrep',
   gitleaks: 'gitleaks',
@@ -443,9 +473,7 @@ export function vsVsixProblems(zip: Buffer, o: VsVsixExpectation): string[] {
 
   const required = [
     '[Content_Types].xml',
-    'Qualor.VisualStudio.dll',
-    'Qualor.VisualStudio.Core.dll',
-    'Markdig.dll',
+    ...VS_ALLOWED_ASSEMBLIES,
     'Resources/Icon.png',
     'LICENSE.txt',
     'cli/qualor.mjs',
@@ -471,15 +499,22 @@ export function vsVsixProblems(zip: Buffer, o: VsVsixExpectation): string[] {
     }
   }
 
-  if (o.requireSigning !== false) {
-    for (const dll of ['Qualor.VisualStudio.dll', 'Qualor.VisualStudio.Core.dll', 'Markdig.dll']) {
-      const data = z.bytes(dll);
-      if (data === null) continue;
-      const sec = peSecurityDirectory(data.subarray(0, HEAD_BYTES));
-      if (sec === null || sec.offset === 0 || sec.size === 0) {
-        add(`${dll} is not signed (no Authenticode certificate table)`);
-      }
+  for (const { name, data } of vsixPeCandidates(
+    list,
+    (e) => z.bytes(e.name.replaceAll('\\', '/')) ?? e.data(),
+  )) {
+    if (!VS_ALLOWED_ASSEMBLIES.has(name) && !isSpecificallyBannedPe(name)) {
+      add(`${name}: unexpected PE binary in thin VSIX`);
     }
+    const sec = peSecurityDirectory(data.subarray(0, HEAD_BYTES));
+    if (sec === null) {
+      add(`${name} is not a valid PE binary`);
+    } else if (o.requireSigning !== false && (sec.offset === 0 || sec.size === 0)) {
+      add(`${name} is not signed (no Authenticode certificate table)`);
+    }
+  }
+
+  if (o.requireSigning !== false) {
     const hasOrigin = z.has('package/services/digital-signature/origin.psdor');
     const xmlSigs = [...z.entries.keys()].filter(
       (n) =>
@@ -823,6 +858,7 @@ export function opcAuthProblems(
 
 function checkPeAuth(
   filePath: string,
+  displayName: string,
   expectedSubject: string | RegExp,
   requireTimestamp: boolean,
   allowUntrustedThrowawayThumbprint: string | null,
@@ -830,7 +866,7 @@ function checkPeAuth(
 ): void {
   const s = peAuthStatus(filePath);
   problems.push(
-    ...peAuthProblems(path.basename(filePath), s, {
+    ...peAuthProblems(displayName, s, {
       expectedSubject,
       requireTimestamp,
       allowUntrustedThrowawayThumbprint,
@@ -943,12 +979,18 @@ export function verifyVsOutput(o: {
     );
 
     const vsixEntries = zipListing(vsixData);
-    for (const dll of ['Qualor.VisualStudio.dll', 'Qualor.VisualStudio.Core.dll', 'Markdig.dll']) {
-      const entry = vsixEntries.find((e) => e.name.replaceAll('\\', '/') === dll);
-      if (!entry) continue;
-      const outDll = path.join(work, dll);
-      writeFileSync(outDll, entry.data());
-      checkPeAuth(outDll, expectedSubject, requireTimestamp, untrustedThrowawayThumb, problems);
+    for (const { name, data } of vsixPeCandidates(vsixEntries)) {
+      const outFile = path.join(work, ...name.split('/'));
+      mkdirSync(path.dirname(outFile), { recursive: true });
+      writeFileSync(outFile, data);
+      checkPeAuth(
+        outFile,
+        name,
+        expectedSubject,
+        requireTimestamp,
+        untrustedThrowawayThumb,
+        problems,
+      );
     }
 
     if (rtData !== undefined) {
@@ -957,7 +999,7 @@ export function verifyVsOutput(o: {
       if (nodeEntry) {
         const outNode = path.join(work, 'node.exe');
         writeFileSync(outNode, nodeEntry.data());
-        checkPeAuth(outNode, /^CN=OpenJS Foundation\b/, true, null, problems);
+        checkPeAuth(outNode, 'node.exe', /^CN=OpenJS Foundation\b/, true, null, problems);
       }
       const rtSigner = vsRuntimeSigner(rtData);
       const engineSubject =
@@ -968,7 +1010,7 @@ export function verifyVsOutput(o: {
         if (!entry) continue;
         const outExe = path.join(work, `${prog}.exe`);
         writeFileSync(outExe, entry.data());
-        checkPeAuth(outExe, engineSubject, engineTs, null, problems);
+        checkPeAuth(outExe, `${prog}.exe`, engineSubject, engineTs, null, problems);
       }
     }
   } finally {
