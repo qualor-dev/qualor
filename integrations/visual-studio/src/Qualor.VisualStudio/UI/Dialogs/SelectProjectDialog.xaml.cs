@@ -8,6 +8,7 @@ using System.Windows.Input;
 using Microsoft.VisualStudio.PlatformUI;
 using Qualor.VisualStudio.Core.Lsp;
 using Qualor.VisualStudio.Core.Protocol;
+using Qualor.VisualStudio.Core.State;
 
 namespace Qualor.VisualStudio.UI.Dialogs;
 
@@ -34,7 +35,9 @@ public partial class SelectProjectDialog : DialogWindow
         Loaded += (_, _) => FilterBox.Focus();
     }
 
-    public string? SelectedProjectId { get; private set; }
+    public SelectProjectChoice Choice { get; private set; } = SelectProjectChoice.Cancelled();
+
+    public string? SelectedProjectId => Choice.Kind == SelectProjectChoiceKind.Selected ? Choice.ProjectId : null;
 
     private void OnFilterTextChanged(object sender, TextChangedEventArgs e)
     {
@@ -54,6 +57,13 @@ public partial class SelectProjectDialog : DialogWindow
     private void OnSelectClick(object sender, RoutedEventArgs e)
     {
         ConfirmSelection();
+    }
+
+    private void OnNoProjectClick(object sender, RoutedEventArgs e)
+    {
+        Choice = SelectProjectChoice.LocalOnly();
+        DialogResult = true;
+        Close();
     }
 
     private void ApplyFilter(string? query)
@@ -81,7 +91,7 @@ public partial class SelectProjectDialog : DialogWindow
             return;
         }
 
-        SelectedProjectId = project.Id;
+        Choice = SelectProjectChoice.Selected(project.Id);
         DialogResult = true;
         Close();
     }

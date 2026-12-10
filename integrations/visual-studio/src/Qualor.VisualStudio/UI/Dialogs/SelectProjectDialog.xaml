@@ -4,9 +4,9 @@
                          xmlns:platformUi="clr-namespace:Microsoft.VisualStudio.PlatformUI;assembly=Microsoft.VisualStudio.Shell.15.0"
                          xmlns:shell="clr-namespace:Microsoft.VisualStudio.Shell;assembly=Microsoft.VisualStudio.Shell.15.0"
                          Title="Select Qualor Project"
-                         Width="460"
+                         Width="480"
                          Height="380"
-                         MinWidth="360"
+                         MinWidth="400"
                          MinHeight="280"
                          ShowInTaskbar="False"
                          WindowStartupLocation="CenterOwner"
@@ -89,17 +89,31 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-        <StackPanel Grid.Row="3"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right">
-            <Button x:Name="SelectButton"
-                    Content="Select"
-                    IsDefault="True"
-                    IsEnabled="False"
-                    Click="OnSelectClick"
-                    Margin="0,0,8,0" />
-            <Button Content="Cancel"
-                    IsCancel="True" />
-        </StackPanel>
+        <Grid Grid.Row="3">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="NoProjectButton"
+                    Grid.Column="0"
+                    Content="No project (local only)"
+                    HorizontalAlignment="Left"
+                    Click="OnNoProjectClick"
+                    Margin="0,0,12,0" />
+
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right">
+                <Button x:Name="SelectButton"
+                        Content="Select"
+                        IsDefault="True"
+                        IsEnabled="False"
+                        Click="OnSelectClick"
+                        Margin="0,0,8,0" />
+                <Button Content="Cancel"
+                        IsCancel="True" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </platformUi:DialogWindow>

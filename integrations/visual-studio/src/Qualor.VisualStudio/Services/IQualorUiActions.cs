@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Qualor.VisualStudio.Core.Protocol;
+using Qualor.VisualStudio.Core.State;
 
 namespace Qualor.VisualStudio.Services;
 
@@ -43,7 +44,7 @@ public interface IQualorUiActions
     Task ExplainIssueAsync(string folderUri, string issueId, CancellationToken cancellationToken = default);
     Task SuggestFixAsync(string folderUri, string issueId, CodeActionAt at, CancellationToken cancellationToken = default);
     Task<bool> ConfirmWorkspaceServerAsync(string serverUrl, string origin, CancellationToken cancellationToken = default);
-    Task<string?> SelectProjectAsync(SelectProjectParams parameters, CancellationToken cancellationToken = default);
+    Task<SelectProjectChoice> SelectProjectAsync(SelectProjectParams parameters, CancellationToken cancellationToken = default);
     Task<SignInPromptResult?> PromptSignInAsync(string? currentServerUrl, CancellationToken cancellationToken = default);
     Task ShowErrorAsync(string message);
     Task ShowWarningAsync(string message);
@@ -90,9 +91,9 @@ internal sealed class DefaultQualorUiActions : IQualorUiActions
         return Task.FromResult(false);
     }
 
-    public Task<string?> SelectProjectAsync(SelectProjectParams parameters, CancellationToken cancellationToken = default)
+    public Task<SelectProjectChoice> SelectProjectAsync(SelectProjectParams parameters, CancellationToken cancellationToken = default)
     {
-        return Task.FromResult<string?>(null);
+        return Task.FromResult(SelectProjectChoice.Cancelled());
     }
 
     public Task<SignInPromptResult?> PromptSignInAsync(string? currentServerUrl, CancellationToken cancellationToken = default)

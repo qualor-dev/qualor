@@ -64,6 +64,7 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
 
     public ConnectionWelcomeKind Welcome { get; private set; } = ConnectionWelcomeKind.Starting;
     public bool IsBound { get; private set; }
+    public bool IsUnboundProject { get; private set; }
     public IReadOnlyList<ConnectionRow> Rows { get; private set; } = Array.Empty<ConnectionRow>();
     public string? ServerDisplay { get; private set; }
     public string? ServerUrl { get; private set; }
@@ -106,6 +107,11 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
                   binding is not null &&
                   (string.Equals(binding.State, "connected", StringComparison.Ordinal) ||
                    string.Equals(binding.State, "limited", StringComparison.Ordinal));
+        IsUnboundProject = gate == QualorClientGate.None &&
+                           binding is not null &&
+                           string.Equals(binding.State, "error", StringComparison.Ordinal) &&
+                           binding.Project is null &&
+                           StatusBarModel.IsNoProjectMessage(binding.Message);
 
         UpdateRuntimeBanner(gate, runtimeProgress, runtimeError, stopReason);
 
@@ -141,9 +147,11 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
             }
 
             ServerDisplay = serverParts.Count > 0 ? string.Join(Sep, serverParts) : null;
-            ProjectDisplay = binding.Project is not null
-                ? $"{binding.Project.Name} ({binding.Project.Key})"
-                : null;
+            ProjectDisplay = IsUnboundProject
+                ? "None (local checks only)"
+                : (binding.Project is not null
+                    ? $"{binding.Project.Name} ({binding.Project.Key})"
+                    : null);
             BranchDisplay = binding.Branch is not null ? FormatBranchLabel(binding.Branch) : null;
             IsMainFallback = string.Equals(binding.Branch?.Source, "mainFallback", StringComparison.Ordinal);
             LastAnalysisDisplay = binding.LastAnalysisAt is not null ? formatter(binding.LastAnalysisAt) : null;
@@ -153,11 +161,11 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
                                string.Equals(binding.Gate.Status, "failed", StringComparison.Ordinal)
                 ? binding.Gate.Failed.ToArray()
                 : Array.Empty<string>();
-            Message = string.IsNullOrWhiteSpace(binding.Message) ? null : binding.Message;
+            Message = IsUnboundProject || string.IsNullOrWhiteSpace(binding.Message) ? null : binding.Message;
         }
 
         CanRetryRuntimeDownload = gate == QualorClientGate.RuntimeDownloadFailed;
-        ShowSignInButton = !IsBound;
+        ShowSignInButton = !IsBound && !IsUnboundProject;
         CanSignIn = gate != QualorClientGate.NoFolder &&
                     gate != QualorClientGate.DownloadingRuntime &&
                     gate != QualorClientGate.RuntimeDownloadFailed;
@@ -369,6 +377,44 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
 
         var message = binding.Message ?? string.Empty;
         var isError = string.Equals(binding.State, "error", StringComparison.Ordinal);
+        var isUnboundProject = isError && binding.Project is null && StatusBarModel.IsNoProjectMessage(message);
+
+        if (isUnboundProject)
+        {
+            var serverParts = new List<string>(2);
+            if (!string.IsNullOrWhiteSpace(host))
+            {
+                serverParts.Add(host);
+            }
+
+            if (!string.IsNullOrWhiteSpace(binding.ServerVersion))
+            {
+                serverParts.Add(binding.ServerVersion!);
+            }
+
+            if (serverParts.Count > 0)
+            {
+                rows.Add(new ConnectionRow
+                {
+                    Id = "connection.server",
+                    Label = "Server",
+                    Description = string.Join(Sep, serverParts),
+                    Icon = "server",
+                });
+            }
+
+            rows.Add(new ConnectionRow
+            {
+                Id = "connection.project",
+                Label = "Project",
+                Description = "None (local checks only)",
+                Icon = "repo",
+                Command = "qualor.selectProject",
+            });
+
+            return rows;
+        }
+
         if (!string.IsNullOrEmpty(message) && (rows.Count > 0 || isError))
         {
             rows.Add(new ConnectionRow

@@ -7,6 +7,7 @@ using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Qualor.VisualStudio.Core.Lsp;
 using Qualor.VisualStudio.Core.Protocol;
+using Qualor.VisualStudio.Core.State;
 using Qualor.VisualStudio.Core.UI;
 using Qualor.VisualStudio.UI;
 using Qualor.VisualStudio.UI.Dialogs;
@@ -201,7 +202,7 @@ internal sealed class QualorUiActions : IQualorUiActions
         return dialog.ShowModal() == true;
     }
 
-    public async Task<string?> SelectProjectAsync(
+    public async Task<SelectProjectChoice> SelectProjectAsync(
         SelectProjectParams parameters,
         CancellationToken cancellationToken = default)
     {
@@ -209,7 +210,7 @@ internal sealed class QualorUiActions : IQualorUiActions
 
         var dialog = new SelectProjectDialog(parameters);
         SetOwner(dialog);
-        return dialog.ShowModal() == true ? dialog.SelectedProjectId : null;
+        return dialog.ShowModal() == true ? dialog.Choice : SelectProjectChoice.Cancelled();
     }
 
     public async Task<SignInPromptResult?> PromptSignInAsync(

@@ -36,6 +36,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
     private const string SettingsCollection = "Qualor";
     private const string ConfirmedOriginsSetting = "ConfirmedOrigins";
     private const string SelectedProjectSettingPrefix = "SelectedProject.";
+    private const string DismissedProjectSettingPrefix = "DismissedProject.";
     private const string NotOnServerMessage = "This finding is not on the server yet. Mark it after the next analysis.";
 
     private readonly IServiceProvider _serviceProvider;
@@ -715,10 +716,10 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         }
 
         await _projectPickGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        string? picked;
+        SelectProjectChoice choice;
         try
         {
-            picked = await UiActions.SelectProjectAsync(
+            choice = await UiActions.SelectProjectAsync(
                 new SelectProjectParams
                 {
                     FolderUri = folderUri!,
@@ -731,13 +732,19 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             _projectPickGate.Release();
         }
 
-        if (string.IsNullOrWhiteSpace(picked))
+        if (choice.Kind == SelectProjectChoiceKind.Selected && !string.IsNullOrWhiteSpace(choice.ProjectId))
         {
-            return;
+            await SaveRememberedProjectIdAsync(folderUri!, choice.ProjectId!, cancellationToken).ConfigureAwait(false);
+            await ClearDismissedProjectAsync(folderUri!, cancellationToken).ConfigureAwait(false);
+            await RefreshAsync(cancellationToken).ConfigureAwait(false);
         }
-
-        await SaveRememberedProjectIdAsync(folderUri!, picked!, cancellationToken).ConfigureAwait(false);
-        await RefreshAsync(cancellationToken).ConfigureAwait(false);
+        else if (choice.Kind == SelectProjectChoiceKind.LocalOnly)
+        {
+            await SaveRememberedProjectIdAsync(folderUri!, ProjectPickerMemory.LocalOnlySentinel, cancellationToken)
+                .ConfigureAwait(false);
+            await ClearDismissedProjectAsync(folderUri!, cancellationToken).ConfigureAwait(false);
+            await RefreshAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public async Task SignInAsync(CancellationToken cancellationToken = default)
@@ -1918,13 +1925,14 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         }
 
         var remembered = await GetRememberedProjectIdAsync(request.FolderUri, cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(remembered) &&
-            request.Candidates.Any(c => string.Equals(c.Id, remembered, StringComparison.Ordinal)))
+        var dismissed = await GetDismissedProjectSignatureAsync(request.FolderUri, cancellationToken).ConfigureAwait(false);
+        var resolved = ProjectPickerMemory.ResolveStored(remembered, dismissed, request.Candidates);
+        if (resolved.Kind == StoredProjectResolutionKind.RememberedProject)
         {
-            return new SelectProjectResult { ProjectId = remembered };
+            return new SelectProjectResult { ProjectId = resolved.ProjectId };
         }
 
-        if (request.Candidates.Count == 0)
+        if (resolved.Kind == StoredProjectResolutionKind.SkipPromptLocalOnly)
         {
             return new SelectProjectResult { ProjectId = null };
         }
@@ -1932,14 +1940,31 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         await _projectPickGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var picked = await UiActions.SelectProjectAsync(request, cancellationToken).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(picked) &&
-                request.Candidates.Any(c => string.Equals(c.Id, picked, StringComparison.Ordinal)))
+            var choice = await UiActions.SelectProjectAsync(request, cancellationToken).ConfigureAwait(false);
+            if (choice.Kind == SelectProjectChoiceKind.Selected &&
+                !string.IsNullOrWhiteSpace(choice.ProjectId) &&
+                request.Candidates.Any(c => string.Equals(c.Id, choice.ProjectId, StringComparison.Ordinal)))
             {
-                await SaveRememberedProjectIdAsync(request.FolderUri, picked!, cancellationToken).ConfigureAwait(false);
-                return new SelectProjectResult { ProjectId = picked };
+                await SaveRememberedProjectIdAsync(request.FolderUri, choice.ProjectId!, cancellationToken)
+                    .ConfigureAwait(false);
+                await ClearDismissedProjectAsync(request.FolderUri, cancellationToken).ConfigureAwait(false);
+                return new SelectProjectResult { ProjectId = choice.ProjectId };
             }
 
+            if (choice.Kind == SelectProjectChoiceKind.LocalOnly)
+            {
+                await SaveRememberedProjectIdAsync(
+                    request.FolderUri,
+                    ProjectPickerMemory.LocalOnlySentinel,
+                    cancellationToken).ConfigureAwait(false);
+                await ClearDismissedProjectAsync(request.FolderUri, cancellationToken).ConfigureAwait(false);
+                return new SelectProjectResult { ProjectId = null };
+            }
+
+            await SaveDismissedProjectSignatureAsync(
+                request.FolderUri,
+                ProjectPickerMemory.SerializeCandidateSignature(request.Candidates),
+                cancellationToken).ConfigureAwait(false);
             return new SelectProjectResult { ProjectId = null };
         }
         finally
@@ -2215,6 +2240,71 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         catch (Exception ex)
         {
             _logger.Warn($"Could not persist selected Qualor project: {ex.Message}");
+        }
+    }
+
+    private async Task<string?> GetDismissedProjectSignatureAsync(string folderUri, CancellationToken cancellationToken)
+    {
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        try
+        {
+            var manager = new VsShellSettingsManager(_serviceProvider);
+            var store = manager.GetReadOnlySettingsStore(SettingsScope.UserSettings);
+            var propName = DismissedProjectSettingPrefix + HashFolderKey(folderUri);
+            if (!store.CollectionExists(SettingsCollection) || !store.PropertyExists(SettingsCollection, propName))
+            {
+                return null;
+            }
+
+            var val = store.GetString(SettingsCollection, propName, string.Empty);
+            return string.IsNullOrWhiteSpace(val) ? null : val;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private async Task SaveDismissedProjectSignatureAsync(
+        string folderUri,
+        string signature,
+        CancellationToken cancellationToken)
+    {
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        try
+        {
+            var manager = new VsShellSettingsManager(_serviceProvider);
+            var store = manager.GetWritableSettingsStore(SettingsScope.UserSettings);
+            if (!store.CollectionExists(SettingsCollection))
+            {
+                store.CreateCollection(SettingsCollection);
+            }
+
+            var propName = DismissedProjectSettingPrefix + HashFolderKey(folderUri);
+            store.SetString(SettingsCollection, propName, signature);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"Could not persist dismissed Qualor project prompt: {ex.Message}");
+        }
+    }
+
+    private async Task ClearDismissedProjectAsync(string folderUri, CancellationToken cancellationToken)
+    {
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        try
+        {
+            var manager = new VsShellSettingsManager(_serviceProvider);
+            var store = manager.GetWritableSettingsStore(SettingsScope.UserSettings);
+            var propName = DismissedProjectSettingPrefix + HashFolderKey(folderUri);
+            if (store.CollectionExists(SettingsCollection) && store.PropertyExists(SettingsCollection, propName))
+            {
+                store.DeleteProperty(SettingsCollection, propName);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.Warn($"Could not clear dismissed Qualor project prompt: {ex.Message}");
         }
     }
 

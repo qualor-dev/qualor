@@ -18,6 +18,7 @@ public enum IssuesWelcomeKind
 {
     None = 0,
     SignIn,
+    NoProject,
     NoBranch,
     Starting,
     Unavailable,
@@ -259,6 +260,14 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
         if (gate != QualorClientGate.None)
         {
             return IssuesWelcomeKind.None;
+        }
+
+        if (binding is not null &&
+            string.Equals(binding.State, "error", StringComparison.Ordinal) &&
+            binding.Project is null &&
+            StatusBarModel.IsNoProjectMessage(binding.Message))
+        {
+            return IssuesWelcomeKind.NoProject;
         }
 
         if (binding is null ||

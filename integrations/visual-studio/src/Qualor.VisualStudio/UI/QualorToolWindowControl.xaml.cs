@@ -237,6 +237,7 @@ public partial class QualorToolWindowControl : UserControl
         {
             SetRow(ServerRow, ServerValueText, vm.ServerDisplay);
             SetRow(ProjectRow, ProjectValueText, vm.ProjectDisplay);
+            SelectProjectInlineButton.Content = vm.IsUnboundProject ? "Select" : "Change";
             SelectProjectInlineButton.Visibility = vm.CanSelectProject ? Visibility.Visible : Visibility.Collapsed;
             SetRow(BranchRow, BranchValueText, vm.BranchDisplay);
             SetRow(LastAnalysisRow, LastAnalysisValueText, vm.LastAnalysisDisplay);
@@ -314,6 +315,7 @@ public partial class QualorToolWindowControl : UserControl
         string? statusMessage = vm.Welcome switch
         {
             IssuesWelcomeKind.SignIn => "Sign in to see the open issues of this branch.",
+            IssuesWelcomeKind.NoProject => "No Qualor project selected for this folder. Local checks still run in the editor and Error List.",
             IssuesWelcomeKind.NoBranch => "No analysis of this branch yet.",
             IssuesWelcomeKind.Starting => "Qualor is starting\u2026",
             IssuesWelcomeKind.Unavailable => "Qualor's analysis is not running.",

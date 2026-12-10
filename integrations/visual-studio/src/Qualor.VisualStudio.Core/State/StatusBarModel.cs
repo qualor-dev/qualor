@@ -77,6 +77,9 @@ public sealed class StatusBarModel : INotifyPropertyChanged
 
     public StatusBarSnapshot Current => _current;
 
+    public static bool IsNoProjectMessage(string? message) =>
+        !string.IsNullOrWhiteSpace(message) && NoProjectPattern.IsMatch(message!);
+
     public StatusBarSnapshot Update(StatusBarInput input)
     {
         if (input is null)
@@ -200,7 +203,17 @@ public sealed class StatusBarModel : INotifyPropertyChanged
             case "error":
             default:
                 var message = string.IsNullOrWhiteSpace(binding.Message) ? UnreachableMessage : binding.Message!;
-                var command = NoProjectPattern.IsMatch(message) ? "qualor.selectProject" : "qualor.showOutput";
+                if (binding.Project is null && IsNoProjectMessage(message))
+                {
+                    var trimmed = message.TrimEnd('.');
+                    return new StatusBarSnapshot(
+                        text: "Qualor: local only",
+                        tooltip: $"{trimmed}. Local checks still run. Click to select a project.",
+                        command: "qualor.selectProject",
+                        icon: StatusBarIcon.CircleOutline);
+                }
+
+                var command = IsNoProjectMessage(message) ? "qualor.selectProject" : "qualor.showOutput";
                 return new StatusBarSnapshot(
                     text: "Qualor",
                     tooltip: message,

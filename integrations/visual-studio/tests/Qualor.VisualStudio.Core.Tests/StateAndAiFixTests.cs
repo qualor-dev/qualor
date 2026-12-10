@@ -954,4 +954,99 @@ public sealed class StateAndAiFixTests
         Assert.Null(IssueNavigationHelper.ComputeSelection(new BranchIssue { StartLine = 0 }, lines.Length, GetLen, GetText));
         Assert.Null(IssueNavigationHelper.ComputeSelection(new BranchIssue { StartLine = 1 }, 0, GetLen, GetText));
     }
+
+    [Fact]
+    public void ProjectPickerMemory_RemembersLocalOnlyAndDismissedCandidateSets()
+    {
+        var candidates = new[]
+        {
+            new ProjectRef { Id = "p-2", Key = "b", Name = "Beta" },
+            new ProjectRef { Id = "p-1", Key = "a", Name = "Alpha" },
+        };
+
+        // Nothing stored -> prompt user.
+        var fresh = ProjectPickerMemory.ResolveStored(null, null, candidates);
+        Assert.Equal(StoredProjectResolutionKind.PromptUser, fresh.Kind);
+        Assert.Null(fresh.ProjectId);
+
+        // Remembered project id in candidates -> return without prompting.
+        var remembered = ProjectPickerMemory.ResolveStored("p-2", null, candidates);
+        Assert.Equal(StoredProjectResolutionKind.RememberedProject, remembered.Kind);
+        Assert.Equal("p-2", remembered.ProjectId);
+
+        // Remembered project id no longer in candidates -> prompt again.
+        var stale = ProjectPickerMemory.ResolveStored("p-deleted", null, candidates);
+        Assert.Equal(StoredProjectResolutionKind.PromptUser, stale.Kind);
+
+        // Explicit local-only choice -> skip prompt even when new candidates appear later.
+        var localOnly = ProjectPickerMemory.ResolveStored(ProjectPickerMemory.LocalOnlySentinel, null, candidates);
+        Assert.Equal(StoredProjectResolutionKind.SkipPromptLocalOnly, localOnly.Kind);
+        Assert.Null(localOnly.ProjectId);
+
+        // Dismissed for the exact candidate set (independent of candidate order) -> skip prompt.
+        var sig = ProjectPickerMemory.SerializeCandidateSignature(candidates);
+        var reordered = new[]
+        {
+            new ProjectRef { Id = "p-1", Key = "a", Name = "Alpha" },
+            new ProjectRef { Id = "p-2", Key = "b", Name = "Beta" },
+        };
+        Assert.Equal(sig, ProjectPickerMemory.SerializeCandidateSignature(reordered));
+        var dismissedSame = ProjectPickerMemory.ResolveStored(null, sig, reordered);
+        Assert.Equal(StoredProjectResolutionKind.SkipPromptLocalOnly, dismissedSame.Kind);
+
+        // New candidate added after Cancel -> prompt again.
+        var expanded = new[]
+        {
+            new ProjectRef { Id = "p-1", Key = "a", Name = "Alpha" },
+            new ProjectRef { Id = "p-2", Key = "b", Name = "Beta" },
+            new ProjectRef { Id = "p-3", Key = "c", Name = "Gamma" },
+        };
+        var dismissedExpanded = ProjectPickerMemory.ResolveStored(null, sig, expanded);
+        Assert.Equal(StoredProjectResolutionKind.PromptUser, dismissedExpanded.Kind);
+
+        // Empty candidates -> skip prompt.
+        var empty = ProjectPickerMemory.ResolveStored(null, null, Array.Empty<ProjectRef>());
+        Assert.Equal(StoredProjectResolutionKind.SkipPromptLocalOnly, empty.Kind);
+
+        // Choice helpers carry the intended kind and project id.
+        var selected = SelectProjectChoice.Selected("p-1");
+        Assert.Equal(SelectProjectChoiceKind.Selected, selected.Kind);
+        Assert.Equal("p-1", selected.ProjectId);
+        Assert.Equal(SelectProjectChoiceKind.LocalOnly, SelectProjectChoice.LocalOnly().Kind);
+        Assert.Equal(SelectProjectChoiceKind.Cancelled, SelectProjectChoice.Cancelled().Kind);
+    }
+
+    [Fact]
+    public async Task UnboundProjectBinding_RendersCalmLocalOnlyStateAcrossConnectionIssuesAndStatusBar()
+    {
+        var unbound = SampleBinding(
+            state: "error",
+            message: "No project on https://review.qualor.dev is bound to this folder");
+        unbound.Project = null;
+        unbound.Branch = null;
+
+        var conn = new ConnectionViewModel();
+        conn.Update(QualorClientGate.None, unbound);
+        Assert.False(conn.IsBound);
+        Assert.True(conn.IsUnboundProject);
+        Assert.False(conn.ShowSignInButton);
+        Assert.True(conn.CanSelectProject);
+        Assert.Equal("None (local checks only)", conn.ProjectDisplay);
+        Assert.Null(conn.Message);
+        Assert.DoesNotContain(conn.Rows, r => r.Command == "qualor.showOutput");
+        Assert.Contains(conn.Rows, r => r.Id == "connection.project" && r.Command == "qualor.selectProject");
+
+        var issues = new IssuesViewModel((_, _) => Task.FromResult(new BranchIssuesResult { Ok = true }));
+        await issues.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", unbound);
+        Assert.Equal(IssuesWelcomeKind.NoProject, issues.Welcome);
+
+        var status = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.None,
+            Binding = unbound,
+        });
+        Assert.Equal("Qualor: local only", status.Text);
+        Assert.Equal("qualor.selectProject", status.Command);
+        Assert.Equal(StatusBarIcon.CircleOutline, status.Icon);
+    }
 }
