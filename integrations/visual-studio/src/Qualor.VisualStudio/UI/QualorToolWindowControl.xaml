@@ -1,0 +1,445 @@
+<UserControl x:Class="Qualor.VisualStudio.UI.QualorToolWindowControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="clr-namespace:Microsoft.VisualStudio.Shell;assembly=Microsoft.VisualStudio.Shell.15.0"
+             Background="{DynamicResource {x:Static shell:VsBrushes.ToolWindowBackgroundKey}}"
+             Foreground="{DynamicResource {x:Static shell:VsBrushes.ToolWindowTextKey}}"
+             FontFamily="Segoe UI"
+             FontSize="12">
+    <UserControl.Resources>
+        <Style x:Key="QualorActionButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource {x:Static shell:VsBrushes.ButtonFaceKey}}" />
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.ButtonTextKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.5" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="QualorToggleChipStyle" TargetType="ToggleButton">
+            <Setter Property="Background" Value="{DynamicResource {x:Static shell:VsBrushes.ButtonFaceKey}}" />
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.ButtonTextKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="Margin" Value="4,0,0,0" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource {x:Static shell:VsBrushes.HighlightKey}}" />
+                    <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.HighlightTextKey}}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style TargetType="ContextMenu">
+            <Setter Property="Background" Value="{DynamicResource {x:Static shell:VsBrushes.CommandBarMenuBackgroundGradientBeginKey}}" />
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.WindowTextKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static shell:VsBrushes.CommandBarMenuBorderKey}}" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Section 1: Connection -->
+        <Border Grid.Row="0"
+                BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelSeparatorKey}}"
+                BorderThickness="0,0,0,1"
+                Padding="10,8,10,10">
+            <StackPanel>
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0"
+                               Text="CONNECTION"
+                               FontWeight="SemiBold"
+                               FontSize="11"
+                               Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                               VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="SignInQuickButton"
+                                Content="Sign In"
+                                Style="{StaticResource QualorActionButtonStyle}"
+                                Click="OnSignInClick" />
+                        <Button x:Name="RefreshQuickButton"
+                                Content="Refresh"
+                                Style="{StaticResource QualorActionButtonStyle}"
+                                Click="OnRefreshClick" />
+                        <Button x:Name="OpenInQualorQuickButton"
+                                Content="Open in Qualor"
+                                Style="{StaticResource QualorActionButtonStyle}"
+                                Margin="0"
+                                Click="OnOpenInQualorClick" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Runtime download / retry banner -->
+                <Border x:Name="RuntimeBanner"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource {x:Static shell:VsBrushes.WindowKey}}"
+                        BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
+                        BorderThickness="1"
+                        Padding="8,6"
+                        Margin="0,0,0,6">
+                    <StackPanel>
+                        <TextBlock x:Name="RuntimeBannerText"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,4" />
+                        <ProgressBar x:Name="RuntimeProgressBar"
+                                     Height="6"
+                                     Minimum="0"
+                                     Maximum="100"
+                                     Margin="0,2,0,4"
+                                     Visibility="Collapsed" />
+                        <Button x:Name="RetryRuntimeButton"
+                                Content="Retry"
+                                Style="{StaticResource QualorActionButtonStyle}"
+                                HorizontalAlignment="Left"
+                                Visibility="Collapsed"
+                                Click="OnRetryRuntimeClick" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Connection welcome card -->
+                <Border x:Name="ConnectionWelcomePanel"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource {x:Static shell:VsBrushes.WindowKey}}"
+                        BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
+                        BorderThickness="1"
+                        Padding="8,6">
+                    <StackPanel>
+                        <TextBlock x:Name="ConnectionWelcomeText"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource {x:Static shell:VsBrushes.ToolWindowTextKey}}" />
+                        <Button x:Name="ConnectionWelcomeActionButton"
+                                Style="{StaticResource QualorActionButtonStyle}"
+                                HorizontalAlignment="Left"
+                                Margin="0,6,0,0"
+                                Visibility="Collapsed"
+                                Click="OnConnectionWelcomeActionClick" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Connected details -->
+                <StackPanel x:Name="ConnectionDetailsPanel" Visibility="Collapsed">
+                    <Grid x:Name="ServerRow" Margin="0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="Server"
+                                   Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}" />
+                        <TextBlock x:Name="ServerValueText"
+                                   Grid.Column="1"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Grid>
+
+                    <Grid x:Name="ProjectRow" Margin="0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="Project"
+                                   Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock x:Name="ProjectValueText"
+                                   Grid.Column="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Button x:Name="SelectProjectInlineButton"
+                                Grid.Column="2"
+                                Content="Change"
+                                FontSize="11"
+                                Padding="6,1"
+                                Margin="6,0,0,0"
+                                Style="{StaticResource QualorActionButtonStyle}"
+                                Visibility="Collapsed"
+                                Click="OnSelectProjectClick" />
+                    </Grid>
+
+                    <Grid x:Name="BranchRow" Margin="0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="Branch"
+                                   Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}" />
+                        <TextBlock x:Name="BranchValueText"
+                                   Grid.Column="1"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Grid>
+
+                    <Grid x:Name="LastAnalysisRow" Margin="0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="Last analysis"
+                                   Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}" />
+                        <TextBlock x:Name="LastAnalysisValueText"
+                                   Grid.Column="1"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Grid>
+
+                    <Grid x:Name="GateRow" Margin="0,3,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="92" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="Quality gate"
+                                   Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                                   VerticalAlignment="Center" />
+                        <Border x:Name="GateBadge"
+                                Grid.Column="1"
+                                HorizontalAlignment="Left"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
+                                Padding="6,1"
+                                CornerRadius="2">
+                            <TextBlock x:Name="GateValueText"
+                                       FontWeight="SemiBold"
+                                       FontSize="11" />
+                        </Border>
+                    </Grid>
+
+                    <ItemsControl x:Name="FailedConditionsList"
+                                  Margin="92,2,0,2"
+                                  Visibility="Collapsed">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}"
+                                           Foreground="{DynamicResource {x:Static shell:VsBrushes.ControlEditRequiredHintTextKey}}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,1" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <TextBlock x:Name="ConnectionMessageText"
+                               Visibility="Collapsed"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                               Margin="0,4,0,0" />
+                    <Button x:Name="ConnectionShowOutputButton"
+                            Content="Show Output"
+                            Style="{StaticResource QualorActionButtonStyle}"
+                            HorizontalAlignment="Left"
+                            Margin="0,6,0,0"
+                            Visibility="Collapsed"
+                            Click="OnShowOutputClick" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Section 2: Issues -->
+        <Grid Grid.Row="1" Margin="10,8,10,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="ISSUES"
+                               FontWeight="SemiBold"
+                               FontSize="11"
+                               Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                               VerticalAlignment="Center" />
+                    <Border x:Name="IssuesCountBadge"
+                            Visibility="Collapsed"
+                            Margin="6,0,0,0"
+                            Padding="6,1"
+                            CornerRadius="8"
+                            Background="{DynamicResource {x:Static shell:VsBrushes.WindowKey}}"
+                            BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
+                            BorderThickness="1">
+                        <TextBlock x:Name="IssuesCountText"
+                                   FontSize="11"
+                                   FontWeight="SemiBold" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <ToggleButton x:Name="GroupByFileToggle"
+                                  Content="By File"
+                                  IsChecked="True"
+                                  Style="{StaticResource QualorToggleChipStyle}"
+                                  Click="OnGroupByFileClick" />
+                    <ToggleButton x:Name="GroupBySeverityToggle"
+                                  Content="By Severity"
+                                  Style="{StaticResource QualorToggleChipStyle}"
+                                  Click="OnGroupBySeverityClick" />
+                    <ToggleButton x:Name="NewCodeOnlyToggle"
+                                  Content="New Code Only"
+                                  Style="{StaticResource QualorToggleChipStyle}"
+                                  Click="OnNewCodeOnlyClick" />
+                </StackPanel>
+            </Grid>
+
+            <TextBlock x:Name="IssuesStatusText"
+                       Grid.Row="1"
+                       Visibility="Collapsed"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                       Margin="0,2,0,6" />
+
+            <TreeView x:Name="IssuesTree"
+                      Grid.Row="2"
+                      Background="{DynamicResource {x:Static shell:VsBrushes.ToolWindowBackgroundKey}}"
+                      Foreground="{DynamicResource {x:Static shell:VsBrushes.ToolWindowTextKey}}"
+                      BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
+                      BorderThickness="1"
+                      TreeViewItem.Expanded="OnIssueTreeItemExpanded"
+                      MouseDoubleClick="OnIssuesTreeDoubleClick"
+                      ContextMenuOpening="OnIssuesContextMenuOpening">
+                <TreeView.Resources>
+                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}"
+                                     Color="{DynamicResource {x:Static shell:VsColors.HighlightKey}}" />
+                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}"
+                                     Color="{DynamicResource {x:Static shell:VsColors.HighlightTextKey}}" />
+                    <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}"
+                                     Color="{DynamicResource {x:Static shell:VsColors.CommandBarHoverKey}}" />
+                    <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}"
+                                     Color="{DynamicResource {x:Static shell:VsColors.ToolWindowTextKey}}" />
+                </TreeView.Resources>
+                <TreeView.ContextMenu>
+                    <ContextMenu x:Name="IssuesContextMenu">
+                        <MenuItem x:Name="MenuOpenFile" Header="Open File" Click="OnContextOpenFileClick" />
+                        <MenuItem x:Name="MenuOpenInQualor" Header="Open in Qualor" Click="OnContextOpenInQualorClick" />
+                        <MenuItem x:Name="MenuShowRule" Header="Show Rule Description" Click="OnContextShowRuleClick" />
+                        <Separator x:Name="MenuTriageSeparator" />
+                        <MenuItem x:Name="MenuMarkFalsePositive" Header="Mark as False Positive" Click="OnContextMarkFalsePositiveClick" />
+                        <MenuItem x:Name="MenuMarkWontFix" Header="Mark as Won't Fix" Click="OnContextMarkWontFixClick" />
+                        <Separator x:Name="MenuAiSeparator" />
+                        <MenuItem x:Name="MenuExplainAi" Header="Explain with AI" Click="OnContextExplainAiClick" />
+                        <MenuItem x:Name="MenuSuggestFixAi" Header="Suggest a Fix with AI" Click="OnContextSuggestFixAiClick" />
+                    </ContextMenu>
+                </TreeView.ContextMenu>
+                <TreeView.ItemContainerStyle>
+                    <Style TargetType="TreeViewItem">
+                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                        <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.ToolWindowTextKey}}" />
+                        <Setter Property="Padding" Value="2,2" />
+                    </Style>
+                </TreeView.ItemContainerStyle>
+            </TreeView>
+        </Grid>
+
+        <!-- Section 3: Local Checks -->
+        <Border x:Name="LocalChecksSection"
+                Grid.Row="2"
+                Visibility="Collapsed"
+                BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelSeparatorKey}}"
+                BorderThickness="0,1,0,0"
+                Padding="10,8,10,10">
+            <StackPanel>
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0"
+                               Text="LOCAL CHECKS"
+                               FontWeight="SemiBold"
+                               FontSize="11"
+                               Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                               VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="ToggleLocalChecksModeButton"
+                                Content="Problems Only"
+                                FontSize="11"
+                                Padding="6,1"
+                                Style="{StaticResource QualorActionButtonStyle}"
+                                Click="OnToggleLocalChecksModeClick" />
+                        <Button Content="Options"
+                                FontSize="11"
+                                Padding="6,1"
+                                Margin="0"
+                                Style="{StaticResource QualorActionButtonStyle}"
+                                Click="OnOpenSettingsClick" />
+                    </StackPanel>
+                </Grid>
+
+                <ScrollViewer MaxHeight="160" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="LocalChecksList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Padding="4,3"
+                                        Margin="0,1"
+                                        Background="{DynamicResource {x:Static shell:VsBrushes.WindowKey}}"
+                                        BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
+                                        BorderThickness="1"
+                                        ToolTip="{Binding Tooltip}"
+                                        MouseLeftButtonUp="OnLocalCheckRowClick">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Grid.Column="0"
+                                                Padding="5,1"
+                                                Margin="0,0,6,0"
+                                                CornerRadius="2"
+                                                Background="{DynamicResource {x:Static shell:VsBrushes.ToolWindowBackgroundKey}}"
+                                                BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
+                                                BorderThickness="1">
+                                            <TextBlock Text="{Binding StateBadge}"
+                                                       FontSize="10"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource {x:Static shell:VsBrushes.ToolWindowTextKey}}" />
+                                        </Border>
+
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Label}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding Description}"
+                                                   Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                                                   FontSize="11"
+                                                   Margin="8,0,0,0"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

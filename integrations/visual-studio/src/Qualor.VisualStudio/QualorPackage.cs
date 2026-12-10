@@ -5,6 +5,7 @@ using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.ComponentModelHost;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
+using Qualor.VisualStudio.Commands;
 using Qualor.VisualStudio.Core.Settings;
 using Qualor.VisualStudio.Services;
 using Qualor.VisualStudio.UI;
@@ -14,11 +15,14 @@ namespace Qualor.VisualStudio;
 
 /// <summary>
 /// Visual Studio async package host for Qualor. Autoloads when a solution or folder opens
-/// and wires Options storage to <see cref="IQualorExtensionService"/>.
+/// and wires Options storage, menu commands, tool windows, and UI actions to <see cref="IQualorExtensionService"/>.
 /// </summary>
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [Guid(PackageGuidString)]
 [ProvideBindingPath]
+[ProvideMenuResource("Menus.ctmenu", 1)]
+[ProvideToolWindow(typeof(QualorToolWindow))]
+[ProvideToolWindow(typeof(MarkdownDetailWindow), Transient = true)]
 [ProvideAutoLoad(UIContextGuids80.SolutionExists, PackageAutoLoadFlags.BackgroundLoad)]
 [ProvideAutoLoad(VSConstants.UICONTEXT.FolderOpened_string, PackageAutoLoadFlags.BackgroundLoad)]
 [ProvideOptionPage(typeof(QualorOptionsPage), "Qualor", "General", 0, 0, true)]
@@ -29,6 +33,7 @@ public sealed class QualorPackage : AsyncPackage
 
     private QualorOptionsPage? _optionsPage;
     private QualorExtensionService? _extensionService;
+    private QualorCommandHandlers? _commandHandlers;
 
     internal QualorUserSettings GetCurrentUserSettings()
     {
@@ -55,6 +60,14 @@ public sealed class QualorPackage : AsyncPackage
         if (await GetServiceAsync(typeof(SComponentModel)) is IComponentModel componentModel)
         {
             var service = componentModel.GetService<IQualorExtensionService>();
+            if (service is not null)
+            {
+                service.SetUiActions(new QualorUiActions(this, service));
+                _commandHandlers ??= await QualorCommandHandlers
+                    .InitializeAsync(this, service, cancellationToken)
+                    .ConfigureAwait(true);
+            }
+
             if (service is QualorExtensionService concrete)
             {
                 _extensionService = concrete;

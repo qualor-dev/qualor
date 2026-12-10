@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <Extern href="stdidcmd.h" />
+  <Extern href="vsshlids.h" />
+
+  <Commands package="guidQualorPackage">
+    <Menus>
+      <Menu guid="guidQualorCmdSet" id="QualorSubMenu" priority="0x0100" type="Menu">
+        <Parent guid="guidQualorCmdSet" id="QualorExtensionsGroup" />
+        <Strings>
+          <ButtonText>Qualor</ButtonText>
+          <CommandName>Qualor</CommandName>
+        </Strings>
+      </Menu>
+    </Menus>
+
+    <Groups>
+      <Group guid="guidQualorCmdSet" id="QualorExtensionsGroup" priority="0x0600">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_MENU_EXTENSIONS" />
+      </Group>
+
+      <Group guid="guidQualorCmdSet" id="QualorMenuAuthGroup" priority="0x0100">
+        <Parent guid="guidQualorCmdSet" id="QualorSubMenu" />
+      </Group>
+
+      <Group guid="guidQualorCmdSet" id="QualorMenuViewGroup" priority="0x0200">
+        <Parent guid="guidQualorCmdSet" id="QualorSubMenu" />
+      </Group>
+
+      <Group guid="guidQualorCmdSet" id="QualorMenuOptionsGroup" priority="0x0300">
+        <Parent guid="guidQualorCmdSet" id="QualorSubMenu" />
+      </Group>
+    </Groups>
+
+    <Buttons>
+      <Button guid="guidQualorCmdSet" id="cmdidSignIn" priority="0x0100" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuAuthGroup" />
+        <Strings>
+          <ButtonText>Sign In...</ButtonText>
+          <CommandName>Qualor.SignIn</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidSignOut" priority="0x0200" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuAuthGroup" />
+        <Strings>
+          <ButtonText>Sign Out</ButtonText>
+          <CommandName>Qualor.SignOut</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidSelectProject" priority="0x0300" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuAuthGroup" />
+        <Strings>
+          <ButtonText>Select Project...</ButtonText>
+          <CommandName>Qualor.SelectProject</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidRefresh" priority="0x0100" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuViewGroup" />
+        <Strings>
+          <ButtonText>Refresh</ButtonText>
+          <CommandName>Qualor.Refresh</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidShowQualorWindow" priority="0x0200" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuViewGroup" />
+        <Strings>
+          <ButtonText>Show Qualor Window</ButtonText>
+          <CommandName>Qualor.ShowWindow</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidShowLocalChecks" priority="0x0300" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuViewGroup" />
+        <Strings>
+          <ButtonText>Show Local Checks</ButtonText>
+          <CommandName>Qualor.ShowLocalChecks</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidShowOutput" priority="0x0400" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuViewGroup" />
+        <Strings>
+          <ButtonText>Show Output</ButtonText>
+          <CommandName>Qualor.ShowOutput</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidOpenInQualor" priority="0x0500" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuViewGroup" />
+        <Strings>
+          <ButtonText>Open in Qualor</ButtonText>
+          <CommandName>Qualor.OpenInQualor</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidOptions" priority="0x0100" type="Button">
+        <Parent guid="guidQualorCmdSet" id="QualorMenuOptionsGroup" />
+        <Strings>
+          <ButtonText>Options...</ButtonText>
+          <CommandName>Qualor.Options</CommandName>
+        </Strings>
+      </Button>
+
+      <Button guid="guidQualorCmdSet" id="cmdidViewOtherWindowsQualor" priority="0x0100" type="Button">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1" />
+        <Strings>
+          <ButtonText>Qualor</ButtonText>
+          <CommandName>Qualor.ViewWindow</CommandName>
+        </Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+
+  <Symbols>
+    <GuidSymbol name="guidQualorPackage" value="{8C3F19B2-4F57-46D0-9E2E-1A7B5C3D4E9F}" />
+
+    <GuidSymbol name="guidSHLMainMenu" value="{d309f791-903f-11d0-9efc-00a0c911004f}">
+      <IDSymbol name="IDM_VS_MENU_EXTENSIONS" value="0x0091" />
+    </GuidSymbol>
+
+    <GuidSymbol name="guidQualorCmdSet" value="{A4B7C2D1-6E38-4F9A-B102-3C5D7E8F9A01}">
+      <IDSymbol name="QualorSubMenu" value="0x0050" />
+      <IDSymbol name="QualorExtensionsGroup" value="0x1000" />
+      <IDSymbol name="QualorMenuAuthGroup" value="0x1010" />
+      <IDSymbol name="QualorMenuViewGroup" value="0x1020" />
+      <IDSymbol name="QualorMenuOptionsGroup" value="0x1030" />
+
+      <IDSymbol name="cmdidSignIn" value="0x0100" />
+      <IDSymbol name="cmdidSignOut" value="0x0101" />
+      <IDSymbol name="cmdidSelectProject" value="0x0102" />
+      <IDSymbol name="cmdidRefresh" value="0x0103" />
+      <IDSymbol name="cmdidShowQualorWindow" value="0x0104" />
+      <IDSymbol name="cmdidShowLocalChecks" value="0x0105" />
+      <IDSymbol name="cmdidShowOutput" value="0x0106" />
+      <IDSymbol name="cmdidOpenInQualor" value="0x0107" />
+      <IDSymbol name="cmdidOptions" value="0x0108" />
+      <IDSymbol name="cmdidViewOtherWindowsQualor" value="0x0109" />
+    </GuidSymbol>
+  </Symbols>
+</CommandTable>

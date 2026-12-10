@@ -1,0 +1,109 @@
+<platformUi:DialogWindow x:Class="Qualor.VisualStudio.UI.Dialogs.SignInDialog"
+                         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                         xmlns:platformUi="clr-namespace:Microsoft.VisualStudio.PlatformUI;assembly=Microsoft.VisualStudio.Shell.15.0"
+                         xmlns:shell="clr-namespace:Microsoft.VisualStudio.Shell;assembly=Microsoft.VisualStudio.Shell.15.0"
+                         Title="Sign in to Qualor"
+                         Width="470"
+                         SizeToContent="Height"
+                         ResizeMode="NoResize"
+                         ShowInTaskbar="False"
+                         WindowStartupLocation="CenterOwner"
+                         Background="{DynamicResource {x:Static shell:VsBrushes.WindowKey}}"
+                         Foreground="{DynamicResource {x:Static shell:VsBrushes.WindowTextKey}}">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.WindowTextKey}}" />
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="{DynamicResource {x:Static shell:VsBrushes.ToolWindowBackgroundKey}}" />
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.WindowTextKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource {x:Static shell:VsBrushes.WindowTextKey}}" />
+            <Setter Property="Padding" Value="6,4" />
+        </Style>
+        <Style TargetType="PasswordBox">
+            <Setter Property="Background" Value="{DynamicResource {x:Static shell:VsBrushes.ToolWindowBackgroundKey}}" />
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.WindowTextKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource {x:Static shell:VsBrushes.WindowTextKey}}" />
+            <Setter Property="Padding" Value="6,4" />
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource {x:Static shell:VsBrushes.ButtonFaceKey}}" />
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static shell:VsBrushes.ButtonTextKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}" />
+            <Setter Property="Padding" Value="12,5" />
+            <Setter Property="MinWidth" Value="84" />
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0"
+                   Text="Server URL"
+                   FontWeight="SemiBold"
+                   Margin="0,0,0,4" />
+        <TextBox x:Name="ServerUrlBox"
+                 Grid.Row="1"
+                 ToolTip="https://qualor.example.com"
+                 Margin="0,0,0,4" />
+        <TextBlock Grid.Row="2"
+                   Text="Enter your Qualor server address (for example https://qualor.example.com)."
+                   Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                   FontSize="11.5"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,12" />
+
+        <Border Grid.Row="3"
+                BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
+                BorderThickness="1"
+                Padding="10"
+                Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="Personal access token (optional)"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,4" />
+                <TextBlock Text="Use a personal access token (qlr_pat_...) when browser sign-in is unavailable."
+                           Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                           FontSize="11.5"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,6" />
+                <PasswordBox x:Name="PatBox"
+                             KeyDown="OnPatBoxKeyDown" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock x:Name="ValidationText"
+                   Grid.Row="4"
+                   Foreground="{DynamicResource {x:Static shell:VsBrushes.ControlEditRequiredHintTextKey}}"
+                   TextWrapping="Wrap"
+                   Visibility="Collapsed"
+                   Margin="0,0,0,10" />
+
+        <StackPanel Grid.Row="5"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button x:Name="BrowserSignInButton"
+                    Content="Sign in with browser"
+                    IsDefault="True"
+                    Click="OnBrowserSignInClick"
+                    Margin="0,0,8,0" />
+            <Button x:Name="PatSignInButton"
+                    Content="Use personal access token"
+                    Click="OnPatSignInClick"
+                    Margin="0,0,8,0" />
+            <Button Content="Cancel"
+                    IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</platformUi:DialogWindow>
