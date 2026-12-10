@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.Composition;
+using System.Windows.Media;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Adornments;
+using Microsoft.VisualStudio.Text.Classification;
 using Microsoft.VisualStudio.Text.Tagging;
 using Microsoft.VisualStudio.Utilities;
 using Qualor.VisualStudio.Core.Lsp;
@@ -11,6 +13,32 @@ using Qualor.VisualStudio.Core.State;
 using Qualor.VisualStudio.Services;
 
 namespace Qualor.VisualStudio.Editor;
+
+internal static class QualorErrorTypeNames
+{
+    public const string Information = "qualor information";
+}
+
+internal static class QualorErrorTypeDefinitions
+{
+    [Export(typeof(ErrorTypeDefinition))]
+    [Name(QualorErrorTypeNames.Information)]
+    [Order(After = PredefinedErrorTypeNames.Warning, Before = PredefinedErrorTypeNames.HintedSuggestion)]
+    internal static ErrorTypeDefinition InformationErrorTypeDefinition = null!;
+}
+
+[Export(typeof(EditorFormatDefinition))]
+[Name(QualorErrorTypeNames.Information)]
+[UserVisible(true)]
+internal sealed class QualorInformationFormatDefinition : EditorFormatDefinition
+{
+    public QualorInformationFormatDefinition()
+    {
+        DisplayName = "Qualor Information";
+        ForegroundColor = Color.FromRgb(0x37, 0x94, 0xFF);
+        BackgroundCustomizable = false;
+    }
+}
 
 /// <summary>
 /// Provides editor squiggles (<see cref="IErrorTag"/>) for Qualor findings stored in <see cref="DiagnosticStore"/>.
@@ -222,10 +250,11 @@ public sealed class QualorErrorTaggerProvider : ITaggerProvider
         {
             1 => PredefinedErrorTypeNames.SyntaxError,
             2 => PredefinedErrorTypeNames.Warning,
-            // Visual Studio draws no adornment for PredefinedErrorTypeNames.Suggestion; use HintedSuggestion
-            // so low/info findings still show a visible indicator in the editor.
-            3 => PredefinedErrorTypeNames.HintedSuggestion,
-            4 => PredefinedErrorTypeNames.HintedSuggestion,
+            // PredefinedErrorTypeNames.HintedSuggestion only draws three faint dots on the first two
+            // characters; use a dedicated blue squiggle ErrorTypeDefinition (works on VS 2022 & VS 2026)
+            // so low/info/hotspot findings underline the full span like VS Code.
+            3 => QualorErrorTypeNames.Information,
+            4 => QualorErrorTypeNames.Information,
             _ => PredefinedErrorTypeNames.Warning,
         };
 
