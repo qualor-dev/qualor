@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { hasScope, type AccessContext } from '../auth/access';
 import { ORGANIZATION_ROLES, ROLE_PERMISSIONS } from '../auth/policy';
-import type { UserPrincipal } from '../auth/principal';
+import type { ApiPrincipal } from '../auth/principal';
 import type { Db } from '../db/client';
 import { PG_UNIQUE_VIOLATION, pgErrorCode } from '../db/errors';
 import { first } from '../db/rows';
@@ -39,9 +39,26 @@ export interface EnsureProjectResult {
  */
 export async function resolveEnsureOrganizationId(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   organizationKey: string | undefined,
 ): Promise<string> {
+  if (principal.kind === 'organization') {
+    if (organizationKey !== undefined) {
+      const [org] = await access.db
+        .select({ id: organizations.id })
+        .from(organizations)
+        .where(eq(organizations.key, organizationKey));
+      if (!org || org.id !== principal.organizationId) {
+        throw new ProblemError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found');
+      }
+      return org.id;
+    }
+    if (!hasScope(principal, 'projects:create')) {
+      throw forbidden('INSUFFICIENT_SCOPE', 'This token lacks the "projects:create" scope');
+    }
+    return principal.organizationId;
+  }
+
   if (organizationKey !== undefined) {
     const [org] = await access.db
       .select({ id: organizations.id })

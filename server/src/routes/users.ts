@@ -379,7 +379,9 @@ function invitationNotApplicable() {
 
 /** The rate-limit key of the user-name routes: the user (authentication has run), else the address. */
 function perCaller(request: FastifyRequest): string {
-  return request.principal && request.principal.kind !== 'project'
+  return request.principal &&
+    request.principal.kind !== 'project' &&
+    request.principal.kind !== 'organization'
     ? `user:${request.principal.user.id}`
     : request.ip;
 }
@@ -750,7 +752,9 @@ export const userRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (app
           max: 10,
           timeWindow: 60_000,
           keyGenerator: (request) =>
-            request.principal && request.principal.kind !== 'project'
+            request.principal &&
+            request.principal.kind !== 'project' &&
+            request.principal.kind !== 'organization'
               ? `user:${request.principal.user.id}`
               : request.ip,
         },

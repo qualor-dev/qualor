@@ -10,6 +10,7 @@ import {
 } from '../db/schema';
 import type { AccessContext } from './access';
 import type { AccessFacts } from './policy';
+import type { ApiPrincipal } from './principal';
 import type { UserRow } from './sessions';
 
 /**
@@ -70,7 +71,14 @@ export const NO_PERMISSIONS: ReadonlySet<never> = new Set<never>();
  * filter) for an instance admin. It is {@link projectVisibleTo} for one known user, the one
  * place the rule is written (visibility.db.test.ts); `access` is kept for the helpers' shape.
  */
-export function visibleProjectsCondition(_access: AccessContext, user: UserRow): SQL | undefined {
+export function visibleProjectsCondition(
+  _access: AccessContext,
+  caller: UserRow | ApiPrincipal,
+): SQL | undefined {
+  if ('kind' in caller && caller.kind === 'organization') {
+    return eq(projects.organizationId, caller.organizationId);
+  }
+  const user = 'kind' in caller ? caller.user : caller;
   if (user.isInstanceAdmin) return undefined;
   return projectVisibleTo({ id: user.id, isInstanceAdmin: false }, projects);
 }
@@ -110,9 +118,13 @@ export function projectVisibleTo(
  */
 export function visibleOrganizationsCondition(
   access: AccessContext,
-  user: UserRow,
+  caller: UserRow | ApiPrincipal,
   options: { own?: boolean } = {},
 ): SQL | undefined {
+  if ('kind' in caller && caller.kind === 'organization') {
+    return eq(organizations.id, caller.organizationId);
+  }
+  const user = 'kind' in caller ? caller.user : caller;
   if (user.isInstanceAdmin && options.own !== true) return undefined;
   const member = inArray(
     organizations.id,

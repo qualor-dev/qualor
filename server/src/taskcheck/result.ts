@@ -162,7 +162,9 @@ async function callerMay(
   principal: Principal,
   project: { id: string; organizationId: string },
 ): Promise<{ aiUse: boolean; aiManage: boolean }> {
-  if (principal.kind === 'project') return { aiUse: false, aiManage: false };
+  if (principal.kind === 'project' || principal.kind === 'organization') {
+    return { aiUse: false, aiManage: false };
+  }
   const [row] = await db
     .select({ organizationRole: memberships.role, projectRole: projectMemberships.role })
     .from(projects)

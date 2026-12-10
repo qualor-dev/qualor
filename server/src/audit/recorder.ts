@@ -60,10 +60,16 @@ function header(value: string | string[] | undefined): string | null {
   return clip(Array.isArray(value) ? value[0] : value, USER_AGENT_MAX);
 }
 
-/** The acting person of a request: a session or personal token user, else anonymous. */
+/** The acting principal of a request: a user, an organization token, else anonymous. */
 export function actorOf(request: FastifyRequest): AuditActorContext {
   const p = request.principal;
   const base = { ip: request.ip || null, userAgent: header(request.headers['user-agent']) };
+  if (p?.kind === 'organization') {
+    return {
+      ...base,
+      actor: { type: 'token', tokenId: p.tokenId, tokenName: p.tokenName },
+    };
+  }
   if (p && p.kind !== 'project') {
     return {
       ...base,

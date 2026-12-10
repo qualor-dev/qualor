@@ -1,9 +1,15 @@
 import { LLM_FEATURES } from '@qualor/shared';
 import { and, eq, inArray } from 'drizzle-orm';
-import { hasScope, requirePermission, type AccessContext } from '../auth/access';
+import {
+  hasScope,
+  ORG_TOKEN_PROJECT_PERMISSIONS,
+  orgTokenProjectPermissions,
+  requirePermission,
+  type AccessContext,
+} from '../auth/access';
 import { grantOf, memberOf, projectFacts } from '../auth/facts';
 import { projectPermissions, type ProjectPermission } from '../auth/policy';
-import type { Principal, UserPrincipal } from '../auth/principal';
+import type { ApiPrincipal, Principal } from '../auth/principal';
 import type { UserRow } from '../auth/sessions';
 import {
   analyses,
@@ -39,10 +45,22 @@ function granted(
  */
 export async function projectForUser(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   projectId: string,
   permission: ProjectPermission,
 ): Promise<ProjectRow> {
+  if (principal.kind === 'organization') {
+    const [project] = await access.db.select().from(projects).where(eq(projects.id, projectId));
+    if (!project) throw notFound('Project');
+    requirePermission(
+      principal,
+      orgTokenProjectPermissions(principal, project.organizationId),
+      permission,
+      'project.read',
+      'Project',
+    );
+    return project;
+  }
   const [row] = await access.db
     .select({ project: projects, ...FACTS })
     .from(projects)
@@ -56,7 +74,8 @@ export async function projectForUser(
 
 /**
  * The project named by `projectKey` for a caller that can see it, else 404 `PROJECT_NOT_FOUND`
- * (a project token sees its own project only). `user` is null for a project token.
+ * (a project token sees its own project only; an organization token sees its organization's
+ * projects only). `user` is null for a project token.
  */
 async function keyedProject(
   access: AccessContext,
@@ -64,7 +83,7 @@ async function keyedProject(
   projectKey: string,
 ): Promise<{
   project: ProjectRow;
-  user: UserPrincipal | null;
+  user: ApiPrincipal | null;
   permissions: ReadonlySet<ProjectPermission>;
 }> {
   const missing = new ProblemError(404, 'PROJECT_NOT_FOUND', 'Project not found');
@@ -72,6 +91,11 @@ async function keyedProject(
     const [project] = await access.db.select().from(projects).where(eq(projects.key, projectKey));
     if (!project || project.id !== principal.projectId) throw missing;
     return { project, user: null, permissions: new Set() };
+  }
+  if (principal.kind === 'organization') {
+    const [project] = await access.db.select().from(projects).where(eq(projects.key, projectKey));
+    if (!project || project.organizationId !== principal.organizationId) throw missing;
+    return { project, user: principal, permissions: ORG_TOKEN_PROJECT_PERMISSIONS };
   }
   const [row] = await access.db
     .select({ project: projects, ...FACTS })
@@ -126,10 +150,26 @@ export type BranchRow = typeof branches.$inferSelect;
  */
 export async function branchForUser(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   branchId: string,
   permission: ProjectPermission,
 ): Promise<BranchRow> {
+  if (principal.kind === 'organization') {
+    const [row] = await access.db
+      .select({ branch: branches, organizationId: projects.organizationId })
+      .from(branches)
+      .innerJoin(projects, eq(projects.id, branches.projectId))
+      .where(eq(branches.id, branchId));
+    if (!row) throw notFound('Branch');
+    requirePermission(
+      principal,
+      orgTokenProjectPermissions(principal, row.organizationId),
+      permission,
+      'project.read',
+      'Branch',
+    );
+    return row.branch;
+  }
   const [row] = await access.db
     .select({ branch: branches, organizationId: projects.organizationId, ...FACTS })
     .from(branches)
@@ -151,10 +191,26 @@ export type IssueRow = typeof issues.$inferSelect;
  */
 export async function issueForUser(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   issueId: string,
   permission: ProjectPermission,
 ): Promise<IssueRow> {
+  if (principal.kind === 'organization') {
+    const [row] = await access.db
+      .select({ issue: issues, organizationId: projects.organizationId })
+      .from(issues)
+      .innerJoin(projects, eq(projects.id, issues.projectId))
+      .where(eq(issues.id, issueId));
+    if (!row) throw notFound('Issue');
+    requirePermission(
+      principal,
+      orgTokenProjectPermissions(principal, row.organizationId),
+      permission,
+      'project.read',
+      'Issue',
+    );
+    return row.issue;
+  }
   const [row] = await access.db
     .select({ issue: issues, organizationId: projects.organizationId, ...FACTS })
     .from(issues)
@@ -188,6 +244,19 @@ export async function analysisForPrincipal(
     if (!row || row.analysis.projectId !== principal.projectId) throw notFound('Analysis');
     return row;
   }
+  if (principal.kind === 'organization') {
+    const [row] = await access.db
+      .select({ analysis: analyses, branch: branches, organizationId: projects.organizationId })
+      .from(analyses)
+      .innerJoin(projects, eq(projects.id, analyses.projectId))
+      .leftJoin(branches, eq(branches.id, analyses.branchId))
+      .where(eq(analyses.id, analysisId));
+    if (!row || row.organizationId !== principal.organizationId) throw notFound('Analysis');
+    if (!hasScope(principal, 'read') && !hasScope(principal, 'analysis:write')) {
+      throw forbidden('INSUFFICIENT_SCOPE', 'This token lacks the "read" scope');
+    }
+    return { analysis: row.analysis, branch: row.branch };
+  }
   const [row] = await access.db
     .select({ analysis: analyses, branch: branches, ...FACTS })
     .from(analyses)
@@ -213,10 +282,26 @@ export async function analysisForPrincipal(
  */
 export async function aiRequestFor(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   requestId: string,
   permission: ProjectPermission,
 ): Promise<LlmRequestRow> {
+  if (principal.kind === 'organization') {
+    const [row] = await access.db
+      .select({ request: llmRequests, organizationId: projects.organizationId })
+      .from(llmRequests)
+      .innerJoin(projects, eq(projects.id, llmRequests.projectId))
+      .where(and(eq(llmRequests.id, requestId), inArray(llmRequests.feature, [...LLM_FEATURES])));
+    if (!row) throw notFound('Request');
+    requirePermission(
+      principal,
+      orgTokenProjectPermissions(principal, row.organizationId),
+      permission,
+      'project.read',
+      'Request',
+    );
+    return row.request;
+  }
   const [row] = await access.db
     .select({ request: llmRequests, ...FACTS })
     .from(llmRequests)

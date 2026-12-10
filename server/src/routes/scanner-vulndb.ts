@@ -46,7 +46,9 @@ export const scannerVulndbRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
    * and an archive is over 100 MiB.
    */
   const isDemo = (principal: Principal): boolean =>
-    principal.kind !== 'project' && isDemoUser(deps.config.demoUser, principal.user);
+    principal.kind !== 'project' &&
+    principal.kind !== 'organization' &&
+    isDemoUser(deps.config.demoUser, principal.user);
 
   /** The database this server serves, or null when it serves none. */
   async function served() {

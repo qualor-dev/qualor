@@ -1,15 +1,32 @@
 import { and, eq } from 'drizzle-orm';
 import type { Executor } from '../db/client';
-import { apiTokens, users, type TokenScope } from '../db/schema';
+import {
+  apiTokens,
+  ORGANIZATION_TOKEN_SCOPES,
+  users,
+  type OrganizationTokenScope,
+  type TokenScope,
+} from '../db/schema';
+
+export { ORGANIZATION_TOKEN_SCOPES, type OrganizationTokenScope };
 import { resolveSession, type UserRow } from './sessions';
 import { lookupAccessToken } from '../oauth/grants';
 import type { ApiScope, McpScope } from '../oauth/tokens';
 import { hashesEqual, hashToken, parseToken, TOUCH_INTERVAL_MS } from './tokens';
 
+export type OrganizationPrincipal = {
+  kind: 'organization';
+  tokenId: string;
+  tokenName: string;
+  organizationId: string;
+  scopes: OrganizationTokenScope[];
+};
+
 export type Principal =
   | { kind: 'session'; user: UserRow; sessionSecret: string }
   | { kind: 'personal'; user: UserRow; tokenId: string; scopes: TokenScope[] }
   | { kind: 'project'; tokenId: string; projectId: string }
+  | OrganizationPrincipal
   | {
       kind: 'oauth';
       user: UserRow;
@@ -36,6 +53,8 @@ export type OAuthGrantPrincipal = Omit<OAuthPrincipal, 'scopes' | 'audience'>;
 
 export type UserPrincipal = Extract<Principal, { user: UserRow }>;
 
+export type ApiPrincipal = UserPrincipal | OrganizationPrincipal;
+
 /** An OAuth access token's prefix (oauth/tokens.ts); refresh tokens and codes are no bearer. */
 const OAUTH_ACCESS_PREFIX = 'qlr_oat_';
 
@@ -46,8 +65,9 @@ declare module 'fastify' {
 }
 
 /**
- * The principal a token row stands for: a project token's project, or a personal token's user
- * while active; null for a project token without a project or an orphaned or inactive user.
+ * The principal a token row stands for: a project token's project, an organization token's
+ * organization, or a personal token's user while active; null for a project token without a
+ * project, an organization token without an organization, or an orphaned or inactive user.
  */
 function tokenPrincipal(
   row: typeof apiTokens.$inferSelect,
@@ -55,6 +75,17 @@ function tokenPrincipal(
 ): Principal | null {
   if (row.kind === 'project') {
     return row.projectId ? { kind: 'project', tokenId: row.id, projectId: row.projectId } : null;
+  }
+  if (row.kind === 'organization') {
+    return row.organizationId
+      ? {
+          kind: 'organization',
+          tokenId: row.id,
+          tokenName: row.name,
+          organizationId: row.organizationId,
+          scopes: row.scopes as OrganizationTokenScope[],
+        }
+      : null;
   }
   return user?.active ? { kind: 'personal', user, tokenId: row.id, scopes: row.scopes } : null;
 }

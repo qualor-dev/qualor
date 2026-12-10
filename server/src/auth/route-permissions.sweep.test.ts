@@ -28,7 +28,7 @@ describe('every route checks its rule through the policy module (rbac-audit.md Â
     expect(text, `${id} calls organizationRole( directly`).not.toMatch(/\borganizationRole\(/);
     if (rule === 'public') return void expect(text).toMatch(/public:\s*true/);
     if (rule === 'authenticated')
-      return void expect(text).toMatch(/\b(requireUser|requirePrincipal)\(/);
+      return void expect(text).toMatch(/\b(requireUser|requireApiPrincipal|requirePrincipal)\(/);
     if (rule === 'self') return void expect(text).toMatch(/\b(requireUser|requireSession)\(/);
     if (rule === 'instance-admin') return void expect(text).toMatch(/\brequireInstanceAdmin\(/);
     if (rule.startsWith('list:')) {

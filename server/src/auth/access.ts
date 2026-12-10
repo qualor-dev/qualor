@@ -9,8 +9,32 @@ import {
   permissionScope,
   type OrganizationPermission,
   type Permission,
+  type ProjectPermission,
 } from './policy';
-import type { Principal, UserPrincipal } from './principal';
+import type { ApiPrincipal, OrganizationPrincipal, Principal, UserPrincipal } from './principal';
+
+export const ORG_TOKEN_ORG_PERMISSIONS: ReadonlySet<OrganizationPermission> = Object.freeze(
+  new Set<OrganizationPermission>(['org.read', 'org.projects.create']),
+);
+export const ORG_TOKEN_PROJECT_PERMISSIONS: ReadonlySet<ProjectPermission> = Object.freeze(
+  new Set<ProjectPermission>(['project.read', 'project.analyze']),
+);
+
+export function orgTokenOrganizationPermissions(
+  principal: OrganizationPrincipal,
+  organizationId: string,
+): ReadonlySet<OrganizationPermission> {
+  return principal.organizationId === organizationId ? ORG_TOKEN_ORG_PERMISSIONS : NO_PERMISSIONS;
+}
+
+export function orgTokenProjectPermissions(
+  principal: OrganizationPrincipal,
+  organizationId: string,
+): ReadonlySet<ProjectPermission> {
+  return principal.organizationId === organizationId
+    ? ORG_TOKEN_PROJECT_PERMISSIONS
+    : NO_PERMISSIONS;
+}
 
 export type AccessScope = Exclude<TokenScope, 'analysis:write' | 'projects:create'>;
 const RANK: Record<AccessScope, number> = { read: 1, write: 2, admin: 3 };
@@ -22,6 +46,9 @@ const RANK: Record<AccessScope, number> = { read: 1, write: 2, admin: 3 };
 export function hasScope(principal: Principal, scope: TokenScope): boolean {
   if (principal.kind === 'session') return true;
   if (principal.kind === 'project') return scope === 'analysis:write';
+  if (principal.kind === 'organization') {
+    return (principal.scopes as readonly TokenScope[]).includes(scope);
+  }
   // personal and oauth (the internal call's effective scopes) share this generic branch.
   if (scope === 'analysis:write') return principal.scopes.includes('analysis:write');
   if (scope === 'projects:create') {
@@ -38,20 +65,42 @@ export function requirePrincipal(request: FastifyRequest): Principal {
 }
 
 /**
- * Ensures the request has an authenticated user principal (session, personal token, or OAuth
- * grant — rejecting project analysis tokens with `403 TOKEN_NOT_ALLOWED`). Passing `scope = null`
- * skips the entry scope check and must be followed by `requirePermission` or
- * `requireOrganizationAccess` to enforce the effective scope.
+ * Ensures the request has an API principal (user principal or organization access token — rejecting
+ * project analysis tokens with `403 TOKEN_NOT_ALLOWED`). Passing `scope = null` skips the entry
+ * scope check and must be followed by `requirePermission` or `requireOrganizationAccess`.
  */
-export function requireUser(
+export function requireApiPrincipal(
   request: FastifyRequest,
   scope: TokenScope | null = 'read',
-): UserPrincipal {
+): ApiPrincipal {
   const principal = requirePrincipal(request);
   if (principal.kind === 'project') {
     throw forbidden(
       'TOKEN_NOT_ALLOWED',
       "Project analysis tokens can only upload and read analyses, upload SBOMs, download their project's SBOM and VEX, and claim and upload their project's fixes",
+    );
+  }
+  if (scope !== null && !hasScope(principal, scope)) {
+    throw forbidden('INSUFFICIENT_SCOPE', `This token lacks the "${scope}" scope`);
+  }
+  return principal;
+}
+
+/**
+ * Ensures the request has an authenticated user principal (session, personal token, or OAuth
+ * grant — rejecting project analysis tokens and organization access tokens with
+ * `403 TOKEN_NOT_ALLOWED`). Passing `scope = null` skips the entry scope check and must be
+ * followed by `requirePermission` or `requireOrganizationAccess` to enforce the effective scope.
+ */
+export function requireUser(
+  request: FastifyRequest,
+  scope: TokenScope | null = 'read',
+): UserPrincipal {
+  const principal = requireApiPrincipal(request, null);
+  if (principal.kind === 'organization') {
+    throw forbidden(
+      'TOKEN_NOT_ALLOWED',
+      'Organization tokens can only read organization resources, create projects, and upload analyses',
     );
   }
   if (scope !== null && !hasScope(principal, scope))
@@ -109,7 +158,7 @@ export function accessOf(deps: AccessDeps, db: Executor = deps.db): AccessContex
  * INSUFFICIENT_SCOPE when the role allows it but the token lacks the permission's scope.
  */
 export function requirePermission<P extends Permission>(
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   granted: ReadonlySet<P>,
   permission: P,
   visibility: P,
@@ -138,11 +187,28 @@ export interface OrganizationAccess {
  */
 export async function requireOrganizationAccess(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   organizationId: string,
   permission: OrganizationPermission,
   options?: { scope?: TokenScope },
 ): Promise<OrganizationAccess> {
+  if (principal.kind === 'organization') {
+    const [row] = await access.db
+      .select({ organizationKey: organizations.key })
+      .from(organizations)
+      .where(eq(organizations.id, organizationId));
+    const permissions = row
+      ? orgTokenOrganizationPermissions(principal, organizationId)
+      : NO_PERMISSIONS;
+    requirePermission(principal, permissions, permission, 'org.read', 'Organization', options);
+    if (!row) throw notFound('Organization');
+    return {
+      organizationId,
+      organizationKey: row.organizationKey,
+      role: null,
+      permissions,
+    };
+  }
   const [row] = await access.db
     .select({
       organizationKey: organizations.key,

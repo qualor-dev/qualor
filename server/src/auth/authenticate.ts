@@ -75,6 +75,7 @@ export function installAuthentication(
     }
     if (
       principal.kind !== 'project' &&
+      principal.kind !== 'organization' &&
       MUTATING.has(request.method) &&
       isDemoUser(deps.config.demoUser, principal.user) &&
       !ALLOWED_TO_DEMO.has(request.routeOptions.url ?? '')
@@ -83,6 +84,7 @@ export function installAuthentication(
     }
     if (
       principal.kind !== 'project' &&
+      principal.kind !== 'organization' &&
       passwordChangeRequired(principal, deps.config.secretKey) &&
       !ALLOWED_BEFORE_PASSWORD_CHANGE.has(request.routeOptions.url ?? '')
     ) {
