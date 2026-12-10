@@ -11,6 +11,7 @@ public sealed class LoggingAndCrashTests
     [Theory]
     [InlineData("qlr_pat_Abc123XYZ", "qlr_pat_***")]
     [InlineData("qlr_prj_Abc123XYZ", "qlr_prj_***")]
+    [InlineData("qlr_org_Abc123XYZ", "qlr_org_***")]
     [InlineData("qlr_at_Abc123XYZ", "qlr_at_***")]
     [InlineData("qlr_rt_Abc123XYZ", "qlr_rt_***")]
     [InlineData("qlr_oat_Abc123XYZ", "qlr_oat_***")]

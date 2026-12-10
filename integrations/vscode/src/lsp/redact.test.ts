@@ -3,7 +3,7 @@ import { redactSecrets } from './redact';
 
 describe('redactSecrets', () => {
   it('redacts every Qualor token and bearer value', () => {
-    for (const k of ['pat', 'prj', 'oat', 'ort', 'oac']) {
+    for (const k of ['pat', 'prj', 'org', 'oat', 'ort', 'oac']) {
       expect(redactSecrets(`"accessToken":"qlr_${k}_${'A1'.repeat(16)}"`)).toBe(
         `"accessToken":"qlr_${k}_***"`,
       );

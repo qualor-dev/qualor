@@ -18,6 +18,7 @@ const GL = j('gl', 'pat-', 'x9Y8'.repeat(5));
 const OPENAI = j('s', 'k-', 'proj-', 'Q'.repeat(10), 'r'.repeat(20));
 const JWT = j('ey', 'J', 'h'.repeat(12), '.', 'ey', 'J', 'p'.repeat(12), '.', 's'.repeat(16));
 const QLR = j('ql', 'r_pat_', 'A1'.repeat(16));
+const QLR_ORG = j('ql', 'r_org_', 'B2'.repeat(16));
 
 describe('redactText (llm.md §5.2)', () => {
   it.each([
@@ -27,11 +28,12 @@ describe('redactText (llm.md §5.2)', () => {
     ['openai', `OPENAI_KEY=${OPENAI}`],
     ['jwt', `Authorization: Bearer ${JWT}`],
     ['qualor', `QUALOR_TOKEN=${QLR}`],
+    ['qualor org', `see ${QLR_ORG}`],
   ])('replaces a %s secret', (_name, text) => {
     const out = redactText(text);
     expect(out.count).toBe(1);
     expect(out.text).toContain(REDACTED);
-    for (const s of [AWS, GH, GL, OPENAI, JWT, QLR]) expect(out.text).not.toContain(s);
+    for (const s of [AWS, GH, GL, OPENAI, JWT, QLR, QLR_ORG]) expect(out.text).not.toContain(s);
   });
 
   it('replaces only the password of a URL and the value of a secret assignment', () => {
@@ -227,6 +229,9 @@ describe('redactText: truncated and unterminated values', () => {
     const out = redactText(`${'x'.repeat(20)} ${GH.slice(0, 14)}…`);
     expect(out.text).not.toContain(GH.slice(0, 14));
     expect(out.count).toBe(1);
+    const orgCut = redactText(`${'x'.repeat(20)} ${QLR_ORG.slice(0, 14)}…`);
+    expect(orgCut.text).not.toContain(QLR_ORG.slice(0, 14));
+    expect(orgCut.count).toBe(1);
   });
 
   it('redacts an assignment whose closing quote is cut off', () => {

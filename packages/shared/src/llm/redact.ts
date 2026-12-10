@@ -243,7 +243,7 @@ const lettersAndDigits = (value: string): boolean => /[A-Za-z]/.test(value) && /
 
 /** Prefixes of the token shapes below, for a token the CLI cut short with `…`. */
 const TOKEN_PREFIX =
-  '(?:gh[pousr]_|github_pat_|gl(?:pat|dt|rt|ptt|soat|cbt|oas|ft|imt|agent|ffct)-|GR1348941|xox[abposr]-|[sr]k_live_|AIza|sk-|eyJ|qlr_(?:pat|prj)_|npm_|hf_|SG\\.|whsec_|A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA|MII)';
+  '(?:gh[pousr]_|github_pat_|gl(?:pat|dt|rt|ptt|soat|cbt|oas|ft|imt|agent|ffct)-|GR1348941|xox[abposr]-|[sr]k_live_|AIza|sk-|eyJ|qlr_(?:pat|prj|org)_|npm_|hf_|SG\\.|whsec_|A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA|MII)';
 
 /** A reference to the environment, not a value. */
 const ENV_ACCESS = /^(?:process\.env|import\.meta\.env|os\.environ|Deno\.env|ENV\[)/;
@@ -370,7 +370,7 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
     id: 'jwt',
     pattern: /eyJ[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,4096}/g,
   },
-  { id: 'qualor-token', pattern: /qlr_(?:pat|prj)_[0-9A-Za-z]{32}/g },
+  { id: 'qualor-token', pattern: /qlr_(?:pat|prj|org)_[0-9A-Za-z]{32}/g },
   /** A DER private key (or certificate) in base64 without its PEM lines. */
   { id: 'private-key-der', pattern: /\bMII[A-Za-z0-9+/]{60,4096}={0,2}/g },
   {

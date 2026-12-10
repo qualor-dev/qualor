@@ -9,7 +9,7 @@ namespace Qualor.VisualStudio.Core.Lsp;
 public sealed class RedactingLogger
 {
     private static readonly Regex TokenPattern = new(
-        @"qlr_(pat|prj|oat|ort|oac|at|rt)_[0-9A-Za-z]+",
+        @"qlr_(pat|prj|org|oat|ort|oac|at|rt)_[0-9A-Za-z]+",
         RegexOptions.Compiled);
 
     private static readonly Regex BearerPattern = new(
