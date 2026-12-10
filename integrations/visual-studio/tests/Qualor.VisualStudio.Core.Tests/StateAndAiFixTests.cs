@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using Qualor.VisualStudio.Core.Protocol;
 using Qualor.VisualStudio.Core.Runtime;
 using Qualor.VisualStudio.Core.State;
@@ -1048,5 +1049,187 @@ public sealed class StateAndAiFixTests
         Assert.Equal("Qualor: local only", status.Text);
         Assert.Equal("qualor.selectProject", status.Command);
         Assert.Equal(StatusBarIcon.CircleOutline, status.Icon);
+    }
+
+    [Fact]
+    public async Task IssuesViewModel_ShowsLocalDiagnosticsWhenUnbound_AndPrependsLocalOnlyWhenConnected()
+    {
+        var store = new DiagnosticStore();
+        var folderUri = "file:///c:/repo";
+        var docUri = "file:///c:/repo/src/App.cs";
+
+        var serverCalls = 0;
+        var vm = new IssuesViewModel(
+            (req, _) =>
+            {
+                serverCalls++;
+                if (req.Group is null)
+                {
+                    return Task.FromResult(new BranchIssuesResult
+                    {
+                        Ok = true,
+                        Kind = "groups",
+                        BranchId = "b1",
+                        Total = 1,
+                        Rest = 0,
+                        Groups = new List<BranchIssueGroup>
+                        {
+                            new() { Key = "src/Server.cs", Count = 1 },
+                        },
+                    });
+                }
+
+                return Task.FromResult(new BranchIssuesResult
+                {
+                    Ok = true,
+                    Kind = "issues",
+                    BranchId = "b1",
+                    Issues = new List<BranchIssue>
+                    {
+                        new()
+                        {
+                            Id = "srv-1",
+                            RuleKey = "qualor:csharp/sql-injection",
+                            Engine = "qualor",
+                            Severity = "high",
+                            Message = "SQL injection",
+                            Path = "src/Server.cs",
+                            StartLine = 10,
+                        },
+                    },
+                });
+            },
+            store);
+
+        // 1. Unbound project with NO local diagnostics -> NoProject welcome, no groups.
+        var unbound = SampleBinding(
+            state: "error",
+            message: "No project on https://review.qualor.dev is bound to this folder");
+        unbound.Project = null;
+        unbound.Branch = null;
+        await vm.UpdateContextAsync(QualorClientGate.None, folderUri, unbound);
+        Assert.Equal(IssuesWelcomeKind.NoProject, vm.Welcome);
+        Assert.Empty(vm.Groups);
+        Assert.Null(vm.Badge);
+
+        // 2. Local diagnostics arrive while unbound -> welcome clears, grouped by file with IsLocal=true.
+        store.SetDiagnostics(docUri, new[]
+        {
+            new LspDiagnostic
+            {
+                Range = new LspRange(new LspPosition(12, 4), new LspPosition(12, 14)),
+                Severity = 2,
+                Code = "qualor:csharp/new-guid-empty",
+                Source = "Qualor",
+                Message = "new Guid() is empty",
+                Data = JObject.FromObject(new QualorDiagnosticData
+                {
+                    RuleKey = "qualor:csharp/new-guid-empty",
+                    Engine = "quality",
+                    Origin = "local",
+                    FolderUri = folderUri,
+                }),
+            },
+            new LspDiagnostic
+            {
+                Range = new LspRange(new LspPosition(14, 4), new LspPosition(14, 30)),
+                Severity = 3,
+                Code = "qualor:csharp/weak-hash",
+                Source = "Qualor",
+                Message = "Weak hash MD5",
+                Data = JObject.FromObject(new QualorDiagnosticData
+                {
+                    RuleKey = "qualor:csharp/weak-hash",
+                    Engine = "qualor",
+                    Origin = "local",
+                    FolderUri = folderUri,
+                }),
+            },
+        });
+
+        Assert.Equal(IssuesWelcomeKind.None, vm.Welcome);
+        Assert.Equal(2, vm.TotalCount);
+        Assert.Equal(2, vm.Badge?.Count);
+        Assert.Single(vm.Groups);
+        Assert.Equal("App.cs", vm.Groups[0].Label);
+        Assert.True(vm.Groups[0].IsLoaded);
+        Assert.Equal(2, vm.Groups[0].Children.Count);
+        Assert.All(vm.Groups[0].Children, r =>
+        {
+            Assert.True(r.IsLocal);
+            Assert.Equal("issue.local", r.ContextValue);
+            Assert.Equal(docUri, r.Issue.Uri);
+        });
+        Assert.Equal(13, vm.Groups[0].Children[0].Issue.StartLine);
+        Assert.Equal(5, vm.Groups[0].Children[0].Issue.StartColumn);
+        Assert.Equal(14, vm.Groups[0].Children[0].Issue.EndColumn);
+
+        // 3. Group by severity while unbound -> Medium and Low groups, no server calls.
+        await vm.SetGroupByAsync(IssuesGroupBy.Severity);
+        Assert.Equal(0, serverCalls);
+        Assert.Equal(2, vm.Groups.Count);
+        Assert.Equal("Medium", vm.Groups[0].Label);
+        Assert.Equal("Low", vm.Groups[1].Label);
+
+        // 4. Connected mode: add a 'both' diagnostic alongside 'local' -> only 'local' appears in Local (open files),
+        //    prepended above the server group without duplicating 'both'.
+        store.SetDiagnostics(docUri, new[]
+        {
+            new LspDiagnostic
+            {
+                Range = new LspRange(new LspPosition(12, 4), new LspPosition(12, 14)),
+                Severity = 2,
+                Code = "qualor:csharp/new-guid-empty",
+                Source = "Qualor",
+                Message = "new Guid() is empty",
+                Data = JObject.FromObject(new QualorDiagnosticData
+                {
+                    RuleKey = "qualor:csharp/new-guid-empty",
+                    Engine = "quality",
+                    Origin = "local",
+                    FolderUri = folderUri,
+                }),
+            },
+            new LspDiagnostic
+            {
+                Range = new LspRange(new LspPosition(9, 0), new LspPosition(9, 10)),
+                Severity = 1,
+                Code = "qualor:csharp/sql-injection",
+                Source = "Qualor",
+                Message = "Already on server",
+                Data = JObject.FromObject(new QualorDiagnosticData
+                {
+                    RuleKey = "qualor:csharp/sql-injection",
+                    Engine = "qualor",
+                    Origin = "both",
+                    IssueId = "srv-1",
+                    FolderUri = folderUri,
+                }),
+            },
+        });
+
+        await vm.SetGroupByAsync(IssuesGroupBy.File);
+        await vm.UpdateContextAsync(QualorClientGate.None, folderUri, SampleBinding(state: "connected"));
+        Assert.Equal(2, vm.Groups.Count);
+        Assert.Equal(IssuesViewModel.LocalGroupKey, vm.Groups[0].Key);
+        Assert.Equal("Local (open files)", vm.Groups[0].Label);
+        Assert.Single(vm.Groups[0].Children);
+        Assert.Equal("qualor:csharp/new-guid-empty", vm.Groups[0].Children[0].Issue.RuleKey);
+        Assert.Equal("src/Server.cs", vm.Groups[1].Key);
+        Assert.Equal(2, vm.TotalCount);
+        Assert.Equal(2, vm.Badge?.Count);
+
+        // Expanding the already-loaded local group returns its rows without calling the server.
+        var callsBeforeExpand = serverCalls;
+        var expandedLocal = await vm.ExpandGroupAsync(IssuesViewModel.LocalGroupKey);
+        Assert.Single(expandedLocal);
+        Assert.Equal(callsBeforeExpand, serverCalls);
+
+        // 5. Clearing diagnostics removes the Local (open files) group live without re-fetching server.
+        store.Clear(docUri);
+        Assert.Single(vm.Groups);
+        Assert.Equal("src/Server.cs", vm.Groups[0].Key);
+        Assert.Equal(1, vm.TotalCount);
+        Assert.Equal(callsBeforeExpand, serverCalls);
     }
 }

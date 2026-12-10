@@ -111,7 +111,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         ConnectionViewModel = new ConnectionViewModel();
         LocalChecksViewModel = new LocalChecksViewModel();
         StatusBarModel = new StatusBarModel();
-        IssuesViewModel = new IssuesViewModel(FetchBranchIssuesAsync);
+        IssuesViewModel = new IssuesViewModel(FetchBranchIssuesAsync, DiagnosticStore);
 
         _statusBarController = new StatusBarController(serviceProvider, StatusBarModel, _taskFactory);
         _workspaceMonitor = new WorkspaceMonitor(serviceProvider, _logger, _taskFactory);
@@ -972,6 +972,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         _workspaceMonitor.Dispose();
         _statusBarController.Dispose();
         _errorListSource.Dispose();
+        IssuesViewModel.Dispose();
         _tokenPusher.Dispose();
 
         var (client, pull) = ClearActiveClient();

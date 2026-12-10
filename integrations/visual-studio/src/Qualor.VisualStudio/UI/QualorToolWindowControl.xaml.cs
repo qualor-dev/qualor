@@ -24,6 +24,7 @@ namespace Qualor.VisualStudio.UI;
 public partial class QualorToolWindowControl : UserControl
 {
     private readonly HashSet<string> _expandedGroupKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collapsedLocalKeys = new(StringComparer.Ordinal);
     private IServiceProvider? _serviceProvider;
     private IQualorExtensionService? _extensionService;
     private bool _subscribed;
@@ -347,6 +348,7 @@ public partial class QualorToolWindowControl : UserControl
         if (vm.Welcome != IssuesWelcomeKind.None)
         {
             _expandedGroupKeys.Clear();
+            _collapsedLocalKeys.Clear();
             IssuesTree.ItemsSource = null;
             return;
         }
@@ -362,9 +364,13 @@ public partial class QualorToolWindowControl : UserControl
 
     private IssueGroupNode BuildGroupNode(IssueGroupItem group)
     {
+        var isExpanded = !string.IsNullOrEmpty(group.Key) &&
+            (group.IsLocal
+                ? !_collapsedLocalKeys.Contains(group.Key)
+                : _expandedGroupKeys.Contains(group.Key));
         var node = new IssueGroupNode(group)
         {
-            IsExpanded = !string.IsNullOrEmpty(group.Key) && _expandedGroupKeys.Contains(group.Key),
+            IsExpanded = isExpanded,
         };
 
         if (group.IsRestLink || group.IsEmptyNotice)
@@ -517,6 +523,10 @@ public partial class QualorToolWindowControl : UserControl
         }
 
         _expandedGroupKeys.Add(key);
+        if (groupNode.Group.IsLocal)
+        {
+            _collapsedLocalKeys.Remove(key);
+        }
         if (groupNode.Group.IsLoaded ||
             groupNode.Group.IsLoading ||
             !string.IsNullOrWhiteSpace(groupNode.Group.ErrorMessage) ||
@@ -539,6 +549,10 @@ public partial class QualorToolWindowControl : UserControl
         if (!string.IsNullOrEmpty(key))
         {
             _expandedGroupKeys.Remove(key);
+            if (groupNode.Group.IsLocal)
+            {
+                _collapsedLocalKeys.Add(key);
+            }
         }
     }
 
@@ -586,15 +600,19 @@ public partial class QualorToolWindowControl : UserControl
         }
 
         _contextIssueRow = row;
-        var canTriage = !row.IsTrivy;
-        var canFix = row.AiAvailable && TryResolveIssueFilePath(row) is not null && row.Issue.StartLine.HasValue;
+        var isLocal = row.IsLocal;
+        var canTriage = !isLocal && !row.IsTrivy;
+        var canExplain = !isLocal && row.AiAvailable;
+        var canFix = !isLocal && row.AiAvailable && TryResolveIssueFilePath(row) is not null && row.Issue.StartLine.HasValue;
+
+        MenuOpenInQualor.Visibility = isLocal ? Visibility.Collapsed : Visibility.Visible;
 
         MenuTriageSeparator.Visibility = canTriage ? Visibility.Visible : Visibility.Collapsed;
         MenuMarkFalsePositive.Visibility = canTriage ? Visibility.Visible : Visibility.Collapsed;
         MenuMarkWontFix.Visibility = canTriage ? Visibility.Visible : Visibility.Collapsed;
 
-        MenuAiSeparator.Visibility = row.AiAvailable ? Visibility.Visible : Visibility.Collapsed;
-        MenuExplainAi.Visibility = row.AiAvailable ? Visibility.Visible : Visibility.Collapsed;
+        MenuAiSeparator.Visibility = canExplain ? Visibility.Visible : Visibility.Collapsed;
+        MenuExplainAi.Visibility = canExplain ? Visibility.Visible : Visibility.Collapsed;
         MenuSuggestFixAi.Visibility = canFix ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -717,6 +735,11 @@ public partial class QualorToolWindowControl : UserControl
                     // Fall back to opening issue on the server if local file navigation fails.
                 }
             }
+        }
+
+        if (row.IsLocal)
+        {
+            return;
         }
 
         var issueUrl = IssuesViewModel.BuildIssueUrl(row.ServerUrl, row.ProjectId, row.Issue.Id);

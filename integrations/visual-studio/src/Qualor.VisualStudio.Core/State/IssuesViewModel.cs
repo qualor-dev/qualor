@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Qualor.VisualStudio.Core.Lsp;
 using Qualor.VisualStudio.Core.Protocol;
 
 namespace Qualor.VisualStudio.Core.State;
@@ -49,6 +52,7 @@ public sealed class IssueRowItem
     public string? ServerUrl { get; set; }
     public string? ProjectId { get; set; }
     public bool IsTrivy { get; set; }
+    public bool IsLocal { get; set; }
     public bool AiAvailable { get; set; }
 }
 
@@ -62,6 +66,7 @@ public sealed class IssueGroupItem
     public int Count { get; set; }
     public bool IsLoaded { get; set; }
     public bool IsLoading { get; set; }
+    public bool IsLocal { get; set; }
     public bool IsRestLink { get; set; }
     public bool IsEmptyNotice { get; set; }
     public bool IsTruncated { get; set; }
@@ -73,14 +78,16 @@ public sealed class IssueGroupItem
 /// <summary>
 /// ViewModel for the Issues section of the Qualor Tool Window, supporting File/Severity grouping and New Code Only toggle.
 /// </summary>
-public sealed class IssuesViewModel : INotifyPropertyChanged
+public sealed class IssuesViewModel : INotifyPropertyChanged, IDisposable
 {
+    public const string LocalGroupKey = "__local__";
     private const string Sep = " \u00B7 ";
     private const int MaxLabelLength = 200;
     private const string NotConnectedCode = "NOT_CONNECTED";
     private static readonly Regex WhitespacePattern = new(@"\s+", RegexOptions.Compiled);
 
     private readonly Func<BranchIssuesParams, CancellationToken, Task<BranchIssuesResult>>? _fetchIssues;
+    private readonly DiagnosticStore? _diagnosticStore;
     private readonly object _gate = new();
     private readonly Dictionary<string, IReadOnlyList<IssueRowItem>> _loadedGroups = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingGroupFetch> _pendingGroups = new(StringComparer.Ordinal);
@@ -91,10 +98,49 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
     private QualorBinding? _lastBinding;
     private IssueScope? _scope;
     private QualorBinding? _retryAfterBinding;
+    private IReadOnlyList<IssueGroupItem> _serverGroups = Array.Empty<IssueGroupItem>();
+    private int _serverTotal;
+    private bool _disposed;
 
-    public IssuesViewModel(Func<BranchIssuesParams, CancellationToken, Task<BranchIssuesResult>>? fetchIssues = null)
+    public IssuesViewModel(
+        Func<BranchIssuesParams, CancellationToken, Task<BranchIssuesResult>>? fetchIssues = null,
+        DiagnosticStore? diagnosticStore = null)
     {
         _fetchIssues = fetchIssues;
+        _diagnosticStore = diagnosticStore;
+        if (_diagnosticStore is not null)
+        {
+            _diagnosticStore.DiagnosticsChanged += OnDiagnosticsChanged;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        if (_diagnosticStore is not null)
+        {
+            _diagnosticStore.DiagnosticsChanged -= OnDiagnosticsChanged;
+        }
+    }
+
+    private void OnDiagnosticsChanged(object? sender, DiagnosticsChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            RebuildComposedLocked();
+        }
+
+        NotifyChanged();
     }
 
     public event EventHandler? Changed;
@@ -111,6 +157,7 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
 
     public Task SetGroupByAsync(IssuesGroupBy groupBy, CancellationToken cancellationToken = default)
     {
+        bool rebuildLocalOnly;
         lock (_gate)
         {
             if (GroupBy == groupBy)
@@ -119,6 +166,17 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
             }
 
             GroupBy = groupBy;
+            rebuildLocalOnly = _scope is null;
+            if (rebuildLocalOnly)
+            {
+                RebuildComposedLocked();
+            }
+        }
+
+        if (rebuildLocalOnly)
+        {
+            NotifyChanged();
+            return Task.CompletedTask;
         }
 
         return SyncAsync(force: false, cancellationToken);
@@ -174,6 +232,14 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
 
         lock (_gate)
         {
+            foreach (var existing in Groups)
+            {
+                if (existing.IsLoaded && string.Equals(existing.Key, groupKey, StringComparison.Ordinal))
+                {
+                    return existing.Children;
+                }
+            }
+
             if (_loadedGroups.TryGetValue(groupKey, out var cached))
             {
                 return cached;
@@ -232,12 +298,11 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
             _loadedGroups.Clear();
             _pendingGroups.Clear();
             _groupCounts.Clear();
-            Groups = Array.Empty<IssueGroupItem>();
-            Badge = null;
-            TotalCount = 0;
+            _serverGroups = Array.Empty<IssueGroupItem>();
+            _serverTotal = 0;
             IsLoading = false;
             ErrorMessage = null;
-            Welcome = ComputeWelcome(_lastGate, _lastBinding);
+            RebuildComposedLocked();
         }
 
         NotifyChanged();
@@ -429,8 +494,8 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
         lock (_gate)
         {
             var previousWelcome = Welcome;
-            Welcome = ComputeWelcome(_lastGate, _lastBinding);
-            nextScope = BuildScopeLocked(_lastGate, _lastFolderUri, _lastBinding, Welcome);
+            var baseWelcome = ComputeWelcome(_lastGate, _lastBinding);
+            nextScope = BuildScopeLocked(_lastGate, _lastFolderUri, _lastBinding, baseWelcome);
 
             var sameScope = _scope is not null && nextScope is not null && string.Equals(_scope.Key, nextScope.Key, StringComparison.Ordinal);
             var bothNull = _scope is null && nextScope is null;
@@ -438,7 +503,8 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
 
             if (!force && (sameScope || bothNull) && !shouldRetry)
             {
-                if (previousWelcome != Welcome)
+                RebuildComposedLocked();
+                if (previousWelcome != Welcome || bothNull)
                 {
                     // Notify outside lock below.
                     goto NotifyOnly;
@@ -456,10 +522,10 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
             {
                 _loadedGroups.Clear();
                 _groupCounts.Clear();
-                Groups = Array.Empty<IssueGroupItem>();
-                Badge = null;
-                TotalCount = 0;
+                _serverGroups = Array.Empty<IssueGroupItem>();
+                _serverTotal = 0;
                 IsLoading = false;
+                RebuildComposedLocked();
                 goto NotifyOnly;
             }
 
@@ -467,17 +533,18 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
             {
                 _loadedGroups.Clear();
                 _groupCounts.Clear();
-                Groups = Array.Empty<IssueGroupItem>();
-                Badge = null;
-                TotalCount = 0;
+                _serverGroups = Array.Empty<IssueGroupItem>();
+                _serverTotal = 0;
             }
 
             if (_fetchIssues is null)
             {
+                RebuildComposedLocked();
                 goto NotifyOnly;
             }
 
             IsLoading = true;
+            RebuildComposedLocked();
             rootParams = new BranchIssuesParams
             {
                 FolderUri = nextScope.FolderUri,
@@ -532,7 +599,9 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
 
                 IsLoading = false;
                 ErrorMessage = ex.Message;
-                Groups = Array.Empty<IssueGroupItem>();
+                _serverGroups = Array.Empty<IssueGroupItem>();
+                _serverTotal = 0;
+                RebuildComposedLocked();
             }
 
             NotifyChanged();
@@ -564,9 +633,10 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
 
             if (!result.Ok)
             {
-                TotalCount = 0;
-                Groups = Array.Empty<IssueGroupItem>();
+                _serverTotal = 0;
+                _serverGroups = Array.Empty<IssueGroupItem>();
                 ErrorMessage = result.Title ?? "Failed to load issues.";
+                RebuildComposedLocked();
 
                 if (string.Equals(result.Code, NotConnectedCode, StringComparison.Ordinal))
                 {
@@ -579,24 +649,25 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
 
             if (!string.Equals(result.Kind, "groups", StringComparison.Ordinal))
             {
-                TotalCount = 0;
-                Groups = Array.Empty<IssueGroupItem>();
+                _serverTotal = 0;
+                _serverGroups = Array.Empty<IssueGroupItem>();
                 ErrorMessage = "Qualor answered with something unexpected.";
+                RebuildComposedLocked();
                 goto NotifyOut;
             }
 
             var total = result.Total ?? 0;
             var rest = result.Rest ?? 0;
             var groups = result.Groups ?? new List<BranchIssueGroup>();
-            TotalCount = total;
+            _serverTotal = total;
 
             foreach (var group in groups)
             {
                 _groupCounts[group.Key] = group.Count;
             }
 
-            Groups = BuildGroupItems(groups, total, rest, GroupBy, NewCodeOnly);
-            Badge = BuildBadge(total, scope.BranchName, NewCodeOnly);
+            _serverGroups = BuildGroupItems(groups, total, rest, GroupBy, NewCodeOnly);
+            RebuildComposedLocked();
         }
 
     NotifyOut:
@@ -670,10 +741,10 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
 
     private void ReplaceGroupLocked(string groupKey, Action<IssueGroupItem> update)
     {
-        var updated = new IssueGroupItem[Groups.Count];
-        for (var i = 0; i < Groups.Count; i++)
+        var updated = new IssueGroupItem[_serverGroups.Count];
+        for (var i = 0; i < _serverGroups.Count; i++)
         {
-            var group = Groups[i];
+            var group = _serverGroups[i];
             if (string.Equals(group.Key, groupKey, StringComparison.Ordinal))
             {
                 var clone = new IssueGroupItem
@@ -686,6 +757,7 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
                     Count = group.Count,
                     IsLoaded = group.IsLoaded,
                     IsLoading = group.IsLoading,
+                    IsLocal = group.IsLocal,
                     IsRestLink = group.IsRestLink,
                     IsEmptyNotice = group.IsEmptyNotice,
                     IsTruncated = group.IsTruncated,
@@ -702,7 +774,410 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
             }
         }
 
-        Groups = updated;
+        _serverGroups = updated;
+        RebuildComposedLocked();
+    }
+
+    private void RebuildComposedLocked()
+    {
+        var baseWelcome = ComputeWelcome(_lastGate, _lastBinding);
+        var canShowLocal = _lastGate == QualorClientGate.None ||
+                           _lastGate == QualorClientGate.Untrusted ||
+                           _lastGate == QualorClientGate.Unconfirmed ||
+                           _lastGate == QualorClientGate.NoFolder;
+
+        var localIssues = canShowLocal
+            ? CollectLocalOnlyIssuesLocked()
+            : Array.Empty<BranchIssue>();
+
+        if (_scope is null)
+        {
+            if (localIssues.Count == 0)
+            {
+                Welcome = baseWelcome;
+                Groups = Array.Empty<IssueGroupItem>();
+                TotalCount = 0;
+                Badge = null;
+                return;
+            }
+
+            Welcome = IssuesWelcomeKind.None;
+            Groups = BuildLocalOnlyGroups(localIssues, GroupBy, _lastFolderUri);
+            TotalCount = localIssues.Count;
+            Badge = BuildLocalBadge(localIssues.Count);
+            return;
+        }
+
+        Welcome = baseWelcome;
+        if (localIssues.Count == 0)
+        {
+            Groups = _serverGroups;
+            TotalCount = _serverTotal;
+            Badge = !string.IsNullOrEmpty(ErrorMessage) || IsLoading
+                ? null
+                : BuildBadge(_serverTotal, _scope.BranchName, NewCodeOnly);
+            return;
+        }
+
+        var localGroup = BuildConnectedLocalGroup(localIssues, _scope.FolderUri);
+        var composed = new List<IssueGroupItem>(_serverGroups.Count + 1) { localGroup };
+        foreach (var g in _serverGroups)
+        {
+            if (g.IsEmptyNotice)
+            {
+                continue;
+            }
+
+            composed.Add(g);
+        }
+
+        Groups = composed;
+        TotalCount = _serverTotal + localIssues.Count;
+        Badge = BuildConnectedBadge(_serverTotal, localIssues.Count, _scope.BranchName, NewCodeOnly);
+    }
+
+    private IReadOnlyList<BranchIssue> CollectLocalOnlyIssuesLocked()
+    {
+        if (_diagnosticStore is null)
+        {
+            return Array.Empty<BranchIssue>();
+        }
+
+        var all = _diagnosticStore.GetAllDiagnostics();
+        if (all.Count == 0)
+        {
+            return Array.Empty<BranchIssue>();
+        }
+
+        var folderUri = _lastFolderUri;
+        var folderPath = !string.IsNullOrWhiteSpace(folderUri) ? FileUriConverter.ToPath(folderUri!) : null;
+        var items = new List<BranchIssue>();
+
+        foreach (var pair in all)
+        {
+            var docUri = pair.Key;
+            var diagnostics = pair.Value;
+            if (diagnostics.Count == 0)
+            {
+                continue;
+            }
+
+            var docPath = FileUriConverter.ToPath(docUri);
+            var relPath = ComputeRelativePath(folderPath, docPath, docUri);
+
+            for (var i = 0; i < diagnostics.Count; i++)
+            {
+                var diag = diagnostics[i];
+                var data = diag.GetQualorData();
+                var origin = data?.Origin;
+
+                // Show only findings that do not already exist on the server ("local" or unset).
+                if (!string.IsNullOrWhiteSpace(origin) &&
+                    !string.Equals(origin, "local", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!MatchesFolder(folderUri, folderPath, data?.FolderUri, docPath))
+                {
+                    continue;
+                }
+
+                var ruleKey = !string.IsNullOrWhiteSpace(data?.RuleKey)
+                    ? data!.RuleKey
+                    : (!string.IsNullOrWhiteSpace(diag.Code) ? diag.Code! : "qualor");
+                var engine = !string.IsNullOrWhiteSpace(data?.Engine) ? data!.Engine : "qualor";
+                var severity = MapLspSeverity(diag.Severity);
+
+                var startLine = Math.Max(1, diag.Range.Start.Line + 1);
+                var startColumn = Math.Max(1, diag.Range.Start.Character + 1);
+                var endLine = Math.Max(startLine, diag.Range.End.Line + 1);
+                var endColumn = endLine == startLine
+                    ? Math.Max(startColumn, diag.Range.End.Character)
+                    : Math.Max(1, diag.Range.End.Character);
+
+                items.Add(new BranchIssue
+                {
+                    Id = $"local:{relPath}:{startLine}:{startColumn}:{ruleKey}:{i}",
+                    RuleKey = ruleKey,
+                    Engine = engine,
+                    Severity = severity,
+                    Message = diag.Message ?? string.Empty,
+                    Path = relPath,
+                    StartLine = startLine,
+                    StartColumn = startColumn,
+                    EndLine = endLine,
+                    EndColumn = endColumn,
+                    Uri = docUri,
+                });
+            }
+        }
+
+        items.Sort(CompareLocalIssues);
+        return items;
+    }
+
+    private static IReadOnlyList<IssueGroupItem> BuildLocalOnlyGroups(
+        IReadOnlyList<BranchIssue> issues,
+        IssuesGroupBy groupBy,
+        string? folderUri)
+    {
+        if (groupBy == IssuesGroupBy.Severity)
+        {
+            var bySev = new Dictionary<string, List<IssueRowItem>>(StringComparer.Ordinal);
+            foreach (var issue in issues)
+            {
+                var key = string.IsNullOrWhiteSpace(issue.Severity) ? "info" : issue.Severity.ToLowerInvariant();
+                if (!bySev.TryGetValue(key, out var list))
+                {
+                    list = new List<IssueRowItem>();
+                    bySev[key] = list;
+                }
+
+                list.Add(CreateLocalIssueRow(issue, IssuesGroupBy.Severity, folderUri, includePath: true));
+            }
+
+            return bySev
+                .OrderBy(kv => SeverityRank(kv.Key))
+                .Select(kv => new IssueGroupItem
+                {
+                    Id = $"issues.local.group.{kv.Key}",
+                    Key = kv.Key,
+                    Label = FormatSeverityLabel(kv.Key),
+                    Description = kv.Value.Count.ToString(),
+                    Icon = SeverityIcon(kv.Key),
+                    Count = kv.Value.Count,
+                    IsLoaded = true,
+                    IsLocal = true,
+                    Children = kv.Value,
+                })
+                .ToArray();
+        }
+
+        var byFile = new Dictionary<string, List<IssueRowItem>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var issue in issues)
+        {
+            var key = issue.Path;
+            if (!byFile.TryGetValue(key, out var list))
+            {
+                list = new List<IssueRowItem>();
+                byFile[key] = list;
+            }
+
+            list.Add(CreateLocalIssueRow(issue, IssuesGroupBy.File, folderUri, includePath: false));
+        }
+
+        return byFile
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv =>
+            {
+                var slash = kv.Key.LastIndexOf('/');
+                var dir = slash < 0 ? string.Empty : kv.Key.Substring(0, slash);
+                var fileName = slash < 0 ? kv.Key : kv.Key.Substring(slash + 1);
+                return new IssueGroupItem
+                {
+                    Id = $"issues.local.group.{kv.Key}",
+                    Key = kv.Key,
+                    Label = fileName,
+                    Description = string.IsNullOrEmpty(dir) ? kv.Value.Count.ToString() : $"{dir}{Sep}{kv.Value.Count}",
+                    Icon = "file",
+                    Count = kv.Value.Count,
+                    IsLoaded = true,
+                    IsLocal = true,
+                    Children = kv.Value,
+                };
+            })
+            .ToArray();
+    }
+
+    private static IssueGroupItem BuildConnectedLocalGroup(
+        IReadOnlyList<BranchIssue> issues,
+        string? folderUri)
+    {
+        var rows = new List<IssueRowItem>(issues.Count);
+        foreach (var issue in issues)
+        {
+            rows.Add(CreateLocalIssueRow(issue, IssuesGroupBy.File, folderUri, includePath: true));
+        }
+
+        return new IssueGroupItem
+        {
+            Id = $"issues.group.{LocalGroupKey}",
+            Key = LocalGroupKey,
+            Label = "Local (open files)",
+            Description = rows.Count.ToString(),
+            Icon = "edit",
+            Count = rows.Count,
+            IsLoaded = true,
+            IsLocal = true,
+            Children = rows,
+        };
+    }
+
+    private static IssueRowItem CreateLocalIssueRow(
+        BranchIssue issue,
+        IssuesGroupBy groupBy,
+        string? folderUri,
+        bool includePath)
+    {
+        var collapsed = WhitespacePattern.Replace(issue.Message ?? string.Empty, " ").Trim();
+        var label = collapsed.Length > MaxLabelLength
+            ? collapsed.Substring(0, MaxLabelLength - 1) + "\u2026"
+            : collapsed;
+
+        var lineStr = issue.StartLine?.ToString();
+        string description;
+        if (includePath)
+        {
+            var loc = string.IsNullOrEmpty(lineStr) ? issue.Path : $"{issue.Path}:{lineStr}";
+            description = groupBy == IssuesGroupBy.Severity
+                ? $"{loc}{Sep}local"
+                : $"{loc}{Sep}{issue.RuleKey}{Sep}local";
+        }
+        else
+        {
+            var loc = string.IsNullOrEmpty(lineStr) ? issue.RuleKey : $"L{lineStr}{Sep}{issue.RuleKey}";
+            description = $"{loc}{Sep}local";
+        }
+
+        return new IssueRowItem
+        {
+            Id = $"issues.issue.{issue.Id}",
+            Issue = issue,
+            Label = label,
+            Description = description,
+            Tooltip = $"{collapsed}\n{issue.RuleKey}\n{issue.Engine} (local)",
+            Icon = SeverityIcon(issue.Severity),
+            ContextValue = "issue.local",
+            FolderUri = folderUri,
+            IsLocal = true,
+            IsTrivy = false,
+            AiAvailable = false,
+        };
+    }
+
+    private static IssuesBadgeInfo? BuildLocalBadge(int localCount)
+    {
+        if (localCount <= 0)
+        {
+            return null;
+        }
+
+        var noun = localCount == 1 ? "issue" : "issues";
+        return new IssuesBadgeInfo(localCount, $"{localCount} local {noun} in open files");
+    }
+
+    private static IssuesBadgeInfo? BuildConnectedBadge(int serverTotal, int localCount, string branchName, bool newCodeOnly)
+    {
+        var total = serverTotal + localCount;
+        if (total <= 0)
+        {
+            return null;
+        }
+
+        if (serverTotal <= 0)
+        {
+            return BuildLocalBadge(localCount);
+        }
+
+        var noun = serverTotal == 1 ? "issue" : "issues";
+        var where = newCodeOnly ? $"in new code on {branchName}" : $"on {branchName}";
+        return new IssuesBadgeInfo(total, $"{serverTotal} open {noun} {where} (+{localCount} local)");
+    }
+
+    private static string MapLspSeverity(int? severity) => severity switch
+    {
+        1 => "high",
+        2 => "medium",
+        3 => "low",
+        4 => "info",
+        _ => "medium",
+    };
+
+    private static int SeverityRank(string? severity) => (severity ?? string.Empty).ToLowerInvariant() switch
+    {
+        "blocker" => 0,
+        "high" => 1,
+        "medium" => 2,
+        "low" => 3,
+        "info" => 4,
+        _ => 5,
+    };
+
+    private static int CompareLocalIssues(BranchIssue a, BranchIssue b)
+    {
+        var sev = SeverityRank(a.Severity).CompareTo(SeverityRank(b.Severity));
+        if (sev != 0)
+        {
+            return sev;
+        }
+
+        var p = StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path);
+        if (p != 0)
+        {
+            return p;
+        }
+
+        var line = (a.StartLine ?? 0).CompareTo(b.StartLine ?? 0);
+        if (line != 0)
+        {
+            return line;
+        }
+
+        return StringComparer.Ordinal.Compare(a.RuleKey, b.RuleKey);
+    }
+
+    private static bool MatchesFolder(string? activeFolderUri, string? activeFolderPath, string? diagFolderUri, string? docPath)
+    {
+        if (string.IsNullOrWhiteSpace(activeFolderUri))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(diagFolderUri))
+        {
+            var normActive = NormalizeUriForCompare(activeFolderUri!);
+            var normDiag = NormalizeUriForCompare(diagFolderUri!);
+            return string.Equals(normActive, normDiag, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (!string.IsNullOrWhiteSpace(activeFolderPath) && !string.IsNullOrWhiteSpace(docPath))
+        {
+            var root = activeFolderPath!.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return docPath!.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return true;
+    }
+
+    private static string NormalizeUriForCompare(string uri)
+    {
+        var path = FileUriConverter.ToPath(uri);
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            return path!.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+
+        return uri.TrimEnd('/');
+    }
+
+    private static string ComputeRelativePath(string? folderPath, string? docPath, string fallbackUri)
+    {
+        if (!string.IsNullOrWhiteSpace(folderPath) && !string.IsNullOrWhiteSpace(docPath))
+        {
+            var root = folderPath!.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (docPath!.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                return docPath.Substring(root.Length).Replace('\\', '/');
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(docPath))
+        {
+            return docPath!.Replace('\\', '/');
+        }
+
+        return fallbackUri;
     }
 
     private static IReadOnlyList<IssueGroupItem> BuildGroupItems(

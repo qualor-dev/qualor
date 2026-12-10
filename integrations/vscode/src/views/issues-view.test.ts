@@ -8,6 +8,7 @@ import type {
   QualorDiagnosticData,
 } from '../protocol';
 import type { Shown } from '../ui/folder-view';
+import type { LocalDiagnosticEntry } from './issues-model';
 import { IssuesView, type IssuesViewDeps } from './issues-view';
 import type { Row } from './rows';
 
@@ -114,7 +115,7 @@ interface Held {
   answer: (r: BranchIssuesResult) => void;
 }
 
-function harness(first: Shown['binding'] = binding()) {
+function harness(first: Shown['binding'] = binding(), initialLocals: LocalDiagnosticEntry[] = []) {
   const held: Held[] = [];
   const request = vi.fn(
     (_method: string, params: unknown) =>
@@ -123,6 +124,8 @@ function harness(first: Shown['binding'] = binding()) {
       }),
   );
   const listeners: Array<(s: Shown) => void> = [];
+  const localListeners: Array<() => void> = [];
+  let locals = initialLocals;
   let shown: Shown = { folderUri: FOLDER, gate: null, binding: first, engines: null };
   const memento = new Map<string, unknown>();
   const deps: IssuesViewDeps = {
@@ -131,6 +134,13 @@ function harness(first: Shown['binding'] = binding()) {
       shown: () => shown,
       onChange: (listener) => {
         listeners.push(listener);
+        return { dispose: () => undefined };
+      },
+    },
+    localIssues: {
+      get: () => locals,
+      onChange: (listener) => {
+        localListeners.push(listener);
         return { dispose: () => undefined };
       },
     },
@@ -149,6 +159,11 @@ function harness(first: Shown['binding'] = binding()) {
     view,
     held,
     request,
+    /** Updates local diagnostics and fires onChange. */
+    setLocals(next: LocalDiagnosticEntry[]): void {
+      locals = next;
+      for (const listener of localListeners) listener();
+    },
     /** The folder view shows `next`, as a new binding or a new gate does. */
     show(next: Partial<Shown>): void {
       shown = { ...shown, ...next };
@@ -248,5 +263,136 @@ describe('IssuesView', () => {
     h.show({ binding: binding() });
     expect(labels(h.view.current())).toEqual(['Loading…']);
     expect(h.held).toHaveLength(1);
+  });
+
+  it('shows local issues grouped by file/severity when unbound, and shows rule description for local rows', async () => {
+    const h = harness(binding({ state: 'local', serverUrl: null, project: null, branch: null }));
+    expect(h.view.welcome()).toBe('signIn');
+    expect(h.view.current()).toEqual([]);
+
+    const entries: LocalDiagnosticEntry[] = [
+      {
+        docUri: `${FOLDER}/src/App.cs`,
+        path: 'src/App.cs',
+        ruleKey: 'qualor:csharp/new-guid-empty',
+        engine: 'quality',
+        severity: 'medium',
+        message: 'new Guid() is empty',
+        startLine: 13,
+        startColumn: 5,
+        endLine: 13,
+        endColumn: 14,
+        folderUri: FOLDER,
+      },
+      {
+        docUri: `${FOLDER}/src/App.cs`,
+        path: 'src/App.cs',
+        ruleKey: 'qualor:csharp/weak-hash',
+        engine: 'qualor',
+        severity: 'low',
+        message: 'Weak hash MD5',
+        startLine: 15,
+        startColumn: 5,
+        endLine: 15,
+        endColumn: 30,
+        folderUri: FOLDER,
+      },
+    ];
+
+    h.setLocals(entries);
+    expect(h.view.welcome()).toBeNull();
+    expect(h.view.badge()).toEqual({ value: 2, tooltip: '2 local issues in open files' });
+    expect(labels(h.view.current())).toEqual(['App.cs']);
+    const children = h.view.current()[0]?.children ?? [];
+    expect(children).toHaveLength(2);
+    expect(children.map((c) => c.contextValue)).toEqual(['issue.local', 'issue.local']);
+
+    // Show Rule Description works on local rows with origin='local' and no issueId.
+    await vs.registered.get(COMMANDS.issueShowRule)?.(children[0]);
+    expect(vs.executed.at(-1)).toEqual({
+      command: COMMANDS.showRule,
+      args: [
+        {
+          ruleKey: 'qualor:csharp/new-guid-empty',
+          engine: 'quality',
+          origin: 'local',
+          folderUri: FOLDER,
+        },
+      ],
+    });
+
+    // Toggle to By Severity works locally without calling the server.
+    await vs.registered.get(COMMANDS.issuesGroupBySeverity)?.();
+    expect(h.request).not.toHaveBeenCalled();
+    expect(labels(h.view.current())).toEqual(['Medium', 'Low']);
+
+    // Clearing local issues restores the welcome state.
+    h.setLocals([]);
+    expect(h.view.welcome()).toBe('signIn');
+    expect(h.view.current()).toEqual([]);
+    expect(h.view.badge()).toBeUndefined();
+  });
+
+  it('prepends a Local (open files) group above server groups when connected and clears it live', async () => {
+    const h = harness();
+    await h.answer(GROUPS);
+    expect(labels(h.view.current())).toEqual(['a.ts']);
+    expect(h.view.badge()).toEqual({ value: 2, tooltip: '2 open issues on main' });
+
+    const callsBefore = h.request.mock.calls.length;
+    h.setLocals([
+      {
+        docUri: `${FOLDER}/src/New.ts`,
+        path: 'src/New.ts',
+        ruleKey: 'sonarjs:S5852',
+        engine: 'sonarjs',
+        severity: 'high',
+        message: 'Slow regex',
+        startLine: 4,
+        startColumn: 1,
+        endLine: 4,
+        endColumn: 20,
+        folderUri: FOLDER,
+      },
+    ]);
+
+    expect(h.request.mock.calls.length).toBe(callsBefore);
+    expect(labels(h.view.current())).toEqual(['Local (open files)', 'a.ts']);
+    expect(h.view.current()[0]?.children).toHaveLength(1);
+    expect(h.view.current()[0]?.children?.[0]?.contextValue).toBe('issue.local');
+    expect(h.view.badge()).toEqual({ value: 3, tooltip: '2 open issues on main (+1 local)' });
+
+    h.setLocals([]);
+    expect(labels(h.view.current())).toEqual(['a.ts']);
+    expect(h.view.badge()).toEqual({ value: 2, tooltip: '2 open issues on main' });
+  });
+
+  it('hides the empty-branch notice when connected with 0 server issues and at least 1 local issue', async () => {
+    const h = harness();
+    await h.answer({ ok: true, kind: 'groups', branchId: 'b1', total: 0, groups: [], rest: 0 });
+    expect(labels(h.view.current())).toEqual(['No open issues on this branch.']);
+    expect(h.view.badge()).toBeUndefined();
+
+    h.setLocals([
+      {
+        docUri: `${FOLDER}/src/New.ts`,
+        path: 'src/New.ts',
+        ruleKey: 'sonarjs:S5852',
+        engine: 'sonarjs',
+        severity: 'high',
+        message: 'Slow regex',
+        startLine: 4,
+        startColumn: 1,
+        endLine: 4,
+        endColumn: 20,
+        folderUri: FOLDER,
+      },
+    ]);
+    expect(labels(h.view.current())).toEqual(['Local (open files)']);
+    expect(h.view.badge()).toEqual({ value: 1, tooltip: '1 local issue in open files' });
+
+    h.setLocals([]);
+    expect(labels(h.view.current())).toEqual(['No open issues on this branch.']);
+    expect(h.view.badge()).toBeUndefined();
   });
 });

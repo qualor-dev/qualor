@@ -396,11 +396,16 @@ describe('the extension manifest', () => {
       'qualor.issue.markWontFix',
     ]);
     expect(when('qualor.issue.explain')).toBe('viewItem =~ /[.]ai$/');
+    expect(when('qualor.issue.openInQualor')).toContain('viewItem != issue.local');
+    expect(when('qualor.issue.markFalsePositive')).toContain('viewItem != issue.local');
+    expect(when('qualor.issue.markWontFix')).toContain('viewItem != issue.local');
     expect(when('qualor.issue.markFalsePositive')).toContain('viewItem != issue.trivy');
     expect(when('qualor.issue.markWontFix')).toContain('viewItem != issue.trivy');
     expect(when('qualor.issue.markWontFix')).toContain('viewItem != issue.trivy.ai');
     expect(when('qualor.issue.markFalsePositive')).toContain('viewItem != issue.trivy.ai');
     expect(when('qualor.issue.open')).not.toContain('issue.trivy');
+    expect(when('qualor.issue.open')).not.toContain('issue.local');
+    expect(when('qualor.issue.showRule')).not.toContain('issue.local');
   });
 
   it('contributes exactly the C9 settings, with their types, defaults and scopes', () => {

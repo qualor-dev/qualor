@@ -12,12 +12,18 @@ import {
 } from '../protocol';
 import type { FolderView, Shown } from '../ui/folder-view';
 import {
+  connectedIssuesBadge,
+  connectedLocalGroupRow,
   groupRows,
+  isLocalIssue,
   issueRows,
   issuesBadge,
   issuesWelcome,
   LOADING_ROW,
+  localIssuesBadge,
+  localOnlyGroupRows,
   type IssuesWelcome,
+  type LocalDiagnosticEntry,
 } from './issues-model';
 import { issueUrl } from './links';
 import type { Row } from './rows';
@@ -25,9 +31,16 @@ import { toTreeItem } from './tree';
 
 type GroupBy = 'file' | 'severity';
 
+export interface LocalIssuesSource {
+  get(folderUri: string | undefined): LocalDiagnosticEntry[];
+  onChange: vscode.Event<void>;
+}
+
 export interface IssuesViewDeps {
   client: Pick<QualorClient, 'request' | 'state'>;
   folderView: Pick<FolderView, 'shown' | 'onChange'>;
+  /** Optional live source of local-only open-file diagnostics. */
+  localIssues?: LocalIssuesSource;
   /** The workspace state: the toggles live here. */
   state: Pick<vscode.Memento, 'get' | 'update'>;
   openLink: (url: string) => Promise<void>;
@@ -91,6 +104,16 @@ export function selectionOf(i: BranchIssue): vscode.Range | undefined {
   return new vscode.Range(start, end);
 }
 
+function localSignature(entries: readonly LocalDiagnosticEntry[]): string {
+  if (entries.length === 0) return '';
+  return entries
+    .map(
+      (e) =>
+        `${e.docUri}|${e.path}|${e.ruleKey}|${e.engine}|${e.severity}|${String(e.startLine)}:${String(e.startColumn)}-${String(e.endLine)}:${String(e.endColumn)}|${e.message}|${e.folderUri}`,
+    )
+    .join('\n');
+}
+
 /** The Issues view: the bound branch's open issues, by file or severity, fetched as they are opened. */
 export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<Row | undefined>();
@@ -104,7 +127,12 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
   private scope: Scope | null = null;
   /** The binding a "not connected" answer came under: the next one asks again. */
   private retryAfter: QualorBinding | null = null;
+  private serverRoots: Row[] = [];
+  private serverTotal = 0;
+  private serverLoaded = false;
   private roots: Row[] = [];
+  private lastLocalSig = '';
+  private lastLocalFolderUri: string | undefined;
   /** The groups' issue rows, once loaded; and the requests under way. */
   private readonly loaded = new Map<string, Row[]>();
   private readonly pending = new Map<string, Promise<Row[]>>();
@@ -118,6 +146,13 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
       deps.folderView.onChange(() => {
         this.sync(false);
       }),
+      ...(deps.localIssues === undefined
+        ? []
+        : [
+            deps.localIssues.onChange(() => {
+              this.syncLocal();
+            }),
+          ]),
       ...this.registerCommands(),
     );
     this.sync(false);
@@ -182,10 +217,10 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     this.sync(true);
   }
 
-  private scopeOf(s: Shown): Scope | null {
+  private scopeOf(s: Shown, baseWelcome: IssuesWelcome | null): Scope | null {
     const b = s.binding;
     if (
-      this.welcomeText !== null ||
+      baseWelcome !== null ||
       s.gate !== null ||
       s.folderUri === undefined ||
       b === null ||
@@ -212,6 +247,69 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     };
   }
 
+  private activeLocals(shown: Shown): LocalDiagnosticEntry[] {
+    if (
+      this.deps.localIssues === undefined ||
+      shown.gate === 'starting' ||
+      shown.gate === 'stopped' ||
+      shown.gate === 'unavailable' ||
+      shown.gate === 'noFolder'
+    ) {
+      return [];
+    }
+    return this.deps.localIssues.get(shown.folderUri);
+  }
+
+  private compose(shown: Shown, baseWelcome: IssuesWelcome | null, forceFire: boolean): void {
+    const beforeWelcome = this.welcomeText;
+    const locals = this.activeLocals(shown);
+    const sig = localSignature(locals);
+    const localsChanged = sig !== this.lastLocalSig;
+    this.lastLocalSig = sig;
+    this.lastLocalFolderUri = locals[0]?.folderUri;
+
+    if (this.scope === null) {
+      if (locals.length === 0) {
+        this.welcomeText = baseWelcome;
+        this.roots = [];
+        this.treeView.badge = undefined;
+      } else {
+        this.welcomeText = null;
+        this.roots = localOnlyGroupRows(locals, this.groupBy);
+        this.treeView.badge = localIssuesBadge(locals.length);
+      }
+    } else {
+      this.welcomeText = baseWelcome;
+      if (locals.length === 0) {
+        this.roots = this.serverRoots;
+        this.treeView.badge = this.serverLoaded
+          ? issuesBadge(this.serverTotal, this.scope.branchName, this.newCodeOnly)
+          : undefined;
+      } else {
+        const rest = this.serverRoots.filter((r) => r.id !== 'issues.empty');
+        this.roots = [connectedLocalGroupRow(locals), ...rest];
+        this.treeView.badge = this.serverLoaded
+          ? connectedIssuesBadge(
+              this.serverTotal,
+              locals.length,
+              this.scope.branchName,
+              this.newCodeOnly,
+            )
+          : localIssuesBadge(locals.length);
+      }
+    }
+
+    this.deps.setContext('qualor.issues.welcome', this.welcomeText ?? '');
+    if (forceFire || localsChanged || beforeWelcome !== this.welcomeText) {
+      this.changed.fire(undefined);
+    }
+  }
+
+  private syncLocal(): void {
+    const shown = this.deps.folderView.shown();
+    this.compose(shown, issuesWelcome(shown), false);
+  }
+
   /**
    * Follows the folder view. A new scope (folder, branch, analysis, toggle) starts from a loading
    * row; a forced reload of the same scope (Refresh, the 10-minute tick, a triage) keeps the rows
@@ -219,14 +317,12 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
    */
   private sync(force: boolean): void {
     const shown = this.deps.folderView.shown();
-    const before = this.welcomeText;
-    this.welcomeText = issuesWelcome(shown);
-    this.deps.setContext('qualor.issues.welcome', this.welcomeText ?? '');
-    const next = this.scopeOf(shown);
+    const baseWelcome = issuesWelcome(shown);
+    const next = this.scopeOf(shown, baseWelcome);
     const same = next?.key === this.scope?.key;
     const retry = this.retryAfter !== null && shown.binding !== this.retryAfter;
     if (!force && same && !retry) {
-      if (before !== this.welcomeText) this.changed.fire(undefined);
+      this.compose(shown, baseWelcome, false);
       return;
     }
     this.retryAfter = null;
@@ -238,9 +334,10 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     }
     this.loaded.clear();
     this.counts.clear();
-    this.treeView.badge = undefined;
-    this.roots = next === null ? [] : [LOADING_ROW('issues.loading')];
-    this.changed.fire(undefined);
+    this.serverTotal = 0;
+    this.serverLoaded = false;
+    this.serverRoots = next === null ? [] : [LOADING_ROW('issues.loading')];
+    this.compose(shown, baseWelcome, true);
     if (next !== null) void this.loadRoots(next);
   }
 
@@ -277,17 +374,20 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     // The groups of the rows kept until now load again when VS Code asks for them.
     this.loaded.clear();
     this.counts.clear();
-    this.treeView.badge = undefined;
+    this.serverTotal = 0;
+    this.serverLoaded = false;
     if (!result.ok) {
-      this.roots = [failureRow(result.title)];
+      this.serverRoots = [failureRow(result.title)];
     } else if (result.kind !== 'groups') {
-      this.roots = [failureRow('Qualor answered with something unexpected.')];
+      this.serverRoots = [failureRow('Qualor answered with something unexpected.')];
     } else {
       for (const g of result.groups) this.counts.set(g.key, g.count);
-      this.roots = groupRows(result, this.groupBy, this.newCodeOnly);
-      this.treeView.badge = issuesBadge(result.total, scope.branchName, this.newCodeOnly);
+      this.serverTotal = result.total;
+      this.serverLoaded = true;
+      this.serverRoots = groupRows(result, this.groupBy, this.newCodeOnly);
     }
-    this.changed.fire(undefined);
+    const shown = this.deps.folderView.shown();
+    this.compose(shown, issuesWelcome(shown), true);
     if (!result.ok && result.code === NOT_CONNECTED) {
       // The LSP answered before it had bound the folder: its next binding asks again, and one
       // that came while this answer was on its way already does.
@@ -330,6 +430,11 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
     this.groupBy = value;
     void this.deps.state.update(STATE_KEYS.issuesGroupBy, value);
     this.deps.setContext('qualor.issues.groupBy', value);
+    if (this.scope === null) {
+      const shown = this.deps.folderView.shown();
+      this.compose(shown, issuesWelcome(shown), true);
+      return;
+    }
     this.sync(false);
   }
 
@@ -342,7 +447,7 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
 
   private async openInQualor(arg: unknown): Promise<void> {
     const issue = issueOf(arg);
-    if (issue === undefined) return;
+    if (issue === undefined || isLocalIssue(issue)) return;
     // The server and project of the folder that listed the row.
     const { serverUrl, project } = this.scope?.binding ?? { serverUrl: null, project: null };
     if (serverUrl === null || project === null) return;
@@ -363,11 +468,23 @@ export class IssuesView implements vscode.TreeDataProvider<Row>, vscode.Disposab
         // The file is gone or unreadable: the server's page for the issue still opens.
       }
     }
+    if (isLocalIssue(issue)) return;
     await this.openInQualor(issue);
   }
 
   /** The data the issue commands of the editor take; the folder is the one that listed the rows. */
   private dataOf(issue: BranchIssue): QualorDiagnosticData | undefined {
+    if (isLocalIssue(issue)) {
+      const folderUri =
+        this.lastLocalFolderUri ?? this.scope?.folderUri ?? this.deps.folderView.shown().folderUri;
+      if (folderUri === undefined) return undefined;
+      return {
+        ruleKey: issue.ruleKey,
+        engine: issue.engine,
+        origin: 'local',
+        folderUri,
+      };
+    }
     const folderUri = this.scope?.folderUri;
     if (folderUri === undefined) return undefined;
     return {

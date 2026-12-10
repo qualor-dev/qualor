@@ -7,6 +7,28 @@ type GroupBy = 'file' | 'severity';
 const SEP = ' · ';
 const MAX_LABEL = 200;
 
+export const LOCAL_GROUP_KEY = '__local__';
+const LOCAL_ID_PREFIX = 'local:';
+
+/** One local-only diagnostic extracted from the editor's open files. */
+export interface LocalDiagnosticEntry {
+  docUri: string;
+  path: string;
+  ruleKey: string;
+  engine: string;
+  severity: BranchIssue['severity'];
+  message: string;
+  startLine: number;
+  startColumn: number;
+  endLine: number;
+  endColumn: number;
+  folderUri: string;
+}
+
+export function isLocalIssue(issue: BranchIssue): boolean {
+  return issue.id.startsWith(LOCAL_ID_PREFIX);
+}
+
 const SEVERITY_LABEL: Record<string, string> = {
   blocker: 'Blocker',
   high: 'High',
@@ -14,6 +36,30 @@ const SEVERITY_LABEL: Record<string, string> = {
   low: 'Low',
   info: 'Info',
 };
+
+const SEVERITY_RANK: Record<string, number> = {
+  blocker: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+  info: 4,
+};
+
+function severityRank(severity: string): number {
+  return SEVERITY_RANK[severity] ?? 5;
+}
+
+function compareLocalEntries(a: LocalDiagnosticEntry, b: LocalDiagnosticEntry): number {
+  const sev = severityRank(a.severity) - severityRank(b.severity);
+  if (sev !== 0) return sev;
+  const pa = a.path.toLowerCase();
+  const pb = b.path.toLowerCase();
+  if (pa !== pb) return pa < pb ? -1 : 1;
+  if (a.startLine !== b.startLine) return a.startLine - b.startLine;
+  if (a.startColumn !== b.startColumn) return a.startColumn - b.startColumn;
+  if (a.ruleKey !== b.ruleKey) return a.ruleKey < b.ruleKey ? -1 : 1;
+  return a.message < b.message ? -1 : a.message > b.message ? 1 : 0;
+}
 
 function severityIcon(severity: string): string {
   switch (severity) {
@@ -135,6 +181,122 @@ export function issueRows(
   return rows;
 }
 
+function toLocalBranchIssue(entry: LocalDiagnosticEntry, index: number): BranchIssue {
+  return {
+    id: `${LOCAL_ID_PREFIX}${entry.path}:${String(entry.startLine)}:${String(entry.startColumn)}:${entry.ruleKey}:${String(index)}`,
+    ruleKey: entry.ruleKey,
+    engine: entry.engine,
+    severity: entry.severity,
+    message: entry.message,
+    path: entry.path,
+    startLine: entry.startLine,
+    startColumn: entry.startColumn,
+    endLine: entry.endLine,
+    endColumn: entry.endColumn,
+    uri: entry.docUri,
+  };
+}
+
+function localIssueRow(
+  entry: LocalDiagnosticEntry,
+  index: number,
+  groupBy: GroupBy,
+  includePath: boolean,
+): Row {
+  const i = toLocalBranchIssue(entry, index);
+  const message = oneLine(i.message);
+  const label = message.length > MAX_LABEL ? `${message.slice(0, MAX_LABEL - 1)}…` : message;
+  const line = i.startLine === null ? '' : String(i.startLine);
+  let description: string;
+  if (includePath) {
+    const loc = line === '' ? i.path : `${i.path}:${line}`;
+    description =
+      groupBy === 'severity' ? `${loc}${SEP}local` : `${loc}${SEP}${i.ruleKey}${SEP}local`;
+  } else {
+    const loc = line === '' ? i.ruleKey : `L${line}${SEP}${i.ruleKey}`;
+    description = `${loc}${SEP}local`;
+  }
+  return {
+    id: `issues.issue.${i.id}`,
+    label,
+    description,
+    tooltip: `${message}\n${i.ruleKey}\n${i.engine} (local)`,
+    icon: severityIcon(i.severity),
+    command: { command: 'qualor.issue.open', arguments: [i] },
+    contextValue: 'issue.local',
+    data: i,
+  };
+}
+
+/** Root rows when unbound/local-only: local diagnostics grouped by file or severity, expanded. */
+export function localOnlyGroupRows(
+  entries: readonly LocalDiagnosticEntry[],
+  groupBy: GroupBy,
+): Row[] {
+  const sorted = [...entries].sort(compareLocalEntries);
+  if (groupBy === 'severity') {
+    const bySev = new Map<string, Row[]>();
+    sorted.forEach((entry, index) => {
+      const key = entry.severity;
+      const list = bySev.get(key) ?? [];
+      list.push(localIssueRow(entry, index, 'severity', true));
+      bySev.set(key, list);
+    });
+    return [...bySev.entries()]
+      .sort(([a], [b]) => severityRank(a) - severityRank(b))
+      .map(([key, children]) => ({
+        id: `issues.local.group.${key}`,
+        label: SEVERITY_LABEL[key] ?? key,
+        description: String(children.length),
+        icon: severityIcon(key),
+        collapsed: false,
+        children,
+      }));
+  }
+
+  const byFile = new Map<string, Row[]>();
+  sorted.forEach((entry, index) => {
+    const key = entry.path;
+    const list = byFile.get(key) ?? [];
+    list.push(localIssueRow(entry, index, 'file', false));
+    byFile.set(key, list);
+  });
+  return [...byFile.entries()]
+    .sort(([a], [b]) => {
+      const la = a.toLowerCase();
+      const lb = b.toLowerCase();
+      return la < lb ? -1 : la > lb ? 1 : 0;
+    })
+    .map(([key, children]) => {
+      const slash = key.lastIndexOf('/');
+      const dir = slash < 0 ? '' : key.slice(0, slash);
+      return {
+        id: `issues.local.group.${key}`,
+        label: slash < 0 ? key : key.slice(slash + 1),
+        description:
+          dir === '' ? String(children.length) : `${dir}${SEP}${String(children.length)}`,
+        icon: 'file',
+        resourceUri: key,
+        collapsed: false,
+        children,
+      };
+    });
+}
+
+/** Top group prepended above server groups when connected and open files have local-only findings. */
+export function connectedLocalGroupRow(entries: readonly LocalDiagnosticEntry[]): Row {
+  const sorted = [...entries].sort(compareLocalEntries);
+  const children = sorted.map((entry, index) => localIssueRow(entry, index, 'file', true));
+  return {
+    id: `issues.group.${LOCAL_GROUP_KEY}`,
+    label: 'Local (open files)',
+    description: String(children.length),
+    icon: 'edit',
+    collapsed: false,
+    children,
+  };
+}
+
 /** The count on the view's icon; none when the branch has no open issue. */
 export function issuesBadge(
   total: number,
@@ -145,6 +307,34 @@ export function issuesBadge(
   const noun = total === 1 ? 'issue' : 'issues';
   const where = newCodeOnly ? `in new code on ${branch}` : `on ${branch}`;
   return { value: total, tooltip: `${String(total)} open ${noun} ${where}` };
+}
+
+/** Badge when showing only local open-file findings (unbound or zero server issues). */
+export function localIssuesBadge(
+  localCount: number,
+): { value: number; tooltip: string } | undefined {
+  if (localCount <= 0) return undefined;
+  const noun = localCount === 1 ? 'issue' : 'issues';
+  return { value: localCount, tooltip: `${String(localCount)} local ${noun} in open files` };
+}
+
+/** Badge combining server branch total and local-only open-file findings. */
+export function connectedIssuesBadge(
+  serverTotal: number,
+  localCount: number,
+  branch: string,
+  newCodeOnly: boolean,
+): { value: number; tooltip: string } | undefined {
+  const total = serverTotal + localCount;
+  if (total <= 0) return undefined;
+  if (localCount <= 0) return issuesBadge(serverTotal, branch, newCodeOnly);
+  if (serverTotal <= 0) return localIssuesBadge(localCount);
+  const noun = serverTotal === 1 ? 'issue' : 'issues';
+  const where = newCodeOnly ? `in new code on ${branch}` : `on ${branch}`;
+  return {
+    value: total,
+    tooltip: `${String(serverTotal)} open ${noun} ${where} (+${String(localCount)} local)`,
+  };
 }
 
 export type IssuesWelcome = 'signIn' | 'noBranch' | 'starting' | 'unavailable';

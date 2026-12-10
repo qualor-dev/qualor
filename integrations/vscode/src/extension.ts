@@ -56,8 +56,9 @@ import {
   isBound,
   openInQualorTarget,
 } from './views/connection-model';
-import { IssuesView } from './views/issues-view';
+import { IssuesView, type LocalIssuesSource } from './views/issues-view';
 import { localCheckRowsFor, type LocalChecksMode } from './views/local-checks-model';
+import { extractLocalDiagnostics, type RawDiagnostic } from './views/local-diagnostics';
 import { RowsProvider } from './views/tree';
 import { MarkdownPanels } from './webview/panel';
 
@@ -175,6 +176,29 @@ function activeFolder(): vscode.WorkspaceFolder | undefined {
   if (own !== undefined) return own;
   const all = vscode.workspace.workspaceFolders ?? [];
   return all.length === 1 ? all[0] : undefined;
+}
+
+/** Live source of local-only Qualor diagnostics from VS Code's diagnostic store. */
+function vscodeLocalIssues(): LocalIssuesSource & vscode.Disposable {
+  const changed = new vscode.EventEmitter<void>();
+  const sub = vscode.languages.onDidChangeDiagnostics(() => {
+    changed.fire();
+  });
+  return {
+    get: (folderUri) =>
+      extractLocalDiagnostics(
+        vscode.languages
+          .getDiagnostics()
+          .map(([uri, diags]) => [uri.toString(), diags as readonly RawDiagnostic[]] as const),
+        folderUri,
+        process.platform,
+      ),
+    onChange: changed.event,
+    dispose: () => {
+      sub.dispose();
+      changed.dispose();
+    },
+  };
 }
 
 /** The status bar item behind the view StatusBar renders. */
@@ -405,9 +429,11 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     }
     await vscode.env.openExternal(vscode.Uri.parse(url));
   };
+  const localIssues = vscodeLocalIssues();
   const issuesView = new IssuesView({
     client,
     folderView,
+    localIssues,
     state: context.workspaceState,
     openLink,
     setContext: setContextKey,
@@ -621,6 +647,7 @@ export function activate(context: vscode.ExtensionContext): QualorTestApi | unde
     statusBar,
     viewsChange,
     connectionTree,
+    localIssues,
     issuesView,
     localChecksTree,
     vscode.window.registerTreeDataProvider('qualor.connection', connectionTree),

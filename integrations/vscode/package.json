@@ -359,7 +359,7 @@
       "view/item/context": [
         {
           "command": "qualor.issue.openInQualor",
-          "when": "view == qualor.issues && viewItem =~ /^issue/",
+          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.local",
           "group": "issue@0"
         },
         {
@@ -379,12 +379,12 @@
         },
         {
           "command": "qualor.issue.markFalsePositive",
-          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.trivy && viewItem != issue.trivy.ai",
+          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.local && viewItem != issue.trivy && viewItem != issue.trivy.ai",
           "group": "issue@4"
         },
         {
           "command": "qualor.issue.markWontFix",
-          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.trivy && viewItem != issue.trivy.ai",
+          "when": "view == qualor.issues && viewItem =~ /^issue/ && viewItem != issue.local && viewItem != issue.trivy && viewItem != issue.trivy.ai",
           "group": "issue@5"
         }
       ]
