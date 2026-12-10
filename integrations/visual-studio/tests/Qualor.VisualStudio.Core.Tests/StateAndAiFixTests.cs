@@ -1,0 +1,581 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Qualor.VisualStudio.Core.Protocol;
+using Qualor.VisualStudio.Core.Runtime;
+using Qualor.VisualStudio.Core.State;
+using Xunit;
+
+namespace Qualor.VisualStudio.Core.Tests;
+
+public sealed class StateAndAiFixTests
+{
+    private static QualorBinding SampleBinding(
+        string state = "connected",
+        string? serverUrl = "https://review.qualor.dev",
+        string? serverVersion = "0.19.0",
+        bool includeProject = true,
+        bool includeBranch = true,
+        string branchSource = "branch",
+        string? lastAnalysisAt = null,
+        bool aiAvailable = false,
+        GateStatus? gate = null,
+        string? message = null) => new()
+    {
+        FolderUri = "file:///c:/repo",
+        State = state,
+        ServerUrl = serverUrl,
+        ServerVersion = serverVersion,
+        Project = includeProject ? new ProjectRef { Id = "p1", Key = "app", Name = "My App" } : null,
+        Branch = includeBranch ? new BranchRef { Id = "b1", Name = "main", Source = branchSource } : null,
+        LastAnalysisAt = lastAnalysisAt,
+        AiAvailable = aiAvailable,
+        Gate = gate,
+        Message = message,
+    };
+
+    [Fact]
+    public void StatusBarModel_CoversAllGatesAndBindingStatesIncludingDownloadingRuntime()
+    {
+        var model = new StatusBarModel();
+
+        var downloading = model.Update(new StatusBarInput
+        {
+            Gate = QualorClientGate.DownloadingRuntime,
+            RuntimeProgress = new RuntimeDownloadProgress(45, 100, RuntimeDownloadStage.Downloading),
+        });
+        Assert.Equal(StatusBarIcon.Downloading, downloading.Icon);
+        Assert.Contains("downloading runtime", downloading.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("45%", downloading.Text);
+        Assert.Equal("qualor.showOutput", downloading.Command);
+
+        var verifying = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.DownloadingRuntime,
+            RuntimeProgress = new RuntimeDownloadProgress(100, 100, RuntimeDownloadStage.Verifying),
+        });
+        Assert.Contains("verifying", verifying.Text, StringComparison.OrdinalIgnoreCase);
+
+        var downloadFailed = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.RuntimeDownloadFailed,
+            RuntimeError = "Checksum mismatch",
+        });
+        Assert.Equal(StatusBarIcon.Error, downloadFailed.Icon);
+        Assert.Equal("Checksum mismatch", downloadFailed.Tooltip);
+        Assert.Equal("qualor.retryRuntime", downloadFailed.Command);
+
+        var unavailable = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.Unavailable,
+            StopReason = "No CLI here.",
+        });
+        Assert.Equal(StatusBarIcon.CircleSlash, unavailable.Icon);
+        Assert.Equal("No CLI here.", unavailable.Tooltip);
+        Assert.Equal("qualor.showOutput", unavailable.Command);
+
+        var starting = StatusBarModel.Compute(new StatusBarInput { Gate = QualorClientGate.Starting });
+        Assert.Equal(StatusBarIcon.Loading, starting.Icon);
+        Assert.Equal("qualor.showOutput", starting.Command);
+
+        var stopped = StatusBarModel.Compute(new StatusBarInput { Gate = QualorClientGate.Stopped });
+        Assert.Equal(StatusBarIcon.Error, stopped.Icon);
+        Assert.Contains("Click to restart", stopped.Tooltip);
+        Assert.Equal("qualor.refresh", stopped.Command);
+
+        var untrusted = StatusBarModel.Compute(new StatusBarInput { Gate = QualorClientGate.Untrusted });
+        Assert.Equal(StatusBarIcon.Shield, untrusted.Icon);
+        Assert.Equal("Qualor: local only", untrusted.Text);
+
+        var unconfirmed = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.Unconfirmed,
+            ServerHost = "team.qualor.dev",
+        });
+        Assert.Equal(StatusBarIcon.Warning, unconfirmed.Icon);
+        Assert.Equal("Qualor: confirm server", unconfirmed.Text);
+        Assert.Contains("team.qualor.dev", unconfirmed.Tooltip);
+        Assert.Equal("qualor.signIn", unconfirmed.Command);
+
+        var noFolder = StatusBarModel.Compute(new StatusBarInput { Gate = QualorClientGate.NoFolder });
+        Assert.Equal("Qualor: local only", noFolder.Text);
+        Assert.Null(noFolder.Command);
+
+        var local = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.None,
+            Binding = SampleBinding(state: "local", serverUrl: null),
+        });
+        Assert.Equal("Qualor: local only", local.Text);
+        Assert.Equal("qualor.signIn", local.Command);
+
+        var signedOut = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.None,
+            Binding = SampleBinding(state: "signedOut"),
+            ServerHost = "review.qualor.dev",
+        });
+        Assert.Equal(StatusBarIcon.Account, signedOut.Icon);
+        Assert.Equal("Qualor: sign in", signedOut.Text);
+        Assert.Contains("review.qualor.dev", signedOut.Tooltip);
+
+        var connected = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.None,
+            Binding = SampleBinding(branchSource: "mainFallback", message: "Using main."),
+            ServerHost = "review.qualor.dev",
+        });
+        Assert.Equal(StatusBarIcon.Check, connected.Icon);
+        Assert.Equal("Qualor: app \u00B7 main (showing main)", connected.Text);
+        Assert.Contains("review.qualor.dev \u00B7 My App \u00B7 main", connected.Tooltip);
+        Assert.Contains("Using main.", connected.Tooltip);
+        Assert.Equal("qualor.selectProject", connected.Command);
+
+        var limited = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.None,
+            Binding = SampleBinding(state: "limited"),
+        });
+        Assert.Equal(StatusBarIcon.Warning, limited.Icon);
+        Assert.Equal("Qualor: limited", limited.Text);
+
+        var noProjectErr = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.None,
+            Binding = SampleBinding(state: "error", message: "No project on https://review.qualor.dev is bound to this folder"),
+        });
+        Assert.Equal("qualor.selectProject", noProjectErr.Command);
+
+        var reachErr = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.None,
+            Binding = SampleBinding(state: "error", message: "Timed out."),
+        });
+        Assert.Equal("Timed out.", reachErr.Tooltip);
+        Assert.Equal("qualor.showOutput", reachErr.Command);
+    }
+
+    [Fact]
+    public void ConnectionViewModel_FormatsConnectedStateWelcomeStatesAndLinks()
+    {
+        var vm = new ConnectionViewModel();
+        var binding = SampleBinding(
+            branchSource: "mainFallback",
+            lastAnalysisAt: "2026-12-10T10:00:00Z",
+            gate: new GateStatus { Status = "failed", Failed = new List<string> { "0 critical issues" } },
+            message: "Showing main branch");
+
+        vm.Update(
+            QualorClientGate.None,
+            binding,
+            serverHost: "review.qualor.dev",
+            formatDate: iso => $"<{iso}>");
+
+        Assert.Equal(ConnectionWelcomeKind.None, vm.Welcome);
+        Assert.True(vm.IsBound);
+        Assert.Equal("review.qualor.dev \u00B7 0.19.0", vm.ServerDisplay);
+        Assert.Equal("My App (app)", vm.ProjectDisplay);
+        Assert.Equal("main \u00B7 showing main", vm.BranchDisplay);
+        Assert.True(vm.IsMainFallback);
+        Assert.Equal("<2026-12-10T10:00:00Z>", vm.LastAnalysisDisplay);
+        Assert.Equal("Failed", vm.GateStatusLabel);
+        Assert.Single(vm.FailedConditions);
+
+        var branchLink = vm.GetOpenInQualorTarget(issues: false);
+        Assert.True(branchLink.HasUrl);
+        Assert.Equal("https://review.qualor.dev/projects/p1?branch=b1", branchLink.Url);
+
+        var issuesLink = vm.GetOpenInQualorTarget(issues: true);
+        Assert.Equal("https://review.qualor.dev/projects/p1/issues?branch=b1", issuesLink.Url);
+
+        vm.Update(
+            QualorClientGate.DownloadingRuntime,
+            null,
+            runtimeProgress: new RuntimeDownloadProgress(50, 200, RuntimeDownloadStage.Downloading));
+        Assert.Equal(ConnectionWelcomeKind.DownloadingRuntime, vm.Welcome);
+        Assert.True(vm.ShowRuntimeBanner);
+        Assert.Equal(25d, vm.RuntimeDownloadPercent);
+        Assert.False(vm.IsBound);
+
+        vm.Update(QualorClientGate.RuntimeDownloadFailed, null, runtimeError: "SHA-256 mismatch");
+        Assert.Equal(ConnectionWelcomeKind.RuntimeDownloadFailed, vm.Welcome);
+        Assert.True(vm.CanRetryRuntimeDownload);
+        Assert.Contains("SHA-256 mismatch", vm.RuntimeBannerText);
+    }
+
+    [Fact]
+    public async Task IssuesViewModel_SupportsFileAndSeverityGroupingAndNewCodeOnlyToggle()
+    {
+        var requests = new List<BranchIssuesParams>();
+        var vm = new IssuesViewModel((p, _) =>
+        {
+            requests.Add(p);
+            if (p.Group is null)
+            {
+                return Task.FromResult(new BranchIssuesResult
+                {
+                    Ok = true,
+                    Kind = "groups",
+                    BranchId = "b1",
+                    Total = p.NewCodeOnly ? 1 : 3,
+                    Groups = p.GroupBy == "file"
+                        ? new List<BranchIssueGroup> { new() { Key = "src/App.cs", Count = p.NewCodeOnly ? 1 : 2 } }
+                        : new List<BranchIssueGroup> { new() { Key = "high", Count = p.NewCodeOnly ? 1 : 3 } },
+                    Rest = p.NewCodeOnly ? 0 : 1,
+                });
+            }
+
+            return Task.FromResult(new BranchIssuesResult
+            {
+                Ok = true,
+                Kind = "issues",
+                BranchId = "b1",
+                Issues = new List<BranchIssue>
+                {
+                    new()
+                    {
+                        Id = "i1",
+                        RuleKey = "qualor:cwe-89",
+                        Engine = "qualor",
+                        Severity = "high",
+                        Message = "SQL  injection\nhere",
+                        Path = "src/App.cs",
+                        StartLine = 14,
+                        StartColumn = 5,
+                        EndLine = 14,
+                        EndColumn = 20,
+                        Uri = "file:///c:/repo/src/App.cs",
+                    },
+                },
+                Truncated = false,
+            });
+        });
+
+        await vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", SampleBinding(aiAvailable: true));
+
+        Assert.Equal(IssuesWelcomeKind.None, vm.Welcome);
+        Assert.Equal(2, vm.Groups.Count); // 1 file group + 1 rest link
+        Assert.Equal("App.cs", vm.Groups[0].Label);
+        Assert.Equal("src \u00B7 2", vm.Groups[0].Description);
+        Assert.Equal("1 more issue in other files", vm.Groups[1].Label);
+        Assert.Equal("3 open issues on main", vm.Badge?.Tooltip);
+
+        var fileChildren = await vm.ExpandGroupAsync("src/App.cs");
+        Assert.Single(fileChildren);
+        Assert.Equal("SQL injection here", fileChildren[0].Label);
+        Assert.Equal("L14 \u00B7 qualor:cwe-89", fileChildren[0].Description);
+        Assert.True(fileChildren[0].AiAvailable);
+
+        await vm.SetGroupByAsync(IssuesGroupBy.Severity);
+        Assert.Equal("High", vm.Groups[0].Label);
+        Assert.Equal("3", vm.Groups[0].Description);
+        var sevChildren = await vm.ExpandGroupAsync("high");
+        Assert.Equal("src/App.cs:14", sevChildren[0].Description);
+
+        await vm.SetNewCodeOnlyAsync(true);
+        Assert.True(vm.NewCodeOnly);
+        Assert.Equal("1 open issue in new code on main", vm.Badge?.Tooltip);
+        Assert.Contains(requests, r => r.GroupBy == "severity" && r.NewCodeOnly);
+    }
+
+    [Fact]
+    public void LocalChecksViewModel_IsHiddenUntilSkippedOrBlocked_UnlessShowAllEnabled()
+    {
+        var vm = new LocalChecksViewModel();
+        var healthy = new List<EngineStatus>
+        {
+            new() { Engine = "qualor", State = "ran", LastFile = "Program.cs", DurationMs = 15 },
+            new() { Engine = "ruff", State = "idle" },
+            new() { Engine = "pmd", State = "off" },
+        };
+
+        vm.Update(QualorClientGate.None, healthy);
+        Assert.False(vm.ShowAll);
+        Assert.False(vm.IsVisible);
+        Assert.Empty(vm.Rows);
+
+        vm.SetShowAll(true);
+        Assert.True(vm.IsVisible);
+        Assert.Equal(3, vm.Rows.Count);
+        Assert.Equal("Qualor security rules", vm.Rows[0].Label);
+        Assert.Equal("Program.cs \u00B7 15 ms", vm.Rows[0].Description);
+        Assert.Equal("not used yet", vm.Rows[1].Description);
+        Assert.Equal("off in settings", vm.Rows[2].Description);
+
+        vm.SetShowAll(false);
+        Assert.False(vm.IsVisible);
+
+        var withProblems = new List<EngineStatus>(healthy)
+        {
+            new() { Engine = "gitleaks", State = "skipped", Reason = "Needs a trusted workspace." },
+            new() { Engine = "sonarjs", State = "blocked", Reason = "Windows blocked it." },
+        };
+        vm.Update(QualorClientGate.None, withProblems);
+        Assert.True(vm.IsVisible);
+        Assert.Equal(2, vm.Rows.Count);
+        Assert.Equal("Gitleaks (secrets)", vm.Rows[0].Label);
+        Assert.Equal("skipped", vm.Rows[0].State);
+        Assert.Equal("sonarjs (JavaScript, TypeScript)", vm.Rows[1].Label);
+        Assert.Equal("blocked", vm.Rows[1].State);
+    }
+
+    [Fact]
+    public void DiagnosticStore_And_BindingStore_TrackThreadSafeStateAndEvents()
+    {
+        var diagStore = new DiagnosticStore();
+        var changed = new List<string?>();
+        diagStore.DiagnosticsChanged += (_, e) => changed.Add(e.DocumentUri);
+
+        diagStore.SetDiagnostics("file:///c:/repo/Program.cs", new[]
+        {
+            new LspDiagnostic
+            {
+                Range = new LspRange(new LspPosition(4, 0), new LspPosition(6, 5)),
+                Code = "qualor:cwe-89",
+                Message = "SQLi",
+            },
+        });
+
+        Assert.Equal(1, diagStore.TotalCount);
+        Assert.Single(diagStore.GetDiagnostics("file:///C:/repo/Program.cs"));
+        Assert.Single(diagStore.GetDiagnosticsAtLine("file:///c:/repo/Program.cs", 5));
+        Assert.Empty(diagStore.GetDiagnosticsAtLine("file:///c:/repo/Program.cs", 7));
+        diagStore.Clear("file:///c:/repo/Program.cs");
+        Assert.Equal(0, diagStore.TotalCount);
+        Assert.Equal(2, changed.Count);
+
+        var bindingStore = new BindingStore();
+        bindingStore.SetBinding(SampleBinding());
+        bindingStore.SetEngines(new EnginesParams
+        {
+            FolderUri = "file:///C:/repo/",
+            Engines = new List<EngineStatus> { new() { Engine = "qualor", State = "idle" } },
+        });
+
+        Assert.NotNull(bindingStore.GetBinding("file:///c:/repo"));
+        Assert.Single(bindingStore.GetEngines("file:///c:/repo")!);
+        bindingStore.Prune(Array.Empty<string>());
+        Assert.Null(bindingStore.GetBinding("file:///c:/repo"));
+        Assert.Null(bindingStore.GetEngines("file:///c:/repo"));
+    }
+
+    [Fact]
+    public void AiFixPatcher_AppliesExactCrlfAndLfMatches_AndRefusesDriftedOrOutOfRangeLines()
+    {
+        var lfLines = new[]
+        {
+            "void Run(string sql) {",
+            "    var cmd = sql;",
+            "    Exec(cmd);",
+            "}",
+        };
+        var crlfLines = new[]
+        {
+            "void Run(string sql) {\r",
+            "    var cmd = sql;\r",
+            "    Exec(cmd);\r",
+            "}",
+        };
+        var fix = new AiFix
+        {
+            StartLine = 2,
+            EndLine = 3,
+            Original = new List<string> { "    var cmd = sql;", "    Exec(cmd);" },
+            Replacement = new List<string> { "    ExecParam(sql);" },
+        };
+
+        var lfResult = AiFixPatcher.TryBuildReplacement(lfLines, fix);
+        Assert.True(lfResult.Ok);
+        Assert.Equal(1, lfResult.ZeroBasedStartLine);
+        Assert.Equal(2, lfResult.OriginalLineCount);
+        Assert.Equal("    ExecParam(sql);", lfResult.GetReplacementText("\n"));
+        Assert.Equal("void Run(string sql) {\n    ExecParam(sql);\n}", lfResult.ApplyToText("void Run(string sql) {\n    var cmd = sql;\n    Exec(cmd);\n}"));
+
+        var crlfResult = AiFixPatcher.TryBuildReplacement(crlfLines, fix);
+        Assert.True(crlfResult.Ok);
+        Assert.Equal(
+            "void Run(string sql) {\r\n    ExecParam(sql);\r\n}\r\n",
+            crlfResult.ApplyToText("void Run(string sql) {\r\n    var cmd = sql;\r\n    Exec(cmd);\r\n}\r\n"));
+
+        // Drifted line content: must refuse.
+        var driftedContent = new[]
+        {
+            "void Run(string sql) {",
+            "    var cmd = sql.Trim();",
+            "    Exec(cmd);",
+            "}",
+        };
+        Assert.False(AiFixPatcher.TryBuildReplacement(driftedContent, fix).Ok);
+
+        // Shifted lines (line inserted above): StartLine..EndLine drifted, must refuse.
+        var shiftedLines = new[]
+        {
+            "// inserted line",
+            "void Run(string sql) {",
+            "    var cmd = sql;",
+            "    Exec(cmd);",
+            "}",
+        };
+        Assert.False(AiFixPatcher.TryBuildReplacement(shiftedLines, fix).Ok);
+
+        // Out-of-range lines: must refuse.
+        var outOfRangeFix = new AiFix
+        {
+            StartLine = 4,
+            EndLine = 5,
+            Original = new List<string> { "}", "extra" },
+            Replacement = new List<string> { "}" },
+        };
+        Assert.False(AiFixPatcher.TryBuildReplacement(lfLines, outOfRangeFix).Ok);
+
+        var zeroStartFix = new AiFix
+        {
+            StartLine = 0,
+            EndLine = 1,
+            Original = new List<string> { "a", "b" },
+            Replacement = new List<string> { "c" },
+        };
+        Assert.False(AiFixPatcher.TryBuildReplacement(lfLines, zeroStartFix).Ok);
+
+        var emptyOriginalFix = new AiFix
+        {
+            StartLine = 1,
+            EndLine = 1,
+            Original = new List<string>(),
+            Replacement = new List<string> { "x" },
+        };
+        Assert.False(AiFixPatcher.TryBuildReplacement(lfLines, emptyOriginalFix).Ok);
+
+        var mismatchedSpanFix = new AiFix
+        {
+            StartLine = 1,
+            EndLine = 3,
+            Original = new List<string> { "void Run(string sql) {" },
+            Replacement = new List<string> { "void Run() {" },
+        };
+        Assert.False(AiFixPatcher.TryBuildReplacement(lfLines, mismatchedSpanFix).Ok);
+
+        var deleteLinesFix = new AiFix
+        {
+            StartLine = 2,
+            EndLine = 2,
+            Original = new List<string> { "    var cmd = sql;" },
+            Replacement = new List<string>(),
+        };
+        var deleteResult = AiFixPatcher.TryBuildReplacement(lfLines, deleteLinesFix);
+        Assert.True(deleteResult.Ok);
+        Assert.Equal(
+            "void Run(string sql) {\n    Exec(cmd);\n}",
+            deleteResult.ApplyToText("void Run(string sql) {\n    var cmd = sql;\n    Exec(cmd);\n}"));
+    }
+
+    [Fact]
+    public async Task IssuesViewModel_HandlesEmptyTruncatedWelcomeAndDiagnosticData()
+    {
+        var vm = new IssuesViewModel((p, _) =>
+        {
+            if (p.Group is null)
+            {
+                return Task.FromResult(new BranchIssuesResult
+                {
+                    Ok = true,
+                    Kind = "groups",
+                    BranchId = "b1",
+                    Total = p.NewCodeOnly ? 0 : 10,
+                    Groups = p.NewCodeOnly
+                        ? new List<BranchIssueGroup>()
+                        : new List<BranchIssueGroup> { new() { Key = "high", Count = 10 } },
+                    Rest = 0,
+                });
+            }
+
+            return Task.FromResult(new BranchIssuesResult
+            {
+                Ok = true,
+                Kind = "issues",
+                BranchId = "b1",
+                Issues = new List<BranchIssue>
+                {
+                    new()
+                    {
+                        Id = "i-trivy",
+                        RuleKey = "CVE-2026-0001",
+                        Engine = "trivy",
+                        Severity = "high",
+                        Message = "Vuln",
+                        Path = "package.json",
+                    },
+                },
+                Truncated = true,
+            });
+        });
+
+        await vm.UpdateContextAsync(QualorClientGate.Starting, null, null);
+        Assert.Equal(IssuesWelcomeKind.Starting, vm.Welcome);
+
+        await vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", SampleBinding(state: "signedOut"));
+        Assert.Equal(IssuesWelcomeKind.SignIn, vm.Welcome);
+
+        await vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", SampleBinding(includeBranch: false));
+        Assert.Equal(IssuesWelcomeKind.NoBranch, vm.Welcome);
+
+        await vm.SetGroupByAsync(IssuesGroupBy.Severity);
+        await vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", SampleBinding(aiAvailable: true));
+        var rows = await vm.ExpandGroupAsync("high");
+        Assert.Single(rows);
+        Assert.Equal("issue.trivy.ai", rows[0].ContextValue);
+        Assert.True(vm.Groups[0].IsTruncated);
+        Assert.Equal("Showing the first 1 of 10", vm.Groups[0].TruncatedNotice);
+
+        var data = IssuesViewModel.BuildDiagnosticData(rows[0].Issue, "file:///c:/repo");
+        Assert.NotNull(data);
+        Assert.Equal("server", data!.Origin);
+        Assert.Equal("i-trivy", data.IssueId);
+        Assert.Equal("https://review.qualor.dev/projects/p1/issues/i-trivy", IssuesViewModel.BuildIssueUrl("https://review.qualor.dev/", "p1", "i-trivy"));
+
+        await vm.SetNewCodeOnlyAsync(true);
+        Assert.Single(vm.Groups);
+        Assert.True(vm.Groups[0].IsEmptyNotice);
+        Assert.Equal("No open issues in new code on this branch.", vm.Groups[0].Label);
+        Assert.Null(vm.Badge);
+    }
+
+    [Fact]
+    public void ConnectionViewModel_And_LocalChecksViewModel_CoverRemainingWelcomeAndGateBranches()
+    {
+        var conn = new ConnectionViewModel();
+        conn.Update(QualorClientGate.Untrusted, null);
+        Assert.Equal(ConnectionWelcomeKind.Trust, conn.Welcome);
+
+        conn.Update(QualorClientGate.Unconfirmed, null, serverHost: "team.qualor.dev");
+        Assert.Equal(ConnectionWelcomeKind.Confirm, conn.Welcome);
+
+        conn.Update(
+            QualorClientGate.None,
+            SampleBinding(state: "error", includeProject: false, includeBranch: false, message: "No route"),
+            serverHost: "review.qualor.dev");
+        Assert.Equal(2, conn.Rows.Count);
+        Assert.Equal("Show Output", conn.Rows[1].Label);
+        Assert.Equal("Sign in to a Qualor server first.", conn.GetOpenInQualorTarget().InfoMessage);
+
+        conn.Update(QualorClientGate.None, SampleBinding(includeBranch: false, gate: new GateStatus { Status = "passed" }));
+        Assert.Equal("Passed", conn.GateStatusLabel);
+        Assert.Equal("No analysis of this branch yet.", conn.GetOpenInQualorTarget().InfoMessage);
+
+        var local = new LocalChecksViewModel();
+        local.Update(QualorClientGate.Stopped, null);
+        Assert.True(local.IsVisible);
+        Assert.Single(local.Rows);
+        Assert.Equal("Qualor's analysis is not running.", local.Rows[0].Label);
+
+        local.Update(QualorClientGate.Starting, null);
+        Assert.False(local.IsVisible);
+        local.SetShowAll(true);
+        Assert.True(local.IsVisible);
+        Assert.Equal("Qualor is starting\u2026", local.Rows[0].Label);
+
+        local.Update(QualorClientGate.None, null);
+        Assert.Equal("Local checks start with the first file you open.", local.Rows[0].Label);
+    }
+}

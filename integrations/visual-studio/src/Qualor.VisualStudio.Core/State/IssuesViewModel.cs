@@ -1,0 +1,710 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Qualor.VisualStudio.Core.Protocol;
+
+namespace Qualor.VisualStudio.Core.State;
+
+public enum IssuesGroupBy
+{
+    File,
+    Severity,
+}
+
+public enum IssuesWelcomeKind
+{
+    None = 0,
+    SignIn,
+    NoBranch,
+    Starting,
+    Unavailable,
+}
+
+public sealed class IssuesBadgeInfo
+{
+    public IssuesBadgeInfo(int count, string tooltip)
+    {
+        Count = count;
+        Tooltip = tooltip;
+    }
+
+    public int Count { get; }
+    public string Tooltip { get; }
+}
+
+public sealed class IssueRowItem
+{
+    public string Id { get; set; } = string.Empty;
+    public BranchIssue Issue { get; set; } = new();
+    public string Label { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Tooltip { get; set; } = string.Empty;
+    public string Icon { get; set; } = string.Empty;
+    public string ContextValue { get; set; } = "issue";
+    public string? FolderUri { get; set; }
+    public string? ServerUrl { get; set; }
+    public string? ProjectId { get; set; }
+    public bool IsTrivy { get; set; }
+    public bool AiAvailable { get; set; }
+}
+
+public sealed class IssueGroupItem
+{
+    public string Id { get; set; } = string.Empty;
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string Icon { get; set; } = string.Empty;
+    public int Count { get; set; }
+    public bool IsLoaded { get; set; }
+    public bool IsLoading { get; set; }
+    public bool IsRestLink { get; set; }
+    public bool IsEmptyNotice { get; set; }
+    public bool IsTruncated { get; set; }
+    public string? TruncatedNotice { get; set; }
+    public string? ErrorMessage { get; set; }
+    public IReadOnlyList<IssueRowItem> Children { get; set; } = Array.Empty<IssueRowItem>();
+}
+
+/// <summary>
+/// ViewModel for the Issues section of the Qualor Tool Window, supporting File/Severity grouping and New Code Only toggle.
+/// </summary>
+public sealed class IssuesViewModel : INotifyPropertyChanged
+{
+    private const string Sep = " \u00B7 ";
+    private const int MaxLabelLength = 200;
+    private const string NotConnectedCode = "NOT_CONNECTED";
+    private static readonly Regex WhitespacePattern = new(@"\s+", RegexOptions.Compiled);
+
+    private readonly Func<BranchIssuesParams, CancellationToken, Task<BranchIssuesResult>>? _fetchIssues;
+    private readonly Dictionary<string, IReadOnlyList<IssueRowItem>> _loadedGroups = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _groupCounts = new(StringComparer.Ordinal);
+
+    private QualorClientGate _lastGate = QualorClientGate.Starting;
+    private string? _lastFolderUri;
+    private QualorBinding? _lastBinding;
+    private IssueScope? _scope;
+    private QualorBinding? _retryAfterBinding;
+
+    public IssuesViewModel(Func<BranchIssuesParams, CancellationToken, Task<BranchIssuesResult>>? fetchIssues = null)
+    {
+        _fetchIssues = fetchIssues;
+    }
+
+    public event EventHandler? Changed;
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public IssuesGroupBy GroupBy { get; private set; } = IssuesGroupBy.File;
+    public bool NewCodeOnly { get; private set; }
+    public IssuesWelcomeKind Welcome { get; private set; } = IssuesWelcomeKind.Starting;
+    public IReadOnlyList<IssueGroupItem> Groups { get; private set; } = Array.Empty<IssueGroupItem>();
+    public IssuesBadgeInfo? Badge { get; private set; }
+    public bool IsLoading { get; private set; }
+    public string? ErrorMessage { get; private set; }
+    public int TotalCount { get; private set; }
+
+    public Task SetGroupByAsync(IssuesGroupBy groupBy, CancellationToken cancellationToken = default)
+    {
+        if (GroupBy == groupBy)
+        {
+            return Task.CompletedTask;
+        }
+
+        GroupBy = groupBy;
+        return SyncAsync(force: false, cancellationToken);
+    }
+
+    public Task SetNewCodeOnlyAsync(bool newCodeOnly, CancellationToken cancellationToken = default)
+    {
+        if (NewCodeOnly == newCodeOnly)
+        {
+            return Task.CompletedTask;
+        }
+
+        NewCodeOnly = newCodeOnly;
+        return SyncAsync(force: false, cancellationToken);
+    }
+
+    public Task UpdateContextAsync(
+        QualorClientGate gate,
+        string? folderUri,
+        QualorBinding? binding,
+        CancellationToken cancellationToken = default)
+    {
+        _lastGate = gate;
+        _lastFolderUri = folderUri;
+        _lastBinding = binding;
+        return SyncAsync(force: false, cancellationToken);
+    }
+
+    public Task RefreshAsync(CancellationToken cancellationToken = default) =>
+        SyncAsync(force: true, cancellationToken);
+
+    public async Task<IReadOnlyList<IssueRowItem>> ExpandGroupAsync(
+        string groupKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(groupKey))
+        {
+            return Array.Empty<IssueRowItem>();
+        }
+
+        if (_loadedGroups.TryGetValue(groupKey, out var cached))
+        {
+            return cached;
+        }
+
+        var scope = _scope;
+        if (scope is null || _fetchIssues is null)
+        {
+            return Array.Empty<IssueRowItem>();
+        }
+
+        SetGroupLoadingState(groupKey, isLoading: true);
+
+        BranchIssuesResult result;
+        try
+        {
+            result = await _fetchIssues(BuildParams(scope, groupKey), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (_scope == scope)
+            {
+                SetGroupErrorState(groupKey, ex.Message);
+            }
+
+            return Array.Empty<IssueRowItem>();
+        }
+
+        if (_scope != scope)
+        {
+            return Array.Empty<IssueRowItem>();
+        }
+
+        if (!result.Ok)
+        {
+            SetGroupErrorState(groupKey, result.Title ?? "Failed to load issues.");
+            return Array.Empty<IssueRowItem>();
+        }
+
+        if (!string.Equals(result.Kind, "issues", StringComparison.Ordinal) ||
+            !string.Equals(result.BranchId, scope.BranchId, StringComparison.Ordinal))
+        {
+            SetGroupLoadingState(groupKey, isLoading: false);
+            return Array.Empty<IssueRowItem>();
+        }
+
+        var issues = result.Issues ?? new List<BranchIssue>();
+        var rows = new List<IssueRowItem>(issues.Count);
+        foreach (var issue in issues)
+        {
+            rows.Add(CreateIssueRow(issue, GroupBy, scope));
+        }
+
+        _loadedGroups[groupKey] = rows;
+        var groupTotal = _groupCounts.TryGetValue(groupKey, out var count) ? count : issues.Count;
+        var isTruncated = result.Truncated == true;
+        var truncatedNotice = isTruncated ? $"Showing the first {issues.Count} of {groupTotal}" : null;
+        UpdateGroupChildren(groupKey, rows, isTruncated, truncatedNotice);
+        NotifyChanged();
+        return rows;
+    }
+
+    public void Reset()
+    {
+        GroupBy = IssuesGroupBy.File;
+        NewCodeOnly = false;
+        _scope = null;
+        _retryAfterBinding = null;
+        _loadedGroups.Clear();
+        _groupCounts.Clear();
+        Groups = Array.Empty<IssueGroupItem>();
+        Badge = null;
+        TotalCount = 0;
+        IsLoading = false;
+        ErrorMessage = null;
+        Welcome = ComputeWelcome(_lastGate, _lastBinding);
+        NotifyChanged();
+    }
+
+    public static IssuesWelcomeKind ComputeWelcome(QualorClientGate gate, QualorBinding? binding)
+    {
+        if (gate == QualorClientGate.Starting || gate == QualorClientGate.DownloadingRuntime)
+        {
+            return IssuesWelcomeKind.Starting;
+        }
+
+        if (gate == QualorClientGate.Stopped ||
+            gate == QualorClientGate.Unavailable ||
+            gate == QualorClientGate.RuntimeDownloadFailed)
+        {
+            return IssuesWelcomeKind.Unavailable;
+        }
+
+        if (gate != QualorClientGate.None)
+        {
+            return IssuesWelcomeKind.None;
+        }
+
+        if (binding is null ||
+            string.Equals(binding.State, "local", StringComparison.Ordinal) ||
+            string.Equals(binding.State, "signedOut", StringComparison.Ordinal) ||
+            (string.Equals(binding.State, "error", StringComparison.Ordinal) && binding.Project is null))
+        {
+            return IssuesWelcomeKind.SignIn;
+        }
+
+        if (binding.Project is not null && binding.Branch is null)
+        {
+            return IssuesWelcomeKind.NoBranch;
+        }
+
+        return IssuesWelcomeKind.None;
+    }
+
+    public static string? BuildIssueUrl(string? serverUrl, string? projectId, string issueId)
+    {
+        if (string.IsNullOrWhiteSpace(serverUrl) ||
+            string.IsNullOrWhiteSpace(projectId) ||
+            string.IsNullOrWhiteSpace(issueId))
+        {
+            return null;
+        }
+
+        var baseUrl = serverUrl!.TrimEnd('/');
+        return $"{baseUrl}/projects/{Uri.EscapeDataString(projectId!)}/issues/{Uri.EscapeDataString(issueId)}";
+    }
+
+    public static QualorDiagnosticData? BuildDiagnosticData(BranchIssue issue, string? folderUri)
+    {
+        if (issue is null || string.IsNullOrWhiteSpace(folderUri))
+        {
+            return null;
+        }
+
+        return new QualorDiagnosticData
+        {
+            RuleKey = issue.RuleKey,
+            Engine = issue.Engine,
+            Origin = "server",
+            IssueId = issue.Id,
+            FolderUri = folderUri!,
+        };
+    }
+
+    private async Task SyncAsync(bool force, CancellationToken cancellationToken)
+    {
+        var previousWelcome = Welcome;
+        Welcome = ComputeWelcome(_lastGate, _lastBinding);
+        var nextScope = BuildScope(_lastGate, _lastFolderUri, _lastBinding, Welcome);
+
+        var sameScope = _scope is not null && nextScope is not null && string.Equals(_scope.Key, nextScope.Key, StringComparison.Ordinal);
+        var bothNull = _scope is null && nextScope is null;
+        var shouldRetry = _retryAfterBinding is not null && !ReferenceEquals(_lastBinding, _retryAfterBinding);
+
+        if (!force && (sameScope || bothNull) && !shouldRetry)
+        {
+            if (previousWelcome != Welcome)
+            {
+                NotifyChanged();
+            }
+
+            return;
+        }
+
+        _retryAfterBinding = null;
+        _scope = nextScope;
+        ErrorMessage = null;
+
+        if (nextScope is null)
+        {
+            _loadedGroups.Clear();
+            _groupCounts.Clear();
+            Groups = Array.Empty<IssueGroupItem>();
+            Badge = null;
+            TotalCount = 0;
+            IsLoading = false;
+            NotifyChanged();
+            return;
+        }
+
+        if (!sameScope)
+        {
+            _loadedGroups.Clear();
+            _groupCounts.Clear();
+            Groups = Array.Empty<IssueGroupItem>();
+            Badge = null;
+            TotalCount = 0;
+        }
+
+        if (_fetchIssues is null)
+        {
+            NotifyChanged();
+            return;
+        }
+
+        IsLoading = true;
+        NotifyChanged();
+
+        await LoadRootsAsync(nextScope, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task LoadRootsAsync(IssueScope scope, CancellationToken cancellationToken)
+    {
+        BranchIssuesResult result;
+        try
+        {
+            result = await _fetchIssues!(BuildParams(scope, group: null), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            if (_scope == scope)
+            {
+                IsLoading = false;
+                NotifyChanged();
+            }
+
+            throw;
+        }
+        catch (Exception ex)
+        {
+            if (_scope != scope)
+            {
+                return;
+            }
+
+            IsLoading = false;
+            ErrorMessage = ex.Message;
+            Groups = Array.Empty<IssueGroupItem>();
+            NotifyChanged();
+            return;
+        }
+
+        if (_scope != scope)
+        {
+            return;
+        }
+
+        if (result.Ok &&
+            string.Equals(result.Kind, "groups", StringComparison.Ordinal) &&
+            !string.Equals(result.BranchId, scope.BranchId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        IsLoading = false;
+        _loadedGroups.Clear();
+        _groupCounts.Clear();
+        Badge = null;
+
+        if (!result.Ok)
+        {
+            TotalCount = 0;
+            Groups = Array.Empty<IssueGroupItem>();
+            ErrorMessage = result.Title ?? "Failed to load issues.";
+            NotifyChanged();
+
+            if (string.Equals(result.Code, NotConnectedCode, StringComparison.Ordinal))
+            {
+                _retryAfterBinding = scope.Binding;
+            }
+
+            return;
+        }
+
+        if (!string.Equals(result.Kind, "groups", StringComparison.Ordinal))
+        {
+            TotalCount = 0;
+            Groups = Array.Empty<IssueGroupItem>();
+            ErrorMessage = "Qualor answered with something unexpected.";
+            NotifyChanged();
+            return;
+        }
+
+        var total = result.Total ?? 0;
+        var rest = result.Rest ?? 0;
+        var groups = result.Groups ?? new List<BranchIssueGroup>();
+        TotalCount = total;
+
+        foreach (var group in groups)
+        {
+            _groupCounts[group.Key] = group.Count;
+        }
+
+        Groups = BuildGroupItems(groups, total, rest, GroupBy, NewCodeOnly);
+        Badge = BuildBadge(total, scope.BranchName, NewCodeOnly);
+        NotifyChanged();
+    }
+
+    private IssueScope? BuildScope(
+        QualorClientGate gate,
+        string? folderUri,
+        QualorBinding? binding,
+        IssuesWelcomeKind welcome)
+    {
+        if (welcome != IssuesWelcomeKind.None ||
+            gate != QualorClientGate.None ||
+            string.IsNullOrWhiteSpace(folderUri) ||
+            binding is null ||
+            (!string.Equals(binding.State, "connected", StringComparison.Ordinal) &&
+             !string.Equals(binding.State, "limited", StringComparison.Ordinal)) ||
+            binding.Project is null ||
+            binding.Branch is null)
+        {
+            return null;
+        }
+
+        var groupStr = GroupBy == IssuesGroupBy.Severity ? "severity" : "file";
+        var key = $"{folderUri}|{binding.Branch.Id}|{binding.LastAnalysisAt ?? string.Empty}|{groupStr}|{NewCodeOnly}";
+        return new IssueScope(
+            key,
+            folderUri!,
+            binding.Branch.Id,
+            binding.Branch.Name,
+            binding.AiAvailable,
+            binding.ServerUrl,
+            binding.Project.Id,
+            binding);
+    }
+
+    private BranchIssuesParams BuildParams(IssueScope scope, string? group) => new()
+    {
+        FolderUri = scope.FolderUri,
+        GroupBy = GroupBy == IssuesGroupBy.Severity ? "severity" : "file",
+        NewCodeOnly = NewCodeOnly,
+        Group = group,
+    };
+
+    private static IReadOnlyList<IssueGroupItem> BuildGroupItems(
+        IReadOnlyList<BranchIssueGroup> groups,
+        int total,
+        int rest,
+        IssuesGroupBy groupBy,
+        bool newCodeOnly)
+    {
+        if (total == 0)
+        {
+            var where = newCodeOnly ? "in new code on this branch" : "on this branch";
+            return new[]
+            {
+                new IssueGroupItem
+                {
+                    Id = "issues.empty",
+                    Label = $"No open issues {where}.",
+                    Icon = "pass",
+                    IsEmptyNotice = true,
+                },
+            };
+        }
+
+        var items = new List<IssueGroupItem>(groups.Count + (rest > 0 ? 1 : 0));
+        foreach (var group in groups)
+        {
+            if (groupBy == IssuesGroupBy.File)
+            {
+                var slash = group.Key.LastIndexOf('/');
+                var dir = slash < 0 ? string.Empty : group.Key.Substring(0, slash);
+                var fileName = slash < 0 ? group.Key : group.Key.Substring(slash + 1);
+                items.Add(new IssueGroupItem
+                {
+                    Id = $"issues.group.{group.Key}",
+                    Key = group.Key,
+                    Label = fileName,
+                    Description = string.IsNullOrEmpty(dir) ? group.Count.ToString() : $"{dir}{Sep}{group.Count}",
+                    Icon = "file",
+                    Count = group.Count,
+                });
+            }
+            else
+            {
+                items.Add(new IssueGroupItem
+                {
+                    Id = $"issues.group.{group.Key}",
+                    Key = group.Key,
+                    Label = FormatSeverityLabel(group.Key),
+                    Description = group.Count.ToString(),
+                    Icon = SeverityIcon(group.Key),
+                    Count = group.Count,
+                });
+            }
+        }
+
+        if (rest > 0)
+        {
+            var noun = rest == 1 ? "issue" : "issues";
+            items.Add(new IssueGroupItem
+            {
+                Id = "issues.rest",
+                Label = $"{rest} more {noun} in other files",
+                Icon = "link-external",
+                IsRestLink = true,
+            });
+        }
+
+        return items;
+    }
+
+    private static IssueRowItem CreateIssueRow(BranchIssue issue, IssuesGroupBy groupBy, IssueScope scope)
+    {
+        var collapsed = WhitespacePattern.Replace(issue.Message ?? string.Empty, " ").Trim();
+        var label = collapsed.Length > MaxLabelLength
+            ? collapsed.Substring(0, MaxLabelLength - 1) + "\u2026"
+            : collapsed;
+
+        var lineStr = issue.StartLine?.ToString();
+        string description;
+        if (groupBy == IssuesGroupBy.File)
+        {
+            description = string.IsNullOrEmpty(lineStr)
+                ? issue.RuleKey
+                : $"L{lineStr}{Sep}{issue.RuleKey}";
+        }
+        else
+        {
+            description = string.IsNullOrEmpty(lineStr)
+                ? issue.Path
+                : $"{issue.Path}:{lineStr}";
+        }
+
+        var isTrivy = string.Equals(issue.Engine, "trivy", StringComparison.Ordinal);
+        var baseCtx = isTrivy ? "issue.trivy" : "issue";
+        return new IssueRowItem
+        {
+            Id = $"issues.issue.{issue.Id}",
+            Issue = issue,
+            Label = label,
+            Description = description,
+            Tooltip = $"{collapsed}\n{issue.RuleKey}\n{issue.Engine}",
+            Icon = SeverityIcon(issue.Severity),
+            ContextValue = scope.AiAvailable ? $"{baseCtx}.ai" : baseCtx,
+            FolderUri = scope.FolderUri,
+            ServerUrl = scope.ServerUrl,
+            ProjectId = scope.ProjectId,
+            IsTrivy = isTrivy,
+            AiAvailable = scope.AiAvailable,
+        };
+    }
+
+    private static IssuesBadgeInfo? BuildBadge(int total, string branchName, bool newCodeOnly)
+    {
+        if (total <= 0)
+        {
+            return null;
+        }
+
+        var noun = total == 1 ? "issue" : "issues";
+        var where = newCodeOnly ? $"in new code on {branchName}" : $"on {branchName}";
+        return new IssuesBadgeInfo(total, $"{total} open {noun} {where}");
+    }
+
+    private static string FormatSeverityLabel(string key) => key switch
+    {
+        "blocker" => "Blocker",
+        "high" => "High",
+        "medium" => "Medium",
+        "low" => "Low",
+        "info" => "Info",
+        _ => key,
+    };
+
+    private static string SeverityIcon(string severity) => severity switch
+    {
+        "blocker" or "high" => "error",
+        "medium" => "warning",
+        _ => "info",
+    };
+
+    private void SetGroupLoadingState(string groupKey, bool isLoading)
+    {
+        foreach (var group in Groups)
+        {
+            if (string.Equals(group.Key, groupKey, StringComparison.Ordinal))
+            {
+                group.IsLoading = isLoading;
+                group.ErrorMessage = null;
+            }
+        }
+
+        NotifyChanged();
+    }
+
+    private void SetGroupErrorState(string groupKey, string errorMessage)
+    {
+        foreach (var group in Groups)
+        {
+            if (string.Equals(group.Key, groupKey, StringComparison.Ordinal))
+            {
+                group.IsLoading = false;
+                group.ErrorMessage = errorMessage;
+            }
+        }
+
+        NotifyChanged();
+    }
+
+    private void UpdateGroupChildren(
+        string groupKey,
+        IReadOnlyList<IssueRowItem> children,
+        bool isTruncated,
+        string? truncatedNotice)
+    {
+        foreach (var group in Groups)
+        {
+            if (string.Equals(group.Key, groupKey, StringComparison.Ordinal))
+            {
+                group.IsLoading = false;
+                group.IsLoaded = true;
+                group.IsTruncated = isTruncated;
+                group.TruncatedNotice = truncatedNotice;
+                group.ErrorMessage = null;
+                group.Children = children;
+            }
+        }
+    }
+
+    private void NotifyChanged()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private sealed class IssueScope
+    {
+        public IssueScope(
+            string key,
+            string folderUri,
+            string branchId,
+            string branchName,
+            bool aiAvailable,
+            string? serverUrl,
+            string? projectId,
+            QualorBinding binding)
+        {
+            Key = key;
+            FolderUri = folderUri;
+            BranchId = branchId;
+            BranchName = branchName;
+            AiAvailable = aiAvailable;
+            ServerUrl = serverUrl;
+            ProjectId = projectId;
+            Binding = binding;
+        }
+
+        public string Key { get; }
+        public string FolderUri { get; }
+        public string BranchId { get; }
+        public string BranchName { get; }
+        public bool AiAvailable { get; }
+        public string? ServerUrl { get; }
+        public string? ProjectId { get; }
+        public QualorBinding Binding { get; }
+    }
+}
