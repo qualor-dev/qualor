@@ -311,6 +311,17 @@ export async function runAuditScenario(
   keep(personal.token);
   await call('DELETE', `/tokens/${personal.id}`, 204);
 
+  // organization_token.created, organization_token.revoked
+  const orgToken = (
+    await call('POST', `/organizations/${org}/tokens`, 201, {
+      name: 'scenario org ci',
+      scopes: ['read', 'projects:create'],
+      expiresInDays: 30,
+    })
+  ).json() as { id: string; token: string };
+  keep(orgToken.token);
+  await call('DELETE', `/organizations/${org}/tokens/${orgToken.id}`, 204);
+
   // organization.created, organization.deleted (0.16 issue #37: the delete is only queued; no
   // worker runs here, so the organisation stays, "deleting")
   const scenarioOrg = (

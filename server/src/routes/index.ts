@@ -35,6 +35,7 @@ import { exportRoutes } from './exports';
 import { newCodeRoutes } from './newcode';
 import { notificationRoutes, unsubscribeRoutes } from './notifications';
 import { organizationRoutes } from './organizations';
+import { organizationTokenRoutes } from './organization-tokens';
 import { packageRoutes } from './packages';
 import { profileRoutes } from './profiles';
 import { projectMemberRoutes } from './project-members';
@@ -71,6 +72,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
   // Its own plugin: its body parsers (RFC 8058 forms, ignored) stay in its encapsulation context.
   await app.register(unsubscribeRoutes, { prefix: '/api/v0', deps });
   await app.register(organizationRoutes, { prefix: '/api/v0', deps });
+  await app.register(organizationTokenRoutes, { prefix: '/api/v0', deps });
   await app.register(projectRoutes, { prefix: '/api/v0', deps });
   await app.register(projectMemberRoutes, { prefix: '/api/v0', deps });
   await app.register(branchRoutes, { prefix: '/api/v0', deps });

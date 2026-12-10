@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { routeSources } from '../../test/route-source';
+import { body, routeSources } from '../../test/route-source';
 import { ACCESS_REMOVING_MUTATIONS, isAuditedMutation, UNAUDITED_MUTATIONS } from './routes';
 
 /** A route that records: it reaches the recorder (`deps.audit`) or a route file's `audit(` helper. */
@@ -27,8 +27,9 @@ describe('the audited core routes (rbac-audit.md §8, §10.2)', () => {
 
   it('lists exactly the routes that record only through recordOrSkipWhenAnchorMalformed (§10.2.1)', () => {
     const ALWAYS = /\bdeps\.audit\.record\(|\baudit\(/;
-    // The grant routes record through the grants service, which records only this way (below).
-    const SKIPS = /\bdeps\.audit\.recordOrSkipWhenAnchorMalformed\(|\b(set|remove)ProjectGrant\(/;
+    // The grant and org-token revocation routes record through services that record only this way (below).
+    const SKIPS =
+      /\bdeps\.audit\.recordOrSkipWhenAnchorMalformed\(|\b(set|remove)ProjectGrant\(|\brevokeOrganizationToken\(/;
     const removing = mutations
       .filter((r) => SKIPS.test(r.text))
       .filter((r) => !ALWAYS.test(r.text))
@@ -50,6 +51,13 @@ describe('the audited core routes (rbac-audit.md §8, §10.2)', () => {
     expect(source).not.toMatch(/\.record\(/);
   });
 
+  it('revokeOrganizationToken records only through recordOrSkipWhenAnchorMalformed', () => {
+    const source = readFileSync(new URL('../orgs/tokens.ts', import.meta.url), 'utf8');
+    const revokeBody = body(source, 'revokeOrganizationToken');
+    expect(revokeBody.match(/\.recordOrSkipWhenAnchorMalformed\(/g)).toHaveLength(1);
+    expect(revokeBody).not.toMatch(/\.record\(/);
+  });
+
   it('answers isAuditedMutation from the OpenAPI path, with or without the /api/v0 prefix', () => {
     expect(isAuditedMutation('post', '/api/v0/auth/login')).toBe(true);
     expect(isAuditedMutation('patch', '/api/v0/quality-gates/{id}/conditions/{condId}')).toBe(true);
@@ -63,5 +71,7 @@ describe('the audited core routes (rbac-audit.md §8, §10.2)', () => {
     expect(isAuditedMutation('put', '/api/v0/organizations/{id}/members/{userId}')).toBe(true);
     expect(isAuditedMutation('put', '/api/v0/projects/{id}/members/{userId}')).toBe(true);
     expect(isAuditedMutation('delete', '/api/v0/projects/{id}/members/{userId}')).toBe(false);
+    expect(isAuditedMutation('post', '/api/v0/organizations/{id}/tokens')).toBe(true);
+    expect(isAuditedMutation('delete', '/api/v0/organizations/{id}/tokens/{tokenId}')).toBe(false);
   });
 });

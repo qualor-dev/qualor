@@ -44,6 +44,7 @@ export const ACCESS_REMOVING_MUTATIONS: ReadonlySet<string> = new Set([
   'POST /auth/logout',
   'DELETE /tokens/:id',
   'DELETE /projects/:id/tokens/:tokenId',
+  'DELETE /organizations/:id/tokens/:tokenId',
   'DELETE /organizations/:id/members/:userId',
   'DELETE /projects/:id/members/:userId',
   'DELETE /me/oauth-grants/:id',
