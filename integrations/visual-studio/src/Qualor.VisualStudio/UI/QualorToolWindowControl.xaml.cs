@@ -428,33 +428,38 @@ public partial class QualorToolWindowControl : UserControl
         {
             ItemsSource = new System.Windows.Data.Binding(nameof(IssueGroupNode.Children)),
         };
-        var groupStack = new FrameworkElementFactory(typeof(StackPanel));
-        groupStack.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        var groupPanel = new FrameworkElementFactory(typeof(DockPanel));
+        groupPanel.SetValue(DockPanel.LastChildFillProperty, true);
 
         var groupLabel = new FrameworkElementFactory(typeof(TextBlock));
+        groupLabel.SetValue(DockPanel.DockProperty, Dock.Left);
         groupLabel.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(IssueGroupNode.Label)));
         groupLabel.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        groupLabel.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
         groupLabel.SetResourceReference(TextBlock.ForegroundProperty, VsBrushes.ToolWindowTextKey);
 
         var groupDesc = new FrameworkElementFactory(typeof(TextBlock));
         groupDesc.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(IssueGroupNode.FormattedDescription)));
         groupDesc.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 0, 0, 0));
+        groupDesc.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
         groupDesc.SetResourceReference(TextBlock.ForegroundProperty, VsBrushes.GrayTextKey);
 
-        groupStack.AppendChild(groupLabel);
-        groupStack.AppendChild(groupDesc);
-        groupTemplate.VisualTree = groupStack;
+        groupPanel.AppendChild(groupLabel);
+        groupPanel.AppendChild(groupDesc);
+        groupTemplate.VisualTree = groupPanel;
 
         var leafTemplate = new DataTemplate(typeof(IssueLeafNode));
-        var leafPanel = new FrameworkElementFactory(typeof(StackPanel));
-        leafPanel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        var leafPanel = new FrameworkElementFactory(typeof(DockPanel));
+        leafPanel.SetValue(DockPanel.LastChildFillProperty, true);
         leafPanel.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding(nameof(IssueLeafNode.Tooltip)));
 
         var sevBadge = new FrameworkElementFactory(typeof(Border));
+        sevBadge.SetValue(DockPanel.DockProperty, Dock.Left);
         sevBadge.SetValue(Border.PaddingProperty, new Thickness(4, 0, 4, 0));
         sevBadge.SetValue(Border.MarginProperty, new Thickness(0, 1, 6, 1));
         sevBadge.SetValue(Border.CornerRadiusProperty, new CornerRadius(2));
         sevBadge.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        sevBadge.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         sevBadge.SetResourceReference(Border.BorderBrushProperty, VsBrushes.PanelBorderKey);
         sevBadge.SetResourceReference(Border.BackgroundProperty, VsBrushes.WindowKey);
 
@@ -465,24 +470,29 @@ public partial class QualorToolWindowControl : UserControl
         sevText.SetResourceReference(TextBlock.ForegroundProperty, VsBrushes.ToolWindowTextKey);
         sevBadge.AppendChild(sevText);
 
-        var leafLabel = new FrameworkElementFactory(typeof(TextBlock));
-        leafLabel.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(IssueLeafNode.Label)));
-        leafLabel.SetResourceReference(TextBlock.ForegroundProperty, VsBrushes.ToolWindowTextKey);
-
         var leafDesc = new FrameworkElementFactory(typeof(TextBlock));
+        leafDesc.SetValue(DockPanel.DockProperty, Dock.Right);
         leafDesc.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(IssueLeafNode.FormattedDescription)));
-        leafDesc.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 0, 0, 0));
+        leafDesc.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 0, 2, 0));
+        leafDesc.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         leafDesc.SetResourceReference(TextBlock.ForegroundProperty, VsBrushes.GrayTextKey);
 
+        var leafLabel = new FrameworkElementFactory(typeof(TextBlock));
+        leafLabel.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(IssueLeafNode.Label)));
+        leafLabel.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        leafLabel.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        leafLabel.SetResourceReference(TextBlock.ForegroundProperty, VsBrushes.ToolWindowTextKey);
+
         leafPanel.AppendChild(sevBadge);
-        leafPanel.AppendChild(leafLabel);
         leafPanel.AppendChild(leafDesc);
+        leafPanel.AppendChild(leafLabel);
         leafTemplate.VisualTree = leafPanel;
 
         var msgTemplate = new DataTemplate(typeof(IssueMessageNode));
         var msgText = new FrameworkElementFactory(typeof(TextBlock));
         msgText.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(IssueMessageNode.Text)));
         msgText.SetValue(TextBlock.FontStyleProperty, FontStyles.Italic);
+        msgText.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
         msgText.SetResourceReference(TextBlock.ForegroundProperty, VsBrushes.GrayTextKey);
         msgTemplate.VisualTree = msgText;
 
@@ -530,10 +540,22 @@ public partial class QualorToolWindowControl : UserControl
         }
     }
 
-    private void OnIssuesTreeDoubleClick(object sender, MouseButtonEventArgs e)
+    private void OnIssuesTreePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (IssuesTree.SelectedItem is IssueGroupNode groupNode && groupNode.Group.IsRestLink)
+        if (e.ClickCount != 2)
         {
+            return;
+        }
+
+        var item = FindAncestorTreeViewItem(e.OriginalSource as DependencyObject);
+        if (item is null)
+        {
+            return;
+        }
+
+        if (item.DataContext is IssueGroupNode groupNode && groupNode.Group.IsRestLink)
+        {
+            item.IsSelected = true;
             e.Handled = true;
             if (_extensionService is not null)
             {
@@ -543,8 +565,9 @@ public partial class QualorToolWindowControl : UserControl
             return;
         }
 
-        if (IssuesTree.SelectedItem is IssueLeafNode leaf)
+        if (item.DataContext is IssueLeafNode leaf)
         {
+            item.IsSelected = true;
             e.Handled = true;
             RunBackground(() => OpenIssueInEditorOrBrowserAsync(leaf.Row), "qualor/issues/open");
         }
@@ -988,23 +1011,31 @@ public partial class QualorToolWindowControl : UserControl
         _ => string.Empty,
     };
 
-    private static IssueRowItem? FindContextIssueRow(DependencyObject? source)
+    private static TreeViewItem? FindAncestorTreeViewItem(DependencyObject? source)
     {
         var current = source;
         while (current is not null)
         {
             if (current is TreeViewItem item)
             {
-                if (item.DataContext is IssueLeafNode leaf)
-                {
-                    item.IsSelected = true;
-                    return leaf.Row;
-                }
-
-                return null;
+                return item;
             }
 
-            current = VisualTreeHelper.GetParent(current);
+            current = current is Visual || current is System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
+
+    private static IssueRowItem? FindContextIssueRow(DependencyObject? source)
+    {
+        var item = FindAncestorTreeViewItem(source);
+        if (item?.DataContext is IssueLeafNode leaf)
+        {
+            item.IsSelected = true;
+            return leaf.Row;
         }
 
         return null;

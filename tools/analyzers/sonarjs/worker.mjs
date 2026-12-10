@@ -9,9 +9,9 @@
 //            { id, ok: false, error: 'path-refused' | 'too-large' | 'lint-failed' }
 // `root` is the workspace folder and `filePath` the file's real path inside it; `text` is the
 // buffer (at most 1 MiB in UTF-8), linted in place of the file's disk text. With
-// `typeChecking`, a `<root>/tsconfig.json` makes the lint type-aware; a tsconfig that does not
-// parse, or a file outside the project it describes, gives an untyped lint (`typed: false`).
-import { existsSync } from 'node:fs';
+// `typeChecking`, planTypeChecking() resolves the file's owning tsconfig.json (including nested
+// workspace configs and project references, confined inside `root`) to match run.mjs; an invalid
+// config or uncovered file falls back to an untyped lint (`typed: false`).
 import path from 'node:path';
 import readline from 'node:readline';
 import { ESLint } from 'eslint';
@@ -20,6 +20,7 @@ import {
   eslintOptions,
   lintGuarded,
   listedFiles,
+  planTypeChecking,
   rspecKeys,
   sarifResultsOf,
   sarifRules,
@@ -29,6 +30,7 @@ import {
 const SONARJS_VERSION = '2.0.4';
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_ROOTS = 2;
+const MAX_TYPED_CONFIGS = 8;
 
 // Anything a rule or dependency prints with console.log would read as a non-JSON answer line.
 for (const name of ['log', 'info', 'debug', 'dir'])
@@ -39,7 +41,7 @@ for (const name of ['log', 'info', 'debug', 'dir'])
 const debug = (line) => process.stderr.write(`sonarjs-worker: ${line}\n`);
 const keyOf = rspecKeys();
 
-/** root → { typed?: ESLint, untyped?: ESLint, disabled: Set }, least recently used first. `disabled` stays empty: the cached instances run every rule. */
+/** root → { typed: Map<tsconfig, ESLint>, untyped?: ESLint, disabled: Set }, least recently used first. `disabled` stays empty: the cached instances run every rule. */
 const roots = new Map();
 
 function entryOf(root) {
@@ -47,7 +49,7 @@ function entryOf(root) {
   if (entry) {
     roots.delete(root); // move to the end: most recently used
   } else {
-    entry = { disabled: new Set() };
+    entry = { typed: new Map(), disabled: new Set() };
     debug(`opened root ${root}`);
   }
   roots.set(root, entry);
@@ -57,7 +59,7 @@ function entryOf(root) {
     debug(`evicted root ${oldest}`);
     // typescript-estree keeps every type-aware program in a module-level cache, so dropping the
     // ESLint instance frees nothing: clear it. The root that stays warm rebuilds its program once.
-    if (evicted.typed) {
+    if (evicted.typed.size > 0) {
       clearCaches();
       debug('cleared type information');
     }
@@ -65,20 +67,44 @@ function entryOf(root) {
   return entry;
 }
 
-function instanceOf(entry, root, typed) {
-  const slot = typed ? 'typed' : 'untyped';
-  if (!entry[slot]) {
-    entry[slot] = new ESLint(
+function untypedInstanceOf(entry, root) {
+  if (!entry.untyped) {
+    entry.untyped = new ESLint(
       eslintOptions(root, {
-        typed,
+        typed: false,
         tsconfig: path.join(root, 'tsconfig.json'),
         disabled: entry.disabled,
         excludes: [], // the editor has already applied qualor.yml's scope
       }),
     );
-    debug(`created ${slot} eslint for ${root}`);
+    debug(`created untyped eslint for ${root}`);
   }
-  return entry[slot];
+  return entry.untyped;
+}
+
+function typedInstanceOf(entry, root, tsconfig) {
+  let instance = entry.typed.get(tsconfig);
+  if (instance) {
+    entry.typed.delete(tsconfig);
+  } else {
+    instance = new ESLint(
+      eslintOptions(root, {
+        typed: true,
+        tsconfig,
+        disabled: entry.disabled,
+        excludes: [], // the editor has already applied qualor.yml's scope
+      }),
+    );
+    debug(`created typed eslint for ${tsconfig}`);
+  }
+  entry.typed.set(tsconfig, instance);
+  while (entry.typed.size > MAX_TYPED_CONFIGS) {
+    const [oldest] = entry.typed.entries().next().value;
+    entry.typed.delete(oldest);
+    clearCaches();
+    debug(`evicted tsconfig ${oldest}`);
+  }
+  return instance;
 }
 
 /** Whether run.mjs would refuse the file: true unless it is a regular JS/TS file inside root, no link, no node_modules or .git. */
@@ -96,7 +122,11 @@ async function lintBuffer(request) {
   const root = path.resolve(request.root);
   const filePath = path.resolve(request.filePath);
   const entry = entryOf(root);
-  const wantTypes = request.typeChecking === true && existsSync(path.join(root, 'tsconfig.json'));
+  let tsconfig = null;
+  if (request.typeChecking === true) {
+    const plan = planTypeChecking(root, [filePath], (line) => debug(line.trimEnd()));
+    tsconfig = plan.groups[0]?.tsconfig ?? null;
+  }
   // A rule that crashes is off for this request only: the guard adds it to `off`, and the request
   // is finished with a one-off instance without it. The cached instances keep every rule.
   const off = new Set();
@@ -104,11 +134,13 @@ async function lintBuffer(request) {
     lintGuarded(
       () =>
         (off.size === 0
-          ? instanceOf(entry, root, types)
+          ? types && tsconfig !== null
+            ? typedInstanceOf(entry, root, tsconfig)
+            : untypedInstanceOf(entry, root)
           : new ESLint(
               eslintOptions(root, {
-                typed: types,
-                tsconfig: path.join(root, 'tsconfig.json'),
+                typed: types && tsconfig !== null,
+                tsconfig: tsconfig ?? path.join(root, 'tsconfig.json'),
                 disabled: off,
                 excludes: [],
               }),
@@ -119,7 +151,7 @@ async function lintBuffer(request) {
     );
   let typed = false;
   let results;
-  if (wantTypes) {
+  if (tsconfig !== null) {
     const outcome = await typeAwareLint((types) => lint(types), [filePath]);
     typed = outcome.mode === 'on';
     results = outcome.results;

@@ -248,6 +248,30 @@ describe.skipIf(!have && !required)('sonarjs worker', { timeout: 120_000 }, () =
     expect(again.results).toEqual([]);
   });
 
+  it('discovers nested tsconfig.json in monorepos and matches run.mjs', async () => {
+    const worker = start();
+    await worker.line();
+    const slowRegex = 'export const re = /^(a|b)(?::\\s*(.*))?$/;\n';
+    const root = repo({
+      'tsconfig.json':
+        '{ "files": [], "references": [{ "path": "./cli" }, { "path": "./server" }] }',
+      'cli/tsconfig.json': '{ "compilerOptions": { "strict": true }, "include": ["src/**/*.ts"] }',
+      'cli/src/a.ts': SORT + slowRegex,
+      'server/tsconfig.json':
+        '{ "compilerOptions": { "strict": true }, "include": ["src/**/*.ts"] }',
+      'server/src/b.ts': DELETES,
+    });
+    for (const rel of ['cli/src/a.ts', 'server/src/b.ts'] as const) {
+      const text = readFileSync(path.join(root, rel), 'utf8');
+      const answer = await worker.ask(buffer(root, rel, text, true));
+      expect(answer.ok).toBe(true);
+      expect(answer.typed).toBe(true);
+      const direct = scan(root, rel, true);
+      expect(keys(answer.results!)).toEqual(keys(direct.results));
+      expect(answer.results!.length).toBeGreaterThan(0);
+    }
+  });
+
   it('keeps stdout clean when something calls console.log', async () => {
     const dir = repo({
       'noise.mjs': "setTimeout(() => console.log('noise from a dependency'), 200);",
