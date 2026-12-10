@@ -10,7 +10,7 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "qlr_pat_… or qlr_prj_… token"
+        "description": "qlr_pat_…, qlr_org_… or qlr_prj_… token"
       },
       "session": {
         "type": "apiKey",
@@ -279,6 +279,7 @@
                                 "type": "string",
                                 "enum": [
                                   "user",
+                                  "token",
                                   "anonymous",
                                   "system"
                                 ]

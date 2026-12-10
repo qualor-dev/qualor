@@ -366,6 +366,12 @@ export class AuditLogPage {
 
   protected actorText(event: AuditEvent): string {
     const actor = event.actor;
+    if (actor.type === 'token') {
+      const name = actor.username ?? actor.tokenId ?? '';
+      return name
+        ? $localize`:@@audit.actorOrgToken:${name}:name: (organization token)`
+        : label('auditActor', 'token');
+    }
     if (actor.type !== 'user') return label('auditActor', actor.type);
     const name = actor.username ?? actor.userId ?? '';
     return actor.tokenId ? $localize`:@@audit.actorToken:${name}:name: (with a token)` : name;

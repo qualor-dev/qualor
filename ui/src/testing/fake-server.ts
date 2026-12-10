@@ -155,6 +155,7 @@ export const ORG_ADMIN_PERMISSIONS = [
   'org.projects.create',
   'org.read',
   'org.scm.manage',
+  'org.tokens.manage',
   'org.webhooks.manage',
 ] as const;
 

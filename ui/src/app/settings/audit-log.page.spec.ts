@@ -163,6 +163,44 @@ describe('AuditLogPage (rbac-audit.md §13, §17)', () => {
     expect(server.requestsTo('GET', EVENTS).at(-1)?.query.get('cursor')).toBe('c-11');
   });
 
+  it('renders an organization token actor by name, or by tokenId when username is null', async () => {
+    const server = setup({ instanceAdmin: true });
+    server.on('GET', EVENTS, {
+      body: page([
+        event('14', 'project.created', {
+          actor: {
+            type: 'token',
+            userId: null,
+            username: 'team-ci',
+            tokenId: '0190a6c2-0000-7000-8000-000000000099',
+          },
+        }),
+        event('13', 'analysis.uploaded', {
+          actor: {
+            type: 'token',
+            userId: null,
+            username: null,
+            tokenId: '0190a6c2-0000-7000-8000-000000000099',
+          },
+        }),
+        event('12', 'analysis.uploaded', {
+          actor: {
+            type: 'token',
+            userId: null,
+            username: null,
+            tokenId: null,
+          },
+        }),
+      ]),
+    });
+    const { root } = await render();
+    const actorCell = (seq: string) =>
+      root.querySelector(`tbody tr[data-key="${seq}"] td:nth-child(3)`)?.textContent?.trim();
+    expect(actorCell('14')).toBe('team-ci (organization token)');
+    expect(actorCell('13')).toBe('0190a6c2-0000-7000-8000-000000000099 (organization token)');
+    expect(actorCell('12')).toBe('Organization token');
+  });
+
   it('builds the query from the filters: period, repeated actions, outcome, user, project and organization', async () => {
     const server = setup({ instanceAdmin: true });
     server.on('GET', '/api/v0/users/lookup', {

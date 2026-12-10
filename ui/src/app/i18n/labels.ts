@@ -112,6 +112,7 @@ const LABELS: Record<LabelKind, Record<string, string>> = {
   auditActor: {
     anonymous: $localize`:@@label.auditActor.anonymous:Not signed in`,
     system: $localize`:@@label.auditActor.system:Qualor`,
+    token: $localize`:@@label.auditActor.token:Organization token`,
   },
   /** Why a verification of the audit chain failed (rbac-audit.md §10.3). */
   auditBreak: {

@@ -51,7 +51,7 @@ export interface paths {
                                 outcome: "success" | "failure";
                                 actor: {
                                     /** @enum {string} */
-                                    type: "user" | "anonymous" | "system";
+                                    type: "user" | "token" | "anonymous" | "system";
                                     userId: string | null;
                                     username: string | null;
                                     tokenId: string | null;

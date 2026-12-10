@@ -83,12 +83,13 @@ export class SettingsPage {
       this.info.features().includes(LICENSE_POLICY_FEATURE) && this.org.can('org.licenses.manage'),
   );
   /**
-   * The organization's entries: members, webhooks, the SCM connections, AI (spec §3.5), the
-   * licence policy (6M §8), the audit log and the compliance reports.
+   * The organization's entries: members, organization tokens, webhooks, the SCM connections, AI
+   * (spec §3.5), the licence policy (6M §8), the audit log and the compliance reports.
    */
   protected readonly organization = computed(
     () =>
       this.org.can('org.members.read') ||
+      this.org.can('org.tokens.manage') ||
       this.org.can('org.webhooks.manage') ||
       this.org.can('org.scm.manage') ||
       this.jira() ||

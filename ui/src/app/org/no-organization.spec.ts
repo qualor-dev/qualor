@@ -20,6 +20,7 @@ import { GitLabPage } from '../settings/gitlab.page';
 import { JiraSettingsPage } from '../settings/jira.page';
 import { LicensePolicyPage } from '../settings/license-policy.page';
 import { MembersPage } from '../settings/members.page';
+import { OrganizationTokensPage } from '../settings/organization-tokens.page';
 import { OrganizationsPage } from '../settings/organizations.page';
 import { RepositoriesPage } from '../settings/repositories.page';
 import { SettingsPage } from '../settings/settings.page';
@@ -61,6 +62,7 @@ const PAGES: {
   { name: 'Jira', component: JiraSettingsPage },
   { name: 'Licence policy', component: LicensePolicyPage },
   { name: 'Members', component: MembersPage },
+  { name: 'Organization tokens', component: OrganizationTokensPage },
   { name: 'Organizations', component: OrganizationsPage },
   { name: 'Repositories', component: RepositoriesPage },
   { name: 'Settings', component: SettingsPage },

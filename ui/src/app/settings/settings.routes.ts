@@ -45,6 +45,11 @@ export const settingsRoutes: Routes = [
     loadComponent: () => import('./members.page').then((m) => m.MembersPage),
   },
   {
+    path: 'organization-tokens',
+    title: $localize`:@@title.organizationTokens:Organization tokens`,
+    loadComponent: () => import('./organization-tokens.page').then((m) => m.OrganizationTokensPage),
+  },
+  {
     path: 'webhooks',
     title: $localize`:@@title.webhooks:Webhooks`,
     loadComponent: () => import('./webhooks.page').then((m) => m.WebhooksPage),

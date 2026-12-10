@@ -565,6 +565,7 @@ describe('SettingsPage navigation for members and enterprise entries (rbac-audit
         title: 'Organization',
         links: [
           'Members',
+          'Organization tokens',
           'Webhooks',
           'GitLab',
           'GitHub',

@@ -11,8 +11,11 @@ import {
   provideFakeServer,
   settle,
 } from '../../testing/fake-server';
+import type { Me } from '../api/types';
 import { SessionStore } from '../auth/session';
 import { OrgContext } from '../org/org-context';
+import { SettingsPage } from './settings.page';
+import { settingsRoutes } from './settings.routes';
 import { type Token, TokensPage } from './tokens.page';
 import { type User, UsersPage } from './users.page';
 import { excerptText, type Webhook, WebhooksPage } from './webhooks.page';
@@ -1306,5 +1309,81 @@ describe('excerptText', () => {
     expect(excerptText('a\u0000b\u007fc\td\ne\r\nf')).toBe('abc\td\ne\nf');
     expect(excerptText(null)).toBe('');
     expect(excerptText('x'.repeat(5000))).toHaveLength(1024);
+  });
+});
+
+describe('SettingsPage: Organization tokens', () => {
+  type OrgPermission = Me['memberships'][number]['permissions'][number];
+
+  afterEach(() => localStorage.clear());
+
+  function setupOrgLinks(permissions: readonly OrgPermission[]): FakeServer {
+    const server = new FakeServer();
+    server.on('GET', '/api/v0/organizations', {
+      body: page([{ id: ORG_ID, key: 'default', name: 'Default', createdAt: '', updatedAt: '' }]),
+    });
+    server.on('GET', '/api/v0/system/info', {
+      body: { version: '0.1.0', edition: 'community', features: [], extensions: [] },
+    });
+    TestBed.configureTestingModule({
+      providers: [provideRouter([{ path: '**', children: [] }]), provideFakeServer(server)],
+    });
+    const base = me({ admin: false });
+    TestBed.inject(SessionStore).set({
+      ...base,
+      memberships: [
+        {
+          organizationId: ORG_ID,
+          organizationKey: 'default',
+          organizationName: 'Default',
+          role: permissions.includes('org.tokens.manage') ? 'admin' : 'member',
+          permissions: [...permissions],
+        },
+      ],
+    });
+    return server;
+  }
+
+  it('shows Organization tokens under Organization immediately after Members iff org.tokens.manage is granted', async () => {
+    setupOrgLinks(['org.members.read', 'org.tokens.manage', 'org.webhooks.manage']);
+    const allowed = TestBed.createComponent(SettingsPage);
+    await settle(allowed);
+    const allowedRoot = allowed.nativeElement as HTMLElement;
+    const orgGroup = [...allowedRoot.querySelectorAll('nav [role="group"]')].find(
+      (g) => g.querySelector('.nav-group-title')?.textContent?.trim() === 'Organization',
+    );
+    const orgLinks = [...(orgGroup?.querySelectorAll('a') ?? [])];
+    expect(orgLinks.map((a) => a.textContent?.trim())).toEqual([
+      'Members',
+      'Organization tokens',
+      'Webhooks',
+    ]);
+    expect(orgLinks[1]?.getAttribute('href')).toBe('/organization-tokens');
+
+    TestBed.resetTestingModule();
+    setupOrgLinks(['org.tokens.manage']);
+    const tokenManagerOnly = TestBed.createComponent(SettingsPage);
+    await settle(tokenManagerOnly);
+    const onlyGroup = [
+      ...(tokenManagerOnly.nativeElement as HTMLElement).querySelectorAll('nav [role="group"]'),
+    ].find((g) => g.querySelector('.nav-group-title')?.textContent?.trim() === 'Organization');
+    expect([...(onlyGroup?.querySelectorAll('a') ?? [])].map((a) => a.textContent?.trim())).toEqual(
+      ['Organization tokens'],
+    );
+
+    TestBed.resetTestingModule();
+    setupOrgLinks(['org.members.read', 'org.webhooks.manage']);
+    const noManage = TestBed.createComponent(SettingsPage);
+    await settle(noManage);
+    const allTexts = [...(noManage.nativeElement as HTMLElement).querySelectorAll('nav a')].map(
+      (a) => a.textContent?.trim(),
+    );
+    expect(allTexts).not.toContain('Organization tokens');
+  });
+
+  it('registers the organization-tokens route in settingsRoutes', () => {
+    const route = settingsRoutes.find((r) => r.path === 'organization-tokens');
+    expect(route).toBeDefined();
+    expect(route?.title).toBe('Organization tokens');
   });
 });
