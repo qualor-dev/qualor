@@ -45,6 +45,7 @@ const PAGES: Readonly<Record<string, () => Promise<{ default: string }>>> = {
   'test-protection': () => import('../../../../docs/guide/test-protection.md'),
   troubleshooting: () => import('../../../../docs/guide/troubleshooting.md'),
   'users-projects-tokens': () => import('../../../../docs/guide/users-projects-tokens.md'),
+  'visual-studio': () => import('../../../../docs/guide/visual-studio.md'),
   'vulnerability-database': () => import('../../../../docs/guide/vulnerability-database.md'),
   vscode: () => import('../../../../docs/guide/vscode.md'),
   'webhooks-and-api': () => import('../../../../docs/guide/webhooks-and-api.md'),

@@ -12,7 +12,8 @@ and triage decisions come with you: see [Migrating from SonarQube](#migrating-fr
 [GitLab CI/CD component](https://gitlab.com/qualor/qualor) ·
 [GitHub Action](https://github.com/qualor-dev/scan-action) ·
 [Azure Pipelines](docs/guide/azure-devops.md) ·
-[VS Code](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode)
+[VS Code](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode) ·
+[Visual Studio](https://marketplace.visualstudio.com/items?itemName=qualor.qualor-vs)
 
 Star the repository to find it again.
 
@@ -64,7 +65,7 @@ account needed.
 | [AI code review](#ai-review)                               | reviews of merge requests on your own model, with suggested changes; an AI assistant and an MCP server                                                                                                                                   | Community; automatic fix suggestions: Enterprise                            |
 | [Task check and test protection](docs/guide/task-check.md) | each merge request checked against its linked task, with the code and the test for every requirement; [test protection](docs/guide/test-protection.md) fails a change that switches off tests, silences findings or narrows the analysis | Community                                                                   |
 | [Dependency vulnerabilities](#dependency-vulnerabilities)  | main, chosen branches and releases re-checked against a fresh vulnerability database, with no new scan; merge requests that bump a vulnerable dependency; triage with VEX reasons                                                        | Community; exploited vulnerabilities, alerts, SBOM and VEX export: Business |
-| [Qualor for VS Code](#in-your-editor)                      | issues found while you type, and your server's issues, quality gate and AI assistant in the editor                                                                                                                                       | Community                                                                   |
+| [VS Code and Visual Studio](#in-your-editor)               | issues found while you type, and your server's issues, quality gate and AI assistant in the editor                                                                                                                                       | Community                                                                   |
 
 What each edition adds: [Editions](#editions).
 
@@ -209,6 +210,12 @@ Install it from the
 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode),
 or run `code --install-extension qualor.qualor-vscode`. VSCodium, Cursor and Windsurf install it from
 [Open VSX](https://open-vsx.org/extension/qualor/qualor-vscode). See [VS Code](docs/guide/vscode.md).
+
+[Qualor for Visual Studio](https://marketplace.visualstudio.com/items?itemName=qualor.qualor-vs)
+brings the same local checks, branch issues, quality gate and AI assistant to Visual Studio 2022
+and 2026 on Windows x64. Install it from the
+[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=qualor.qualor-vs) or
+under **Extensions → Manage Extensions**. See [Visual Studio](docs/guide/visual-studio.md).
 
 ## AI review
 

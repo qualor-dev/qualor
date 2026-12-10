@@ -35,51 +35,53 @@ guide of its own release, under **Docs** in the top bar (`/docs`, for signed-in 
 7. [Other CI systems and local scans](./other-ci.md): Jenkins, Bitbucket, any other CI, or a
    laptop.
 8. [VS Code](./vscode.md): your server's issues in the editor, and checks as you type and save.
-9. [Languages and analyzers](./languages-and-analyzers.md): what runs for each language, plus
-   secrets, dependencies, SARIF files and coverage.
-10. [Dependency licences](./dependency-licenses.md): each project's dependencies and their licences,
-   and a licence policy (Business and Enterprise).
-11. [Releases and versions](./releases.md): a version for each release tag, with its dependencies,
-   and which versions are tracked.
-12. [Dependency vulnerabilities](./dependency-vulnerabilities.md): the Vulnerabilities tab, what is
+9. [Visual Studio](./visual-studio.md): your server's issues in Visual Studio, and checks as you
+   type and save.
+10. [Languages and analyzers](./languages-and-analyzers.md): what runs for each language, plus
+    secrets, dependencies, SARIF files and coverage.
+11. [Dependency licences](./dependency-licenses.md): each project's dependencies and their licences,
+    and a licence policy (Business and Enterprise).
+12. [Releases and versions](./releases.md): a version for each release tag, with its dependencies,
+    and which versions are tracked.
+13. [Dependency vulnerabilities](./dependency-vulnerabilities.md): the Vulnerabilities tab, what is
     new, and triage with reasons.
-13. [SBOM upload](./sbom-upload.md): CycloneDX and SPDX files, such as an image's SBOM, as tracked
+14. [SBOM upload](./sbom-upload.md): CycloneDX and SPDX files, such as an image's SBOM, as tracked
     versions.
-14. [The vulnerability database](./vulnerability-database.md): the server's copy of Trivy's
+15. [The vulnerability database](./vulnerability-database.md): the server's copy of Trivy's
     database, its source, states and re-checks.
-15. [Configuration reference](./configuration.md): `qualor.yml` and environment variables.
-16. [Quality gates, profiles and issues](./quality-gates.md): metrics, new code, gates, profiles and
+16. [Configuration reference](./configuration.md): `qualor.yml` and environment variables.
+17. [Quality gates, profiles and issues](./quality-gates.md): metrics, new code, gates, profiles and
     issue statuses.
-17. [Test protection](./test-protection.md): a merge request that switches off tests, adds
+18. [Test protection](./test-protection.md): a merge request that switches off tests, adds
     suppressions or narrows the analysis fails the gate until a person accepts it.
-18. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
+19. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
     model.
-19. [AI review](./ai-review.md): a model reviews merge requests and answers replies.
-20. [Task check](./task-check.md): which requirements of the linked task a merge request implements
+20. [AI review](./ai-review.md): a model reviews merge requests and answers replies.
+21. [Task check](./task-check.md): which requirements of the linked task a merge request implements
     and tests.
-21. [Email](./email.md): the SMTP server, account emails, notifications and alerts.
-22. [CLI reference](./cli.md): commands, options and exit codes.
-23. [Migrating from SonarQube](./migrate-from-sonarqube.md): `qualor import sonarqube`.
-24. [Migrating from Dependency-Track](./migrate-from-dependency-track.md): move SBOM uploads to
+22. [Email](./email.md): the SMTP server, account emails, notifications and alerts.
+23. [CLI reference](./cli.md): commands, options and exit codes.
+24. [Migrating from SonarQube](./migrate-from-sonarqube.md): `qualor import sonarqube`.
+25. [Migrating from Dependency-Track](./migrate-from-dependency-track.md): move SBOM uploads to
     `qualor upload-sbom`.
-25. [Webhooks and REST API](./webhooks-and-api.md): events, signatures and the main endpoints.
-26. [Enterprise](./enterprise.md): what a licence key adds, and how to apply it.
-27. [Roles and the audit log](./roles-and-audit.md): roles, project access and the audit log.
-28. [Single sign-on and SCIM](./sso-and-scim.md): OIDC, SAML, group mapping and SCIM.
-29. [Compliance reports](./compliance-reports.md): OWASP Top 10, CWE Top 25, OWASP ASVS and PCI DSS
+26. [Webhooks and REST API](./webhooks-and-api.md): events, signatures and the main endpoints.
+27. [Enterprise](./enterprise.md): what a licence key adds, and how to apply it.
+28. [Roles and the audit log](./roles-and-audit.md): roles, project access and the audit log.
+29. [Single sign-on and SCIM](./sso-and-scim.md): OIDC, SAML, group mapping and SCIM.
+30. [Compliance reports](./compliance-reports.md): OWASP Top 10, CWE Top 25, OWASP ASVS and PCI DSS
     reports.
-30. [Portfolio reports](./portfolio.md): every project's quality and trends in one view.
-31. [Troubleshooting](./troubleshooting.md): common errors and their fixes.
-32. [AI prompts](./ai-prompts.md): prompts that let an AI agent roll Qualor out.
-33. [Telemetry](./telemetry.md): what the server sends, and how to turn it off.
-34. [The support bundle](./support-bundle.md): one zip of diagnostics, without secrets, for a
+31. [Portfolio reports](./portfolio.md): every project's quality and trends in one view.
+32. [Troubleshooting](./troubleshooting.md): common errors and their fixes.
+33. [AI prompts](./ai-prompts.md): prompts that let an AI agent roll Qualor out.
+34. [Telemetry](./telemetry.md): what the server sends, and how to turn it off.
+35. [The support bundle](./support-bundle.md): one zip of diagnostics, without secrets, for a
     support request.
-35. [MCP server for AI agents](./mcp.md): Claude Code, Cursor and other agents read the gate and
+36. [MCP server for AI agents](./mcp.md): Claude Code, Cursor and other agents read the gate and
     the issues.
-36. [Slack and Microsoft Teams](./chat-notifications.md): gate failures and a weekly security
+37. [Slack and Microsoft Teams](./chat-notifications.md): gate failures and a weekly security
     digest in a channel.
-37. [Jira](./jira.md): create Jira issues from findings, with their status and fix comments.
-38. [Fix merge requests](./fix-merge-requests.md): Qualor opens a merge request that bumps a
+38. [Jira](./jira.md): create Jira issues from findings, with their status and fix comments.
+39. [Fix merge requests](./fix-merge-requests.md): Qualor opens a merge request that bumps a
     vulnerable dependency, with the lockfile regenerated by your package manager.
 
 ## How Qualor works

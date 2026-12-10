@@ -180,6 +180,7 @@ for example when someone leaves or a laptop is lost.
 | To allow | Add to **Allowed apps** |
 |---|---|
 | The Qualor extension for VS Code | `https://qualor.dev/clients/vscode/` (a prefix: each installation has its own client id under it) |
+| The Qualor extension for Visual Studio | `https://qualor.dev/clients/vs/` (a prefix: each installation has its own client id under it) |
 
 With **Accept apps identified by a metadata URL (CIMD)** off, the extension registers itself
 instead, so it needs **Let apps register themselves** (dynamic registration) on. With both switches off, people use a
