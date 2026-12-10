@@ -318,6 +318,7 @@
                       BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
                       BorderThickness="1"
                       TreeViewItem.Expanded="OnIssueTreeItemExpanded"
+                      TreeViewItem.Collapsed="OnIssueTreeItemCollapsed"
                       MouseDoubleClick="OnIssuesTreeDoubleClick"
                       ContextMenuOpening="OnIssuesContextMenuOpening">
                 <TreeView.Resources>

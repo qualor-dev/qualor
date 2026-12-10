@@ -289,6 +289,7 @@ public partial class QualorToolWindowControl : UserControl
 
         if (vm.Welcome != IssuesWelcomeKind.None)
         {
+            _expandedGroupKeys.Clear();
             IssuesTree.ItemsSource = null;
             return;
         }
@@ -449,12 +450,29 @@ public partial class QualorToolWindowControl : UserControl
         }
 
         _expandedGroupKeys.Add(key);
-        if (groupNode.Group.IsLoaded || groupNode.Group.IsLoading || _extensionService is null)
+        if (groupNode.Group.IsLoaded ||
+            groupNode.Group.IsLoading ||
+            !string.IsNullOrWhiteSpace(groupNode.Group.ErrorMessage) ||
+            _extensionService is null)
         {
             return;
         }
 
         RunBackground(() => _extensionService.IssuesViewModel.ExpandGroupAsync(key), "qualor/issues/expand");
+    }
+
+    private void OnIssueTreeItemCollapsed(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not TreeViewItem item || item.DataContext is not IssueGroupNode groupNode)
+        {
+            return;
+        }
+
+        var key = groupNode.Group.Key;
+        if (!string.IsNullOrEmpty(key))
+        {
+            _expandedGroupKeys.Remove(key);
+        }
     }
 
     private void OnIssuesTreeDoubleClick(object sender, MouseButtonEventArgs e)

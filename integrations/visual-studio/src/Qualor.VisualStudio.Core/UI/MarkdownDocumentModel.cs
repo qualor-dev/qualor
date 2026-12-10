@@ -205,6 +205,7 @@ public sealed class MarkdownLineBreakInline : MarkdownInline
 public static class MarkdownDocumentModel
 {
     private const int MaxInputChars = 512 * 1024;
+    public const int MaxNestingDepth = 32;
 
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UsePipeTables()
@@ -227,8 +228,20 @@ public static class MarkdownDocumentModel
             });
         }
 
-        MdDocument parsed = Markdig.Markdown.Parse(markdown, Pipeline);
-        return new MarkdownDocument(ConvertBlocks(parsed));
+        MdDocument parsed;
+        try
+        {
+            parsed = Markdig.Markdown.Parse(markdown, Pipeline);
+        }
+        catch (ArgumentException)
+        {
+            return new MarkdownDocument(new MarkdownBlock[]
+            {
+                new MarkdownParagraphBlock(new MarkdownInline[] { new MarkdownTextInline(markdown) }),
+            });
+        }
+
+        return new MarkdownDocument(ConvertBlocks(parsed, depth: 0));
     }
 
     public static string? NormalizeSafeLinkUri(string? rawUrl)
@@ -272,19 +285,31 @@ public static class MarkdownDocumentModel
         return uri.AbsoluteUri;
     }
 
-    private static IReadOnlyList<MarkdownBlock> ConvertBlocks(IEnumerable<MdBlock> sourceBlocks)
+    private static IReadOnlyList<MarkdownBlock> ConvertBlocks(IEnumerable<MdBlock> sourceBlocks, int depth)
     {
         var result = new List<MarkdownBlock>();
+        if (depth >= MaxNestingDepth)
+        {
+            FlattenBlocksIterative(sourceBlocks, result);
+            return result;
+        }
+
         foreach (var block in sourceBlocks)
         {
-            ConvertBlockInto(block, result);
+            ConvertBlockInto(block, result, depth);
         }
 
         return result;
     }
 
-    private static void ConvertBlockInto(MdBlock block, List<MarkdownBlock> target)
+    private static void ConvertBlockInto(MdBlock block, List<MarkdownBlock> target, int depth)
     {
+        if (depth >= MaxNestingDepth)
+        {
+            FlattenBlocksIterative(new[] { block }, target);
+            return;
+        }
+
         switch (block)
         {
             case BlankLineBlock:
@@ -295,13 +320,13 @@ public static class MarkdownDocumentModel
             case HeadingBlock heading:
             {
                 var level = Math.Min(6, Math.Max(1, heading.Level));
-                target.Add(new MarkdownHeadingBlock(level, ConvertContainerInline(heading.Inline, insideLink: false)));
+                target.Add(new MarkdownHeadingBlock(level, ConvertContainerInline(heading.Inline, insideLink: false, depth)));
                 return;
             }
 
             case ParagraphBlock paragraph:
             {
-                var inlines = ConvertContainerInline(paragraph.Inline, insideLink: false);
+                var inlines = ConvertContainerInline(paragraph.Inline, insideLink: false, depth);
                 if (inlines.Count > 0)
                 {
                     target.Add(new MarkdownParagraphBlock(inlines));
@@ -325,7 +350,7 @@ public static class MarkdownDocumentModel
 
             case QuoteBlock quote:
             {
-                target.Add(new MarkdownQuoteBlock(ConvertBlocks(quote)));
+                target.Add(new MarkdownQuoteBlock(ConvertBlocks(quote, depth + 1)));
                 return;
             }
 
@@ -336,7 +361,7 @@ public static class MarkdownDocumentModel
                 {
                     if (child is ListItemBlock listItem)
                     {
-                        items.Add(new MarkdownListItem(ConvertBlocks(listItem)));
+                        items.Add(new MarkdownListItem(ConvertBlocks(listItem, depth + 1)));
                     }
                 }
 
@@ -375,7 +400,7 @@ public static class MarkdownDocumentModel
                     {
                         if (cellObj is TableCell cell)
                         {
-                            cells.Add(new MarkdownTableCell(FlattenContainerBlocksToInlines(cell)));
+                            cells.Add(new MarkdownTableCell(FlattenContainerBlocksToInlines(cell, depth + 1)));
                         }
                     }
 
@@ -409,7 +434,7 @@ public static class MarkdownDocumentModel
             {
                 foreach (var child in container)
                 {
-                    ConvertBlockInto(child, target);
+                    ConvertBlockInto(child, target, depth + 1);
                 }
 
                 return;
@@ -419,7 +444,7 @@ public static class MarkdownDocumentModel
             {
                 if (leaf.Inline is not null)
                 {
-                    var inlines = ConvertContainerInline(leaf.Inline, insideLink: false);
+                    var inlines = ConvertContainerInline(leaf.Inline, insideLink: false, depth);
                     if (inlines.Count > 0)
                     {
                         target.Add(new MarkdownParagraphBlock(inlines));
@@ -439,9 +464,94 @@ public static class MarkdownDocumentModel
         }
     }
 
-    private static IReadOnlyList<MarkdownInline> FlattenContainerBlocksToInlines(ContainerBlock container)
+    private static void FlattenBlocksIterative(IEnumerable<MdBlock> sourceBlocks, List<MarkdownBlock> target)
     {
-        var blocks = ConvertBlocks(container);
+        var stack = new Stack<MdBlock>();
+        PushBlocksReversed(stack, sourceBlocks);
+
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            switch (current)
+            {
+                case BlankLineBlock:
+                case LinkReferenceDefinitionGroup:
+                case LinkReferenceDefinition:
+                    break;
+
+                case FencedCodeBlock fenced:
+                {
+                    var language = string.IsNullOrWhiteSpace(fenced.Info) ? null : fenced.Info!.Trim();
+                    target.Add(new MarkdownCodeBlock(ExtractLinesText(fenced.Lines), language));
+                    break;
+                }
+
+                case CodeBlock code:
+                    target.Add(new MarkdownCodeBlock(ExtractLinesText(code.Lines), language: null));
+                    break;
+
+                case HtmlBlock html:
+                {
+                    var raw = ExtractLinesText(html.Lines);
+                    if (!string.IsNullOrEmpty(raw))
+                    {
+                        target.Add(new MarkdownParagraphBlock(new MarkdownInline[] { new MarkdownTextInline(raw) }));
+                    }
+
+                    break;
+                }
+
+                case ThematicBreakBlock:
+                    target.Add(new MarkdownThematicBreakBlock());
+                    break;
+
+                case ContainerBlock container:
+                    PushBlocksReversed(stack, container);
+                    break;
+
+                case LeafBlock leaf:
+                {
+                    if (leaf.Inline is not null)
+                    {
+                        var flatInlines = new List<MarkdownInline>();
+                        FlattenInlinesIterative(leaf.Inline, insideLink: false, flatInlines);
+                        if (flatInlines.Count > 0)
+                        {
+                            target.Add(new MarkdownParagraphBlock(flatInlines));
+                        }
+                    }
+                    else
+                    {
+                        var text = ExtractLinesText(leaf.Lines);
+                        if (!string.IsNullOrEmpty(text))
+                        {
+                            target.Add(new MarkdownParagraphBlock(new MarkdownInline[] { new MarkdownTextInline(text) }));
+                        }
+                    }
+
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void PushBlocksReversed(Stack<MdBlock> stack, IEnumerable<MdBlock> blocks)
+    {
+        var temp = new List<MdBlock>();
+        foreach (var b in blocks)
+        {
+            temp.Add(b);
+        }
+
+        for (var i = temp.Count - 1; i >= 0; i--)
+        {
+            stack.Push(temp[i]);
+        }
+    }
+
+    private static IReadOnlyList<MarkdownInline> FlattenContainerBlocksToInlines(ContainerBlock container, int depth)
+    {
+        var blocks = ConvertBlocks(container, depth);
         var inlines = new List<MarkdownInline>();
         for (var i = 0; i < blocks.Count; i++)
         {
@@ -467,7 +577,7 @@ public static class MarkdownDocumentModel
         return inlines;
     }
 
-    private static IReadOnlyList<MarkdownInline> ConvertContainerInline(ContainerInline? container, bool insideLink)
+    private static IReadOnlyList<MarkdownInline> ConvertContainerInline(ContainerInline? container, bool insideLink, int depth)
     {
         if (container is null)
         {
@@ -475,16 +585,28 @@ public static class MarkdownDocumentModel
         }
 
         var result = new List<MarkdownInline>();
+        if (depth >= MaxNestingDepth)
+        {
+            FlattenInlinesIterative(container, insideLink, result);
+            return result;
+        }
+
         for (var current = container.FirstChild; current is not null; current = current.NextSibling)
         {
-            ConvertInlineInto(current, insideLink, result);
+            ConvertInlineInto(current, insideLink, result, depth);
         }
 
         return result;
     }
 
-    private static void ConvertInlineInto(Inline inline, bool insideLink, List<MarkdownInline> target)
+    private static void ConvertInlineInto(Inline inline, bool insideLink, List<MarkdownInline> target, int depth)
     {
+        if (depth >= MaxNestingDepth)
+        {
+            FlattenSingleInlineIterative(inline, insideLink, target);
+            return;
+        }
+
         switch (inline)
         {
             case LiteralInline literal:
@@ -509,14 +631,14 @@ public static class MarkdownDocumentModel
                 var kind = emphasis.DelimiterChar == '~'
                     ? MarkdownEmphasisKind.Strikethrough
                     : (emphasis.DelimiterCount >= 2 ? MarkdownEmphasisKind.Bold : MarkdownEmphasisKind.Italic);
-                var children = ConvertContainerInline(emphasis, insideLink);
+                var children = ConvertContainerInline(emphasis, insideLink, depth + 1);
                 target.Add(new MarkdownEmphasisInline(kind, children));
                 return;
             }
 
             case LinkInline link:
             {
-                var children = ConvertContainerInline(link, insideLink: true);
+                var children = ConvertContainerInline(link, insideLink: true, depth + 1);
                 if (link.IsImage)
                 {
                     if (children.Count > 0)
@@ -593,9 +715,136 @@ public static class MarkdownDocumentModel
 
             case ContainerInline container:
             {
-                target.AddRange(ConvertContainerInline(container, insideLink));
+                target.AddRange(ConvertContainerInline(container, insideLink, depth + 1));
                 return;
             }
+        }
+    }
+
+    private static void FlattenInlinesIterative(ContainerInline root, bool insideLink, List<MarkdownInline> target)
+    {
+        var stack = new Stack<Inline>();
+        PushChildrenReversed(stack, root);
+        DrainInlineStack(stack, insideLink, target);
+    }
+
+    private static void FlattenSingleInlineIterative(Inline root, bool insideLink, List<MarkdownInline> target)
+    {
+        var stack = new Stack<Inline>();
+        stack.Push(root);
+        DrainInlineStack(stack, insideLink, target);
+    }
+
+    private static void DrainInlineStack(Stack<Inline> stack, bool insideLink, List<MarkdownInline> target)
+    {
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            switch (current)
+            {
+                case LiteralInline literal:
+                {
+                    var text = literal.Content.ToString();
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        target.Add(new MarkdownTextInline(text));
+                    }
+
+                    break;
+                }
+
+                case CodeInline code:
+                    target.Add(new MarkdownCodeInline(code.Content ?? string.Empty));
+                    break;
+
+                case HtmlInline htmlInline:
+                    if (!string.IsNullOrEmpty(htmlInline.Tag))
+                    {
+                        target.Add(new MarkdownTextInline(htmlInline.Tag));
+                    }
+
+                    break;
+
+                case HtmlEntityInline entityInline:
+                {
+                    var decoded = entityInline.Transcoded.ToString();
+                    if (!string.IsNullOrEmpty(decoded))
+                    {
+                        target.Add(new MarkdownTextInline(decoded));
+                    }
+
+                    break;
+                }
+
+                case LineBreakInline lineBreak:
+                    target.Add(new MarkdownLineBreakInline(lineBreak.IsHard));
+                    break;
+
+                case AutolinkInline autolink:
+                {
+                    var urlText = autolink.Url ?? string.Empty;
+                    var safeUri = insideLink ? null : NormalizeSafeLinkUri(urlText);
+                    if (safeUri is not null)
+                    {
+                        target.Add(new MarkdownLinkInline(safeUri, new MarkdownInline[] { new MarkdownTextInline(urlText) }));
+                    }
+                    else if (!string.IsNullOrEmpty(urlText))
+                    {
+                        target.Add(new MarkdownTextInline(urlText));
+                    }
+
+                    break;
+                }
+
+                case LinkInline link:
+                {
+                    var flatChildren = new List<MarkdownInline>();
+                    var childStack = new Stack<Inline>();
+                    PushChildrenReversed(childStack, link);
+                    DrainInlineStack(childStack, insideLink: true, flatChildren);
+
+                    if (link.IsImage)
+                    {
+                        if (flatChildren.Count > 0)
+                        {
+                            target.AddRange(flatChildren);
+                        }
+                        else if (!string.IsNullOrWhiteSpace(link.Title))
+                        {
+                            target.Add(new MarkdownTextInline(link.Title!));
+                        }
+
+                        break;
+                    }
+
+                    var safeUri = insideLink ? null : NormalizeSafeLinkUri(link.Url);
+                    if (safeUri is not null)
+                    {
+                        var label = flatChildren.Count > 0
+                            ? (IReadOnlyList<MarkdownInline>)flatChildren
+                            : new MarkdownInline[] { new MarkdownTextInline(safeUri) };
+                        target.Add(new MarkdownLinkInline(safeUri, label));
+                    }
+                    else
+                    {
+                        target.AddRange(flatChildren);
+                    }
+
+                    break;
+                }
+
+                case ContainerInline container:
+                    PushChildrenReversed(stack, container);
+                    break;
+            }
+        }
+    }
+
+    private static void PushChildrenReversed(Stack<Inline> stack, ContainerInline container)
+    {
+        for (var child = container.LastChild; child is not null; child = child.PreviousSibling)
+        {
+            stack.Push(child);
         }
     }
 

@@ -195,6 +195,99 @@ public sealed class MarkdownSanitizationTests
         Assert.Empty(CollectLinks(doc));
     }
 
+    [Theory]
+    [InlineData(100)]
+    [InlineData(250)]
+    public void Parse_BoundsDeeplyNestedBlockquotesListsAndEmphasis(int nesting)
+    {
+        var deepQuotes = string.Concat(Enumerable.Repeat("> ", nesting)) + "deep quote leaf";
+        var quoteDoc = MarkdownDocumentModel.Parse(deepQuotes);
+        Assert.NotEmpty(quoteDoc.Blocks);
+        Assert.True(MeasureMaxBlockDepth(quoteDoc.Blocks) <= MarkdownDocumentModel.MaxNestingDepth + 1);
+        Assert.Contains("deep quote leaf", FlattenBlocks(quoteDoc.Blocks), StringComparison.Ordinal);
+
+        var listBuilder = new StringBuilder();
+        for (var i = 0; i < nesting; i++)
+        {
+            listBuilder.Append(' ', i * 2).Append("- item ").Append(i).Append('\n');
+        }
+
+        var listDoc = MarkdownDocumentModel.Parse(listBuilder.ToString());
+        Assert.NotEmpty(listDoc.Blocks);
+        Assert.True(MeasureMaxBlockDepth(listDoc.Blocks) <= MarkdownDocumentModel.MaxNestingDepth + 1);
+        Assert.Contains($"item {nesting - 1}", FlattenBlocks(listDoc.Blocks), StringComparison.Ordinal);
+
+        var deepEmphasis = string.Concat(Enumerable.Repeat("*", nesting))
+            + "emphasized leaf"
+            + string.Concat(Enumerable.Repeat("*", nesting));
+        var emphasisDoc = MarkdownDocumentModel.Parse(deepEmphasis);
+        Assert.NotEmpty(emphasisDoc.Blocks);
+        Assert.True(MeasureMaxInlineDepth(emphasisDoc.Blocks) <= MarkdownDocumentModel.MaxNestingDepth + 1);
+        Assert.Contains("emphasized leaf", FlattenBlocks(emphasisDoc.Blocks), StringComparison.Ordinal);
+    }
+
+    private static int MeasureMaxBlockDepth(IEnumerable<MarkdownBlock> blocks)
+    {
+        var max = 0;
+        foreach (var block in blocks)
+        {
+            var depth = block switch
+            {
+                MarkdownQuoteBlock q => 1 + MeasureMaxBlockDepth(q.Blocks),
+                MarkdownListBlock l => 1 + (l.Items.Count == 0 ? 0 : l.Items.Max(i => MeasureMaxBlockDepth(i.Blocks))),
+                _ => 1,
+            };
+            if (depth > max)
+            {
+                max = depth;
+            }
+        }
+
+        return max;
+    }
+
+    private static int MeasureMaxInlineDepth(IEnumerable<MarkdownBlock> blocks)
+    {
+        var max = 0;
+        foreach (var block in blocks)
+        {
+            var depth = block switch
+            {
+                MarkdownHeadingBlock h => MeasureInlines(h.Inlines),
+                MarkdownParagraphBlock p => MeasureInlines(p.Inlines),
+                MarkdownQuoteBlock q => MeasureMaxInlineDepth(q.Blocks),
+                MarkdownListBlock l => l.Items.Count == 0 ? 0 : l.Items.Max(i => MeasureMaxInlineDepth(i.Blocks)),
+                _ => 0,
+            };
+            if (depth > max)
+            {
+                max = depth;
+            }
+        }
+
+        return max;
+
+        static int MeasureInlines(IEnumerable<MarkdownInline> inlines)
+        {
+            var innerMax = 0;
+            foreach (var inline in inlines)
+            {
+                var d = inline switch
+                {
+                    MarkdownEmphasisInline e => 1 + MeasureInlines(e.Inlines),
+                    MarkdownLinkInline l => 1 + MeasureInlines(l.Inlines),
+                    _ => 1,
+                };
+                if (d > innerMax)
+                {
+                    innerMax = d;
+                }
+            }
+
+            return innerMax;
+        }
+    }
+
     private static IReadOnlyList<MarkdownLinkInline> CollectLinks(MarkdownDocument doc)
     {
         var links = new List<MarkdownLinkInline>();

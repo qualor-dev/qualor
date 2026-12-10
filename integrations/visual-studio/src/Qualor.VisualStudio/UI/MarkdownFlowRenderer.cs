@@ -39,7 +39,7 @@ public static class MarkdownFlowRenderer
 
         foreach (var block in document.Blocks)
         {
-            var rendered = RenderBlock(block);
+            var rendered = RenderBlock(block, depth: 0);
             if (rendered is not null)
             {
                 flowDoc.Blocks.Add(rendered);
@@ -79,37 +79,123 @@ public static class MarkdownFlowRenderer
         }
     }
 
-    private static Block? RenderBlock(MarkdownBlock block)
+    private static Block? RenderBlock(MarkdownBlock block, int depth)
     {
+        if (depth >= MarkdownDocumentModel.MaxNestingDepth)
+        {
+            return RenderFlattenedBlockIterative(block);
+        }
+
         switch (block)
         {
             case MarkdownHeadingBlock heading:
-                return RenderHeading(heading);
+                return RenderHeading(heading, depth);
 
             case MarkdownParagraphBlock paragraph:
-                return RenderParagraph(paragraph);
+                return RenderParagraph(paragraph, depth);
 
             case MarkdownCodeBlock code:
                 return RenderCodeBlock(code);
 
             case MarkdownQuoteBlock quote:
-                return RenderQuoteBlock(quote);
+                return RenderQuoteBlock(quote, depth);
 
             case MarkdownListBlock list:
-                return RenderListBlock(list);
+                return RenderListBlock(list, depth);
 
             case MarkdownThematicBreakBlock:
                 return RenderThematicBreak();
 
             case MarkdownTableBlock table:
-                return RenderTableBlock(table);
+                return RenderTableBlock(table, depth);
 
             default:
                 return null;
         }
     }
 
-    private static Paragraph RenderHeading(MarkdownHeadingBlock heading)
+    private static Block? RenderFlattenedBlockIterative(MarkdownBlock rootBlock)
+    {
+        var section = new Section
+        {
+            Margin = new Thickness(0),
+            Padding = new Thickness(0),
+        };
+        var stack = new Stack<MarkdownBlock>();
+        stack.Push(rootBlock);
+
+        while (stack.Count > 0)
+        {
+            switch (stack.Pop())
+            {
+                case MarkdownHeadingBlock heading:
+                    section.Blocks.Add(RenderFlatParagraph(heading.Inlines));
+                    break;
+
+                case MarkdownParagraphBlock paragraph:
+                    section.Blocks.Add(RenderFlatParagraph(paragraph.Inlines));
+                    break;
+
+                case MarkdownCodeBlock code:
+                    section.Blocks.Add(RenderCodeBlock(code));
+                    break;
+
+                case MarkdownThematicBreakBlock:
+                    section.Blocks.Add(RenderThematicBreak());
+                    break;
+
+                case MarkdownQuoteBlock quote:
+                    for (var i = quote.Blocks.Count - 1; i >= 0; i--)
+                    {
+                        stack.Push(quote.Blocks[i]);
+                    }
+
+                    break;
+
+                case MarkdownListBlock list:
+                    for (var i = list.Items.Count - 1; i >= 0; i--)
+                    {
+                        var itemBlocks = list.Items[i].Blocks;
+                        for (var j = itemBlocks.Count - 1; j >= 0; j--)
+                        {
+                            stack.Push(itemBlocks[j]);
+                        }
+                    }
+
+                    break;
+
+                case MarkdownTableBlock table:
+                    for (var r = table.BodyRows.Count - 1; r >= 0; r--)
+                    {
+                        foreach (var cell in table.BodyRows[r].Cells)
+                        {
+                            section.Blocks.Add(RenderFlatParagraph(cell.Inlines));
+                        }
+                    }
+
+                    for (var r = table.HeaderRows.Count - 1; r >= 0; r--)
+                    {
+                        foreach (var cell in table.HeaderRows[r].Cells)
+                        {
+                            section.Blocks.Add(RenderFlatParagraph(cell.Inlines));
+                        }
+                    }
+
+                    break;
+            }
+        }
+
+        return section.Blocks.Count > 0 ? section : null;
+    }
+
+    private static Paragraph RenderFlatParagraph(IReadOnlyList<MarkdownInline> inlines)
+    {
+        var p = new Paragraph { Margin = new Thickness(0, 0, 0, 8) };
+        AppendInlinesFlattenedIterative(p.Inlines, inlines);
+        return p;
+    }
+
+    private static Paragraph RenderHeading(MarkdownHeadingBlock heading, int depth)
     {
         var fontSize = heading.Level switch
         {
@@ -134,17 +220,17 @@ public static class MarkdownFlowRenderer
             p.SetResourceReference(Block.BorderBrushProperty, VsBrushes.PanelSeparatorKey);
         }
 
-        AppendInlines(p.Inlines, heading.Inlines);
+        AppendInlines(p.Inlines, heading.Inlines, depth);
         return p;
     }
 
-    private static Paragraph RenderParagraph(MarkdownParagraphBlock paragraph)
+    private static Paragraph RenderParagraph(MarkdownParagraphBlock paragraph, int depth)
     {
         var p = new Paragraph
         {
             Margin = new Thickness(0, 0, 0, 8),
         };
-        AppendInlines(p.Inlines, paragraph.Inlines);
+        AppendInlines(p.Inlines, paragraph.Inlines, depth);
         return p;
     }
 
@@ -163,7 +249,7 @@ public static class MarkdownFlowRenderer
         return p;
     }
 
-    private static Section RenderQuoteBlock(MarkdownQuoteBlock quote)
+    private static Section RenderQuoteBlock(MarkdownQuoteBlock quote, int depth)
     {
         var section = new Section
         {
@@ -176,7 +262,7 @@ public static class MarkdownFlowRenderer
 
         foreach (var child in quote.Blocks)
         {
-            var rendered = RenderBlock(child);
+            var rendered = RenderBlock(child, depth + 1);
             if (rendered is not null)
             {
                 section.Blocks.Add(rendered);
@@ -186,7 +272,7 @@ public static class MarkdownFlowRenderer
         return section;
     }
 
-    private static List RenderListBlock(MarkdownListBlock list)
+    private static List RenderListBlock(MarkdownListBlock list, int depth)
     {
         var wpfList = new List
         {
@@ -201,7 +287,7 @@ public static class MarkdownFlowRenderer
             var wpfItem = new ListItem();
             foreach (var child in item.Blocks)
             {
-                var rendered = RenderBlock(child);
+                var rendered = RenderBlock(child, depth + 1);
                 if (rendered is not null)
                 {
                     if (rendered is Paragraph p)
@@ -230,7 +316,7 @@ public static class MarkdownFlowRenderer
         return new BlockUIContainer(separator);
     }
 
-    private static Table RenderTableBlock(MarkdownTableBlock table)
+    private static Table RenderTableBlock(MarkdownTableBlock table, int depth)
     {
         var wpfTable = new Table
         {
@@ -261,7 +347,7 @@ public static class MarkdownFlowRenderer
             var headerGroup = new TableRowGroup { FontWeight = FontWeights.SemiBold };
             foreach (var row in table.HeaderRows)
             {
-                headerGroup.Rows.Add(RenderTableRow(row, isHeader: true));
+                headerGroup.Rows.Add(RenderTableRow(row, isHeader: true, depth + 1));
             }
 
             wpfTable.RowGroups.Add(headerGroup);
@@ -272,7 +358,7 @@ public static class MarkdownFlowRenderer
             var bodyGroup = new TableRowGroup();
             foreach (var row in table.BodyRows)
             {
-                bodyGroup.Rows.Add(RenderTableRow(row, isHeader: false));
+                bodyGroup.Rows.Add(RenderTableRow(row, isHeader: false, depth + 1));
             }
 
             wpfTable.RowGroups.Add(bodyGroup);
@@ -281,7 +367,7 @@ public static class MarkdownFlowRenderer
         return wpfTable;
     }
 
-    private static TableRow RenderTableRow(MarkdownTableRow row, bool isHeader)
+    private static TableRow RenderTableRow(MarkdownTableRow row, bool isHeader, int depth)
     {
         var wpfRow = new TableRow();
         if (isHeader)
@@ -292,7 +378,7 @@ public static class MarkdownFlowRenderer
         foreach (var cell in row.Cells)
         {
             var p = new Paragraph { Margin = new Thickness(0) };
-            AppendInlines(p.Inlines, cell.Inlines);
+            AppendInlines(p.Inlines, cell.Inlines, depth);
             var wpfCell = new TableCell(p)
             {
                 Padding = new Thickness(8, 5, 8, 5),
@@ -305,11 +391,17 @@ public static class MarkdownFlowRenderer
         return wpfRow;
     }
 
-    private static void AppendInlines(InlineCollection target, IReadOnlyList<MarkdownInline> inlines)
+    private static void AppendInlines(InlineCollection target, IReadOnlyList<MarkdownInline> inlines, int depth)
     {
+        if (depth >= MarkdownDocumentModel.MaxNestingDepth)
+        {
+            AppendInlinesFlattenedIterative(target, inlines);
+            return;
+        }
+
         foreach (var inline in inlines)
         {
-            var rendered = RenderInline(inline);
+            var rendered = RenderInline(inline, depth);
             if (rendered is not null)
             {
                 target.Add(rendered);
@@ -317,8 +409,58 @@ public static class MarkdownFlowRenderer
         }
     }
 
-    private static Inline? RenderInline(MarkdownInline inline)
+    private static void AppendInlinesFlattenedIterative(InlineCollection target, IReadOnlyList<MarkdownInline> inlines)
     {
+        var stack = new Stack<MarkdownInline>();
+        for (var i = inlines.Count - 1; i >= 0; i--)
+        {
+            stack.Push(inlines[i]);
+        }
+
+        while (stack.Count > 0)
+        {
+            switch (stack.Pop())
+            {
+                case MarkdownTextInline text:
+                    target.Add(new Run(text.Text));
+                    break;
+
+                case MarkdownCodeInline code:
+                    target.Add(new Run(code.Code));
+                    break;
+
+                case MarkdownLineBreakInline lineBreak:
+                    target.Add(lineBreak.IsHard ? new LineBreak() : new Run(" "));
+                    break;
+
+                case MarkdownEmphasisInline emphasis:
+                    for (var i = emphasis.Inlines.Count - 1; i >= 0; i--)
+                    {
+                        stack.Push(emphasis.Inlines[i]);
+                    }
+
+                    break;
+
+                case MarkdownLinkInline link:
+                    for (var i = link.Inlines.Count - 1; i >= 0; i--)
+                    {
+                        stack.Push(link.Inlines[i]);
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    private static Inline? RenderInline(MarkdownInline inline, int depth)
+    {
+        if (depth >= MarkdownDocumentModel.MaxNestingDepth)
+        {
+            var span = new Span();
+            AppendInlinesFlattenedIterative(span.Inlines, new[] { inline });
+            return span;
+        }
+
         switch (inline)
         {
             case MarkdownTextInline text:
@@ -344,7 +486,7 @@ public static class MarkdownFlowRenderer
                     MarkdownEmphasisKind.Strikethrough => new Span { TextDecorations = TextDecorations.Strikethrough },
                     _ => new Span(),
                 };
-                AppendInlines(span.Inlines, emphasis.Inlines);
+                AppendInlines(span.Inlines, emphasis.Inlines, depth + 1);
                 return span;
             }
 
@@ -354,7 +496,7 @@ public static class MarkdownFlowRenderer
                 if (safeUri is null)
                 {
                     var fallback = new Span();
-                    AppendInlines(fallback.Inlines, link.Inlines);
+                    AppendInlines(fallback.Inlines, link.Inlines, depth + 1);
                     return fallback;
                 }
 
@@ -365,7 +507,7 @@ public static class MarkdownFlowRenderer
                 };
                 hyperlink.SetResourceReference(TextElement.ForegroundProperty, VsBrushes.ControlLinkTextKey);
                 hyperlink.RequestNavigate += OnHyperlinkRequestNavigate;
-                AppendInlines(hyperlink.Inlines, link.Inlines);
+                AppendInlines(hyperlink.Inlines, link.Inlines, depth + 1);
                 return hyperlink;
             }
 

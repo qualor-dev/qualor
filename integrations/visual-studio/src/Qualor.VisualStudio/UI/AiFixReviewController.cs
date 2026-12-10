@@ -192,7 +192,7 @@ internal sealed class AiFixReviewController
             }
 
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-            await ApplyFixToBufferOnUiThreadAsync(textBuffer, result.Fix).ConfigureAwait(true);
+            await ApplyFixToBufferOnUiThreadAsync(filePath!, result.Fix).ConfigureAwait(true);
         }
         finally
         {
@@ -263,9 +263,18 @@ internal sealed class AiFixReviewController
         }
     }
 
-    private async Task ApplyFixToBufferOnUiThreadAsync(ITextBuffer textBuffer, AiFix fix)
+    private async Task ApplyFixToBufferOnUiThreadAsync(string filePath, AiFix fix)
     {
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+
+        var textBuffer = OpenAndGetTextBufferOnUiThread(filePath);
+        if (textBuffer is null)
+        {
+            await _extensionService.UiActions
+                .ShowErrorAsync("Could not access the Visual Studio editor buffer for this file.")
+                .ConfigureAwait(false);
+            return;
+        }
 
         var snapshot = textBuffer.CurrentSnapshot;
         var liveText = snapshot.GetText();
@@ -497,9 +506,19 @@ internal sealed class AiFixReviewController
 
         public async Task<bool> WaitForDecisionAsync(CancellationToken cancellationToken)
         {
-            using var reg = cancellationToken.Register(RequestDismiss);
+            if (cancellationToken.IsCancellationRequested || _decided)
+            {
+                return false;
+            }
 
             Show();
+            if (cancellationToken.IsCancellationRequested || _decided)
+            {
+                Finish(apply: false);
+                return false;
+            }
+
+            using var reg = cancellationToken.Register(RequestDismiss);
             return await _tcs.Task.ConfigureAwait(true);
         }
 
