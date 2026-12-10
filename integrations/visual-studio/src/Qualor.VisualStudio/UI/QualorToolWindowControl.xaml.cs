@@ -28,6 +28,9 @@ public partial class QualorToolWindowControl : UserControl
     private IQualorExtensionService? _extensionService;
     private bool _subscribed;
     private IssueRowItem? _contextIssueRow;
+    private int _connectionRefreshQueued;
+    private int _issuesRefreshQueued;
+    private int _localChecksRefreshQueued;
 
     public QualorToolWindowControl()
     {
@@ -93,29 +96,79 @@ public partial class QualorToolWindowControl : UserControl
         _subscribed = false;
     }
 
-    private void OnConnectionChanged(object? sender, EventArgs e) =>
-        RunOnUiThread(RefreshConnectionSection);
-
-    private void OnIssuesChanged(object? sender, EventArgs e) =>
-        RunOnUiThread(RefreshIssuesSection);
-
-    private void OnLocalChecksChanged(object? sender, EventArgs e) =>
-        RunOnUiThread(RefreshLocalChecksSection);
-
-    private void RunOnUiThread(Action action)
+    private void OnConnectionChanged(object? sender, EventArgs e)
     {
-        if (Dispatcher.CheckAccess())
+        if (Interlocked.Exchange(ref _connectionRefreshQueued, 1) != 0)
         {
-            action();
             return;
         }
 
+        PostDeferredUiRefresh(() =>
+        {
+            Volatile.Write(ref _connectionRefreshQueued, 0);
+            RefreshConnectionSection();
+        }, () => Volatile.Write(ref _connectionRefreshQueued, 0));
+    }
+
+    private void OnIssuesChanged(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _issuesRefreshQueued, 1) != 0)
+        {
+            return;
+        }
+
+        PostDeferredUiRefresh(() =>
+        {
+            Volatile.Write(ref _issuesRefreshQueued, 0);
+            RefreshIssuesSection();
+        }, () => Volatile.Write(ref _issuesRefreshQueued, 0));
+    }
+
+    private void OnLocalChecksChanged(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _localChecksRefreshQueued, 1) != 0)
+        {
+            return;
+        }
+
+        PostDeferredUiRefresh(() =>
+        {
+            Volatile.Write(ref _localChecksRefreshQueued, 0);
+            RefreshLocalChecksSection();
+        }, () => Volatile.Write(ref _localChecksRefreshQueued, 0));
+    }
+
+    private void PostDeferredUiRefresh(Action action, Action onSkipped)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            onSkipped();
+            return;
+        }
+
+        // Always yield off the current call stack before switching back to the UI thread so
+        // ItemsSource updates never re-enter WPF's ItemContainerGenerator.StartAt when
+        // TreeViewItem.Expanded fires synchronously during content generation.
         var jtf = (_extensionService as QualorExtensionService)?.TaskFactory
             ?? ThreadHelper.JoinableTaskFactory;
         jtf.RunAsync(async () =>
         {
-            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            action();
+            try
+            {
+                await TaskScheduler.Default;
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                {
+                    onSkipped();
+                    return;
+                }
+
+                action();
+            }
+            catch
+            {
+                onSkipped();
+            }
         }).FileAndForget("qualor/toolWindow/uiRefresh");
     }
 
@@ -123,7 +176,7 @@ public partial class QualorToolWindowControl : UserControl
     {
         if (!Dispatcher.CheckAccess())
         {
-            RunOnUiThread(RefreshAllSections);
+            PostDeferredUiRefresh(RefreshAllSections, static () => { });
             return;
         }
 
@@ -786,6 +839,7 @@ public partial class QualorToolWindowControl : UserControl
         {
             try
             {
+                await TaskScheduler.Default;
                 await action().ConfigureAwait(false);
             }
             catch (OperationCanceledException)
