@@ -85,6 +85,18 @@ describe('vscodeVsixProblems', () => {
     ).toContain('extension/engines/ast-grep.exe is not signed (no Authenticode certificate table)');
     expect(
       problems('win32-x64', (f) => {
+        f.files.set(`${E}engines/libgmp-10.dll`, peHeader(false));
+      }),
+    ).toContain(
+      'extension/engines/libgmp-10.dll is not signed (no Authenticode certificate table)',
+    );
+    expect(
+      problems('win32-x64', (f) => {
+        f.files.delete(`${E}engines/libgmp-10.dll`);
+      }),
+    ).toContain('no extension/engines/libgmp-10.dll in it');
+    expect(
+      problems('win32-x64', (f) => {
         f.files.set(`${E}engines/sonarjs/node_modules/x/a.node`, peHeader(true));
       }),
     ).toContain(

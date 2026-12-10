@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { installShText } from '../../cli/test/install-pins';
 import { parseVersion } from '../release/version';
-import { type PinnedEngine, editorPins } from './pins';
+import { OPENGREP_WINDOWS_DLLS, type PinnedEngine, editorPins } from './pins';
 import {
   TARGET_FORMAT,
   VSCODE_EXTENSION_ID,
@@ -62,6 +62,14 @@ describe('editor engine pins', () => {
       expect(pins['ast-grep'].sha256).toBe(variable(`AST_GREP_SHA256_${a.suffix}`));
       expect(pins['ast-grep'].member).toBe('ast-grep');
     }
+  });
+
+  it('gives win32-x64 the native opengrep-core zip and its companion DLLs', () => {
+    const pins = editorPins(text, 'win32-x64');
+    expect(pins.opengrep.asset).toBe('opengrep-core_windows_x86.zip');
+    expect(pins.opengrep.member).toBe('opengrep-core.exe');
+    expect(pins.opengrep.companions).toEqual(OPENGREP_WINDOWS_DLLS);
+    expect(pins.opengrep.sha256).toBe(variable('OPENGREP_SHA256_WINDOWS_X64'));
   });
 
   it('gives every target its own asset and SHA-256', () => {

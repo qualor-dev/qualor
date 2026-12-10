@@ -19,11 +19,11 @@ SPOTBUGS_SHA256=72bc0d4edd686e462c0f71f42a049b27bf4da6708797ff7b2b56dd202714b4e5
 OPENGREP_VERSION=1.30.0
 OPENGREP_SHA256_X64=35779bdd72e92129c8df2a77f0c55e8c08356801ea92591ef32108d6b28d564c
 OPENGREP_SHA256_ARM64=a5d5a4a58ba5d46ff51e921663da1c2bba38f4b03987f4aeec87f16c6ad3ecae
-# The VS Code extension's platform VSIX files (tools/vscode/pins.ts) bundle these release assets for
-# Windows x64 and macOS; this script never installs them.
+# The VS Code and Visual Studio extensions (tools/vscode/pins.ts) bundle these release assets for
+# Windows x64 (`opengrep-core_windows_x86.zip`, native core + DLLs) and macOS; this script never installs them.
 OPENGREP_SHA256_DARWIN_ARM64=0f5bc3dec09d995c61331a4017b856ede508f90d95b018d95f1dc6166be89fdd
 OPENGREP_SHA256_DARWIN_X64=650772a849a2986880982b7dea0371f96a75d354de95f94e8c1a2e6f8f6262d1
-OPENGREP_SHA256_WINDOWS_X64=b5cf4f8fe9f44e030aab2d579d96bd395c139db1f1ba66633676ff4d5ebc7c39
+OPENGREP_SHA256_WINDOWS_X64=d21382af5eb1a99c637af08abc1e45ff0d35f7e749c66f12534207479abc780f
 GITLEAKS_VERSION=8.30.1
 GITLEAKS_SHA256_X64=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 GITLEAKS_SHA256_ARM64=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080

@@ -21,6 +21,8 @@ import { fileLines, normalizeCaptures } from './normalize';
 import { deadProxyEnv } from './offline';
 import {
   createQualorAnalyzer,
+  hasYamlAliases,
+  isNativeOpengrepCore,
   loadQualorPack,
   opengrepJobs,
   QUALOR_LANGUAGES,
@@ -1686,5 +1688,102 @@ describe("qualor with Qualor's Roslyn taint engine under qualor dotnet end (6B-C
         },
       ],
     });
+  });
+});
+
+describe('native opengrep-core YAML alias expansion and warm-up skip', () => {
+  const ALIASED_RULE = [
+    'x-shared: &shared',
+    '  - pattern: eval($X)',
+    'rules:',
+    '  - id: python.aliased',
+    '    languages: [python]',
+    '    severity: ERROR',
+    '    message: bad',
+    '    pattern-either: *shared',
+    '',
+  ].join('\n');
+
+  const PLAIN_RULE = [
+    'rules:',
+    '  - id: js.plain',
+    '    languages: [javascript]',
+    '    severity: ERROR',
+    '    message: plain',
+    '    pattern: eval($X)',
+    '',
+  ].join('\n');
+
+  it('detects native opengrep-core by its companion libgmp-10.dll and detects YAML aliases', () => {
+    const dir = tmp();
+    const bin = path.join(dir, 'opengrep.exe');
+    writeFileSync(bin, '');
+    expect(isNativeOpengrepCore(bin)).toBe(false);
+    writeFileSync(path.join(dir, 'libgmp-10.dll'), '');
+    expect(isNativeOpengrepCore(bin)).toBe(true);
+
+    expect(hasYamlAliases(ALIASED_RULE)).toBe(true);
+    expect(hasYamlAliases('a:\n  <<: *base\n')).toBe(true);
+    expect(hasYamlAliases(PLAIN_RULE)).toBe(false);
+  });
+
+  it('expands YAML aliases into workDir for native opengrep-core and skips warmOpengrep', async () => {
+    const binDir = tmp();
+    const bin = path.join(binDir, 'opengrep.exe');
+    writeFileSync(bin, '');
+    writeFileSync(path.join(binDir, 'libgmp-10.dll'), '');
+
+    const pack = writePack(tmp(), { [RULE]: ALIASED_RULE, [JS_RULE]: PLAIN_RULE });
+    const root = tmp();
+    const execCalls: string[][] = [];
+    const base = context(root, {
+      files: [scopeFile(root, 'app.py', 'python'), scopeFile(root, 'app.js', 'javascript')],
+      binaries: { opengrep: bin },
+    });
+    const ctx: AnalyzerContext = {
+      ...base,
+      exec: async (cmd, args) => {
+        execCalls.push([cmd, ...args]);
+        return { exitCode: 0, stdout: '1.30.0\n', stderr: '', timedOut: false, durationMs: 0 };
+      },
+    };
+
+    // File-subset mode (editor): aliased rule rewritten into workDir, plain rule kept in place.
+    const filePrep = await createQualorAnalyzer({
+      defaultDir: pack,
+      ruleSubset: 'file-languages',
+    }).prepare(ctx);
+    expect(execCalls).toEqual([]);
+    if (!('run' in filePrep)) throw new Error('expected run');
+    const fileConfigs = filePrep.run.args.flatMap((a, i, all) =>
+      all[i - 1] === '--config' ? [a] : [],
+    );
+    expect(fileConfigs).toHaveLength(2);
+    const pyCfg = fileConfigs.find((c) => c.endsWith('sql-injection.yml'))!;
+    const jsCfg = fileConfigs.find((c) => c.endsWith('xss.yml'))!;
+    expect(pyCfg.startsWith(ctx.workDir)).toBe(true);
+    expect(jsCfg).toBe(path.join(pack, ...JS_RULE.split('/')));
+    const expanded = readFileSync(pyCfg, 'utf8');
+    expect(expanded).not.toContain('*shared');
+    expect(expanded).toContain('eval($X)');
+    // Original pack rule stays untouched.
+    expect(readFileSync(path.join(pack, ...RULE.split('/')), 'utf8')).toBe(ALIASED_RULE);
+
+    // Directory mode (full scan): rules directory mirrored into workDir with aliases expanded.
+    const dirPrep = await createQualorAnalyzer({ defaultDir: pack, ruleSubset: 'all' }).prepare(
+      ctx,
+    );
+    if (!('run' in dirPrep)) throw new Error('expected run');
+    const dirConfigs = dirPrep.run.args.flatMap((a, i, all) =>
+      all[i - 1] === '--config' ? [a] : [],
+    );
+    expect(dirConfigs).toHaveLength(1);
+    expect(dirConfigs[0]!.startsWith(ctx.workDir)).toBe(true);
+    const expandedInDir = readFileSync(
+      path.join(dirConfigs[0]!, 'python', 'sql', 'sql-injection.yml'),
+      'utf8',
+    );
+    expect(expandedInDir).not.toContain('*shared');
+    expect(expandedInDir).toContain('eval($X)');
   });
 });

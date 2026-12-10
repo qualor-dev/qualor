@@ -53,7 +53,7 @@ describe('the copyleft parts of the OpenGrep release binaries (OPENGREP_BUNDLED)
         'gmp-6.3.0-homebrew.rb',
       ]);
     }
-    expect(names('win32-x64')).toEqual(['GMP', 'certifi']);
+    expect(names('win32-x64')).toEqual(['GMP']);
     expect(OPENGREP_BUNDLED['win32-x64'][0]?.sourceFiles).toEqual([
       'gmp-6.3.0.tar.xz',
       'mingw64-x86_64-gmp-6.3.0-1-src.tar.zst',

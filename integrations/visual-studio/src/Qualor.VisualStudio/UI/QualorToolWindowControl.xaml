@@ -490,12 +490,12 @@
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
                                             <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
 
                                         <Border Grid.Column="0"
                                                 Padding="5,1"
-                                                Margin="0,0,6,0"
+                                                Margin="0,1,6,0"
+                                                VerticalAlignment="Top"
                                                 CornerRadius="2"
                                                 Background="{DynamicResource {x:Static shell:VsBrushes.ToolWindowBackgroundKey}}"
                                                 BorderBrush="{DynamicResource {x:Static shell:VsBrushes.PanelBorderKey}}"
@@ -506,18 +506,16 @@
                                                        Foreground="{DynamicResource {x:Static shell:VsBrushes.ToolWindowTextKey}}" />
                                         </Border>
 
-                                        <TextBlock Grid.Column="1"
-                                                   Text="{Binding Label}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" />
-
-                                        <TextBlock Grid.Column="2"
-                                                   Text="{Binding Description}"
-                                                   Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
-                                                   FontSize="11"
-                                                   Margin="8,0,0,0"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis" />
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Label}"
+                                                       FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Description}"
+                                                       Foreground="{DynamicResource {x:Static shell:VsBrushes.GrayTextKey}}"
+                                                       FontSize="11"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,1,0,0" />
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
                             </DataTemplate>

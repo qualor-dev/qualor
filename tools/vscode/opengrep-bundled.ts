@@ -74,9 +74,8 @@ export const OPENGREP_BUNDLED: Record<VsixTarget, readonly BundledPart[]> = {
       name: GMP,
       version: GMP_VERSION,
       licence: GMP_LICENCE,
-      how: "libgmp-10.dll beside opengrep-core.exe, from Cygwin's mingw64-x86_64-gmp 6.3.0-1",
+      how: "libgmp-10.dll beside opengrep.exe, from Cygwin's mingw64-x86_64-gmp 6.3.0-1",
       sourceFiles: ['gmp-6.3.0.tar.xz', 'mingw64-x86_64-gmp-6.3.0-1-src.tar.zst'],
     },
-    certifi,
   ],
 };

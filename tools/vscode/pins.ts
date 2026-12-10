@@ -2,6 +2,16 @@ import type { VsixTarget } from './targets';
 
 export type PinnedEngine = 'opengrep' | 'ruff' | 'ast-grep';
 
+/** Companion DLLs extracted beside `opengrep.exe` from `opengrep-core_windows_x86.zip` on Windows. */
+export const OPENGREP_WINDOWS_DLLS = [
+  'libgcc_s_seh-1.dll',
+  'libgmp-10.dll',
+  'libpcre2-8-0.dll',
+  'libstdc++-6.dll',
+  'libwinpthread-1.dll',
+  'libzstd-1.dll',
+] as const;
+
 export interface AssetPin {
   engine: PinnedEngine;
   version: string;
@@ -12,6 +22,8 @@ export interface AssetPin {
   pinName: string;
   /** The archive path of the program, or null for a raw binary. */
   member: string | null;
+  /** Extra companion files extracted from the same archive beside the program (Windows OpenGrep DLLs). */
+  companions?: readonly string[];
 }
 
 interface Row {
@@ -43,7 +55,7 @@ const ROWS: Record<VsixTarget, Row> = {
   },
   'win32-x64': {
     triple: 'x86_64-pc-windows-msvc',
-    opengrep: 'opengrep_windows_x86.exe',
+    opengrep: 'opengrep-core_windows_x86.zip',
     suffix: 'WINDOWS_X64',
   },
 };
@@ -65,6 +77,7 @@ export function editorPins(installSh: string, target: VsixTarget): Record<Pinned
     repoPath: (v: string) => string,
     asset: string,
     member: string | null,
+    companions?: readonly string[],
   ): AssetPin => {
     const version = variable(installSh, versionVar);
     const pinName = `${prefix}_SHA256_${r.suffix}`;
@@ -76,6 +89,7 @@ export function editorPins(installSh: string, target: VsixTarget): Record<Pinned
       sha256: variable(installSh, pinName),
       pinName,
       member,
+      ...(companions !== undefined && { companions }),
     };
   };
   return {
@@ -85,7 +99,8 @@ export function editorPins(installSh: string, target: VsixTarget): Record<Pinned
       'OPENGREP_VERSION',
       (v) => `opengrep/opengrep/releases/download/v${v}`,
       r.opengrep,
-      null,
+      win ? 'opengrep-core.exe' : null,
+      win ? OPENGREP_WINDOWS_DLLS : undefined,
     ),
     ruff: pin(
       'ruff',

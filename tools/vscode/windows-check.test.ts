@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ARTIFACT_SIGNING, THROWAWAY_SUBJECT } from '../release/authenticode';
+import { OPENGREP_WINDOWS_DLLS } from './pins';
 import { FAKE_VERSION, fakeVsix } from './test-vsix';
 import type { EnginesManifest } from './verify';
 import {
@@ -74,6 +75,9 @@ describe('windows-check', () => {
         manifest?.ruff.version,
         manifest?.astGrep.version,
         manifest?.staticcheck.version,
+      ]);
+      expect(programs[0]?.companions?.map((c) => path.basename(c))).toEqual([
+        ...OPENGREP_WINDOWS_DLLS,
       ]);
       expect(programs[5]).toMatchObject({
         file: cliFile,

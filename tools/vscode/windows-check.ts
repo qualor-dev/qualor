@@ -6,6 +6,7 @@ import { REPO_ROOT, run } from '../deploy/stack';
 import { ARTIFACT_SIGNING, THROWAWAY_SUBJECT } from '../release/authenticode';
 import { currentVersion, type Version } from '../release/version';
 import { zipListing } from '../release/vsix';
+import { OPENGREP_WINDOWS_DLLS } from './pins';
 import { exe, vscodeVsixName } from './targets';
 import { ENGINE_PROGRAMS, type EnginesManifest } from './verify';
 
@@ -30,6 +31,8 @@ export interface WindowsProgram {
   args: readonly string[];
   /** A substring of the version command's output. */
   expect: string;
+  /** Companion DLLs beside `file` whose Authenticode signatures must also validate. */
+  companions?: readonly string[];
 }
 
 const MANIFEST_KEY = {
@@ -60,10 +63,22 @@ export function windowsPrograms(o: {
       if (entry === undefined) throw new Error(`the win32 VSIX has no engines/${name}`);
       const file = path.join(o.into, name);
       writeFileSync(file, entry.data());
+      let companions: string[] | undefined;
+      if (program === 'opengrep') {
+        companions = [];
+        for (const dll of OPENGREP_WINDOWS_DLLS) {
+          const dllEntry = entries.get(`extension/engines/${dll}`);
+          if (dllEntry === undefined) throw new Error(`the win32 VSIX has no engines/${dll}`);
+          const dllFile = path.join(o.into, dll);
+          writeFileSync(dllFile, dllEntry.data());
+          companions.push(dllFile);
+        }
+      }
       programs.push({
         file,
         args: VERSION_ARGS[name] ?? [],
         expect: manifest[MANIFEST_KEY[program]].version,
+        ...(companions !== undefined && { companions }),
       });
     }
   }
@@ -151,8 +166,12 @@ function programProblems(
     parseSignatureJson(powershell(query(p.file))),
     expected,
   );
+  for (const companion of p.companions ?? []) {
+    problems.push(
+      ...signatureProblems(companion, parseSignatureJson(powershell(query(companion))), expected),
+    );
+  }
   const name = path.basename(p.file);
-  // 120 s: OpenGrep unpacks itself on its first run.
   const r = run(p.file, p.args, { timeoutMs: 120_000 });
   if (r.code !== 0) {
     problems.push(`${name} ${p.args.join(' ')} exited ${String(r.code)}`);

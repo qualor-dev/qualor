@@ -1,8 +1,21 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, opendirSync, readFileSync, type Dir, type Stats } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  opendirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+  type Dir,
+  type Stats,
+} from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
   compareCodeUnits,
   QUALOR_KIND_PROPERTY,
@@ -31,6 +44,7 @@ import {
 } from './qualor-quality';
 import { shown } from './reason';
 import {
+  isNativeOpengrepCore,
   isObject,
   isOpengrepVariable,
   MAX_RULE_FILE_BYTES,
@@ -39,6 +53,8 @@ import {
   excludeFlags,
   warmOpengrep,
 } from './semgrep';
+
+export { isNativeOpengrepCore };
 import type {
   Analyzer,
   AnalyzerContext,
@@ -824,6 +840,97 @@ function securityPreparation(
   });
 }
 
+const YAML_ALIAS_RE = /(?:^|[\s:,[{])[*&][A-Za-z0-9_-]+|^\s*<<\s*:/m;
+const expandedYamlCache = new Map<string, string>();
+const MAX_EXPANDED_YAML_CACHE = 512;
+
+/** True when a rule file uses YAML anchors, aliases, or merge keys that OCaml osemgrep rejects. */
+export function hasYamlAliases(text: string): boolean {
+  return YAML_ALIAS_RE.test(text);
+}
+
+function expandYamlText(cacheKey: string, raw: string): string {
+  const cached = expandedYamlCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const parsed: unknown = parseYaml(raw, { merge: true });
+  const expanded = stringifyYaml(parsed, { aliasDuplicateObjects: false, lineWidth: 0 });
+  if (expandedYamlCache.size >= MAX_EXPANDED_YAML_CACHE) {
+    const oldest = expandedYamlCache.keys().next().value;
+    if (oldest !== undefined) expandedYamlCache.delete(oldest);
+  }
+  expandedYamlCache.set(cacheKey, expanded);
+  return expanded;
+}
+
+function writeExpandedRuleFile(
+  srcFile: string,
+  dstFile: string,
+  raw: string,
+  shaByPath: ReadonlyMap<string, string>,
+): void {
+  const digest = shaByPath.get(srcFile) ?? createHash('sha256').update(raw).digest('hex');
+  const expanded = expandYamlText(`${srcFile}\0${digest}`, raw);
+  mkdirSync(path.dirname(dstFile), { recursive: true });
+  writeFileSync(dstFile, expanded, 'utf8');
+}
+
+function mirrorExpandedDir(
+  srcDir: string,
+  dstDir: string,
+  shaByPath: ReadonlyMap<string, string>,
+): void {
+  mkdirSync(dstDir, { recursive: true });
+  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+    const src = path.join(srcDir, entry.name);
+    const dst = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      mirrorExpandedDir(src, dst, shaByPath);
+    } else if (entry.name.endsWith('.yml') || entry.name.endsWith('.yaml')) {
+      const raw = readFileSync(src, 'utf8');
+      if (hasYamlAliases(raw)) writeExpandedRuleFile(src, dst, raw, shaByPath);
+      else copyFileSync(src, dst);
+    } else {
+      copyFileSync(src, dst);
+    }
+  }
+}
+
+/**
+ * Rewrites rule configs containing YAML anchors/aliases into `workDir/opengrep-rules` so native
+ * OCaml `opengrep-core` parses every rule cleanly without modifying the verified pack on disk.
+ */
+function prepareNativeOpengrepConfigs(
+  configs: readonly string[],
+  pack: QualorPack,
+  workDir: string,
+): string[] {
+  const shaByPath = new Map<string, string>();
+  for (const r of pack.manifest.rules) {
+    shaByPath.set(path.join(pack.dir, ...r.path.split('/')), r.sha256);
+  }
+  const outRoot = path.join(workDir, 'opengrep-rules');
+  return configs.map((cfg) => {
+    if (statSync(cfg).isDirectory()) {
+      const rel = path.relative(pack.dir, cfg);
+      const dstDir =
+        rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+          ? path.join(outRoot, rel)
+          : path.join(outRoot, path.basename(cfg));
+      mirrorExpandedDir(cfg, dstDir, shaByPath);
+      return dstDir;
+    }
+    const raw = readFileSync(cfg, 'utf8');
+    if (!hasYamlAliases(raw)) return cfg;
+    const rel = path.relative(pack.dir, cfg);
+    const dstFile =
+      rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+        ? path.join(outRoot, rel)
+        : path.join(outRoot, path.basename(cfg));
+    writeExpandedRuleFile(cfg, dstFile, raw, shaByPath);
+    return dstFile;
+  });
+}
+
 function buildOpengrepRun(params: {
   ctx: AnalyzerContext;
   opengrep: string;
@@ -839,15 +946,22 @@ function buildOpengrepRun(params: {
   fallbackWarnings: readonly NormalizeWarning[];
 }): Preparation {
   const { ctx, opengrep, pack, configs, files, budget, jobs, tests, engine, byEngine } = params;
+  const effectiveConfigs = isNativeOpengrepCore(opengrep)
+    ? prepareNativeOpengrepConfigs(configs, pack, ctx.workDir)
+    : configs;
   // Named files are scanned whatever .gitignore, .semgrepignore or OpenGrep's own ignores say.
-  const explicit = fitsCommandLine(files, Math.max(0, budget - extraConfigArgBytes(configs)), ctx);
+  const explicit = fitsCommandLine(
+    files,
+    Math.max(0, budget - extraConfigArgBytes(effectiveConfigs)),
+    ctx,
+  );
   const out = path.join(ctx.workDir, 'qualor.sarif');
   return {
     run: {
       command: opengrep,
       args: [
         'scan',
-        ...configs.flatMap((c) => ['--config', c]),
+        ...effectiveConfigs.flatMap((c) => ['--config', c]),
         // Taint followed through the file's own functions, as the pack is tested (plan 6B-6).
         ...(pack.manifest.taintIntrafile === true ? ['--taint-intrafile'] : []),
         '-j',

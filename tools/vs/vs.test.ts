@@ -306,6 +306,20 @@ describe('tools/vs/runtime.ts runtime packaging & manifest verification', () => 
 
     expect(
       vsRuntimeProblems(
+        fakeRuntimeZip((f) => f.delete('engines/libgmp-10.dll')),
+        { version: v },
+      ),
+    ).toContain('no engines/libgmp-10.dll in runtime archive');
+
+    expect(
+      vsRuntimeProblems(
+        fakeRuntimeZip((f) => f.set('engines/libgmp-10.dll', peHeader(false))),
+        { version: v },
+      ),
+    ).toContain('engines/libgmp-10.dll is not signed (no Authenticode certificate table)');
+
+    expect(
+      vsRuntimeProblems(
         fakeRuntimeZip((f) => f.set('THIRD-PARTY-NOTICES.txt', Buffer.from('only MIT'))),
         { version: v },
       ),

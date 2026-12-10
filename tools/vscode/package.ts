@@ -44,7 +44,7 @@ import {
   extensionPackages,
   vsixNotices,
 } from './notices';
-import { editorPins, type AssetPin, type PinnedEngine } from './pins';
+import { editorPins, OPENGREP_WINDOWS_DLLS, type AssetPin, type PinnedEngine } from './pins';
 import {
   exe,
   hostKindProblem,
@@ -233,13 +233,27 @@ export function rulesPackFiles(archive: Buffer): ArchiveFile[] {
   );
 }
 
-/** The program of an asset: the raw file, or its archive's `member`. */
-function programOf(pin: AssetPin, archive: Buffer): Buffer {
-  if (pin.member === null) return archive;
+/** The program (and any companion files) of an asset: the raw file, or members of its archive. */
+function extractPinFiles(
+  pin: AssetPin,
+  archive: Buffer,
+  destDir: string,
+  programName: string,
+): void {
+  if (pin.member === null) {
+    writeFileSync(path.join(destDir, programName), archive);
+    return;
+  }
   const files = pin.asset.endsWith('.zip') ? zipFiles(archive) : tarGzFiles(archive);
-  const found = files.find((f) => f.name === pin.member);
-  if (!found) throw new Error(`${pin.asset} has no ${pin.member}`);
-  return found.data;
+  const byName = new Map(files.map((f) => [f.name, f.data]));
+  const main = byName.get(pin.member);
+  if (!main) throw new Error(`${pin.asset} has no ${pin.member}`);
+  writeFileSync(path.join(destDir, programName), main);
+  for (const companion of pin.companions ?? []) {
+    const data = byName.get(companion);
+    if (!data) throw new Error(`${pin.asset} has no ${companion}`);
+    writeFileSync(path.join(destDir, path.posix.basename(companion)), data);
+  }
 }
 
 /** `engines/manifest.json` of a staged `engines/`: the pins, each staged file's SHA-256, the signer. */
@@ -254,9 +268,17 @@ export function enginesManifest(o: {
   const file = (rel: string): string => sha256(readFileSync(path.join(o.engines, rel)));
   const program = (name: (typeof ENGINE_PROGRAMS)[number]): string => file(exe(name, o.target));
   const tree = (dir: string): string => treeSha256(dirFiles(path.join(o.engines, dir)));
+  const dlls =
+    o.target === 'win32-x64'
+      ? Object.fromEntries(OPENGREP_WINDOWS_DLLS.map((d) => [d, file(d)]))
+      : undefined;
   return {
     ...pinned,
-    opengrep: { ...pinned.opengrep, sha256: program('opengrep') },
+    opengrep: {
+      ...pinned.opengrep,
+      sha256: program('opengrep'),
+      ...(dlls !== undefined && { dlls }),
+    },
     ruff: { ...pinned.ruff, sha256: program('ruff') },
     astGrep: { ...pinned.astGrep, sha256: program('ast-grep') },
     gitleaks: { ...pinned.gitleaks, sha256: program('gitleaks') },
@@ -338,7 +360,7 @@ async function platformInputs(r: Run, targets: readonly VsixTarget[]): Promise<P
     mkdirSync(dir, { recursive: true });
     for (const [engine, pin] of Object.entries(editorPins(installSh, target))) {
       const asset = await fetchPinned({ ...pin, cacheDir: r.cacheDir });
-      writeFileSync(path.join(dir, exe(engine as PinnedEngine, target)), programOf(pin, asset));
+      extractPinFiles(pin, asset, dir, exe(engine as PinnedEngine, target));
     }
     programs.set(target, dir);
   }
@@ -381,6 +403,11 @@ function stageEngines(r: Run, p: PlatformInputs, target: VsixTarget, engines: st
   for (const engine of ['opengrep', 'ruff', 'ast-grep'] as const) {
     copyFileSync(path.join(programs, exe(engine, target)), path.join(engines, exe(engine, target)));
   }
+  if (target === 'win32-x64') {
+    for (const dll of OPENGREP_WINDOWS_DLLS) {
+      copyFileSync(path.join(programs, dll), path.join(engines, dll));
+    }
+  }
   copyFileSync(p.go[target].gitleaks, path.join(engines, exe('gitleaks', target)));
   copyFileSync(p.go[target].staticcheck, path.join(engines, exe('staticcheck', target)));
   cpSync(p.sonarjs, path.join(engines, 'sonarjs'), { recursive: true });
@@ -404,10 +431,13 @@ function stageRules(p: PlatformInputs, rules: string): void {
   }
 }
 
-/** Signs the five Windows programs in place. */
+/** Signs the five Windows programs and OpenGrep companion DLLs in place. */
 async function signPrograms(r: Run, engines: string): Promise<SigningRecord> {
-  const files = ENGINE_PROGRAMS.map((p) => path.join(engines, exe(p, 'win32-x64')));
-  log(`signing ${files.length} Windows programs (${r.o.signer})`);
+  const files = [
+    ...ENGINE_PROGRAMS.map((p) => path.join(engines, exe(p, 'win32-x64'))),
+    ...OPENGREP_WINDOWS_DLLS.map((d) => path.join(engines, d)),
+  ];
+  log(`signing ${files.length} Windows binaries (${r.o.signer})`);
   return signPe({
     kind: r.o.signer,
     files,
@@ -418,17 +448,18 @@ async function signPrograms(r: Run, engines: string): Promise<SigningRecord> {
   });
 }
 
-/** Throws unless the manifest records each program as it was signed. */
+/** Throws unless the manifest records each program and companion DLL as it was signed. */
 function checkSigned(record: SigningRecord, manifest: EnginesManifest): void {
-  const recorded = new Set(
-    [
+  const recorded = new Set([
+    ...[
       manifest.opengrep,
       manifest.gitleaks,
       manifest.ruff,
       manifest.astGrep,
       manifest.staticcheck,
     ].map((p) => p.sha256),
-  );
+    ...Object.values(manifest.opengrep.dlls ?? {}),
+  ]);
   for (const signed of record.files) {
     if (!recorded.has(signed.sha256)) throw new Error(`${signed.file} changed after it was signed`);
   }

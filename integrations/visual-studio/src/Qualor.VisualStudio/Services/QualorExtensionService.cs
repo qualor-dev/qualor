@@ -1471,38 +1471,21 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             return;
         }
 
-        _taskFactory.RunAsync(async () =>
+        // Background LSP window/showMessage notices must never freeze Visual Studio with a modal
+        // MessageBox: log them to the Qualor Output pane (blocked/skipped engines also open the
+        // Local Checks section automatically).
+        if (e.MessageType <= 1)
         {
-            if (_disposed || _intentionalStop || generation != Interlocked.Read(ref _clientGeneration))
-            {
-                return;
-            }
-
-            try
-            {
-                var ui = UiActions;
-                if (e.MessageType <= 1)
-                {
-                    await ui.ShowErrorAsync(masked).ConfigureAwait(false);
-                }
-                else if (e.MessageType == 2)
-                {
-                    await ui.ShowWarningAsync(masked).ConfigureAwait(false);
-                }
-                else
-                {
-                    await ui.ShowInfoAsync(masked).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // Ignore cancellation during teardown.
-            }
-            catch (Exception ex)
-            {
-                _logger.Warn($"Showing Qualor notification failed: {ex.Message}");
-            }
-        }).FileAndForget("qualor/lsp/showMessage");
+            _logger.Error(masked);
+        }
+        else if (e.MessageType == 2)
+        {
+            _logger.Warn(masked);
+        }
+        else
+        {
+            _logger.Info(masked);
+        }
     }
 
     private void DetachMatchingEvents(Action detach)

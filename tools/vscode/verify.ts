@@ -13,7 +13,7 @@ import type { Version } from '../release/version';
 import { identity, zipListing, type ZipEntry } from '../release/vsix';
 import { SONARJS_FILES, treeSha256, type TreeFile } from './engine-folders';
 import { gitleaksRecipe, staticcheckRecipe } from './go-builds';
-import { editorPins } from './pins';
+import { editorPins, OPENGREP_WINDOWS_DLLS } from './pins';
 import {
   exe,
   TARGET_FORMAT,
@@ -42,6 +42,8 @@ export interface AssetProgram {
   asset: string;
   assetSha256: string;
   sha256: string;
+  /** Companion DLLs beside `opengrep.exe` on `win32-x64`, mapping filename to signed SHA-256. */
+  dlls?: Record<string, string>;
 }
 
 export interface EnginesManifest {
@@ -66,7 +68,7 @@ export interface PinInputs {
   goSum: string;
 }
 
-type AssetPins = Omit<AssetProgram, 'sha256'>;
+type AssetPins = Omit<AssetProgram, 'sha256' | 'dlls'>;
 
 /** The manifest without the SHA-256 of every packed file and without the signer. */
 export interface PinnedManifest {
@@ -321,9 +323,14 @@ function requiredProblems(z: Vsix, add: Add): void {
 const programNames = (target: VsixTarget): string[] =>
   ENGINE_PROGRAMS.map((p) => `${ENGINES}${exe(p, target)}`);
 
-/** Every entry whose header is a PE file: only the five signed programs of the Windows VSIX may be. */
+const windowsCompanionNames = (target: VsixTarget): string[] =>
+  target === 'win32-x64' ? OPENGREP_WINDOWS_DLLS.map((d) => `${ENGINES}${d}`) : [];
+
+/** Every entry whose header is a PE file: only the signed programs and OpenGrep DLLs of the Windows VSIX may be. */
 function windowsProblems(z: Vsix, target: VsixTarget | null, kind: VsixKind, add: Add): void {
-  const programs = new Set(target === 'win32-x64' ? programNames(target) : []);
+  const programs = new Set(
+    target === 'win32-x64' ? [...programNames(target), ...windowsCompanionNames(target)] : [],
+  );
   for (const [name, entry] of z.entries) {
     if (name.endsWith('/') || entry.size < 0x40) continue;
     const head = (z.bytes(name) ?? Buffer.alloc(0)).subarray(0, HEAD_BYTES);
@@ -350,6 +357,7 @@ function engineFiles(target: VsixTarget): { name: string; program: boolean }[] {
   );
   return [
     ...programNames(target).map((name) => ({ name, program: true })),
+    ...windowsCompanionNames(target).map((name) => ({ name, program: true })),
     ...others.map((b) => ({ name: `${ENGINES}${b}`, program: false })),
   ];
 }
@@ -394,7 +402,12 @@ function folderProblems(z: Vsix, target: VsixTarget, add: Add): void {
     'conf/simplelogger.properties',
     ...PMD_EDITOR_JARS.map((j) => `lib/${j}`),
   ]);
-  const known = new Set([...programNames(target), ENGINES_MANIFEST, `${ENGINES}golang/run.mjs`]);
+  const known = new Set([
+    ...programNames(target),
+    ...windowsCompanionNames(target),
+    ENGINES_MANIFEST,
+    `${ENGINES}golang/run.mjs`,
+  ]);
   for (const name of z.entries.keys()) {
     if (!name.startsWith(ENGINES) || name.endsWith('/')) continue;
     const problem = strayEngineFile(name, target, pmdFiles, known);
@@ -471,6 +484,16 @@ function enginesManifestProblems(z: Vsix, e: VsixExpectation, target: VsixTarget
     const name = `${ENGINES}${exe(program, target)}`;
     const data = z.bytes(name);
     if (data !== null) same(name, PROGRAM_KEY[program], sha256(data));
+  }
+  if (target === 'win32-x64') {
+    const dlls = leaf(manifest, 'opengrep.dlls');
+    for (const dll of OPENGREP_WINDOWS_DLLS) {
+      const name = `${ENGINES}${dll}`;
+      const data = z.bytes(name);
+      if (data !== null && (!isRecord(dlls) || dlls[dll] !== sha256(data))) {
+        add(`${name} does not match ${where}`);
+      }
+    }
   }
   const golang = z.bytes(`${ENGINES}golang/run.mjs`);
   if (golang !== null) same(`${ENGINES}golang/run.mjs`, 'golang', sha256(golang));

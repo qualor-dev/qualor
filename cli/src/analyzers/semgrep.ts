@@ -118,6 +118,15 @@ function warmFailure(result: { exitCode: number | null; timedOut: boolean }): st
 }
 
 /**
+ * Native Windows `opengrep-core` (`opengrep.exe` shipped beside its companion MinGW/GMP DLLs,
+ * without the Nuitka Python self-extractor). Never unpacks a launcher cache, and its OCaml
+ * parser expects YAML anchors/aliases to be expanded ahead of time.
+ */
+export function isNativeOpengrepCore(command: string): boolean {
+  return existsSync(path.join(path.dirname(command), 'libgmp-10.dll'));
+}
+
+/**
  * Plan 6B-6: unpacks OpenGrep's cache before an engine's scan, one `qualor scan` process at a time.
  * `OPENGREP_GROUP` keeps the two engines of one scan apart, but separate `qualor scan` processes
  * sharing one cold cache (parallel jobs on one CI runner) still crashed: 10 of 40 scans in a
@@ -132,6 +141,7 @@ export async function warmOpengrep(
   command: string,
   lock: FileLockOptions = {},
 ): Promise<void> {
+  if (isNativeOpengrepCore(command)) return;
   const dir = opengrepCacheDir(ctx.env);
   if (dir === null) return;
   const file = path.join(dir, '.qualor-unpack.lock');

@@ -5,6 +5,7 @@ import { qualorRulesPins } from '../../cli/test/install-pins';
 import { zipStore } from '../../server/src/support/zip';
 import { parseVersion, type Version } from '../release/version';
 import { SONARJS_FILES, treeSha256 } from './engine-folders';
+import { OPENGREP_WINDOWS_DLLS } from './pins';
 import { exe, VSCODE_EXTENSION_ID, type VsixKind, type VsixTarget } from './targets';
 import {
   ENGINE_PROGRAMS,
@@ -106,6 +107,11 @@ function addPlatformFiles(f: FakeFiles, target: VsixTarget): void {
     const name = `extension/engines/${exe(program, target)}`;
     put(name, fakeProgram(target, program), target === 'win32-x64' ? undefined : 0o755);
   }
+  if (target === 'win32-x64') {
+    for (const dll of OPENGREP_WINDOWS_DLLS) {
+      put(`extension/engines/${dll}`, fakeProgram(target, dll));
+    }
+  }
   for (const file of SONARJS_FILES) put(`extension/engines/sonarjs/${file}`, `sonarjs ${file}`);
   for (const jar of PMD_EDITOR_JARS) put(`extension/engines/pmd/lib/${jar}`, `jar ${jar}`);
   put('extension/engines/pmd/conf/simplelogger.properties', 'level=warn');
@@ -145,9 +151,22 @@ function addPlatformFiles(f: FakeFiles, target: VsixTarget): void {
         .filter(([n]) => n.startsWith(`extension/engines/${dir}/`))
         .map(([n, data]) => ({ path: n.slice(`extension/engines/${dir}/`.length), data })),
     );
+  const dlls =
+    target === 'win32-x64'
+      ? Object.fromEntries(
+          OPENGREP_WINDOWS_DLLS.map((d) => [
+            d,
+            sha256(f.files.get(`extension/engines/${d}`) ?? ''),
+          ]),
+        )
+      : undefined;
   const manifest: EnginesManifest = {
     ...pinned,
-    opengrep: { ...pinned.opengrep, sha256: program('opengrep') },
+    opengrep: {
+      ...pinned.opengrep,
+      sha256: program('opengrep'),
+      ...(dlls !== undefined && { dlls }),
+    },
     ruff: { ...pinned.ruff, sha256: program('ruff') },
     astGrep: { ...pinned.astGrep, sha256: program('ast-grep') },
     gitleaks: { ...pinned.gitleaks, sha256: program('gitleaks') },

@@ -17,6 +17,7 @@ import { binaryFormat } from '../release/binary';
 import { currentVersion, type Version } from '../release/version';
 import { identity, zipListing, type ZipEntry } from '../release/vsix';
 import { SONARJS_FILES, treeSha256, type TreeFile } from '../vscode/engine-folders';
+import { OPENGREP_WINDOWS_DLLS } from '../vscode/pins';
 import {
   ENGINE_PROGRAMS,
   pinnedManifest,
@@ -262,7 +263,10 @@ function runtimeEnginesProblems(
   o: VsRuntimeExpectation,
   add: (p: string) => void,
 ): void {
-  const programs = new Set(ENGINE_PROGRAMS.map((p) => `engines/${p}.exe`));
+  const programs = new Set([
+    ...ENGINE_PROGRAMS.map((p) => `engines/${p}.exe`),
+    ...OPENGREP_WINDOWS_DLLS.map((d) => `engines/${d}`),
+  ]);
   const expectedFiles = new Set<string>([
     ...programs,
     'engines/manifest.json',
@@ -312,6 +316,13 @@ function runtimeEnginesProblems(
     const data = z.bytes(`engines/${prog}.exe`);
     if (data !== null && leaf(manifest, `${PROGRAM_KEY[prog]}.sha256`) !== sha256(data)) {
       add(`engines/${prog}.exe does not match engines/manifest.json`);
+    }
+  }
+  const opengrepDlls = leaf(manifest, 'opengrep.dlls');
+  for (const dll of OPENGREP_WINDOWS_DLLS) {
+    const data = z.bytes(`engines/${dll}`);
+    if (data !== null && (!isRecord(opengrepDlls) || opengrepDlls[dll] !== sha256(data))) {
+      add(`engines/${dll} does not match engines/manifest.json`);
     }
   }
   const golang = z.bytes('engines/golang/run.mjs');
@@ -1005,12 +1016,12 @@ export function verifyVsOutput(o: {
       const engineSubject =
         rtSigner === 'throwaway' && !o.strictSigning ? THROWAWAY_SUBJECT : ARTIFACT_SIGNING.subject;
       const engineTs = rtSigner === 'artifact-signing' || o.strictSigning;
-      for (const prog of ENGINE_PROGRAMS) {
-        const entry = rtEntries.find((e) => e.name.replaceAll('\\', '/') === `engines/${prog}.exe`);
+      for (const bin of [...ENGINE_PROGRAMS.map((p) => `${p}.exe`), ...OPENGREP_WINDOWS_DLLS]) {
+        const entry = rtEntries.find((e) => e.name.replaceAll('\\', '/') === `engines/${bin}`);
         if (!entry) continue;
-        const outExe = path.join(work, `${prog}.exe`);
-        writeFileSync(outExe, entry.data());
-        checkPeAuth(outExe, `${prog}.exe`, engineSubject, engineTs, null, problems);
+        const outBin = path.join(work, bin);
+        writeFileSync(outBin, entry.data());
+        checkPeAuth(outBin, bin, engineSubject, engineTs, null, problems);
       }
     }
   } finally {
