@@ -34,7 +34,7 @@ Deleting cannot be undone. The request answers 202 and a job does the deleting, 
 | Deleted with the organisation | Stays |
 |---|---|
 | its projects, with their analyses, issues, branches, merge requests, dependencies, SBOMs and tokens | the **audit log**, which records `organization.deleted` with the key, the name and the number of projects |
-| its quality gates, quality profiles, webhooks, members and project roles, compliance reports and AI usage history | issues already created **in Jira**: Qualor only forgets the links |
+| its organisation tokens, quality gates, quality profiles, webhooks, members and project roles, compliance reports and AI usage history | issues already created **in Jira**: Qualor only forgets the links |
 | its GitLab, GitHub and Azure DevOps connections, Jira connection, licence policy and AI settings | **merge requests and branches on the provider**, with their comments |
 | | users: they only lose their role in it |
 
@@ -47,7 +47,7 @@ These roles exist in every edition, without a licence:
 | Role | Can |
 |---|---|
 | **Instance admin** | everything, including users and organisations |
-| **Organization admin** (`admin`) | manage the organisation: projects, project tokens, quality profiles, gates, webhooks, SCM connections and each project's mapping to a repository, members and roles on single projects; with the Enterprise plan, create and delete compliance reports of the organisation and of its projects (`org.compliance.manage`) |
+| **Organization admin** (`admin`) | manage the organisation: projects, project tokens, organisation tokens, quality profiles, gates, webhooks, SCM connections and each project's mapping to a repository, members and roles on single projects; with the Enterprise plan, create and delete compliance reports of the organisation and of its projects (`org.compliance.manage`) |
 | **Project admin** (`project_admin`) | what a Maintainer can, and also change project settings (except the repository mapping), manage project tokens, delete branches and merge requests, run the SonarQube status import, and, with the Enterprise plan, create compliance reports of the project (`project.compliance.create`) |
 | **Maintainer** (`member`) | read the projects, upload analyses, triage issues (change a status, override a severity) and use the AI assistant |
 | **Viewer** (`viewer`) | read the projects: code, issues, quality gate, quality profile and AI answers |
@@ -195,8 +195,9 @@ each with its own key and its own `sources.include`.
 - **Create one** in **Projects → New project**, with a key and a name. To create many at once from
   a GitHub, GitLab or Azure DevOps connection, use **Add repositories**
   ([Quick start](./quick-start.md#fastest-path-add-repositories)). The first `qualor scan` or
-  `qualor upload-sbom` also creates a missing project when it uses a personal token of an
-  Organization admin with **Create projects** and **Upload analyses**.
+  `qualor upload-sbom` also creates a missing project when it uses an organisation token with
+  **Create projects** and **Upload analyses**, or an Organization admin's personal token with both
+  scopes.
 - **The key** is what the scanner reports. It defaults to the CI project path (`CI_PROJECT_PATH`,
   `GITHUB_REPOSITORY`, or in Azure Pipelines `<project>/<repository>`, with characters a key cannot
   hold replaced by `-`). Set it with `project.key` in `qualor.yml`, `QUALOR_PROJECT_KEY` or
@@ -296,8 +297,8 @@ The API: `GET/PUT /api/v0/system/cleanup` and `GET/PUT /api/v0/projects/<id>/cle
 ## Tokens
 
 Every token is shown **once**, when it is created, and the server stores only a hash. Tokens look
-like `qlr_pat_…` (personal) or `qlr_prj_…` (project). Qualor's own Gitleaks configuration knows the
-`qlr_` prefix, so a leaked token is reported as a secret.
+like `qlr_pat_…` (personal), `qlr_org_…` (organisation) or `qlr_prj_…` (project). Qualor's own
+Gitleaks configuration knows the `qlr_` prefix, so a leaked token is reported as a secret.
 
 ### Personal tokens
 
@@ -315,6 +316,41 @@ another one.
 
 A token never exceeds its user's role: it has only the rights that both its scopes and the
 user's role allow.
+
+### Organization tokens
+
+An organisation token (`qlr_org_…`) belongs to one organisation rather than a user account. It
+needs no user or password, keeps working when password sign-in is limited to
+[break-glass admins](./sso-and-scim.md#password-sign-in-and-break-glass-admins), and is deleted
+with the organisation.
+
+It accepts only `read`, `projects:create` and `analysis:write`. Each scope grants only itself, with
+no hierarchy between them. An organisation token cannot carry `write` or `admin`, triage issues,
+change settings, create or revoke tokens, call `/api/v0/ee/*` or run `qualor fix` (which needs a
+[project analysis token](#project-analysis-tokens)). Requests to user-only, write or admin endpoints
+answer 403 `TOKEN_NOT_ALLOWED`, and resources of another organisation answer 404 (lists omit them).
+
+When `qualor scan`, `qualor upload-sbom` or `POST /api/v0/projects/ensure` runs with an
+organisation token that has `projects:create`, omitting `--organization` (`QUALOR_ORGANIZATION`,
+`project.organization`) or `organizationKey` targets the token's own organisation automatically.
+Naming another organisation answers 404.
+
+Organization admins and instance admins manage these tokens in **Settings → Organization tokens**
+with **New token**: give it a name, pick its scopes and an **Expires after** period (**30 days**,
+**90 days**, **365 days** or **Never**), then press **Done** once you have stored the token.
+**Revoke** stops a token at once.
+
+Through the API, create one with a personal token that has the **Admin** scope:
+
+```sh
+curl -fsS -X POST -H "Authorization: Bearer $QUALOR_ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"ci-org","scopes":["projects:create","analysis:write"],"expiresInDays":90}' \
+  "$QUALOR_URL/api/v0/organizations/<org id>/tokens"
+# → {"token":"qlr_org_…", ...}   store it as the masked CI variable QUALOR_TOKEN
+```
+
+`expiresInDays` is optional (1 to 3 650 days; omit it for no expiry). List and revoke organisation
+tokens with `GET` and `DELETE /api/v0/organizations/<org id>/tokens[/<token id>]`.
 
 ### Project analysis tokens
 
@@ -350,9 +386,10 @@ works on the REST API only ([Editor extensions](./mcp.md#editor-extensions)).
 
 | Use | Token |
 |---|---|
-| CI of one repository | a project analysis token |
-| One CI token for many repositories | a personal token (**Upload analyses**) of a dedicated bot user. Add **Create projects** (and give the user Organization admin) to create missing projects on the first scan or SBOM upload |
-| Scripts and automation (onboarding, reports) | a personal token with **Read**, **Write** or **Admin**, as needed |
+| CI of one repository (and `qualor fix`) | a project analysis token |
+| One CI token for many repositories | an organisation token with **Upload analyses**. Add **Create projects** to create missing projects on the first scan or SBOM upload, and **Read** if the pipeline also reads the API |
+| Read-only or project-onboarding scripts | an organisation token with **Read**, **Create projects**, or both |
+| Scripts that triage issues, change settings or export reports | a personal token with **Write** or **Admin**, as needed |
 | `qualor import sonarqube` | a personal token with **Admin**, of an org admin |
 | An AI agent over MCP | no token: the app signs in through the browser ([MCP](./mcp.md)) |
 | An editor extension | no token: it signs in through the browser. Where the administrator allows no such app, a personal token (**Read**; **Write** to mark issues) |

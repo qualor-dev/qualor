@@ -16,6 +16,7 @@ SIEM also needs `audit-log.stream`, which only the Enterprise plan lists
 | Upload analyses, triage issues (change a status, override a severity), use the AI assistant | ✓ | ✓ | ✓ | |
 | Change project settings (except its repository mapping), manage its analysis tokens, delete branches and merge requests, run the SonarQube status import | ✓ | ✓ | | |
 | Manage the organisation: members, project-level roles, projects, quality gates and profiles, webhooks, SCM connections (GitLab, GitHub, Azure DevOps) and each project's mapping to a repository, the audit log (with `audit-log`) | ✓ | | | |
+| Create, list and revoke [organisation tokens](./users-projects-tokens.md#organization-tokens) (permission `org.tokens.manage`, `admin` scope) | ✓ | | | |
 | Delete the project | ✓ | | | |
 | Read and download compliance reports (with `compliance-export`): the project's, and the organisation's for a role in the organisation | ✓ | ✓ | ✓ | ✓ |
 | Create a compliance report of the project (with `compliance-export`, permission `project.compliance.create`) | ✓ | ✓ | | |
@@ -143,10 +144,11 @@ in `.*` (for example `issue.*`).
   (`oauth.grant_revoked`, with who ended it, or that a refresh token or authorization code was
   reused), and the MCP settings changed (`oauth.settings_changed`).
 - **Organisations and their members:** an organisation created or deleted (`organization.deleted`,
-  with its key, its name and how many projects it had; the entries about it stay); a member added,
-  its role changed, or removed; the same three for a role on a single project. Changes made by
-  single sign-on's group sync are recorded the same way, by `system`, with `managedBy` naming the
-  connection.
+  with its key, its name and how many projects it had; the entries about it stay); an organisation
+  token created (`organization_token.created`) or revoked (`organization_token.revoked`); a member
+  added, its role changed, or removed; the same three for a role on a single project. Changes made
+  by single sign-on's group sync are recorded the same way, by `system`, with `managedBy` naming
+  the connection.
 - **Projects:** created, changed or deleted; a quality profile assigned to it; a branch deleted; the
   vulnerability-monitoring settings changed; a version's tracking changed
   (`project_version.updated`); an SBOM uploaded (`project_version.sbom_uploaded`); a version
@@ -227,6 +229,11 @@ behind.
 
 A SCIM change of a user records the old and new user name, display name, email and external id,
 as an admin's change of a user records its fields.
+
+When an [organisation token](./users-projects-tokens.md#organization-tokens) creates a project, the
+event records a `token` actor instead of a user: **Settings → Audit log** shows it as
+`<name> (organization token)`, and exports and SIEM events carry `actor.type: "token"`,
+`actor.tokenId`, `actor.username` (the token's name) and `actor.userId: null`.
 
 Each event also keeps the caller's **IP address and browser** (cut to 256 characters) for as long
 as retention keeps the event. Your privacy notice may need to say so.
