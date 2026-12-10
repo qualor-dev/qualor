@@ -115,16 +115,18 @@ public static class CustomCaHttpHandler
 
     private sealed class CustomCaClientHandler : HttpClientHandler
     {
+        private const string ServerAuthEkuOid = "1.3.6.1.5.5.7.3.1";
+
         private readonly List<X509Certificate2> _extraRoots;
-        private readonly HashSet<string> _trustedThumbprints;
+        private readonly HashSet<string> _trustedSha256Digests;
 
         public CustomCaClientHandler(List<X509Certificate2> extraRoots, bool allowAutoRedirect)
         {
             _extraRoots = extraRoots;
-            _trustedThumbprints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            _trustedSha256Digests = new HashSet<string>(StringComparer.Ordinal);
             foreach (var cert in extraRoots)
             {
-                _trustedThumbprints.Add(cert.Thumbprint);
+                _trustedSha256Digests.Add(ComputeSha256Hex(cert.RawData));
             }
 
             AllowAutoRedirect = allowAutoRedirect;
@@ -156,6 +158,7 @@ public static class CustomCaHttpHandler
             using var customChain = new X509Chain();
             customChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
             customChain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+            customChain.ChainPolicy.ApplicationPolicy.Add(new Oid(ServerAuthEkuOid));
 
             if (chain is not null)
             {
@@ -177,13 +180,57 @@ public static class CustomCaHttpHandler
 
             foreach (X509ChainElement element in customChain.ChainElements)
             {
-                if (_trustedThumbprints.Contains(element.Certificate.Thumbprint))
+                if (IsTrustedRoot(element.Certificate))
                 {
                     return true;
                 }
             }
 
             return false;
+        }
+
+        private bool IsTrustedRoot(X509Certificate2 candidate)
+        {
+            var candidateRaw = candidate.RawData;
+            if (!_trustedSha256Digests.Contains(ComputeSha256Hex(candidateRaw)))
+            {
+                return false;
+            }
+
+            foreach (var root in _extraRoots)
+            {
+                if (ByteArraysEqual(candidateRaw, root.RawData))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string ComputeSha256Hex(byte[] rawData)
+        {
+            using var sha = SHA256.Create();
+            var digest = sha.ComputeHash(rawData);
+            return BitConverter.ToString(digest);
+        }
+
+        private static bool ByteArraysEqual(byte[] left, byte[] right)
+        {
+            if (left.Length != right.Length)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < left.Length; i++)
+            {
+                if (left[i] != right[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         protected override void Dispose(bool disposing)

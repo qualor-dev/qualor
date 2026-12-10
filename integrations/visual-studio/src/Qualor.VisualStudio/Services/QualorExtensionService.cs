@@ -56,8 +56,10 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
     private readonly SemaphoreSlim _lspGate = new(1, 1);
     private readonly SemaphoreSlim _projectPickGate = new(1, 1);
     private readonly SemaphoreSlim _issuesUpdateGate = new(1, 1);
+    private readonly SemaphoreSlim _docSyncGate = new(1, 1);
     private readonly object _stateGate = new();
     private readonly object _docsGate = new();
+    private readonly object _clientGate = new();
     private readonly object _uiViewModelsGate = new();
 
     private readonly Dictionary<string, OpenDocumentEntry> _openDocuments = new(StringComparer.OrdinalIgnoreCase);
@@ -76,13 +78,14 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
     private ServerCommandResult? _lastLaunchCommand;
     private QualorLspClient? _client;
     private DiagnosticPullCoordinator? _pullCoordinator;
+    private Action? _detachClientEvents;
     private long _clientGeneration;
-    private bool _intentionalStop;
+    private volatile bool _intentionalStop;
     private bool _initialized;
     private bool _packageAttached;
     private Action<string?>? _persistUserServerUrl;
     private Action<Type>? _showOptionPage;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     [ImportingConstructor]
     public QualorExtensionService(
@@ -373,7 +376,6 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         }
 
         OpenDocumentEntry? entry;
-        int version;
         lock (_docsGate)
         {
             if (!_openDocuments.TryGetValue(filePath, out entry))
@@ -383,7 +385,6 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
             entry.Text = text ?? string.Empty;
             entry.Version++;
-            version = entry.Version;
         }
 
         if (!IsInsideActiveWorkspace(filePath))
@@ -395,27 +396,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         {
             try
             {
-                var client = _client;
-                var pull = _pullCoordinator;
-                if (client is null || !client.IsRunning || pull is null)
-                {
-                    return;
-                }
-
-                bool sentOpen;
-                lock (_docsGate)
-                {
-                    sentOpen = entry.IsSentToClient;
-                }
-
-                if (!sentOpen)
-                {
-                    await EnsureDocumentOpenedOnClientAsync(entry, CancellationToken.None).ConfigureAwait(false);
-                    return;
-                }
-
-                await client.DidChangeAsync(entry.Uri, version, text ?? string.Empty).ConfigureAwait(false);
-                await pull.NotifyChangedAsync(entry.Uri).ConfigureAwait(false);
+                await SyncDocumentChangeAsync(entry, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -463,26 +444,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         {
             try
             {
-                var client = _client;
-                var pull = _pullCoordinator;
-                if (client is null || !client.IsRunning || pull is null)
-                {
-                    return;
-                }
-
-                bool sentOpen;
-                lock (_docsGate)
-                {
-                    sentOpen = entry.IsSentToClient;
-                }
-
-                if (!sentOpen)
-                {
-                    await EnsureDocumentOpenedOnClientAsync(entry, CancellationToken.None).ConfigureAwait(false);
-                }
-
-                await client.DidSaveAsync(entry.Uri).ConfigureAwait(false);
-                await pull.NotifySavedAsync(entry.Uri).ConfigureAwait(false);
+                await SyncDocumentSavedAsync(entry, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -499,17 +461,17 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         }
 
         OpenDocumentEntry? removed;
-        bool wasSent;
+        QualorLspClient? sentClient;
         lock (_docsGate)
         {
             if (!_openDocuments.TryGetValue(filePath, out removed))
             {
                 removed = null;
-                wasSent = false;
+                sentClient = null;
             }
             else
             {
-                wasSent = removed.IsSentToClient;
+                sentClient = removed.SentClient;
                 _openDocuments.Remove(filePath);
             }
         }
@@ -520,7 +482,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             return;
         }
 
-        var pull = _pullCoordinator;
+        var (_, pull) = GetActiveClient();
         if (pull is not null)
         {
             pull.NotifyClosed(uri);
@@ -530,7 +492,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             DiagnosticStore.Clear(uri);
         }
 
-        if (!wasSent)
+        if (sentClient is null)
         {
             return;
         }
@@ -539,10 +501,28 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         {
             try
             {
-                var client = _client;
-                if (client is not null && client.IsRunning)
+                await _docSyncGate.WaitAsync().ConfigureAwait(false);
+                try
                 {
+                    var (client, _) = GetActiveClient();
+                    if (_disposed || client is null || !ReferenceEquals(client, sentClient) || !client.IsRunning)
+                    {
+                        return;
+                    }
+
+                    lock (_docsGate)
+                    {
+                        if (_openDocuments.ContainsKey(filePath))
+                        {
+                            return;
+                        }
+                    }
+
                     await client.DidCloseAsync(uri).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _docSyncGate.Release();
                 }
             }
             catch (Exception ex)
@@ -569,7 +549,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             return Array.Empty<LspCodeAction>();
         }
 
-        var client = _client;
+        var (client, _) = GetActiveClient();
         if (client is not null && client.IsRunning)
         {
             try
@@ -673,7 +653,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             return;
         }
 
-        var client = _client;
+        var (client, pull) = GetActiveClient();
         if (client is null || !client.IsRunning)
         {
             _crashTracker.Reset();
@@ -699,7 +679,6 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             _logger.Warn($"Refreshing Qualor tokens failed: {ex.Message}");
         }
 
-        var pull = _pullCoordinator;
         if (pull is not null)
         {
             await pull.RefreshAllAsync(cancellationToken).ConfigureAwait(false);
@@ -975,6 +954,10 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         }
 
         _disposed = true;
+        _intentionalStop = true;
+        Interlocked.Increment(ref _clientGeneration);
+        Interlocked.Exchange(ref _detachClientEvents, null)?.Invoke();
+
         _workspaceMonitor.WorkspaceChanged -= OnWorkspaceChanged;
         BindingStore.BindingChanged -= OnBindingChanged;
         BindingStore.EnginesChanged -= OnEnginesChanged;
@@ -984,12 +967,9 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         _errorListSource.Dispose();
         _tokenPusher.Dispose();
 
-        _pullCoordinator?.Dispose();
-        _pullCoordinator = null;
-
-        _intentionalStop = true;
-        _client?.Dispose();
-        _client = null;
+        var (client, pull) = ClearActiveClient();
+        pull?.Dispose();
+        client?.Dispose();
 
         lock (_docsGate)
         {
@@ -1209,10 +1189,11 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
                 return;
             }
 
-            if (!forceRestart && _client is not null && _client.IsRunning && IsSameLaunchCommand(_lastLaunchCommand, command))
+            var (existingClient, _) = GetActiveClient();
+            if (!forceRestart && existingClient is not null && existingClient.IsRunning && IsSameLaunchCommand(_lastLaunchCommand, command))
             {
-                await _client.ChangeWorkspaceFoldersAsync(
-                    added: new[] { new WorkspaceFolder { Uri = folderUri!, Name = Path.GetFileName(workspaceRoot!) } },
+                await existingClient.ChangeWorkspaceFoldersAsync(
+                    added: new[] { new WorkspaceFolder { Uri = folderUri!, Name = WorkspaceRootResolver.GetFolderName(workspaceRoot!) } },
                     removed: Array.Empty<WorkspaceFolder>(),
                     cancellationToken).ConfigureAwait(false);
                 await NotifyConfigurationAndTokensChangedAsync(cancellationToken).ConfigureAwait(false);
@@ -1230,7 +1211,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             var workspaceFolder = new WorkspaceFolder
             {
                 Uri = folderUri!,
-                Name = Path.GetFileName(workspaceRoot!) ?? "workspace",
+                Name = WorkspaceRootResolver.GetFolderName(workspaceRoot!),
             };
 
             var clientOptions = QualorLspClientOptions.FromServerCommand(
@@ -1246,10 +1227,20 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             var generation = Interlocked.Increment(ref _clientGeneration);
             _intentionalStop = false;
 
-            client.BindingReceived += (_, b) => BindingStore.SetBinding(b);
-            client.EnginesReceived += (_, e) => BindingStore.SetEngines(e);
-            client.TokenExpiredReceived += (_, t) =>
+            var startSync = new object();
+            var startState = 0; // 0 = Starting, 1 = Started, 2 = Aborted
+            var exitedDuringStart = false;
+            int? earlyExitCode = null;
+
+            void OnBindingReceived(object? sender, QualorBinding b) => BindingStore.SetBinding(b);
+            void OnEnginesReceived(object? sender, EnginesParams e) => BindingStore.SetEngines(e);
+            void OnTokenExpiredReceived(object? sender, TokenExpiredParams t)
             {
+                if (_disposed || _intentionalStop || generation != Interlocked.Read(ref _clientGeneration))
+                {
+                    return;
+                }
+
                 _taskFactory.RunAsync(async () =>
                 {
                     try
@@ -1261,7 +1252,46 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
                         _logger.Warn($"Refreshing expired token failed: {ex.Message}");
                     }
                 }).FileAndForget("qualor/auth/tokenExpired");
-            };
+            }
+
+            void OnShowMessageReceived(object? sender, LspLogMessageEventArgs e) =>
+                HandleClientShowMessage(generation, e);
+
+            void OnExited(object? sender, int? exitCode)
+            {
+                lock (startSync)
+                {
+                    if (startState == 2)
+                    {
+                        return;
+                    }
+
+                    if (startState == 0)
+                    {
+                        exitedDuringStart = true;
+                        earlyExitCode = exitCode;
+                        return;
+                    }
+                }
+
+                HandleClientExited(generation, exitCode);
+            }
+
+            void DetachEvents()
+            {
+                client.BindingReceived -= OnBindingReceived;
+                client.EnginesReceived -= OnEnginesReceived;
+                client.TokenExpiredReceived -= OnTokenExpiredReceived;
+                client.ShowMessageReceived -= OnShowMessageReceived;
+                client.Exited -= OnExited;
+            }
+
+            client.BindingReceived += OnBindingReceived;
+            client.EnginesReceived += OnEnginesReceived;
+            client.TokenExpiredReceived += OnTokenExpiredReceived;
+            client.ShowMessageReceived += OnShowMessageReceived;
+            client.Exited += OnExited;
+            Interlocked.Exchange(ref _detachClientEvents, DetachEvents);
 
             try
             {
@@ -1272,7 +1302,13 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
                     if (versionProblem is not null)
                     {
                         _logger.Error(versionProblem);
+                        lock (startSync)
+                        {
+                            startState = 2;
+                        }
+
                         _intentionalStop = true;
+                        DetachMatchingEvents(DetachEvents);
                         await client.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
                         client.Dispose();
                         SetGate(QualorClientGate.Stopped, versionProblem, null, null);
@@ -1281,10 +1317,26 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
                     }
                 }
 
-                client.Exited += (_, exitCode) => HandleClientExited(generation, exitCode);
+                bool crashedImmediately;
+                int? immediateExitCode;
+                lock (startSync)
+                {
+                    startState = 1;
+                    crashedImmediately = exitedDuringStart;
+                    immediateExitCode = earlyExitCode;
+                }
+
+                if (crashedImmediately)
+                {
+                    DetachMatchingEvents(DetachEvents);
+                    client.Dispose();
+                    HandleClientExited(generation, immediateExitCode);
+                    return;
+                }
+
+                var pullCoordinator = new DiagnosticPullCoordinator(client, DiagnosticStore, _logger.RedactingLogger);
                 _lastLaunchCommand = command;
-                _client = client;
-                _pullCoordinator = new DiagnosticPullCoordinator(client, DiagnosticStore, _logger.RedactingLogger);
+                SetActiveClient(client, pullCoordinator);
 
                 _tokenPusher.Forget();
                 await _tokenPusher.PushAllAsync(cancellationToken).ConfigureAwait(false);
@@ -1295,15 +1347,27 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             }
             catch (OperationCanceledException)
             {
+                lock (startSync)
+                {
+                    startState = 2;
+                }
+
                 _intentionalStop = true;
+                DetachMatchingEvents(DetachEvents);
                 client.Dispose();
                 throw;
             }
             catch (Exception ex)
             {
+                lock (startSync)
+                {
+                    startState = 2;
+                }
+
                 var msg = CrashTracker.ClassifyLaunchError(ex, command.Command ?? "qualor", File.Exists(command.Command));
                 _logger.Error(msg, ex);
                 _intentionalStop = true;
+                DetachMatchingEvents(DetachEvents);
                 client.Dispose();
                 SetGate(QualorClientGate.Stopped, msg, null, null);
                 await UpdateUiModelsAsync().ConfigureAwait(false);
@@ -1332,12 +1396,11 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
     {
         _intentionalStop = true;
         Interlocked.Increment(ref _clientGeneration);
+        Interlocked.Exchange(ref _detachClientEvents, null)?.Invoke();
 
-        _pullCoordinator?.Dispose();
-        _pullCoordinator = null;
+        var (client, pull) = ClearActiveClient();
+        pull?.Dispose();
 
-        var client = _client;
-        _client = null;
         if (client is not null)
         {
             try
@@ -1358,11 +1421,97 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         {
             foreach (var doc in _openDocuments.Values)
             {
-                doc.IsSentToClient = false;
+                doc.SentClient = null;
+                doc.LastSentVersion = 0;
             }
         }
 
         _tokenPusher.Forget();
+    }
+
+    private void HandleClientShowMessage(long generation, LspLogMessageEventArgs e)
+    {
+        if (_disposed ||
+            _intentionalStop ||
+            generation != Interlocked.Read(ref _clientGeneration) ||
+            e is null ||
+            e.MessageType > 3)
+        {
+            return;
+        }
+
+        var masked = RedactingLogger.Mask(e.Message);
+        if (string.IsNullOrWhiteSpace(masked))
+        {
+            return;
+        }
+
+        _taskFactory.RunAsync(async () =>
+        {
+            if (_disposed || _intentionalStop || generation != Interlocked.Read(ref _clientGeneration))
+            {
+                return;
+            }
+
+            try
+            {
+                var ui = UiActions;
+                if (e.MessageType <= 1)
+                {
+                    await ui.ShowErrorAsync(masked).ConfigureAwait(false);
+                }
+                else if (e.MessageType == 2)
+                {
+                    await ui.ShowWarningAsync(masked).ConfigureAwait(false);
+                }
+                else
+                {
+                    await ui.ShowInfoAsync(masked).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Ignore cancellation during teardown.
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn($"Showing Qualor notification failed: {ex.Message}");
+            }
+        }).FileAndForget("qualor/lsp/showMessage");
+    }
+
+    private void DetachMatchingEvents(Action detach)
+    {
+        Interlocked.CompareExchange(ref _detachClientEvents, null, detach);
+        detach();
+    }
+
+    private (QualorLspClient? Client, DiagnosticPullCoordinator? Pull) GetActiveClient()
+    {
+        lock (_clientGate)
+        {
+            return (_client, _pullCoordinator);
+        }
+    }
+
+    private void SetActiveClient(QualorLspClient client, DiagnosticPullCoordinator pullCoordinator)
+    {
+        lock (_clientGate)
+        {
+            _client = client;
+            _pullCoordinator = pullCoordinator;
+        }
+    }
+
+    private (QualorLspClient? Client, DiagnosticPullCoordinator? Pull) ClearActiveClient()
+    {
+        lock (_clientGate)
+        {
+            var prev = (_client, _pullCoordinator);
+            _client = null;
+            _pullCoordinator = null;
+            return prev;
+        }
     }
 
     private void HandleClientExited(long generation, int? exitCode)
@@ -1396,31 +1545,179 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
     private async Task EnsureDocumentOpenedOnClientAsync(OpenDocumentEntry entry, CancellationToken cancellationToken)
     {
-        var client = _client;
-        var pull = _pullCoordinator;
-        if (client is null || !client.IsRunning || pull is null)
-        {
-            return;
-        }
+        DiagnosticPullCoordinator? pullToNotify = null;
 
-        string text;
-        string languageId;
-        int version;
-        lock (_docsGate)
+        await _docSyncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            if (entry.IsSentToClient)
+            var (client, pull) = GetActiveClient();
+            if (_disposed || client is null || !client.IsRunning || pull is null)
             {
                 return;
             }
 
-            entry.IsSentToClient = true;
-            text = entry.Text;
-            languageId = entry.LanguageId;
-            version = entry.Version;
+            string text;
+            string languageId;
+            int version;
+            lock (_docsGate)
+            {
+                if (!_openDocuments.TryGetValue(entry.FilePath, out var current) ||
+                    !ReferenceEquals(current, entry) ||
+                    ReferenceEquals(entry.SentClient, client))
+                {
+                    return;
+                }
+
+                entry.SentClient = client;
+                entry.LastSentVersion = entry.Version;
+                text = entry.Text;
+                languageId = entry.LanguageId;
+                version = entry.Version;
+            }
+
+            pullToNotify = pull;
+            await client.DidOpenAsync(entry.Uri, languageId, version, text, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _docSyncGate.Release();
         }
 
-        await client.DidOpenAsync(entry.Uri, languageId, version, text, cancellationToken).ConfigureAwait(false);
-        await pull.NotifyOpenedAsync(entry.Uri, cancellationToken).ConfigureAwait(false);
+        if (pullToNotify is not null)
+        {
+            await pullToNotify.NotifyOpenedAsync(entry.Uri, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task SyncDocumentChangeAsync(OpenDocumentEntry entry, CancellationToken cancellationToken)
+    {
+        DiagnosticPullCoordinator? pullToNotify = null;
+        var openedInsteadOfChanged = false;
+
+        await _docSyncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (client, pull) = GetActiveClient();
+            if (_disposed || client is null || !client.IsRunning || pull is null)
+            {
+                return;
+            }
+
+            string text;
+            string languageId;
+            int version;
+            lock (_docsGate)
+            {
+                if (!_openDocuments.TryGetValue(entry.FilePath, out var current) ||
+                    !ReferenceEquals(current, entry))
+                {
+                    return;
+                }
+
+                if (!ReferenceEquals(entry.SentClient, client))
+                {
+                    entry.SentClient = client;
+                    entry.LastSentVersion = entry.Version;
+                    text = entry.Text;
+                    languageId = entry.LanguageId;
+                    version = entry.Version;
+                    openedInsteadOfChanged = true;
+                }
+                else if (entry.Version > entry.LastSentVersion)
+                {
+                    entry.LastSentVersion = entry.Version;
+                    text = entry.Text;
+                    languageId = entry.LanguageId;
+                    version = entry.Version;
+                }
+                else
+                {
+                    return;
+                }
+            }
+
+            pullToNotify = pull;
+            if (openedInsteadOfChanged)
+            {
+                await client.DidOpenAsync(entry.Uri, languageId, version, text, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await client.DidChangeAsync(entry.Uri, version, text, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _docSyncGate.Release();
+        }
+
+        if (pullToNotify is not null)
+        {
+            if (openedInsteadOfChanged)
+            {
+                await pullToNotify.NotifyOpenedAsync(entry.Uri, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await pullToNotify.NotifyChangedAsync(entry.Uri, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task SyncDocumentSavedAsync(OpenDocumentEntry entry, CancellationToken cancellationToken)
+    {
+        DiagnosticPullCoordinator? pullToNotify = null;
+        var openedNow = false;
+
+        await _docSyncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (client, pull) = GetActiveClient();
+            if (_disposed || client is null || !client.IsRunning || pull is null)
+            {
+                return;
+            }
+
+            string openText = string.Empty;
+            string openLanguageId = string.Empty;
+            int openVersion = 0;
+            lock (_docsGate)
+            {
+                if (!_openDocuments.TryGetValue(entry.FilePath, out var current) ||
+                    !ReferenceEquals(current, entry))
+                {
+                    return;
+                }
+
+                if (!ReferenceEquals(entry.SentClient, client))
+                {
+                    entry.SentClient = client;
+                    entry.LastSentVersion = entry.Version;
+                    openText = entry.Text;
+                    openLanguageId = entry.LanguageId;
+                    openVersion = entry.Version;
+                    openedNow = true;
+                }
+            }
+
+            pullToNotify = pull;
+            if (openedNow)
+            {
+                await client.DidOpenAsync(entry.Uri, openLanguageId, openVersion, openText, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            await client.DidSaveAsync(entry.Uri, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _docSyncGate.Release();
+        }
+
+        if (pullToNotify is not null)
+        {
+            await pullToNotify.NotifySavedAsync(entry.Uri, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task ReplayOpenDocumentsAsync(CancellationToken cancellationToken)
@@ -1428,11 +1725,6 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         List<OpenDocumentEntry> docs;
         lock (_docsGate)
         {
-            foreach (var doc in _openDocuments.Values)
-            {
-                doc.IsSentToClient = false;
-            }
-
             docs = new List<OpenDocumentEntry>(_openDocuments.Values);
         }
 
@@ -1448,7 +1740,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
     private async Task NotifyConfigurationAndTokensChangedAsync(CancellationToken cancellationToken)
     {
         SetGate(ComputeReadyGate(), _stopReason, _lastRuntimeProgress, _lastRuntimeError);
-        var client = _client;
+        var (client, _) = GetActiveClient();
         if (client is not null && client.IsRunning)
         {
             try
@@ -1546,7 +1838,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
     private void SendTokenNotification(SetTokenParams parameters)
     {
-        var client = _client;
+        var (client, _) = GetActiveClient();
         if (client is null || !client.IsRunning)
         {
             return;
@@ -1642,7 +1934,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         BranchIssuesParams parameters,
         CancellationToken cancellationToken)
     {
-        var client = _client;
+        var (client, _) = GetActiveClient();
         if (client is null || !client.IsRunning)
         {
             return new BranchIssuesResult
@@ -2035,7 +2327,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
     private QualorLspClient RequireRunningClient()
     {
-        var client = _client;
+        var (client, _) = GetActiveClient();
         if (client is null || !client.IsRunning)
         {
             throw new InvalidOperationException("Qualor's analysis is not running.");
@@ -2054,7 +2346,12 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
         try
         {
-            var fullRoot = Path.GetFullPath(root!).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var fullRoot = Path.GetFullPath(root!);
+            if (!(fullRoot.Length == 3 && fullRoot[1] == ':' && fullRoot[2] == '\\'))
+            {
+                fullRoot = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+
             var fullFile = Path.GetFullPath(filePath);
             if (string.Equals(fullFile, fullRoot, StringComparison.OrdinalIgnoreCase))
             {
@@ -2254,6 +2551,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         public string LanguageId { get; set; }
         public string Text { get; set; }
         public int Version { get; set; } = 1;
-        public bool IsSentToClient { get; set; }
+        public QualorLspClient? SentClient { get; set; }
+        public int LastSentVersion { get; set; }
     }
 }

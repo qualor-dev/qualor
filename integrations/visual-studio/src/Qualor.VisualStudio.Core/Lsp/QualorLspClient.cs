@@ -1224,25 +1224,25 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
         }
 
         var type = payload.Value<int?>("type") ?? LspInfoLevel;
-        var message = payload.Value<string>("message") ?? string.Empty;
+        var masked = RedactingLogger.Mask(payload.Value<string>("message"));
 
         if (_options.Logger is { } logger)
         {
             if (type <= LspErrorLevel)
             {
-                logger.Error(message);
+                logger.Error(masked);
             }
             else if (type == LspWarnLevel)
             {
-                logger.Warn(message);
+                logger.Warn(masked);
             }
             else
             {
-                logger.Info(message);
+                logger.Info(masked);
             }
         }
 
-        var args = new LspLogMessageEventArgs(type, message);
+        var args = new LspLogMessageEventArgs(type, masked);
         if (isShowMessage)
         {
             ShowMessageReceived?.Invoke(this, args);

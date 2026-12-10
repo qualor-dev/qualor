@@ -257,6 +257,7 @@ process.stdin.on('data', chunk => {
       send({ jsonrpc: '2.0', id: msg.id, result: { capabilities: { diagnosticProvider: { identifier: 'qualor' } }, serverInfo: { name: 'qualor', version: '0.19.0' } } });
     } else if (msg.method === 'initialized') {
       send({ jsonrpc: '2.0', method: 'window/logMessage', params: { type: 3, message: 'token qlr_pat_supersecret123' } });
+      send({ jsonrpc: '2.0', method: 'window/showMessage', params: { type: 2, message: 'blocked with Authorization: Bearer showsecret456 and qlr_oat_showsecret789' } });
       send({ jsonrpc: '2.0', method: 'qualor/tokenExpired', params: { serverUrl: 'https://q.example.com' } });
       send({ jsonrpc: '2.0', id: 901, method: 'qualor/selectProject', params: { folderUri: 'file:///w', candidates: [{ id: 'p1', key: 'app', name: 'App' }] } });
     } else if (msg.method === 'qualor/setToken') {
@@ -292,6 +293,10 @@ process.stdin.on('data', chunk => {
 ");
 
         var logs = new List<string>();
+        var logEventMessages = new List<string>();
+        var showEventMessages = new List<string>();
+        var logMessageReceived = new TaskCompletionSource<LspLogMessageEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var showMessageReceived = new TaskCompletionSource<LspLogMessageEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
         var expiredTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var selectCandidates = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -312,6 +317,24 @@ process.stdin.on('data', chunk => {
                 return Task.FromResult(new SelectProjectResult { ProjectId = p.Candidates[0].Id });
             },
         });
+        client.LogMessageReceived += (_, e) =>
+        {
+            lock (logEventMessages)
+            {
+                logEventMessages.Add(e.Message);
+            }
+
+            logMessageReceived.TrySetResult(e);
+        };
+        client.ShowMessageReceived += (_, e) =>
+        {
+            lock (showEventMessages)
+            {
+                showEventMessages.Add(e.Message);
+            }
+
+            showMessageReceived.TrySetResult(e);
+        };
         client.TokenExpiredReceived += (_, p) => expiredTcs.TrySetResult(p.ServerUrl);
 
         var store = new DiagnosticStore();
@@ -349,10 +372,25 @@ process.stdin.on('data', chunk => {
         await coordinator.NotifyOpenedAsync("file:///w/Program.cs", cts.Token);
         Assert.Equal("ok:true:true", coordinator.GetPreviousResultId("file:///w/Program.cs"));
 
+        var logArgs = await WaitWithTimeout(logMessageReceived.Task, cts.Token, "window/logMessage");
+        Assert.Equal(3, logArgs.MessageType);
+        Assert.Contains("qlr_pat_***", logArgs.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("supersecret123", logArgs.Message, StringComparison.Ordinal);
+
+        var showArgs = await WaitWithTimeout(showMessageReceived.Task, cts.Token, "window/showMessage");
+        Assert.Equal(2, showArgs.MessageType);
+        Assert.Contains("Bearer ***", showArgs.Message, StringComparison.Ordinal);
+        Assert.Contains("qlr_oat_***", showArgs.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("showsecret456", showArgs.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("showsecret789", showArgs.Message, StringComparison.Ordinal);
+
         lock (logs)
         {
             Assert.Contains(logs, l => l.Contains("qlr_pat_***", StringComparison.Ordinal));
             Assert.DoesNotContain(logs, l => l.Contains("supersecret123", StringComparison.Ordinal));
+            Assert.Contains(logs, l => l.Contains("Bearer ***", StringComparison.Ordinal));
+            Assert.DoesNotContain(logs, l => l.Contains("showsecret456", StringComparison.Ordinal));
+            Assert.DoesNotContain(logs, l => l.Contains("showsecret789", StringComparison.Ordinal));
         }
 
         Assert.Equal(0, await client.ShutdownAsync(cts.Token));

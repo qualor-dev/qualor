@@ -37,7 +37,9 @@ and Node.js runtime sit in a separate archive, `qualor-vs-runtime-<version>-win3
 On first launch for a version, when no offline path is set, the extension downloads
 `qualor-vs-runtime-<version>-win32-x64.zip` from GitHub Releases:
 
-`https://github.com/qualor-dev/qualor/releases/download/v<version>/qualor-vs-runtime-<version>-win32-x64.zip`
+```text
+https://github.com/qualor-dev/qualor/releases/download/v<version>/qualor-vs-runtime-<version>-win32-x64.zip
+```
 
 The request is an anonymous HTTPS `GET` that honours **CA Certificate File** and the Windows system
 proxy.
@@ -66,8 +68,8 @@ For offline or air-gapped networks, choose either option before opening a soluti
 
 1. Click **Sign In** in the Qualor window, or run **Extensions → Qualor → Sign In...**.
 2. In **Sign in to Qualor**, enter **Server URL** (for example `https://qualor.example.com`) and
-   click **Sign in with browser**. Visual Studio saves the address in **Tools → Options → Qualor →
-   General → Server URL** unless `.qualor-vs.json` sets `serverUrl`.
+   click **Sign in with browser**. Visual Studio saves the address in **Tools → Options →
+   Qualor → General → Server URL** unless `.qualor-vs.json` sets `serverUrl`.
 3. Your browser opens the server. Sign in if needed, and allow the extension.
 4. Visual Studio shows **Signed in to `<host>`.** Tokens and the install id stay in **Windows
    Credential Manager**.
@@ -90,10 +92,11 @@ Access tokens** ([Tokens](./users-projects-tokens.md#personal-tokens)). **Read**
 }
 ```
 
-A repository can change `.qualor-vs.json`, so when it names a server whose origin differs from your
-**Server URL**, Visual Studio prompts **This workspace connects Qualor to `<host>`.** before sending
-your sign-in there. Until you click **Use `<host>`**, the status bar shows `Qualor: confirm server`
-and local checks still run.
+A repository can change `.qualor-vs.json`, so when it names a server whose origin is not yet
+confirmed and differs from your **Server URL** (including when **Server URL** is empty), Visual
+Studio prompts **This workspace connects Qualor to `<host>`.** before sending your sign-in there.
+Until you click **Use `<host>`**, the status bar shows `Qualor: confirm server` and local checks
+still run.
 
 ## Bind a solution or folder
 
@@ -148,8 +151,8 @@ The status bar shows the state of the open solution or folder:
 
 ## The Qualor window
 
-Open **View → Other Windows → Qualor** or **Extensions → Qualor → Show Qualor Window**. It has
-three sections:
+Open **View → Other Windows → Qualor** or **Extensions → Qualor → Show Qualor Window**. It
+has three sections:
 
 | Section | What it shows |
 | --- | --- |
@@ -159,7 +162,8 @@ three sections:
 
 **LOCAL CHECKS** stays hidden while all engines are healthy or idle, and opens when any engine is
 skipped or blocked or when analysis is not running. **Extensions → Qualor → Show Local Checks**
-switches **Show All** on and shows all eight engines with their last file and duration.
+toggles **Show All** on and off; when on, it shows all eight engines with their last file and
+duration.
 
 Right-click an issue row in **ISSUES** for **Open File**, **Open in Qualor**, **Show Rule
 Description**, **Mark as False Positive**, **Mark as Won't Fix**, **Explain with AI** and
@@ -209,8 +213,9 @@ Open **Tools → Options → Qualor → General** (or **Extensions → Qualor �
 Paths in **Runtime Path**, **Node Path**, **CLI Path** and **Engines Path** must be absolute and
 outside the open workspace. The extension also reads `qualor.yml` at the workspace root.
 
-**Extensions → Qualor → Show Output** opens the **Qualor** Output pane. The language server writes
-logs to `%LOCALAPPDATA%\Qualor\VisualStudio\storage\logs\lsp.log`. Logs never contain tokens.
+**Extensions → Qualor → Show Output** opens the **Qualor** Output pane. The language server
+writes logs to `%LOCALAPPDATA%\Qualor\VisualStudio\storage\logs\lsp.log`. Logs never contain
+tokens.
 
 ## Versions
 

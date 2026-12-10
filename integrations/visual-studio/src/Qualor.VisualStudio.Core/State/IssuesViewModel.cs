@@ -82,7 +82,7 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
     private readonly Func<BranchIssuesParams, CancellationToken, Task<BranchIssuesResult>>? _fetchIssues;
     private readonly object _gate = new();
     private readonly Dictionary<string, IReadOnlyList<IssueRowItem>> _loadedGroups = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Task<IReadOnlyList<IssueRowItem>>> _pendingGroups = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingGroupFetch> _pendingGroups = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _groupCounts = new(StringComparer.Ordinal);
 
     private QualorClientGate _lastGate = QualorClientGate.Starting;
@@ -184,12 +184,21 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
                 return Array.Empty<IssueRowItem>();
             }
 
-            if (!_pendingGroups.TryGetValue(groupKey, out task!))
+            if (_pendingGroups.TryGetValue(groupKey, out var pending))
+            {
+                task = pending.Task!;
+            }
+            else
             {
                 startedNew = true;
                 SetGroupLoadingStateLocked(groupKey, isLoading: true);
-                task = FetchAndStoreGroupAsync(scope, GroupBy, NewCodeOnly, groupKey);
-                _pendingGroups[groupKey] = task;
+                var entry = new PendingGroupFetch();
+                task = FetchAndStoreGroupAsync(scope, GroupBy, NewCodeOnly, groupKey, entry);
+                entry.Task = task;
+                if (!task.IsCompleted)
+                {
+                    _pendingGroups[groupKey] = entry;
+                }
             }
         }
 
@@ -302,89 +311,105 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
         IssueScope scope,
         IssuesGroupBy groupBy,
         bool newCodeOnly,
-        string groupKey)
+        string groupKey,
+        PendingGroupFetch selfEntry)
     {
-        BranchIssuesResult result;
         try
         {
-            var req = new BranchIssuesParams
+            BranchIssuesResult result;
+            try
             {
-                FolderUri = scope.FolderUri,
-                GroupBy = groupBy == IssuesGroupBy.Severity ? "severity" : "file",
-                NewCodeOnly = newCodeOnly,
-                Group = groupKey,
-            };
-            result = await _fetchIssues!(req, CancellationToken.None).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            var notifyError = false;
+                var req = new BranchIssuesParams
+                {
+                    FolderUri = scope.FolderUri,
+                    GroupBy = groupBy == IssuesGroupBy.Severity ? "severity" : "file",
+                    NewCodeOnly = newCodeOnly,
+                    Group = groupKey,
+                };
+                result = await _fetchIssues!(req, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                var notifyError = false;
+                lock (_gate)
+                {
+                    if (ReferenceEquals(_scope, scope))
+                    {
+                        SetGroupErrorStateLocked(groupKey, ex.Message);
+                        notifyError = true;
+                    }
+                }
+
+                if (notifyError)
+                {
+                    NotifyChanged();
+                }
+
+                return Array.Empty<IssueRowItem>();
+            }
+
+            IReadOnlyList<IssueRowItem> resultRows = Array.Empty<IssueRowItem>();
+            var notify = false;
+
             lock (_gate)
             {
-                if (ReferenceEquals(_scope, scope))
+                if (!ReferenceEquals(_scope, scope))
                 {
-                    _pendingGroups.Remove(groupKey);
-                    SetGroupErrorStateLocked(groupKey, ex.Message);
-                    notifyError = true;
+                    return Array.Empty<IssueRowItem>();
+                }
+
+                if (!result.Ok)
+                {
+                    SetGroupErrorStateLocked(groupKey, result.Title ?? "Failed to load issues.");
+                    notify = true;
+                }
+                else if (!string.Equals(result.Kind, "issues", StringComparison.Ordinal) ||
+                         !string.Equals(result.BranchId, scope.BranchId, StringComparison.Ordinal))
+                {
+                    SetGroupLoadingStateLocked(groupKey, isLoading: false);
+                    notify = true;
+                }
+                else
+                {
+                    var issues = result.Issues ?? new List<BranchIssue>();
+                    var rows = new List<IssueRowItem>(issues.Count);
+                    foreach (var issue in issues)
+                    {
+                        rows.Add(CreateIssueRow(issue, groupBy, scope));
+                    }
+
+                    _loadedGroups[groupKey] = rows;
+                    var groupTotal = _groupCounts.TryGetValue(groupKey, out var count) ? count : issues.Count;
+                    var isTruncated = result.Truncated == true;
+                    var truncatedNotice = isTruncated ? $"Showing the first {issues.Count} of {groupTotal}" : null;
+                    UpdateGroupChildrenLocked(groupKey, rows, isTruncated, truncatedNotice);
+                    resultRows = rows;
+                    notify = true;
                 }
             }
 
-            if (notifyError)
+            if (notify)
             {
                 NotifyChanged();
             }
 
-            return Array.Empty<IssueRowItem>();
+            return resultRows;
         }
-
-        IReadOnlyList<IssueRowItem> resultRows = Array.Empty<IssueRowItem>();
-        var notify = false;
-
-        lock (_gate)
+        finally
         {
-            if (!ReferenceEquals(_scope, scope))
+            lock (_gate)
             {
-                return Array.Empty<IssueRowItem>();
-            }
-
-            _pendingGroups.Remove(groupKey);
-
-            if (!result.Ok)
-            {
-                SetGroupErrorStateLocked(groupKey, result.Title ?? "Failed to load issues.");
-                notify = true;
-            }
-            else if (!string.Equals(result.Kind, "issues", StringComparison.Ordinal) ||
-                     !string.Equals(result.BranchId, scope.BranchId, StringComparison.Ordinal))
-            {
-                SetGroupLoadingStateLocked(groupKey, isLoading: false);
-                notify = true;
-            }
-            else
-            {
-                var issues = result.Issues ?? new List<BranchIssue>();
-                var rows = new List<IssueRowItem>(issues.Count);
-                foreach (var issue in issues)
+                if (_pendingGroups.TryGetValue(groupKey, out var current) && ReferenceEquals(current, selfEntry))
                 {
-                    rows.Add(CreateIssueRow(issue, groupBy, scope));
+                    _pendingGroups.Remove(groupKey);
                 }
-
-                _loadedGroups[groupKey] = rows;
-                var groupTotal = _groupCounts.TryGetValue(groupKey, out var count) ? count : issues.Count;
-                var isTruncated = result.Truncated == true;
-                var truncatedNotice = isTruncated ? $"Showing the first {issues.Count} of {groupTotal}" : null;
-                UpdateGroupChildrenLocked(groupKey, rows, isTruncated, truncatedNotice);
-                resultRows = rows;
-                notify = true;
             }
         }
+    }
 
-        if (notify)
-        {
-            NotifyChanged();
-        }
-
-        return resultRows;
+    private sealed class PendingGroupFetch
+    {
+        public Task<IReadOnlyList<IssueRowItem>>? Task { get; set; }
     }
 
     private async Task SyncAsync(bool force, CancellationToken cancellationToken)
@@ -415,12 +440,12 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
 
             _retryAfterBinding = null;
             _scope = nextScope;
+            _pendingGroups.Clear();
             ErrorMessage = null;
 
             if (nextScope is null)
             {
                 _loadedGroups.Clear();
-                _pendingGroups.Clear();
                 _groupCounts.Clear();
                 Groups = Array.Empty<IssueGroupItem>();
                 Badge = null;
@@ -432,7 +457,6 @@ public sealed class IssuesViewModel : INotifyPropertyChanged
             if (!sameScope)
             {
                 _loadedGroups.Clear();
-                _pendingGroups.Clear();
                 _groupCounts.Clear();
                 Groups = Array.Empty<IssueGroupItem>();
                 Badge = null;

@@ -79,6 +79,62 @@ public sealed class SettingsAndRootTests : IDisposable
     }
 
     [Fact]
+    public void WorkspaceRootResolver_TryResolveIssueFilePath_EnforcesContainmentAndRejectsUncAndTraversal()
+    {
+        const string root = @"C:\work\repo";
+
+        // Valid file:// URI strictly beneath workspace root (including relative .. collapsing inside root).
+        Assert.Equal(
+            @"c:\work\repo\src\App.cs",
+            WorkspaceRootResolver.TryResolveIssueFilePath(root, "file:///c:/work/repo/src/App.cs", null),
+            StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(
+            @"c:\work\repo\Program.cs",
+            WorkspaceRootResolver.TryResolveIssueFilePath(root, "file:///c:/work/repo/src/../Program.cs", null),
+            StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(
+            @"c:\work\repo\Program.cs",
+            WorkspaceRootResolver.TryResolveIssueFilePath(root, "file://localhost/c:/work/repo/Program.cs", null),
+            StringComparer.OrdinalIgnoreCase);
+
+        // UNC, extended UNC, sibling prefix, traversal outside root, outside drive, and workspace root itself must be rejected.
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, "file://attacker/share/App.cs", "src/App.cs"));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, "file:///?/UNC/attacker/share/App.cs", "src/App.cs"));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, "file:///c:/work/repo2/App.cs", "src/App.cs"));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, "file:///c:/Windows/System32/drivers/etc/hosts", "src/App.cs"));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, "file:///c:/work/repo/sub/../../outside/App.cs", "src/App.cs"));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, "file:///c:/work/repo", null));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(@"\\server\share\repo", "file://server/share/repo/App.cs", null));
+
+        // Relative path fallback when URI is absent (including drive root C:\).
+        Assert.Equal(
+            @"C:\work\repo\src\App.cs",
+            WorkspaceRootResolver.TryResolveIssueFilePath(root, null, "src/App.cs"),
+            StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(
+            @"C:\src\App.cs",
+            WorkspaceRootResolver.TryResolveIssueFilePath(@"C:\", null, "src/App.cs"),
+            StringComparer.OrdinalIgnoreCase);
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, null, @"..\outside\App.cs"));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, null, @"C:\Windows\win.ini"));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, null, @"\\attacker\share\App.cs"));
+        Assert.Null(WorkspaceRootResolver.TryResolveIssueFilePath(root, null, "//attacker/share/App.cs"));
+
+        // Drive-root folder name helper never returns empty string.
+        Assert.Equal("repo", WorkspaceRootResolver.GetFolderName(@"C:\work\repo"));
+        Assert.Equal("repo", WorkspaceRootResolver.GetFolderName(@"C:\work\repo\"));
+        Assert.Equal(@"C:\", WorkspaceRootResolver.GetFolderName(@"C:\"));
+
+        // Workspace folder URI resolver accepts equal/sub-folder URIs and rejects UNC or external folders.
+        Assert.Equal(
+            @"c:\work\repo",
+            WorkspaceRootResolver.TryResolveWorkspaceFolderUri(root, "file:///c:/work/repo"),
+            StringComparer.OrdinalIgnoreCase);
+        Assert.Null(WorkspaceRootResolver.TryResolveWorkspaceFolderUri(root, "file://attacker/share"));
+        Assert.Null(WorkspaceRootResolver.TryResolveWorkspaceFolderUri(root, "file:///c:/other"));
+    }
+
+    [Fact]
     public void WorkspaceSettingsReader_ReadsValidJson_AndNeverThrowsOnMissingOrMalformed()
     {
         var dir = CreateTempDir();

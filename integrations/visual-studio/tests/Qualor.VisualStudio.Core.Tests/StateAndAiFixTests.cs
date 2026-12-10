@@ -728,4 +728,113 @@ public sealed class StateAndAiFixTests
         Assert.True(changedAfterLoadStart >= 1);
         Assert.Empty(vm.Groups);
     }
+
+    [Fact]
+    public async Task IssuesViewModel_RefreshWithSameScopeKey_ClearsStalePendingGroupsAndRecovers()
+    {
+        var groupFetchCount = 0;
+        var rootFetchCount = 0;
+        var staleGroupGate = new TaskCompletionSource<BranchIssuesResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var staleGroupStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshRootsGate = new TaskCompletionSource<BranchIssuesResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshRootsStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var freshGroupGate = new TaskCompletionSource<BranchIssuesResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var freshGroupStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var vm = new IssuesViewModel(async (p, _) =>
+        {
+            if (p.Group is null)
+            {
+                var call = Interlocked.Increment(ref rootFetchCount);
+                if (call == 1)
+                {
+                    return new BranchIssuesResult
+                    {
+                        Ok = true,
+                        Kind = "groups",
+                        BranchId = "b1",
+                        Total = 1,
+                        Groups = new List<BranchIssueGroup> { new() { Key = "src/App.cs", Count = 1 } },
+                        Rest = 0,
+                    };
+                }
+
+                refreshRootsStarted.TrySetResult(true);
+                return await refreshRootsGate.Task.ConfigureAwait(false);
+            }
+
+            var groupCall = Interlocked.Increment(ref groupFetchCount);
+            if (groupCall == 1)
+            {
+                staleGroupStarted.TrySetResult(true);
+                return await staleGroupGate.Task.ConfigureAwait(false);
+            }
+
+            freshGroupStarted.TrySetResult(true);
+            return await freshGroupGate.Task.ConfigureAwait(false);
+        });
+
+        await vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", SampleBinding());
+
+        // Start expanding src/App.cs on the initial scope and hold it in flight.
+        var staleExpandTask = vm.ExpandGroupAsync("src/App.cs");
+        await staleGroupStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Trigger force refresh with the EXACT SAME scope key while the group fetch is still pending.
+        var refreshTask = vm.RefreshAsync();
+        await refreshRootsStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // While roots refresh is still running, expanding src/App.cs again must start a fresh fetch (not join staleExpandTask!).
+        var freshExpandTask = vm.ExpandGroupAsync("src/App.cs");
+        var startedWinner = await Task.WhenAny(freshGroupStarted.Task, Task.Delay(TimeSpan.FromSeconds(2)));
+        Assert.Same(freshGroupStarted.Task, startedWinner);
+        Assert.Equal(2, groupFetchCount);
+
+        // Complete the old-scope fetch first; its finally must NOT remove freshExpandTask's pending entry.
+        staleGroupGate.SetResult(new BranchIssuesResult
+        {
+            Ok = true,
+            Kind = "issues",
+            BranchId = "b1",
+            Issues = new List<BranchIssue>
+            {
+                new() { Id = "stale", RuleKey = "r1", Engine = "qualor", Severity = "low", Message = "Stale", Path = "src/App.cs" },
+            },
+        });
+        var staleRows = await staleExpandTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(staleRows);
+
+        // Verify a third caller still deduplicates onto the active fresh fetch rather than launching a 3rd fetch.
+        var joinedFreshTask = vm.ExpandGroupAsync("src/App.cs");
+
+        freshGroupGate.SetResult(new BranchIssuesResult
+        {
+            Ok = true,
+            Kind = "issues",
+            BranchId = "b1",
+            Issues = new List<BranchIssue>
+            {
+                new() { Id = "fresh", RuleKey = "r1", Engine = "qualor", Severity = "high", Message = "Fresh", Path = "src/App.cs" },
+            },
+        });
+        refreshRootsGate.SetResult(new BranchIssuesResult
+        {
+            Ok = true,
+            Kind = "groups",
+            BranchId = "b1",
+            Total = 1,
+            Groups = new List<BranchIssueGroup> { new() { Key = "src/App.cs", Count = 1 } },
+            Rest = 0,
+        });
+
+        var freshRows = await freshExpandTask.WaitAsync(TimeSpan.FromSeconds(5));
+        var joinedRows = await joinedFreshTask.WaitAsync(TimeSpan.FromSeconds(5));
+        await refreshTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(2, groupFetchCount);
+        Assert.Single(freshRows);
+        Assert.Equal("fresh", freshRows[0].Issue.Id);
+        Assert.Single(joinedRows);
+        Assert.Equal("fresh", joinedRows[0].Issue.Id);
+    }
 }

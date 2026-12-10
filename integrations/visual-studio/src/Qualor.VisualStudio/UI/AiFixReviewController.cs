@@ -14,6 +14,7 @@ using Microsoft.VisualStudio.TextManager.Interop;
 using Microsoft.VisualStudio.Threading;
 using Qualor.VisualStudio.Core.Lsp;
 using Qualor.VisualStudio.Core.Protocol;
+using Qualor.VisualStudio.Core.Settings;
 using Qualor.VisualStudio.Core.State;
 using Qualor.VisualStudio.Services;
 
@@ -56,9 +57,18 @@ internal sealed class AiFixReviewController
             return;
         }
 
-        var filePath = !string.IsNullOrWhiteSpace(at?.Uri)
-            ? FileUriConverter.ToPath(at!.Uri)
-            : null;
+        var activeRoot = _extensionService.ActiveWorkspaceRoot;
+        var filePath = WorkspaceRootResolver.TryResolveWorkspaceFileUri(activeRoot, at?.Uri);
+        if (filePath is not null && !string.IsNullOrWhiteSpace(folderUri))
+        {
+            var folderPath = WorkspaceRootResolver.TryResolveWorkspaceFolderUri(activeRoot, folderUri);
+            if (folderPath is null ||
+                WorkspaceRootResolver.TryResolveWorkspaceFileUri(folderPath, at?.Uri) is null)
+            {
+                filePath = null;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
             await _extensionService.UiActions

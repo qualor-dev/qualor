@@ -32,7 +32,7 @@ public sealed class QualorPackage : AsyncPackage
     public static readonly Guid PackageGuid = new(PackageGuidString);
 
     private QualorOptionsPage? _optionsPage;
-    private QualorExtensionService? _extensionService;
+    private IQualorExtensionService? _extensionService;
     private QualorCommandHandlers? _commandHandlers;
 
     internal QualorUserSettings GetCurrentUserSettings()
@@ -62,47 +62,45 @@ public sealed class QualorPackage : AsyncPackage
             var service = componentModel.GetService<IQualorExtensionService>();
             if (service is not null)
             {
+                _extensionService = service;
                 service.SetUiActions(new QualorUiActions(this, service));
                 _commandHandlers ??= await QualorCommandHandlers
                     .InitializeAsync(this, service, cancellationToken)
                     .ConfigureAwait(true);
+
+                if (_optionsPage is not null)
+                {
+                    _optionsPage.SettingsApplied -= OnOptionsApplied;
+                    _optionsPage.SettingsApplied += OnOptionsApplied;
+                }
             }
 
             if (service is QualorExtensionService concrete)
             {
-                _extensionService = concrete;
                 concrete.AttachPackage(initialSettings, SaveServerUrlOnUiThread, ShowOptionPage);
-
-                if (_optionsPage is not null)
-                {
-                    _optionsPage.SettingsApplied += OnOptionsApplied;
-                }
 
                 concrete.TaskFactory
                     .RunAsync(() => concrete.EnsureInitializedAsync(CancellationToken.None))
                     .FileAndForget("qualor/package/init");
             }
-            else
+            else if (service is not null)
             {
-                if (_optionsPage is not null)
-                {
-                    _optionsPage.SettingsApplied += OnOptionsApplied;
-                }
-
-                if (service is not null)
-                {
-                    await service.EnsureInitializedAsync(cancellationToken);
-                }
+                await service.EnsureInitializedAsync(cancellationToken);
             }
         }
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing && _optionsPage is not null)
+        if (disposing)
         {
-            _optionsPage.SettingsApplied -= OnOptionsApplied;
-            _optionsPage = null;
+            if (_optionsPage is not null)
+            {
+                _optionsPage.SettingsApplied -= OnOptionsApplied;
+                _optionsPage = null;
+            }
+
+            _extensionService = null;
         }
 
         base.Dispose(disposing);

@@ -59,13 +59,17 @@ public sealed class TokenRefresher
         bool mayRerun,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         Task<StoredSession?> running;
         var startedHere = false;
         lock (_gate)
         {
             if (!_inFlight.TryGetValue(normalizedServerUrl, out running!))
             {
-                running = RunAndRemoveAsync(normalizedServerUrl, rejectedAccessToken, margin, cancellationToken);
+                // Decouple the shared single-flight refresh from Caller 1's CancellationToken so
+                // cancelling one waiter never aborts concurrent callers sharing the flight.
+                running = RunAndRemoveAsync(normalizedServerUrl, rejectedAccessToken, margin, CancellationToken.None);
                 if (!running.IsCompleted)
                 {
                     _inFlight[normalizedServerUrl] = running;
@@ -75,7 +79,7 @@ public sealed class TokenRefresher
             }
         }
 
-        var result = await running.ConfigureAwait(false);
+        var result = await WaitWithCancellationAsync(running, cancellationToken).ConfigureAwait(false);
         if (!startedHere &&
             mayRerun &&
             rejectedAccessToken is not null &&
@@ -87,6 +91,36 @@ public sealed class TokenRefresher
         }
 
         return result;
+    }
+
+    private static async Task<StoredSession?> WaitWithCancellationAsync(
+        Task<StoredSession?> task,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.CanBeCanceled && !task.IsCompleted)
+        {
+            var cancelledTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (cancellationToken.Register(() => cancelledTcs.TrySetResult(true)))
+            {
+                var completed = await Task.WhenAny(task, cancelledTcs.Task).ConfigureAwait(false);
+                if (completed != task)
+                {
+                    ObserveLateException(task);
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+        }
+
+        return await task.ConfigureAwait(false);
+    }
+
+    private static void ObserveLateException(Task task)
+    {
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private async Task<StoredSession?> RunAndRemoveAsync(

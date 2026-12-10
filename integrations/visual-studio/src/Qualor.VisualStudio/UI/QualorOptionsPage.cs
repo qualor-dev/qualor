@@ -144,7 +144,11 @@ public sealed class QualorOptionsPage : DialogPage
     private void NotifyApplied()
     {
         var snapshot = ToUserSettings();
-        SettingsApplied?.Invoke(this, snapshot);
+        if (SettingsApplied is { } handler)
+        {
+            handler(this, snapshot);
+            return;
+        }
 
         try
         {

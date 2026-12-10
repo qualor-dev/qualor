@@ -357,7 +357,8 @@ public sealed class OAuthAndSessionTests : IDisposable
         string dnsOrIpName,
         bool isIp,
         X509Certificate2? existingCaCert = null,
-        RSA? existingCaKey = null)
+        RSA? existingCaKey = null,
+        string ekuOid = "1.3.6.1.5.5.7.3.1")
     {
         var ownsCa = existingCaCert is null || existingCaKey is null;
         var caKey = existingCaKey ?? RSA.Create(2048);
@@ -382,7 +383,7 @@ public sealed class OAuthAndSessionTests : IDisposable
             var leafReq = new CertificateRequest($"CN={dnsOrIpName}", leafKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             leafReq.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
             leafReq.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
-            leafReq.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.1") }, false));
+            leafReq.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new(ekuOid) }, false));
             var san = new SubjectAlternativeNameBuilder();
             if (isIp)
             {
@@ -1089,6 +1090,7 @@ public sealed class OAuthAndSessionTests : IDisposable
 
         var calls = 0;
         var transientFailure = false;
+        var signedOut = new List<(string ServerUrl, string Message)>();
         var refresher = new TokenRefresher(
             sessions,
             async (s, ct) =>
@@ -1106,6 +1108,7 @@ public sealed class OAuthAndSessionTests : IDisposable
                     clock.Now.AddHours(1),
                     new[] { "api:read" });
             },
+            onSignedOut: (u, msg) => signedOut.Add((u, msg)),
             clock: () => clock.Now,
             logger: logger);
 
@@ -1123,6 +1126,97 @@ public sealed class OAuthAndSessionTests : IDisposable
         Assert.NotNull(kept);
         Assert.DoesNotContain(new string('x', 32), string.Join("\n", logs));
         Assert.Contains("Bearer ***", string.Join("\n", logs));
+
+        // PAT 401 (matching rejectedAccessToken) signs out and deletes session; stale token does not.
+        var pat = $"qlr_pat_{new string('p', 32)}";
+        await sessions.SaveAsync(new StoredSession
+        {
+            ServerUrl = url,
+            Kind = SessionKind.Pat,
+            AccessToken = pat,
+            Account = new SessionAccount("u2", "Grace"),
+            CreatedAt = clock.Now,
+        });
+        var stillValidPat = await refresher.GetCurrentAsync(url, rejectedAccessToken: $"qlr_pat_{new string('q', 32)}");
+        Assert.NotNull(stillValidPat);
+        Assert.Equal(pat, stillValidPat!.AccessToken);
+        Assert.Empty(signedOut);
+
+        var clearedPat = await refresher.GetCurrentAsync(url, rejectedAccessToken: pat);
+        Assert.Null(clearedPat);
+        Assert.Null(await sessions.GetAsync(url));
+        var notice = Assert.Single(signedOut);
+        Assert.Equal(url, notice.ServerUrl);
+        Assert.Contains("refused your personal access token", notice.Message);
+    }
+
+    [Fact]
+    public async Task TokenRefresher_CancellingCaller_DoesNotCancelConcurrentJoiners()
+    {
+        var clock = new FakeClock();
+        var secrets = new InMemorySecretStore();
+        var sessions = new SessionStore(secrets, () => clock.Now);
+        const string url = "https://q.example.com";
+
+        await sessions.SaveAsync(new StoredSession
+        {
+            ServerUrl = url,
+            Kind = SessionKind.OAuth,
+            AccessToken = $"qlr_oat_{new string('a', 32)}",
+            RefreshToken = $"qlr_ort_{new string('a', 32)}",
+            ExpiresAt = clock.Now.AddMinutes(1),
+            ClientId = "cid",
+            Issuer = url,
+            TokenEndpoint = $"{url}/oauth/token",
+            RevocationEndpoint = $"{url}/oauth/revoke",
+            Account = new SessionAccount("u1", "Ada"),
+            CreatedAt = clock.Now,
+        });
+
+        var calls = 0;
+        var sawCancelledRefreshToken = false;
+        var refreshStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRefresh = new TaskCompletionSource<TokenRefreshResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var refresher = new TokenRefresher(
+            sessions,
+            async (_, ct) =>
+            {
+                Interlocked.Increment(ref calls);
+                using var reg = ct.Register(() => sawCancelledRefreshToken = true);
+                refreshStarted.TrySetResult(true);
+                return await releaseRefresh.Task.ConfigureAwait(false);
+            },
+            clock: () => clock.Now);
+
+        using var cts1 = new CancellationTokenSource();
+        using var cts2 = new CancellationTokenSource();
+        using var cts3 = new CancellationTokenSource();
+
+        var caller1 = refresher.GetCurrentAsync(url, cancellationToken: cts1.Token);
+        await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var caller2 = refresher.GetCurrentAsync(url, cancellationToken: cts2.Token);
+        var caller3 = refresher.GetCurrentAsync(url, cancellationToken: cts3.Token);
+
+        // Cancelling Caller 1 and Caller 3 must cancel only their waits without cancelling Caller 2 or _refreshAsync.
+        cts1.Cancel();
+        cts3.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => caller1.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => caller3.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(sawCancelledRefreshToken);
+        Assert.False(caller2.IsCompleted);
+
+        releaseRefresh.SetResult(TokenRefreshResult.Success(
+            $"qlr_oat_{new string('y', 32)}",
+            $"qlr_ort_{new string('y', 32)}",
+            clock.Now.AddHours(1),
+            new[] { "api:read" }));
+
+        var caller2Result = await caller2.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, calls);
+        Assert.NotNull(caller2Result);
+        Assert.Equal($"qlr_oat_{new string('y', 32)}", caller2Result!.AccessToken);
     }
 
     [Fact]
@@ -1176,6 +1270,37 @@ public sealed class OAuthAndSessionTests : IDisposable
             rogueCaKey.Dispose();
             rogueLeaf.Dispose();
             wrongHostLeafSignedByTrustedCa.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task CustomCaHttpHandler_RejectsTrustedCaLeafWithoutServerAuthEku()
+    {
+        var (trustedCa, trustedCaKey, _) = CreateCaAndLeafCertificates("127.0.0.1", isIp: true);
+        var (unusedCaClone, _, codeSigningLeaf) = CreateCaAndLeafCertificates(
+            "127.0.0.1",
+            isIp: true,
+            trustedCa,
+            trustedCaKey,
+            ekuOid: "1.3.6.1.5.5.7.3.3");
+        unusedCaClone.Dispose();
+
+        try
+        {
+            var pemPath = Path.Combine(CreateTempDir(), "custom-ca.pem");
+            File.WriteAllText(pemPath, ExportCertToPem(trustedCa));
+
+            using var server = new TlsEchoServer(codeSigningLeaf);
+            using var caHttp = new HttpClient(CustomCaHttpHandler.Create(pemPath));
+
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                caHttp.GetAsync($"https://127.0.0.1:{server.Port}/"));
+        }
+        finally
+        {
+            trustedCa.Dispose();
+            trustedCaKey.Dispose();
+            codeSigningLeaf.Dispose();
         }
     }
 

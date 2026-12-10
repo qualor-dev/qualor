@@ -46,6 +46,7 @@ public interface IQualorUiActions
     Task<string?> SelectProjectAsync(SelectProjectParams parameters, CancellationToken cancellationToken = default);
     Task<SignInPromptResult?> PromptSignInAsync(string? currentServerUrl, CancellationToken cancellationToken = default);
     Task ShowErrorAsync(string message);
+    Task ShowWarningAsync(string message);
     Task ShowInfoAsync(string message);
 }
 
@@ -105,6 +106,16 @@ internal sealed class DefaultQualorUiActions : IQualorUiActions
         if (!string.IsNullOrWhiteSpace(message))
         {
             _logger.Error(message);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task ShowWarningAsync(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            _logger.Warn(message);
         }
 
         return Task.CompletedTask;

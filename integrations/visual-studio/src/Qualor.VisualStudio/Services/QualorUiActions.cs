@@ -240,6 +240,23 @@ internal sealed class QualorUiActions : IQualorUiActions
             OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
     }
 
+    public async Task ShowWarningAsync(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+
+        await _package.JoinableTaskFactory.SwitchToMainThreadAsync();
+        VsShellUtilities.ShowMessageBox(
+            _package,
+            RedactingLogger.Mask(message),
+            "Qualor",
+            OLEMSGICON.OLEMSGICON_WARNING,
+            OLEMSGBUTTON.OLEMSGBUTTON_OK,
+            OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+    }
+
     public async Task ShowInfoAsync(string message)
     {
         if (string.IsNullOrWhiteSpace(message))

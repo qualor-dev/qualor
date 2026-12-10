@@ -14,6 +14,7 @@ using Microsoft.VisualStudio.TextManager.Interop;
 using Microsoft.VisualStudio.Threading;
 using Qualor.VisualStudio.Core.Lsp;
 using Qualor.VisualStudio.Core.Protocol;
+using Qualor.VisualStudio.Core.Settings;
 using Qualor.VisualStudio.Core.State;
 using Qualor.VisualStudio.Services;
 using Task = System.Threading.Tasks.Task;
@@ -583,9 +584,12 @@ public partial class QualorToolWindowControl : UserControl
         }
 
         var filePath = TryResolveIssueFilePath(row);
-        var uri = !string.IsNullOrWhiteSpace(row.Issue.Uri)
-            ? row.Issue.Uri!
-            : (filePath is not null ? FileUriConverter.FromPath(filePath) : string.Empty);
+        if (filePath is null)
+        {
+            return;
+        }
+
+        var uri = FileUriConverter.FromPath(filePath);
         if (string.IsNullOrWhiteSpace(uri))
         {
             return;
@@ -643,38 +647,11 @@ public partial class QualorToolWindowControl : UserControl
         MarkdownFlowRenderer.OpenSafeExternalUri(issueUrl);
     }
 
-    private string? TryResolveIssueFilePath(IssueRowItem row)
-    {
-        if (!string.IsNullOrWhiteSpace(row.Issue.Uri))
-        {
-            var fromUri = FileUriConverter.ToPath(row.Issue.Uri);
-            if (!string.IsNullOrWhiteSpace(fromUri))
-            {
-                return fromUri;
-            }
-        }
-
-        var root = _extensionService?.ActiveWorkspaceRoot;
-        if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(row.Issue.Path))
-        {
-            return null;
-        }
-
-        try
-        {
-            var rel = row.Issue.Path.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
-            var fullRoot = Path.GetFullPath(root!).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var combined = Path.GetFullPath(Path.Combine(fullRoot, rel));
-            var prefix = fullRoot.Length == 3 && fullRoot[1] == ':' && fullRoot[2] == '\\'
-                ? fullRoot
-                : fullRoot + Path.DirectorySeparatorChar;
-            return combined.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? combined : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    private string? TryResolveIssueFilePath(IssueRowItem row) =>
+        WorkspaceRootResolver.TryResolveIssueFilePath(
+            _extensionService?.ActiveWorkspaceRoot,
+            row.Issue.Uri,
+            row.Issue.Path);
 
     private void OnSignInClick(object sender, RoutedEventArgs e)
     {
