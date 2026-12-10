@@ -3,16 +3,20 @@ import { describe, expect, it } from 'vitest';
 import { generateToken, hashesEqual, hashToken, parseToken, randomBase62 } from './tokens';
 
 describe('API tokens (data-model.md §4.1)', () => {
-  it('formats personal and project tokens as prefix + 32 base62 characters', () => {
+  it('formats personal, project and organization tokens as prefix + 32 base62 characters', () => {
     expect(generateToken('personal').token).toMatch(/^qlr_pat_[0-9A-Za-z]{32}$/);
     expect(generateToken('project').token).toMatch(/^qlr_prj_[0-9A-Za-z]{32}$/);
+    expect(generateToken('organization').token).toMatch(/^qlr_org_[0-9A-Za-z]{32}$/);
   });
 
   it('shows the first 12 characters and stores only a SHA-256 of the whole token', () => {
-    const g = generateToken('personal');
-    expect(g.prefix).toBe(g.token.slice(0, 12));
-    expect(g.secretHash).toEqual(createHash('sha256').update(g.token).digest());
-    expect(g.secretHash).toHaveLength(32);
+    for (const kind of ['personal', 'organization'] as const) {
+      const g = generateToken(kind);
+      expect(g.prefix).toBe(g.token.slice(0, 12));
+      expect(g.prefix).toHaveLength(12);
+      expect(g.secretHash).toEqual(createHash('sha256').update(g.token).digest());
+      expect(g.secretHash).toHaveLength(32);
+    }
   });
 
   it('draws base62 characters without modulo bias', () => {
@@ -37,14 +41,21 @@ describe('API tokens (data-model.md §4.1)', () => {
   it('parses only well-formed tokens', () => {
     const g = generateToken('project');
     expect(parseToken(g.token)).toEqual({ kind: 'project', prefix: g.prefix });
+    const gOrg = generateToken('organization');
+    expect(parseToken(gOrg.token)).toEqual({ kind: 'organization', prefix: gOrg.prefix });
     for (const bad of [
       '',
       'qlr_pat_',
+      'qlr_org_',
       `qlr_pat_${'a'.repeat(31)}`,
+      `qlr_org_${'a'.repeat(31)}`,
       `qlr_pat_${'a'.repeat(33)}`,
+      `qlr_org_${'a'.repeat(33)}`,
       `qlr_xxx_${'a'.repeat(32)}`,
       `qlr_pat_${'a'.repeat(31)}-`,
+      `qlr_org_${'a'.repeat(31)}-`,
       ` ${g.token}`,
+      ` ${gOrg.token}`,
     ]) {
       expect(parseToken(bad), bad).toBeNull();
     }

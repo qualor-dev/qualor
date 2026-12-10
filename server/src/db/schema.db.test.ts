@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDatabase, expectPgError, type TestDatabase } from '../../test/db';
@@ -8,6 +9,7 @@ import { first } from './rows';
 import {
   analyses,
   apiTokens,
+  auditEvents,
   branches,
   issues,
   jobs,
@@ -15,6 +17,7 @@ import {
   projects,
   projectVersions,
   rules,
+  type TokenScope,
   users,
   vulnerabilityAlertItems,
   vulnerabilityAlertProjects,
@@ -101,6 +104,7 @@ const TABLES = [
 
 describe('first migration (data-model.md §4)', () => {
   let t: TestDatabase;
+  let organizationId: string;
   let projectId: string;
 
   beforeAll(async () => {
@@ -109,6 +113,7 @@ describe('first migration (data-model.md §4)', () => {
       .insert(organizations)
       .values({ key: 'acme', name: 'Acme' })
       .returning();
+    organizationId = org!.id;
     const [project] = await t.db
       .insert(projects)
       .values({ organizationId: org!.id, key: 'acme/api', name: 'API' })
@@ -219,6 +224,106 @@ describe('first migration (data-model.md §4)', () => {
       t.db
         .insert(apiTokens)
         .values({ ...base, kind: 'personal', prefix: 'qlr_pat_abcd', scopes: ['read'] }),
+      PG_CHECK_VIOLATION,
+    );
+
+    const [cascadeOrg] = await t.db
+      .insert(organizations)
+      .values({ key: 'token-cascade', name: 'Token Cascade' })
+      .returning();
+    const [orgToken] = await t.db
+      .insert(apiTokens)
+      .values({
+        ...base,
+        kind: 'organization',
+        organizationId: cascadeOrg!.id,
+        prefix: 'qlr_org_abcd',
+        scopes: ['read', 'projects:create', 'analysis:write'],
+      })
+      .returning();
+    expect(orgToken?.organizationId).toBe(cascadeOrg!.id);
+    await t.db.delete(organizations).where(eq(organizations.id, cascadeOrg!.id));
+    expect(
+      await t.db.select({ id: apiTokens.id }).from(apiTokens).where(eq(apiTokens.id, orgToken!.id)),
+    ).toEqual([]);
+
+    const badOrgCases: {
+      kind: 'personal' | 'project' | 'organization';
+      organizationId?: string;
+      userId?: string;
+      projectId?: string;
+      prefix: string;
+      scopes: TokenScope[];
+    }[] = [
+      { kind: 'organization', organizationId, prefix: 'qlr_org_abcd', scopes: [] },
+      { kind: 'organization', organizationId, prefix: 'qlr_org_abcd', scopes: ['write'] },
+      { kind: 'organization', organizationId, prefix: 'qlr_org_abcd', scopes: ['admin'] },
+      { kind: 'organization', prefix: 'qlr_org_abcd', scopes: ['read'] },
+      {
+        kind: 'organization',
+        organizationId,
+        userId: user!.id,
+        prefix: 'qlr_org_abcd',
+        scopes: ['read'],
+      },
+      {
+        kind: 'organization',
+        organizationId,
+        projectId,
+        prefix: 'qlr_org_abcd',
+        scopes: ['read'],
+      },
+      {
+        kind: 'personal',
+        userId: user!.id,
+        organizationId,
+        prefix: 'qlr_pat_abcd',
+        scopes: ['read'],
+      },
+      {
+        kind: 'project',
+        projectId,
+        organizationId,
+        prefix: 'qlr_prj_abcd',
+        scopes: ['analysis:write'],
+      },
+    ];
+    for (const badOrg of badOrgCases) {
+      await expectPgError(
+        t.db.insert(apiTokens).values({ ...base, ...badOrg }),
+        PG_CHECK_VIOLATION,
+      );
+    }
+  });
+
+  it('allows token actors in audit_events and rejects unknown actor_type values', async () => {
+    const tokenId = randomUUID();
+    const [event] = await t.db
+      .insert(auditEvents)
+      .values({
+        seq: 1,
+        createdAt: new Date(),
+        action: 'project.created',
+        outcome: 'success',
+        actorType: 'token',
+        actorUserId: null,
+        actorUsername: 'team-ci',
+        actorTokenId: tokenId,
+        prevHash: '0'.repeat(64),
+        hash: 'a'.repeat(64),
+      })
+      .returning();
+    expect(event).toMatchObject({
+      actorType: 'token',
+      actorUserId: null,
+      actorUsername: 'team-ci',
+      actorTokenId: tokenId,
+    });
+    await expectPgError(
+      t.db.execute(
+        sql`INSERT INTO audit_events (id, seq, created_at, action, outcome, actor_type, prev_hash, hash)
+            VALUES (gen_random_uuid(), 2, now(), 'project.created', 'success', 'bogus', ${'0'.repeat(64)}, ${'b'.repeat(64)})`,
+      ),
       PG_CHECK_VIOLATION,
     );
   });

@@ -79,8 +79,9 @@ describe('runMigrations / pendingMigrations', () => {
     // 0037_azure_boards (the Azure Boards mappings and links of the Azure DevOps design §8, sub-plan 8
     // Ruling 1, 2026-11-25), 0038_branch_cleanup (issue #38, the cleanup of inactive branches and
     // merge requests on projects, approved 2026-11-25), 0039_task_checks (0.19, the task checks of merge
-    // requests and the task-check feature of llm_requests).
-    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(40);
+    // requests and the task-check feature of llm_requests), 0040_organization_tokens (0.20,
+    // organization access tokens on api_tokens and the token actor of audit_events).
+    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(41);
     expect(await readinessCheck(t.db, MIGRATIONS_DIR)()).toBe(false);
     await runMigrations(t.pool, MIGRATIONS_DIR);
     expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(0);
@@ -302,7 +303,8 @@ describe('runMigrations / pendingMigrations', () => {
     );
 
     // Every row of every table, as JSON, before and after (the new columns aside: 0006's
-    // managed_by_connection_id, 0038's cleanup columns of projects, checked below).
+    // managed_by_connection_id, 0038's cleanup columns of projects, 0040's organization_id of
+    // api_tokens, checked below).
     const snapshot = async (): Promise<Record<string, string[]>> => {
       const { rows: tables } = await db.pool.query<{ name: string }>(
         `SELECT table_name AS name FROM information_schema.tables
@@ -312,7 +314,8 @@ describe('runMigrations / pendingMigrations', () => {
       for (const { name } of tables) {
         const { rows } = await db.pool.query<{ r: string }>(
           `SELECT (to_jsonb(x) - 'managed_by_connection_id' - 'cleanup_branches_days'
-                   - 'cleanup_merge_requests_days' - 'cleanup_keep_branches')::text AS r
+                   - 'cleanup_merge_requests_days' - 'cleanup_keep_branches'
+                   - 'organization_id')::text AS r
              FROM "${name}" x ORDER BY 1`,
         );
         out[name] = rows.map((row) => row.r);
@@ -1318,5 +1321,61 @@ describe('runMigrations / pendingMigrations', () => {
     expect(rows).toEqual([
       { id: target, seeded_at: new Date('2026-11-01T10:00:00Z'), items_checked_at: null },
     ]);
+  });
+
+  it('0040 adds organization tokens and token audit actors without altering existing rows', async () => {
+    const db = await createTestDatabase({ migrated: false });
+    t = db;
+    const upTo39 = migrationsUpTo(40); // 0000_extensions … 0039_task_checks
+    try {
+      await runMigrations(db.pool, upTo39.dir);
+    } finally {
+      upTo39.remove();
+    }
+    expect(await pendingMigrations(db.db, MIGRATIONS_DIR)).toBe(journalLength() - 40);
+    const [org, user, personalId, auditId] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    await db.pool.query(
+      `INSERT INTO organizations (id, key, name) VALUES ($1, 'mig-0040', 'Mig')`,
+      [org],
+    );
+    await db.pool.query(`INSERT INTO users (id, username) VALUES ($1, 'mig0040')`, [user]);
+    await db.pool.query(
+      `INSERT INTO api_tokens (id, kind, user_id, name, prefix, secret_hash, scopes)
+       VALUES ($1, 'personal', $2, 'pat', 'qlr_pat_abcd', '\\x00', '{read}')`,
+      [personalId, user],
+    );
+    await db.pool.query(
+      `INSERT INTO audit_events (id, seq, created_at, action, outcome, actor_type, actor_user_id, actor_username, prev_hash, hash)
+       VALUES ($1, 1, now(), 'project.created', 'success', 'user', $2, 'mig0040', $3, $4)`,
+      [auditId, user, '0'.repeat(64), 'a'.repeat(64)],
+    );
+
+    await runMigrations(db.pool, MIGRATIONS_DIR);
+    expect(await pendingMigrations(db.db, MIGRATIONS_DIR)).toBe(0);
+
+    const { rows: keptTokens } = await db.pool.query(
+      `SELECT id, kind, user_id, organization_id, scopes FROM api_tokens WHERE id = $1`,
+      [personalId],
+    );
+    expect(keptTokens).toEqual([
+      { id: personalId, kind: 'personal', user_id: user, organization_id: null, scopes: ['read'] },
+    ]);
+
+    const orgTokenId = randomUUID();
+    await db.pool.query(
+      `INSERT INTO api_tokens (id, kind, organization_id, name, prefix, secret_hash, scopes)
+       VALUES ($1, 'organization', $2, 'ci', 'qlr_org_abcd', '\\x00', '{read,projects:create}')`,
+      [orgTokenId, org],
+    );
+    await db.pool.query(
+      `INSERT INTO audit_events (id, seq, created_at, action, outcome, actor_type, actor_user_id, actor_username, actor_token_id, prev_hash, hash)
+       VALUES ($1, 2, now(), 'project.created', 'success', 'token', NULL, 'ci', $2, $3, $4)`,
+      [randomUUID(), orgTokenId, 'a'.repeat(64), 'b'.repeat(64)],
+    );
   });
 });

@@ -41,6 +41,8 @@ export const TOKEN_SCOPES = [
   'analysis:write',
 ] as const;
 export type TokenScope = (typeof TOKEN_SCOPES)[number];
+export const ORGANIZATION_TOKEN_SCOPES = ['read', 'projects:create', 'analysis:write'] as const;
+export type OrganizationTokenScope = (typeof ORGANIZATION_TOKEN_SCOPES)[number];
 /** rbac-audit.md §3.2, §6.1: `admin` is the org admin, `member` the maintainer; every edition. */
 export const ORGANIZATION_ROLES = ['admin', 'project_admin', 'member', 'viewer'] as const;
 export type OrganizationRole = (typeof ORGANIZATION_ROLES)[number];
@@ -571,9 +573,12 @@ export const apiTokens = pgTable(
   'api_tokens',
   {
     id: id(),
-    kind: text('kind').notNull().$type<'personal' | 'project'>(),
+    kind: text('kind').notNull().$type<'personal' | 'project' | 'organization'>(),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
     projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    organizationId: uuid('organization_id').references(() => organizations.id, {
+      onDelete: 'cascade',
+    }),
     name: text('name').notNull(),
     prefix: text('prefix').notNull(),
     secretHash: bytea('secret_hash').notNull(),
@@ -589,14 +594,18 @@ export const apiTokens = pgTable(
     index('api_tokens_prefix_idx').on(t.prefix),
     index('api_tokens_user_idx').on(t.userId),
     index('api_tokens_project_idx').on(t.projectId),
+    index('api_tokens_organization_idx').on(t.organizationId),
     index('api_tokens_created_by_idx')
       .on(t.createdBy)
       .where(sql`created_by IS NOT NULL`),
     check(
       'api_tokens_kind_check',
-      sql`(kind = 'personal' AND user_id IS NOT NULL AND project_id IS NULL)
-        OR (kind = 'project' AND project_id IS NOT NULL AND user_id IS NULL
-            AND scopes = ARRAY['analysis:write']::text[])`,
+      sql`(kind = 'personal' AND user_id IS NOT NULL AND project_id IS NULL AND organization_id IS NULL)
+        OR (kind = 'project' AND project_id IS NOT NULL AND user_id IS NULL AND organization_id IS NULL
+            AND scopes = ARRAY['analysis:write']::text[])
+        OR (kind = 'organization' AND organization_id IS NOT NULL AND user_id IS NULL AND project_id IS NULL
+            AND cardinality(scopes) >= 1
+            AND scopes <@ ARRAY['read','projects:create','analysis:write']::text[])`,
     ),
   ],
 );
@@ -2026,7 +2035,7 @@ export const auditEvents = pgTable(
     createdAt: at('created_at').notNull(),
     action: text('action').notNull(),
     outcome: text('outcome').notNull().$type<'success' | 'failure'>(),
-    actorType: text('actor_type').notNull().$type<'user' | 'system' | 'anonymous'>(),
+    actorType: text('actor_type').notNull().$type<'user' | 'token' | 'system' | 'anonymous'>(),
     actorUserId: uuid('actor_user_id'),
     actorUsername: text('actor_username'),
     actorTokenId: uuid('actor_token_id'),
@@ -2058,7 +2067,10 @@ export const auditEvents = pgTable(
     index('audit_events_action_idx').on(t.action, t.seq),
     check('audit_events_action_check', sql`action ~ '^[a-z][a-z_]*(\\.[a-z][a-z_]*)+$'`),
     check('audit_events_outcome_check', sql`outcome IN ('success','failure')`),
-    check('audit_events_actor_type_check', sql`actor_type IN ('user','system','anonymous')`),
+    check(
+      'audit_events_actor_type_check',
+      sql`actor_type IN ('user','token','system','anonymous')`,
+    ),
     check('audit_events_target_label_length', sql`char_length(target_label) <= 255`),
     check('audit_events_user_agent_length', sql`char_length(user_agent) <= 256`),
     check('audit_events_details_size', sql`octet_length(details::text) <= 8192`),

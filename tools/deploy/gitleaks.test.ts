@@ -105,8 +105,11 @@ describe.runIf(installed || required)('the repository Gitleaks allowlist', () =>
       writeFileSync(path.join(root, 'server/test/github-shapes/other.json'), shape);
       const whsec = ['whsec-', '0123456789abcdef'].join('');
       writeFileSync(path.join(root, 'server/test/other.ts'), `export const secret = '${whsec}';\n`);
-      // A SCIM token (plan 4D): `qlr_scim_` and 32 random base62 characters, built at run time.
+      // An organization token: `qlr_org_` and 32 random base62 characters, built at run time.
       const base62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+      const org = `qlr_org_${Array.from(randomBytes(32), (b) => base62.charAt(b % 62)).join('')}`;
+      writeFileSync(path.join(root, 'docs/guide/org-leak.md'), `Paste ${org} into CI.\n`);
+      // A SCIM token (plan 4D): `qlr_scim_` and 32 random base62 characters, built at run time.
       const scim = `qlr_scim_${Array.from(randomBytes(32), (b) => base62.charAt(b % 62)).join('')}`;
       writeFileSync(
         path.join(root, 'server/src/scim/leak.ts'),
@@ -129,6 +132,7 @@ describe.runIf(installed || required)('the repository Gitleaks allowlist', () =>
       expect(leaks(root).sort((a, b) => a.File.localeCompare(b.File))).toEqual([
         { RuleID: 'aws-access-token', File: 'cli/src/leak.ts' },
         { RuleID: 'aws-access-token', File: 'cli/test/tls.ts' },
+        { RuleID: 'qualor-token', File: 'docs/guide/org-leak.md' },
         { RuleID: 'qualor-token', File: 'docs/guide/scim-leak.md' },
         { RuleID: 'qualor-token', File: 'docs/guide/zero-token.md' },
         { RuleID: 'generic-api-key', File: 'fixtures/llm-prompts/src/other.ts' },

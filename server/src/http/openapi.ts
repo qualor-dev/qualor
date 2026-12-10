@@ -152,7 +152,11 @@ export function openApiOptions(): FastifyDynamicSwaggerOptions {
       },
       components: {
         securitySchemes: {
-          bearer: { type: 'http', scheme: 'bearer', description: 'qlr_pat_… or qlr_prj_… token' },
+          bearer: {
+            type: 'http',
+            scheme: 'bearer',
+            description: 'qlr_pat_…, qlr_org_… or qlr_prj_… token',
+          },
           session: { type: 'apiKey', in: 'cookie', name: 'qualor_session' },
         },
       },

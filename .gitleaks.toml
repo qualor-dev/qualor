@@ -10,12 +10,12 @@
 useDefault = true
 
 # Qualor's own tokens (server/src/auth/tokens.ts, server/src/scim/tokens.ts; sso-scim.md §12.2):
-# `qlr_pat_`, `qlr_prj_` or `qlr_scim_` and exactly 32 base62 characters, found with or without a
-# keyword nearby.
+# `qlr_pat_`, `qlr_prj_`, `qlr_org_` or `qlr_scim_` and exactly 32 base62 characters, found with
+# or without a keyword nearby.
 [[rules]]
 id = "qualor-token"
-description = "A Qualor personal, project or SCIM token"
-regex = '''\bqlr_(?:pat|prj|scim)_[0-9A-Za-z]{32}\b'''
+description = "A Qualor personal, project, organization or SCIM token"
+regex = '''\bqlr_(?:pat|prj|org|scim)_[0-9A-Za-z]{32}\b'''
 keywords = ["qlr_"]
 
 [[allowlists]]

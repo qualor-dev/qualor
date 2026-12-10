@@ -9,7 +9,7 @@ export const MAX_LOG_SECRETS = 1_000;
 const MAX_LINE_CHARS = 2_000;
 const MIN_SECRET_CHARS = 8;
 
-const QUALOR_TOKEN = /qlr_(?:pat|prj|oat|ort|oac)_[0-9A-Za-z]+/g;
+const QUALOR_TOKEN = /qlr_(?:pat|prj|org|oat|ort|oac)_[0-9A-Za-z]+/g;
 const AUTHORIZATION = /(authorization["']?\s*[:=]\s*)("[^"]*"?|'[^']*'?|[^\r\n]*)/gi;
 const BEARER = /(bearer\s+)[^\s"',;]+/gi;
 /* eslint-disable no-control-regex */

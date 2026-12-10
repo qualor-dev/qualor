@@ -28,6 +28,14 @@ describe('maskLogLine', () => {
     expect(out2).not.toContain('abc123');
   });
 
+  it('masks organization tokens built at runtime', () => {
+    const orgToken = ['qlr_org_', 'c'.repeat(32)].join('');
+    const out = maskLogLine(`using ${orgToken} for upload`, []);
+    expect(out).not.toContain(orgToken);
+    expect(out).not.toContain('qlr_org_');
+    expect(out).toContain('«redacted»');
+  });
+
   it('strips control characters and cuts to 2000 characters after masking', () => {
     const secret = 'S'.repeat(30);
     const line = 'a'.repeat(1980) + secret + '\nnext\u001b[31m';
