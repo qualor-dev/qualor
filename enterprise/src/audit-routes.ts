@@ -86,7 +86,7 @@ const auditEvent = z.object({
   action: z.string(),
   outcome: z.enum(['success', 'failure']),
   actor: z.object({
-    type: z.enum(['user', 'anonymous', 'system']),
+    type: z.enum(['user', 'token', 'anonymous', 'system']),
     userId: z.string().nullable(),
     username: z.string().nullable(),
     tokenId: z.string().nullable(),

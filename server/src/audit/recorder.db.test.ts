@@ -140,6 +140,85 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
     expect(eventHash(row!.prevHash, recordOf(row!))).toBe(row!.hash);
   });
 
+  it('stores and verifies a chain containing a token actor, clipping an over-long or odd tokenName', async () => {
+    const tokenId1 = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
+    const tokenId2 = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e71';
+    const odd = `a${String.fromCharCode(0)}b${String.fromCharCode(0xd800)}c`;
+    const replacement = String.fromCharCode(0xfffd);
+    const at = new Date('2026-10-01T12:00:00.123Z');
+
+    await appendEvents(
+      database.db,
+      {
+        actor: { type: 'token', tokenId: tokenId1, tokenName: 'team-ci' },
+        ip: '10.0.0.8',
+        userAgent: 'cli',
+      },
+      [
+        {
+          action: 'project.created',
+          organization: { id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e62', key: 'acme' },
+          project: { id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e72', key: 'acme:web' },
+          target: { type: 'project', id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e72', label: 'Web' },
+          details: { key: 'acme:web', name: 'Web', mainBranchName: 'main' },
+        },
+      ],
+      at,
+    );
+    await appendEvents(
+      database.db,
+      {
+        actor: { type: 'token', tokenId: tokenId2, tokenName: `${odd}${'z'.repeat(300)}` },
+        ip: null,
+        userAgent: null,
+      },
+      [signOut],
+      at,
+    );
+    await appendEvents(
+      database.db,
+      { actor: { type: 'token', tokenId: tokenId1, tokenName: '' }, ip: null, userAgent: null },
+      [signOut],
+      at,
+    );
+
+    const rows = await database.db.select().from(auditEvents).orderBy(auditEvents.seq);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({
+      actorType: 'token',
+      actorUserId: null,
+      actorUsername: 'team-ci',
+      actorTokenId: tokenId1,
+    });
+    expect(recordOf(rows[0]!).actor).toEqual({
+      type: 'token',
+      userId: null,
+      username: 'team-ci',
+      tokenId: tokenId1,
+    });
+    expect(rows[1]).toMatchObject({
+      actorType: 'token',
+      actorUserId: null,
+      actorUsername: `a${replacement}b${replacement}c${'z'.repeat(250)}`,
+      actorTokenId: tokenId2,
+    });
+    expect([...(rows[1]!.actorUsername ?? '')]).toHaveLength(255);
+    expect(rows[2]).toMatchObject({
+      actorType: 'token',
+      actorUserId: null,
+      actorUsername: null,
+      actorTokenId: tokenId1,
+    });
+    expect(await verifyAuditChain(database.db)).toEqual({
+      ok: true,
+      checked: 3,
+      firstSeq: '1',
+      lastSeq: '3',
+      anchor: null,
+      break: null,
+    });
+  });
+
   it('clips and cleans the user agent and the target label so the stored record still hashes', async () => {
     const recorder = createAuditRecorder({ log: QUIET_AUDIT_LOG, isActive: () => true });
     const odd = `a${String.fromCharCode(0)}b${String.fromCharCode(0xd800)}c`;
@@ -522,6 +601,40 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
         ok: false,
         break: { seq: '3', reason: 'anchor_mismatch' },
       });
+    });
+
+    it('logs tokenId when recordOrSkipWhenAnchorMalformed skips a token actor revocation', async () => {
+      await writeRawAnchor({ throughSeq: '1' });
+      const errors: { fields: Record<string, unknown>; message: string }[] = [];
+      const tokenRecorder = createAuditRecorder({
+        isActive: () => true,
+        log: { error: (fields, message) => errors.push({ fields, message }) },
+      });
+      const tokenId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
+      const targetId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e79';
+      await tokenRecorder.recordOrSkipWhenAnchorMalformed(
+        database.db,
+        { actor: { type: 'token', tokenId, tokenName: 'team-ci' }, ip: null, userAgent: null },
+        [
+          {
+            action: 'organization_token.revoked',
+            target: { type: 'token', id: targetId, label: 'team-ci' },
+            details: { name: 'team-ci', prefix: 'qlr_org_1234' },
+          },
+        ],
+      );
+      expect(await database.db.$count(auditEvents)).toBe(0);
+      expect(errors).toEqual([
+        {
+          fields: {
+            component: 'audit',
+            action: 'organization_token.revoked',
+            actorId: tokenId,
+            targetId,
+          },
+          message: 'audit event skipped: the audit-chain anchor is malformed',
+        },
+      ]);
     });
   });
 });

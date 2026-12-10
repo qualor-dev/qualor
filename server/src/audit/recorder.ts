@@ -18,6 +18,7 @@ import { AuditAnchorMalformedError, readChainAnchor } from './settings';
 /** rbac-audit.md §9: who acted. A failed sign-in is `anonymous`, retention is `system`. */
 export type AuditActor =
   | { type: 'user'; userId: string; username: string; tokenId: string | null }
+  | { type: 'token'; tokenId: string; tokenName: string }
   | { type: 'anonymous'; userId: string | null; username: string | null }
   | { type: 'system' };
 
@@ -126,6 +127,14 @@ function recordActor(actor: AuditActor): AuditRecord['actor'] {
       tokenId: actor.tokenId,
     };
   }
+  if (actor.type === 'token') {
+    return {
+      type: 'token',
+      userId: null,
+      username: clip(actor.tokenName, LABEL_MAX),
+      tokenId: actor.tokenId,
+    };
+  }
   return { type: 'anonymous', userId: actor.userId, username: actor.username, tokenId: null };
 }
 
@@ -225,6 +234,7 @@ export const ACCESS_REMOVING_ACTIONS: ReadonlySet<AuditAction> = new Set<AuditAc
   'auth.sign_out',
   'token.revoked',
   'project_token.revoked',
+  'organization_token.revoked',
   'oauth.grant_revoked',
   'user.updated',
   'member.removed',
@@ -326,7 +336,12 @@ export function createAuditRecorder(options: {
         await appendEvents(executor, context, events, now());
       } catch (err) {
         if (!(err instanceof AuditAnchorMalformedError)) throw err;
-        const actorId = context.actor.type === 'system' ? null : context.actor.userId;
+        const actorId =
+          context.actor.type === 'system'
+            ? null
+            : context.actor.type === 'token'
+              ? context.actor.tokenId
+              : context.actor.userId;
         for (const e of events) {
           options.log.error(
             { component: 'audit', action: e.action, actorId, targetId: e.target?.id ?? null },

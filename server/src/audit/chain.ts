@@ -16,6 +16,7 @@ export interface AuditRecord {
   outcome: 'success' | 'failure';
   actor:
     | { type: 'user'; userId: string | null; username: string | null; tokenId: string | null }
+    | { type: 'token'; userId: null; username: string | null; tokenId: string }
     | { type: 'anonymous'; userId: string | null; username: string | null; tokenId: null }
     | { type: 'system'; userId: null; username: null; tokenId: null };
   organization: { id: string; key: string | null } | null;

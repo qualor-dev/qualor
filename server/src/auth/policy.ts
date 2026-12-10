@@ -31,6 +31,8 @@ export const ORGANIZATION_PERMISSIONS = [
   'org.licenses.manage',
   // 0.16 Jira §6: the organisation's Jira connection (community).
   'org.jira.manage',
+  // 0.20 org tokens: create, list and revoke organisation access tokens.
+  'org.tokens.manage',
 ] as const;
 export const PROJECT_PERMISSIONS = [
   'project.read',
@@ -95,6 +97,7 @@ const SCOPES: Readonly<Record<Permission, PermissionScope>> = Object.freeze({
   'org.ai.manage': 'admin',
   'org.licenses.manage': 'admin',
   'org.jira.manage': 'admin',
+  'org.tokens.manage': 'admin',
   'project.read': 'read',
   'project.analyze': 'analysis:write',
   'issue.triage': 'write',

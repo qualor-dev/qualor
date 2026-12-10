@@ -195,3 +195,32 @@ describe('the free-text filters (rbac-audit.md §13, api.md §2.1)', () => {
     expect(exportQuery.safeParse({ ...PERIOD_QUERY, targetType: 'a\u{1f600}' }).success).toBe(true);
   });
 });
+
+describe('GET /audit/events', () => {
+  it('serializes an event with a token actor', async () => {
+    const tokenId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
+    const tokenEvent = {
+      v: 1 as const,
+      seq: '1',
+      id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e71',
+      occurredAt: '2026-10-01T12:00:00.000Z',
+      action: 'project.created',
+      outcome: 'success' as const,
+      actor: { type: 'token' as const, userId: null, username: 'team-ci', tokenId },
+      organization: { id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e72', key: 'acme' },
+      project: { id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e73', key: 'acme:web' },
+      target: { type: 'project', id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e73', label: 'acme:web' },
+      ip: '10.0.0.5',
+      userAgent: 'qualor-cli/1.0',
+      details: { key: 'acme:web', name: 'Web', mainBranchName: 'main' },
+      prevHash: '0'.repeat(64),
+      hash: 'a'.repeat(64),
+    };
+    app = harness({
+      query: async () => ({ items: [tokenEvent], nextCursor: null }),
+    }).app;
+    const res = await app.inject({ url: '/audit/events' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({ items: [tokenEvent], nextCursor: null });
+  });
+});

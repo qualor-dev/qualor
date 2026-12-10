@@ -95,6 +95,7 @@ describe('the access-removing events (rbac-audit.md §10.2.1)', () => {
         'auth.sign_out',
         'token.revoked',
         'project_token.revoked',
+        'organization_token.revoked',
         'oauth.grant_revoked',
         'user.updated',
         'member.removed',
@@ -161,6 +162,13 @@ describe('the access-removing events (rbac-audit.md §10.2.1)', () => {
         true,
       );
     }
+    expect(
+      removesAccess({
+        action: 'organization_token.revoked',
+        target: token,
+        details: { name: 'team-ci', prefix: 'qlr_org_1234' },
+      }),
+    ).toBe(true);
     for (const action of ['member.removed', 'project_member.removed'] as const) {
       expect(removesAccess({ action, target, details: { role: 'member' } })).toBe(true);
     }

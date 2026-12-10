@@ -458,3 +458,53 @@ describe('licence policy events (6M §5)', () => {
     );
   });
 });
+
+describe('organization token events (0.20)', () => {
+  it('validates organization_token.created details and allowed scopes', () => {
+    const entry = AUDIT_CATALOGUE['organization_token.created'];
+    expect(entry).toBeDefined();
+    expect(entry.target).toBe('token');
+    expect(
+      entry.details.safeParse({
+        name: 'team-ci',
+        prefix: 'qlr_org_1234',
+        scopes: ['read', 'projects:create'],
+        expiresAt: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      entry.details.safeParse({
+        name: 'ci-all',
+        prefix: 'qlr_org_1234',
+        scopes: ['read', 'projects:create', 'analysis:write'],
+        expiresAt: '2027-01-01T00:00:00.000Z',
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { name: 'team-ci', prefix: 'qlr_org_1234', scopes: [], expiresAt: null },
+      { name: 'team-ci', prefix: 'qlr_org_1234', scopes: ['admin'], expiresAt: null },
+      { name: 'team-ci', prefix: 'qlr_org_1234', scopes: ['write'], expiresAt: null },
+      {
+        name: 'team-ci',
+        prefix: 'qlr_org_1234',
+        scopes: ['read', 'projects:create', 'analysis:write', 'read'],
+        expiresAt: null,
+      },
+      { name: 'team-ci', prefix: 'x'.repeat(17), scopes: ['read'], expiresAt: null },
+      { name: 'team-ci', prefix: 'qlr_org_1234', scopes: ['read'], expiresAt: null, secret: 'x' },
+    ]) {
+      expect(entry.details.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it('validates organization_token.revoked details on target token', () => {
+    const entry = AUDIT_CATALOGUE['organization_token.revoked'];
+    expect(entry).toBeDefined();
+    expect(entry.target).toBe('token');
+    expect(entry.details.safeParse({ name: 'team-ci', prefix: 'qlr_org_1234' }).success).toBe(true);
+    expect(entry.details.safeParse({ name: 'team-ci' }).success).toBe(false);
+    expect(
+      entry.details.safeParse({ name: 'team-ci', prefix: 'qlr_org_1234', extra: true }).success,
+    ).toBe(false);
+  });
+});

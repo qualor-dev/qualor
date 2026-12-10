@@ -272,3 +272,28 @@ describe('the Jira connection (0.16)', () => {
     expect(permissionScope('org.jira.manage')).toBe('admin');
   });
 });
+
+describe('organization access tokens (0.20)', () => {
+  it('gives org.tokens.manage to the organisation admin and instance admin only, with token scope admin', () => {
+    expect(ORGANIZATION_PERMISSIONS).toContain('org.tokens.manage');
+    expect(ROLE_PERMISSIONS.admin.organization).toContain('org.tokens.manage');
+    expect(
+      organizationPermissions(facts({ organizationRole: 'admin' })).has('org.tokens.manage'),
+    ).toBe(true);
+    expect(organizationPermissions(facts({ instanceAdmin: true })).has('org.tokens.manage')).toBe(
+      true,
+    );
+    for (const role of ['project_admin', 'member', 'viewer'] as const) {
+      expect(ROLE_PERMISSIONS[role].organization).not.toContain('org.tokens.manage');
+      expect(
+        organizationPermissions(facts({ organizationRole: role })).has('org.tokens.manage'),
+      ).toBe(false);
+    }
+    expect(
+      organizationPermissions(facts({ hasProjectGrantInOrganization: true })).has(
+        'org.tokens.manage',
+      ),
+    ).toBe(false);
+    expect(permissionScope('org.tokens.manage')).toBe('admin');
+  });
+});

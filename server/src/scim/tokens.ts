@@ -142,7 +142,8 @@ export async function createScimToken(
   checkInput(input);
   if (!UUID.test(input.connectionId)) throw notFound('SSO connection');
   const generated = generateScimToken();
-  const createdBy = actor.actor.type === 'system' ? null : actor.actor.userId;
+  const createdBy =
+    actor.actor.type === 'system' || actor.actor.type === 'token' ? null : actor.actor.userId;
   const row = await deps.db.transaction(async (tx) => {
     // The connections' lock: a connection deleted meanwhile, or a concurrent create, waits.
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCKS.ssoConnections})`);

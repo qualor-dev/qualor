@@ -779,7 +779,8 @@ export async function createConnection(
   const enabled = body.enabled ?? false;
   if (enabled) assertEnableable(parsed);
   if (enabled) requirePublicUrl(deps);
-  const createdBy = actor.actor.type === 'system' ? null : actor.actor.userId;
+  const createdBy =
+    actor.actor.type === 'system' || actor.actor.type === 'token' ? null : actor.actor.userId;
   try {
     const row = await deps.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCKS.ssoConnections})`);

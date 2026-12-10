@@ -8,6 +8,7 @@ import {
 } from '@qualor/shared';
 import { FIX_FAMILIES } from '@qualor/shared/fix';
 import { z } from 'zod';
+import { ORGANIZATION_TOKEN_SCOPES } from '../db/schema';
 import { JIRA_ISSUE_KEY_PATTERN, ORGANIZATION_KEY_PATTERN, PROJECT_KEY_PATTERN } from '../patterns';
 import { OAUTH_SCOPES } from '../oauth/tokens';
 import { REVIEW_SCOPES } from '../review/schema';
@@ -450,6 +451,19 @@ export const AUDIT_CATALOGUE = {
     details: z.strictObject({ name: str, prefix: z.string().max(16), expiresAt: iso.nullable() }),
   },
   'project_token.revoked': { target: 'token', details: tokenRef },
+  'organization_token.created': {
+    target: 'token',
+    details: z.strictObject({
+      name: str,
+      prefix: z.string().max(16),
+      scopes: z
+        .array(z.enum(ORGANIZATION_TOKEN_SCOPES))
+        .min(1)
+        .max(ORGANIZATION_TOKEN_SCOPES.length),
+      expiresAt: iso.nullable(),
+    }),
+  },
+  'organization_token.revoked': { target: 'token', details: tokenRef },
   /** 6N: an MCP client registered itself (RFC 7591). */
   'oauth.client_registered': {
     target: 'oauth_client',
