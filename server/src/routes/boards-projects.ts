@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import type { PROJECT_BOARDS_CHANGED_FIELDS } from '../audit/catalogue';
 import { recordProjectEvent } from '../audit/refs';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import { syncBoardsNow } from '../boards/jobs';
 import {
   analyzeWorkItemType,
@@ -455,7 +455,7 @@ export const boardsProjectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

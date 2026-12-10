@@ -3,7 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import { actorOf, type AuditRecorder } from '../audit/recorder';
 import { projectRefs } from '../audit/refs';
 import type { Executor } from '../db/client';
@@ -81,7 +81,7 @@ export const taskCheckResultRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
       },
     },
     async (request, reply) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const access = accessOf(deps);
       const { analysis, branch } = await analysisForPrincipal(access, principal, request.params.id);
       const answer = await taskCheckResult({ db: deps.db, access }, principal, analysis, branch);

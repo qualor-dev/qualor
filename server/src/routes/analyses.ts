@@ -3,7 +3,7 @@ import { and, desc, eq, lt } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
-import { accessOf, requirePrincipal, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requirePrincipal } from '../auth/access';
 import { analyses, branches } from '../db/schema';
 import { createQueuedAnalysis } from '../ingest/service';
 import {
@@ -134,7 +134,9 @@ export const analysisRoutes: FastifyPluginAsyncZod<{
         const analysisId = await createQueuedAnalysis(deps.db, {
           projectId: project.id,
           uploadedByTokenId:
-            principal.kind === 'personal' || principal.kind === 'project'
+            principal.kind === 'personal' ||
+            principal.kind === 'project' ||
+            principal.kind === 'organization'
               ? principal.tokenId
               : null,
           body: upload.body,
@@ -187,7 +189,7 @@ export const analysisRoutes: FastifyPluginAsyncZod<{
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const [branch] = await deps.db
         .select()
         .from(branches)

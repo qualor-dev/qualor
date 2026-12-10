@@ -9,7 +9,7 @@ import { and, eq, type SQL } from 'drizzle-orm';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal } from '../auth/access';
 import { branches, projectVersions } from '../db/schema';
 import {
   dependencySummary,
@@ -204,7 +204,7 @@ export const dependencyRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = asyn
       const query = request.query;
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

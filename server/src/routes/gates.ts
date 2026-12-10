@@ -10,13 +10,15 @@ import { organizationRef } from '../audit/refs';
 import {
   type AccessContext,
   accessOf,
+  orgTokenOrganizationPermissions,
+  requireApiPrincipal,
   requireOrganizationAccess,
   requirePermission,
   requireUser,
 } from '../auth/access';
 import { grantInOrganization, memberOf, organizationFacts } from '../auth/facts';
 import { organizationPermissions, type OrganizationPermission } from '../auth/policy';
-import type { UserPrincipal } from '../auth/principal';
+import type { ApiPrincipal } from '../auth/principal';
 import type { Executor } from '../db/client';
 import { PG_UNIQUE_VIOLATION, pgErrorCode } from '../db/errors';
 import { first } from '../db/rows';
@@ -92,10 +94,22 @@ async function gateDtos(db: Executor, rows: readonly GateRow[]): Promise<GateDto
  */
 async function gateFor(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   id: string,
   permission: OrganizationPermission,
 ): Promise<GateRow> {
+  if (principal.kind === 'organization') {
+    const [gate] = await access.db.select().from(qualityGates).where(eq(qualityGates.id, id));
+    if (!gate) throw notFound('Quality gate');
+    requirePermission(
+      principal,
+      orgTokenOrganizationPermissions(principal, gate.organizationId),
+      permission,
+      'org.read',
+      'Quality gate',
+    );
+    return gate;
+  }
   const [row] = await access.db
     .select({
       gate: qualityGates,
@@ -207,7 +221,7 @@ export const gateRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (app
       },
     },
     async (request) => {
-      requireUser(request);
+      requireApiPrincipal(request);
       return METRICS.map((m) => ({ ...m, scopes: [...m.scopes] }));
     },
   );
@@ -224,7 +238,7 @@ export const gateRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (app
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const { organizationId, limit, cursor } = request.query;
       await requireOrganizationAccess(accessOf(deps), principal, organizationId, 'org.read');
       const after = decodeCursor(cursor);
@@ -288,7 +302,9 @@ export const gateRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (app
       },
     },
     async (request) =>
-      one(await gateFor(accessOf(deps), requireUser(request), request.params.id, 'org.read')),
+      one(
+        await gateFor(accessOf(deps), requireApiPrincipal(request), request.params.id, 'org.read'),
+      ),
   );
 
   app.patch(

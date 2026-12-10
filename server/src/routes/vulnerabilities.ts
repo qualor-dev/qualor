@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf } from '../audit/recorder';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import { boardsLinkSchema, boardsLinksForPairs, liveLink } from '../boards/links';
 import { boardsMappingOf } from '../boards/mapping';
 import type { Executor } from '../db/client';
@@ -298,7 +298,7 @@ export const vulnerabilityRoutes: FastifyPluginAsyncZod<{
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );
@@ -335,7 +335,7 @@ export const vulnerabilityRoutes: FastifyPluginAsyncZod<{
       const priority = deps.edition.limits().vulnerabilities.priority;
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import {
   accessOf,
+  requireApiPrincipal,
   requireInstanceAdmin,
   requireOrganizationAccess,
   requireUser,
@@ -136,14 +137,14 @@ export const organizationRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = as
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const after = decodeCursor(request.query.cursor);
       const cursor = after ? gt(organizations.id, after) : undefined;
       const limit = request.query.limit + 1;
       const rows = await deps.db
         .select()
         .from(organizations)
-        .where(and(cursor, visibleOrganizationsCondition(accessOf(deps), principal.user)))
+        .where(and(cursor, visibleOrganizationsCondition(accessOf(deps), principal)))
         .orderBy(asc(organizations.id))
         .limit(limit);
       const page = toPage(rows, request.query.limit);

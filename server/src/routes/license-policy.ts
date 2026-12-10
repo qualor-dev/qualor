@@ -14,7 +14,12 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf } from '../audit/recorder';
-import { accessOf, requireOrganizationAccess, requireUser } from '../auth/access';
+import {
+  accessOf,
+  requireApiPrincipal,
+  requireOrganizationAccess,
+  requireUser,
+} from '../auth/access';
 import { organizations } from '../db/schema';
 import { ProblemError } from '../http/problem';
 import { idParams } from '../http/schemas';
@@ -105,7 +110,7 @@ export const licensePolicyRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const organizationId = request.params.id;
       await requireOrganizationAccess(accessOf(deps), principal, organizationId, 'org.read');
       return {

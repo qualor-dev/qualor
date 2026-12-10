@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf } from '../audit/recorder';
 import { projectRefs } from '../audit/refs';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import { analyses, branches, projects, type GateStatus } from '../db/schema';
 import { decodeCursor, pageQuery, pageSchema, toPage } from '../http/pagination';
 import { conflict, notFound } from '../http/problem';
@@ -76,7 +76,7 @@ export const branchRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (a
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

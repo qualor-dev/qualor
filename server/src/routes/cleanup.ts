@@ -8,7 +8,7 @@ import type {
 } from '../audit/catalogue';
 import { actorOf } from '../audit/recorder';
 import { recordProjectEvent } from '../audit/refs';
-import { accessOf, requireInstanceAdmin, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireInstanceAdmin, requireUser } from '../auth/access';
 import {
   CLEANUP_MAX_DAYS,
   cleanupDefaultsSchema,
@@ -172,7 +172,7 @@ export const cleanupRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

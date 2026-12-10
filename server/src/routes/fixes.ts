@@ -4,7 +4,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { recordProjectEvent } from '../audit/refs';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import type { Executor } from '../db/client';
 import { dependencyFixes, FIX_STATES } from '../db/schema';
 import { dependencyFixFor } from '../fixes/access';
@@ -129,7 +129,7 @@ export const fixRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (app,
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

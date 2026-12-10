@@ -4,7 +4,12 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf } from '../audit/recorder';
-import { accessOf, requireOrganizationAccess, requireUser } from '../auth/access';
+import {
+  accessOf,
+  requireApiPrincipal,
+  requireOrganizationAccess,
+  requireUser,
+} from '../auth/access';
 import { llmRequests } from '../db/schema';
 import { conflict, ProblemError } from '../http/problem';
 import { idParams } from '../http/schemas';
@@ -104,7 +109,7 @@ export const aiRoutes: FastifyPluginAsyncZod<{
     async (request, reply) => {
       const row = await aiRequestFor(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );
@@ -178,7 +183,7 @@ export const aiRoutes: FastifyPluginAsyncZod<{
     async (request) => {
       const issue = await issueForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );
@@ -207,7 +212,7 @@ export const aiRoutes: FastifyPluginAsyncZod<{
       },
     },
     async (request): Promise<z.infer<typeof orgAiSchema>> => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const organizationId = request.params.id;
       await requireOrganizationAccess(accessOf(deps), principal, organizationId, 'org.read');
       const settings = await readLlmSettings(deps.db);

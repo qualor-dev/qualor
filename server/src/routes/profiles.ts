@@ -14,13 +14,15 @@ import { organizationRef, projectRefs } from '../audit/refs';
 import {
   type AccessContext,
   accessOf,
+  orgTokenOrganizationPermissions,
+  requireApiPrincipal,
   requireOrganizationAccess,
   requirePermission,
   requireUser,
 } from '../auth/access';
 import { grantInOrganization, memberOf, organizationFacts } from '../auth/facts';
 import { organizationPermissions, type OrganizationPermission } from '../auth/policy';
-import type { UserPrincipal } from '../auth/principal';
+import type { ApiPrincipal } from '../auth/principal';
 import type { Executor } from '../db/client';
 import {
   isForeignKeyViolation,
@@ -205,10 +207,25 @@ function uniqueConflict(err: unknown): never {
  */
 export async function profileFor(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   id: string,
   permission: OrganizationPermission,
 ): Promise<ProfileRow> {
+  if (principal.kind === 'organization') {
+    const [profile] = await access.db
+      .select()
+      .from(qualityProfiles)
+      .where(eq(qualityProfiles.id, id));
+    if (!profile) throw notFound('Quality profile');
+    requirePermission(
+      principal,
+      orgTokenOrganizationPermissions(principal, profile.organizationId),
+      permission,
+      'org.read',
+      'Quality profile',
+    );
+    return profile;
+  }
   const [row] = await access.db
     .select({
       profile: qualityProfiles,
@@ -620,7 +637,7 @@ export const profileRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const { organizationId, language, limit, cursor } = request.query;
       const after = decodeCursor(cursor);
       await requireOrganizationAccess(accessOf(deps), principal, organizationId, 'org.read');
@@ -703,7 +720,12 @@ export const profileRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     },
     async (request) =>
       profileDto(
-        await profileFor(accessOf(deps), requireUser(request), request.params.id, 'org.read'),
+        await profileFor(
+          accessOf(deps),
+          requireApiPrincipal(request),
+          request.params.id,
+          'org.read',
+        ),
       ),
   );
 
@@ -971,7 +993,7 @@ export const profileRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const { limit, cursor, active, q, scope } = request.query;
       const after = afterRuleKey(cursor);
       const profile = await profileFor(accessOf(deps), principal, request.params.id, 'org.read');
@@ -1221,7 +1243,7 @@ export const profileRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const project = await projectForUser(
         accessOf(deps),
         principal,

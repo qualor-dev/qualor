@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import type { PROJECT_FIXES_CHANGED_FIELDS } from '../audit/catalogue';
 import { recordProjectEvent } from '../audit/refs';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import type { Executor } from '../db/client';
 import { first } from '../db/rows';
 import { projectFixSettings, projects, type JiraAutoSeverity } from '../db/schema';
@@ -137,7 +137,7 @@ export const fixSettingsRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = asy
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

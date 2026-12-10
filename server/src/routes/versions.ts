@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf } from '../audit/recorder';
 import { projectRefs } from '../audit/refs';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import type { Executor } from '../db/client';
 import { first } from '../db/rows';
 import {
@@ -263,7 +263,7 @@ export const versionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );
@@ -426,7 +426,7 @@ export const versionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

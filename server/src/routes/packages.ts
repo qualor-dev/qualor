@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal } from '../auth/access';
 import { visibleProjectsCondition } from '../auth/facts';
 import { noNul, text } from '../http/schemas';
 import { NOT_A_PURL, packageUsages, usageSearchOf } from '../packages/usages';
@@ -80,8 +80,8 @@ export const packageRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request) => {
-      const principal = requireUser(request);
-      const visible = visibleProjectsCondition(accessOf(deps), principal.user);
+      const principal = requireApiPrincipal(request);
+      const visible = visibleProjectsCondition(accessOf(deps), principal);
       return packageUsages(deps.db, visible, request.query);
     },
   );

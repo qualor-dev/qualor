@@ -2,7 +2,7 @@ import { CONFIDENCES, METRICS, validateRepoPath } from '@qualor/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal } from '../auth/access';
 import { pageSchema } from '../http/pagination';
 import { notFound, validationFailed } from '../http/problem';
 import { idParams, timestamp } from '../http/schemas';
@@ -168,7 +168,7 @@ export const measureRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     async (request) => {
       const branch = await branchForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );
@@ -206,7 +206,7 @@ export const measureRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     async (request) => {
       const branch = await branchForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );
@@ -243,7 +243,7 @@ export const measureRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     async (request) => {
       const branch = await branchForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );
@@ -272,7 +272,7 @@ export const measureRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
     async (request) => {
       const branch = await branchForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

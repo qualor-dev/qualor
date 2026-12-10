@@ -6,13 +6,14 @@ import type { RouteDeps } from '../app';
 import {
   type AccessContext,
   accessOf,
+  orgTokenOrganizationPermissions,
+  requireApiPrincipal,
   requireOrganizationAccess,
   requirePermission,
-  requireUser,
 } from '../auth/access';
 import { grantInOrganization, memberOf, organizationFacts } from '../auth/facts';
 import { organizationPermissions } from '../auth/policy';
-import type { UserPrincipal } from '../auth/principal';
+import type { ApiPrincipal } from '../auth/principal';
 import { memberships, organizations, rules } from '../db/schema';
 import { decodeKeyset, encodeKeyset } from '../http/keyset';
 import { notFound } from '../http/problem';
@@ -122,10 +123,28 @@ export function ruleVisibleTo(organizationId: SQL | string): SQL {
  */
 export async function ruleFor(
   access: AccessContext,
-  principal: UserPrincipal,
+  principal: ApiPrincipal,
   organizationId: string,
   key: string,
 ): Promise<RuleRow> {
+  if (principal.kind === 'organization') {
+    const [row] = await access.db
+      .select({ organizationId: organizations.id, rule: rules })
+      .from(organizations)
+      .leftJoin(rules, and(eq(rules.key, key), ruleVisibleTo(sql`${organizations.id}`)))
+      .where(eq(organizations.id, organizationId));
+    if (!row) throw notFound('Rule');
+    requirePermission(
+      principal,
+      orgTokenOrganizationPermissions(principal, row.organizationId),
+      'org.read',
+      'org.read',
+      'Rule',
+    );
+    // A rule the organisation has not met is the same 404 (ruling X2), after the permission check.
+    if (!row.rule) throw notFound('Rule');
+    return row.rule;
+  }
   const [row] = await access.db
     .select({
       rule: rules,
@@ -169,7 +188,7 @@ export const ruleRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (app
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const { organizationId, limit, cursor, q, engine, language, quality, severity } =
         request.query;
       const after = afterRuleKey(cursor);
@@ -215,7 +234,7 @@ export const ruleRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (app
       ruleDto(
         await ruleFor(
           accessOf(deps),
-          requireUser(request),
+          requireApiPrincipal(request),
           request.query.organizationId,
           request.params.key,
         ),

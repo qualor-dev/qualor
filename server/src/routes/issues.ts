@@ -12,7 +12,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf } from '../audit/recorder';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import { first } from '../db/rows';
 import { AI_CATEGORIES, branches, issueChanges, reviewFindings, rules, users } from '../db/schema';
 import { fixFacets, type FixFacet } from '../fixes/eligibility';
@@ -580,7 +580,7 @@ export const issueRoutes: FastifyPluginAsyncZod<{
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const facets = facetList(request.query.facets);
       // The cursor is checked before any query runs: a bad one is a 422 that costs no facets.
       const plan = issueSortPlan(request.query.sort, request.query.cursor);
@@ -626,7 +626,12 @@ export const issueRoutes: FastifyPluginAsyncZod<{
     },
     async (request) =>
       detail(
-        await issueForUser(accessOf(deps), requireUser(request), request.params.id, 'project.read'),
+        await issueForUser(
+          accessOf(deps),
+          requireApiPrincipal(request),
+          request.params.id,
+          'project.read',
+        ),
       ),
   );
   app.post(
@@ -848,7 +853,7 @@ export const issueRoutes: FastifyPluginAsyncZod<{
     async (request) => {
       const issue = await issueForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

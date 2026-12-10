@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
-import { requirePrincipal, requireUser } from '../auth/access';
+import { requireApiPrincipal, requirePrincipal } from '../auth/access';
 import { ProblemError } from '../http/problem';
 import { mcpUrls } from '../oauth/urls';
 import { VERSION } from '../index';
@@ -93,7 +93,7 @@ export const systemRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (a
       },
     },
     async (request) => {
-      requireUser(request);
+      requireApiPrincipal(request);
       return {
         version: VERSION,
         edition: deps.edition.edition(),

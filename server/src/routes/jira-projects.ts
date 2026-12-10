@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import type { PROJECT_JIRA_CHANGED_FIELDS } from '../audit/catalogue';
 import { recordProjectEvent } from '../audit/refs';
-import { accessOf, requireUser } from '../auth/access';
+import { accessOf, requireApiPrincipal, requireUser } from '../auth/access';
 import { boardsMappingOf, trackerInUse } from '../boards/mapping';
 import type { Executor } from '../db/client';
 import { first } from '../db/rows';
@@ -344,7 +344,7 @@ export const jiraProjectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = asy
     async (request) => {
       const project = await projectForUser(
         accessOf(deps),
-        requireUser(request),
+        requireApiPrincipal(request),
         request.params.id,
         'project.read',
       );

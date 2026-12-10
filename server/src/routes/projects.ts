@@ -5,6 +5,9 @@ import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import {
   accessOf,
+  hasScope,
+  orgTokenProjectPermissions,
+  requireApiPrincipal,
   requireOrganizationAccess,
   requireUser,
   type AccessContext,
@@ -14,7 +17,8 @@ import { PROJECT_CHANGE_FIELDS } from '../audit/catalogue';
 import { actorOf } from '../audit/recorder';
 import { projectRefs } from '../audit/refs';
 import { projectFacts, visibleProjectsCondition } from '../auth/facts';
-import { PROJECT_PERMISSIONS, projectPermissions } from '../auth/policy';
+import { permissionScope, PROJECT_PERMISSIONS, projectPermissions } from '../auth/policy';
+import type { ApiPrincipal } from '../auth/principal';
 import type { UserRow } from '../auth/sessions';
 import type { Executor } from '../db/client';
 import { PG_UNIQUE_VIOLATION, pgErrorCode } from '../db/errors';
@@ -161,7 +165,7 @@ const projectTokenParams = z.strictObject({ id: z.uuid(), tokenId: z.uuid() });
 /** Who reads the DTOs: its permissions go into each one. */
 export interface ProjectViewer {
   access: AccessContext;
-  user: UserRow;
+  principal: ApiPrincipal;
 }
 
 /** What the DTOs need beyond the rows: the live limits (enterprise.md §7). */
@@ -183,29 +187,26 @@ export interface ProjectDtoOptions {
 async function viewerRoles(
   db: Executor,
   rows: readonly ProjectRow[],
-  viewer: ProjectViewer,
+  user: UserRow,
 ): Promise<{
   organizationRoles: Map<string, OrganizationRole>;
   projectRoles: Map<string, ProjectRole>;
 }> {
-  if (viewer.user.isInstanceAdmin) return { organizationRoles: new Map(), projectRoles: new Map() };
+  if (user.isInstanceAdmin) return { organizationRoles: new Map(), projectRoles: new Map() };
   const organizationIds = [...new Set(rows.map((r) => r.organizationId))];
   const [orgRows, grantRows] = await Promise.all([
     db
       .select({ organizationId: memberships.organizationId, role: memberships.role })
       .from(memberships)
       .where(
-        and(
-          eq(memberships.userId, viewer.user.id),
-          inArray(memberships.organizationId, organizationIds),
-        ),
+        and(eq(memberships.userId, user.id), inArray(memberships.organizationId, organizationIds)),
       ),
     db
       .select({ projectId: projectMemberships.projectId, role: projectMemberships.role })
       .from(projectMemberships)
       .where(
         and(
-          eq(projectMemberships.userId, viewer.user.id),
+          eq(projectMemberships.userId, user.id),
           inArray(
             projectMemberships.projectId,
             rows.map((r) => r.id),
@@ -227,7 +228,9 @@ export async function projectDtos(
 ): Promise<ProjectDto[]> {
   if (rows.length === 0) return [];
   const { db } = deps;
-  const roles = await viewerRoles(db, rows, viewer);
+  const { principal } = viewer;
+  const roles =
+    principal.kind === 'organization' ? null : await viewerRoles(db, rows, principal.user);
   const autoFixAvailable = deps.limits.llm.automaticFixSuggestions;
   const llmSettings = await readLlmSettings(db);
   const mains = await db
@@ -299,14 +302,19 @@ export async function projectDtos(
               : {},
           }
         : null,
-      permissions: [
-        ...projectPermissions(
-          projectFacts(viewer.user, {
-            organizationRole: roles.organizationRoles.get(p.organizationId) ?? null,
-            projectRole: roles.projectRoles.get(p.id) ?? null,
-          }),
-        ),
-      ].sort(compareCodeUnits),
+      permissions: (principal.kind === 'organization'
+        ? [...orgTokenProjectPermissions(principal, p.organizationId)].filter((perm) =>
+            hasScope(principal, permissionScope(perm)),
+          )
+        : [
+            ...projectPermissions(
+              projectFacts(principal.user, {
+                organizationRole: roles?.organizationRoles.get(p.organizationId) ?? null,
+                projectRole: roles?.projectRoles.get(p.id) ?? null,
+              }),
+            ),
+          ]
+      ).sort(compareCodeUnits),
       autoFix: {
         available: autoFixAvailable,
         enabled: projectAutoFixEnabled(llmSettings, p),
@@ -555,7 +563,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const { limit, cursor, organizationId, q } = request.query;
       const after = decodeCursor(cursor);
       const access = accessOf(deps);
@@ -572,7 +580,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
                   ilike(projects.key, containsPattern(q)),
                 )
               : undefined,
-            visibleProjectsCondition(access, principal.user),
+            visibleProjectsCondition(access, principal),
           ),
         )
         .orderBy(asc(projects.id))
@@ -582,7 +590,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
         items: await projectDtos(
           dtoDeps(),
           page.items,
-          { access, user: principal.user },
+          { access, principal },
           { vulnerabilityCounts: true },
         ),
         nextCursor: page.nextCursor,
@@ -607,7 +615,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request, reply) => {
-      const principal = requireUser(request, null);
+      const principal = requireApiPrincipal(request, null);
       const body = request.body;
       const access = accessOf(deps);
       await requireOrganizationAccess(
@@ -632,7 +640,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
           throw conflict('PROJECT_KEY_TAKEN', 'That project key is already taken');
         throw err;
       }
-      return reply.code(201).send(await one(project, { access, user: principal.user }));
+      return reply.code(201).send(await one(project, { access, principal }));
     },
   );
 
@@ -664,7 +672,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request, reply) => {
-      const principal = requireUser(request, null);
+      const principal = requireApiPrincipal(request, null);
       const body = request.body;
       const access = accessOf(deps);
       const organizationId = await resolveEnsureOrganizationId(
@@ -714,7 +722,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const [row] = await deps.db
         .select({ id: projects.id })
         .from(projects)
@@ -723,7 +731,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       const access = accessOf(deps);
       return one(await projectForUser(access, principal, row.id, 'project.read'), {
         access,
-        user: principal.user,
+        principal,
       });
     },
   );
@@ -753,10 +761,10 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const remote = parseRemote(request.query.remote);
       if (!remote) return { items: [] };
-      const visible = visibleProjectsCondition(accessOf(deps), principal.user);
+      const visible = visibleProjectsCondition(accessOf(deps), principal);
       const [byPath, byScmId] = await Promise.all([
         projectsForRemote(deps.db, remote, visible),
         projectsByScmId(deps.db, remote, visible, {
@@ -782,11 +790,11 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
       },
     },
     async (request) => {
-      const principal = requireUser(request);
+      const principal = requireApiPrincipal(request);
       const access = accessOf(deps);
       return one(await projectForUser(access, principal, request.params.id, 'project.read'), {
         access,
-        user: principal.user,
+        principal,
       });
     },
   );
@@ -919,7 +927,7 @@ export const projectRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
         }
         throw err;
       }
-      return one(updated, { access, user: principal.user });
+      return one(updated, { access, principal });
     },
   );
 
