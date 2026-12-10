@@ -1132,24 +1132,42 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
                     SetGate(QualorClientGate.DownloadingRuntime, null, new RuntimeDownloadProgress(0, manifest?.SizeBytes, RuntimeDownloadStage.Checking), null);
                     await UpdateUiModelsAsync().ConfigureAwait(false);
 
-                    var progress = new Progress<RuntimeDownloadProgress>(p =>
+                    // Report synchronously and disarm in finally: System.Progress<T> queues callbacks onto the
+                    // ThreadPool when SynchronizationContext.Current is null (after ConfigureAwait(false)),
+                    // allowing a late Ready(100%) callback to fire after EnsureRuntimeAsync returns and clobber
+                    // _currentGate back to DownloadingRuntime.
+                    var runtimePhaseActive = 1;
+                    var progress = new InlineProgress<RuntimeDownloadProgress>(p =>
                     {
+                        if (Volatile.Read(ref runtimePhaseActive) == 0 || p.Stage == RuntimeDownloadStage.Ready)
+                        {
+                            return;
+                        }
+
                         SetGate(QualorClientGate.DownloadingRuntime, null, p, null);
                         _taskFactory.RunAsync(UpdateUiModelsAsync).FileAndForget("qualor/runtime/progress");
                     });
 
-                    var runtimeResult = await _runtimeManager.EnsureRuntimeAsync(
-                        new RuntimeResolveOptions
-                        {
-                            CacheRoot = GetRuntimeCacheRoot(),
-                            Manifest = manifest,
-                            OfflineRuntimePath = settings.RuntimePath,
-                            NodePathOverride = settings.NodePath,
-                            EnginesPathOverride = settings.EnginesPath,
-                            CaFile = settings.CaFile,
-                        },
-                        progress,
-                        cancellationToken).ConfigureAwait(false);
+                    RuntimeResolveResult runtimeResult;
+                    try
+                    {
+                        runtimeResult = await _runtimeManager.EnsureRuntimeAsync(
+                            new RuntimeResolveOptions
+                            {
+                                CacheRoot = GetRuntimeCacheRoot(),
+                                Manifest = manifest,
+                                OfflineRuntimePath = settings.RuntimePath,
+                                NodePathOverride = settings.NodePath,
+                                EnginesPathOverride = settings.EnginesPath,
+                                CaFile = settings.CaFile,
+                            },
+                            progress,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref runtimePhaseActive, 0);
+                    }
 
                     if (!runtimeResult.Ok || runtimeResult.Paths is null)
                     {
@@ -1197,9 +1215,9 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
                     removed: Array.Empty<WorkspaceFolder>(),
                     cancellationToken).ConfigureAwait(false);
                 await NotifyConfigurationAndTokensChangedAsync(cancellationToken).ConfigureAwait(false);
-                await ReplayOpenDocumentsAsync(cancellationToken).ConfigureAwait(false);
                 SetGate(ComputeReadyGate(), null, null, null);
                 await UpdateUiModelsAsync().ConfigureAwait(false);
+                _taskFactory.RunAsync(() => ReplayOpenDocumentsAsync(CancellationToken.None)).FileAndForget("qualor/lsp/replayOpenDocs");
                 return;
             }
 
@@ -1340,10 +1358,10 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
                 _tokenPusher.Forget();
                 await _tokenPusher.PushAllAsync(cancellationToken).ConfigureAwait(false);
-                await ReplayOpenDocumentsAsync(cancellationToken).ConfigureAwait(false);
 
                 SetGate(ComputeReadyGate(), null, null, null);
                 await UpdateUiModelsAsync().ConfigureAwait(false);
+                _taskFactory.RunAsync(() => ReplayOpenDocumentsAsync(CancellationToken.None)).FileAndForget("qualor/lsp/replayOpenDocs");
             }
             catch (OperationCanceledException)
             {
@@ -1739,7 +1757,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
     private async Task NotifyConfigurationAndTokensChangedAsync(CancellationToken cancellationToken)
     {
-        SetGate(ComputeReadyGate(), _stopReason, _lastRuntimeProgress, _lastRuntimeError);
+        SetGate(ComputeReadyGate(), null, null, null);
         var (client, _) = GetActiveClient();
         if (client is not null && client.IsRunning)
         {
@@ -2553,5 +2571,14 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         public int Version { get; set; } = 1;
         public QualorLspClient? SentClient { get; set; }
         public int LastSentVersion { get; set; }
+    }
+
+    private sealed class InlineProgress<T> : IProgress<T>
+    {
+        private readonly Action<T> _handler;
+
+        public InlineProgress(Action<T> handler) => _handler = handler;
+
+        public void Report(T value) => _handler(value);
     }
 }

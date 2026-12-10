@@ -697,7 +697,8 @@ describe('tools/vs/package.ts arguments and signing commands', () => {
     expect(() => parsePackageVsArgs(['--sign', 'bad'])).toThrow();
     expect(msbuildArgs('C:\\repo\\Qualor.VisualStudio.csproj', { noPkgdef: false })).toEqual([
       'C:\\repo\\Qualor.VisualStudio.csproj',
-      '/t:Restore;Build',
+      '/restore',
+      '/t:Build',
       '/p:Configuration=Release',
       '/p:Platform=AnyCPU',
       '/p:DeployExtension=false',

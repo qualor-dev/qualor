@@ -217,11 +217,13 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
             if (progress?.TotalBytes is > 0)
             {
                 var pct = Math.Min(100d, Math.Max(0d, progress.BytesReceived * 100d / progress.TotalBytes.Value));
-                RuntimeDownloadPercent = pct;
+                RuntimeDownloadPercent = progress.Stage == RuntimeDownloadStage.Checking ? (double?)null : pct;
                 RuntimeBannerText = progress.Stage switch
                 {
+                    RuntimeDownloadStage.Checking => "Checking Qualor runtime\u2026",
                     RuntimeDownloadStage.Verifying => "Verifying Qualor runtime checksum\u2026",
                     RuntimeDownloadStage.Extracting => "Extracting Qualor runtime\u2026",
+                    RuntimeDownloadStage.Ready => "Starting Qualor\u2026",
                     _ => $"Downloading Qualor runtime ({pct:0}%) \u2026",
                 };
             }
@@ -233,6 +235,7 @@ public sealed class ConnectionViewModel : INotifyPropertyChanged
                     RuntimeDownloadStage.Checking => "Checking Qualor runtime\u2026",
                     RuntimeDownloadStage.Verifying => "Verifying Qualor runtime checksum\u2026",
                     RuntimeDownloadStage.Extracting => "Extracting Qualor runtime\u2026",
+                    RuntimeDownloadStage.Ready => "Starting Qualor\u2026",
                     _ => "Downloading Qualor runtime\u2026",
                 };
             }

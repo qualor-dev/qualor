@@ -277,6 +277,13 @@ public sealed class StatusBarModel : INotifyPropertyChanged
                     command: "qualor.showOutput",
                     icon: StatusBarIcon.Downloading);
 
+            case RuntimeDownloadStage.Ready:
+                return new StatusBarSnapshot(
+                    text: "Qualor",
+                    tooltip: "Starting Qualor\u2026",
+                    command: "qualor.showOutput",
+                    icon: StatusBarIcon.Loading);
+
             case RuntimeDownloadStage.Downloading:
             default:
                 if (progress.TotalBytes is > 0)

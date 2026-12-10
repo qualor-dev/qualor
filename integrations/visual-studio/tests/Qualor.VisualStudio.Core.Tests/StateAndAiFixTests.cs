@@ -837,4 +837,26 @@ public sealed class StateAndAiFixTests
         Assert.Single(joinedRows);
         Assert.Equal("fresh", joinedRows[0].Issue.Id);
     }
+
+    [Fact]
+    public void RuntimeReadyAndCheckingStages_DoNotRenderAsDownloading100Percent()
+    {
+        var readyProgress = new RuntimeDownloadProgress(150_000_000, 150_000_000, RuntimeDownloadStage.Ready);
+        var checkingProgress = new RuntimeDownloadProgress(0, 150_000_000, RuntimeDownloadStage.Checking);
+
+        var conn = new ConnectionViewModel();
+        conn.Update(QualorClientGate.DownloadingRuntime, binding: null, runtimeProgress: checkingProgress);
+        Assert.Equal("Checking Qualor runtime\u2026", conn.RuntimeBannerText);
+
+        conn.Update(QualorClientGate.DownloadingRuntime, binding: null, runtimeProgress: readyProgress);
+        Assert.DoesNotContain("Downloading", conn.RuntimeBannerText ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        var status = StatusBarModel.Compute(new StatusBarInput
+        {
+            Gate = QualorClientGate.DownloadingRuntime,
+            RuntimeProgress = readyProgress,
+        });
+        Assert.DoesNotContain("downloading", status.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(StatusBarIcon.Loading, status.Icon);
+    }
 }

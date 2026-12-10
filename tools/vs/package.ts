@@ -118,7 +118,8 @@ export function cliBundleDir(root: string = REPO_ROOT): string {
 export function msbuildArgs(csprojPath: string, o: { noPkgdef: boolean }): string[] {
   return [
     csprojPath,
-    '/t:Restore;Build',
+    '/restore',
+    '/t:Build',
     '/p:Configuration=Release',
     '/p:Platform=AnyCPU',
     '/p:DeployExtension=false',
