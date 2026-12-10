@@ -31,6 +31,15 @@ export interface ReleaseManifest {
    * the rules pack the platform ones carry (null with the universal one alone).
    */
   vscode: { version: string; rules: string | null; files: { kind: VsixKind; file: string }[] };
+  /** The Visual Studio VSIX (`vs/<name>`) and its companion runtime archive (`vs/<name>`). */
+  vs: {
+    file: string;
+    version: string;
+    runtimeFile: string;
+    runtimeSha256: string;
+    runtimeSizeBytes: number;
+    signing: SignerKind;
+  };
   /** Who signed the Windows programs the release holds (D9); null when it holds none. */
   windowsSigning: SignerKind | null;
   files: string[];

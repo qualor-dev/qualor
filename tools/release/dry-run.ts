@@ -15,6 +15,8 @@ import type { Flavour } from '../deploy/release';
 import { freePort, must, REPO_ROOT, run, type RunResult } from '../deploy/stack';
 import { parseKinds, VSCODE_DIR, VSCODE_OUT, VSIX_KINDS, type VsixKind } from '../vscode/targets';
 import { readVscodeVsixes } from '../vscode/verify';
+import { VS_DIR, VS_OUT } from '../vs/targets';
+import { readVsArtifacts } from '../vs/verify';
 import type { SignerKind } from './authenticode';
 import { releaseNotes } from './changelog';
 import { releaseFiles, sha256sums, SUMS, SUMS_BUNDLE } from './checksums';
@@ -66,6 +68,7 @@ export interface DryRunOptions {
   version: Version;
   skipImages: boolean;
   skipCliSources: boolean;
+  allowDryRunVsManifest: boolean;
   targets: ReleaseTarget[];
   vscodeKinds: VsixKind[];
 }
@@ -75,6 +78,7 @@ export interface DryRunInputs {
   extensionFrom: string;
   vscodeFrom: string;
   windowsCliFrom: string;
+  vsFrom: string;
 }
 
 export function parseDryRunArgs(argv: readonly string[], current: Version): DryRunOptions {
@@ -105,6 +109,7 @@ export function parseDryRunArgs(argv: readonly string[], current: Version): DryR
     version: current,
     skipImages: args.includes('--skip-images'),
     skipCliSources: args.includes('--skip-cli-sources'),
+    allowDryRunVsManifest: args.includes('--allow-dry-run-vs-manifest'),
     targets,
     vscodeKinds: kinds === undefined ? [...VSIX_KINDS] : [...new Set(parseKinds(kinds))],
   };
@@ -118,19 +123,33 @@ export function cliBuildTargets(targets: readonly ReleaseTarget[]): ReleaseTarge
 }
 
 /**
- * The one signer of the release's Windows programs (D9): the win32 VSIX's and the Windows CLI's.
- * null is a program the dry run does not take (no win32 kind, or no windows-x64 target).
+ * The one signer of the release's Windows programs (D9): win32 VSIX, Windows CLI, VS VSIX, and
+ * VS runtime. Null skips any artifact the dry run does not include.
  */
 export function windowsSigningOf(
   win32: SignerKind | null,
   cli: SignerKind | null,
+  vs: SignerKind | null = null,
+  vsRuntime: SignerKind | null = null,
 ): SignerKind | null {
   if (win32 !== null && cli !== null && win32 !== cli) {
     throw new Error(
       `the win32 VSIX is signed by ${win32}, the Windows CLI by ${cli}: sign both with the same --sign`,
     );
   }
-  return win32 ?? cli;
+  const base = win32 ?? cli;
+  if (base !== null && vs !== null && base !== vs) {
+    throw new Error(
+      `the VS VSIX is signed by ${vs}, the other Windows programs by ${base}: sign both with the same --sign`,
+    );
+  }
+  const baseOrVs = base ?? vs;
+  if (baseOrVs !== null && vsRuntime !== null && baseOrVs !== vsRuntime) {
+    throw new Error(
+      `the VS runtime is signed by ${vsRuntime}, the other Windows programs by ${baseOrVs}: sign both with the same --sign`,
+    );
+  }
+  return baseOrVs ?? vsRuntime;
 }
 
 const SCANNER_RULES_MANIFEST = '/opt/qualor/rules/qualor/manifest.json';
@@ -434,8 +453,16 @@ export async function dryRun(
   const windowsCli = o.targets.includes(WINDOWS)
     ? readWindowsCli(v, inputs.windowsCliFrom ?? WINDOWS_CLI_OUT)
     : null;
+  const vsArtifacts = readVsArtifacts(v, inputs.vsFrom ?? VS_OUT, {
+    allowDryRunManifest: o.allowDryRunVsManifest,
+  });
   const win32Vsix = vscodeVsixes.find((x) => x.kind === 'win32-x64');
-  const windowsSigning = windowsSigningOf(win32Vsix?.signing ?? null, windowsCli?.signer ?? null);
+  const windowsSigning = windowsSigningOf(
+    win32Vsix?.signing ?? null,
+    windowsCli?.signer ?? null,
+    vsArtifacts.vsix.signing,
+    vsArtifacts.runtime.signing,
+  );
   const vscodeRules = vsixRulesVersion(vscodeVsixes);
   const dir = releaseDir(v, root);
   const work = workDir(v, root);
@@ -492,6 +519,13 @@ export async function dryRun(
       writeFileSync(path.join(dir, file), checked.data);
       return { kind: checked.kind, file };
     });
+
+    // 3b. The Visual Studio VSIX and runtime archive, likewise.
+    mkdirSync(path.join(dir, VS_DIR), { recursive: true });
+    const vsFile = `${VS_DIR}/${vsArtifacts.vsix.name}`;
+    const vsRuntimeFile = `${VS_DIR}/${vsArtifacts.runtime.name}`;
+    writeFileSync(path.join(dir, vsFile), vsArtifacts.vsix.data);
+    writeFileSync(path.join(dir, vsRuntimeFile), vsArtifacts.runtime.data);
 
     // 6. The CLI's SBOM, from a production install in the work directory (release.md §8).
     const sbomDir = path.join(dir, 'sbom');
@@ -557,6 +591,14 @@ export async function dryRun(
           version: `${v.major}.${v.minor}.${v.patch}`,
           rules: vscodeRules,
           files: vscodeFiles,
+        },
+        vs: {
+          file: vsFile,
+          version: vsArtifacts.vsix.version,
+          runtimeFile: vsRuntimeFile,
+          runtimeSha256: vsArtifacts.runtime.sha256,
+          runtimeSizeBytes: vsArtifacts.runtime.sizeBytes,
+          signing: vsArtifacts.vsix.signing,
         },
         windowsSigning,
       },

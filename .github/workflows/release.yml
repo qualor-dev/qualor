@@ -1,13 +1,14 @@
 name: release
 # Publishing. Started only by a person (workflow_dispatch). A run either dry-runs (no secret) or
-# publishes. Five jobs: dry-run alone without publish; with publish, sign-windows, check-windows,
-# publish and extensions, in that order. Each of the last four needs publish: true, the tag
-# v<version> as the ref and the typed confirmation "publish v<version>". One approval of the
-# environment "release" per publish, for the publish job, which holds its reviewers and secrets and
-# runs the full dry run itself before it pushes. sign-windows runs in the environment
-# "windows-signing" and extensions in "marketplace"; both have no reviewers and admit only tags v*,
-# and they are the only jobs that get an OIDC token (Artifact Signing, and trusted publishing on
-# the Visual Studio Marketplace and Open VSX, release.md §11). pnpm release:publish and pnpm release:extensions check all of it
+# publishes. Without publish: dry-run-vs and dry-run. With publish: sign-windows, package-vs,
+# check-windows, publish, extensions, and extensions-vs, in that order. Each release job needs
+# publish: true, the tag v<version> as the ref and the typed confirmation "publish v<version>". One
+# approval of the environment "release" per publish, for the publish job, which holds its reviewers
+# and secrets and runs the full dry run itself before it pushes. sign-windows and package-vs run in
+# the environment "windows-signing", and extensions and extensions-vs in "marketplace"; both have no
+# reviewers and admit only tags v*, and they are the only jobs that get an OIDC token (Artifact
+# Signing, and trusted publishing on the Visual Studio Marketplace and Open VSX, release.md §11).
+# pnpm release:publish, pnpm release:extensions, and pnpm release:extensions:vs check all of it
 # again before they run any command. Nothing goes to the Rekor transparency log (default off:
 # REKOR_FOR_REAL_RELEASES in tools/release/publish.ts). tools/release/gating.test.ts keeps all of
 # this in place.
@@ -37,10 +38,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Without publish: the dry run alone. With publish: sign-windows and check-windows, then the
-  # publish job, which runs the same dry run itself before it pushes anything, so the images are
-  # built once per run.
+  # Without publish: Windows builds and tests Qualor.VisualStudio with throwaway self-signed signing,
+  # zero secrets, zero OIDC.
+  dry-run-vs:
+    if: ${{ !inputs.publish }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: pnpm }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { dotnet-version: 10.0.x }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm cli:build-node
+      - run: pnpm vs:test
+      - run: pnpm vs:package --sign throwaway --dry-run-manifest
+      - run: pnpm vs:verify --throwaway .tmp/vs/out/throwaway-signing.cer --allow-no-runtime-zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: dry-run-vs, path: .tmp/vs/out/qualor-vs-*.vsix, retention-days: 1 }
+
+  # Without publish: the dry run after dry-run-vs. With publish: sign-windows, package-vs and
+  # check-windows, then the publish job, which runs the same dry run itself before it pushes
+  # anything, so the images are built once per run.
   dry-run:
+    needs: dry-run-vs
     if: ${{ !inputs.publish }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -80,6 +104,9 @@ jobs:
       - run: pnpm vscode:build
       - run: pnpm vscode:package --targets all
       - run: pnpm release:windows-cli
+      - run: pnpm vs:runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: dry-run-vs, path: .tmp/vs/out }
       # The pinned corresponding sources (about 2 GB). deploy:sources keeps a cached file only when
       # it verifies against its pin, so a stale or tampered cache costs a download, never a release.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -91,7 +118,7 @@ jobs:
           key: release-sources-${{ hashFiles('deploy/scanner/sources.json', 'deploy/*/debian-sources.json') }}
           restore-keys: release-sources-
       - run: pnpm deploy:sources
-      - run: pnpm release:dry-run --version "$VERSION"
+      - run: pnpm release:dry-run --version "$VERSION" --allow-dry-run-vs-manifest
         env: { VERSION: '${{ inputs.version }}' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: release-dry-run, path: .tmp/release/, retention-days: 7 }
@@ -137,24 +164,70 @@ jobs:
       - run: az account get-access-token --resource https://codesigning.azure.net --output none
       - run: pnpm vscode:package --targets all --sign artifact-signing
       - run: pnpm release:windows-cli --sign artifact-signing
-      # Restored under .tmp by check-windows and publish: the bytes checked are the bytes released.
+      - run: pnpm vs:runtime
+      # Restored under .tmp by package-vs, check-windows and publish: the bytes checked are the bytes released.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: signed-programs
           path: |
             .tmp/vscode/out/*.vsix
             .tmp/windows-cli/
+            .tmp/vs/out/qualor-vs-runtime-*.zip
+            .tmp/vs/out/runtime-manifest.json
           retention-days: 1
       # Removes az's cached Artifact Signing token from the runner once signing is done; the cache
       # otherwise lives on until the job ends.
       - if: always()
         run: az account clear
 
-  # D9: the signed programs on Windows, before anything is published. Each has a Valid Authenticode
-  # signature from Artifact Signing's subject with a timestamp, and its version command runs. No
-  # secret, no environment, no Azure sign-in.
-  check-windows:
+  # Decision 3A: builds Qualor.VisualStudio, runs dotnet test, signs the DLLs and VSIX with
+  # Artifact Signing over OIDC in windows-signing, and verifies the resulting VSIX.
+  package-vs:
     needs: sign-windows
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.ref_type == 'tag' && github.ref_name == format('v{0}', inputs.version) &&
+      inputs.confirm == format('publish v{0}', inputs.version)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    environment: windows-signing
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: pnpm }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { dotnet-version: 10.0.x }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm cli:build-node
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: signed-programs, path: .tmp }
+      - run: pnpm vs:test
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: '${{ vars.QUALOR_WINDOWS_SIGNING_CLIENT_ID }}'
+          tenant-id: '${{ vars.QUALOR_WINDOWS_SIGNING_TENANT_ID }}'
+          allow-no-subscriptions: true
+      - run: az account get-access-token --resource https://codesigning.azure.net --output none
+      - run: pnpm vs:package --sign artifact-signing
+      - run: pnpm vs:verify --strict-signing
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-vs
+          path: .tmp/vs/out/qualor-vs-*.vsix
+          retention-days: 1
+      - if: always()
+        run: az account clear
+
+  # D9: the signed programs and Visual Studio VSIX on Windows, before anything is published. Each has
+  # a Valid Authenticode/OPC signature from Artifact Signing's subject with a timestamp. No secret,
+  # no environment, no Azure sign-in.
+  check-windows:
+    needs: [sign-windows, package-vs]
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.publish &&
       github.ref_type == 'tag' && github.ref_name == format('v{0}', inputs.version) &&
@@ -170,7 +243,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: signed-programs, path: .tmp }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: signed-vs, path: .tmp/vs/out }
       - run: pnpm vscode:windows-check --vsix-dir .tmp/vscode/out --cli-dir .tmp/windows-cli
+      - run: pnpm vs:verify --strict-signing
 
   publish:
     needs: check-windows
@@ -212,10 +288,12 @@ jobs:
           sudo mv /tmp/daemon.json /etc/docker/daemon.json
           sudo systemctl restart docker
           docker info -f '{{.DriverStatus}}' | grep -q containerd.snapshotter
-      # The VS Code VSIX files and the Windows CLI as sign-windows signed them and check-windows
-      # checked them: the dry run takes them. This job builds neither itself.
+      # The VS Code VSIX files, the Windows CLI, the VS runtime and the VS VSIX as signed and checked:
+      # the dry run takes them. This job builds none of them itself.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: signed-programs, path: .tmp }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: signed-vs, path: .tmp/vs/out }
       # The pinned corresponding sources (about 2 GB). deploy:sources keeps a cached file only when
       # it verifies against its pin, so a stale or tampered cache costs a download, never a release.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -272,4 +350,28 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm release:extensions --version "$VERSION"
+        env: { VERSION: '${{ inputs.version }}' }
+
+  # The Visual Studio extension (qualor.qualor-vs) on the Visual Studio Marketplace, published over
+  # Windows OIDC (VsixPublisher.exe -oidc) after verifying SHA256SUMS with pinned cosign.exe.
+  extensions-vs:
+    needs: publish
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.ref_type == 'tag' && github.ref_name == format('v{0}', inputs.version) &&
+      inputs.confirm == format('publish v{0}', inputs.version)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: marketplace
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm release:extensions:vs --version "$VERSION"
         env: { VERSION: '${{ inputs.version }}' }

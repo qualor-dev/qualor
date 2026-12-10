@@ -1,6 +1,7 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { VSCODE_DIR } from '../vscode/targets';
+import { VS_DIR } from '../vs/targets';
 import { releaseFiles, sha256sums, SUMS, SUMS_BUNDLE } from './checksums';
 import { EXTENSION_DIR } from './vsix';
 
@@ -26,7 +27,13 @@ export function assetName(file: string, version: string): string {
   if (parts.length === 1 && parts[0] !== undefined) return parts[0];
   const [top, name, ...rest] = parts;
   if (name !== undefined && rest.length === 0) {
-    if (top === 'cli' || top === 'helm' || top === EXTENSION_DIR || top === VSCODE_DIR) {
+    if (
+      top === 'cli' ||
+      top === 'helm' ||
+      top === EXTENSION_DIR ||
+      top === VSCODE_DIR ||
+      top === VS_DIR
+    ) {
       return name;
     }
     if (top === 'sbom') return `qualor-${version}-${name}`;

@@ -30,6 +30,9 @@ import {
 import { toWork, TOOLBOX_IMAGE } from './toolbox';
 import { imageTags, parseVersion, type Version } from './version';
 import { VSCODE_DIR, VSIX_KINDS, vscodeVsixName, type VsixKind } from '../vscode/targets';
+import { buildRuntimeManifest } from '../vs/runtime';
+import { VS_DIR, vsRuntimeName, vsVsixName } from '../vs/targets';
+import { writeZip } from '../vs/zip';
 
 const v = parseVersion('0.1.0');
 const TOKEN = 'dckr_pat_not-a-real-token';
@@ -88,10 +91,20 @@ async function writeRelease(
     'cosign.pub': 'the throwaway key of the dry run',
   };
   for (const kind of VSIX_KINDS) files[vscodeFile(version, kind)] = `the ${kind} VSIX`;
+  const vsRuntimeRel = `${VS_DIR}/${vsRuntimeName(version)}`;
+  const vsVsixRel = `${VS_DIR}/${vsVsixName(version)}`;
+  const runtimeBytes = writeZip([{ name: 'node.exe', data: Buffer.from('node') }]);
+  const runtimeManifest = buildRuntimeManifest(version, runtimeBytes);
+  const vsixBytes = writeZip([
+    { name: 'runtime-manifest.json', data: Buffer.from(`${JSON.stringify(runtimeManifest)}\n`) },
+  ]);
   for (const [f, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     writeFileSync(path.join(dir, f), text);
   }
+  mkdirSync(path.join(dir, VS_DIR), { recursive: true });
+  writeFileSync(path.join(dir, vsRuntimeRel), runtimeBytes);
+  writeFileSync(path.join(dir, vsVsixRel), vsixBytes);
   const images = RELEASE_ORDER.map((image) => ({
     image,
     refs: imageTags(version, released).map((tag) => `qualor/${image}:${tag}`),
@@ -111,6 +124,14 @@ async function writeRelease(
       version: t,
       rules: '2030.1.0',
       files: VSIX_KINDS.map((kind) => ({ kind, file: vscodeFile(version, kind) })),
+    },
+    vs: {
+      file: vsVsixRel,
+      version: `${version.major}.${version.minor}.${version.patch}`,
+      runtimeFile: vsRuntimeRel,
+      runtimeSha256: runtimeManifest.sha256,
+      runtimeSizeBytes: runtimeManifest.sizeBytes,
+      signing: 'artifact-signing',
     },
     windowsSigning: 'artifact-signing',
     files: releaseFiles(dir),
@@ -378,6 +399,27 @@ describe('release:publish (release.md §11)', () => {
     expect(d.calls.some((x) => x.command === 'gh')).toBe(true);
   });
 
+  it('refuses a dry run without an Artifact-Signed Visual Studio VSIX and matching runtime archive', async () => {
+    await writeRelease(v, [], (m) => {
+      const vs = m['vs'] as { signing: string };
+      vs.signing = 'throwaway';
+    });
+    const badVsSign = recorder();
+    await expect(run(badVsSign.exec)).rejects.toThrow(/Visual Studio.*throwaway/);
+    expect(badVsSign.calls).toEqual([]);
+    await writeRelease(v, [], (m) => {
+      const vs = m['vs'] as { runtimeSha256: string };
+      vs.runtimeSha256 = '0'.repeat(64);
+    });
+    const badVsSha = recorder();
+    await expect(run(badVsSha.exec)).rejects.toThrow(/does not match/);
+    expect(badVsSha.calls).toEqual([]);
+    await writeRelease(v, [], (m) => delete m['vs']);
+    const missingVs = recorder();
+    await expect(run(missingVs.exec)).rejects.toThrow(/Visual Studio/);
+    expect(missingVs.calls).toEqual([]);
+  });
+
   it('refuses Windows programs not signed by Artifact Signing', async () => {
     for (const [signing, by] of [
       ['throwaway', 'throwaway'],
@@ -588,6 +630,8 @@ describe('the order of publishing (ruling R-ORDER)', () => {
       'qualor-0.1.0-linux-x64',
       'qualor-0.1.0.tgz',
       'qualor-0.1.0-server.spdx.json',
+      'qualor-vs-0.1.0.vsix',
+      'qualor-vs-runtime-0.1.0-win32-x64.zip',
       'qualor.qualor-0.1.0.vsix',
       ...VSIX_KINDS.map((kind) => vscodeVsixName(v, kind)),
     ]) {

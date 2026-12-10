@@ -35,6 +35,8 @@ import {
   versionArgument,
   versionProblems,
   VSCODE_EXTENSION_FILE,
+  VS_MANIFEST_FILE,
+  VS_PROPS_FILE,
   type Version,
 } from './version';
 
@@ -47,6 +49,8 @@ const ALL_FILES = [
   EXTENSION_FILE,
   TASK_FILE,
   VSCODE_EXTENSION_FILE,
+  VS_PROPS_FILE,
+  VS_MANIFEST_FILE,
   ...AZURE_EXAMPLES.map((e) => e.file),
 ];
 
@@ -261,6 +265,72 @@ describe('the VS Code extension manifest follows VERSION', () => {
   });
 });
 
+describe('the Visual Studio extension follows VERSION', () => {
+  let dir = '';
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const copy = (): void => {
+    dir = mkdtempSync(path.join(tmpdir(), 'qualor-version-'));
+    for (const f of ALL_FILES) {
+      mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      cpSync(f, path.join(dir, f));
+    }
+  };
+
+  it('rewrites Directory.Build.props and source.extension.vsixmanifest and nothing else in them', () => {
+    expect(VS_PROPS_FILE).toBe('integrations/visual-studio/Directory.Build.props');
+    expect(VS_MANIFEST_FILE).toBe(
+      'integrations/visual-studio/src/Qualor.VisualStudio/source.extension.vsixmanifest',
+    );
+    copy();
+    const propsBefore = readFileSync(path.join(dir, VS_PROPS_FILE), 'utf8');
+    const manifestBefore = readFileSync(path.join(dir, VS_MANIFEST_FILE), 'utf8');
+    const changed = setVersion(dir, parseVersion('1.4.2'));
+    expect(changed).toContain(VS_PROPS_FILE);
+    expect(changed).toContain(VS_MANIFEST_FILE);
+    const propsAfter = readFileSync(path.join(dir, VS_PROPS_FILE), 'utf8');
+    const manifestAfter = readFileSync(path.join(dir, VS_MANIFEST_FILE), 'utf8');
+    expect(propsAfter).toContain('<QualorVersion>1.4.2</QualorVersion>');
+    expect(manifestAfter).toContain('Version="1.4.2"');
+    expect(propsAfter.replace(/<QualorVersion>[^<]*<\/QualorVersion>/, '')).toBe(
+      propsBefore.replace(/<QualorVersion>[^<]*<\/QualorVersion>/, ''),
+    );
+    expect(manifestAfter.replace(/(<Identity\b[^>]*\bVersion=")[^"]*"/, '$1"')).toBe(
+      manifestBefore.replace(/(<Identity\b[^>]*\bVersion=")[^"]*"/, '$1"'),
+    );
+    expect(versionProblems(readVersions(dir))).toEqual([]);
+  });
+
+  it('keeps x.y.z for a pre-release: VSIX and MSBuild assembly versions take numbers only', () => {
+    copy();
+    setVersion(dir, parseVersion('1.5.0-rc.1'));
+    expect(readFileSync(path.join(dir, VS_PROPS_FILE), 'utf8')).toContain(
+      '<QualorVersion>1.5.0</QualorVersion>',
+    );
+    expect(readFileSync(path.join(dir, VS_MANIFEST_FILE), 'utf8')).toContain('Version="1.5.0"');
+    expect(versionProblems(readVersions(dir))).toEqual([]);
+  });
+
+  it('reports a Directory.Build.props or source.extension.vsixmanifest version that differs', () => {
+    copy();
+    const p1 = path.join(dir, VS_PROPS_FILE);
+    writeFileSync(
+      p1,
+      readFileSync(p1, 'utf8').replace(
+        /<QualorVersion>[^<]*<\/QualorVersion>/,
+        '<QualorVersion>9.9.9</QualorVersion>',
+      ),
+    );
+    expect(versionProblems(readVersions(dir))[0]).toContain(`${VS_PROPS_FILE} 9.9.9`);
+    copy();
+    const p2 = path.join(dir, VS_MANIFEST_FILE);
+    writeFileSync(
+      p2,
+      readFileSync(p2, 'utf8').replace(/(<Identity\b[^>]*\bVersion=")[^"]*"/, '$19.9.9"'),
+    );
+    expect(versionProblems(readVersions(dir))[0]).toContain(`${VS_MANIFEST_FILE} 9.9.9`);
+  });
+});
+
 describe('the Azure Pipelines examples pin the minor tag of VERSION', () => {
   let dir = '';
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -428,6 +498,14 @@ const NOT_WRITTEN = [
   // Test protection's fixtures quote a server's release before and at 0.19 (TC-1).
   'cli/src/guard/pass.test.ts',
   'cli/src/scan/version.test.ts',
+  // Visual Studio extension fallback and unit test fixtures quote the release version.
+  'integrations/visual-studio/src/Qualor.VisualStudio/Services/QualorExtensionService.cs',
+  'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/OAuthAndSessionTests.cs',
+  'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/ProtocolTests.cs',
+  'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/RealLspSmokeTests.cs',
+  'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/RuntimeManagerTests.cs',
+  'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/ServerCommandBuilderTests.cs',
+  'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/StateAndAiFixTests.cs',
 ];
 // Recorded Azure DevOps answers quote the version a bench run had: data, not version files.
 const NOT_SCANNED =

@@ -102,6 +102,10 @@ export const EXTENSION_FILE = 'integrations/azure-devops/extension/vss-extension
 export const TASK_FILE = 'integrations/azure-devops/extension/tasks/qualor/task.json';
 /** The VS Code extension's manifest: x.y.z only, as the Marketplace and Open VSX take no pre-release. */
 export const VSCODE_EXTENSION_FILE = 'integrations/vscode/package.json';
+/** The Visual Studio extension's MSBuild props and VSIX manifest: numeric x.y.z only. */
+export const VS_PROPS_FILE = 'integrations/visual-studio/Directory.Build.props';
+export const VS_MANIFEST_FILE =
+  'integrations/visual-studio/src/Qualor.VisualStudio/source.extension.vsixmanifest';
 /**
  * The Azure Pipelines examples pin the scanner by its minor tag (x.y, a tag every release of the
  * line moves): the docker examples in the QUALOR_SCANNER_IMAGE variable, the task examples in the
@@ -140,6 +144,8 @@ const OPENAPI_INFO_VERSION = /^( {2}"info": \{\n(?: {4}.*\n)*? {4}"version": ")(
 const TASK_TRIPLE = /("Major":\s*)(\d+)(,\s*"Minor":\s*)(\d+)(,\s*"Patch":\s*)(\d+)/;
 /** The default of the task's imageTag input (the task falls back to its own version when empty). */
 const TASK_IMAGE_TAG = /("name":\s*"imageTag"[^}]*?"defaultValue":\s*")([^"]*)(")/;
+const VS_PROPS_VERSION = /^( *<QualorVersion>)([^<]*)(<\/QualorVersion>)$/m;
+const VS_MANIFEST_VERSION = /(<Identity\b[^>]*\bVersion=")([^"]*)(")/;
 
 const read = (root: string, file: string): string => readFileSync(path.join(root, file), 'utf8');
 
@@ -156,6 +162,8 @@ export function readVersions(root = REPO_ROOT): Record<string, string> {
       : (numbers ?? '(none)');
   out[EXTENSION_FILE] = full(PACKAGE_VERSION.exec(read(root, EXTENSION_FILE))?.[2]);
   out[VSCODE_EXTENSION_FILE] = full(PACKAGE_VERSION.exec(read(root, VSCODE_EXTENSION_FILE))?.[2]);
+  out[VS_PROPS_FILE] = full(VS_PROPS_VERSION.exec(read(root, VS_PROPS_FILE))?.[2]);
+  out[VS_MANIFEST_FILE] = full(VS_MANIFEST_VERSION.exec(read(root, VS_MANIFEST_FILE))?.[2]);
   const task = read(root, TASK_FILE);
   const triple = TASK_TRIPLE.exec(task);
   out[`${TASK_FILE} version`] = full(triple ? `${triple[2]}.${triple[4]}.${triple[6]}` : undefined);
@@ -251,6 +259,8 @@ export function setVersion(root: string, v: Version): string[] {
       VSCODE_EXTENSION_FILE,
       replaced(root, VSCODE_EXTENSION_FILE, [PACKAGE_VERSION], core(v)),
     ] as const,
+    [VS_PROPS_FILE, replaced(root, VS_PROPS_FILE, [VS_PROPS_VERSION], core(v))] as const,
+    [VS_MANIFEST_FILE, replaced(root, VS_MANIFEST_FILE, [VS_MANIFEST_VERSION], core(v))] as const,
     ...AZURE_EXAMPLES.map(
       ({ file, pin }) =>
         [file, replaced(root, file, [pin], { ...v, text: `${v.major}.${v.minor}` })] as const,

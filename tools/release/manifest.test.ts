@@ -12,6 +12,14 @@ const INPUT: Omit<ReleaseManifest, 'files'> = {
   chart: { file: 'helm/qualor-1.0.0.tgz', digest: null },
   extension: { file: 'azure-devops/qualor.qualor-1.0.0.vsix', version: '1.0.0' },
   vscode: { version: '1.0.0', rules: null, files: [] },
+  vs: {
+    file: 'vs/qualor-vs-1.0.0.vsix',
+    version: '1.0.0',
+    runtimeFile: 'vs/qualor-vs-runtime-1.0.0-win32-x64.zip',
+    runtimeSha256: 'a'.repeat(64),
+    runtimeSizeBytes: 100,
+    signing: 'throwaway',
+  },
   windowsSigning: null,
 };
 
@@ -46,6 +54,7 @@ describe('release-manifest.json (release.md §3)', () => {
     };
     const m = buildManifest({ ...INPUT, vscode, windowsSigning: 'artifact-signing' }, []);
     expect(m.vscode).toEqual(vscode);
+    expect(m.vs).toEqual(INPUT.vs);
     expect(m.windowsSigning).toBe('artifact-signing');
     expect(buildManifest(INPUT, []).windowsSigning).toBeNull();
   });

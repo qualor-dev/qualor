@@ -6,6 +6,7 @@ import { assetName, assetPlan, writeAssets } from './assets';
 import { parseSums, sha256sums, SUMS, SUMS_BUNDLE } from './checksums';
 import { verifyRelease } from './verify';
 import { VSIX_KINDS } from '../vscode/targets';
+import { VS_DIR } from '../vs/targets';
 
 let root = '';
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -23,6 +24,8 @@ function release(): { dir: string; sources: string; out: string } {
     'helm/qualor-0.1.0.tgz': 'chart',
     'azure-devops/qualor.qualor-0.1.0.vsix': 'vsix',
     'vscode/qualor-vscode-0.1.0-universal.vsix': 'vscode vsix',
+    [`${VS_DIR}/qualor-vs-0.1.0.vsix`]: 'vs vsix',
+    [`${VS_DIR}/qualor-vs-runtime-0.1.0-win32-x64.zip`]: 'vs runtime',
     'sbom/cli.spdx.json': '{}',
     'sbom/server.spdx.json': '{}',
     'images.json': '[]',
@@ -74,6 +77,14 @@ describe('release assets (release.md §3, final review I-2)', () => {
     expect(() => assetName('vscode/a/b.vsix', '7.8.9')).toThrow(/no release asset name/);
   });
 
+  it('gives the Visual Studio VSIX and runtime archive their own flat release asset names', () => {
+    expect(assetName('vs/qualor-vs-7.8.9.vsix', '7.8.9')).toBe('qualor-vs-7.8.9.vsix');
+    expect(assetName('vs/qualor-vs-runtime-7.8.9-win32-x64.zip', '7.8.9')).toBe(
+      'qualor-vs-runtime-7.8.9-win32-x64.zip',
+    );
+    expect(() => assetName('vs/a/b.vsix', '7.8.9')).toThrow(/no release asset name/);
+  });
+
   it('refuses two files with one asset name, and a file named like a reserved asset', () => {
     expect(() => assetPlan(['cli/qualor-0.1.0.tgz', 'helm/qualor-0.1.0.tgz'], '0.1.0')).toThrow(
       /would both be the release asset qualor-0\.1\.0\.tgz/,
@@ -108,6 +119,8 @@ describe('release assets (release.md §3, final review I-2)', () => {
       'qualor-0.1.0-server.spdx.json',
       'qualor-0.1.0-windows-x64.exe',
       'qualor-0.1.0.tgz',
+      'qualor-vs-0.1.0.vsix',
+      'qualor-vs-runtime-0.1.0-win32-x64.zip',
       'qualor-vscode-0.1.0-universal.vsix',
       'qualor.qualor-0.1.0.vsix',
       'release-manifest.json',

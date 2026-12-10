@@ -46,6 +46,7 @@ const PUBLISHING = new RegExp(
     /(npm|pnpm|yarn)\s+publish/,
     /release:publish/,
     /release:extensions/,
+    /VsixPublisher(?:\.exe)?\s+publish/,
     /skopeo/,
     /crane\s+(push|copy|cp|tag)/,
     /oras\s+(push|login|attach|cp|copy|tag)/,
@@ -77,6 +78,7 @@ const ALLOWED_ACTIONS = [
   'actions/setup-node',
   'oven-sh/setup-bun',
   'actions/setup-java',
+  'actions/setup-dotnet',
   // 0.18: Go for the editor smoke's staticcheck and go vet cases.
   'actions/setup-go',
   'actions/cache',
@@ -87,20 +89,27 @@ const ALLOWED_ACTIONS = [
 ];
 /** Actions release.yml's publish job may use besides those; none today (publish.ts does it all). */
 const PUBLISH_JOB_ACTIONS: string[] = [];
-/** Actions release.yml's sign-windows job may use besides those: the OIDC sign-in to Azure (D9). */
+/** Actions release.yml's Windows signing jobs may use besides those: the OIDC sign-in to Azure (D9). */
 const SIGN_JOB_ACTIONS = ['azure/login'];
 /** azure/login v3.1.0 (global constraints): the only action that gets an OIDC token. */
 const AZURE_LOGIN = 'azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906';
 /** The release's signed Windows programs (D9): uploaded once, checked and published as uploaded. */
 const SIGNED_PROGRAMS = 'signed-programs';
-/** sign-windows's step right after azure/login: the Artifact Signing token into az's cache. */
+/** The signed Visual Studio VSIX built in package-vs (Decision 3A). */
+const SIGNED_VS = 'signed-vs';
+/** sign-windows / package-vs step right after azure/login: the Artifact Signing token into az's cache. */
 const WARM_TOKEN =
   'az account get-access-token --resource https://codesigning.azure.net --output none';
-/** sign-windows's last step: removes az's cached token from the runner once signing is done. */
+/** sign-windows / package-vs last step: removes az's cached token from the runner once signing is done. */
 const CLEAR_TOKEN = { if: 'always()', run: 'az account clear' };
 /** The extensions job's one publishing step (release.md §11): the version as an env value only. */
 const EXTENSIONS_STEP = {
   run: 'pnpm release:extensions --version "$VERSION"',
+  env: { VERSION: '${{ inputs.version }}' },
+};
+/** The extensions-vs job's one publishing step (Decision 3A): the version as an env value only. */
+const EXTENSIONS_VS_STEP = {
+  run: 'pnpm release:extensions:vs --version "$VERSION"',
   env: { VERSION: '${{ inputs.version }}' },
 };
 /**
@@ -165,12 +174,22 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
 
   it('publishes only from the gated jobs', () => {
     expect(Object.keys(release.jobs)).toEqual([
+      'dry-run-vs',
       'dry-run',
       'sign-windows',
+      'package-vs',
       'check-windows',
       'publish',
       'extensions',
+      'extensions-vs',
     ]);
+    // dry-run-vs: Windows dry run, no environment, no secrets, no OIDC.
+    const dvs = release.jobs['dry-run-vs'];
+    expect(dvs?.['runs-on']).toBe('windows-2025');
+    expect(dvs?.if).toBe('${{ !inputs.publish }}');
+    expect(dvs?.environment).toBeUndefined();
+    expect(dvs?.permissions).toBeUndefined();
+    expect(needsOf(dvs)).toEqual([]);
     // sign-windows: Artifact Signing over OIDC in its own environment (no reviewers, tags v* only).
     const s = release.jobs['sign-windows'];
     expect(s?.['runs-on']).toBe('ubuntu-24.04');
@@ -178,31 +197,39 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(s?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
     expect(s?.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
     expect(needsOf(s)).toEqual([]);
-    // check-windows: the signed programs on Windows, with no environment and no token beyond read.
+    // package-vs: Windows VSIX build & Artifact Signing over OIDC in windows-signing.
+    const pvs = release.jobs['package-vs'];
+    expect(pvs?.['runs-on']).toBe('windows-2025');
+    expect(pvs?.environment).toBe('windows-signing');
+    expect(pvs?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
+    expect(pvs?.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    expect(needsOf(pvs)).toEqual(['sign-windows']);
+    // check-windows: the signed programs & Visual Studio VSIX on Windows, no environment/secrets.
     const c = release.jobs['check-windows'];
     expect(c?.['runs-on']).toBe('windows-2025');
-    expect(needsOf(c)).toEqual(['sign-windows']);
+    expect(needsOf(c)).toEqual(['sign-windows', 'package-vs']);
     expect(c?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
     expect(c).not.toHaveProperty('environment');
     expect(c).not.toHaveProperty('permissions');
     const p = release.jobs['publish'];
     expect(p?.environment).toBe('release');
-    // One build of the images per run: the dry-run job runs only without publish, and the publish
-    // job runs the same checks itself, deploy:sources and release:dry-run, before release:publish.
-    // It starts only after the signed Windows programs passed the check on Windows.
+    // One build of the images per run: dry-run (after dry-run-vs) runs only without publish, and
+    // publish runs deploy:sources and release:dry-run before release:publish after check-windows.
     expect(needsOf(p)).toEqual(['check-windows']);
     expect(release.jobs['dry-run']?.if).toBe('${{ !inputs.publish }}');
+    expect(needsOf(release.jobs['dry-run'])).toEqual(['dry-run-vs']);
     const order = (p?.steps ?? []).map((s) => s.run ?? '');
     const at = (cmd: string): number => order.findIndex((r) => r.startsWith(cmd));
     expect(at('pnpm deploy:sources')).toBeGreaterThan(-1);
     expect(at('pnpm deploy:sources')).toBeLessThan(at('pnpm release:dry-run'));
     expect(at('pnpm release:dry-run')).toBeLessThan(at('pnpm release:publish'));
+    // Publish job runs strict release:dry-run without --allow-dry-run-vs-manifest.
+    const pubDryRun = order.find((r) => r.startsWith('pnpm release:dry-run')) ?? '';
+    expect(pubDryRun).not.toContain('--allow-dry-run-vs-manifest');
     // The whole condition, exactly: nothing added (no "||", no "|| true") and nothing dropped.
     expect(p?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
     expect(p?.permissions).toEqual({ contents: 'write' });
-    // Only sign-windows and extensions get an OIDC token: azure/login exchanges sign-windows's for
-    // Artifact Signing, Marketplace Trusted Publishing takes the extensions job's. No keyless
-    // cosign, no Rekor identity. No workflow grants one at its top level.
+    // Only sign-windows, package-vs, extensions and extensions-vs get an OIDC token.
     const tokens: string[] = [];
     for (const [f, wf] of workflowFiles()) {
       if (holdsIdToken(wf.permissions)) tokens.push(`${f}: top level`);
@@ -210,7 +237,12 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
         if (holdsIdToken(job.permissions)) tokens.push(`${f}: ${name}`);
       }
     }
-    expect(tokens).toEqual(['release.yml: sign-windows', 'release.yml: extensions']);
+    expect(tokens).toEqual([
+      'release.yml: sign-windows',
+      'release.yml: package-vs',
+      'release.yml: extensions',
+      'release.yml: extensions-vs',
+    ]);
     expect(holdsIdToken('write-all')).toBe(true);
     expect(holdsIdToken({ contents: 'read' })).toBe(false);
     const steps = p?.steps.map((s) => s.run ?? '') ?? [];
@@ -266,32 +298,83 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
       { run: WARM_TOKEN },
       { run: 'pnpm vscode:package --targets all --sign artifact-signing' },
       { run: 'pnpm release:windows-cli --sign artifact-signing' },
+      { run: 'pnpm vs:runtime' },
       {
         uses: 'actions/upload-artifact',
         with: {
           name: SIGNED_PROGRAMS,
-          path: ['.tmp/vscode/out/*.vsix', '.tmp/windows-cli/'],
+          path: [
+            '.tmp/vscode/out/*.vsix',
+            '.tmp/windows-cli/',
+            '.tmp/vs/out/qualor-vs-runtime-*.zip',
+            '.tmp/vs/out/runtime-manifest.json',
+          ],
           'retention-days': 1,
         },
       },
       // After the signing runs and the upload, even when they failed.
       CLEAR_TOKEN,
     ]);
+    // package-vs signs the Visual Studio VSIX on Windows with Artifact Signing over OIDC.
+    const pvs = release.jobs['package-vs'];
+    const pvsSteps = pvs?.steps ?? [];
+    expect(usesAt(pvs, 'azure/login')).toHaveLength(1);
+    expect(pvsSteps[usesAt(pvs, 'azure/login')[0] ?? -1]?.uses).toBe(AZURE_LOGIN);
+    expect(Object.keys(pvs ?? {}).sort(compareCodeUnits)).toEqual(
+      ['environment', 'if', 'needs', 'permissions', 'runs-on', 'steps', 'timeout-minutes'].sort(
+        compareCodeUnits,
+      ),
+    );
+    expect(pvsSteps.map(stepShape)).toEqual([
+      { uses: 'actions/checkout', with: { 'fetch-depth': 0, 'persist-credentials': false } },
+      { uses: 'pnpm/action-setup' },
+      { uses: 'actions/setup-node', with: { 'node-version': 22, cache: 'pnpm' } },
+      { uses: 'actions/setup-dotnet', with: { 'dotnet-version': '10.0.x' } },
+      { run: 'pnpm install --frozen-lockfile' },
+      { run: 'pnpm cli:build-node' },
+      { uses: 'actions/download-artifact', with: { name: SIGNED_PROGRAMS, path: ['.tmp'] } },
+      { run: 'pnpm vs:test' },
+      {
+        uses: 'azure/login',
+        with: {
+          'client-id': '${{ vars.QUALOR_WINDOWS_SIGNING_CLIENT_ID }}',
+          'tenant-id': '${{ vars.QUALOR_WINDOWS_SIGNING_TENANT_ID }}',
+          'allow-no-subscriptions': true,
+        },
+      },
+      { run: WARM_TOKEN },
+      { run: 'pnpm vs:package --sign artifact-signing' },
+      { run: 'pnpm vs:verify --strict-signing' },
+      {
+        uses: 'actions/upload-artifact',
+        with: {
+          name: SIGNED_VS,
+          path: ['.tmp/vs/out/qualor-vs-*.vsix'],
+          'retention-days': 1,
+        },
+      },
+      CLEAR_TOKEN,
+    ]);
+    expect(pvs?.['timeout-minutes']).toBeGreaterThan(0);
+    expect(pvs?.['timeout-minutes']).toBeLessThanOrEqual(90);
     // The whole job ends within the cached token's life.
     expect(s?.['timeout-minutes']).toBeGreaterThan(0);
     expect(s?.['timeout-minutes']).toBeLessThanOrEqual(90);
-    // No secret in the job: the OIDC token comes from the environment's federated credential.
+    // No secret in either signing job: the OIDC token comes from the environment's federated credential.
     const { steps: all, ...rest } = s ?? { steps: [] };
     expect(SECRET_REF.test(JSON.stringify(rest))).toBe(false);
     for (const step of all) expect(SECRET_REF.test(JSON.stringify(step)), step.run).toBe(false);
+    const { steps: pvsAll, ...pvsRest } = pvs ?? { steps: [] };
+    expect(SECRET_REF.test(JSON.stringify(pvsRest))).toBe(false);
+    for (const step of pvsAll) expect(SECRET_REF.test(JSON.stringify(step)), step.run).toBe(false);
     // azure/login, the Azure CLI and its token cache appear nowhere else, in any workflow: only
-    // sign-windows's WARM_TOKEN step and its one CLEAR_TOKEN step match AZURE_CLI, in any key or value.
+    // sign-windows's and package-vs's WARM_TOKEN and CLEAR_TOKEN steps may match AZURE_CLI.
     const elsewhere: string[] = [];
     for (const [f, wf] of workflowFiles()) {
       const { jobs, ...top } = wf;
       if (texts(top).some((t) => AZURE_CLI.test(t))) elsewhere.push(`${f}: top level`);
       for (const [name, job] of Object.entries(jobs)) {
-        const signing = f === 'release.yml' && name === 'sign-windows';
+        const signing = f === 'release.yml' && (name === 'sign-windows' || name === 'package-vs');
         if (!signing && usesAt(job, 'azure/login').length > 0) elsewhere.push(`${f}: ${name}`);
         const { steps: jobSteps, ...jobRest } = job;
         if (texts(jobRest).some((t) => AZURE_CLI.test(t))) elsewhere.push(`${f}: ${name}: job`);
@@ -338,44 +421,70 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     }
   });
 
-  it('checks the signed programs on Windows before anything is published', () => {
+  it('checks the signed programs and Visual Studio VSIX on Windows before anything is published', () => {
     const c = release.jobs['check-windows'];
     const downloads = usesAt(c, 'actions/download-artifact');
-    expect(downloads).toHaveLength(1);
+    expect(downloads).toHaveLength(2);
     expect(c?.steps[downloads[0] ?? -1]?.with).toEqual({ name: SIGNED_PROGRAMS, path: '.tmp' });
-    // Without --throwaway: every program must carry Artifact Signing's subject and a timestamp.
+    expect(c?.steps[downloads[1] ?? -1]?.with).toEqual({ name: SIGNED_VS, path: '.tmp/vs/out' });
+    // Without --throwaway: every program and the Visual Studio VSIX must carry Artifact Signing's subject and a timestamp.
     const check = 'pnpm vscode:windows-check --vsix-dir .tmp/vscode/out --cli-dir .tmp/windows-cli';
+    const vsCheck = 'pnpm vs:verify --strict-signing';
     const checks = (c?.steps ?? []).flatMap((s, i) => (s.run === check ? [i] : []));
+    const vsChecks = (c?.steps ?? []).flatMap((s, i) => (s.run === vsCheck ? [i] : []));
     expect(checks).toHaveLength(1);
-    expect(downloads[0]).toBeLessThan(checks[0] ?? -1);
+    expect(vsChecks).toHaveLength(1);
+    expect(downloads[1]).toBeLessThan(checks[0] ?? -1);
+    expect(downloads[1]).toBeLessThan(vsChecks[0] ?? -1);
     expect(stepAt(c, 'pnpm install')).toBeLessThan(checks[0] ?? -1);
-    // The publish job releases exactly the bytes check-windows checked: the same artifact, and it
-    // builds neither the VS Code VSIX files nor the Windows CLI itself.
+    expect(stepAt(c, 'pnpm install')).toBeLessThan(vsChecks[0] ?? -1);
+    // The publish job releases exactly the bytes check-windows checked: the same artifacts, and it
+    // builds neither VS Code, Windows CLI, VS runtime, nor VS VSIX itself.
     const p = release.jobs['publish'];
     const publishDownloads = usesAt(p, 'actions/download-artifact');
-    expect(publishDownloads).toHaveLength(1);
+    expect(publishDownloads).toHaveLength(2);
     expect(p?.steps[publishDownloads[0] ?? -1]?.with).toEqual({
       name: SIGNED_PROGRAMS,
       path: '.tmp',
     });
-    expect(publishDownloads[0]).toBeLessThan(stepAt(p, 'pnpm release:dry-run'));
-    for (const cmd of ['pnpm vscode:build', 'pnpm vscode:package', 'pnpm release:windows-cli']) {
+    expect(p?.steps[publishDownloads[1] ?? -1]?.with).toEqual({
+      name: SIGNED_VS,
+      path: '.tmp/vs/out',
+    });
+    expect(publishDownloads[1]).toBeLessThan(stepAt(p, 'pnpm release:dry-run'));
+    for (const cmd of [
+      'pnpm vscode:build',
+      'pnpm vscode:package',
+      'pnpm release:windows-cli',
+      'pnpm vs:runtime',
+      'pnpm vs:package',
+    ]) {
       expect(stepAt(p, cmd), cmd).toBe(-1);
     }
-    // Only sign-windows uploads the artifact; only check-windows and publish download it.
+    // Only sign-windows uploads signed-programs; only package-vs uploads signed-vs; package-vs, check-windows and publish download signed-programs; check-windows and publish download signed-vs.
     const uploads: string[] = [];
     const downloadsOf: string[] = [];
+    const vsUploads: string[] = [];
+    const vsDownloads: string[] = [];
     for (const [name, job] of Object.entries(release.jobs)) {
       for (const step of job.steps) {
-        if (step.with?.['name'] !== SIGNED_PROGRAMS) continue;
+        const artifact = step.with?.['name'];
         const action = actionName(step.uses ?? '');
-        if (action === 'actions/upload-artifact') uploads.push(name);
-        else if (action === 'actions/download-artifact') downloadsOf.push(name);
-        else uploads.push(`${name}: ${step.uses ?? step.run ?? ''}`);
+        if (artifact === SIGNED_PROGRAMS) {
+          if (action === 'actions/upload-artifact') uploads.push(name);
+          else if (action === 'actions/download-artifact') downloadsOf.push(name);
+          else uploads.push(`${name}: ${step.uses ?? step.run ?? ''}`);
+        } else if (artifact === SIGNED_VS) {
+          if (action === 'actions/upload-artifact') vsUploads.push(name);
+          else if (action === 'actions/download-artifact') vsDownloads.push(name);
+          else vsUploads.push(`${name}: ${step.uses ?? step.run ?? ''}`);
+        }
       }
     }
     expect(uploads).toEqual(['sign-windows']);
-    expect(downloadsOf).toEqual(['check-windows', 'publish']);
+    expect(downloadsOf).toEqual(['package-vs', 'check-windows', 'publish']);
+    expect(vsUploads).toEqual(['package-vs']);
+    expect(vsDownloads).toEqual(['check-windows', 'publish']);
   });
 
   it('publishes the extensions to the Marketplace and Open VSX after publish, over OIDC, with no secret', () => {
@@ -417,7 +526,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     for (const [f, wf] of workflowFiles()) {
       for (const [name, job] of Object.entries(wf.jobs)) {
         if (f === 'release.yml' && name === 'extensions') continue;
-        if (job.steps.some((s) => JSON.stringify(s).includes('release:extensions'))) {
+        if (job.steps.some((s) => /\brelease:extensions(?!:vs)\b/.test(JSON.stringify(s)))) {
           elsewhere.push(`${f}: ${name}`);
         }
       }
@@ -446,7 +555,64 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     expect(body.indexOf('verifiedOrRefused(')).toBeLessThan(body.indexOf('publishVscode('));
   });
 
-  it('builds the VS Code VSIX files and the Windows CLI before the dry run that takes them (0.18)', () => {
+  it('publishes the Visual Studio extension in extensions-vs on windows-2025 over OIDC after cosign verification, with zero PAT or secrets', () => {
+    const evs = release.jobs['extensions-vs'];
+    expect(Object.keys(evs ?? {}).sort(compareCodeUnits)).toEqual(
+      ['environment', 'if', 'needs', 'permissions', 'runs-on', 'steps', 'timeout-minutes'].sort(
+        compareCodeUnits,
+      ),
+    );
+    expect(needsOf(evs)).toEqual(['publish']);
+    expect(evs?.if?.replace(/\s+/g, ' ').trim()).toBe(PUBLISH_IF);
+    expect(evs?.environment).toBe('marketplace');
+    expect(evs?.['runs-on']).toBe('windows-2025');
+    expect(evs?.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
+    expect((evs?.steps ?? []).map(stepShape)).toEqual([
+      { uses: 'actions/checkout', with: { 'fetch-depth': 0, 'persist-credentials': false } },
+      { uses: 'pnpm/action-setup' },
+      { uses: 'actions/setup-node', with: { 'node-version': 22, cache: 'pnpm' } },
+      { run: 'pnpm install --frozen-lockfile' },
+      EXTENSIONS_VS_STEP,
+    ]);
+    expect(SECRET_REF.test(JSON.stringify(evs))).toBe(false);
+    const runs = (evs?.steps ?? []).map((s) => s.run ?? '');
+    expect(runs.filter((r) => PUBLISHING.test(r))).toEqual([EXTENSIONS_VS_STEP.run]);
+    const elsewhere: string[] = [];
+    for (const [f, wf] of workflowFiles()) {
+      for (const [name, job] of Object.entries(wf.jobs)) {
+        if (f === 'release.yml' && name === 'extensions-vs') continue;
+        if (job.steps.some((s) => JSON.stringify(s).includes('release:extensions:vs'))) {
+          elsewhere.push(`${f}: ${name}`);
+        }
+      }
+    }
+    expect(elsewhere).toEqual([]);
+    const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> })
+      .scripts;
+    expect(scripts['release:extensions:vs']).toBe('tsx tools/vs/publish.ts');
+    const source = read('tools/vs/publish.ts');
+    const body = source.slice(source.indexOf('export async function publishVsExtension('));
+    const gate = body.indexOf('vsPublishGateProblems(');
+    expect(gate).toBeGreaterThan(-1);
+    expect(body.indexOf('verifyCosignAndVsix(')).toBeGreaterThan(gate);
+    expect(body.indexOf('invokeVsixPublisher(')).toBeGreaterThan(
+      body.indexOf('verifyCosignAndVsix('),
+    );
+    expect(source).not.toContain('personalAccessToken');
+  });
+
+  it('builds the VS Code VSIX files, Windows CLI, and Visual Studio runtime before the dry run, and checks VS on Windows in dry-run-vs', () => {
+    const dvs = release.jobs['dry-run-vs'];
+    const dvsRuns = (dvs?.steps ?? []).map((s) => s.run ?? '');
+    expect(dvsRuns).toContain('pnpm cli:build-node');
+    expect(dvsRuns).toContain('pnpm vs:test');
+    expect(dvsRuns).toContain('pnpm vs:package --sign throwaway --dry-run-manifest');
+    expect(dvsRuns).toContain(
+      'pnpm vs:verify --throwaway .tmp/vs/out/throwaway-signing.cer --allow-no-runtime-zip',
+    );
+    expect(dvs?.steps.filter((s) => (s.run ?? '').includes('artifact-signing'))).toEqual([]);
+    expect(usesAt(dvs, 'azure/login')).toEqual([]);
+
     const d = release.jobs['dry-run'];
     const steps = d?.steps ?? [];
     const containerd = steps.findIndex((s) => (s.run ?? '').includes('containerd-snapshotter'));
@@ -455,14 +621,17 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     const build = at('pnpm vscode:build');
     const pack = at('pnpm vscode:package --targets all');
     const cli = at('pnpm release:windows-cli');
+    const vsRuntime = at('pnpm vs:runtime');
     const dry = stepAt(d, 'pnpm release:dry-run');
     expect(containerd).toBeLessThan(build);
     expect(build).toBeLessThan(pack);
-    expect(pack).toBeLessThan(dry);
+    expect(pack).toBeLessThan(vsRuntime);
+    expect(vsRuntime).toBeLessThan(dry);
     expect(containerd).toBeLessThan(cli);
     expect(cli).toBeLessThan(dry);
     // A throwaway certificate: the dry run signs nothing for real and needs no Azure sign-in.
-    for (const i of [build, pack, cli]) expect(steps[i]?.env, steps[i]?.run).toBeUndefined();
+    for (const i of [build, pack, cli, vsRuntime])
+      expect(steps[i]?.env, steps[i]?.run).toBeUndefined();
     expect(steps.filter((s) => (s.run ?? '').includes('--sign'))).toEqual([]);
     expect(usesAt(d, 'azure/login')).toEqual([]);
   });
@@ -496,9 +665,10 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     );
   });
 
-  it('runs every job of release.yml on ubuntu-24.04, and check-windows on windows-2025', () => {
+  it('runs each release.yml job on its designated OS runner', () => {
+    const windowsJobs = new Set(['dry-run-vs', 'package-vs', 'check-windows', 'extensions-vs']);
     for (const [name, job] of Object.entries(release.jobs)) {
-      expect(job['runs-on'], name).toBe(name === 'check-windows' ? 'windows-2025' : 'ubuntu-24.04');
+      expect(job['runs-on'], name).toBe(windowsJobs.has(name) ? 'windows-2025' : 'ubuntu-24.04');
     }
   });
 
@@ -599,7 +769,9 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
         const allowed = [
           ...ALLOWED_ACTIONS,
           ...(f === 'release.yml' && name === 'publish' ? PUBLISH_JOB_ACTIONS : []),
-          ...(f === 'release.yml' && name === 'sign-windows' ? SIGN_JOB_ACTIONS : []),
+          ...(f === 'release.yml' && (name === 'sign-windows' || name === 'package-vs')
+            ? SIGN_JOB_ACTIONS
+            : []),
         ];
         for (const s of job.steps) {
           if (s.uses !== undefined && !allowed.includes(actionName(s.uses))) {
@@ -628,7 +800,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     for (const a of SIGN_JOB_ACTIONS) expect(a).not.toMatch(PUBLISHING_ACTION);
   });
 
-  it('gives "release" to publish, "windows-signing" to sign-windows, "marketplace" to extensions, and no other environment', () => {
+  it('gives "release" to publish, "windows-signing" to sign-windows and package-vs, "marketplace" to extensions and extensions-vs, and no other environment', () => {
     const found: string[] = [];
     for (const [f, wf] of workflowFiles()) {
       for (const [name, job] of Object.entries(wf.jobs)) {
@@ -637,8 +809,10 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     }
     expect(found).toEqual([
       'release.yml: sign-windows: windows-signing',
+      'release.yml: package-vs: windows-signing',
       'release.yml: publish: release',
       'release.yml: extensions: marketplace',
+      'release.yml: extensions-vs: marketplace',
     ]);
   });
 
@@ -646,7 +820,7 @@ describe('the publish gate (release.md §11, §15 item 7)', () => {
     for (const f of WORKFLOWS.filter((w) => w !== 'release.yml')) {
       expect(read(`.github/workflows/${f}`), f).not.toMatch(PUBLISHING);
     }
-    for (const name of ['dry-run', 'sign-windows', 'check-windows']) {
+    for (const name of ['dry-run-vs', 'dry-run', 'sign-windows', 'package-vs', 'check-windows']) {
       const steps = release.jobs[name]?.steps ?? [];
       expect(steps.length, name).toBeGreaterThan(0);
       for (const s of steps) expect(s.run ?? '', name).not.toMatch(PUBLISHING);
@@ -777,6 +951,16 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
         `\\bovsx\\s+(?:unpublish|login|logout|create-namespace|verify-pat)\\b|${Q}ovsx${Q},\\s*\\[\\s*${Q}(?:unpublish|login|logout|create-namespace|verify-pat)${Q}`,
       ),
     ],
+    [
+      'VsixPublisher publish',
+      new RegExp(`\\bVsixPublisher(?:\\.exe)?\\s+publish\\b|vsixPublisherArgs\\(`),
+    ],
+    [
+      'VsixPublisher delete or PAT',
+      new RegExp(
+        `\\bVsixPublisher(?:\\.exe)?\\s+(?:deletePublisher|deleteExtension)\\b|-personalAccessToken\\b`,
+      ),
+    ],
     // A publish argv after a resolved tool path: [vsce, 'publish', …], [ovsx, 'publish', …].
     ['a publish argv', /\[\s*[\w.]+,\s*[`'"](?:publish|unpublish|login)[`'"]/],
     [
@@ -814,21 +998,23 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     'tools/release/registry.test.ts': ['a cosign upload builder', 'docker push'],
     'tools/release/publish.test.ts': [],
     'tools/release/extensions.test.ts': ['vsce publish', 'tfx extension publish', 'ovsx publish'],
+    'tools/vs/vs.test.ts': ['VsixPublisher publish'],
     'tools/release/gating.test.ts': UPLOADS.map(([what]) => what),
   };
   /**
-   * The one module that publishes extensions (release.md §11), in the extensions job: vsce
-   * publish --oidc and tfx extension publish to the Visual Studio Marketplace, ovsx publish
-   * --trusted-publishing to Open VSX, and nothing else.
+   * The modules that publish extensions (release.md §11): extensions.ts (`vsce publish --oidc`,
+   * `tfx extension publish`, `ovsx publish`) and tools/vs/publish.ts (`VsixPublisher.exe publish -oidc`).
    */
   const EXTENSION_PUBLISHERS: Record<string, string[]> = {
     'tools/release/extensions.ts': ['vsce publish', 'tfx extension publish', 'ovsx publish'],
+    'tools/vs/publish.ts': ['VsixPublisher publish'],
   };
   /** Refused in every file but gating.test.ts, the publishers included. */
   const NEVER_EXEMPT = [
     'tfx extension share, install or unpublish',
     'vsce unpublish or login',
     'ovsx unpublish, login or create-namespace',
+    'VsixPublisher delete or PAT',
     'a publish argv',
   ];
   const patternOf = (what: string): RegExp => {
@@ -887,7 +1073,12 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     const exempt = EXTENSION_PUBLISHERS['tools/release/extensions.ts'] ?? [];
     expect(exempt).toEqual(['vsce publish', 'tfx extension publish', 'ovsx publish']);
     for (const what of exempt) expect(patternOf(what).test(text), what).toBe(true);
-    expect(Object.keys(EXTENSION_PUBLISHERS)).toEqual(['tools/release/extensions.ts']);
+    expect(Object.keys(EXTENSION_PUBLISHERS)).toEqual([
+      'tools/release/extensions.ts',
+      'tools/vs/publish.ts',
+    ]);
+    const vsText = code('tools/vs/publish.ts', read('tools/vs/publish.ts'));
+    expect(patternOf('VsixPublisher publish').test(vsText)).toBe(true);
     // Unpublishing, sharing, logging in, a namespace: no module and no test but this one is exempt.
     for (const what of NEVER_EXEMPT) expect(patternOf(what), what).toBeInstanceOf(RegExp);
     const others = Object.entries({ ...ARGV_ONLY_TESTS, ...EXTENSION_PUBLISHERS }).filter(
@@ -957,6 +1148,8 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       "run('ovsx', ['unpublish', 'qualor.qualor-vscode'])",
       'ovsx login qualor',
       'tfx extension unpublish --extension-id qualor',
+      'VsixPublisher.exe publish -payload a.vsix -publishManifest m.json -oidc',
+      'VsixPublisher.exe publish -payload a.vsix -personalAccessToken secret',
     ]) {
       expect(
         UPLOADS.some(([, p]) => p.test(sample)),

@@ -46,19 +46,27 @@ describe('pnpm release:dry-run arguments (release.md §10)', () => {
       version: current,
       skipImages: false,
       skipCliSources: false,
+      allowDryRunVsManifest: false,
       targets: ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'windows-x64'],
       vscodeKinds: [...VSIX_KINDS],
     });
   });
 
-  it('reads --skip-images, --skip-cli-sources and --targets', () => {
+  it('reads --skip-images, --skip-cli-sources, --allow-dry-run-vs-manifest and --targets', () => {
     const o = parseDryRunArgs(
-      ['--skip-images', '--skip-cli-sources', '--targets', 'linux-x64,windows-x64'],
+      [
+        '--skip-images',
+        '--skip-cli-sources',
+        '--allow-dry-run-vs-manifest',
+        '--targets',
+        'linux-x64,windows-x64',
+      ],
       current,
     );
     expect(o).toMatchObject({
       skipImages: true,
       skipCliSources: true,
+      allowDryRunVsManifest: true,
       targets: ['linux-x64', 'windows-x64'],
     });
   });
@@ -136,6 +144,18 @@ describe('the VS Code VSIX files and the signed Windows CLI in the dry run (0.18
     expect(() => windowsSigningOf('throwaway', 'artifact-signing')).toThrow(
       'the win32 VSIX is signed by throwaway, the Windows CLI by artifact-signing: sign both with the same --sign',
     );
+    expect(() =>
+      windowsSigningOf('artifact-signing', 'artifact-signing', 'throwaway', 'artifact-signing'),
+    ).toThrow(/VS VSIX is signed by throwaway/);
+  });
+
+  it('checks the VS VSIX and runtime archive before anything is built', () => {
+    expect(at('readVsArtifacts(')).toBeGreaterThan(-1);
+    for (const later of ['rmSync(', 'freshnessArgs()', 'buildCliRelease(']) {
+      expect(at('readVsArtifacts('), later).toBeLessThan(at(later));
+    }
+    expect(at('vsArtifacts.vsix.data')).toBeLessThan(at('buildManifest('));
+    expect(at('vsArtifacts.runtime.data')).toBeLessThan(at('sha256sums('));
   });
 
   it('checks the VSIX files and the Windows CLI first, as readVsix, before anything is built', () => {

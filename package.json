@@ -65,6 +65,10 @@
     "vscode:windows-check": "tsx tools/vscode/windows-check.ts",
     "vscode:smoke": "tsx tools/vscode/lsp-smoke.ts",
     "vscode:editor-smoke": "tsx tools/vscode/editor-smoke.ts",
+    "vs:test": "dotnet test integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/Qualor.VisualStudio.Core.Tests.csproj",
+    "vs:runtime": "tsx tools/vs/runtime.ts",
+    "vs:package": "tsx tools/vs/package.ts",
+    "vs:verify": "tsx tools/vs/verify.ts",
     "azure:probe": "tsx tools/azure/probe.ts",
     "guard:replay": "tsx tools/guard/replay.ts",
     "guard:sample": "tsx tools/guard/sample.ts",
@@ -119,6 +123,7 @@
     "release:windows-cli": "tsx tools/release/windows-cli.ts",
     "release:publish": "tsx tools/release/publish.ts",
     "release:extensions": "tsx tools/release/extensions.ts",
+    "release:extensions:vs": "tsx tools/vs/publish.ts",
     "license:keygen": "tsx tools/license/cli.ts keygen",
     "license:sign": "tsx tools/license/cli.ts sign",
     "license:inspect": "tsx tools/license/cli.ts inspect"

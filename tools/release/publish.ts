@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -13,6 +14,8 @@ import path from 'node:path';
 import { must, REPO_ROOT, run, type RunResult } from '../deploy/stack';
 import { NEVER_PUBLISHED } from '../deploy/release';
 import { VSIX_KINDS } from '../vscode/targets';
+import { parseRuntimeManifest, runtimeManifestMatchesZip } from '../vs/verify';
+import { zipListing } from './vsix';
 import { assetPlan, IMAGE_SOURCES, writeAssets } from './assets';
 import type { SignerKind } from './authenticode';
 import { releaseFiles, SUMS, SUMS_BUNDLE, sumsProblems } from './checksums';
@@ -206,6 +209,7 @@ async function publishableProblems(
   problems.push(...tagProblems(m, v, released));
   problems.push(...assetProblems(dir, v));
   problems.push(...vscodeProblems(m, dir));
+  problems.push(...vsProblems(m, v, dir));
   problems.push(...windowsSigningProblems(m));
   for (const image of IMAGE_SOURCES) {
     if (!existsSync(path.join(root, '.tmp', `${image}-sources`))) {
@@ -247,6 +251,47 @@ function vscodeProblems(m: ReleaseManifest, dir: string): string[] {
         `the dry run has no VS Code VSIX ${kind}: run pnpm vscode:package --targets all before the dry run`,
       );
     } else problems.push(...insideProblems(dir, `vscode ${kind}:`, entry.file));
+  }
+  return problems;
+}
+
+/** Visual Studio VSIX + runtime archive, each inside `dir`, matching SHA-256 and signed for release. */
+function vsProblems(m: ReleaseManifest, v: Version, dir: string): string[] {
+  const vs = m.vs as Partial<ReleaseManifest['vs']> | undefined;
+  if (typeof vs !== 'object' || vs === null || Array.isArray(vs)) {
+    return [
+      'the dry run has no Visual Studio release record: run pnpm vs:package and pnpm vs:runtime before the dry run',
+    ];
+  }
+  const problems: string[] = [];
+  problems.push(...insideProblems(dir, 'vs.file:', vs.file));
+  problems.push(...insideProblems(dir, 'vs.runtimeFile:', vs.runtimeFile));
+  if (vs.signing !== 'artifact-signing') {
+    problems.push(
+      `the Visual Studio VSIX is signed by ${String(vs.signing ?? 'nothing')}, not by Artifact Signing`,
+    );
+  }
+  if (problems.length > 0) return problems;
+  const rtBytes = readFileSync(path.join(dir, vs.runtimeFile as string));
+  const actualSha = createHash('sha256').update(rtBytes).digest('hex');
+  if (actualSha !== vs.runtimeSha256 || rtBytes.length !== vs.runtimeSizeBytes) {
+    problems.push(
+      `${String(vs.runtimeFile)}: does not match release-manifest.json vs runtime checksum/size`,
+    );
+    return problems;
+  }
+  try {
+    const manifestEntry = zipListing(readFileSync(path.join(dir, vs.file as string))).find(
+      (e) => e.name.replaceAll('\\', '/') === 'runtime-manifest.json',
+    );
+    if (!manifestEntry) {
+      problems.push(`${String(vs.file)}: missing runtime-manifest.json`);
+    } else {
+      const embedded = parseRuntimeManifest(JSON.parse(manifestEntry.data().toString('utf8')), v);
+      problems.push(...runtimeManifestMatchesZip(embedded, rtBytes));
+    }
+  } catch (e) {
+    problems.push(`${String(vs.file)}: ${e instanceof Error ? e.message : String(e)}`);
   }
   return problems;
 }
