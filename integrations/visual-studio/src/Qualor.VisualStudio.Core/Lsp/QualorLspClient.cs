@@ -161,13 +161,15 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
     private const int LspErrorLevel = 1;
 
     private readonly QualorLspClientOptions _options;
+    // Never disposed so concurrent callers racing with Dispose() never observe ObjectDisposedException.
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly CancellationTokenSource _disposeCts = new();
 
     private Process? _process;
     private JsonRpc? _rpc;
     private TaskCompletionSource<int?>? _exitTcs;
     private bool _shutdownSent;
-    private bool _disposed;
+    private int _disposed;
 
     public QualorLspClient(QualorLspClientOptions options)
     {
@@ -188,12 +190,14 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
 
     public InitializeResult? InitializeResult { get; private set; }
     public int? ProcessId { get; private set; }
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
     public bool IsRunning
     {
         get
         {
             var proc = _process;
-            if (proc is null || _disposed)
+            if (proc is null || IsDisposed)
             {
                 return false;
             }
@@ -211,7 +215,18 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
 
     public async Task<InitializeResult> StartAsync(CancellationToken cancellationToken = default)
     {
-        await _lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        ThrowIfDisposed();
+
+        using var effectiveCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+        try
+        {
+            await _lifecycleLock.WaitAsync(effectiveCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (IsDisposed && !cancellationToken.IsCancellationRequested)
+        {
+            throw new ObjectDisposedException(nameof(QualorLspClient));
+        }
+
         try
         {
             ThrowIfDisposed();
@@ -275,10 +290,21 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
                 _exitTcs = exitTcs;
                 _rpc = rpc;
 
-                var initParams = BuildInitializeParams(_options, Process.GetCurrentProcess().Id);
-                var initTask = rpc.InvokeWithParameterObjectAsync<InitializeResult>("initialize", initParams, cancellationToken);
-                var result = await WaitWithCancellationAsync(initTask, cancellationToken).ConfigureAwait(false);
+                ThrowIfDisposed();
 
+                var initParams = BuildInitializeParams(_options, Process.GetCurrentProcess().Id);
+                var initTask = rpc.InvokeWithParameterObjectAsync<InitializeResult>("initialize", initParams, effectiveCts.Token);
+                InitializeResult result;
+                try
+                {
+                    result = await WaitWithCancellationAsync(initTask, effectiveCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (IsDisposed && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new ObjectDisposedException(nameof(QualorLspClient));
+                }
+
+                ThrowIfDisposed();
                 InitializeResult = result;
                 await rpc.NotifyWithParameterObjectAsync("initialized", new JObject()).ConfigureAwait(false);
                 return result;
@@ -557,10 +583,11 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
 
     public async Task<int?> ShutdownAsync(CancellationToken cancellationToken = default)
     {
-        await _lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // Always acquire _lifecycleLock even when cancellationToken is already cancelled so process cleanup still runs.
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_disposed || _process is null)
+            if (_process is null)
             {
                 return null;
             }
@@ -569,44 +596,64 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
             var process = _process;
             var exitTcs = _exitTcs;
 
-            if (rpc is not null && !_shutdownSent && IsProcessAlive(process))
+            try
             {
-                _shutdownSent = true;
-                try
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (rpc is not null && !_shutdownSent && IsProcessAlive(process))
                 {
-                    using var shutdownTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    shutdownTimeout.CancelAfter(_options.ShutdownGracePeriod);
-                    var shutdownTask = rpc.InvokeWithCancellationAsync("shutdown", Array.Empty<object>(), shutdownTimeout.Token);
-                    var graceDelay = Task.Delay(_options.ShutdownGracePeriod, cancellationToken);
-                    var completed = await Task.WhenAny(shutdownTask, graceDelay).ConfigureAwait(false);
-                    if (completed == shutdownTask)
+                    _shutdownSent = true;
+                    try
                     {
-                        await shutdownTask.ConfigureAwait(false);
-                        try
+                        using var shutdownTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
+                        shutdownTimeout.CancelAfter(_options.ShutdownGracePeriod);
+                        var shutdownTask = rpc.InvokeWithCancellationAsync("shutdown", Array.Empty<object>(), shutdownTimeout.Token);
+                        var graceDelay = Task.Delay(_options.ShutdownGracePeriod, shutdownTimeout.Token);
+                        var completed = await Task.WhenAny(shutdownTask, graceDelay).ConfigureAwait(false);
+                        if (completed == shutdownTask)
                         {
-                            await rpc.NotifyAsync("exit", Array.Empty<object>()).ConfigureAwait(false);
+                            await shutdownTask.ConfigureAwait(false);
+                            if (!cancellationToken.IsCancellationRequested && !IsDisposed)
+                            {
+                                try
+                                {
+                                    await rpc.NotifyAsync("exit", Array.Empty<object>()).ConfigureAwait(false);
+                                }
+                                catch (Exception ex)
+                                {
+                                    _options.Logger?.Warn($"qualor lsp exit notification failed: {ex.Message}");
+                                }
+                            }
                         }
-                        catch (Exception ex)
+                        else
                         {
-                            _options.Logger?.Warn($"qualor lsp exit notification failed: {ex.Message}");
+                            ObserveLateException(shutdownTask);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            _options.Logger?.Warn("qualor lsp did not respond to shutdown within grace period.");
                         }
                     }
-                    else
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
-                        _options.Logger?.Warn("qualor lsp did not respond to shutdown within grace period.");
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _options.Logger?.Warn($"qualor lsp shutdown request failed: {ex.Message}");
                     }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-                {
-                    _options.Logger?.Warn($"qualor lsp shutdown request failed: {ex.Message}");
-                }
+
+                var grace = IsDisposed ? TimeSpan.FromMilliseconds(200) : _options.ShutdownGracePeriod;
+                return await WaitForExitOrKillTreeAsync(process, exitTcs, grace).ConfigureAwait(false);
             }
-
-            var exitCode = await WaitForExitOrKillTreeAsync(process, exitTcs, _options.ShutdownGracePeriod)
-                .ConfigureAwait(false);
-
-            CleanupHandles();
-            return exitCode;
+            catch (OperationCanceledException)
+            {
+                await WaitForExitOrKillTreeAsync(process, exitTcs, TimeSpan.FromMilliseconds(100)).ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                CleanupHandles();
+            }
         }
         finally
         {
@@ -616,47 +663,66 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
-        var process = _process;
-        if (process is not null)
+        try
         {
-            try
-            {
-                if (!_shutdownSent && _rpc is not null && IsProcessAlive(process))
-                {
-                    _shutdownSent = true;
-                    try
-                    {
-                        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-                        var shutdownTask = _rpc.InvokeWithCancellationAsync("shutdown", Array.Empty<object>(), cts.Token);
-                        if (shutdownTask.Wait(TimeSpan.FromMilliseconds(500)))
-                        {
-                            _rpc.NotifyAsync("exit", Array.Empty<object>()).Wait(TimeSpan.FromMilliseconds(500));
-                        }
-                    }
-                    catch
-                    {
-                        // Fall through to process-tree kill if graceful shutdown does not complete.
-                    }
-                }
-
-                WaitForExitOrKillTreeAsync(process, _exitTcs, TimeSpan.FromMilliseconds(500))
-                    .GetAwaiter()
-                    .GetResult();
-            }
-            catch
-            {
-                TryKillProcessTree(process);
-            }
+            _disposeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Ignored.
         }
 
-        CleanupHandles();
-        _lifecycleLock.Dispose();
+        _lifecycleLock.Wait();
+        try
+        {
+            var process = _process;
+            if (process is not null)
+            {
+                try
+                {
+                    if (!_shutdownSent && _rpc is not null && IsProcessAlive(process))
+                    {
+                        _shutdownSent = true;
+                        try
+                        {
+                            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+                            var shutdownTask = _rpc.InvokeWithCancellationAsync("shutdown", Array.Empty<object>(), cts.Token);
+                            if (shutdownTask.Wait(TimeSpan.FromMilliseconds(500)))
+                            {
+                                _rpc.NotifyAsync("exit", Array.Empty<object>()).Wait(TimeSpan.FromMilliseconds(500));
+                            }
+                            else
+                            {
+                                ObserveLateException(shutdownTask);
+                            }
+                        }
+                        catch
+                        {
+                            // Fall through to process-tree kill if graceful shutdown does not complete.
+                        }
+                    }
+
+                    WaitForExitOrKillTreeAsync(process, _exitTcs, TimeSpan.FromMilliseconds(500))
+                        .GetAwaiter()
+                        .GetResult();
+                }
+                catch
+                {
+                    TryKillProcessTree(process);
+                }
+            }
+
+            CleanupHandles();
+        }
+        finally
+        {
+            _lifecycleLock.Release();
+        }
     }
 
     public static Dictionary<string, string> SanitizeEnvironment(IReadOnlyDictionary<string, string>? overrides)
@@ -789,7 +855,7 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
 
     private void ThrowIfDisposed()
     {
-        if (_disposed)
+        if (IsDisposed)
         {
             throw new ObjectDisposedException(nameof(QualorLspClient));
         }
@@ -797,31 +863,29 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
 
     private async Task CleanupFailedStartAsync(Process process)
     {
+        var exitTcs = _exitTcs;
         try
         {
-            if (_rpc is not null)
+            await WaitForExitOrKillTreeAsync(process, exitTcs, TimeSpan.FromMilliseconds(200)).ConfigureAwait(false);
+        }
+        catch
+        {
+            TryKillProcessTree(process);
+        }
+
+        CleanupHandles();
+        if (_process is null)
+        {
+            try
             {
-                _rpc.Dispose();
+                process.Dispose();
+            }
+            catch
+            {
+                // Best-effort cleanup.
             }
         }
-        catch
-        {
-            // Best-effort cleanup.
-        }
 
-        _rpc = null;
-        TryKillProcessTree(process);
-        try
-        {
-            await Task.Yield();
-            process.Dispose();
-        }
-        catch
-        {
-            // Best-effort cleanup.
-        }
-
-        _process = null;
         _exitTcs = null;
     }
 
@@ -843,6 +907,7 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
 
         var process = _process;
         _process = null;
+        _exitTcs = null;
         if (process is not null)
         {
             try
@@ -995,17 +1060,21 @@ public sealed class QualorLspClient : IQualorLspTransport, IDisposable
             var completed = await Task.WhenAny(task, cancelTask).ConfigureAwait(false);
             if (completed != task)
             {
-                // Observe any late exception on the abandoned task so TaskScheduler.UnobservedTaskException never fires.
-                _ = task.ContinueWith(
-                    static t => _ = t.Exception,
-                    CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
+                ObserveLateException(task);
                 cancellationToken.ThrowIfCancellationRequested();
             }
         }
 
         return await task.ConfigureAwait(false);
+    }
+
+    private static void ObserveLateException(Task task)
+    {
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private static DiagnosticServerCancellationData? ExtractCancellationData(RemoteInvocationException ex)

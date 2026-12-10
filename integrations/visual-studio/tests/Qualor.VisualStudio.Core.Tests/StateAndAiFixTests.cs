@@ -578,4 +578,154 @@ public sealed class StateAndAiFixTests
         local.Update(QualorClientGate.None, null);
         Assert.Equal("Local checks start with the first file you open.", local.Rows[0].Label);
     }
+
+    [Fact]
+    public async Task IssuesViewModel_ConcurrentExpandGroupAsync_DeduplicatesAndIsThreadSafe()
+    {
+        var fetchCalls = 0;
+        var releaseFetch = new TaskCompletionSource<BranchIssuesResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = new IssuesViewModel(async (p, _) =>
+        {
+            if (p.Group is null)
+            {
+                return new BranchIssuesResult
+                {
+                    Ok = true,
+                    Kind = "groups",
+                    BranchId = "b1",
+                    Total = 1,
+                    Groups = new List<BranchIssueGroup> { new() { Key = "src/App.cs", Count = 1 } },
+                    Rest = 0,
+                };
+            }
+
+            Interlocked.Increment(ref fetchCalls);
+            return await releaseFetch.Task.ConfigureAwait(false);
+        });
+
+        await vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", SampleBinding());
+
+        var callers = new List<Task<IReadOnlyList<IssueRowItem>>>();
+        for (var i = 0; i < 16; i++)
+        {
+            callers.Add(Task.Run(() => vm.ExpandGroupAsync("src/App.cs")));
+        }
+
+        // Wait briefly for concurrent callers to coalesce on the single in-flight fetch.
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        while (Volatile.Read(ref fetchCalls) == 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        releaseFetch.SetResult(new BranchIssuesResult
+        {
+            Ok = true,
+            Kind = "issues",
+            BranchId = "b1",
+            Issues = new List<BranchIssue>
+            {
+                new() { Id = "i1", RuleKey = "r1", Engine = "qualor", Severity = "high", Message = "Msg", Path = "src/App.cs" },
+            },
+            Truncated = false,
+        });
+
+        var results = await Task.WhenAll(callers);
+        Assert.Equal(1, fetchCalls);
+        foreach (var rows in results)
+        {
+            Assert.Single(rows);
+            Assert.Equal("i1", rows[0].Issue.Id);
+        }
+
+        Assert.True(vm.Groups[0].IsLoaded);
+        Assert.Single(vm.Groups[0].Children);
+    }
+
+    [Fact]
+    public async Task IssuesViewModel_NotConnected_RetriesImmediatelyWhenNewerBindingArrivesMidRequest()
+    {
+        var initialBinding = SampleBinding();
+        var newerBinding = SampleBinding(); // Different reference, same scope key!
+        var firstRequestStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstRequest = new TaskCompletionSource<BranchIssuesResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rootCalls = 0;
+
+        var vm = new IssuesViewModel(async (p, _) =>
+        {
+            var call = Interlocked.Increment(ref rootCalls);
+            if (call == 1)
+            {
+                firstRequestStarted.TrySetResult(true);
+                return await releaseFirstRequest.Task.ConfigureAwait(false);
+            }
+
+            return new BranchIssuesResult
+            {
+                Ok = true,
+                Kind = "groups",
+                BranchId = "b1",
+                Total = 2,
+                Groups = new List<BranchIssueGroup> { new() { Key = "src/Fixed.cs", Count = 2 } },
+                Rest = 0,
+            };
+        });
+
+        var firstSync = vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", initialBinding);
+        await firstRequestStarted.Task;
+
+        // Simulate a newer binding arriving with the same scope key while call 1 is in flight.
+        await vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", newerBinding);
+
+        // Now resolve call 1 with NOT_CONNECTED; it must immediately retry for newerBinding without needing another UpdateContextAsync.
+        releaseFirstRequest.SetResult(new BranchIssuesResult
+        {
+            Ok = false,
+            Status = 0,
+            Code = "NOT_CONNECTED",
+            Title = "Not connected",
+        });
+
+        await firstSync;
+
+        Assert.Equal(2, rootCalls);
+        Assert.Null(vm.ErrorMessage);
+        Assert.Single(vm.Groups);
+        Assert.Equal("Fixed.cs", vm.Groups[0].Label);
+    }
+
+    [Fact]
+    public async Task IssuesViewModel_BranchIdMismatch_ResetsIsLoadingAndNotifiesListeners()
+    {
+        var vm = new IssuesViewModel((_, _) => Task.FromResult(new BranchIssuesResult
+        {
+            Ok = true,
+            Kind = "groups",
+            BranchId = "stale-branch",
+            Total = 1,
+            Groups = new List<BranchIssueGroup> { new() { Key = "src/A.cs", Count = 1 } },
+            Rest = 0,
+        }));
+
+        var changedAfterLoadStart = 0;
+        var sawLoading = false;
+        vm.Changed += (_, _) =>
+        {
+            if (vm.IsLoading)
+            {
+                sawLoading = true;
+            }
+            else if (sawLoading)
+            {
+                changedAfterLoadStart++;
+            }
+        };
+
+        await vm.UpdateContextAsync(QualorClientGate.None, "file:///c:/repo", SampleBinding());
+
+        Assert.True(sawLoading);
+        Assert.False(vm.IsLoading);
+        Assert.True(changedAfterLoadStart >= 1);
+        Assert.Empty(vm.Groups);
+    }
 }

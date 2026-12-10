@@ -406,6 +406,177 @@ setInterval(() => {}, 10000);
         Assert.True(HasProcessExited(pid!.Value), $"Stub child process {pid} was not killed on shutdown timeout.");
     }
 
+    [Fact]
+    public async Task QualorLspClient_ShutdownAsync_WithAlreadyOrMidFlightCancelledToken_StillKillsChildProcess()
+    {
+        var nodeExe = FindNodeOnPath();
+        Assert.False(string.IsNullOrWhiteSpace(nodeExe), "node executable not found on PATH");
+
+        var dir = CreateTempDir("qualor-vs-cancel-shutdown-");
+        var stubPath = Path.Combine(dir, "hang-shutdown.mjs");
+        File.WriteAllText(stubPath, @"
+let pending = Buffer.alloc(0);
+process.stdin.on('data', chunk => {
+  pending = Buffer.concat([pending, chunk]);
+  for (;;) {
+    const idx = pending.indexOf('\r\n\r\n');
+    if (idx < 0) break;
+    const hdr = pending.slice(0, idx).toString('ascii');
+    const m = /Content-Length:\s*(\d+)/i.exec(hdr);
+    if (!m) break;
+    const len = Number(m[1]);
+    if (pending.length < idx + 4 + len) break;
+    const msg = JSON.parse(pending.slice(idx + 4, idx + 4 + len).toString('utf8'));
+    pending = pending.slice(idx + 4 + len);
+    if (msg.method === 'initialize') {
+      const body = JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { capabilities: {}, serverInfo: { name: 'stub', version: '0.19.0' } } });
+      process.stdout.write('Content-Length: ' + Buffer.byteLength(body, 'utf8') + '\r\n\r\n' + body);
+    }
+  }
+});
+setInterval(() => {}, 10000);
+");
+
+        // Case 1: Already-cancelled token passed to ShutdownAsync.
+        using (var client1 = new QualorLspClient(new QualorLspClientOptions
+        {
+            Command = nodeExe!,
+            Arguments = new[] { stubPath },
+            ShutdownGracePeriod = TimeSpan.FromSeconds(10),
+        }))
+        {
+            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await client1.StartAsync(startCts.Token);
+            var pid1 = client1.ProcessId!.Value;
+
+            using var cancelledCts = new CancellationTokenSource();
+            cancelledCts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client1.ShutdownAsync(cancelledCts.Token));
+            Assert.False(client1.IsRunning);
+            Assert.True(HasProcessExited(pid1), $"Process {pid1} leaked when ShutdownAsync received an already-cancelled token.");
+        }
+
+        // Case 2: Mid-flight cancelled token while ShutdownAsync is waiting for shutdown response.
+        using (var client2 = new QualorLspClient(new QualorLspClientOptions
+        {
+            Command = nodeExe!,
+            Arguments = new[] { stubPath },
+            ShutdownGracePeriod = TimeSpan.FromSeconds(10),
+        }))
+        {
+            using var startCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await client2.StartAsync(startCts.Token);
+            var pid2 = client2.ProcessId!.Value;
+
+            using var midFlightCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client2.ShutdownAsync(midFlightCts.Token));
+            Assert.False(client2.IsRunning);
+            Assert.True(HasProcessExited(pid2), $"Process {pid2} leaked when ShutdownAsync was cancelled mid-flight.");
+        }
+    }
+
+    [Fact]
+    public async Task QualorLspClient_DisposeRacingWithStartAsyncAndShutdownAsync_DoesNotThrowObjectDisposedOrLeakProcess()
+    {
+        var nodeExe = FindNodeOnPath();
+        Assert.False(string.IsNullOrWhiteSpace(nodeExe), "node executable not found on PATH");
+
+        var dir = CreateTempDir("qualor-vs-dispose-race-");
+        var startedMarker = Path.Combine(dir, "started.txt");
+        var stubPath = Path.Combine(dir, "hang-init.cjs");
+        File.WriteAllText(stubPath, @"
+const fs = require('node:fs');
+fs.writeFileSync(" + Newtonsoft.Json.JsonConvert.SerializeObject(startedMarker) + @", String(process.pid));
+setInterval(() => {}, 10000);
+");
+
+        // Case 1: Dispose() called while StartAsync() is in flight waiting on initialize.
+        var client1 = new QualorLspClient(new QualorLspClientOptions
+        {
+            Command = nodeExe!,
+            Arguments = new[] { stubPath },
+            ShutdownGracePeriod = TimeSpan.FromSeconds(5),
+        });
+
+        var startTask = client1.StartAsync(CancellationToken.None);
+        var waitDeadline = DateTime.UtcNow.AddSeconds(10);
+        while (!File.Exists(startedMarker) && DateTime.UtcNow < waitDeadline)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.True(File.Exists(startedMarker), "Stub process did not start within timeout.");
+        var pid1 = int.Parse(File.ReadAllText(startedMarker));
+
+        client1.Dispose();
+
+        // StartAsync must fail promptly (OperationCanceled/ObjectDisposed), never hang or throw SemaphoreSlim ObjectDisposedException.
+        var startWinner = await Task.WhenAny(startTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(startTask, startWinner);
+        var startEx = await Record.ExceptionAsync(() => startTask);
+        Assert.NotNull(startEx);
+        Assert.True(
+            startEx is OperationCanceledException || startEx is ObjectDisposedException,
+            $"Unexpected exception from cancelled StartAsync: {startEx}");
+        if (startEx is ObjectDisposedException ode)
+        {
+            Assert.DoesNotContain("SemaphoreSlim", ode.ObjectName ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var exitDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (!HasProcessExited(pid1) && DateTime.UtcNow < exitDeadline)
+        {
+            await Task.Delay(20);
+        }
+
+        Assert.True(HasProcessExited(pid1), $"Process {pid1} leaked when Dispose() raced with StartAsync().");
+
+        // Case 2: Dispose() called concurrently while ShutdownAsync() is running on an unresponsive server.
+        var hangShutdownStub = Path.Combine(dir, "hang-shutdown-race.mjs");
+        File.WriteAllText(hangShutdownStub, @"
+let pending = Buffer.alloc(0);
+process.stdin.on('data', chunk => {
+  pending = Buffer.concat([pending, chunk]);
+  for (;;) {
+    const idx = pending.indexOf('\r\n\r\n');
+    if (idx < 0) break;
+    const hdr = pending.slice(0, idx).toString('ascii');
+    const m = /Content-Length:\s*(\d+)/i.exec(hdr);
+    if (!m) break;
+    const len = Number(m[1]);
+    if (pending.length < idx + 4 + len) break;
+    const msg = JSON.parse(pending.slice(idx + 4, idx + 4 + len).toString('utf8'));
+    pending = pending.slice(idx + 4 + len);
+    if (msg.method === 'initialize') {
+      const body = JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { capabilities: {}, serverInfo: { name: 'stub', version: '0.19.0' } } });
+      process.stdout.write('Content-Length: ' + Buffer.byteLength(body, 'utf8') + '\r\n\r\n' + body);
+    }
+  }
+});
+setInterval(() => {}, 10000);
+");
+
+        var client2 = new QualorLspClient(new QualorLspClientOptions
+        {
+            Command = nodeExe!,
+            Arguments = new[] { hangShutdownStub },
+            ShutdownGracePeriod = TimeSpan.FromMilliseconds(400),
+        });
+        await client2.StartAsync(CancellationToken.None);
+        var pid2 = client2.ProcessId!.Value;
+
+        var shutdownTask = client2.ShutdownAsync(CancellationToken.None);
+        await Task.Delay(50);
+        var disposeTask = Task.Run(() => client2.Dispose());
+
+        var raceAll = Task.WhenAll(shutdownTask, disposeTask);
+        var raceWinner = await Task.WhenAny(raceAll, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(raceAll, raceWinner);
+        await raceAll;
+        Assert.False(client2.IsRunning);
+        Assert.True(HasProcessExited(pid2), $"Process {pid2} leaked when Dispose() raced with ShutdownAsync().");
+    }
+
     private static async Task<T> WaitWithTimeout<T>(Task<T> task, CancellationToken ct, string description)
     {
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
