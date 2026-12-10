@@ -77,7 +77,6 @@ public sealed class QualorErrorListSource : ITableDataSource, IDisposable
         }
 
         var registration = new SinkRegistration(this, sink);
-        QualorErrorSnapshot snapshot;
         lock (_gate)
         {
             if (_disposed)
@@ -85,17 +84,17 @@ public sealed class QualorErrorListSource : ITableDataSource, IDisposable
                 return registration;
             }
 
+            sink.AddSnapshot(_currentSnapshot, removeAllSnapshots: true);
             _sinks.Add(registration);
-            snapshot = _currentSnapshot;
         }
 
-        sink.AddSnapshot(snapshot, removeAllSnapshots: true);
         return registration;
     }
 
     public void Dispose()
     {
-        List<SinkRegistration> toClear;
+        _diagnosticStore.DiagnosticsChanged -= OnDiagnosticsChanged;
+
         lock (_gate)
         {
             if (_disposed)
@@ -104,21 +103,19 @@ public sealed class QualorErrorListSource : ITableDataSource, IDisposable
             }
 
             _disposed = true;
-            toClear = new List<SinkRegistration>(_sinks);
+            var toClear = _sinks.ToArray();
             _sinks.Clear();
-        }
 
-        _diagnosticStore.DiagnosticsChanged -= OnDiagnosticsChanged;
-
-        foreach (var reg in toClear)
-        {
-            try
+            foreach (var reg in toClear)
             {
-                reg.Sink.RemoveAllSnapshots();
-            }
-            catch
-            {
-                // Best-effort cleanup.
+                try
+                {
+                    reg.Sink.RemoveAllSnapshots();
+                }
+                catch
+                {
+                    // Best-effort cleanup.
+                }
             }
         }
 
@@ -142,11 +139,6 @@ public sealed class QualorErrorListSource : ITableDataSource, IDisposable
 
     private void RebuildAndPublish()
     {
-        var entries = BuildEntries(_diagnosticStore.GetAllDiagnostics(), _activeWorkspaceRootProvider());
-        QualorErrorSnapshot previousSnapshot;
-        QualorErrorSnapshot nextSnapshot;
-        SinkRegistration[] sinks;
-
         lock (_gate)
         {
             if (_disposed)
@@ -154,16 +146,23 @@ public sealed class QualorErrorListSource : ITableDataSource, IDisposable
                 return;
             }
 
-            previousSnapshot = _currentSnapshot;
+            var entries = BuildEntries(_diagnosticStore.GetAllDiagnostics(), _activeWorkspaceRootProvider());
+            var previousSnapshot = _currentSnapshot;
             var version = Interlocked.Increment(ref _snapshotVersion);
-            nextSnapshot = new QualorErrorSnapshot(version, entries);
+            var nextSnapshot = new QualorErrorSnapshot(version, entries);
             _currentSnapshot = nextSnapshot;
-            sinks = _sinks.ToArray();
-        }
 
-        foreach (var reg in sinks)
-        {
-            reg.Sink.ReplaceSnapshot(previousSnapshot, nextSnapshot);
+            foreach (var reg in _sinks.ToArray())
+            {
+                try
+                {
+                    reg.Sink.ReplaceSnapshot(previousSnapshot, nextSnapshot);
+                }
+                catch
+                {
+                    // Continue updating remaining sinks if one fails during teardown.
+                }
+            }
         }
     }
 

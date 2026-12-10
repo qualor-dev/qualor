@@ -55,6 +55,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
     private readonly SemaphoreSlim _initGate = new(1, 1);
     private readonly SemaphoreSlim _lspGate = new(1, 1);
     private readonly SemaphoreSlim _projectPickGate = new(1, 1);
+    private readonly SemaphoreSlim _issuesUpdateGate = new(1, 1);
     private readonly object _stateGate = new();
     private readonly object _docsGate = new();
     private readonly object _uiViewModelsGate = new();
@@ -1466,15 +1467,24 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
     private QualorLspSettings BuildLspSettingsForScope(string? scopeUri)
     {
-        var user = CurrentUserSettings;
+        QualorUserSettings user;
+        string? activeRoot;
+        IReadOnlyCollection<string> confirmedOrigins;
+        lock (_stateGate)
+        {
+            user = CloneSettings(_userSettings);
+            activeRoot = _activeWorkspaceRoot;
+            confirmedOrigins = _confirmations.Origins;
+        }
+
         var wsRoot = !string.IsNullOrWhiteSpace(scopeUri)
-            ? (FileUriConverter.ToPath(scopeUri) ?? ActiveWorkspaceRoot)
-            : ActiveWorkspaceRoot;
+            ? (FileUriConverter.ToPath(scopeUri) ?? activeRoot)
+            : activeRoot;
         var ws = string.IsNullOrWhiteSpace(wsRoot)
             ? new WorkspaceSettings()
             : WorkspaceSettingsReader.Read(wsRoot!);
 
-        var effective = EffectiveServerResolver.Resolve(user.ServerUrl, ws.ServerUrl, _confirmations.Origins);
+        var effective = EffectiveServerResolver.Resolve(user.ServerUrl, ws.ServerUrl, confirmedOrigins);
         return new QualorLspSettings
         {
             ServerUrl = effective.IsReady ? effective.Url : null,
@@ -1487,12 +1497,28 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
     private EffectiveServer ResolveEffectiveServerForActiveWorkspace()
     {
-        var user = CurrentUserSettings;
-        var wsRoot = ActiveWorkspaceRoot;
+        string? userServerUrl;
+        string? wsRoot;
+        IReadOnlyCollection<string> confirmedOrigins;
+        lock (_stateGate)
+        {
+            userServerUrl = _userSettings.ServerUrl;
+            wsRoot = _activeWorkspaceRoot;
+            confirmedOrigins = _confirmations.Origins;
+        }
+
+        return ResolveEffectiveServer(userServerUrl, wsRoot, confirmedOrigins);
+    }
+
+    private static EffectiveServer ResolveEffectiveServer(
+        string? userServerUrl,
+        string? wsRoot,
+        IReadOnlyCollection<string> confirmedOrigins)
+    {
         var ws = string.IsNullOrWhiteSpace(wsRoot)
             ? new WorkspaceSettings()
             : WorkspaceSettingsReader.Read(wsRoot!);
-        return EffectiveServerResolver.Resolve(user.ServerUrl, ws.ServerUrl, _confirmations.Origins);
+        return EffectiveServerResolver.Resolve(userServerUrl, ws.ServerUrl, confirmedOrigins);
     }
 
     private QualorClientGate ComputeReadyGate()
@@ -1652,11 +1678,20 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             return;
         }
 
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+        if (_disposed)
+        {
+            return;
+        }
+
         QualorClientGate gate;
         string? stopReason;
         RuntimeDownloadProgress? runtimeProgress;
         string? runtimeError;
         string? folderUri;
+        string? wsRoot;
+        string? userServerUrl;
+        IReadOnlyCollection<string> confirmedOrigins;
 
         lock (_stateGate)
         {
@@ -1665,18 +1700,15 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             runtimeProgress = _lastRuntimeProgress;
             runtimeError = _lastRuntimeError;
             folderUri = _activeWorkspaceFolderUri;
+            wsRoot = _activeWorkspaceRoot;
+            userServerUrl = _userSettings.ServerUrl;
+            confirmedOrigins = _confirmations.Origins;
         }
 
         var binding = string.IsNullOrWhiteSpace(folderUri) ? null : BindingStore.GetBinding(folderUri!);
         var engines = string.IsNullOrWhiteSpace(folderUri) ? null : BindingStore.GetEngines(folderUri!);
-        var effective = ResolveEffectiveServerForActiveWorkspace();
+        var effective = ResolveEffectiveServer(userServerUrl, wsRoot, confirmedOrigins);
         var serverHost = ExtractHost(binding?.ServerUrl ?? effective.Url);
-
-        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-        if (_disposed)
-        {
-            return;
-        }
 
         lock (_uiViewModelsGate)
         {
@@ -1701,7 +1733,31 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
             LocalChecksViewModel.Update(gate, engines);
         }
 
-        await IssuesViewModel.UpdateContextAsync(gate, folderUri, binding).ConfigureAwait(false);
+        await _issuesUpdateGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            QualorClientGate latestGate;
+            string? latestFolderUri;
+            lock (_stateGate)
+            {
+                latestGate = _currentGate;
+                latestFolderUri = _activeWorkspaceFolderUri;
+            }
+
+            var latestBinding = string.IsNullOrWhiteSpace(latestFolderUri)
+                ? null
+                : BindingStore.GetBinding(latestFolderUri!);
+            await IssuesViewModel.UpdateContextAsync(latestGate, latestFolderUri, latestBinding).ConfigureAwait(false);
+        }
+        finally
+        {
+            _issuesUpdateGate.Release();
+        }
     }
 
     private void EnsurePackageLoadedOnUiThread()
@@ -1758,9 +1814,12 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
                 return;
             }
 
-            foreach (var origin in list)
+            lock (_stateGate)
             {
-                _confirmations.Add(origin);
+                foreach (var origin in list)
+                {
+                    _confirmations.Add(origin);
+                }
             }
         }
         catch (Exception ex)
@@ -1771,9 +1830,15 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
 
     private async Task ConfirmWorkspaceOriginAsync(string origin, CancellationToken cancellationToken)
     {
-        if (!_confirmations.Add(origin))
+        IReadOnlyCollection<string> originsSnapshot;
+        lock (_stateGate)
         {
-            return;
+            if (!_confirmations.Add(origin))
+            {
+                return;
+            }
+
+            originsSnapshot = _confirmations.Origins;
         }
 
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
@@ -1786,7 +1851,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
                 store.CreateCollection(SettingsCollection);
             }
 
-            var json = JsonConvert.SerializeObject(_confirmations.Origins);
+            var json = JsonConvert.SerializeObject(originsSnapshot);
             store.SetString(SettingsCollection, ConfirmedOriginsSetting, json);
         }
         catch (Exception ex)

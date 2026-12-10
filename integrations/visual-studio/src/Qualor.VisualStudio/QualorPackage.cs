@@ -18,6 +18,7 @@ namespace Qualor.VisualStudio;
 /// </summary>
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [Guid(PackageGuidString)]
+[ProvideBindingPath]
 [ProvideAutoLoad(UIContextGuids80.SolutionExists, PackageAutoLoadFlags.BackgroundLoad)]
 [ProvideAutoLoad(VSConstants.UICONTEXT.FolderOpened_string, PackageAutoLoadFlags.BackgroundLoad)]
 [ProvideOptionPage(typeof(QualorOptionsPage), "Qualor", "General", 0, 0, true)]

@@ -5,10 +5,11 @@ using System.Linq;
 namespace Qualor.VisualStudio.Core.Settings;
 
 /// <summary>
-/// Tracks workspace-supplied Qualor server origins explicitly confirmed by the user (case-insensitive).
+/// Thread-safe tracker of workspace-supplied Qualor server origins explicitly confirmed by the user (case-insensitive).
 /// </summary>
 public sealed class ServerConfirmations
 {
+    private readonly object _gate = new();
     private readonly HashSet<string> _origins = new(StringComparer.OrdinalIgnoreCase);
 
     public ServerConfirmations(IEnumerable<string>? initialOrigins = null)
@@ -24,7 +25,16 @@ public sealed class ServerConfirmations
         }
     }
 
-    public IReadOnlyCollection<string> Origins => _origins.ToArray();
+    public IReadOnlyCollection<string> Origins
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _origins.ToArray();
+            }
+        }
+    }
 
     public bool IsConfirmed(string? serverUrl)
     {
@@ -35,7 +45,10 @@ public sealed class ServerConfirmations
         }
 
         var origin = ServerUrlNormalizer.Origin(normalized);
-        return _origins.Contains(origin);
+        lock (_gate)
+        {
+            return _origins.Contains(origin);
+        }
     }
 
     public bool Add(string? serverUrl)
@@ -47,7 +60,10 @@ public sealed class ServerConfirmations
         }
 
         var origin = ServerUrlNormalizer.Origin(normalized);
-        return _origins.Add(origin);
+        lock (_gate)
+        {
+            return _origins.Add(origin);
+        }
     }
 
     public bool Remove(string? serverUrl)
@@ -59,6 +75,9 @@ public sealed class ServerConfirmations
         }
 
         var origin = ServerUrlNormalizer.Origin(normalized);
-        return _origins.Remove(origin);
+        lock (_gate)
+        {
+            return _origins.Remove(origin);
+        }
     }
 }

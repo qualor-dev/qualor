@@ -18,4 +18,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Qualor.VisualStudio.Core\Qualor.VisualStudio.Core.csproj" />
   </ItemGroup>
+
+  <!-- Tests mirror headless Core without VS UI/JoinableTaskFactory; exclude transitive VS threading analyzers pulled by StreamJsonRpc 2.8.28. -->
+  <Target Name="RemoveTransitiveThreadingAnalyzers" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="$([System.String]::Copy('%(Analyzer.Filename)').StartsWith('Microsoft.VisualStudio.Threading.Analyzers', System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+  </Target>
 </Project>

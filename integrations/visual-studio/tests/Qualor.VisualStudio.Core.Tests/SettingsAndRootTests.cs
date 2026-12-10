@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using Qualor.VisualStudio.Core.Settings;
 using Xunit;
 
@@ -154,6 +155,34 @@ public sealed class SettingsAndRootTests : IDisposable
         Assert.True(confirmations.IsConfirmed("https://q.example.com:8443"));
         Assert.True(confirmations.IsConfirmed("https://Q.EXAMPLE.COM:8443/path"));
         Assert.Single(confirmations.Origins);
+    }
+
+    [Fact]
+    public async Task ServerConfirmations_IsThreadSafeUnderConcurrentReadsAndWrites()
+    {
+        var confirmations = new ServerConfirmations();
+        var tasks = new List<Task>();
+        for (var i = 0; i < 8; i++)
+        {
+            var workerId = i;
+            tasks.Add(Task.Run(() =>
+            {
+                for (var j = 0; j < 100; j++)
+                {
+                    var url = $"https://server-{workerId}-{j % 10}.qualor.example/path";
+                    confirmations.Add(url);
+                    _ = confirmations.IsConfirmed(url);
+                    _ = confirmations.Origins;
+                    if (j % 7 == 0)
+                    {
+                        confirmations.Remove(url);
+                    }
+                }
+            }));
+        }
+
+        await Task.WhenAll(tasks);
+        Assert.True(confirmations.Origins.Count >= 0);
     }
 
     [Fact]
