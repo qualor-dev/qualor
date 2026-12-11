@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { MAX_VSIX_UNCOMPRESSED_BYTES } from '../../cli/src/check/install-engines';
 import { afterEach, describe, expect, it } from 'vitest';
 import { qualorRulesPins } from '../../cli/test/install-pins';
 import { editorPins } from './pins';
@@ -322,6 +323,24 @@ describe('vscodeVsixProblems', () => {
     expect(
       vscodeVsixProblems(Buffer.from('nope'), { kind: 'universal', version: v, pins }),
     ).toEqual(['not a zip file']);
+  });
+
+  it('refuses a VSIX whose uncompressed engines/ + rules/ size reaches MAX_VSIX_UNCOMPRESSED_BYTES', () => {
+    const zip = Buffer.from(fakeVsix('linux-x64'));
+    const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    const count = zip.readUInt16LE(eocd + 10);
+    let at = zip.readUInt32LE(eocd + 16);
+    for (let i = 0; i < count; i++) {
+      const nameLen = zip.readUInt16LE(at + 28);
+      const name = zip.toString('utf8', at + 46, at + 46 + nameLen);
+      if (name === `${E}engines/ruff`) {
+        zip.writeUInt32LE(MAX_VSIX_UNCOMPRESSED_BYTES, at + 24);
+        break;
+      }
+      at += 46 + nameLen + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+    }
+    const found = vscodeVsixProblems(zip, { kind: 'linux-x64', version: v, pins });
+    expect(found.some((m) => m.includes('uncompressed'))).toBe(true);
   });
 });
 

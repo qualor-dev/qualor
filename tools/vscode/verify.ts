@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { wasmFiles } from '../../cli/scripts/build-node';
+import { MAX_VSIX_UNCOMPRESSED_BYTES } from '../../cli/src/check/install-engines';
 import { ENGINE_BINARIES } from '../../cli/src/lsp/analyze-file';
 import { PMD_EDITOR_JARS } from '../../cli/src/lsp/pmd-launcher';
 import { qualorRulesPins } from '../../cli/test/install-pins';
@@ -574,6 +575,24 @@ function packManifestProblems(
   }
 }
 
+/** Checks that total uncompressed size of extension/engines/ + extension/rules/ stays below MAX_VSIX_UNCOMPRESSED_BYTES. */
+function uncompressedSizeProblems(list: readonly ZipEntry[], add: Add): void {
+  let total = 0;
+  for (const entry of list) {
+    if (
+      (entry.name.startsWith(ENGINES) || entry.name.startsWith(RULES)) &&
+      !entry.name.endsWith('/')
+    ) {
+      total += entry.size;
+    }
+  }
+  if (total >= MAX_VSIX_UNCOMPRESSED_BYTES) {
+    add(
+      `extension/engines/ and extension/rules/ total ${mib(total)} MiB uncompressed, which must stay below ${mib(MAX_VSIX_UNCOMPRESSED_BYTES)} MiB`,
+    );
+  }
+}
+
 /** What keeps `zip` from being the VSIX of `kind` for `version`, from the pins; empty when it is. */
 export function vscodeVsixProblems(zip: Buffer, e: VsixExpectation): string[] {
   let list: ZipEntry[];
@@ -593,6 +612,7 @@ export function vscodeVsixProblems(zip: Buffer, e: VsixExpectation): string[] {
   requiredProblems(z, add);
   windowsProblems(z, target, e.kind, add);
   if (target !== null) {
+    uncompressedSizeProblems(list, add);
     programProblems(z, target, add);
     folderProblems(z, target, add);
     enginesManifestProblems(z, e, target, add);
