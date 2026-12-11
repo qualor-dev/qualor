@@ -1,8 +1,11 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { SEVERITIES, trimEndChars } from '@qualor/shared';
 import { FIX_LIMITS } from '@qualor/shared/fix';
+import type { CheckFlags, CheckFormat, EnginesInstallFlags, HookInitFlags } from './check/types';
 import { CliError, EXIT } from './errors';
-import { trimEndChars } from '@qualor/shared';
+
+export type { CheckFlags, CheckFormat, EnginesInstallFlags, HookInitFlags };
 
 export interface ScanFlags {
   config?: string;
@@ -99,6 +102,9 @@ export type Command =
   | { name: 'version' }
   | { name: 'validate'; config?: string }
   | { name: 'scan'; flags: ScanFlags }
+  | { name: 'check'; flags: CheckFlags }
+  | { name: 'engines-install'; flags: EnginesInstallFlags }
+  | { name: 'hook-init'; flags: HookInitFlags }
   | { name: 'import-sonarqube'; flags: ImportFlags }
   | { name: 'upload-sbom'; flags: UploadSbomFlags }
   | { name: 'fix'; flags: FixFlags }
@@ -108,6 +114,15 @@ export type Command =
   | { name: 'dotnet-abort' };
 
 export const USAGE = `Usage:
+  qualor check [--base REF] [--format text|json|claude-hook|openhands-hook]
+               [--min-severity info|low|medium|high|blocker] [--all-lines]
+               [--no-guard] [--max-retries N] [--timeout SECONDS]
+               [--engines-dir DIR] [--rules-dir DIR] [--node FILE] [--offline]
+               [--config PATH] [--project-key KEY]
+               [--server-url URL] [--token-file PATH] [--ca-file PATH]
+               [--require-server] [FILE...]
+  qualor engines install [--version VERSION] [--dir DIR] [--from-file VSIX] [--ca-file PATH]
+  qualor hook init --agent claude|openhands [--dir PATH] [--base REF] [--offline]
   qualor scan [--config PATH] [--project-key KEY] [--organization KEY] [--sarif PATH]... [--coverage PATH]...
               [--branch NAME] [--mr ID --mr-target BRANCH] [--tag NAME] [--no-wait] [--token-file PATH]
               [--server-url URL] [--ca-file PATH] [--dry-run --output report.json.gz]
@@ -547,6 +562,141 @@ function parseLsp(args: string[]): Command {
   return { name: 'lsp', flags };
 }
 
+function checkBase(v: string | undefined): string | undefined {
+  const given = value('base', v);
+  if (given === undefined) return undefined;
+  if (
+    given.trim().startsWith('-') ||
+    CONTROL.test(given) ||
+    /\s/.test(given) ||
+    given.length > MAX_BRANCH_CHARS
+  ) {
+    throw usageError('--base is not a valid git revision');
+  }
+  return given;
+}
+
+function applyOptional<T extends object>(target: T, optional: Record<string, unknown>): void {
+  for (const [key, val] of Object.entries(optional)) {
+    if (val !== undefined) Object.assign(target, { [key]: val });
+  }
+}
+
+function parseCheck(args: string[]): Command {
+  const { values: v, positionals } = strict(() =>
+    parseArgs({
+      args,
+      strict: true,
+      allowPositionals: true,
+      options: {
+        base: { type: 'string' },
+        format: { type: 'string' },
+        'min-severity': { type: 'string' },
+        'all-lines': { type: 'boolean' },
+        'no-guard': { type: 'boolean' },
+        'max-retries': { type: 'string' },
+        timeout: { type: 'string' },
+        'engines-dir': { type: 'string' },
+        'rules-dir': { type: 'string' },
+        node: { type: 'string' },
+        offline: { type: 'boolean' },
+        config: { type: 'string' },
+        'project-key': { type: 'string' },
+        'server-url': { type: 'string' },
+        'token-file': { type: 'string' },
+        'ca-file': { type: 'string' },
+        'require-server': { type: 'boolean' },
+      },
+    }),
+  );
+  if (positionals.some((f) => f.trim() === '' || CONTROL.test(f))) {
+    throw usageError('FILE arguments must be non-empty file paths');
+  }
+  const flags: CheckFlags = {
+    format: oneOf(
+      'format',
+      v.format,
+      ['text', 'json', 'claude-hook', 'openhands-hook'] as const,
+      'text',
+    ),
+    minSeverity: oneOf('min-severity', v['min-severity'], SEVERITIES, 'info'),
+    allLines: v['all-lines'] === true,
+    noGuard: v['no-guard'] === true,
+    maxRetries: integer('max-retries', v['max-retries'], 0, 10, 2),
+    offline: v.offline === true,
+    requireServer: v['require-server'] === true,
+    files: positionals,
+  };
+  applyOptional(flags, {
+    base: checkBase(v.base),
+    timeoutSeconds:
+      v.timeout === undefined ? undefined : integer('timeout', v.timeout, 5, 300, 120),
+    enginesDir: absolute('engines-dir', v['engines-dir']),
+    rulesDir: absolute('rules-dir', v['rules-dir']),
+    node: absolute('node', v.node),
+    config: value('config', v.config),
+    projectKey: value('project-key', v['project-key']),
+    serverUrl: value('server-url', v['server-url']),
+    tokenFile: value('token-file', v['token-file']),
+    caFile: value('ca-file', v['ca-file']),
+  });
+  return { name: 'check', flags };
+}
+
+function parseEngines(rest: string[]): Command {
+  const [sub, ...args] = rest;
+  if (sub !== 'install') throw usageError('qualor engines supports one command: install');
+  const { values: v } = strict(() =>
+    parseArgs({
+      args,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        version: { type: 'string' },
+        dir: { type: 'string' },
+        'from-file': { type: 'string' },
+        'ca-file': { type: 'string' },
+      },
+    }),
+  );
+  const flags: EnginesInstallFlags = {};
+  applyOptional(flags, {
+    version: value('version', v.version),
+    dir: value('dir', v.dir),
+    fromFile: value('from-file', v['from-file']),
+    caFile: value('ca-file', v['ca-file']),
+  });
+  return { name: 'engines-install', flags };
+}
+
+function parseHook(rest: string[]): Command {
+  const [sub, ...args] = rest;
+  if (sub !== 'init') throw usageError('qualor hook supports one command: init');
+  const { values: v } = strict(() =>
+    parseArgs({
+      args,
+      strict: true,
+      allowPositionals: false,
+      options: {
+        agent: { type: 'string' },
+        dir: { type: 'string' },
+        base: { type: 'string' },
+        offline: { type: 'boolean' },
+      },
+    }),
+  );
+  if (v.agent === undefined) throw usageError('qualor hook init needs --agent claude|openhands');
+  const flags: HookInitFlags = {
+    agent: oneOf('agent', v.agent, ['claude', 'openhands'] as const, 'claude'),
+    offline: v.offline === true,
+  };
+  applyOptional(flags, {
+    dir: value('dir', v.dir),
+    base: branchName('base', value('base', v.base)),
+  });
+  return { name: 'hook-init', flags };
+}
+
 const isHelp = (arg: string) => arg === '--help' || arg === '-h';
 
 export function parseCommandLine(argv: readonly string[]): Command {
@@ -562,6 +712,9 @@ export function parseCommandLine(argv: readonly string[]): Command {
     return config === undefined ? { name: 'validate' } : { name: 'validate', config };
   }
   if (name === 'scan') return parseScan(rest);
+  if (name === 'check') return parseCheck(rest);
+  if (name === 'engines') return parseEngines(rest);
+  if (name === 'hook') return parseHook(rest);
   if (name === 'import') return parseImport(rest);
   if (name === 'upload-sbom') return parseUploadSbom(rest);
   if (name === 'fix') return parseFix(rest);

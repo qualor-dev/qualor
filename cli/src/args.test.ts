@@ -588,3 +588,246 @@ describe('qualor lsp', () => {
     expect(parseCommandLine(['lsp', '--stdio', '--help'])).toEqual({ name: 'help' });
   });
 });
+
+describe('qualor check', () => {
+  it('parses bare qualor check with defaults', () => {
+    expect(parseCommandLine(['check'])).toEqual({
+      name: 'check',
+      flags: {
+        format: 'text',
+        minSeverity: 'info',
+        allLines: false,
+        noGuard: false,
+        maxRetries: 2,
+        offline: false,
+        requireServer: false,
+        files: [],
+      },
+    });
+  });
+
+  it('parses all flags and explicit positional files', () => {
+    const enginesDir = path.resolve('/opt/qualor/engines');
+    const rulesDir = path.resolve('/opt/qualor/rules');
+    const node = path.resolve('/opt/node/bin/node');
+    expect(
+      parseCommandLine([
+        'check',
+        '--base',
+        'HEAD~1',
+        '--format',
+        'claude-hook',
+        '--min-severity',
+        'high',
+        '--all-lines',
+        '--no-guard',
+        '--max-retries',
+        '5',
+        '--timeout',
+        '60',
+        '--engines-dir',
+        enginesDir,
+        '--rules-dir',
+        rulesDir,
+        '--node',
+        node,
+        '--offline',
+        '--config',
+        'ci/qualor.yml',
+        '--project-key',
+        'acme/app',
+        '--server-url',
+        'https://qualor.test',
+        '--token-file',
+        '/run/secrets/token',
+        '--ca-file',
+        '/etc/ssl/ca.pem',
+        '--require-server',
+        'src/a.ts',
+        'src/b.ts',
+      ]),
+    ).toEqual({
+      name: 'check',
+      flags: {
+        base: 'HEAD~1',
+        format: 'claude-hook',
+        minSeverity: 'high',
+        allLines: true,
+        noGuard: true,
+        maxRetries: 5,
+        timeoutSeconds: 60,
+        enginesDir,
+        rulesDir,
+        node,
+        offline: true,
+        config: 'ci/qualor.yml',
+        projectKey: 'acme/app',
+        serverUrl: 'https://qualor.test',
+        tokenFile: '/run/secrets/token',
+        caFile: '/etc/ssl/ca.pem',
+        requireServer: true,
+        files: ['src/a.ts', 'src/b.ts'],
+      },
+    });
+  });
+
+  it('accepts boundary values and all supported formats/severities', () => {
+    expect(
+      parseCommandLine([
+        'check',
+        '--format=openhands-hook',
+        '--min-severity=blocker',
+        '--max-retries',
+        '0',
+        '--timeout',
+        '5',
+      ]),
+    ).toMatchObject({
+      name: 'check',
+      flags: {
+        format: 'openhands-hook',
+        minSeverity: 'blocker',
+        maxRetries: 0,
+        timeoutSeconds: 5,
+      },
+    });
+
+    expect(
+      parseCommandLine(['check', '--format=json', '--max-retries', '10', '--timeout', '300']),
+    ).toMatchObject({
+      name: 'check',
+      flags: {
+        format: 'json',
+        maxRetries: 10,
+        timeoutSeconds: 300,
+      },
+    });
+  });
+
+  it('rejects invalid formats, severities, bounds, paths, and base refs', () => {
+    for (const argv of [
+      ['check', '--format', 'sarif'],
+      ['check', '--min-severity', 'critical'],
+      ['check', '--max-retries', '-1'],
+      ['check', '--max-retries', '11'],
+      ['check', '--max-retries', '1.5'],
+      ['check', '--timeout', '4'],
+      ['check', '--timeout', '301'],
+      ['check', '--timeout', 'many'],
+      ['check', '--engines-dir', 'relative/dir'],
+      ['check', '--rules-dir', './rules'],
+      ['check', '--node', 'node'],
+      ['check', '--base', ''],
+      ['check', '--base', '--upload-pack=sh'],
+      ['check', '--base', 'main branch'],
+      ['check', '--base', 'a\u0007b'],
+      ['check', '--bogus'],
+      ['check', ''],
+    ]) {
+      const err = usageError(argv);
+      expect(err.exitCode, argv.join(' ')).toBe(EXIT.USAGE);
+      expect(err.message, argv.join(' ')).not.toContain('unknown command');
+    }
+  });
+
+  it('shows help for --help', () => {
+    expect(parseCommandLine(['check', '--format', 'claude-hook', '--help'])).toEqual({
+      name: 'help',
+    });
+  });
+});
+
+describe('qualor engines install', () => {
+  it('parses defaults and all install flags', () => {
+    expect(parseCommandLine(['engines', 'install'])).toEqual({
+      name: 'engines-install',
+      flags: {},
+    });
+    expect(
+      parseCommandLine([
+        'engines',
+        'install',
+        '--version',
+        '0.20.0',
+        '--dir',
+        '/opt/qualor-engines',
+        '--from-file',
+        'qualor.vsix',
+        '--ca-file',
+        'ca.pem',
+      ]),
+    ).toEqual({
+      name: 'engines-install',
+      flags: {
+        version: '0.20.0',
+        dir: '/opt/qualor-engines',
+        fromFile: 'qualor.vsix',
+        caFile: 'ca.pem',
+      },
+    });
+  });
+
+  it('rejects missing/unknown subcommands, stray positionals, and invalid flags', () => {
+    for (const argv of [
+      ['engines'],
+      ['engines', 'remove'],
+      ['engines', 'install', 'extra'],
+      ['engines', 'install', '--version', ''],
+      ['engines', 'install', '--dir', ' '],
+      ['engines', 'install', '--bogus'],
+    ]) {
+      const err = usageError(argv);
+      expect(err.exitCode, argv.join(' ')).toBe(EXIT.USAGE);
+      expect(err.message, argv.join(' ')).not.toContain('unknown command');
+    }
+    expect(parseCommandLine(['engines', 'install', '--help'])).toEqual({ name: 'help' });
+  });
+});
+
+describe('qualor hook init', () => {
+  it('parses claude and openhands init commands', () => {
+    expect(parseCommandLine(['hook', 'init', '--agent', 'claude'])).toEqual({
+      name: 'hook-init',
+      flags: { agent: 'claude', offline: false },
+    });
+    expect(
+      parseCommandLine([
+        'hook',
+        'init',
+        '--agent',
+        'openhands',
+        '--dir',
+        './repo',
+        '--base',
+        'origin/main',
+        '--offline',
+      ]),
+    ).toEqual({
+      name: 'hook-init',
+      flags: {
+        agent: 'openhands',
+        dir: './repo',
+        base: 'origin/main',
+        offline: true,
+      },
+    });
+  });
+
+  it('rejects missing or unknown --agent, invalid subcommands, and positionals', () => {
+    for (const argv of [
+      ['hook'],
+      ['hook', 'remove'],
+      ['hook', 'init'],
+      ['hook', 'init', '--agent', 'cursor'],
+      ['hook', 'init', '--agent', 'claude', 'extra'],
+      ['hook', 'init', '--agent', 'claude', '--dir', ''],
+      ['hook', 'init', '--agent', 'claude', '--base', ''],
+      ['hook', 'init', '--agent', 'claude', '--bogus'],
+    ]) {
+      const err = usageError(argv);
+      expect(err.exitCode, argv.join(' ')).toBe(EXIT.USAGE);
+      expect(err.message, argv.join(' ')).not.toContain('unknown command');
+    }
+    expect(parseCommandLine(['hook', 'init', '--help'])).toEqual({ name: 'help' });
+  });
+});

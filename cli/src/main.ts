@@ -1,10 +1,14 @@
 import { parseCommandLine, USAGE } from './args';
+import { formatClaudeHookOutput, formatOpenhandsHookOutput } from './check/format';
+import { runHookInit } from './check/hooks';
+import { runEnginesInstall } from './check/install-engines';
+import { runCheck } from './check/run';
 import { runFix } from './commands/fix';
 import { runImportSonarqube } from './commands/import-sonarqube';
 import { runUploadSbom } from './commands/upload-sbom';
 import { runValidate } from './commands/validate';
 import { runVersion } from './commands/version';
-import { consumeTokenFdAtStartUp } from './config/token-fd';
+import { consumeTokenFd, consumeTokenFdAtStartUp } from './config/token-fd';
 import { runDotnetAbort } from './dotnet/abort';
 import { runDotnetBegin } from './dotnet/begin';
 import { runDotnetEnd } from './dotnet/end';
@@ -14,7 +18,49 @@ import { createLogger, parseLogLevel, type Logger } from './log';
 import { connectedExtension } from './lsp/connected/extension';
 import { gitProbe } from './lsp/connected/git';
 import { runLsp } from './lsp/run';
+import { maskSecrets, prepareSecrets, redactLongText } from './review/redact';
 import { runScan } from './scan/run';
+
+type HookFormat = 'claude-hook' | 'openhands-hook';
+
+function detectHookFormat(argv: readonly string[]): HookFormat | null {
+  if (argv[0] !== 'check') return null;
+  let detected: HookFormat | null = null;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === undefined || arg === '--') break;
+    if (arg === '--format') {
+      const val = argv[i + 1];
+      if (val === 'claude-hook' || val === 'openhands-hook') {
+        detected = val;
+        i++;
+      } else if (val !== undefined && !val.startsWith('-')) {
+        detected = null;
+        i++;
+      }
+    } else if (arg.startsWith('--format=')) {
+      const val = arg.slice('--format='.length);
+      detected = val === 'claude-hook' || val === 'openhands-hook' ? val : null;
+    }
+  }
+  return detected;
+}
+
+function scrubHookWarning(raw: string, env: CliIO['env']): string {
+  const withoutUsage = raw.replace(/\n\nUsage:[\s\S]*$/, '').trim();
+  const rawSecrets: string[] = [];
+  if (typeof env['QUALOR_TOKEN'] === 'string') rawSecrets.push(env['QUALOR_TOKEN']);
+  try {
+    const fdToken = consumeTokenFd(env);
+    if (fdToken !== null) rawSecrets.push(fdToken);
+  } catch {
+    // Ignore unreadable token descriptor when formatting a fail-open warning.
+  }
+  const masks = prepareSecrets(rawSecrets);
+  const masked = masks.length > 0 ? maskSecrets(withoutUsage, masks).text : withoutUsage;
+  const cleaned = redactLongText(masked).text;
+  return `Qualor check failed (failing open): ${cleaned}`;
+}
 
 async function dispatch(argv: readonly string[], io: CliIO, log: Logger): Promise<ExitCode> {
   const command = parseCommandLine(argv);
@@ -28,6 +74,12 @@ async function dispatch(argv: readonly string[], io: CliIO, log: Logger): Promis
       return runValidate(command, io, log);
     case 'scan':
       return await runScan(command.flags, io, log);
+    case 'check':
+      return await runCheck(command.flags, io, log);
+    case 'engines-install':
+      return await runEnginesInstall(command.flags, io, log);
+    case 'hook-init':
+      return await runHookInit(command.flags, io, log);
     case 'import-sonarqube':
       return await runImportSonarqube(command.flags, io, log);
     case 'upload-sbom':
@@ -60,6 +112,20 @@ export async function main(argv: readonly string[], io: CliIO): Promise<ExitCode
     log = createLogger(parseLogLevel(io.env['QUALOR_LOG_LEVEL']), io.stderr);
     return await dispatch(argv, io, log);
   } catch (err) {
+    const hookFormat = detectHookFormat(argv);
+    if (hookFormat !== null) {
+      const detail = err instanceof Error ? err.message : String(err);
+      const message = scrubHookWarning(detail, io.env);
+      if (err instanceof Error && err.stack !== undefined) log.debug(err.stack);
+      if (hookFormat === 'claude-hook') {
+        const out = formatClaudeHookOutput({ action: 'allow', systemMessage: message });
+        if (out !== '') io.stdout(`${out}\n`);
+      } else {
+        const out = formatOpenhandsHookOutput({ action: 'allow', warning: message });
+        if (out.stderr !== '') io.stderr(out.stderr);
+      }
+      return EXIT.OK;
+    }
     if (err instanceof CliError) {
       log.error(err.message);
       return err.exitCode;

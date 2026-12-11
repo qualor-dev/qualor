@@ -1,7 +1,8 @@
-import { fstatSync, openSync } from 'node:fs';
+import { existsSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { captureIO } from '../test/io';
+import { commitAll, initRepo, SCAN_TEST_ENV } from '../test/git';
 import { useTempDirs, writeTree } from '../test/tmp';
 import { main } from './main';
 import { GRAMMARS } from './parse/grammars';
@@ -142,5 +143,102 @@ describe('main', () => {
     expect(await main(['validate'], c.io)).toBe(0);
     expect(c.stdout()).not.toContain('qlr_pat_should_not_leak');
     expect(c.stderr()).toContain('refers to a secret variable and is not interpolated');
+  });
+
+  describe('qualor check hook fail-open & command dispatch (Review Focus #4)', () => {
+    it('fails open with exit 0 and {"systemMessage":...} on stdout for invalid qualor.yml under claude-hook', async () => {
+      const root = tmp();
+      initRepo(root);
+      writeTree(root, { 'qualor.yml': 'version: 1\n', 'src/a.ts': 'export const a = 1;\n' });
+      commitAll(root, 'init');
+      writeTree(root, { 'qualor.yml': 'version: 2\n' });
+
+      const c = captureIO({
+        cwd: root,
+        env: { ...SCAN_TEST_ENV, QUALOR_TOKEN: 'qlr_pat_secret_123456' },
+      });
+      expect(await main(['check', '--format', 'claude-hook'], c.io)).toBe(0);
+      expect(c.stderr()).toBe('');
+      const parsed = JSON.parse(c.stdout().trim()) as { systemMessage?: string };
+      expect(parsed.systemMessage).toBeDefined();
+      expect(parsed.systemMessage).toContain('version');
+      expect(parsed.systemMessage).not.toContain('qlr_pat_secret_123456');
+    });
+
+    it('fails open with exit 0 and {"systemMessage":...} on bad flags under --format=claude-hook', async () => {
+      const c = captureIO({ cwd: tmp(), env: SCAN_TEST_ENV });
+      expect(await main(['check', '--format=claude-hook', '--no-such-flag'], c.io)).toBe(0);
+      expect(c.stderr()).toBe('');
+      const parsed = JSON.parse(c.stdout().trim()) as { systemMessage?: string };
+      expect(parsed.systemMessage).toContain('--no-such-flag');
+      expect(parsed.systemMessage).not.toContain('Usage:');
+    });
+
+    it('fails open with exit 0 and stderr warning under openhands-hook on invalid qualor.yml', async () => {
+      const root = tmp();
+      initRepo(root);
+      writeTree(root, { 'qualor.yml': 'version: 1\n', 'src/a.ts': 'export const a = 1;\n' });
+      commitAll(root, 'init');
+      writeTree(root, { 'qualor.yml': 'version: 2\n' });
+
+      const c = captureIO({ cwd: root, env: SCAN_TEST_ENV });
+      expect(await main(['check', '--format', 'openhands-hook'], c.io)).toBe(0);
+      expect(c.stdout()).toBe('');
+      expect(c.stderr()).toContain('version');
+    });
+
+    it('fails open on non-git folder in hook mode, while text mode still exits 2', async () => {
+      const nonGit = tmp();
+      const hookCapture = captureIO({ cwd: nonGit, env: SCAN_TEST_ENV });
+      expect(await main(['check', '--format', 'claude-hook'], hookCapture.io)).toBe(0);
+      const parsed = JSON.parse(hookCapture.stdout().trim()) as { systemMessage?: string };
+      expect(parsed.systemMessage).toMatch(/git work tree/i);
+
+      const cliCapture = captureIO({ cwd: nonGit, env: SCAN_TEST_ENV });
+      expect(await main(['check', '--format', 'text'], cliCapture.io)).toBe(2);
+      expect(cliCapture.stderr()).toMatch(/git work tree/i);
+    });
+
+    it('exits 2 on invalid qualor.yml when --format is text', async () => {
+      const root = tmp();
+      initRepo(root);
+      writeTree(root, { 'qualor.yml': 'version: 1\n', 'src/a.ts': 'export const a = 1;\n' });
+      commitAll(root, 'init');
+      writeTree(root, { 'qualor.yml': 'version: 2\n' });
+
+      const c = captureIO({ cwd: root, env: SCAN_TEST_ENV });
+      expect(await main(['check', '--format', 'text'], c.io)).toBe(2);
+      expect(c.stderr()).toContain('version');
+    });
+
+    it('runs zero-change check cleanly via main without hanging on stdin', async () => {
+      const root = tmp();
+      initRepo(root);
+      writeTree(root, { 'a.ts': 'export const x = 1;\n' });
+      commitAll(root, 'init');
+
+      const c = captureIO({ cwd: root, env: SCAN_TEST_ENV });
+      expect(await main(['check', '--format', 'claude-hook'], c.io)).toBe(0);
+      expect(c.stdout()).toBe('');
+    });
+
+    it('dispatches hook init and engines install subcommands', async () => {
+      const dir = tmp();
+      const hookCapture = captureIO({ cwd: dir });
+      expect(await main(['hook', 'init', '--agent', 'claude', '--offline'], hookCapture.io)).toBe(
+        0,
+      );
+      expect(existsSync(path.join(dir, '.claude', 'settings.json'))).toBe(true);
+      expect(readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')).toContain(
+        'qualor check --format claude-hook',
+      );
+
+      const missingVsix = path.join(dir, 'missing.vsix');
+      const installCapture = captureIO({ cwd: dir });
+      expect(
+        await main(['engines', 'install', '--from-file', missingVsix], installCapture.io),
+      ).toBe(2);
+      expect(installCapture.stderr()).toContain('--from-file');
+    });
   });
 });
