@@ -1,0 +1,771 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { captureIO } from '../../test/io';
+import { useTempDirs, writeTree } from '../../test/tmp';
+import { CliError, EXIT } from '../errors';
+import { silentLogger } from '../log';
+import type { ResolvedEngines } from './types';
+import type { CheckFinding, LoopState } from './types';
+import {
+  blockingFingerprintHash,
+  evaluateLoopBreaker,
+  mergeHookConfig,
+  parseHookStdin,
+  runHookInit,
+} from './hooks';
+
+const tmp = useTempDirs();
+
+function makeFinding(over: Partial<CheckFinding> = {}): CheckFinding {
+  return {
+    engine: 'qualor',
+    ruleId: 'js/sql-injection',
+    ruleKey: 'qualor:js/sql-injection',
+    message: 'Untrusted input flows into SQL query.',
+    severity: 'high',
+    kind: 'issue',
+    quality: 'security',
+    scope: 'all',
+    fileKind: 'main',
+    fileLanguage: 'typescript',
+    location: { path: 'src/orders.ts', startLine: 42 },
+    lineHash: '1'.repeat(32),
+    contextHash: '2'.repeat(32),
+    fingerprint: 'a'.repeat(64),
+    helpUri: 'https://github.com/qualor-dev/qualor-rules/blob/main/docs/rules/js/sql-injection.md',
+    cwe: [89],
+    ...over,
+  };
+}
+
+function fakeEngines(overrides: Partial<ResolvedEngines> = {}): ResolvedEngines {
+  return {
+    layout: 'vsix',
+    source: '/opt/qualor-cache',
+    opengrep: '/opt/qualor-cache/engines/opengrep',
+    astGrep: '/opt/qualor-cache/engines/ast-grep',
+    gitleaks: '/opt/qualor-cache/engines/gitleaks',
+    ruff: '/opt/qualor-cache/engines/ruff',
+    sonarjsWorker: null,
+    pmdDir: null,
+    pmdBin: null,
+    goRunner: null,
+    staticcheck: null,
+    rulesDir: '/opt/qualor-cache/rules',
+    node: null,
+    warnings: [],
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('parseHookStdin', () => {
+  it('parses Claude Code Stop payload with session_id, cwd, and stop_hook_active', () => {
+    expect(
+      parseHookStdin(
+        JSON.stringify({
+          session_id: 'sess-123',
+          cwd: '/workspace/app',
+          stop_hook_active: true,
+          hook_event_name: 'Stop',
+        }),
+      ),
+    ).toEqual({
+      session_id: 'sess-123',
+      cwd: '/workspace/app',
+      stop_hook_active: true,
+    });
+  });
+
+  it('parses OpenHands stop payload without stop_hook_active', () => {
+    expect(
+      parseHookStdin(
+        JSON.stringify({
+          session_id: 'oh-456',
+          cwd: '/workspace/app',
+        }),
+      ),
+    ).toEqual({
+      session_id: 'oh-456',
+      cwd: '/workspace/app',
+    });
+  });
+
+  it('returns {} for empty, malformed, or non-object JSON without throwing', () => {
+    expect(parseHookStdin('')).toEqual({});
+    expect(parseHookStdin('   \n\t  ')).toEqual({});
+    expect(parseHookStdin('{not valid json')).toEqual({});
+    expect(parseHookStdin('null')).toEqual({});
+    expect(parseHookStdin('[]')).toEqual({});
+    expect(parseHookStdin('"hello"')).toEqual({});
+    expect(
+      parseHookStdin(JSON.stringify({ session_id: '', cwd: 42, stop_hook_active: 'true' })),
+    ).toEqual({});
+  });
+});
+
+describe('blockingFingerprintHash', () => {
+  it('produces an order-independent SHA-256 hex digest sensitive to ruleKey, path, and fingerprint', () => {
+    const a = makeFinding({
+      ruleKey: 'qualor:js/a',
+      location: { path: 'src/a.ts', startLine: 1 },
+      fingerprint: '1'.repeat(64),
+    });
+    const b = makeFinding({
+      ruleKey: 'guard:test-skipped',
+      location: null,
+      fingerprint: '2'.repeat(64),
+    });
+
+    const h1 = blockingFingerprintHash([a, b]);
+    const h2 = blockingFingerprintHash([b, a]);
+    expect(h1).toMatch(/^[0-9a-f]{64}$/);
+    expect(h2).toBe(h1);
+
+    const changedRule = blockingFingerprintHash([{ ...a, ruleKey: 'qualor:js/other' }, b]);
+    const changedPath = blockingFingerprintHash([
+      { ...a, location: { path: 'src/other.ts', startLine: 1 } },
+      b,
+    ]);
+    const changedFp = blockingFingerprintHash([{ ...a, fingerprint: '9'.repeat(64) }, b]);
+    expect(changedRule).not.toBe(h1);
+    expect(changedPath).not.toBe(h1);
+    expect(changedFp).not.toBe(h1);
+  });
+});
+
+describe('evaluateLoopBreaker', () => {
+  const findingA = makeFinding({ ruleKey: 'qualor:js/a', fingerprint: 'a'.repeat(64) });
+  const findingB = makeFinding({ ruleKey: 'qualor:js/b', fingerprint: 'b'.repeat(64) });
+  const findingC = makeFinding({ ruleKey: 'qualor:js/c', fingerprint: 'c'.repeat(64) });
+
+  it('clears existing state and returns clean when blocking findings are empty', () => {
+    const root = tmp();
+    const stateDir = tmp();
+    const first = evaluateLoopBreaker({
+      format: 'claude-hook',
+      root,
+      stdin: { session_id: 's1', stop_hook_active: false },
+      blocking: [findingA],
+      maxRetries: 2,
+      stateDir,
+      now: () => 1_000,
+    });
+    expect(first).toEqual({ action: 'block', attempts: 1 });
+
+    const filesBefore = path.join(stateDir);
+    expect(existsSync(filesBefore)).toBe(true);
+
+    const clean = evaluateLoopBreaker({
+      format: 'claude-hook',
+      root,
+      stdin: { session_id: 's1', stop_hook_active: true },
+      blocking: [],
+      maxRetries: 2,
+      stateDir,
+      now: () => 2_000,
+    });
+    expect(clean).toEqual({ action: 'allow', attempts: 0, stopReason: 'clean' });
+
+    const remaining = evaluateLoopBreaker({
+      format: 'claude-hook',
+      root,
+      stdin: { session_id: 's1', stop_hook_active: true },
+      blocking: [findingA],
+      maxRetries: 2,
+      stateDir,
+      now: () => 3_000,
+    });
+    // Prior state was deleted on clean, so this starts at attempt 1 rather than hitting no_progress.
+    expect(remaining).toEqual({ action: 'block', attempts: 1 });
+  });
+
+  it('never blocks and clears state when maxRetries is 0 (warn_only)', () => {
+    const root = tmp();
+    const stateDir = tmp();
+    evaluateLoopBreaker({
+      format: 'openhands-hook',
+      root,
+      stdin: { session_id: 's-warn' },
+      blocking: [findingA],
+      maxRetries: 2,
+      stateDir,
+      now: () => 1_000,
+    });
+
+    const res = evaluateLoopBreaker({
+      format: 'openhands-hook',
+      root,
+      stdin: { session_id: 's-warn' },
+      blocking: [findingA],
+      maxRetries: 0,
+      stateDir,
+      now: () => 2_000,
+    });
+    expect(res).toEqual({ action: 'allow', attempts: 0, stopReason: 'warn_only' });
+  });
+
+  it('enforces maxRetries and stall detection in claude-hook and resets retries on stop_hook_active: false (Review Focus #4)', () => {
+    const root = tmp();
+    const stateDir = tmp();
+    const session = 'claude-sess-1';
+
+    // Max retries path: Turn 1 (false, A) -> block 1; Turn 2 (true, B) -> block 2; Turn 3 (true, C) -> allow (max_retries)
+    expect(
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: session, stop_hook_active: false },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => 1_000,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+
+    expect(
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: session, stop_hook_active: true },
+        blocking: [findingB],
+        maxRetries: 2,
+        stateDir,
+        now: () => 2_000,
+      }),
+    ).toEqual({ action: 'block', attempts: 2 });
+
+    expect(
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: session, stop_hook_active: true },
+        blocking: [findingC],
+        maxRetries: 2,
+        stateDir,
+        now: () => 3_000,
+      }),
+    ).toEqual({ action: 'allow', attempts: 2, stopReason: 'max_retries' });
+
+    // Stall detection: Turn 1 (false, A) -> block 1; Turn 2 (true, identical A) -> allow (no_progress)
+    expect(
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: session, stop_hook_active: false },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => 4_000,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+
+    expect(
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: session, stop_hook_active: true },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => 5_000,
+      }),
+    ).toEqual({ action: 'allow', attempts: 1, stopReason: 'no_progress' });
+
+    // Review Focus #4: New user turn (stop_hook_active: false) resets retries even for identical A.
+    expect(
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: session, stop_hook_active: false },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => 6_000,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+
+    expect(
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: session, stop_hook_active: false },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => 7_000,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+  });
+
+  it('stops blocking on turn 2 for identical findings in openhands-hook and enforces maxRetries and 15-min sessionless TTL (Review Focus #4)', () => {
+    const root = tmp();
+    const stateDir = tmp();
+
+    // Stall on turn 2 without stop_hook_active
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: { session_id: 'oh-stall' },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => 10_000,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: { session_id: 'oh-stall' },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => 11_000,
+      }),
+    ).toEqual({ action: 'allow', attempts: 1, stopReason: 'no_progress' });
+
+    // Progress path up to maxRetries: A -> B -> C
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: { session_id: 'oh-progress' },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => 20_000,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: { session_id: 'oh-progress' },
+        blocking: [findingB],
+        maxRetries: 2,
+        stateDir,
+        now: () => 21_000,
+      }),
+    ).toEqual({ action: 'block', attempts: 2 });
+
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: { session_id: 'oh-progress' },
+        blocking: [findingC],
+        maxRetries: 2,
+        stateDir,
+        now: () => 22_000,
+      }),
+    ).toEqual({ action: 'allow', attempts: 2, stopReason: 'max_retries' });
+
+    // Sessionless 15-minute TTL expiry
+    const t0 = 1_000_000;
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: {},
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => t0,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+
+    // After > 15 minutes without session_id, prior state has expired cleanly -> blocks at attempts: 1
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: {},
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir,
+        now: () => t0 + 15 * 60 * 1000 + 1,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+  });
+
+  it('expires session-scoped state after 24 hours and writes only { attempts, lastFingerprintHash, updatedAt } with 0o600 mode', () => {
+    const root = tmp();
+    const stateDir = tmp();
+    const t0 = 5_000_000;
+    const secretMsg = ['gh', 'p_', 'x9Y8'.repeat(9)].join('');
+    const secretFinding = makeFinding({
+      message: `Secret ${secretMsg} leaked`,
+      location: { path: 'src/very/secret/path.ts', startLine: 9 },
+    });
+
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: { session_id: 'sess-24h' },
+        blocking: [secretFinding],
+        maxRetries: 2,
+        stateDir,
+        now: () => t0,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+
+    const files = readdirSync(stateDir).filter((f) => f.endsWith('.json'));
+    expect(files).toHaveLength(1);
+    const statePath = path.join(stateDir, files[0]!);
+    const rawText = readFileSync(statePath, 'utf8');
+    expect(rawText).not.toContain(secretMsg);
+    expect(rawText).not.toContain('src/very/secret/path.ts');
+    expect(rawText).not.toContain(root);
+
+    const parsed = JSON.parse(rawText) as LoopState;
+    expect(Object.keys(parsed).sort()).toEqual(['attempts', 'lastFingerprintHash', 'updatedAt']);
+    expect(parsed.attempts).toBe(1);
+    expect(parsed.lastFingerprintHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(parsed.updatedAt).toBe(t0);
+
+    if (process.platform !== 'win32') {
+      expect(statSync(statePath).mode & 0o777).toBe(0o600);
+    }
+
+    // Still active at 23 hours: identical finding triggers no_progress
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: { session_id: 'sess-24h' },
+        blocking: [secretFinding],
+        maxRetries: 2,
+        stateDir,
+        now: () => t0 + 23 * 60 * 60 * 1000,
+      }),
+    ).toEqual({ action: 'allow', attempts: 1, stopReason: 'no_progress' });
+
+    // Write again at t0, then advance past 24 hours -> expired cleanly
+    evaluateLoopBreaker({
+      format: 'openhands-hook',
+      root,
+      stdin: { session_id: 'sess-24h' },
+      blocking: [secretFinding],
+      maxRetries: 2,
+      stateDir,
+      now: () => t0,
+    });
+    expect(
+      evaluateLoopBreaker({
+        format: 'openhands-hook',
+        root,
+        stdin: { session_id: 'sess-24h' },
+        blocking: [secretFinding],
+        maxRetries: 2,
+        stateDir,
+        now: () => t0 + 24 * 60 * 60 * 1000 + 1,
+      }),
+    ).toEqual({ action: 'block', attempts: 1 });
+  });
+
+  it('opportunistically prunes state files older than 24 h while preserving fresh ones', () => {
+    const root = tmp();
+    const stateDir = tmp();
+    mkdirSync(stateDir, { recursive: true });
+    const oldFile = path.join(stateDir, `${'0'.repeat(64)}.json`);
+    const freshFile = path.join(stateDir, `${'1'.repeat(64)}.json`);
+    const nowMs = Date.now();
+    writeFileSync(
+      oldFile,
+      JSON.stringify({
+        attempts: 1,
+        lastFingerprintHash: 'a'.repeat(64),
+        updatedAt: nowMs - 90_000_000,
+      }),
+    );
+    writeFileSync(
+      freshFile,
+      JSON.stringify({ attempts: 1, lastFingerprintHash: 'b'.repeat(64), updatedAt: nowMs }),
+    );
+    const oldSec = (nowMs - 25 * 60 * 60 * 1000) / 1000;
+    utimesSync(oldFile, oldSec, oldSec);
+
+    evaluateLoopBreaker({
+      format: 'claude-hook',
+      root,
+      stdin: { session_id: 'active', stop_hook_active: false },
+      blocking: [],
+      maxRetries: 2,
+      stateDir,
+      now: () => nowMs,
+    });
+
+    expect(existsSync(oldFile)).toBe(false);
+    expect(existsSync(freshFile)).toBe(true);
+  });
+
+  it('recovers cleanly from a corrupt state file without throwing', () => {
+    const root = tmp();
+    const stateDir = tmp();
+    const first = evaluateLoopBreaker({
+      format: 'claude-hook',
+      root,
+      stdin: { session_id: 'corrupt-test', stop_hook_active: false },
+      blocking: [findingA],
+      maxRetries: 2,
+      stateDir,
+      now: () => 1_000,
+    });
+    expect(first).toEqual({ action: 'block', attempts: 1 });
+
+    // Corrupt all JSON state files in stateDir
+    for (const entry of readdirSync(stateDir).filter((f) => f.endsWith('.json'))) {
+      writeFileSync(path.join(stateDir, entry), '{corrupt');
+    }
+
+    const afterCorrupt = evaluateLoopBreaker({
+      format: 'claude-hook',
+      root,
+      stdin: { session_id: 'corrupt-test', stop_hook_active: true },
+      blocking: [findingA],
+      maxRetries: 2,
+      stateDir,
+      now: () => 2_000,
+    });
+    expect(afterCorrupt).toEqual({ action: 'block', attempts: 1 });
+  });
+});
+
+describe('mergeHookConfig', () => {
+  it('creates fresh Claude Code and OpenHands hook configs with timeout 180 and optional --base', () => {
+    const claude = mergeHookConfig('claude', null);
+    expect(claude.changed).toBe(true);
+    expect(JSON.parse(claude.json)).toEqual({
+      hooks: {
+        Stop: [
+          {
+            hooks: [
+              {
+                type: 'command',
+                command: 'qualor check --format claude-hook',
+                timeout: 180,
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const openhands = mergeHookConfig('openhands', null, { base: 'origin/main' });
+    expect(openhands.changed).toBe(true);
+    expect(JSON.parse(openhands.json)).toEqual({
+      stop: [
+        {
+          matcher: '*',
+          hooks: [
+            {
+              type: 'command',
+              command: 'qualor check --format openhands-hook --base origin/main',
+              timeout: 180,
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('preserves unrelated keys and existing hooks and is idempotent on repeated calls', () => {
+    const existingClaude = JSON.stringify(
+      {
+        permissions: { allow: ['Bash(git status)'] },
+        hooks: {
+          PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo pre' }] }],
+          Stop: [{ hooks: [{ type: 'command', command: 'echo custom-stop' }] }],
+        },
+      },
+      null,
+      2,
+    );
+
+    const first = mergeHookConfig('claude', existingClaude);
+    expect(first.changed).toBe(true);
+    const parsed = JSON.parse(first.json) as {
+      permissions: { allow: string[] };
+      hooks: { PreToolUse: unknown[]; Stop: Array<{ hooks: Array<{ command: string }> }> };
+    };
+    expect(parsed.permissions).toEqual({ allow: ['Bash(git status)'] });
+    expect(parsed.hooks.PreToolUse).toHaveLength(1);
+    expect(parsed.hooks.Stop).toHaveLength(2);
+    expect(parsed.hooks.Stop[0]!.hooks[0]!.command).toBe('echo custom-stop');
+    expect(parsed.hooks.Stop[1]!.hooks[0]!.command).toBe('qualor check --format claude-hook');
+
+    const second = mergeHookConfig('claude', first.json);
+    expect(second.changed).toBe(false);
+    expect(second.json).toBe(first.json);
+
+    const existingOh = JSON.stringify({
+      pre_tool_use: [{ matcher: '*', hooks: [{ type: 'command', command: 'echo pre' }] }],
+      stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'echo oh-stop' }] }],
+    });
+    const ohFirst = mergeHookConfig('openhands', existingOh);
+    expect(ohFirst.changed).toBe(true);
+    const ohParsed = JSON.parse(ohFirst.json) as {
+      pre_tool_use: unknown[];
+      stop: Array<{ hooks: Array<{ command: string }> }>;
+    };
+    expect(ohParsed.pre_tool_use).toHaveLength(1);
+    expect(ohParsed.stop).toHaveLength(2);
+    const ohSecond = mergeHookConfig('openhands', ohFirst.json);
+    expect(ohSecond.changed).toBe(false);
+    expect(ohSecond.json).toBe(ohFirst.json);
+
+    // Updating --base replaces the Qualor command in-place without adding a duplicate entry
+    const claudeWithBase = mergeHookConfig('claude', first.json, { base: 'origin/main' });
+    expect(claudeWithBase.changed).toBe(true);
+    const updatedClaude = JSON.parse(claudeWithBase.json) as {
+      hooks: { Stop: Array<{ hooks: Array<{ command: string }> }> };
+    };
+    expect(updatedClaude.hooks.Stop).toHaveLength(2);
+    expect(updatedClaude.hooks.Stop[1]!.hooks[0]!.command).toBe(
+      'qualor check --format claude-hook --base origin/main',
+    );
+  });
+
+  it('throws CliError(EXIT.USAGE) on malformed JSON or invalid hook container types', () => {
+    for (const bad of ['{broken', '', '[]', '"text"', '{"hooks": []}', '{"hooks": {"Stop": {}}}']) {
+      let caught: unknown;
+      try {
+        mergeHookConfig('claude', bad);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(CliError);
+      expect((caught as CliError).exitCode).toBe(EXIT.USAGE);
+    }
+
+    for (const badOh of ['{broken', '{"stop": "bad"}']) {
+      let caught: unknown;
+      try {
+        mergeHookConfig('openhands', badOh);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(CliError);
+      expect((caught as CliError).exitCode).toBe(EXIT.USAGE);
+    }
+  });
+
+  it('rejects unsafe --base values that could inject shell commands or git flags', () => {
+    for (const badBase of [
+      '',
+      '   ',
+      '-evil',
+      '--upload-pack=sh',
+      'main;rm -rf /',
+      'main&&whoami',
+      'main|cat',
+      '$(whoami)',
+      '`id`',
+      'main\necho hi',
+      'main branch',
+      'a..b',
+    ]) {
+      let caught: unknown;
+      try {
+        mergeHookConfig('claude', null, { base: badBase });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught, `expected CliError for ${JSON.stringify(badBase)}`).toBeInstanceOf(CliError);
+      expect((caught as CliError).exitCode).toBe(EXIT.USAGE);
+    }
+  });
+});
+
+describe('runHookInit', () => {
+  it('writes .claude/settings.json atomically and warms engines unless --offline', async () => {
+    const dir = tmp();
+    const discoverMock = vi.fn(async () => fakeEngines());
+    const c1 = captureIO({ cwd: dir, env: {} });
+
+    const code1 = await runHookInit({ agent: 'claude', offline: false }, c1.io, silentLogger, {
+      discoverEngines: discoverMock,
+    });
+    expect(code1).toBe(EXIT.OK);
+    expect(discoverMock).toHaveBeenCalledTimes(1);
+    const settingsPath = path.join(dir, '.claude', 'settings.json');
+    expect(existsSync(settingsPath)).toBe(true);
+    expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toMatchObject({
+      hooks: {
+        Stop: [
+          {
+            hooks: [
+              { type: 'command', command: 'qualor check --format claude-hook', timeout: 180 },
+            ],
+          },
+        ],
+      },
+    });
+
+    // Second run with --offline is idempotent and skips discoverEngines
+    const c2 = captureIO({ cwd: dir, env: {} });
+    const code2 = await runHookInit({ agent: 'claude', offline: true }, c2.io, silentLogger, {
+      discoverEngines: discoverMock,
+    });
+    expect(code2).toBe(EXIT.OK);
+    expect(discoverMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes .openhands/hooks.json into --dir with --base and refuses corrupt existing config', async () => {
+    const dir = tmp();
+    const c1 = captureIO({ cwd: tmp(), env: {} });
+    const code1 = await runHookInit(
+      { agent: 'openhands', dir, base: 'main', offline: true },
+      c1.io,
+      silentLogger,
+    );
+    expect(code1).toBe(EXIT.OK);
+    const hooksPath = path.join(dir, '.openhands', 'hooks.json');
+    expect(JSON.parse(readFileSync(hooksPath, 'utf8'))).toEqual({
+      stop: [
+        {
+          matcher: '*',
+          hooks: [
+            {
+              type: 'command',
+              command: 'qualor check --format openhands-hook --base main',
+              timeout: 180,
+            },
+          ],
+        },
+      ],
+    });
+
+    const corruptDir = tmp();
+    writeTree(corruptDir, { '.claude/settings.json': '{not json' });
+    const corruptIo = captureIO({ cwd: corruptDir, env: {} });
+    await expect(
+      runHookInit({ agent: 'claude', offline: true }, corruptIo.io, silentLogger),
+    ).rejects.toMatchObject({ exitCode: EXIT.USAGE });
+    expect(readFileSync(path.join(corruptDir, '.claude', 'settings.json'), 'utf8')).toBe(
+      '{not json',
+    );
+
+    if (process.platform !== 'win32') {
+      chmodSync(hooksPath, 0o644);
+    }
+  });
+});
