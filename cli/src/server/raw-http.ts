@@ -308,12 +308,22 @@ function connectError(err: unknown): RawHttpError {
   );
 }
 
+export interface ConnectionOptions {
+  url: URL;
+  ca?: string[];
+  timeoutMs: number;
+  env?: Readonly<Record<string, string | undefined>>;
+}
+
 /**
  * The connection to the origin, ready for the request head: direct, or through a `CONNECT`
  * tunnel (V9), with TLS for `https`. Connecting, the proxy's answer and the TLS handshake must
  * all complete within `timeoutMs` (a proxy that never answers or trickles cannot hold the CLI).
  */
-function open(r: RawRequest, proxy: URL | null): Promise<net.Socket> {
+function open(
+  r: Pick<RawRequest, 'url' | 'ca' | 'timeoutMs'>,
+  proxy: URL | null,
+): Promise<net.Socket> {
   const originHost = hostOf(r.url);
   const tlsOptions = {
     // SNI only for names (RFC 6066); an IP address is checked against the certificate's IP SANs.
@@ -445,6 +455,18 @@ function open(r: RawRequest, proxy: URL | null): Promise<net.Socket> {
       done(connectError(err));
     }
   });
+}
+
+/**
+ * Opens a TCP or TLS socket to `o.url`, honouring `HTTP(S)_PROXY` / `NO_PROXY` via `CONNECT`
+ * tunneling (ruling V9).
+ */
+export async function openConnection(o: ConnectionOptions): Promise<net.Socket> {
+  if (o.url.protocol !== 'http:' && o.url.protocol !== 'https:') {
+    throw new RawHttpError(`unsupported protocol (${o.url.protocol})`);
+  }
+  const proxy = proxyFor(o.url, o.env ?? process.env);
+  return open(o, proxy);
 }
 
 /**
