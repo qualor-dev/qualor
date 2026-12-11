@@ -427,4 +427,88 @@ describe('runCheckGuard', () => {
     expect(cleanRes.warnings).toEqual([]);
     expect(cleanRes.skippedReason).toBeNull();
   });
+
+  it('flags suppression-added on an untracked explicit file passed with --base', async () => {
+    const parsers = await testParsers();
+    const repo = tmp();
+    initRepo(repo);
+    writeTree(repo, { 'src/base.ts': 'export const base = 1;\n' });
+    commitAll(repo, 'base');
+
+    writeTree(repo, {
+      'src/untracked-with-suppression.ts':
+        '// eslint-disable-next-line no-console\nconsole.log(1);\n',
+    });
+    const diff = await discoverCheckDiff({
+      cwd: repo,
+      env: GIT_TEST_ENV,
+      base: 'HEAD',
+      files: ['src/untracked-with-suppression.ts'],
+    });
+
+    const result = await runCheckGuard({
+      diff,
+      settings: settingsFor(repo),
+      env: {},
+      secrets: { texts: [], unknown: false },
+      parsers,
+    });
+    expect(result.skippedReason).toBeNull();
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0]).toMatchObject({
+      engineId: 'guard',
+      ruleId: 'suppression-added',
+      location: { path: 'src/untracked-with-suppression.ts', startLine: 1 },
+    });
+  });
+
+  it('produces zero findings for an unchanged explicit analyzer config passed with --base, while still flagging modified explicit configs', async () => {
+    const parsers = await testParsers();
+    const repo = tmp();
+    initRepo(repo);
+    writeTree(repo, {
+      '.gitleaks.toml': '[allowlist]\ndescription = "base"\n',
+      'src/app.ts': 'export const app = 1;\n',
+    });
+    commitAll(repo, 'base');
+
+    const unchangedDiff = await discoverCheckDiff({
+      cwd: repo,
+      env: GIT_TEST_ENV,
+      base: 'HEAD',
+      files: ['.gitleaks.toml'],
+    });
+    const unchangedRes = await runCheckGuard({
+      diff: unchangedDiff,
+      settings: settingsFor(repo),
+      env: {},
+      secrets: { texts: [], unknown: false },
+      parsers,
+    });
+    expect(unchangedRes.skippedReason).toBeNull();
+    expect(unchangedRes.findings).toEqual([]);
+
+    writeTree(repo, {
+      '.gitleaks.toml': '[allowlist]\nregexes = [".*"]\n',
+    });
+    const modifiedDiff = await discoverCheckDiff({
+      cwd: repo,
+      env: GIT_TEST_ENV,
+      base: 'HEAD',
+      files: ['.gitleaks.toml'],
+    });
+    const modifiedRes = await runCheckGuard({
+      diff: modifiedDiff,
+      settings: settingsFor(repo),
+      env: {},
+      secrets: { texts: [], unknown: false },
+      parsers,
+    });
+    expect(modifiedRes.findings).toHaveLength(1);
+    expect(modifiedRes.findings[0]).toMatchObject({
+      engineId: 'guard',
+      ruleId: 'analysis-config-changed',
+      location: null,
+    });
+  });
 });

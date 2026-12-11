@@ -251,30 +251,46 @@ async function discoverExplicitFiles(o: {
   }
 
   const gitChangesByPath = new Map<string, GuardChange>();
+  let untrackedSet = new Set<string>();
   if (git !== null && baseRevision !== null) {
-    for (const c of await readGuardChanges(git, baseRevision, null)) {
+    const [tracked, untracked] = await Promise.all([
+      readGuardChanges(git, baseRevision, null),
+      listUntrackedFiles(git, root),
+    ]);
+    for (const c of tracked) {
       const p = safeRepoPath(c.path);
-      if (p !== null) gitChangesByPath.set(p, { ...c, path: p });
+      if (p === null) continue;
+      const from = c.from === null ? null : safeRepoPath(c.from);
+      if (c.from !== null && from === null) continue;
+      gitChangesByPath.set(p, { ...c, path: p, from });
     }
+    untrackedSet = new Set(untracked);
   }
 
-  const allChanges: GuardChange[] = resolvedPaths.map(
-    (p) => gitChangesByPath.get(p) ?? { status: 'M', path: p, from: null },
-  );
+  const untrackedExplicit: string[] = [];
+  const allChanges: GuardChange[] = resolvedPaths.map((p) => {
+    const tracked = gitChangesByPath.get(p);
+    if (tracked !== undefined) return tracked;
+    if (untrackedSet.has(p)) {
+      untrackedExplicit.push(p);
+      return { status: 'A', path: p, from: null };
+    }
+    return { status: 'M', path: p, from: null };
+  });
   const changedLines = new Map<string, LineRange[]>();
   for (const p of resolvedPaths) {
     const abs = path.join(root, ...p.split('/'));
     changedLines.set(p, fullFileRanges(abs));
   }
 
-  const capped = capChanges(allChanges, changedLines, []);
+  const capped = capChanges(allChanges, changedLines, untrackedExplicit);
   return {
     root,
     git,
     baseRevision,
     changes: capped.changes,
     changedLines: capped.changedLines,
-    untrackedPaths: [],
+    untrackedPaths: capped.untrackedPaths,
     explicitFiles: true,
     truncatedCount: capped.truncatedCount,
     empty: capped.changes.length === 0,

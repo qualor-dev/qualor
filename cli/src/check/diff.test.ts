@@ -276,15 +276,23 @@ describe('discoverCheckDiff', () => {
     expect(diff.changedLines.has('src/dirty.ts')).toBe(false);
     expect(diff.untrackedPaths).toEqual([]);
 
-    // Explicit files WITH --base inside a git repo resolves baseRevision so guard can run
+    // Explicit files WITH --base inside a git repo resolves baseRevision so guard can run,
+    // and classifies untracked explicit files as status 'A' in changes & untrackedPaths.
+    writeTree(repo, { 'src/brand-new.ts': 'a\nb\n' });
     const withBase = await discoverCheckDiff({
       cwd: repo,
       env: GIT_TEST_ENV,
       base: 'HEAD',
-      files: ['src/target.ts'],
+      files: ['src/target.ts', 'src/brand-new.ts'],
     });
     expect(withBase.explicitFiles).toBe(true);
     expect(withBase.baseRevision).toBe(head);
+    expect(withBase.untrackedPaths).toEqual(['src/brand-new.ts']);
+    expect(withBase.changes).toEqual([
+      { status: 'A', path: 'src/brand-new.ts', from: null },
+      { status: 'M', path: 'src/target.ts', from: null },
+    ]);
+    expect(withBase.changedLines.get('src/brand-new.ts')).toEqual([[1, 2]]);
 
     // Reject path traversal and absolute path outside root
     await expect(

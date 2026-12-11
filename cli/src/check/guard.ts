@@ -1,6 +1,6 @@
 import { closeSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { NormalizeWarning, ReportFinding } from '@qualor/shared';
+import { normalizeRepoPath, type NormalizeWarning, type ReportFinding } from '@qualor/shared';
 import { staysInside, within } from '../analyzers/binary';
 import { readsEslintrc } from '../analyzers/eslint';
 import { gitleaksRepoFiles } from '../analyzers/gitleaks';
@@ -19,7 +19,13 @@ import {
   type AnalyzerId,
 } from '../guard/analysis-config';
 import { guardConfigs, repoConfigPath, type GuardConfigs } from '../guard/config';
-import { readTextsAt, readWorkingText, regularFilesAt, removalHunks } from '../guard/git';
+import {
+  readGuardChanges,
+  readTextsAt,
+  readWorkingText,
+  regularFilesAt,
+  removalHunks,
+} from '../guard/git';
 import { guardFindings, maskGuardFindings, type GuardSides } from '../guard/pass';
 import { isUnreadable, NO_TEXT, textOrNull, textsOf, type GuardChange } from '../guard/types';
 import { silentLogger } from '../log';
@@ -207,6 +213,39 @@ function mergeChangesWithUntracked(diff: CheckDiff): GuardChange[] {
   return extra.length === 0 ? [...diff.changes] : [...diff.changes, ...extra];
 }
 
+function normalizeChange(c: GuardChange): GuardChange | null {
+  try {
+    const p = normalizeRepoPath(c.path);
+    const from = c.from === null ? null : normalizeRepoPath(c.from);
+    return { ...c, path: p, from };
+  } catch {
+    return null;
+  }
+}
+
+async function resolveGuardChanges(diff: CheckDiff): Promise<GuardChange[]> {
+  if (!diff.explicitFiles || diff.git === null || diff.baseRevision === null) {
+    return mergeChangesWithUntracked(diff);
+  }
+  const explicitPaths = new Set(diff.changes.map((c) => c.path));
+  const tracked = await readGuardChanges(diff.git, diff.baseRevision, null);
+  const out: GuardChange[] = [];
+  const seen = new Set<string>();
+  for (const raw of tracked) {
+    const c = normalizeChange(raw);
+    if (c === null || !explicitPaths.has(c.path)) continue;
+    out.push(c);
+    seen.add(c.path);
+  }
+  for (const p of diff.untrackedPaths) {
+    if (explicitPaths.has(p) && !seen.has(p)) {
+      seen.add(p);
+      out.push({ status: 'A', path: p, from: null });
+    }
+  }
+  return out;
+}
+
 function scopedChangedFiles(
   root: string,
   changes: readonly GuardChange[],
@@ -247,9 +286,9 @@ export async function runCheckGuard(o: {
       durationMs: 0,
     };
   }
-  const changes = mergeChangesWithUntracked(diff);
+  const changes = await resolveGuardChanges(diff);
   if (diff.empty || changes.length === 0) {
-    return { findings: [], warnings: [], skippedReason: null, durationMs: 0 };
+    return { findings: [], warnings: [], skippedReason: null, durationMs: elapsed(started) };
   }
 
   const { root, git, baseRevision } = diff;
