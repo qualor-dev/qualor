@@ -163,6 +163,90 @@ PMD, staticcheck and go vet run when a file is opened or saved, not while you ty
 It exits 0 after the editor's `shutdown` and `exit`, 1 when the editor goes away without them, and
 2 on a usage error.
 
+## `qualor check`
+
+```text
+qualor check [--base REF] [--format text|json|claude-hook|openhands-hook]
+             [--min-severity info|low|medium|high|blocker] [--all-lines]
+             [--no-guard] [--max-retries N] [--timeout SECONDS]
+             [--engines-dir DIR] [--rules-dir DIR] [--node FILE] [--offline]
+             [--config PATH] [--project-key KEY]
+             [--server-url URL] [--token-file PATH] [--ca-file PATH]
+             [--require-server] [FILE...]
+```
+
+Checks uncommitted changes (staged, unstaged, and untracked files) locally for security, code
+quality, secret, and test-protection issues, and optionally filters against your Qualor server. See
+[Coding agent hooks](./agent-hooks.md) for setup, engines, loop protection, and connected mode.
+
+| Option | Meaning |
+| --- | --- |
+| `--base REF` | Compare working tree against `REF` (merge base with `HEAD`; default `HEAD`) |
+| `--format FORMAT` | Output format: `text` (default), `json`, `claude-hook`, or `openhands-hook` |
+| `--min-severity LEVEL` | Minimum blocking severity for non-guard issues: `info` (default), `low`, `medium`, `high`, or `blocker` |
+| `--all-lines` | Include findings outside changed lines |
+| `--no-guard` | Skip [test protection](./test-protection.md) (`guard`) |
+| `--max-retries N` | Maximum consecutive hook blocks before allowing (`0`–`10`, default `2`; `0` warns only) |
+| `--timeout SECONDS` | Timeout in seconds (`5`–`300`; default `45` in hook formats, `120` in `text`/`json`) |
+| `--engines-dir DIR` | Absolute directory outside the repo holding local engines (`QUALOR_ENGINES_DIR`) |
+| `--rules-dir DIR` | Absolute directory outside the repo holding Qualor's rules (`QUALOR_RULES_DIR`) |
+| `--node FILE` | Absolute path outside the repo to Node for `sonarjs` and Go checks |
+| `--offline` | Skip first-run engine download (`QUALOR_OFFLINE=1`) |
+| `--config PATH` | Config file (default `qualor.yml` at the repository root, or `QUALOR_CONFIG`) |
+| `--project-key KEY` | Project key for connected mode (overrides `QUALOR_PROJECT_KEY` and `qualor.yml`) |
+| `--server-url URL` | Server URL for connected mode (overrides `QUALOR_URL`; `qualor.yml` is ignored) |
+| `--token-file PATH` | Read personal (`qlr_pat_*`) or organisation (`qlr_org_*`) token from a file |
+| `--ca-file PATH` | PEM CA bundle for server calls and downloads (`QUALOR_CA_FILE`; `qualor.yml` is ignored) |
+| `--require-server` | Fail `text` or `json` instead of falling back locally if connected mode fails |
+| `FILE...` | Explicit file paths inside the repo to check in full instead of git diff discovery |
+
+In `text` and `json` formats, `qualor check` exits `0` when clean, `1` when blocking issues exist,
+`2` on usage or configuration errors, and `4` or `5` on server or authentication errors with
+`--require-server`. Under `claude-hook`, it always exits `0` (empty stdout when clean,
+`{"decision":"block","reason":...}` when blocking, `{"systemMessage":...}` on notices or errors).
+Under `openhands-hook`, it exits `0` when clean or on fail-open warnings (stderr), and `2` with
+`{"decision":"deny","reason":...}` on stdout when blocking.
+
+## `qualor engines install`
+
+```text
+qualor engines install [--version VERSION] [--dir DIR] [--from-file VSIX] [--ca-file PATH]
+```
+
+Downloads, Cosign-verifies, and extracts the local analyzer engines and rules pack for
+`qualor check` into the user cache (or installs offline from `--from-file`). See
+[Offline and air-gapped setup](./agent-hooks.md#offline-and-air-gapped-setup).
+
+| Option | Meaning |
+| --- | --- |
+| `--version VERSION` | Release version to install (default: the CLI's version) |
+| `--dir DIR` | Destination directory (default: the OS user cache for that version) |
+| `--from-file VSIX` | Install offline from a verified `qualor-vscode-<version>-<target>.vsix` file |
+| `--ca-file PATH` | PEM CA bundle for the HTTPS download (overrides `QUALOR_CA_FILE`) |
+
+Exits `0` when installed or already present, `2` on invalid flags or an unreadable `--from-file`,
+`3` if verification or extraction fails, and `4` on a download error.
+
+## `qualor hook init`
+
+```text
+qualor hook init --agent claude|openhands [--dir PATH] [--base REF] [--offline]
+```
+
+Idempotently writes or updates Qualor's Stop hook in `.claude/settings.json` (`claude`) or
+`.openhands/hooks.json` (`openhands`) while keeping existing configuration. See
+[Coding agent hooks](./agent-hooks.md#quick-start).
+
+| Option | Meaning |
+| --- | --- |
+| `--agent AGENT` | Required: `claude` or `openhands` |
+| `--dir PATH` | Target repository directory (default: current directory) |
+| `--base REF` | Pass `--base REF` in the generated `qualor check` hook command |
+| `--offline` | Write the hook configuration without downloading engines |
+
+Exits `0` when configured or already up to date, and `2` on invalid flags, a missing directory, or
+invalid existing JSON.
+
 ## Exit codes
 
 | Code | Meaning | What to do |

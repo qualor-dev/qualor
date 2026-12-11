@@ -6,6 +6,21 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `qualor check`: fast local security, code quality, secret, and test-protection checks on
+  uncommitted changes (`text`, `json`, `claude-hook`, and `openhands-hook` formats), with
+  changed-line filtering, retry and stall loop protection, fail-open hook error handling, and
+  optional connected mode for server quality profiles and triaged issues
+  ([Coding agent hooks](docs/guide/agent-hooks.md)).
+- `qualor engines install`: downloads and verifies (`SHA256SUMS` Cosign signature and SHA-256)
+  or installs from `--from-file` the local analyzer engines and rules pack into the user cache
+  ([CLI reference](docs/guide/cli.md#qualor-engines-install)).
+- `qualor hook init`: idempotent Stop hook setup for Claude Code (`.claude/settings.json`) and
+  OpenHands (`.openhands/hooks.json`) ([CLI reference](docs/guide/cli.md#qualor-hook-init)).
+- Claude Code marketplace and plugin manifests (`.claude-plugin/marketplace.json`,
+  `integrations/claude-plugin/`) plus OpenHands hook config (`integrations/openhands/hooks.json`).
+
 ### Fixed
 
 - Test protection mistook a file whose whole text was one of the words it used internally

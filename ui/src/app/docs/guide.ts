@@ -6,6 +6,7 @@ import { compareCodeUnits } from '../shared/text';
  */
 const PAGES: Readonly<Record<string, () => Promise<{ default: string }>>> = {
   README: () => import('../../../../docs/guide/README.md'),
+  'agent-hooks': () => import('../../../../docs/guide/agent-hooks.md'),
   'ai-assistant': () => import('../../../../docs/guide/ai-assistant.md'),
   'ai-prompts': () => import('../../../../docs/guide/ai-prompts.md'),
   'ai-review': () => import('../../../../docs/guide/ai-review.md'),

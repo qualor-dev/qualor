@@ -62,7 +62,7 @@ account needed.
 | Part                                                       | What it does                                                                                                                                                                                                                             | Edition                                                                     |
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | [Code quality and security](#code-quality-and-security)    | open-source analyzers and Qualor's own security rules, a quality gate on new code, coverage and duplication, merge request comments                                                                                                      | Community                                                                   |
-| [AI code review](#ai-review)                               | reviews of merge requests on your own model, with suggested changes; an AI assistant and an MCP server                                                                                                                                   | Community; automatic fix suggestions: Enterprise                            |
+| [AI code review](#ai-review)                               | reviews of merge requests on your own model, with suggested changes; an AI assistant, an MCP server, and [coding agent hooks](docs/guide/agent-hooks.md)                                                                                 | Community; automatic fix suggestions: Enterprise                            |
 | [Task check and test protection](docs/guide/task-check.md) | each merge request checked against its linked task, with the code and the test for every requirement; [test protection](docs/guide/test-protection.md) fails a change that switches off tests, silences findings or narrows the analysis | Community                                                                   |
 | [Dependency vulnerabilities](#dependency-vulnerabilities)  | main, chosen branches and releases re-checked against a fresh vulnerability database, with no new scan; merge requests that bump a vulnerable dependency; triage with VEX reasons                                                        | Community; exploited vulnerabilities, alerts, SBOM and VEX export: Business |
 | [VS Code and Visual Studio](#in-your-editor)               | issues found while you type, and your server's issues, quality gate and AI assistant in the editor                                                                                                                                       | Community                                                                   |
@@ -236,6 +236,20 @@ model nothing leaves your network. See [AI review](docs/guide/ai-review.md).
 The same model powers the [AI assistant](docs/guide/ai-assistant.md): it explains an issue,
 suggests triage or suggests a fix, on a person's click. The [MCP server](docs/guide/mcp.md) lets
 agents such as Claude Code and Cursor read the gate and the issues.
+
+### Coding agent hooks
+
+`qualor check` checks uncommitted changes locally with Qualor's security and code quality rules,
+`sonarjs`, Ruff, PMD, staticcheck, go vet, Gitleaks and
+[test protection](docs/guide/test-protection.md). It works without a server, or connects to your
+server to apply quality profiles and skip triaged findings.
+
+Stop hooks for **Claude Code** and **OpenHands** block an agent turn when new blocking issues or
+weakened tests appear, with built-in retry and stall protection. Install the Claude Code plugin with
+`/plugin marketplace add qualor-dev/qualor` and `/plugin install qualor@qualor`, or run
+`qualor hook init --agent claude` / `qualor hook init --agent openhands` (or copy
+[`integrations/openhands/hooks.json`](integrations/openhands/hooks.json)). See
+[Coding agent hooks](docs/guide/agent-hooks.md).
 
 ## Dependency vulnerabilities
 
