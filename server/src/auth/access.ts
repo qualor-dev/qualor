@@ -24,14 +24,16 @@ export function orgTokenOrganizationPermissions(
   principal: OrganizationPrincipal,
   organizationId: string,
 ): ReadonlySet<OrganizationPermission> {
-  return principal.organizationId === organizationId ? ORG_TOKEN_ORG_PERMISSIONS : NO_PERMISSIONS;
+  return principal.organizationId.toLowerCase() === organizationId.toLowerCase()
+    ? ORG_TOKEN_ORG_PERMISSIONS
+    : NO_PERMISSIONS;
 }
 
 export function orgTokenProjectPermissions(
   principal: OrganizationPrincipal,
   organizationId: string,
 ): ReadonlySet<ProjectPermission> {
-  return principal.organizationId === organizationId
+  return principal.organizationId.toLowerCase() === organizationId.toLowerCase()
     ? ORG_TOKEN_PROJECT_PERMISSIONS
     : NO_PERMISSIONS;
 }
@@ -194,16 +196,14 @@ export async function requireOrganizationAccess(
 ): Promise<OrganizationAccess> {
   if (principal.kind === 'organization') {
     const [row] = await access.db
-      .select({ organizationKey: organizations.key })
+      .select({ id: organizations.id, organizationKey: organizations.key })
       .from(organizations)
       .where(eq(organizations.id, organizationId));
-    const permissions = row
-      ? orgTokenOrganizationPermissions(principal, organizationId)
-      : NO_PERMISSIONS;
+    const permissions = row ? orgTokenOrganizationPermissions(principal, row.id) : NO_PERMISSIONS;
     requirePermission(principal, permissions, permission, 'org.read', 'Organization', options);
     if (!row) throw notFound('Organization');
     return {
-      organizationId,
+      organizationId: row.id,
       organizationKey: row.organizationKey,
       role: null,
       permissions,

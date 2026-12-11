@@ -211,6 +211,10 @@ export class OrganizationTokensPage {
     event.preventDefault();
     const organizationId = this.org.currentId();
     if (this.busy() || !organizationId) return;
+    this.nameError.set(null);
+    this.scopesError.set(null);
+    this.expiryError.set(null);
+    this.createError.set(null);
     const name = this.name().trim();
     const scopes = SCOPES.filter((s) => this.scopes().has(s));
     const days = this.expiry() === '' ? null : Number(this.expiry());
@@ -235,7 +239,6 @@ export class OrganizationTokensPage {
     }
     this.createdName = null;
     this.created.set(null);
-    this.createError.set(null);
     const generation = this.orgGeneration;
     await this.run(async (current) => {
       const token = await ok(

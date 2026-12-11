@@ -400,6 +400,45 @@ describe('OrganizationTokensPage', () => {
     );
   });
 
+  it('clears a prior server 422 field error on a subsequent submit that fails with 403', async () => {
+    const server = setup();
+    server.on('GET', `/api/v0/organizations/${ORG_ID}/tokens`, { body: page([]) });
+    server.on('POST', `/api/v0/organizations/${ORG_ID}/tokens`, {
+      status: 422,
+      body: problem(422, 'VALIDATION_FAILED', [{ path: 'body.name', message: 'Too long' }]),
+    });
+
+    const fixture = TestBed.createComponent(OrganizationTokensPage);
+    await settle(fixture);
+    const root = fixture.nativeElement as HTMLElement;
+    const createDialog = root.querySelector<HTMLDialogElement>('dialog#create-dialog')!;
+    button(root, 'New token').click();
+    await settle(fixture);
+
+    type(createDialog, '#org-token-name', 'ci');
+    createDialog.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await settle(fixture);
+    expect(createDialog.querySelector('#org-token-name-error')?.textContent).toContain(
+      'Enter a name of at most 100 characters',
+    );
+    expect(createDialog.querySelector('#org-token-name')?.getAttribute('aria-invalid')).toBe(
+      'true',
+    );
+
+    server.on('POST', `/api/v0/organizations/${ORG_ID}/tokens`, {
+      status: 403,
+      body: problem(403, 'FORBIDDEN'),
+    });
+    createDialog.querySelector('form')!.dispatchEvent(new Event('submit'));
+    await settle(fixture);
+    expect(createDialog.open).toBe(true);
+    expect(createDialog.querySelector('#org-token-name-error')).toBeNull();
+    expect(createDialog.querySelector('#org-token-name')?.getAttribute('aria-invalid')).toBeNull();
+    expect(createDialog.querySelector('p[role="alert"]')?.textContent).toContain(
+      'You are not allowed to do this.',
+    );
+  });
+
   it('revokes a token after in-page confirmation, refreshes list, announces, and restores focus', async () => {
     const server = setup();
     let tokens = [orgToken('ot1', 'alpha'), orgToken('ot2', 'beta')];

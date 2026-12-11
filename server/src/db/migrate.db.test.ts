@@ -1366,6 +1366,23 @@ describe('runMigrations / pendingMigrations', () => {
       { id: personalId, kind: 'personal', user_id: user, organization_id: null, scopes: ['read'] },
     ]);
 
+    const { rows: keptAudits } = await db.pool.query(
+      `SELECT actor_type, actor_user_id, actor_username, actor_token_id, prev_hash, hash
+       FROM audit_events
+       WHERE id = $1`,
+      [auditId],
+    );
+    expect(keptAudits).toEqual([
+      {
+        actor_type: 'user',
+        actor_user_id: user,
+        actor_username: 'mig0040',
+        actor_token_id: null,
+        prev_hash: '0'.repeat(64),
+        hash: 'a'.repeat(64),
+      },
+    ]);
+
     const orgTokenId = randomUUID();
     await db.pool.query(
       `INSERT INTO api_tokens (id, kind, organization_id, name, prefix, secret_hash, scopes)

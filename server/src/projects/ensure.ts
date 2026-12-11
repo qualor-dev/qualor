@@ -36,6 +36,8 @@ export interface EnsureProjectResult {
  * When `organizationKey` is omitted, eligible organizations are queried and checked in exact
  * precedence: 0 eligible orgs (`403 FORBIDDEN`) -> token scope (`403 INSUFFICIENT_SCOPE`) ->
  * multiple eligible orgs (`409 ORGANIZATION_REQUIRED`) -> single org id.
+ * For an `OrganizationPrincipal`, omitted `organizationKey` checks `projects:create` scope and
+ * returns `principal.organizationId`; another org or unknown key throws `404 ORGANIZATION_NOT_FOUND`.
  */
 export async function resolveEnsureOrganizationId(
   access: AccessContext,

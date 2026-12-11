@@ -4,7 +4,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { accessOf, requireApiPrincipal, requirePrincipal } from '../auth/access';
-import { analyses, branches } from '../db/schema';
+import { analyses } from '../db/schema';
 import { createQueuedAnalysis } from '../ingest/service';
 import {
   readGzipUpload,
@@ -15,9 +15,9 @@ import {
 import { continueUnlessUpload, sendContinue } from '../http/expect-continue';
 import { closeAfterRefusal } from '../http/lingering-close';
 import { decodeCursor, pageQuery, pageSchema, toPage } from '../http/pagination';
-import { notFound, ProblemError } from '../http/problem';
+import { ProblemError } from '../http/problem';
 import { idParams } from '../http/schemas';
-import { analysisForPrincipal, projectForUpload, projectForUser } from '../projects/access';
+import { analysisForPrincipal, branchForUser, projectForUpload } from '../projects/access';
 import { PROJECT_KEY_PATTERN } from '../patterns';
 import { analysisDto, analysisSchema } from '../analyses/dto';
 
@@ -190,12 +190,12 @@ export const analysisRoutes: FastifyPluginAsyncZod<{
     },
     async (request) => {
       const principal = requireApiPrincipal(request);
-      const [branch] = await deps.db
-        .select()
-        .from(branches)
-        .where(eq(branches.id, request.params.id));
-      if (!branch) throw notFound('Branch');
-      await projectForUser(accessOf(deps), principal, branch.projectId, 'project.read');
+      const branch = await branchForUser(
+        accessOf(deps),
+        principal,
+        request.params.id,
+        'project.read',
+      );
       const before = decodeCursor(request.query.cursor);
       const rows = await deps.db
         .select()

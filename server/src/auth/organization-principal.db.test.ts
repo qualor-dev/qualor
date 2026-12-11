@@ -11,11 +11,16 @@ import {
   apiTokens,
   branches,
   llmRequests,
+  memberships,
   organizations,
   projects,
+  scmConnections,
+  taskChecks,
+  users,
   type TokenScope,
 } from '../db/schema';
 import { ProblemError } from '../http/problem';
+import { DEFAULT_AUTO_FIX, DEFAULT_LLM_SETTINGS, writeLlmSettings } from '../llm/settings';
 import {
   aiRequestFor,
   analysisForPrincipal,
@@ -26,6 +31,7 @@ import {
   projectForUser,
 } from '../projects/access';
 import { resolveEnsureOrganizationId } from '../projects/ensure';
+import { defaultReview, reviewProvider } from '../review/settings';
 import { taskCheckResult } from '../taskcheck/result';
 import {
   accessOf,
@@ -47,6 +53,7 @@ import {
   type OrganizationPrincipal,
   type OrganizationTokenScope,
   type Principal,
+  type UserPrincipal,
 } from './principal';
 import { generateToken, hashToken } from './tokens';
 
@@ -400,9 +407,23 @@ describe('OrganizationPrincipal, access guards, facts, and project helpers', () 
       ]);
 
       expect(orgTokenOrganizationPermissions(p, orgA.id)).toBe(ORG_TOKEN_ORG_PERMISSIONS);
+      expect(orgTokenOrganizationPermissions(p, orgA.id.toUpperCase())).toBe(
+        ORG_TOKEN_ORG_PERMISSIONS,
+      );
       expect(orgTokenOrganizationPermissions(p, orgB.id).size).toBe(0);
       expect(orgTokenProjectPermissions(p, orgA.id)).toBe(ORG_TOKEN_PROJECT_PERMISSIONS);
+      expect(orgTokenProjectPermissions(p, orgA.id.toUpperCase())).toBe(
+        ORG_TOKEN_PROJECT_PERMISSIONS,
+      );
       expect(orgTokenProjectPermissions(p, orgB.id).size).toBe(0);
+
+      const upperPrincipal = orgPrincipal(orgA.id.toUpperCase(), ['read']);
+      expect(orgTokenOrganizationPermissions(upperPrincipal, orgA.id)).toBe(
+        ORG_TOKEN_ORG_PERMISSIONS,
+      );
+      expect(orgTokenProjectPermissions(upperPrincipal, orgA.id)).toBe(
+        ORG_TOKEN_PROJECT_PERMISSIONS,
+      );
     });
   });
 
@@ -518,6 +539,24 @@ describe('OrganizationPrincipal, access guards, facts, and project helpers', () 
         );
         expect(orgBRes, perm).toEqual(missingRes);
       }
+
+      const upperAccess = await requireOrganizationAccess(
+        access,
+        readOnly,
+        orgA.id.toUpperCase(),
+        'org.read',
+      );
+      expect(upperAccess).toEqual({
+        organizationId: orgA.id,
+        organizationKey: orgA.key,
+        role: null,
+        permissions: ORG_TOKEN_ORG_PERMISSIONS,
+      });
+      expect(
+        await captureProblem(() =>
+          requireOrganizationAccess(access, fullOrg, orgB.id.toUpperCase(), 'org.read'),
+        ),
+      ).toEqual(missingRes);
     });
   });
 
@@ -730,14 +769,161 @@ describe('OrganizationPrincipal, access guards, facts, and project helpers', () 
       ).toEqual(missing);
     });
 
-    it('taskCheckResult returns canCheckAgain: false and adminHint: false for OrganizationPrincipal', async () => {
+    it('taskCheckResult returns canCheckAgain: false and adminHint: false for OrganizationPrincipal when an org admin gets true', async () => {
       const access = accessOf({ db: t.db });
+      const [adminUser] = await t.db
+        .insert(users)
+        .values({ username: 'task-check-org-admin' })
+        .returning();
+      await t.db
+        .insert(memberships)
+        .values({ organizationId: orgA.id, userId: adminUser!.id, role: 'admin' });
+
+      const [conn] = await t.db
+        .insert(scmConnections)
+        .values({
+          organizationId: orgA.id,
+          provider: 'gitlab',
+          baseUrl: 'https://gitlab.example',
+          tokenEnc: { v: 1, iv: '00', ct: '00', tag: '00' },
+        })
+        .returning();
+      await t.db
+        .update(projects)
+        .set({ scmConnectionId: conn!.id })
+        .where(eq(projects.id, projectA.id));
+
+      const baseSettings = {
+        ...DEFAULT_LLM_SETTINGS,
+        provider: {
+          kind: 'openai' as const,
+          baseUrl: 'https://llm.example/v1',
+          model: 'gpt-4o',
+          strongModel: null,
+          fastModel: null,
+          auth: 'bearer' as const,
+          jsonMode: 'json_object' as const,
+          maxTokensField: 'max_tokens' as const,
+          temperature: null,
+          api: 'chat_completions' as const,
+          workspaceId: null,
+          timeoutSeconds: 5,
+          contextWindowTokens: null,
+          apiKeyEnc: null,
+        },
+      };
+      const provider = reviewProvider(baseSettings);
+      if (!provider) throw new Error('Expected test LLM provider');
+      const consent = {
+        providerUrl: provider.url,
+        providerHost: provider.host,
+        model: provider.model,
+        models: provider.models,
+        userId: adminUser!.id,
+        at: '2026-12-10T00:00:00.000Z',
+      };
+      const reviewBase = defaultReview();
+      await writeLlmSettings(t.db, {
+        ...baseSettings,
+        organizations: {
+          [orgA.id]: {
+            enabled: true,
+            features: { explain: true, triage: true, fix: true },
+            excludedProjectIds: [],
+            autoFix: { ...DEFAULT_AUTO_FIX },
+            autoFixDisabledProjectIds: [],
+            review: {
+              ...reviewBase,
+              enabled: true,
+              scope: 'all',
+              consent,
+              taskCheck: { enabled: true, consent, jiraProjects: [] },
+            },
+          },
+        },
+      });
+
+      await t.db.insert(taskChecks).values({
+        projectId: projectA.id,
+        branchId: mrBranchAId,
+        analysisId: mrAnalysisAId,
+        status: 'done',
+        headSha: 'e'.repeat(40),
+        finishedAt: new Date('2026-12-10T01:00:00Z'),
+      });
+
       const readTok = orgPrincipal(orgA.id, ['read']);
+      const adminPrincipal: UserPrincipal = {
+        kind: 'personal',
+        user: adminUser!,
+        tokenId: randomUUID(),
+        scopes: ['read', 'write', 'admin'],
+      };
+
       const { analysis, branch } = await analysisForPrincipal(access, readTok, mrAnalysisAId);
-      const result = await taskCheckResult({ db: t.db, access }, readTok, analysis, branch);
-      expect(result.analysisId).toBe(mrAnalysisAId);
-      expect(result.canCheckAgain).toBe(false);
-      expect(result.adminHint).toBe(false);
+      const adminResult = await taskCheckResult(
+        { db: t.db, access },
+        adminPrincipal,
+        analysis,
+        branch,
+      );
+      expect(adminResult.status).toBe('done');
+      expect(adminResult.canCheckAgain).toBe(true);
+      expect(adminResult.adminHint).toBe(false);
+
+      const orgResult = await taskCheckResult({ db: t.db, access }, readTok, analysis, branch);
+      expect(orgResult.analysisId).toBe(mrAnalysisAId);
+      expect(orgResult.status).toBe('done');
+      expect(orgResult.canCheckAgain).toBe(false);
+      expect(orgResult.adminHint).toBe(false);
+
+      // Also verify adminHint: true for org admin vs false for OrganizationPrincipal when Task check is off.
+      const [mrB2] = await t.db
+        .insert(branches)
+        .values({ projectId: projectA.id, kind: 'merge_request', name: '43', isMain: false })
+        .returning();
+      const [mrAn2] = await t.db
+        .insert(analyses)
+        .values({
+          projectId: projectA.id,
+          branchId: mrB2!.id,
+          status: 'succeeded',
+          revision: 'f'.repeat(40),
+          analysisDate: new Date('2026-12-10T02:00:00Z'),
+          baselineStatus: 'first_analysis',
+          scannerVersion: '0.20.0',
+        })
+        .returning();
+      await writeLlmSettings(t.db, {
+        ...baseSettings,
+        organizations: {
+          [orgA.id]: {
+            enabled: true,
+            features: { explain: true, triage: true, fix: true },
+            excludedProjectIds: [],
+            autoFix: { ...DEFAULT_AUTO_FIX },
+            autoFixDisabledProjectIds: [],
+            review: {
+              ...reviewBase,
+              enabled: true,
+              scope: 'all',
+              consent,
+              taskCheck: { enabled: false, consent: null, jiraProjects: [] },
+            },
+          },
+        },
+      });
+      const adminOff = await taskCheckResult({ db: t.db, access }, adminPrincipal, mrAn2!, mrB2!);
+      expect(adminOff.status).toBe('off');
+      expect(adminOff.reason).toBe('task_check_off');
+      expect(adminOff.adminHint).toBe(true);
+      expect(adminOff.canCheckAgain).toBe(false);
+
+      const orgOff = await taskCheckResult({ db: t.db, access }, readTok, mrAn2!, mrB2!);
+      expect(orgOff.status).toBe('off');
+      expect(orgOff.reason).toBe('task_check_off');
+      expect(orgOff.adminHint).toBe(false);
+      expect(orgOff.canCheckAgain).toBe(false);
     });
   });
 

@@ -230,10 +230,11 @@ behind.
 A SCIM change of a user records the old and new user name, display name, email and external id,
 as an admin's change of a user records its fields.
 
-When an [organisation token](./users-projects-tokens.md#organization-tokens) creates a project, the
-event records a `token` actor instead of a user: **Settings → Audit log** shows it as
-`<name> (organization token)`, and exports and SIEM events carry `actor.type: "token"`,
-`actor.tokenId`, `actor.username` (the token's name) and `actor.userId: null`.
+When an [organisation token](./users-projects-tokens.md#organization-tokens) creates a project or
+uploads an SBOM, the event records a `token` actor instead of a user: **Settings → Audit log**
+shows it as `<name> (organization token)`, and exports and SIEM events carry
+`actor.type: "token"`, `actor.tokenId`, `actor.username` (the token's name) and
+`actor.userId: null`.
 
 Each event also keeps the caller's **IP address and browser** (cut to 256 characters) for as long
 as retention keeps the event. Your privacy notice may need to say so.

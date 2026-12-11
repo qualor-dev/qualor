@@ -563,6 +563,7 @@ describe('organization token access matrix', () => {
       `/projects/${projB.id}`,
       `/projects/by-key?key=${encodeURIComponent(projB.key)}`,
       `/branches/${branchBId}/measures`,
+      `/branches/${branchBId}/analyses`,
       `/issues/${issueBId}`,
       `/analyses/${analysisBId}`,
       `/quality-gates/${gateBId}`,
@@ -575,6 +576,16 @@ describe('organization token access matrix', () => {
       const res = await call('GET', url, auth);
       expect([res.statusCode, res.json().code], url).toEqual([404, 'NOT_FOUND']);
     }
+
+    const missingBranchAnalyses = await call('GET', `/branches/${randomUUID()}/analyses`, auth);
+    const orgBBranchAnalyses = await call('GET', `/branches/${branchBId}/analyses`, auth);
+    expect(orgBBranchAnalyses.statusCode).toBe(404);
+    expect(orgBBranchAnalyses.json()).toMatchObject({
+      status: 404,
+      code: 'NOT_FOUND',
+      title: 'Branch not found',
+    });
+    expect(orgBBranchAnalyses.json()).toEqual(missingBranchAnalyses.json());
 
     const uploadOrgB = await call(
       'POST',
@@ -702,9 +713,11 @@ describe('organization token licensed audit, SBOM/VEX, and enterprise fail-close
   let root: Session;
   let orgAId: string;
   let orgBId: string;
+  let projAId: string;
   let projAKey: string;
   let projBKey: string;
   let createTok: { id: string; token: string };
+  let analyzeTok: { id: string; token: string };
   let readTok: { id: string; token: string };
   let fullTok: { id: string; token: string };
 
@@ -730,6 +743,7 @@ describe('organization token licensed audit, SBOM/VEX, and enterprise fail-close
 
     const pA = await createProject(ctx, root, { organizationId: orgAId, key: 'ee-a/app' });
     const pB = await createProject(ctx, root, { organizationId: orgBId, key: 'ee-b/app' });
+    projAId = pA.id;
     projAKey = pA.key;
     projBKey = pB.key;
 
@@ -753,6 +767,9 @@ describe('organization token licensed audit, SBOM/VEX, and enterprise fail-close
     createTok = await mintOrgToken(ctx, root.headers, orgAId, 'ci-audit-creator', [
       'projects:create',
     ]);
+    analyzeTok = await mintOrgToken(ctx, root.headers, orgAId, 'ci-sbom-uploader', [
+      'analysis:write',
+    ]);
     readTok = await mintOrgToken(ctx, root.headers, orgAId, 'ci-sbom-reader', ['read']);
     fullTok = await mintOrgToken(ctx, root.headers, orgAId, 'ci-ee-denied', [
       'read',
@@ -765,7 +782,7 @@ describe('organization token licensed audit, SBOM/VEX, and enterprise fail-close
     await ctx.close();
   });
 
-  it('Group 4 (audit attribution & chain integrity): records token actor on POST /projects and POST /projects/ensure and preserves audit chain', async () => {
+  it('Group 4 (audit attribution & chain integrity): records token actor on POST /projects, POST /projects/ensure, and PUT /projects/sbom and preserves audit chain', async () => {
     const auth = bearer(createTok.token);
 
     const postRes = await ctx.app.inject({
@@ -801,6 +818,34 @@ describe('organization token licensed audit, SBOM/VEX, and enterprise fail-close
         projectId: pid,
       });
     }
+
+    const sbomRes = await ctx.app.inject({
+      method: 'PUT',
+      url: `/api/v0/projects/sbom?projectKey=${encodeURIComponent(projAKey)}&version=2.0.0`,
+      headers: { ...bearer(analyzeTok.token), 'content-type': CDX },
+      payload: appBom('2.0.0'),
+    });
+    expect(sbomRes.statusCode, sbomRes.body).toBe(201);
+
+    const [sbomEv] = await ctx.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.action, 'project_version.sbom_uploaded'),
+          eq(auditEvents.projectId, projAId),
+        ),
+      );
+    expect(sbomEv).toMatchObject({
+      action: 'project_version.sbom_uploaded',
+      actorType: 'token',
+      actorUserId: null,
+      actorUsername: 'ci-sbom-uploader',
+      actorTokenId: analyzeTok.id,
+      organizationId: orgAId,
+      projectId: projAId,
+      projectKey: projAKey,
+    });
 
     const chain = await verifyAuditChain(ctx.db);
     expect(chain).toMatchObject({ ok: true, break: null });
