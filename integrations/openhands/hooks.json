@@ -1,0 +1,14 @@
+{
+  "stop": [
+    {
+      "matcher": "*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "qualor check --format openhands-hook",
+          "timeout": 180
+        }
+      ]
+    }
+  ]
+}

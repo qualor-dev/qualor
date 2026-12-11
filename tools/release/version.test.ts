@@ -18,6 +18,8 @@ import { VERSION } from '../../server/src/index';
 import {
   AZURE_EXAMPLES,
   CHART_FILE,
+  CLAUDE_MARKETPLACE_FILE,
+  CLAUDE_PLUGIN_FILE,
   compareVersions,
   CONSTANT_FILES,
   currentVersion,
@@ -51,6 +53,8 @@ const ALL_FILES = [
   VSCODE_EXTENSION_FILE,
   VS_PROPS_FILE,
   VS_MANIFEST_FILE,
+  CLAUDE_MARKETPLACE_FILE,
+  CLAUDE_PLUGIN_FILE,
   ...AZURE_EXAMPLES.map((e) => e.file),
 ];
 
@@ -444,6 +448,61 @@ describe('enterprise/openapi.json carries VERSION like server/openapi.json', () 
     const p = path.join(dir, ENTERPRISE_OPENAPI_FILE);
     writeFileSync(p, readFileSync(p, 'utf8').replace(/"version": "[^"]*"/, '"version": "9.9.9"'));
     expect(versionProblems(readVersions(dir))[0]).toContain(`${ENTERPRISE_OPENAPI_FILE} 9.9.9`);
+  });
+});
+
+describe('the Claude Code marketplace and plugin manifests follow VERSION', () => {
+  let dir = '';
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const copy = (): void => {
+    dir = mkdtempSync(path.join(tmpdir(), 'qualor-version-'));
+    for (const f of ALL_FILES) {
+      mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      cpSync(f, path.join(dir, f));
+    }
+  };
+  const jsonVersion = (file: string): string =>
+    (JSON.parse(readFileSync(path.join(dir, file), 'utf8')) as { version: string }).version;
+
+  it('tracks and bumps both .claude-plugin/marketplace.json and integrations/claude-plugin/.claude-plugin/plugin.json', () => {
+    expect(CLAUDE_MARKETPLACE_FILE).toBe('.claude-plugin/marketplace.json');
+    expect(CLAUDE_PLUGIN_FILE).toBe('integrations/claude-plugin/.claude-plugin/plugin.json');
+    const versions = readVersions();
+    expect(versions).toHaveProperty(CLAUDE_MARKETPLACE_FILE);
+    expect(versions).toHaveProperty(CLAUDE_PLUGIN_FILE);
+
+    copy();
+    const marketplaceBefore = readFileSync(path.join(dir, CLAUDE_MARKETPLACE_FILE), 'utf8');
+    const pluginBefore = readFileSync(path.join(dir, CLAUDE_PLUGIN_FILE), 'utf8');
+    const changed = setVersion(dir, parseVersion('1.4.2'));
+    expect(changed).toContain(CLAUDE_MARKETPLACE_FILE);
+    expect(changed).toContain(CLAUDE_PLUGIN_FILE);
+    expect(jsonVersion(CLAUDE_MARKETPLACE_FILE)).toBe('1.4.2');
+    expect(jsonVersion(CLAUDE_PLUGIN_FILE)).toBe('1.4.2');
+    expect(
+      readFileSync(path.join(dir, CLAUDE_MARKETPLACE_FILE), 'utf8').replace(
+        /"version": "[^"]*"/,
+        '',
+      ),
+    ).toBe(marketplaceBefore.replace(/"version": "[^"]*"/, ''));
+    expect(
+      readFileSync(path.join(dir, CLAUDE_PLUGIN_FILE), 'utf8').replace(/"version": "[^"]*"/, ''),
+    ).toBe(pluginBefore.replace(/"version": "[^"]*"/, ''));
+    expect(versionProblems(readVersions(dir))).toEqual([]);
+
+    setVersion(dir, parseVersion('1.5.0-rc.1'));
+    expect(jsonVersion(CLAUDE_MARKETPLACE_FILE)).toBe('1.5.0-rc.1');
+    expect(jsonVersion(CLAUDE_PLUGIN_FILE)).toBe('1.5.0-rc.1');
+    expect(versionProblems(readVersions(dir))).toEqual([]);
+  });
+
+  it('reports a Claude Code marketplace or plugin manifest version that differs', () => {
+    for (const file of [CLAUDE_MARKETPLACE_FILE, CLAUDE_PLUGIN_FILE]) {
+      copy();
+      const p = path.join(dir, file);
+      writeFileSync(p, readFileSync(p, 'utf8').replace(/"version": "[^"]*"/, '"version": "9.9.9"'));
+      expect(versionProblems(readVersions(dir))[0]).toContain(`${file} 9.9.9`);
+    }
   });
 });
 

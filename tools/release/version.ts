@@ -106,6 +106,9 @@ export const VSCODE_EXTENSION_FILE = 'integrations/vscode/package.json';
 export const VS_PROPS_FILE = 'integrations/visual-studio/Directory.Build.props';
 export const VS_MANIFEST_FILE =
   'integrations/visual-studio/src/Qualor.VisualStudio/source.extension.vsixmanifest';
+/** The Claude Code plugin marketplace and plugin manifest (0.20 agent hooks). */
+export const CLAUDE_MARKETPLACE_FILE = '.claude-plugin/marketplace.json';
+export const CLAUDE_PLUGIN_FILE = 'integrations/claude-plugin/.claude-plugin/plugin.json';
 /**
  * The Azure Pipelines examples pin the scanner by its minor tag (x.y, a tag every release of the
  * line moves): the docker examples in the QUALOR_SCANNER_IMAGE variable, the task examples in the
@@ -180,6 +183,9 @@ export function readVersions(root = REPO_ROOT): Record<string, string> {
   for (const f of [OPENAPI_FILE, ENTERPRISE_OPENAPI_FILE]) {
     out[f] = OPENAPI_INFO_VERSION.exec(read(root, f))?.[2] ?? '(none)';
   }
+  out[CLAUDE_MARKETPLACE_FILE] =
+    PACKAGE_VERSION.exec(read(root, CLAUDE_MARKETPLACE_FILE))?.[2] ?? '(none)';
+  out[CLAUDE_PLUGIN_FILE] = PACKAGE_VERSION.exec(read(root, CLAUDE_PLUGIN_FILE))?.[2] ?? '(none)';
   // Required (ruling RE6): a checkout without the chart fails here, naming the file.
   const chart = read(root, CHART_FILE);
   out[`${CHART_FILE} version`] = CHART_VERSION.exec(chart)?.[2] ?? '(none)';
@@ -238,7 +244,8 @@ function taskText(root: string, v: Version): string {
 /**
  * Sets every location of release.md §2, the Azure Pipelines extension manifest, task.json (version,
  * imageTag), the VS Code extension's manifest (x.y.z), the minor-tag pins of the Azure Pipelines
- * examples and `info.version` of server/openapi.json and enterprise/openapi.json; returns the
+ * examples, the Claude Code marketplace and plugin manifests, and `info.version` of
+ * server/openapi.json and enterprise/openapi.json; returns the
  * files changed. Atomic in effect: every file is read and checked before the first is written, so
  * a file without its version changes nothing. The docs that name the version stay manual (the
  * release checklist; version.test.ts lists them).
@@ -249,6 +256,8 @@ export function setVersion(root: string, v: Version): string[] {
     ...CONSTANT_FILES.map((f): [string, RegExp[]] => [f, [CONSTANT]]),
     [OPENAPI_FILE, [OPENAPI_INFO_VERSION]],
     [ENTERPRISE_OPENAPI_FILE, [OPENAPI_INFO_VERSION]],
+    [CLAUDE_MARKETPLACE_FILE, [PACKAGE_VERSION]],
+    [CLAUDE_PLUGIN_FILE, [PACKAGE_VERSION]],
     [CHART_FILE, [CHART_VERSION, CHART_APP_VERSION]],
   ];
   const texts = [
