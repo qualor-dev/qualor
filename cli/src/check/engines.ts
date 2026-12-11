@@ -191,6 +191,14 @@ function resolveVsixLayout(o: {
   };
 }
 
+function safeReadDir(dirPath: string): string[] {
+  try {
+    return readdirSync(dirPath);
+  } catch {
+    return [];
+  }
+}
+
 function findScannerPmdDir(scannerRoot: string, root: string): string | null {
   const libDir = path.join(scannerRoot, 'lib');
   if (!isDirectoryOutside(libDir, root)) return null;
@@ -321,12 +329,13 @@ function scanIdeCandidates(o: {
   const candidates: IdeCandidate[] = [];
   let bestRuntimeNode: { patch: number; path: string } | null = null;
 
-  const localAppData = envCaseInsensitive(o.env, 'LOCALAPPDATA');
+  const localAppData =
+    o.platform === 'win32' ? envCaseInsensitive(o.env, 'LOCALAPPDATA') : undefined;
   if (localAppData !== undefined) {
     const vsRoot = path.join(localAppData, 'Qualor', 'VisualStudio', 'runtime');
     const vsPrefix = `${mm.major}.${mm.minor}.`;
     if (isDirectoryOutside(vsRoot, o.root)) {
-      for (const entry of readdirSync(vsRoot)) {
+      for (const entry of safeReadDir(vsRoot)) {
         if (!entry.startsWith(vsPrefix)) continue;
         const parsed = parseIdePatchAndTarget(entry.slice(vsPrefix.length), false);
         if (parsed === null) continue;
@@ -334,11 +343,7 @@ function scanIdeCandidates(o: {
         if (!isDirectoryOutside(path.join(dir, 'engines'), o.root)) continue;
         const nodeExe = path.join(dir, 'node.exe');
         const safeNodeExe =
-          regularFileOutside(nodeExe, o.root) !== null &&
-          executable(
-            nodeExe,
-            o.platform === 'win32' || nodeExe.endsWith('.exe') ? 'win32' : o.platform,
-          )
+          regularFileOutside(nodeExe, o.root) !== null && executable(nodeExe, o.platform)
             ? nodeExe
             : null;
         if (
@@ -362,7 +367,7 @@ function scanIdeCandidates(o: {
   VSCODE_EXTENSION_SUBDIRS.forEach((subdir, idx) => {
     const extRoot = path.join(o.homeDir, subdir, 'extensions');
     if (!isDirectoryOutside(extRoot, o.root)) return;
-    for (const entry of readdirSync(extRoot)) {
+    for (const entry of safeReadDir(extRoot)) {
       if (!entry.startsWith(extPrefix)) continue;
       const parsed = parseIdePatchAndTarget(entry.slice(extPrefix.length), true);
       if (parsed === null) continue;
@@ -411,9 +416,7 @@ export function resolveSafeNode(o: {
   }
 
   if (o.runtimeNode !== undefined && o.runtimeNode !== '' && path.isAbsolute(o.runtimeNode)) {
-    const rtPlatform =
-      platform === 'win32' || o.runtimeNode.toLowerCase().endsWith('.exe') ? 'win32' : platform;
-    if (!isInside(o.root, o.runtimeNode) && executable(o.runtimeNode, rtPlatform)) {
+    if (!isInside(o.root, o.runtimeNode) && executable(o.runtimeNode, platform)) {
       return path.resolve(o.runtimeNode);
     }
   }

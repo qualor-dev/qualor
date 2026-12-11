@@ -1,10 +1,20 @@
+import * as fs from 'node:fs';
 import { chmodSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import { silentLogger, createLogger } from '../log';
 import { discoverEngines, resolveSafeNode } from './engines';
 import { defaultEngineCacheDir } from './install-engines';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return {
+    ...actual,
+    readdirSync: vi.fn(actual.readdirSync),
+    statSync: vi.fn(actual.statSync),
+  };
+});
 
 const tempDir = useTempDirs();
 const DELIM = process.platform === 'win32' ? ';' : ':';
@@ -269,6 +279,87 @@ describe('discoverEngines', () => {
     expect(resolvedWindsurfWins.node).toBe(path.join(vsRuntime, 'node.exe'));
   });
 
+  it('ignores LOCALAPPDATA Visual Studio runtime on non-Windows platforms', async () => {
+    const work = tempDir();
+    const root = path.join(work, 'repo');
+    const localAppData = path.join(work, 'localappdata');
+    const home = path.join(work, 'home');
+    writeTree(root, {});
+
+    const vsRuntime = path.join(localAppData, 'Qualor', 'VisualStudio', 'runtime', '1.2.4');
+    makeVsixTree(vsRuntime, 'win32');
+    writeTree(vsRuntime, { 'node.exe': 'fake-node' });
+
+    const resolved = await discoverEngines({
+      root,
+      version: '1.2.3',
+      offline: true,
+      platform: 'linux',
+      arch: 'x64',
+      env: { LOCALAPPDATA: localAppData, HOME: home, PATH: '' },
+      scannerRoot: path.join(work, 'no-scanner'),
+      homeDir: home,
+      log: silentLogger,
+    });
+
+    expect(resolved.layout).toBe('path');
+    expect(resolved.source).toBe('path');
+    expect(resolved.ruff).toBeNull();
+    expect(resolved.node).not.toBe(path.join(vsRuntime, 'node.exe'));
+  });
+
+  it('skips unreadable or vanished IDE directories when readdirSync throws', async () => {
+    const work = tempDir();
+    const root = path.join(work, 'repo');
+    const localAppData = path.join(work, 'localappdata');
+    const home = path.join(work, 'home');
+    writeTree(root, {});
+
+    const vsRoot = path.join(localAppData, 'Qualor', 'VisualStudio', 'runtime');
+    const badExtRoot = path.join(home, '.vscode', 'extensions');
+    const windsurfExt = path.join(
+      home,
+      '.windsurf',
+      'extensions',
+      'qualor.qualor-vscode-1.2.5-win32-x64',
+    );
+    writeTree(vsRoot, { placeholder: '' });
+    writeTree(badExtRoot, { placeholder: '' });
+    makeVsixTree(windsurfExt, 'win32');
+
+    const mockReaddir = vi.mocked(fs.readdirSync);
+    const originalImpl = mockReaddir.getMockImplementation();
+    mockReaddir.mockImplementation(((target: fs.PathLike, ...rest: unknown[]) => {
+      const targetStr = String(target);
+      if (targetStr === vsRoot) {
+        throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      }
+      if (targetStr === badExtRoot) {
+        throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      }
+      return (originalImpl as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as typeof fs.readdirSync);
+
+    try {
+      const resolved = await discoverEngines({
+        root,
+        version: '1.2.3',
+        offline: true,
+        platform: 'win32',
+        arch: 'x64',
+        env: { LOCALAPPDATA: localAppData, HOME: home, PATH: '' },
+        scannerRoot: path.join(work, 'no-scanner'),
+        homeDir: home,
+        log: silentLogger,
+      });
+
+      expect(resolved.layout).toBe('vsix');
+      expect(resolved.source).toBe(windsurfExt);
+    } finally {
+      if (originalImpl) mockReaddir.mockImplementation(originalImpl);
+    }
+  });
+
   it('invokes install once when steps 1-4 miss and !offline, and falls back to PATH if install throws', async () => {
     const work = tempDir();
     const root = path.join(work, 'repo');
@@ -484,5 +575,36 @@ describe('resolveSafeNode', () => {
         env: { PATH: safeBin },
       }),
     ).toBe(pathNode);
+  });
+
+  it('enforces POSIX execute bit on runtimeNode even when it ends with .exe', () => {
+    const work = tempDir();
+    const root = path.join(work, 'repo');
+    writeTree(root, {});
+    const nonExecExe = path.join(work, 'vs', 'node.exe');
+    writeTree(work, { 'vs/node.exe': 'not-executable' });
+
+    const mockStat = vi.mocked(fs.statSync);
+    const originalImpl = mockStat.getMockImplementation();
+    mockStat.mockImplementation(((target: fs.PathLike, ...rest: unknown[]) => {
+      if (String(target) === nonExecExe) {
+        return { isFile: () => true, mode: 0o100644 } as fs.Stats;
+      }
+      return (originalImpl as (...args: unknown[]) => unknown)(target, ...rest);
+    }) as typeof fs.statSync);
+
+    try {
+      expect(
+        resolveSafeNode({
+          runtimeNode: nonExecExe,
+          root,
+          env: { PATH: '' },
+          platform: 'linux',
+          isBun: true,
+        }),
+      ).toBeNull();
+    } finally {
+      if (originalImpl) mockStat.mockImplementation(originalImpl);
+    }
   });
 });

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -489,18 +490,158 @@ function lstatLockOrNull(lockPath: string): Stats | null {
   }
 }
 
-function reclaimStaleLock(lockPath: string): void {
-  const claimPath = `${lockPath}.stale-${process.pid}-${randomUUID()}`;
+function readLockContentOrNull(lockPath: string): string | null {
   try {
-    renameSync(lockPath, claimPath);
+    return readFileSync(lockPath, 'utf8');
   } catch (err) {
-    if (errorCode(err) === 'ENOENT') return;
+    const code = errorCode(err);
+    if (
+      code === 'ENOENT' ||
+      (process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY'))
+    ) {
+      return null;
+    }
     throw err;
   }
+}
+
+function claimHash(content: string): string {
+  return createHash('sha256').update(content).digest('hex').slice(0, 16);
+}
+
+function handleExistingClaim(claimPath: string): 'wait' | 'retry' {
+  const claimStat = lstatLockOrNull(claimPath);
+  if (claimStat === null) return 'retry';
+  if (Date.now() - claimStat.ctimeMs > STALE_LOCK_MS) {
+    const deadPath = `${claimPath}.dead-${process.pid}-${randomUUID()}`;
+    try {
+      renameSync(claimPath, deadPath);
+      rmSync(deadPath, { force: true });
+      return 'retry';
+    } catch {
+      // Another process already moved or removed the abandoned claim.
+    }
+  }
+  return 'wait';
+}
+
+function isSameInode(a: Stats, b: Stats): boolean {
+  if (a.ino === 0 || b.ino === 0) return true;
+  return a.ino === b.ino && a.dev === b.dev;
+}
+
+function isHardLinkFallbackError(code: string): boolean {
+  return (
+    code === 'ENOTSUP' ||
+    code === 'EOPNOTSUPP' ||
+    code === 'ENOSYS' ||
+    code === 'EXDEV' ||
+    (process.platform === 'win32' && code === 'EPERM')
+  );
+}
+
+function reclaimWithoutHardLink(lockPath: string, expectedContent: string): 'retry' | 'wait' {
+  const guardPath = `${lockPath}.${claimHash(expectedContent)}.claim`;
+  if (tryAcquireLockFile(guardPath, `${process.pid}:${randomUUID()}`) === 'busy') {
+    return handleExistingClaim(guardPath);
+  }
   try {
-    rmSync(claimPath, { force: true });
-  } catch {
-    // Best-effort cleanup of claimed stale lock.
+    const currentStat = lstatLockOrNull(lockPath);
+    if (currentStat === null) return 'retry';
+    const currentContent = readLockContentOrNull(lockPath);
+    if (
+      !currentStat.isFile() ||
+      currentContent !== expectedContent ||
+      Date.now() - currentStat.mtimeMs <= STALE_LOCK_MS
+    ) {
+      return 'wait';
+    }
+    const tempClaim = `${lockPath}.${process.pid}-${randomUUID()}.stale`;
+    try {
+      renameSync(lockPath, tempClaim);
+    } catch (err) {
+      const code = errorCode(err);
+      if (code === 'ENOENT') return 'retry';
+      if (process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY')) return 'wait';
+      throw err;
+    }
+    try {
+      const movedStat = lstatLockOrNull(tempClaim);
+      const movedContent = readLockContentOrNull(tempClaim);
+      if (
+        movedStat !== null &&
+        movedContent !== null &&
+        (movedContent !== expectedContent || Date.now() - movedStat.mtimeMs <= STALE_LOCK_MS)
+      ) {
+        try {
+          writeFileSync(lockPath, movedContent, { flag: 'wx', mode: 0o600 });
+        } catch {
+          // Another process already holds or restored lockPath.
+        }
+        return 'wait';
+      }
+      return 'retry';
+    } finally {
+      try {
+        rmSync(tempClaim, { force: true });
+      } catch {
+        // Best-effort cleanup of claimed lock backup.
+      }
+    }
+  } finally {
+    try {
+      rmSync(guardPath, { force: true });
+    } catch {
+      // Best-effort cleanup of reclamation guard.
+    }
+  }
+}
+
+export function reclaimStaleLock(
+  lockPath: string,
+  expectedContent: string,
+  link: (from: string, to: string) => void = linkSync,
+): 'retry' | 'wait' {
+  const claimPath = `${lockPath}.${claimHash(expectedContent)}.stale`;
+  try {
+    link(lockPath, claimPath);
+  } catch (err) {
+    const code = errorCode(err);
+    if (code === 'ENOENT') return 'retry';
+    if (code === 'EEXIST') return handleExistingClaim(claimPath);
+    if (isHardLinkFallbackError(code)) {
+      return reclaimWithoutHardLink(lockPath, expectedContent);
+    }
+    throw err;
+  }
+
+  try {
+    const claimStat = lstatLockOrNull(claimPath);
+    if (claimStat === null) return 'retry';
+    const claimContent = readLockContentOrNull(claimPath);
+    if (claimContent !== expectedContent || Date.now() - claimStat.mtimeMs <= STALE_LOCK_MS) {
+      return 'wait';
+    }
+    const currentStat = lstatLockOrNull(lockPath);
+    if (currentStat === null) return 'retry';
+    if (!isSameInode(claimStat, currentStat) || currentStat.mtimeMs !== claimStat.mtimeMs) {
+      return 'wait';
+    }
+    try {
+      unlinkSync(lockPath);
+    } catch (err) {
+      const code = errorCode(err);
+      if (code === 'ENOENT') return 'retry';
+      if (process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY')) return 'wait';
+      throw err;
+    }
+    return 'retry';
+  } finally {
+    try {
+      rmSync(claimPath, { force: true });
+    } catch {
+      // Best-effort cleanup of claim link.
+    }
   }
 }
 
@@ -524,8 +665,10 @@ async function withInstallLock<T>(
       throw new Error(`install lock path is not a regular file: ${lockPath}`);
     }
     if (Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
-      reclaimStaleLock(lockPath);
-      continue;
+      const staleContent = readLockContentOrNull(lockPath);
+      if (staleContent !== null && reclaimStaleLock(lockPath, staleContent) === 'retry') {
+        continue;
+      }
     }
     if (Date.now() >= deadline) {
       throw new Error(`timed out waiting for engine install lock (${lockPath})`);

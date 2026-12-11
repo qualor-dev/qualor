@@ -1,5 +1,6 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -23,6 +24,7 @@ import {
   installEngines,
   MAX_VSIX_ENTRIES,
   MAX_VSIX_UNCOMPRESSED_BYTES,
+  reclaimStaleLock,
   runEnginesInstall,
 } from './install-engines';
 
@@ -560,6 +562,105 @@ describe('installEngines', () => {
     expect(res.cached).toBe(false);
     expect(existsSync(lockPath)).toBe(false);
     expect(existsSync(path.join(destDir, '.complete.json'))).toBe(true);
+  });
+
+  it('does not delete a fresh live .install.lock replaced before hard-link or fallback reclamation', () => {
+    const dir = tempDir();
+    const lockPath = path.join(dir, '.install.lock');
+    const staleToken = JSON.stringify({ pid: 111, token: 'dead', createdAt: 1 });
+    const liveToken = JSON.stringify({ pid: 222, token: 'live', createdAt: Date.now() });
+    writeFileSync(lockPath, staleToken);
+    const sixMinutesAgo = new Date(Date.now() - 6 * 60 * 1000);
+    utimesSync(lockPath, sixMinutesAgo, sixMinutesAgo);
+
+    // Case 1: Between noticing the stale lock and calling link(), Process B removed it and wrote liveToken.
+    const outcomeAfterSwap = reclaimStaleLock(lockPath, staleToken, (from, to) => {
+      writeFileSync(from, liveToken);
+      copyFileSync(from, to);
+    });
+    expect(outcomeAfterSwap).toBe('wait');
+    expect(readFileSync(lockPath, 'utf8')).toBe(liveToken);
+    expect(readdirSync(dir)).toEqual(['.install.lock']);
+
+    // Case 2: Post-link swap (lock replaced after link() was created) leaves live lock intact.
+    writeFileSync(lockPath, staleToken);
+    utimesSync(lockPath, sixMinutesAgo, sixMinutesAgo);
+    const outcomePostLinkSwap = reclaimStaleLock(lockPath, staleToken, (from, to) => {
+      copyFileSync(from, to);
+      utimesSync(to, sixMinutesAgo, sixMinutesAgo);
+      writeFileSync(from, liveToken);
+    });
+    expect(outcomePostLinkSwap).toBe('wait');
+    expect(readFileSync(lockPath, 'utf8')).toBe(liveToken);
+    expect(readdirSync(dir)).toEqual(['.install.lock']);
+
+    // Case 3: Same race on the non-hardlink fallback (when link throws EPERM/ENOTSUP).
+    const epermLink = () => {
+      throw Object.assign(new Error('ENOTSUP'), { code: 'ENOTSUP' });
+    };
+    writeFileSync(lockPath, liveToken);
+    expect(reclaimStaleLock(lockPath, staleToken, epermLink)).toBe('wait');
+    expect(readFileSync(lockPath, 'utf8')).toBe(liveToken);
+    expect(readdirSync(dir)).toEqual(['.install.lock']);
+
+    // Case 4: Fallback also refuses to remove a lock with matching content whose mtime is fresh.
+    writeFileSync(lockPath, staleToken);
+    expect(reclaimStaleLock(lockPath, staleToken, epermLink)).toBe('wait');
+    expect(readFileSync(lockPath, 'utf8')).toBe(staleToken);
+    expect(readdirSync(dir)).toEqual(['.install.lock']);
+
+    // Case 5: Fallback reclaims a verified genuine stale lock cleanly.
+    utimesSync(lockPath, sixMinutesAgo, sixMinutesAgo);
+    expect(reclaimStaleLock(lockPath, staleToken, epermLink)).toBe('retry');
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('serializes concurrent installEngines callers racing on a stale .install.lock', async () => {
+    const cacheRoot = tempDir();
+    const destDir = path.join(cacheRoot, '1.2.3');
+    const lockPath = path.join(cacheRoot, '.install.lock');
+    writeFileSync(lockPath, JSON.stringify({ pid: 999999, token: 'dead', createdAt: 1 }));
+    const sixMinutesAgo = new Date(Date.now() - 6 * 60 * 1000);
+    utimesSync(lockPath, sixMinutesAgo, sixMinutesAgo);
+
+    const vsix = makeSampleVsix();
+    const vsixSha256 = createHash('sha256').update(vsix).digest('hex');
+    const vsixAssetName = 'qualor-vscode-1.2.3-linux-x64.vsix';
+    const sumsBytes = Buffer.from(`${vsixSha256}  ${vsixAssetName}\n`, 'utf8');
+    const { publicKeyPem, bundle } = makeSigningBundle(sumsBytes);
+
+    let downloads = 0;
+    const downloadBuffer = async (o: { url: URL }) => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      if (o.url.pathname.endsWith('/SHA256SUMS')) {
+        downloads++;
+        return sumsBytes;
+      }
+      if (o.url.pathname.endsWith('/SHA256SUMS.bundle')) return Buffer.from(bundle, 'utf8');
+      throw new Error(`unexpected URL ${o.url.href}`);
+    };
+    const downloadFile = async (o: { destPath: string }) => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      mkdirSync(path.dirname(o.destPath), { recursive: true });
+      writeFileSync(o.destPath, vsix);
+      return { bytes: vsix.length, sha256: vsixSha256 };
+    };
+
+    const opts = {
+      version: '1.2.3',
+      destDir,
+      platform: 'linux' as const,
+      arch: 'x64',
+      publicKeyPem,
+      downloadBuffer: downloadBuffer as never,
+      downloadFile: downloadFile as never,
+      log: silentLogger,
+    };
+
+    const [first, second] = await Promise.all([installEngines(opts), installEngines(opts)]);
+    expect(downloads).toBe(1);
+    expect([first.cached, second.cached].sort()).toEqual([false, true]);
+    expect(readdirSync(cacheRoot)).toEqual(['1.2.3']);
   });
 });
 
