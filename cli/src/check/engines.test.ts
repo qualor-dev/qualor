@@ -479,6 +479,41 @@ describe('discoverEngines', () => {
     expect(installCalls).toBe(0);
     expect(viaTrueEnv.layout).toBe('path');
   });
+
+  it('skips auto-download and falls back to PATH when cacheDir lies inside root (Review Focus #1)', async () => {
+    const work = tempDir();
+    const root = path.join(work, 'repo');
+    const safeBin = path.join(work, 'safe-bin');
+    const exe = process.platform === 'win32' ? '.exe' : '';
+    const safeRuff = makeExe(safeBin, `ruff${exe}`);
+    writeTree(root, {});
+
+    const warnLines: string[] = [];
+    let installCalls = 0;
+    const resolved = await discoverEngines({
+      root,
+      version: '1.2.3',
+      offline: false,
+      env: {
+        PATH: safeBin,
+        XDG_CACHE_HOME: path.join(root, '.cache'),
+        LOCALAPPDATA: path.join(root, '.local'),
+      },
+      scannerRoot: path.join(work, 'no-scanner'),
+      homeDir: path.join(work, 'empty-home'),
+      install: async () => {
+        installCalls++;
+        throw new Error('must not auto-install when cacheDir lies inside root');
+      },
+      log: createLogger('warn', (line) => warnLines.push(line)),
+    });
+
+    expect(installCalls).toBe(0);
+    expect(resolved.layout).toBe('path');
+    expect(resolved.ruff).toBe(safeRuff);
+    expect(resolved.warnings.some((w) => w.includes('inside'))).toBe(true);
+    expect(warnLines.some((w) => w.includes('inside'))).toBe(true);
+  });
 });
 
 describe('resolveSafeNode', () => {

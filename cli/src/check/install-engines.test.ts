@@ -1,18 +1,23 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import * as fs from 'node:fs';
 import {
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { crc32, deflateRawSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { captureIO } from '../../test/io';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import { EXIT } from '../errors';
@@ -27,6 +32,28 @@ import {
   reclaimStaleLock,
   runEnginesInstall,
 } from './install-engines';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return {
+    ...actual,
+    rmSync: vi.fn(actual.rmSync),
+  };
+});
+
+function canCreateDirLinks(): boolean {
+  const dir = mkdtempSync(path.join(tmpdir(), 'qualor-install-link-probe-'));
+  try {
+    const target = path.join(dir, 'target');
+    mkdirSync(target);
+    symlinkSync(target, path.join(dir, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 const tempDir = useTempDirs();
 
@@ -613,6 +640,80 @@ describe('installEngines', () => {
     utimesSync(lockPath, sixMinutesAgo, sixMinutesAgo);
     expect(reclaimStaleLock(lockPath, staleToken, epermLink)).toBe('retry');
     expect(readdirSync(dir)).toEqual([]);
+
+    // Case 6: EPERM from link() falls back on all platforms and reclaims stale lock cleanly.
+    const rawEpermLink = () => {
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    };
+    writeFileSync(lockPath, staleToken);
+    utimesSync(lockPath, sixMinutesAgo, sixMinutesAgo);
+    expect(reclaimStaleLock(lockPath, staleToken, rawEpermLink)).toBe('retry');
+    expect(readdirSync(dir)).toEqual([]);
+
+    // Case 7: Windows EBUSY from link() returns 'wait' without removing the lock.
+    const ebusyLink = () => {
+      throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+    };
+    writeFileSync(lockPath, staleToken);
+    utimesSync(lockPath, sixMinutesAgo, sixMinutesAgo);
+    expect(reclaimStaleLock(lockPath, staleToken, ebusyLink, 'win32')).toBe('wait');
+    expect(readdirSync(dir)).toEqual(['.install.lock']);
+  });
+
+  it('tolerates backup rmSync failure after swapIntoPlace succeeds and replaces dangling symlinks', async () => {
+    const work = tempDir();
+    const cacheRoot = path.join(work, 'cache');
+    const destDir = path.join(cacheRoot, '1.2.3');
+    const vsixPath = path.join(work, 'local.vsix');
+    writeFileSync(vsixPath, makeSampleVsix());
+    mkdirSync(destDir, { recursive: true });
+    writeFileSync(path.join(destDir, 'old.txt'), 'stale');
+
+    const mockRmSync = vi.mocked(fs.rmSync);
+    const originalImpl = mockRmSync.getMockImplementation();
+    mockRmSync.mockImplementation(((target: fs.PathLike, ...rest: unknown[]) => {
+      if (String(target).includes('.old-')) {
+        throw Object.assign(new Error('EPERM: backup dir locked'), { code: 'EPERM' });
+      }
+      return (originalImpl as (...args: unknown[]) => unknown)?.(target, ...rest);
+    }) as typeof fs.rmSync);
+
+    try {
+      const res = await installEngines({
+        version: '1.2.3',
+        destDir,
+        fromFile: vsixPath,
+        platform: 'linux',
+        arch: 'x64',
+        log: silentLogger,
+      });
+      expect(res.cached).toBe(false);
+      expect(existsSync(path.join(destDir, '.complete.json'))).toBe(true);
+      expect(existsSync(path.join(destDir, 'old.txt'))).toBe(false);
+    } finally {
+      if (originalImpl) mockRmSync.mockImplementation(originalImpl);
+      else mockRmSync.mockReset();
+    }
+
+    if (canCreateDirLinks()) {
+      const danglingDest = path.join(cacheRoot, '1.2.4');
+      const goneTarget = path.join(work, 'vanished-target');
+      mkdirSync(goneTarget);
+      symlinkSync(goneTarget, danglingDest, process.platform === 'win32' ? 'junction' : 'dir');
+      rmSync(goneTarget, { recursive: true, force: true });
+
+      const res2 = await installEngines({
+        version: '1.2.4',
+        destDir: danglingDest,
+        fromFile: vsixPath,
+        platform: 'linux',
+        arch: 'x64',
+        log: silentLogger,
+      });
+      expect(res2.cached).toBe(false);
+      expect(lstatSync(danglingDest).isSymbolicLink()).toBe(false);
+      expect(existsSync(path.join(danglingDest, '.complete.json'))).toBe(true);
+    }
   });
 
   it('serializes concurrent installEngines callers racing on a stale .install.lock', async () => {

@@ -9,9 +9,9 @@ second, and no Qualor server is required.
 ### 1. Install the `qualor` CLI
 
 Download the binary for your platform from the
-[GitHub releases](https://github.com/qualor-dev/qualor/releases), verify it against `SHA256SUMS`
-as [Install the server](./install-server.md#images) shows, and place it on `PATH` outside any
-repository.
+[GitHub releases](https://github.com/qualor-dev/qualor/releases), verify it against
+`SHA256SUMS` (see [Verifying a release](../../SECURITY.md#verifying-a-release)), and place it on
+`PATH` outside any repository.
 
 | Platform | Binary name | Standard install path |
 | --- | --- | --- |
@@ -58,12 +58,12 @@ priority, followed by source and test files, then other files.
 
 | Engine | What it checks | Needs |
 | --- | --- | --- |
-| Qualor security rules (OpenGrep) | Security rules on main files in JS/TS, Python, Java, Go, and C# | Cached engines or `/opt/qualor` |
-| Qualor code quality rules (ast-grep) | Code quality rules on main files in C#, Java, Python, Go, and JS/TS | Cached engines or `/opt/qualor` |
+| Qualor security rules (OpenGrep) | Security rules on main files in JS/TS, Python, Java, Go, and C# | Cached engines, `/opt/qualor`, or `opengrep` on `PATH` with `--rules-dir` / `QUALOR_RULES_DIR` |
+| Qualor code quality rules (ast-grep) | Code quality rules on main files in C#, Java, Python, Go, and JS/TS | Cached engines, `/opt/qualor`, or `ast-grep` on `PATH` with `--rules-dir` / `QUALOR_RULES_DIR` |
 | `sonarjs` | SonarQube-compatible rules for JS/TS | Cached engines or `/opt/qualor`, plus Node |
 | Ruff | Python lint and security rules | Cached engines, `/opt/qualor`, or `ruff` on `PATH` |
 | PMD | Java source rules | Cached engines or `/opt/qualor`, plus Java 17+ outside the repo |
-| `staticcheck`, `go vet` | Go static checks | Cached engines or `/opt/qualor`, plus Go outside the repo |
+| `staticcheck`, `go vet` | Go static checks | Cached engines or `/opt/qualor`, plus Go and Node outside the repo |
 | Gitleaks | Secrets in changed text files up to 1 MiB (copied to a temp dir) | Cached engines, `/opt/qualor`, or `gitleaks` on `PATH` |
 | Test protection (`guard`) | `guard:test-skipped`, `guard:suppression-added`, `guard:analysis-config-changed` | A base commit (`--no-guard` skips it) |
 
@@ -97,10 +97,11 @@ Hooks include safeguards so an agent never gets stuck in an infinite stop loop:
   `--max-retries 0` for warn-only mode.
 - **Stall detection.** If consecutive blocking runs produce the exact same blocking findings, Qualor
   stops blocking on the next attempt instead of repeating the same block.
-- **Session state.** State lives under `<tmpdir>/qualor-check-state/` keyed by session id and
-  repository root (24-hour TTL), or repository root alone (15-minute TTL). It stores only attempt
-  counts, finding hashes, and timestamps. A clean run deletes the file. In Claude Code, retries
-  count only while `stop_hook_active` is `true`.
+- **Session state.** State lives under `<tmpdir>/qualor-check-state-<uid>/` (or
+  `<tmpdir>/qualor-check-state/` on Windows), keyed by session id and repository root (24-hour
+  TTL) or repository root alone (15-minute TTL). It stores only attempt counts, finding hashes, and
+  timestamps. A clean run deletes the file. In Claude Code, retries count only while
+  `stop_hook_active` is `true`.
 - **Fail-open on errors.** In `claude-hook` and `openhands-hook` modes, invalid `qualor.yml`, bad
   flags, a non-git folder, timeouts, or internal errors exit `0` with a notice (`systemMessage` on
   stdout for Claude Code, stderr for OpenHands). Secrets are redacted from error notices.

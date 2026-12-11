@@ -748,7 +748,7 @@ describe('qualor engines install', () => {
         'engines',
         'install',
         '--version',
-        '0.20.0',
+        '1.2.3',
         '--dir',
         '/opt/qualor-engines',
         '--from-file',
@@ -759,7 +759,7 @@ describe('qualor engines install', () => {
     ).toEqual({
       name: 'engines-install',
       flags: {
-        version: '0.20.0',
+        version: '1.2.3',
         dir: '/opt/qualor-engines',
         fromFile: 'qualor.vsix',
         caFile: 'ca.pem',

@@ -65,11 +65,6 @@ function isInsideAny(roots, candidate) {
   return roots.some((root) => isInside(root, candidate));
 }
 
-function hasEnv(env, name) {
-  const target = name.toLowerCase();
-  return Object.keys(env).some((k) => k.toLowerCase() === target);
-}
-
 function envValue(env, name) {
   if (typeof env[name] === 'string') return env[name];
   const target = name.toLowerCase();
@@ -170,7 +165,6 @@ function resolveUserHome(env) {
   if (process.platform === 'win32') {
     const profile = envValue(env, 'USERPROFILE') ?? envValue(env, 'HOME');
     if (profile !== undefined) return profile.trim();
-    if (hasEnv(env, 'USERPROFILE') || hasEnv(env, 'HOME')) return '';
     return os.homedir();
   }
   if (env.HOME !== undefined) return env.HOME.trim();
@@ -292,8 +286,9 @@ function resolveEffectiveCwd(rawStdin) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback;
   const candidate = parsed.cwd;
   if (typeof candidate !== 'string' || candidate === '') return fallback;
-  if (!path.isAbsolute(stripLongPrefix(candidate))) return fallback;
-  return isDirectory(candidate) ? candidate : fallback;
+  const normalized = stripLongPrefix(candidate);
+  if (!path.isAbsolute(normalized)) return fallback;
+  return isDirectory(normalized) ? normalized : fallback;
 }
 
 function buildChildEnv(baseEnv) {

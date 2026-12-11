@@ -196,7 +196,11 @@ function createFileSink(
     async abort(): Promise<void> {
       ws.destroy();
       await waitClose();
-      rmSync(destPath, { force: true, maxRetries: 5, retryDelay: 20 });
+      try {
+        rmSync(destPath, { force: true, maxRetries: 5, retryDelay: 20 });
+      } catch {
+        // Best-effort cleanup of partial download file.
+      }
     },
   };
 }
@@ -405,7 +409,10 @@ async function fetchHop(
       socket.destroy();
       const activeSink = sink;
       if (activeSink !== undefined) {
-        void activeSink.abort().finally(() => reject(err));
+        void activeSink
+          .abort()
+          .finally(() => reject(err))
+          .catch(() => undefined);
       } else {
         reject(err);
       }
@@ -426,7 +433,8 @@ async function fetchHop(
               ?.abort()
               .finally(() =>
                 reject(new DownloadError('the download was aborted', { cause: o.signal?.reason })),
-              );
+              )
+              .catch(() => undefined);
             return;
           }
           resolve({ kind: 'done', ...res });
@@ -437,7 +445,10 @@ async function fetchHop(
             err instanceof DownloadError
               ? err
               : new DownloadError(err instanceof Error ? err.message : String(err), { cause: err });
-          void sink?.abort().finally(() => reject(dlErr));
+          void sink
+            ?.abort()
+            .finally(() => reject(dlErr))
+            .catch(() => undefined);
         },
       );
     };

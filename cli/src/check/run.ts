@@ -369,7 +369,7 @@ function collectCheckedFiles(diff: CheckDiff, config: QualorConfig, log: Logger)
 }
 
 function makeBinaryResolver(
-  root: string,
+  roots: readonly string[],
   engines: ResolvedEngines,
   goPath: string | null,
 ): (name: string) => string | null {
@@ -386,7 +386,7 @@ function makeBinaryResolver(
   return (name) => {
     const candidate = Object.hasOwn(map, name) ? (map[name] ?? null) : null;
     if (candidate === null) return null;
-    return isInside(root, candidate) ? null : candidate;
+    return roots.some((r) => isInside(r, candidate)) ? null : candidate;
   };
 }
 
@@ -820,7 +820,7 @@ async function runDefaultBatch(
   const goExtraEnv =
     engines.goRunner !== null ? { ...env, QUALOR_GO_DIR: path.dirname(engines.goRunner) } : env;
 
-  const resolveBinary = makeBinaryResolver(diff.root, engines, plan.goPath);
+  const resolveBinary = makeBinaryResolver([diff.root], engines, plan.goPath);
 
   let rootCaptures: SarifCapture[] = [];
   try {
@@ -906,6 +906,12 @@ async function runDefaultBatch(
             reason: 'changed files could not be staged into temporary scan directory',
           });
         } else {
+          if (mirrorFiles.length < gitleaksPaths.length) {
+            gitleaksSecretsUnknown = true;
+            log.warn(
+              `gitleaks: only ${mirrorFiles.length} of ${gitleaksPaths.length} changed file(s) could be staged into temporary scan directory`,
+            );
+          }
           const gitleaksAnalyzer = injectedGitleaks ?? createGitleaksAnalyzer({ target: 'tree' });
           gitleaksCaptures = await runAnalyzers([gitleaksAnalyzer], {
             root: mirrorRoot,
@@ -917,7 +923,7 @@ async function runDefaultBatch(
             signal,
             maxTimeoutSeconds: remainingTimeoutSeconds(),
             confineRoots: [diff.root, mirrorRoot],
-            resolveBinary: makeBinaryResolver(mirrorRoot, engines, null),
+            resolveBinary: makeBinaryResolver([diff.root, mirrorRoot], engines, null),
           });
         }
       }
@@ -1346,6 +1352,7 @@ export async function runCheck(
     try {
       connectedRes = await applyConnected({
         root: diff.root,
+        cwd: effectiveCwd,
         settings,
         findings: localCheckFindings,
         changedPaths,

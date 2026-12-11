@@ -1,10 +1,11 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import * as fs from 'node:fs';
 import { existsSync, readFileSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startConnectProxy, type ConnectProxy } from '../../test/proxy';
 import { TEST_CA_PEM, TEST_SERVER_CERT_PEM, TEST_SERVER_KEY_PEM } from '../../test/tls';
 import { useTempDirs } from '../../test/tmp';
@@ -17,6 +18,14 @@ import {
   MAX_DOWNLOAD_BYTES,
   RELEASE_HOST_ALLOWLIST,
 } from './download';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return {
+    ...actual,
+    rmSync: vi.fn(actual.rmSync),
+  };
+});
 
 const tempDir = useTempDirs();
 
@@ -540,5 +549,45 @@ describe('downloadToFile and downloadToBuffer', () => {
     await expect(
       openConnection({ url: new URL('ftp://example.com/file'), timeoutMs: 1_000 }),
     ).rejects.toThrow(RawHttpError);
+  });
+
+  it('swallows rmSync cleanup errors in createFileSink.abort() without emitting an unhandled rejection', async () => {
+    const truncated = await startHttps((_req, res) => {
+      res.writeHead(200, { 'content-length': '1000' });
+      res.write('partial');
+      setTimeout(() => res.socket?.destroy(), 15);
+    });
+    const destPath = path.join(tempDir(), 'locked-abort.vsix');
+
+    const mockRmSync = vi.mocked(fs.rmSync);
+    const originalImpl = mockRmSync.getMockImplementation();
+    mockRmSync.mockImplementation(((target: fs.PathLike, ...rest: unknown[]) => {
+      if (String(target) === destPath) {
+        throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      }
+      return (originalImpl as (...args: unknown[]) => unknown)?.(target, ...rest);
+    }) as typeof fs.rmSync);
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await expect(
+        downloadToFile({
+          url: new URL(`https://127.0.0.1:${truncated.port}/locked`),
+          destPath,
+          ca: [TEST_CA_PEM],
+          allowedHosts: LOCAL_HOSTS,
+        }),
+      ).rejects.toThrow(DownloadError);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      if (originalImpl) mockRmSync.mockImplementation(originalImpl);
+      else mockRmSync.mockReset();
+    }
   });
 });

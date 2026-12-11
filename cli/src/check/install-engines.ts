@@ -320,7 +320,7 @@ function readEntryData(zip: Buffer, entry: ParsedZipEntry, remainingBudget: numb
     }
     data = Buffer.from(raw);
   } else if (entry.method === 8) {
-    data = inflateRawSync(raw, { maxOutputLength: remainingBudget + 1 });
+    data = inflateRawSync(raw, { maxOutputLength: Math.min(remainingBudget, entry.size) + 1 });
     if (data.length > remainingBudget) {
       throw new Error(`VSIX uncompressed size exceeds ${MAX_VSIX_UNCOMPRESSED_BYTES} byte limit`);
     }
@@ -536,11 +536,15 @@ function isHardLinkFallbackError(code: string): boolean {
     code === 'EOPNOTSUPP' ||
     code === 'ENOSYS' ||
     code === 'EXDEV' ||
-    (process.platform === 'win32' && code === 'EPERM')
+    code === 'EPERM'
   );
 }
 
-function reclaimWithoutHardLink(lockPath: string, expectedContent: string): 'retry' | 'wait' {
+function reclaimWithoutHardLink(
+  lockPath: string,
+  expectedContent: string,
+  platform: NodeJS.Platform,
+): 'retry' | 'wait' {
   const guardPath = `${lockPath}.${claimHash(expectedContent)}.claim`;
   if (tryAcquireLockFile(guardPath, `${process.pid}:${randomUUID()}`) === 'busy') {
     return handleExistingClaim(guardPath);
@@ -562,7 +566,7 @@ function reclaimWithoutHardLink(lockPath: string, expectedContent: string): 'ret
     } catch (err) {
       const code = errorCode(err);
       if (code === 'ENOENT') return 'retry';
-      if (process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY')) return 'wait';
+      if (platform === 'win32' && (code === 'EPERM' || code === 'EBUSY')) return 'wait';
       throw err;
     }
     try {
@@ -601,6 +605,7 @@ export function reclaimStaleLock(
   lockPath: string,
   expectedContent: string,
   link: (from: string, to: string) => void = linkSync,
+  platform: NodeJS.Platform = process.platform,
 ): 'retry' | 'wait' {
   const claimPath = `${lockPath}.${claimHash(expectedContent)}.stale`;
   try {
@@ -609,8 +614,9 @@ export function reclaimStaleLock(
     const code = errorCode(err);
     if (code === 'ENOENT') return 'retry';
     if (code === 'EEXIST') return handleExistingClaim(claimPath);
+    if (platform === 'win32' && code === 'EBUSY') return 'wait';
     if (isHardLinkFallbackError(code)) {
-      return reclaimWithoutHardLink(lockPath, expectedContent);
+      return reclaimWithoutHardLink(lockPath, expectedContent, platform);
     }
     throw err;
   }
@@ -632,7 +638,7 @@ export function reclaimStaleLock(
     } catch (err) {
       const code = errorCode(err);
       if (code === 'ENOENT') return 'retry';
-      if (process.platform === 'win32' && (code === 'EPERM' || code === 'EBUSY')) return 'wait';
+      if (platform === 'win32' && (code === 'EPERM' || code === 'EBUSY')) return 'wait';
       throw err;
     }
     return 'retry';
@@ -685,16 +691,26 @@ async function withInstallLock<T>(
   }
 }
 
+function pathExists(filePath: string): boolean {
+  try {
+    lstatSync(filePath);
+    return true;
+  } catch (err) {
+    if (errorCode(err) === 'ENOENT') return false;
+    throw err;
+  }
+}
+
 function swapIntoPlace(stagingDir: string, destDir: string): void {
   const backupDir = `${destDir}.old-${process.pid}-${randomUUID()}`;
-  const hadDest = existsSync(destDir);
+  const hadDest = pathExists(destDir);
   if (hadDest) {
     renameSync(destDir, backupDir);
   }
   try {
     renameSync(stagingDir, destDir);
   } catch (err) {
-    if (hadDest && !existsSync(destDir) && existsSync(backupDir)) {
+    if (hadDest && !pathExists(destDir) && pathExists(backupDir)) {
       try {
         renameSync(backupDir, destDir);
       } catch {
@@ -704,7 +720,11 @@ function swapIntoPlace(stagingDir: string, destDir: string): void {
     throw err;
   }
   if (hadDest) {
-    rmSync(backupDir, { recursive: true, force: true });
+    try {
+      rmSync(backupDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+    } catch {
+      // Best-effort cleanup of old cache backup after swap succeeded.
+    }
   }
 }
 

@@ -155,6 +155,7 @@ describe('Claude Code plugin, marketplace, and OpenHands configs', () => {
     const cliPkg = readJson<{ version: string }>(path.join(REPO_ROOT, 'cli', 'package.json'));
     const marketplace = readJson<{
       name: string;
+      description?: string;
       version: string;
       owner: { name: string; email: string };
       plugins: Array<{
@@ -166,6 +167,8 @@ describe('Claude Code plugin, marketplace, and OpenHands configs', () => {
     }>(MARKETPLACE_PATH);
 
     expect(marketplace.name).toBe('qualor');
+    expect(typeof marketplace.description).toBe('string');
+    expect((marketplace.description ?? '').length).toBeGreaterThan(20);
     expect(marketplace.version).toBe(cliPkg.version);
     expect(marketplace.owner).toEqual({
       name: 'Qualor',
@@ -596,6 +599,28 @@ describe('integrations/claude-plugin/hooks/stop.mjs', () => {
       expect(res.status).toBe(0);
       expect(existsSync(marker)).toBe(true);
       expect(JSON.parse(res.stdout)).toEqual({ decision: 'block', reason: 'from-home' });
+    },
+  );
+
+  it.runIf(process.platform === 'win32')(
+    'strips \\\\?\\ long-path prefix from effectiveCwd passed to spawned qualor',
+    () => {
+      const workspace = makeTempDir('qualor-long-cwd-');
+      const outsideBin = makeTempDir('qualor-long-bin-');
+      const recordFile = path.join(outsideBin, 'recorded.json');
+      createFakeQualor(outsideBin, { stdout: '', exitCode: 0, recordFile });
+
+      const res = runStopHook({
+        cwd: makeTempDir('qualor-long-caller-'),
+        stdin: JSON.stringify({ cwd: `\\\\?\\${workspace}` }),
+        env: cleanBaseEnv({ PATH: outsideBin }),
+      });
+
+      expect(res.error).toBeUndefined();
+      expect(res.status).toBe(0);
+      const recorded = readJson<{ cwd: string }>(recordFile);
+      expect(recorded.cwd.startsWith('\\\\?\\')).toBe(false);
+      expect(recorded.cwd.toLowerCase()).toBe(workspace.toLowerCase());
     },
   );
 });

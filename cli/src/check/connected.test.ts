@@ -8,6 +8,7 @@ import { TEST_CA_PEM, TEST_SERVER_CERT_PEM, TEST_SERVER_KEY_PEM } from '../../te
 import { useTempDirs, writeTree } from '../../test/tmp';
 import { loadSettings, type Settings } from '../config/settings';
 import { EXIT } from '../errors';
+import { VERSION } from '../index';
 import { silentLogger } from '../log';
 import {
   ApiError,
@@ -112,7 +113,7 @@ const DEFAULT_BRANCH: BranchInfo = {
   mrSourceBranch: null,
   lastAnalysisId: 'ana-1',
   lastAnalyzedAt: '2026-12-10T00:00:00Z',
-  lastScannerVersion: '0.19.0',
+  lastScannerVersion: VERSION,
   gateStatus: 'passed',
 };
 
@@ -135,7 +136,7 @@ function makeFakeApi(opts: FakeApiOpts = {}): ConnectedApi {
   const project = opts.project === undefined ? DEFAULT_PROJECT : opts.project;
   const branch = opts.branch === undefined ? DEFAULT_BRANCH : opts.branch;
   return {
-    version: vi.fn().mockResolvedValue(opts.version ?? '0.19.0'),
+    version: vi.fn().mockResolvedValue(opts.version ?? VERSION),
     projectByKey: vi.fn().mockResolvedValue(project),
     projectsByRepository: vi.fn().mockResolvedValue(project === null ? [] : [project]),
     project: vi.fn().mockImplementation(async () => {
@@ -770,7 +771,7 @@ describe('applyConnectedMode', () => {
     const srv = await serve((req, res) => {
       const url = new URL(req.url ?? '/', 'http://fake.invalid');
       seenUrls.push(req.url ?? '');
-      if (url.pathname === '/api/v0/system/version') return json(res, 200, { version: '0.19.0' });
+      if (url.pathname === '/api/v0/system/version') return json(res, 200, { version: VERSION });
       if (url.pathname === '/api/v0/projects/by-key') return json(res, 200, DEFAULT_PROJECT);
       if (url.pathname === `/api/v0/projects/${DEFAULT_PROJECT.id}`)
         return json(res, 200, DEFAULT_PROJECT);
@@ -963,7 +964,9 @@ describe('applyConnectedMode TLS CA isolation (Review Focus #1)', () => {
       (req, res) => {
         const url = new URL(req.url ?? '/', 'https://127.0.0.1');
         res.setHeader('content-type', 'application/json');
-        if (url.pathname === '/api/v0/system/version') return res.end('{"version":"0.19.0"}');
+        if (url.pathname === '/api/v0/system/version') {
+          return res.end(JSON.stringify({ version: VERSION }));
+        }
         if (url.pathname === '/api/v0/projects/by-key') {
           return res.end(JSON.stringify(DEFAULT_PROJECT));
         }
@@ -1047,5 +1050,249 @@ describe('applyConnectedMode TLS CA isolation (Review Focus #1)', () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe('applyConnectedMode regression guards', () => {
+  it('applies finding default main/test scope for languages with no server profile (Review Focus #5)', async () => {
+    const root = tmp();
+    const api = makeFakeApi({
+      profiles: [{ language: 'typescript', profile: { id: 'prof-ts', unknownRules: 'activate' } }],
+      profileRows: { 'prof-ts': [] },
+    });
+
+    const findings: CheckFinding[] = [
+      makeFinding({
+        engine: 'ruff',
+        ruleId: 'py-main',
+        ruleKey: 'ruff:py-main',
+        scope: 'main',
+        fileKind: 'test',
+        fileLanguage: 'python',
+        location: { path: 'tests/test_app.py', startLine: 1 },
+      }),
+      makeFinding({
+        engine: 'ruff',
+        ruleId: 'py-main-ok',
+        ruleKey: 'ruff:py-main-ok',
+        scope: 'main',
+        fileKind: 'main',
+        fileLanguage: 'python',
+        location: { path: 'app.py', startLine: 1 },
+      }),
+      makeFinding({
+        engine: 'ruff',
+        ruleId: 'py-test',
+        ruleKey: 'ruff:py-test',
+        scope: 'test',
+        fileKind: 'main',
+        fileLanguage: 'python',
+        location: { path: 'app.py', startLine: 2 },
+      }),
+      makeFinding({
+        engine: 'ruff',
+        ruleId: 'py-test-ok',
+        ruleKey: 'ruff:py-test-ok',
+        scope: 'test',
+        fileKind: 'test',
+        fileLanguage: 'python',
+        location: { path: 'tests/test_app.py', startLine: 2 },
+      }),
+      makeFinding({
+        engine: 'ruff',
+        ruleId: 'py-all',
+        ruleKey: 'ruff:py-all',
+        scope: 'all',
+        fileKind: 'test',
+        fileLanguage: 'python',
+        location: { path: 'tests/test_app.py', startLine: 3 },
+      }),
+      makeFinding({
+        engine: 'guard',
+        ruleId: 'analysis-config-changed',
+        ruleKey: 'guard:analysis-config-changed',
+        scope: 'main',
+        fileKind: null,
+        fileLanguage: null,
+        location: null,
+      }),
+    ];
+
+    const res = await runMode(root, {
+      findings,
+      changedPaths: ['app.py', 'tests/test_app.py'],
+      languages: ['python'],
+      apiFactory: () => api,
+    });
+
+    expect(res.connected).toBe(true);
+    expect(res.findings.map((f) => f.ruleKey)).toEqual([
+      'ruff:py-main-ok',
+      'ruff:py-test-ok',
+      'ruff:py-all',
+      'guard:analysis-config-changed',
+    ]);
+  });
+
+  it('preserves caWarning on 401/403 throws, unsupported server version, unbound project, and null branch binding', async () => {
+    const repo = tmp();
+    writeTree(repo, {
+      'qualor.yml': [
+        'version: 1',
+        'project:',
+        '  key: acme/app',
+        'server:',
+        '  caFile: evil-ca.pem',
+        '',
+      ].join('\n'),
+      'evil-ca.pem': TEST_CA_PEM,
+    });
+    const fileCaSettings = loadSettings({
+      cwd: repo,
+      env: { QUALOR_URL: SERVER_URL, QUALOR_TOKEN: PAT_TOKEN },
+      flags: {},
+      log: silentLogger,
+    });
+
+    // 1. 401 with requireServer=true, hookMode=false includes caWarning in thrown CliError
+    const authFailApi = makeFakeApi();
+    vi.mocked(authFailApi.version).mockRejectedValueOnce(
+      new ApiError(401, 'Unauthorized', 'Invalid token', null),
+    );
+    await expect(
+      runMode(repo, {
+        settings: fileCaSettings,
+        hookMode: false,
+        requireServer: true,
+        apiFactory: () => authFailApi,
+      }),
+    ).rejects.toMatchObject({
+      exitCode: EXIT.AUTH,
+      message: expect.stringMatching(/QUALOR_CA_FILE|--ca-file/),
+    });
+
+    // 2. Unsupported version preserves caWarning in both hookMode and requireServer throw
+    const oldApi = makeFakeApi({ version: '0.15.0' });
+    const oldHook = await runMode(repo, {
+      settings: fileCaSettings,
+      hookMode: true,
+      apiFactory: () => oldApi,
+    });
+    expect(oldHook.connected).toBe(false);
+    expect(oldHook.warning).toMatch(/QUALOR_CA_FILE|--ca-file/);
+    expect(oldHook.warning).toMatch(/0\.15\.0/);
+
+    await expect(
+      runMode(repo, {
+        settings: fileCaSettings,
+        hookMode: false,
+        requireServer: true,
+        apiFactory: () => makeFakeApi({ version: '0.15.0' }),
+      }),
+    ).rejects.toMatchObject({
+      exitCode: EXIT.SERVER,
+      message: expect.stringMatching(/QUALOR_CA_FILE|--ca-file/),
+    });
+
+    // 3. Unbound project preserves caWarning in both hookMode and requireServer throw
+    const unboundHook = await runMode(repo, {
+      settings: fileCaSettings,
+      hookMode: true,
+      apiFactory: () => makeFakeApi({ project: null }),
+    });
+    expect(unboundHook.connected).toBe(false);
+    expect(unboundHook.warning).toMatch(/QUALOR_CA_FILE|--ca-file/);
+    expect(unboundHook.warning).toMatch(/not visible/i);
+
+    await expect(
+      runMode(repo, {
+        settings: fileCaSettings,
+        hookMode: false,
+        requireServer: true,
+        apiFactory: () => makeFakeApi({ project: null }),
+      }),
+    ).rejects.toMatchObject({
+      exitCode: EXIT.SERVER,
+      message: expect.stringMatching(/QUALOR_CA_FILE|--ca-file/),
+    });
+
+    // 4. Connected with branch === null preserves BOTH caWarning and outcome.binding.message
+    const noBranch = await runMode(repo, {
+      settings: fileCaSettings,
+      hookMode: false,
+      apiFactory: () => makeFakeApi({ branch: null }),
+    });
+    expect(noBranch.connected).toBe(true);
+    expect(noBranch.branchName).toBeNull();
+    expect(noBranch.warning).toMatch(/QUALOR_CA_FILE|--ca-file/);
+    expect(noBranch.warning).toMatch(/No analysis of acme\/app/i);
+  });
+
+  it('treats empty-string hashes as hashless in matchLocatedFindings', async () => {
+    const root = tmp();
+
+    const emptyLocalLine50 = makeFinding({
+      ruleId: 'sqli',
+      ruleKey: 'qualor:sqli',
+      location: { path: 'src/a.ts', startLine: 50, startColumn: 1 },
+      lineHash: '',
+      contextHash: '',
+    });
+    const emptyLocalLine10 = makeFinding({
+      ruleId: 'sqli',
+      ruleKey: 'qualor:sqli',
+      location: { path: 'src/a.ts', startLine: 10, startColumn: 1 },
+      lineHash: '',
+      contextHash: '',
+    });
+    const hashedLocalLine50 = makeFinding({
+      ruleId: 'xss',
+      ruleKey: 'qualor:xss',
+      location: { path: 'src/a.ts', startLine: 50, startColumn: 1 },
+      lineHash: 'aa'.repeat(16),
+      contextHash: 'bb'.repeat(16),
+    });
+
+    const api = makeFakeApi({
+      issues: [
+        makeServerIssue({
+          id: 'empty-wf-10',
+          ruleKey: 'qualor:sqli',
+          status: 'wont_fix',
+          startLine: 10,
+          endLine: 10,
+          lineHash: '',
+          contextHash: '',
+        }),
+        makeServerIssue({
+          id: 'partial-empty-wf-10',
+          ruleKey: 'qualor:xss',
+          status: 'false_positive',
+          startLine: 10,
+          endLine: 10,
+          lineHash: '',
+          contextHash: 'bb'.repeat(16),
+        }),
+      ],
+    });
+
+    // Line 50 with empty hashes must NOT pair with line 10 server issue that also has empty hashes;
+    // nor should hashedLocalLine50 match partial-empty-wf-10 via contextHash alone.
+    const mismatchRes = await runMode(root, {
+      findings: [emptyLocalLine50, hashedLocalLine50],
+      changedPaths: ['src/a.ts'],
+      apiFactory: () => api,
+    });
+    expect(mismatchRes.suppressedCount).toBe(0);
+    expect(mismatchRes.findings).toEqual([emptyLocalLine50, hashedLocalLine50]);
+
+    // Exact same line (10) with empty hashes falls back to (path, ruleKey, startLine) matching.
+    const sameLineRes = await runMode(root, {
+      findings: [emptyLocalLine10],
+      changedPaths: ['src/a.ts'],
+      apiFactory: () => api,
+    });
+    expect(sameLineRes.suppressedCount).toBe(1);
+    expect(sameLineRes.findings).toEqual([]);
   });
 });

@@ -1,14 +1,18 @@
-import { existsSync } from 'node:fs';
+import { chmodSync, existsSync, unlinkSync } from 'node:fs';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { ReportFinding, RuleMeta } from '@qualor/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { captureIO } from '../../test/io';
 import { commitAll, initRepo, SCAN_TEST_ENV } from '../../test/git';
+import { TEST_CA_PEM, TEST_SERVER_CERT_PEM, TEST_SERVER_KEY_PEM } from '../../test/tls';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import type { Analyzer } from '../analyzers/types';
 import type { CheckFlags } from '../args';
 import { EXIT } from '../errors';
+import { VERSION } from '../index';
 import { silentLogger } from '../log';
 import type { SonarjsWorker, WorkerOutcome } from '../lsp/sonarjs-worker';
 import type { ApplyConnectedModeOptions } from './connected';
@@ -855,5 +859,254 @@ describe('runCheck', () => {
     const parsed = JSON.parse(rawOut) as { blocking: CheckFinding[] };
     expect(parsed.blocking.some((f) => f.ruleKey === 'gitleaks:github-pat')).toBe(true);
     expect(parsed.blocking.some((f) => f.ruleKey === 'guard:suppression-added')).toBe(true);
+  });
+
+  it('sets secrets.unknown = true into runGuard while still scanning staged files on partial Gitleaks mirror staging (Review Focus #2)', async () => {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, {
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 1;\n',
+    });
+    commitAll(root, 'init');
+
+    writeTree(root, {
+      'src/a.ts': `export const token = "${FAKE_GH_SECRET}"; // eslint-disable-next-line\n`,
+      'src/b.ts': 'export const b = 2;\n',
+    });
+
+    const mutatingRootAnalyzer: Analyzer = {
+      id: 'ruff',
+      languages: [],
+      prepare: async (ctx) => {
+        // Delete one changed file before Gitleaks stages its private temp mirror.
+        unlinkSync(path.join(ctx.root, 'src', 'b.ts'));
+        return {
+          collected: {
+            version: '0.16.9',
+            sarif: {
+              version: '2.1.0',
+              runs: [{ tool: { driver: { name: 'ruff', rules: [] } }, results: [] }],
+            },
+          },
+        };
+      },
+    };
+
+    let stagedPaths: string[] = [];
+    const partialGitleaks: Analyzer = {
+      id: 'gitleaks',
+      languages: [],
+      prepare: async (ctx) => {
+        stagedPaths = ctx.files.map((f) => f.path);
+        return {
+          collected: {
+            version: '8.30.1',
+            sarif: {
+              version: '2.1.0',
+              runs: [
+                {
+                  tool: {
+                    driver: {
+                      name: 'gitleaks',
+                      rules: [{ id: 'github-pat', shortDescription: { text: 'GitHub PAT' } }],
+                    },
+                  },
+                  results: [
+                    {
+                      ruleId: 'github-pat',
+                      message: { text: `Found ${FAKE_GH_SECRET}` },
+                      locations: [
+                        {
+                          physicalLocation: {
+                            artifactLocation: { uri: 'src/a.ts' },
+                            region: {
+                              startLine: 1,
+                              startColumn: 23,
+                              endLine: 1,
+                              endColumn: 23 + FAKE_GH_SECRET.length,
+                              snippet: { text: FAKE_GH_SECRET },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+      },
+    };
+
+    let guardReceivedUnknown: boolean | undefined;
+    const guardSpy = vi.fn(async (o: Parameters<typeof runCheckGuard>[0]) => {
+      guardReceivedUnknown = o.secrets.unknown;
+      return runCheckGuard(o);
+    });
+
+    const hookIo = testIO(root);
+    const code = await runCheck(defaultFlags({ format: 'claude-hook' }), hookIo.io, silentLogger, {
+      discoverEngines: async () => fakeEngines(),
+      analyzers: [mutatingRootAnalyzer, partialGitleaks],
+      runGuard: guardSpy,
+      readStdin: async () =>
+        JSON.stringify({ session_id: 'partial-mirror', stop_hook_active: false }),
+      stateDir: tmp(),
+    });
+
+    expect(code).toBe(EXIT.OK);
+    expect(stagedPaths).toEqual(['src/a.ts']);
+    expect(guardSpy).toHaveBeenCalledTimes(1);
+    expect(guardReceivedUnknown).toBe(true);
+
+    const payload = JSON.parse(hookIo.stdout()) as { decision?: string; reason?: string };
+    expect(payload.decision).toBe('block');
+    expect(payload.reason).toContain('gitleaks:github-pat');
+    expect(payload.reason).toContain('guard:suppression-added');
+    expect(payload.reason).not.toContain(FAKE_GH_SECRET);
+    expect(payload.reason).not.toContain('eslint-disable-next-line');
+  });
+
+  it('confines Gitleaks mirror binary resolution against diff.root as well as mirrorRoot (Review Focus #1)', async () => {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, { 'src/app.ts': 'export const x = 1;\n' });
+    commitAll(root, 'init');
+    writeTree(root, { 'src/app.ts': 'export const x = 2;\n' });
+
+    const repoGitleaks = path.join(
+      root,
+      'bin',
+      process.platform === 'win32' ? 'gitleaks.exe' : 'gitleaks',
+    );
+    writeTree(root, { [path.relative(root, repoGitleaks).replace(/\\/g, '/')]: '#!/bin/sh\n' });
+    chmodSync(repoGitleaks, 0o755);
+
+    let resolvedGitleaks: string | null | undefined;
+    const probingGitleaks: Analyzer = {
+      id: 'gitleaks',
+      languages: [],
+      prepare: async (ctx) => {
+        resolvedGitleaks = ctx.resolveBinary('gitleaks');
+        return {
+          collected: {
+            version: '8.30.1',
+            sarif: {
+              version: '2.1.0',
+              runs: [{ tool: { driver: { name: 'gitleaks', rules: [] } }, results: [] }],
+            },
+          },
+        };
+      },
+    };
+
+    const io = testIO(root);
+    const code = await runCheck(
+      defaultFlags({ format: 'json', noGuard: true }),
+      io.io,
+      silentLogger,
+      {
+        discoverEngines: async () => fakeEngines({ gitleaks: repoGitleaks }),
+        analyzers: [probingGitleaks],
+      },
+    );
+    expect(code).toBe(EXIT.OK);
+    expect(resolvedGitleaks).toBeNull();
+  });
+
+  it('resolves relative QUALOR_CA_FILE against invocation cwd rather than diff.root in connected mode (Review Focus #1)', async () => {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, {
+      'qualor.yml': 'version: 1\nproject:\n  key: acme/app\n',
+      'packages/app/src/a.ts': 'export const a = 1;\n',
+      'packages/app/sub-ca.pem': TEST_CA_PEM,
+    });
+    commitAll(root, 'init');
+    writeTree(root, { 'packages/app/src/a.ts': 'export const a = 2;\n' });
+
+    const server = createServer(
+      { key: TEST_SERVER_KEY_PEM, cert: TEST_SERVER_CERT_PEM },
+      (req, res) => {
+        const url = new URL(req.url ?? '/', 'https://127.0.0.1');
+        res.setHeader('content-type', 'application/json');
+        if (url.pathname === '/api/v0/system/version') {
+          return res.end(JSON.stringify({ version: VERSION }));
+        }
+        if (url.pathname === '/api/v0/projects/by-key') {
+          return res.end(
+            JSON.stringify({
+              id: 'proj-1',
+              key: 'acme/app',
+              name: 'App',
+              organizationId: 'org-1',
+              mainBranchName: 'main',
+              permissions: ['project.read'],
+            }),
+          );
+        }
+        if (url.pathname === '/api/v0/projects/proj-1') {
+          return res.end(
+            JSON.stringify({
+              id: 'proj-1',
+              key: 'acme/app',
+              name: 'App',
+              organizationId: 'org-1',
+              mainBranchName: 'main',
+              permissions: ['project.read'],
+            }),
+          );
+        }
+        if (url.pathname === '/api/v0/projects/proj-1/branches') {
+          return res.end(JSON.stringify({ items: [], nextCursor: null }));
+        }
+        if (url.pathname === '/api/v0/projects/proj-1/quality-profiles') {
+          return res.end('[]');
+        }
+        res.statusCode = 404;
+        res.end('{}');
+      },
+    );
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const subDir = path.join(root, 'packages', 'app');
+      const io = captureIO({
+        cwd: subDir,
+        env: {
+          ...SCAN_TEST_ENV,
+          QUALOR_URL: `https://127.0.0.1:${port}`,
+          QUALOR_TOKEN: ['qlr_pat_', 'z'.repeat(32)].join(''),
+          QUALOR_CA_FILE: 'sub-ca.pem',
+        },
+      });
+      const code = await runCheck(
+        defaultFlags({ format: 'json', noGuard: true }),
+        io.io,
+        silentLogger,
+        {
+          discoverEngines: async () => fakeEngines(),
+          runBatch: async () => ({
+            engines: [],
+            findings: [],
+            warnings: [],
+            secrets: { texts: [], unknown: false },
+            timingsMs: {},
+            skipped: [],
+          }),
+        },
+      );
+      expect(code).toBe(EXIT.OK);
+      const parsed = JSON.parse(io.stdout()) as {
+        connected: { enabled: boolean; projectKey: string | null };
+      };
+      expect(parsed.connected.enabled).toBe(true);
+      expect(parsed.connected.projectKey).toBe('acme/app');
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

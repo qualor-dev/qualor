@@ -557,22 +557,28 @@ export async function discoverEngines(input: DiscoverEnginesInput): Promise<Reso
     const isOffline = input.offline || isTruthyEnv(input.env['QUALOR_OFFLINE']);
     if (!isOffline && !(rulesCheck.provided && rulesCheck.dir === null)) {
       if (target !== null || input.install !== undefined) {
-        const installFn = input.install ?? installEngines;
-        try {
-          const installed = await installFn({
-            version: input.version,
-            ca: input.ca,
-            env: input.env,
-            platform,
-            arch,
-            log: input.log,
-          });
-          return vsixResult(installed.enginesDir, installed.rulesDir, installed.dir);
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : String(err);
-          const notice = `failed to auto-install Qualor engines (${reason}); falling back to PATH (run \`qualor engines install\` to retry)`;
+        if (isInside(root, cacheDir)) {
+          const notice = `engine cache directory lies inside the workspace root and auto-download was skipped (${cacheDir})`;
           input.log.warn(notice);
           warnings.push(notice);
+        } else {
+          const installFn = input.install ?? installEngines;
+          try {
+            const installed = await installFn({
+              version: input.version,
+              ca: input.ca,
+              env: input.env,
+              platform,
+              arch,
+              log: input.log,
+            });
+            return vsixResult(installed.enginesDir, installed.rulesDir, installed.dir);
+          } catch (err) {
+            const reason = err instanceof Error ? err.message : String(err);
+            const notice = `failed to auto-install Qualor engines (${reason}); falling back to PATH (run \`qualor engines install\` to retry)`;
+            input.log.warn(notice);
+            warnings.push(notice);
+          }
         }
       }
     }

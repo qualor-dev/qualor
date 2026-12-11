@@ -50,6 +50,7 @@ export interface ConnectedFilterResult {
 
 export interface ApplyConnectedModeOptions {
   root: string;
+  cwd?: string;
   settings: Settings;
   findings: readonly CheckFinding[];
   changedPaths: readonly string[];
@@ -107,7 +108,7 @@ function resolveTrustedCa(o: ApplyConnectedModeOptions): {
     const caFile = nonEmpty(o.settings.config.server.caFile);
     if (caFile !== undefined) {
       try {
-        const pem = readCaFile(path.resolve(o.root, caFile), caFile);
+        const pem = readCaFile(path.resolve(o.cwd ?? o.root, caFile), caFile);
         return { ca: [pem], caWarning: null };
       } catch (err) {
         if (o.hookMode) {
@@ -188,6 +189,13 @@ async function loadProfileViews(
   return views;
 }
 
+function matchesFileScope(
+  scope: 'main' | 'test' | 'all',
+  fileKind: 'main' | 'test' | null,
+): boolean {
+  return fileKind === null || scope === 'all' || scope === fileKind;
+}
+
 function applyProfiles(
   findings: readonly CheckFinding[],
   views: ReadonlyMap<string, ProfileView>,
@@ -197,13 +205,13 @@ function applyProfiles(
     const lang = governingLanguage(normalizedEngine(f.engine), f.fileLanguage);
     const view = views.get(lang) ?? null;
     if (view === null) {
-      out.push(f);
+      if (matchesFileScope(f.scope, f.fileKind)) out.push(f);
       continue;
     }
     const setting = ruleSetting(view, f.ruleKey);
     if (!setting.active) continue;
     const effectiveScope = setting.scope ?? f.scope;
-    if (f.fileKind !== null && effectiveScope !== 'all' && effectiveScope !== f.fileKind) {
+    if (!matchesFileScope(effectiveScope, f.fileKind)) {
       continue;
     }
     const severity = setting.severityOverride ?? f.severity;
@@ -222,11 +230,11 @@ function matchLocatedFindings(
   findings: readonly CheckFinding[],
   serverIssues: readonly ServerIssue[],
 ): Set<number> {
-  const locatedIndices: number[] = [];
+  const hashedFindingIndices: number[] = [];
   const trackableFindings: Trackable[] = [];
   findings.forEach((f, idx) => {
-    if (f.location === null) return;
-    locatedIndices.push(idx);
+    if (f.location === null || f.lineHash === '' || f.contextHash === '') return;
+    hashedFindingIndices.push(idx);
     trackableFindings.push({
       ruleKey: f.ruleKey,
       path: f.location.path,
@@ -243,7 +251,13 @@ function matchLocatedFindings(
   const trackableCandidates: Trackable[] = [];
   const hashlessIssues: ServerIssue[] = [];
   for (const issue of serverIssues) {
-    if (issue.lineHash === null || issue.contextHash === null || issue.startLine === null) {
+    if (
+      issue.lineHash === null ||
+      issue.lineHash === '' ||
+      issue.contextHash === null ||
+      issue.contextHash === '' ||
+      issue.startLine === null
+    ) {
       hashlessIssues.push(issue);
     } else {
       hashedIssues.push(issue);
@@ -263,7 +277,7 @@ function matchLocatedFindings(
   const matched = new Map<number, ServerIssue>();
   if (trackableFindings.length > 0 && trackableCandidates.length > 0) {
     for (const [fi, ci] of matchFindings(trackableFindings, trackableCandidates)) {
-      const origIdx = locatedIndices[fi];
+      const origIdx = hashedFindingIndices[fi];
       const issue = hashedIssues[ci];
       if (origIdx !== undefined && issue !== undefined) matched.set(origIdx, issue);
     }
@@ -274,7 +288,7 @@ function matchLocatedFindings(
     ...hashlessIssues.filter((i) => i.status === 'open'),
     ...hashlessIssues.filter((i) => i.status !== 'open'),
   ];
-  for (const origIdx of locatedIndices) {
+  for (let origIdx = 0; origIdx < findings.length; origIdx++) {
     if (matched.has(origIdx)) continue;
     const f = findings[origIdx];
     const loc = f?.location ?? null;
@@ -362,6 +376,10 @@ async function suppressByVerdicts(
   };
 }
 
+function withCaWarning(caWarning: string | null, msg: string): string {
+  return caWarning === null ? msg : `${caWarning}; ${msg}`;
+}
+
 function handleFailure(
   err: unknown,
   o: ApplyConnectedModeOptions,
@@ -371,7 +389,7 @@ function handleFailure(
   caWarning: string | null,
 ): ConnectedFilterResult {
   if (o.signal?.aborted === true) throw err instanceof Error ? err : abortError(o.signal);
-  const withCa = (msg: string) => (caWarning === null ? msg : `${caWarning}; ${msg}`);
+  const withCa = (msg: string) => withCaWarning(caWarning, msg);
   if (hookTimedOut) {
     return disconnected(
       o,
@@ -384,7 +402,7 @@ function handleFailure(
       err.status === 401
         ? `Authentication failed for ${origin} (${err.title})`
         : `Access denied by ${origin} (${err.title})`;
-    if (o.requireServer && !o.hookMode) throw new CliError(EXIT.AUTH, msg);
+    if (o.requireServer && !o.hookMode) throw new CliError(EXIT.AUTH, withCa(msg));
     return disconnected(o, withCa(msg), { serverUrl, authFailed: true });
   }
   const msg =
@@ -478,7 +496,10 @@ export async function applyConnectedMode(
 
     const probe = await probeServer(api, VERSION);
     if (probe.tier === 'unsupported') {
-      const msg = `Qualor ${probe.version} on ${origin} is too old for connected mode (0.16 or later is needed); local analysis still runs`;
+      const msg = withCaWarning(
+        caWarning,
+        `Qualor ${probe.version} on ${origin} is too old for connected mode (0.16 or later is needed); local analysis still runs`,
+      );
       if (o.requireServer && !o.hookMode) throw new CliError(EXIT.SERVER, msg);
       return disconnected(o, msg, { serverUrl: normalizedUrl });
     }
@@ -495,8 +516,9 @@ export async function applyConnectedMode(
       pick: async () => null,
     });
     if (!outcome.ok) {
-      if (o.requireServer && !o.hookMode) throw new CliError(EXIT.SERVER, outcome.message);
-      return disconnected(o, outcome.message, { serverUrl: normalizedUrl });
+      const msg = withCaWarning(caWarning, outcome.message);
+      if (o.requireServer && !o.hookMode) throw new CliError(EXIT.SERVER, msg);
+      return disconnected(o, msg, { serverUrl: normalizedUrl });
     }
 
     const { project, branch } = outcome.binding;
@@ -511,6 +533,9 @@ export async function applyConnectedMode(
         ? { findings: afterProfile, suppressedCount: 0 }
         : await suppressByVerdicts(api, branch.id, afterProfile, signal);
 
+    const branchMessage = branch === null ? (nonEmpty(outcome.binding.message) ?? null) : null;
+    const warning = branchMessage === null ? caWarning : withCaWarning(caWarning, branchMessage);
+
     return {
       connected: true,
       serverUrl: normalizedUrl,
@@ -518,7 +543,7 @@ export async function applyConnectedMode(
       branchName: branch?.name ?? null,
       findings: finalFindings,
       suppressedCount,
-      warning: caWarning ?? (branch === null ? outcome.binding.message : null),
+      warning,
     };
   } catch (err) {
     return handleFailure(err, o, normalizedUrl, origin, hookTimedOut, caWarning);

@@ -9,6 +9,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  type Stats,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -19,6 +20,7 @@ import { CliError, EXIT, type ExitCode } from '../errors';
 import { VERSION } from '../index';
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
+import { caBundle, readCaFile } from '../server/http';
 import { discoverEngines } from './engines';
 import type { CheckFinding, HookInitFlags, HookStdin, LoopState } from './types';
 
@@ -198,6 +200,44 @@ function pruneOldStateFiles(
   }
 }
 
+function defaultHookStateDir(): string {
+  const uidSuffix = typeof process.getuid === 'function' ? `-${process.getuid()}` : '';
+  return path.join(os.tmpdir(), `qualor-check-state${uidSuffix}`);
+}
+
+function isSafeStateDir(stat: Stats): boolean {
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) return false;
+  return true;
+}
+
+function prepareStateDir(stateDir: string, create: boolean): boolean {
+  let stat: Stats | null = null;
+  try {
+    stat = lstatSync(stateDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw new Error(
+        `cannot inspect hook state directory ${stateDir}: ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err },
+      );
+    }
+  }
+  if (stat !== null) {
+    if (!isSafeStateDir(stat)) {
+      throw new Error(`refusing unsafe hook state directory: ${stateDir}`);
+    }
+    return true;
+  }
+  if (!create) return false;
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const createdStat = lstatSync(stateDir);
+  if (!isSafeStateDir(createdStat)) {
+    throw new Error(`refusing unsafe hook state directory: ${stateDir}`);
+  }
+  return true;
+}
+
 export function evaluateLoopBreaker(o: {
   format: 'claude-hook' | 'openhands-hook';
   root: string;
@@ -212,7 +252,7 @@ export function evaluateLoopBreaker(o: {
   stopReason?: 'clean' | 'max_retries' | 'no_progress' | 'warn_only';
 } {
   const nowMs = (o.now ?? (() => Date.now()))();
-  const stateDir = o.stateDir ?? path.join(os.tmpdir(), 'qualor-check-state');
+  const stateDir = o.stateDir ?? defaultHookStateDir();
   const sessionId =
     o.stdin.session_id !== undefined && o.stdin.session_id.trim() !== ''
       ? o.stdin.session_id
@@ -223,18 +263,22 @@ export function evaluateLoopBreaker(o: {
   const ttlMs = sessionId !== undefined ? SESSION_TTL_MS : SESSIONLESS_TTL_MS;
 
   if (o.blocking.length === 0) {
-    removeFileQuietly(stateFile);
-    pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
+    if (prepareStateDir(stateDir, false)) {
+      removeFileQuietly(stateFile);
+      pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
+    }
     return { action: 'allow', attempts: 0, stopReason: 'clean' };
   }
 
   if (o.maxRetries <= 0) {
-    removeFileQuietly(stateFile);
-    pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
+    if (prepareStateDir(stateDir, false)) {
+      removeFileQuietly(stateFile);
+      pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
+    }
     return { action: 'allow', attempts: 0, stopReason: 'warn_only' };
   }
 
-  const state = readLoopState(stateFile, nowMs, ttlMs);
+  const state = prepareStateDir(stateDir, false) ? readLoopState(stateFile, nowMs, ttlMs) : null;
   const fingerprintHash = blockingFingerprintHash(o.blocking);
   const isContinuation =
     o.format === 'claude-hook'
@@ -259,7 +303,7 @@ export function evaluateLoopBreaker(o: {
     lastFingerprintHash: fingerprintHash,
     updatedAt: nowMs,
   };
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  prepareStateDir(stateDir, true);
   writeFileAtomically(stateFile, JSON.stringify(nextState), 0o600);
   pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
   return { action: 'block', attempts };
@@ -465,11 +509,19 @@ export async function runHookInit(
   }
 
   if (!flags.offline) {
+    let ca: string[] | undefined;
+    const rawCaFile = io.env['QUALOR_CA_FILE'];
+    const caFile =
+      rawCaFile !== undefined && rawCaFile.trim() !== '' ? rawCaFile.trim() : undefined;
+    if (caFile !== undefined) {
+      ca = caBundle(readCaFile(path.resolve(io.cwd, caFile), caFile));
+    }
     const discover = deps.discoverEngines ?? discoverEngines;
     await discover({
       root: targetDir,
       version: VERSION,
       offline: false,
+      ...(ca !== undefined && { ca }),
       env: io.env,
       log,
     });

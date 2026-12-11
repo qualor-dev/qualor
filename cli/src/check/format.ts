@@ -90,7 +90,7 @@ function redactTextValue(text: string, masks: readonly string[]): string {
 
 function redactFinding(f: CheckFinding, policy: SecretPolicy): CheckFinding {
   const pathMasked =
-    f.location === null || policy.masks.length === 0
+    f.location === null
       ? f.location
       : { ...f.location, path: redactTextValue(f.location.path, policy.masks) };
 

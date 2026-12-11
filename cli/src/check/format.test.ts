@@ -298,4 +298,25 @@ describe('formatText and formatJson', () => {
     expect(parsed.warnings).toHaveLength(1);
     expect(parsed.timingsMs).toEqual({ qualor: 42 });
   });
+
+  it('scrubs token-shaped filenames via redactLongText even when policy.masks is empty', () => {
+    const ghToken = ['gh', 'p_', 'a1B2'.repeat(9)].join('');
+    const finding = makeFinding({
+      location: { path: `keys/${ghToken}/config.ts`, startLine: 3 },
+      message: 'Hardcoded configuration path',
+      helpUri: null,
+    });
+
+    const hookReason = formatHookReason([finding]);
+    expect(hookReason).not.toContain(ghToken);
+    expect(hookReason).toContain(REDACTED);
+
+    const textOut = formatText(makeResult({ blocking: [finding] }));
+    expect(textOut).not.toContain(ghToken);
+    expect(textOut).toContain(REDACTED);
+
+    const jsonOut = formatJson(makeResult({ blocking: [finding] }));
+    expect(jsonOut).not.toContain(ghToken);
+    expect(jsonOut).toContain(REDACTED);
+  });
 });

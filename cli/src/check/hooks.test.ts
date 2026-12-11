@@ -1,19 +1,26 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { captureIO } from '../../test/io';
+import { TEST_CA_PEM } from '../../test/tls';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import { CliError, EXIT } from '../errors';
 import { silentLogger } from '../log';
+import type { discoverEngines } from './engines';
 import type { ResolvedEngines } from './types';
 import type { CheckFinding, LoopState } from './types';
 import {
@@ -25,6 +32,20 @@ import {
 } from './hooks';
 
 const tmp = useTempDirs();
+
+function canCreateDirLinks(): boolean {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'qualor-hook-link-probe-'));
+  try {
+    const target = path.join(dir, 'target');
+    mkdirSync(target);
+    symlinkSync(target, path.join(dir, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 function makeFinding(over: Partial<CheckFinding> = {}): CheckFinding {
   return {
@@ -547,6 +568,102 @@ describe('evaluateLoopBreaker', () => {
     });
     expect(afterCorrupt).toEqual({ action: 'block', attempts: 1 });
   });
+
+  it('scopes default stateDir by UID when process.getuid exists and refuses unsafe symlinked, non-directory, or wrong-owner stateDir (CWE-377)', () => {
+    const fakeTmp = tmp();
+    const root = tmp();
+    const originalGetuid = Object.getOwnPropertyDescriptor(process, 'getuid');
+    const tmpSpy = vi.spyOn(os, 'tmpdir').mockReturnValue(fakeTmp);
+
+    try {
+      const expectedUid = lstatSync(fakeTmp).uid;
+      Object.defineProperty(process, 'getuid', {
+        value: () => expectedUid,
+        configurable: true,
+        writable: true,
+      });
+
+      const res = evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: 'uid-scope-test', stop_hook_active: false },
+        blocking: [findingA],
+        maxRetries: 2,
+        now: () => 1_000,
+      });
+      expect(res).toEqual({ action: 'block', attempts: 1 });
+      const uidStateDir = path.join(fakeTmp, `qualor-check-state-${expectedUid}`);
+      expect(existsSync(uidStateDir)).toBe(true);
+      expect(readdirSync(uidStateDir).some((f) => f.endsWith('.json'))).toBe(true);
+
+      // Existing directory owned by a different UID must be refused without reading/writing inside it.
+      const foreignDir = tmp();
+      Object.defineProperty(process, 'getuid', {
+        value: () => expectedUid + 1,
+        configurable: true,
+        writable: true,
+      });
+      expect(() =>
+        evaluateLoopBreaker({
+          format: 'claude-hook',
+          root,
+          stdin: { session_id: 'foreign-owner', stop_hook_active: false },
+          blocking: [findingA],
+          maxRetries: 2,
+          stateDir: foreignDir,
+          now: () => 1_000,
+        }),
+      ).toThrow(/unsafe/i);
+      expect(readdirSync(foreignDir)).toEqual([]);
+    } finally {
+      tmpSpy.mockRestore();
+      if (originalGetuid !== undefined) {
+        Object.defineProperty(process, 'getuid', originalGetuid);
+      } else {
+        Reflect.deleteProperty(process, 'getuid');
+      }
+    }
+
+    // Regular file at stateDir is refused.
+    const fileAsStateDir = path.join(tmp(), 'not-a-dir');
+    writeFileSync(fileAsStateDir, 'occupied');
+    expect(() =>
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: 'file-dir', stop_hook_active: false },
+        blocking: [findingA],
+        maxRetries: 2,
+        stateDir: fileAsStateDir,
+        now: () => 1_000,
+      }),
+    ).toThrow(/unsafe/i);
+
+    // Symlink / junction stateDir is refused without touching target files.
+    if (canCreateDirLinks()) {
+      const linkParent = tmp();
+      const targetDir = path.join(linkParent, 'victim-target');
+      mkdirSync(targetDir);
+      const sentinelPath = path.join(targetDir, 'keep.json');
+      writeFileSync(sentinelPath, '{"keep":true}');
+      const symlinkStateDir = path.join(linkParent, 'qualor-check-state-link');
+      symlinkSync(targetDir, symlinkStateDir, process.platform === 'win32' ? 'junction' : 'dir');
+
+      expect(() =>
+        evaluateLoopBreaker({
+          format: 'claude-hook',
+          root,
+          stdin: { session_id: 'symlink-test', stop_hook_active: false },
+          blocking: [findingA],
+          maxRetries: 2,
+          stateDir: symlinkStateDir,
+          now: () => 1_000,
+        }),
+      ).toThrow(/unsafe/i);
+      expect(readdirSync(targetDir)).toEqual(['keep.json']);
+      expect(readFileSync(sentinelPath, 'utf8')).toBe('{"keep":true}');
+    }
+  });
 });
 
 describe('mergeHookConfig', () => {
@@ -767,5 +884,31 @@ describe('runHookInit', () => {
     if (process.platform !== 'win32') {
       chmodSync(hooksPath, 0o644);
     }
+  });
+
+  it('forwards CA bundle loaded from QUALOR_CA_FILE when warming engines', async () => {
+    const callerDir = tmp();
+    const repoDir = tmp();
+    writeTree(callerDir, { 'certs/proxy-ca.pem': TEST_CA_PEM });
+
+    const discoverMock = vi.fn<typeof discoverEngines>(async () => fakeEngines());
+    const cap = captureIO({
+      cwd: callerDir,
+      env: { QUALOR_CA_FILE: 'certs/proxy-ca.pem' },
+    });
+
+    const code = await runHookInit(
+      { agent: 'claude', dir: repoDir, offline: false },
+      cap.io,
+      silentLogger,
+      { discoverEngines: discoverMock },
+    );
+
+    expect(code).toBe(EXIT.OK);
+    expect(discoverMock).toHaveBeenCalledTimes(1);
+    const callArg = discoverMock.mock.calls[0]?.[0];
+    expect(callArg?.ca).toBeDefined();
+    expect(callArg?.ca).toContain(TEST_CA_PEM);
+    expect(callArg!.ca!.length).toBeGreaterThan(1);
   });
 });
