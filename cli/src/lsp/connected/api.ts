@@ -82,6 +82,16 @@ export interface ServerIssue {
   lineHash: string | null;
   contextHash: string | null;
 }
+export interface GuardVerdict {
+  id: string;
+  ruleKey: string;
+  status: 'false_positive' | 'wont_fix';
+  path: string | null;
+  startLine: number | null;
+  lineHash: string | null;
+  contextHash: string | null;
+  fingerprint: string | null;
+}
 export interface RuleInfo {
   key: string;
   name: string;
@@ -154,6 +164,8 @@ export interface ConnectedApi {
     signal?: AbortSignal,
   ): Promise<{ enabled: boolean; explain: boolean; fix: boolean }>;
   issues(branchId: string, paths: readonly string[], signal?: AbortSignal): Promise<ServerIssue[]>;
+  /** Closed `guard` issues (`false_positive` / `wont_fix`), including unlocated (`path: null`) rows. */
+  guardVerdicts?(branchId: string, signal?: AbortSignal): Promise<GuardVerdict[]>;
   /** The open issues of a branch counted by file (the top 100) and by severity; one request. */
   issueSummary(
     branchId: string,
@@ -347,6 +359,22 @@ function toServerIssue(i: z.infer<typeof issueSchema>): ServerIssue | null {
     contextHash: i.contextHash ?? null,
   };
 }
+/** A closed `guard` verdict, located or unlocated (`path: null`). */
+function toGuardVerdict(i: z.infer<typeof issueSchema>): GuardVerdict | null {
+  if ((i.status !== 'false_positive' && i.status !== 'wont_fix') || i.rule.engine !== 'guard') {
+    return null;
+  }
+  return {
+    id: i.id,
+    ruleKey: i.rule.key,
+    status: i.status,
+    path: i.path,
+    startLine: i.startLine,
+    lineHash: i.lineHash ?? null,
+    contextHash: i.contextHash ?? null,
+    fingerprint: i.fingerprint ?? null,
+  };
+}
 const versionSchema = z.looseObject({ version: z.string() });
 
 function problemError(res: HttpResponse): ApiError {
@@ -452,26 +480,29 @@ export function untilAborted<T>(p: Promise<T>, signal: AbortSignal | undefined):
   });
 }
 
-/**
- * The API of one Qualor server for the editor. Every request goes to `serverUrl` with the token
- * the store holds for exactly that URL; a redirect is an error, never followed. A 401 reports the
- * token expired, waits for a new one (`tokenWaitMs`) and retries once.
- */
-export function httpConnectedApi(o: {
+export interface HttpApiOptions {
   serverUrl: string;
   tokens: TokenStore;
   ca?: string;
   onExpired: (serverUrl: string, token: string) => void;
   tokenWaitMs?: number;
   timeoutMs?: number;
-}): ConnectedApi {
+  requestTimeoutMs?: number;
+}
+
+/**
+ * The API of one Qualor server for the editor. Every request goes to `serverUrl` with the token
+ * the store holds for exactly that URL; a redirect is an error, never followed. A 401 reports the
+ * token expired, waits for a new one (`tokenWaitMs`) and retries once.
+ */
+export function httpConnectedApi(o: HttpApiOptions): ConnectedApi {
   const { serverUrl, tokens } = o;
   const send = (token: string, req: RequestOptions, signal: AbortSignal | undefined) =>
     request(
       {
         url: serverUrl,
         token,
-        timeoutMs: o.timeoutMs ?? REQUEST_TIMEOUT_MS,
+        timeoutMs: o.requestTimeoutMs ?? o.timeoutMs ?? REQUEST_TIMEOUT_MS,
         ca: o.ca,
         keepAlive: true,
       } satisfies ServerEndpoint,
@@ -673,6 +704,21 @@ export function httpConnectedApi(o: {
         // `path` is a prefix filter on the server: `src/a.tsx` comes back for `src/a.ts`.
         if (i.path === null || !wanted.has(i.path)) continue;
         const mapped = toServerIssue(i);
+        if (mapped !== null) out.push(mapped);
+      }
+      return out;
+    },
+    async guardVerdicts(branchId, signal) {
+      const items = await allPages(
+        `${API}/issues`,
+        { branchId, engine: 'guard', status: ['false_positive', 'wont_fix'] },
+        issueSchema,
+        'guard verdicts',
+        signal,
+      );
+      const out: GuardVerdict[] = [];
+      for (const i of items) {
+        const mapped = toGuardVerdict(i);
         if (mapped !== null) out.push(mapped);
       }
       return out;
