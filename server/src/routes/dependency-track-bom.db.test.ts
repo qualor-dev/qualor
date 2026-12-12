@@ -697,8 +697,22 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
       });
       expect(codeOf(otherNameNoCreate)).toEqual([404, 'PROJECT_NOT_FOUND']);
 
+      const otherOrgNoCreate = await postBom(apiKey(projectAToken), {
+        projectName: KEY_BETA,
+        projectVersion: '1.7.3',
+        autoCreate: 'false',
+        bom: appBom('ignored'),
+      });
+      expect(codeOf(otherOrgNoCreate)).toEqual([404, 'PROJECT_NOT_FOUND']);
+
       const otherNameAutoCreate = await postBom(apiKey(projectAToken), {
         projectName: KEY_OTHER,
+        projectVersion: '1.7.3',
+        autoCreate: 'true',
+        bom: appBom('ignored'),
+      });
+      const otherOrgAutoCreate = await postBom(apiKey(projectAToken), {
+        projectName: KEY_BETA,
         projectVersion: '1.7.3',
         autoCreate: 'true',
         bom: appBom('ignored'),
@@ -711,6 +725,7 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
       });
       expect(otherNameAutoCreate.statusCode).toBe(403);
       expect(otherNameAutoCreate.json()).toEqual(unknownNameAutoCreate.json());
+      expect(otherOrgAutoCreate.json()).toEqual(unknownNameAutoCreate.json());
       expect(otherNameAutoCreate.json().code).toBe('TOKEN_NOT_ALLOWED');
 
       expect(
@@ -980,6 +995,24 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
             projectName: KEY_A,
             projectVersion: '2.2.0',
             autoCreate: 'true',
+            bom: bomBase64(appBom('2.2.0')),
+          }),
+        ),
+      ).toEqual([422, 'VALIDATION_FAILED']);
+
+      expect(
+        codeOf(
+          await putBom(apiKey(orgTokenFull.token), {
+            projectName: KEY_A,
+            bom: 123,
+          }),
+        ),
+      ).toEqual([422, 'VALIDATION_FAILED']);
+
+      expect(
+        codeOf(
+          await putBom(apiKey(orgTokenFull.token), {
+            projectName: 123,
             bom: bomBase64(appBom('2.2.0')),
           }),
         ),
@@ -1820,6 +1853,16 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
     it('shares uploadSlots and parseSlots with /api/v0/projects/sbom and frees them on every refusal', async () => {
       one.uploadSlots.take();
       try {
+        const v0UploadBusy = await ctx.app.inject({
+          method: 'PUT',
+          url: `/one/api/v0/projects/sbom?projectKey=${encodeURIComponent(KEY_A)}&version=6.0.0`,
+          headers: { ...bearer(projectAToken), 'content-type': 'application/vnd.cyclonedx+json' },
+          payload: appBom('6.0.0'),
+        });
+        expect(codeOf(v0UploadBusy)).toEqual([503, 'UPLOADS_BUSY']);
+        expect(v0UploadBusy.headers['retry-after']).toBe('1');
+        expect(v0UploadBusy.headers.connection).toBe('close');
+
         const postBusy = await postBom(
           apiKey(orgTokenFull.token),
           { projectName: KEY_A, projectVersion: '6.0.0', bom: appBom('6.0.0') },
@@ -1871,29 +1914,46 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
         one.parseSlots.release();
       }
 
-      const refusals = [
-        postBom(
-          apiKey(orgTokenFull.token),
-          { projectName: 'acme/missing-slot-check', projectVersion: '6.0.0', bom: appBom('6.0.0') },
-          { prefix: '/one' },
+      expect(
+        codeOf(
+          await postBom(
+            apiKey(orgTokenFull.token),
+            {
+              projectName: 'acme/missing-slot-check',
+              projectVersion: '6.0.0',
+              bom: appBom('6.0.0'),
+            },
+            { prefix: '/one' },
+          ),
         ),
-        postBom(
-          apiKey(orgTokenFull.token),
-          { projectName: KEY_A, projectVersion: '6.0.0', bom: 'not-json' },
-          { prefix: '/one' },
+      ).toEqual([404, 'PROJECT_NOT_FOUND']);
+      expect(
+        codeOf(
+          await postBom(
+            apiKey(orgTokenFull.token),
+            { projectName: KEY_A, projectVersion: '6.0.0', bom: 'not-json' },
+            { prefix: '/one' },
+          ),
         ),
-        putBom(
-          apiKey(orgTokenFull.token),
-          { projectName: KEY_A, projectVersion: '6.0.0', bom: 'not!b64!' },
-          { prefix: '/one' },
+      ).toEqual([422, 'SBOM_INVALID']);
+      expect(
+        codeOf(
+          await putBom(
+            apiKey(orgTokenFull.token),
+            { projectName: KEY_A, projectVersion: '6.0.0', bom: 'not!b64!' },
+            { prefix: '/one' },
+          ),
         ),
-        putBom(
-          { ...apiKey(orgTokenFull.token), 'content-encoding': 'gzip' },
-          Buffer.from('not-gzip'),
-          { prefix: '/one' },
+      ).toEqual([422, 'SBOM_INVALID']);
+      expect(
+        codeOf(
+          await putBom(
+            { ...apiKey(orgTokenFull.token), 'content-encoding': 'gzip' },
+            Buffer.from('not-gzip'),
+            { prefix: '/one' },
+          ),
         ),
-      ];
-      for (const refusal of refusals) expect((await refusal).statusCode).toBeGreaterThan(400);
+      ).toEqual([422, 'SBOM_INVALID']);
 
       expect(
         (
@@ -2135,6 +2195,7 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
                   expect(concurrentPut.startsWith('HTTP/1.1 503 '), concurrentPut).toBe(true);
                   expect(concurrentPut).toContain('"code":"UPLOADS_BUSY"');
                   expect(concurrentPut).not.toContain('100 Continue');
+                  expect(concurrentPut.toLowerCase()).toContain('\r\nretry-after: 1\r\n');
 
                   const concurrentV0 = await ctx.app.inject({
                     method: 'PUT',
@@ -2146,6 +2207,7 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
                     payload: appBom('6.1.9'),
                   });
                   expect(codeOf(concurrentV0)).toEqual([503, 'UPLOADS_BUSY']);
+                  expect(concurrentV0.headers['retry-after']).toBe('1');
                   inFlightChecked = true;
                 } catch (err) {
                   socket.destroy();
@@ -2160,7 +2222,10 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
               resolve(received);
             }
           });
-          socket.on('error', (err) => reject(err));
+          socket.on('error', (err) => {
+            socket.destroy();
+            reject(err);
+          });
           socket.on('close', () => resolve(received));
         });
 
