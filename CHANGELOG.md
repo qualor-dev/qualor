@@ -8,6 +8,15 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Added
 
+- Dependency-Track drop-in BOM API (`POST /api/v1/bom` multipart, `PUT /api/v1/bom` JSON with
+  base64 `bom`, and `GET /api/v1/bom/token/:uuid`): existing Dependency-Track upload tools
+  (`DependencyTrack/gh-upload-sbom`, `dtrack-audit`, CycloneDX Maven and Gradle plugins, and
+  `curl`) work across all editions by changing only the server URL and API key. Accepts
+  `X-Api-Key` (scoped to `/api/v1/bom*` only) or `Authorization: Bearer`, ingests CycloneDX
+  1.2–1.7 JSON and SPDX 2.2–2.3 JSON synchronously, and supports `autoCreate` project creation with
+  organisation (`qlr_org_`) or personal (`qlr_pat_`) tokens
+  ([Migrating from Dependency-Track](docs/guide/migrate-from-dependency-track.md),
+  [SBOM upload](docs/guide/sbom-upload.md#dependency-track-drop-in-api)).
 - `qualor check`: fast local security, code quality, secret, and test-protection checks on
   uncommitted changes (`text`, `json`, `claude-hook`, and `openhands-hook` formats), with
   changed-line filtering, retry and stall loop protection, fail-open hook error handling, and

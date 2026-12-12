@@ -1,21 +1,20 @@
 # Migrating from Dependency-Track
 
-Qualor takes the SBOMs your pipelines send to Dependency-Track. It checks their packages for new
-vulnerabilities and shows where a package is used. You change the upload step: Qualor has no
-Dependency-Track API, and nothing is imported.
-
-**Qualor adds SPDX.** It reads SPDX 2.2 and 2.3 JSON besides CycloneDX. Dependency-Track reads
-CycloneDX only.
+Existing Dependency-Track upload steps (`DependencyTrack/gh-upload-sbom`, `dtrack-audit`,
+CycloneDX Maven and Gradle plugins, and `curl`) work against Qualor by changing only the server URL
+and API key. Qualor accepts CycloneDX 1.2–1.7 JSON and SPDX 2.2–2.3 JSON, checks their packages for
+new vulnerabilities, and shows where a package is used. Nothing is imported from Dependency-Track.
 
 ## The mapping
 
 | Dependency-Track | Qualor |
 |---|---|
-| Project | a [project](./users-projects-tokens.md), created first |
-| Project version | a [version](./releases.md) of that project, set by `--version` |
+| Project | a [project](./users-projects-tokens.md), created beforehand or on first upload with `autoCreate` |
+| Project version | a [version](./releases.md) of that project (`projectVersion`, or `--version` with `qualor upload-sbom`, or the SBOM's own version) |
 | One project per image | the same: a project of its own for an image ([Precedence](./sbom-upload.md#precedence)) |
-| BOM upload (`PUT /api/v1/bom`) | `PUT /api/v0/projects/sbom`, or `qualor upload-sbom` ([SBOM upload](./sbom-upload.md)) |
-| API key | a project analysis token, or a personal token with the `analysis:write` scope |
+| BOM upload (`POST /api/v1/bom`, `PUT /api/v1/bom`) | supported directly (multipart form or JSON + base64); or use `PUT /api/v0/projects/sbom` / `qualor upload-sbom` ([SBOM upload](./sbom-upload.md)) |
+| Token poll (`GET /api/v1/bom/token/{uuid}`) | returns `{"processing": false}` immediately; Qualor ingests the SBOM synchronously before answering the upload |
+| API key (`X-Api-Key`) | a `qlr_org_` [organisation token](./users-projects-tokens.md#organization-tokens) (`analysis:write`, plus `projects:create` for `autoCreate`), a `qlr_prj_` [project token](./users-projects-tokens.md#project-analysis-tokens), or a `qlr_pat_` [personal token](./users-projects-tokens.md#personal-tokens) (`X-Api-Key` is accepted on `/api/v1/bom*` only; `Authorization: Bearer` also works) |
 | Component search | the **Packages** page, and `qualor_package_usages` in the [MCP server](./mcp.md) ([Where used](./dependency-vulnerabilities.md#where-used)) |
 | Components tab | the **Dependencies** tab |
 | Vulnerability audit: analysis state, justification, comment | a [status with a VEX reason](./dependency-vulnerabilities.md#statuses-and-reasons) and a comment |
@@ -27,7 +26,8 @@ CycloneDX only.
 Differences that matter:
 
 - A Qualor project holds many versions. Dependency-Track keeps one project per name and version.
-- Qualor can open a merge request that bumps a vulnerable dependency, which Dependency-Track does not do ([Fix merge requests](./fix-merge-requests.md)).
+- Qualor can open a merge request that bumps a vulnerable dependency, which Dependency-Track does
+  not do ([Fix merge requests](./fix-merge-requests.md)).
 - A decision covers a package and a vulnerability id for the whole project, not for one version
   ([One decision, a wide scope](./dependency-vulnerabilities.md#one-decision-a-wide-scope)).
 - The server checks packages against its own copy of the Trivy database, and re-checks tracked
@@ -37,23 +37,49 @@ Differences that matter:
 
 ## Change a pipeline
 
-1. Create the project in Qualor, and a [project token](./users-projects-tokens.md).
-2. Replace the upload step.
+### Option 1: Keep your Dependency-Track step (drop-in)
 
-Before, with Dependency-Track:
+Point your existing upload step to `$QUALOR_URL` and replace the Dependency-Track API key with a
+Qualor token: an [organisation token](./users-projects-tokens.md#organization-tokens) (`qlr_org_…`
+with `analysis:write`, plus `projects:create` for `autoCreate`), or a
+[project token](./users-projects-tokens.md#project-analysis-tokens) (`qlr_prj_…`) for one existing
+project (where both `project` and `projectName` may be omitted).
+
+`DependencyTrack/gh-upload-sbom` and `dtrack-audit` post multipart form data to
+`POST /api/v1/bom`:
 
 ```sh
-curl -fsS -X PUT "$DT_URL/api/v1/bom" -H "X-Api-Key: $DT_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d "{\"projectName\":\"shop\",\"projectVersion\":\"$TAG\",\"autoCreate\":true,\"bom\":\"$(base64 -w0 sbom.json)\"}"
+curl -fsS -X POST "$QUALOR_URL/api/v1/bom" \
+  -H "X-Api-Key: $QUALOR_TOKEN" \
+  -F "projectName=acme/shop" \
+  -F "projectVersion=$TAG" \
+  -F "autoCreate=true" \
+  -F "bom=@sbom.cdx.json"
 ```
 
-After, with Qualor:
+CycloneDX Maven and Gradle plugins send JSON with a base64-encoded `bom` to `PUT /api/v1/bom`:
+
+```sh
+curl -fsS -X PUT "$QUALOR_URL/api/v1/bom" \
+  -H "X-Api-Key: $QUALOR_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "{\"projectName\":\"acme/shop\",\"projectVersion\":\"$TAG\",\"autoCreate\":true,\"bom\":\"$(base64 -w0 sbom.cdx.json)\"}"
+```
+
+`projectName` becomes the Qualor project key (`A–Z`, `a–z`, `0–9`, `.`, `_`, `/`, `:`, `-`,
+1–255 characters). If a Dependency-Track project name contains spaces or other characters outside
+that set, pass the Qualor project's UUID in `project` (which takes precedence over `projectName`)
+or rename the key.
+
+### Option 2: Switch to `qualor upload-sbom`
+
+Create the project in Qualor (or pass an organisation token with `projects:create`), then upload
+with `qualor upload-sbom`:
 
 ```sh
 docker run --rm -v "$PWD":/work -w /work \
   -e QUALOR_URL -e QUALOR_TOKEN -e QUALOR_PROJECT_KEY=acme/shop \
-  qualor/scanner:0.19 upload-sbom sbom.json --version "$TAG"
+  qualor/scanner:0.19 upload-sbom sbom.cdx.json --version "$TAG"
 ```
 
 [An image SBOM in CI](./sbom-upload.md#an-image-sbom-in-ci) shows the whole step, with Trivy or
@@ -63,10 +89,8 @@ Syft.
 
 | Dependency-Track feature | In Qualor |
 |---|---|
-| The upload API (`/api/v1/bom`, `X-Api-Key`, the token poll) and tools built on it, such as `gh-upload-sbom` | not offered. Use `qualor upload-sbom` or the Qualor API |
-| A multipart upload (`POST /api/v1/bom` with form fields) | not offered. The Qualor API takes the file as the request body ([With the API](./sbom-upload.md#with-the-api)) |
-| `autoCreate`: a project made by the first upload | supported in `qualor scan` and `qualor upload-sbom` with an Organization admin's personal token that has `projects:create` and `analysis:write`. Direct `PUT /api/v0/projects/sbom` calls still require the project to exist (`PROJECT_NOT_FOUND`) |
-| Parent projects, project tags, `isLatest` and `active` | not offered. A rule per project decides which versions are tracked (see above) |
+| Other Dependency-Track APIs (project listing/creation, findings, metrics, VEX upload, policy engine) | not offered. Use the [Qualor REST API](./webhooks-and-api.md#rest-api) or UI |
+| `parentName`, `parentVersion`, `parentUUID`, `projectTags`, `isLatest` and `active` | accepted on `/api/v1/bom` and ignored. A rule per project decides which versions are tracked (see above) |
 | CycloneDX 1.0 and 1.1 | refused. Export CycloneDX 1.2 or later |
 | CycloneDX XML | refused. Export CycloneDX JSON |
 | Components without a purl | skipped and counted |

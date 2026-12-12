@@ -25,9 +25,10 @@ the content type.
 
 ## Upload a file
 
-`qualor upload-sbom` creates a missing project on the first upload when it runs with an
-Organization admin's personal token that has **Create projects** (`projects:create`) and **Upload
-analyses** (`analysis:write`). Otherwise the project must exist first. Direct API calls to
+Both `qualor upload-sbom` and the Dependency-Track-compatible `/api/v1/bom` endpoints (with
+`autoCreate`) create a missing project on the first upload when using an organisation token
+(`qlr_org_…`) or an Organization admin's personal token with **Create projects** (`projects:create`)
+and **Upload analyses** (`analysis:write`). Otherwise the project must exist first. Direct calls to
 `PUT /api/v0/projects/sbom` never create a project.
 
 ### With the CLI
@@ -72,6 +73,25 @@ gzip -c sbom.cdx.json | curl -fsS -X PUT \
  "monitoring": {"enabled": true, "recheckQueued": true}}
 ```
 
+### Dependency-Track drop-in API
+
+Existing Dependency-Track upload tools work without a wrapper script:
+
+| Endpoint | Request | Answer |
+|---|---|---|
+| `POST /api/v1/bom` | `multipart/form-data` with the SBOM in `bom` (up to 32 MiB; body up to 32 MiB + 256 KiB), optional `project`, `projectName`, `projectVersion`, `autoCreate` | `200 {"token": "<version.id>"}` |
+| `PUT /api/v1/bom` | `application/json` with base64-encoded `bom` (body up to 48 MiB; decoded `bom` up to 32 MiB) and the same optional fields | `200 {"token": "<version.id>"}` |
+| `GET /api/v1/bom/token/:uuid` | any valid UUID | `200 {"processing": false}` |
+
+- Authenticate with `X-Api-Key: <token>` (accepted on `/api/v1/bom*` only) or
+  `Authorization: Bearer <token>`.
+- Qualor ingests the SBOM synchronously before answering the upload, so the token poll returns
+  `{"processing": false}` immediately.
+- Both upload endpoints accept `Content-Encoding: gzip` on the HTTP body; the `bom` payload inside
+  is plain JSON.
+- [Migrating from Dependency-Track](./migrate-from-dependency-track.md) gives the field mapping,
+  `autoCreate` rules and CI examples.
+
 ### In the UI
 
 **Upload SBOM** is on the project's **Vulnerabilities** tab and on its **Dependencies** tab. The
@@ -84,15 +104,21 @@ shows the answer: the counts, what was skipped, the warnings, and whether monito
 
 | Caller | Needs |
 |---|---|
-| The project's analysis token | nothing more. It cannot upload to another project |
+| The project's analysis token (`qlr_prj_…`) | nothing more. It cannot upload to another project or create projects |
+| An organisation token (`qlr_org_…`) | `analysis:write` for any project in its organisation, plus `projects:create` to create a missing project |
 | A user | `project.analyze` on the project |
-| A personal token | the same, and the `analysis:write` scope |
+| A personal token (`qlr_pat_…`) | the same, and the `analysis:write` scope (plus `projects:create` as Organization admin or Instance admin to create a missing project) |
 
-To let `qualor upload-sbom` create a missing project first, use an Organization admin's personal
-token with **Create projects** (`projects:create`) and **Upload analyses** (`analysis:write`).
+To let `qualor upload-sbom` or `/api/v1/bom` (`autoCreate`) create a missing project first, use an
+organisation token with **Create projects** (`projects:create`) and **Upload analyses**
+(`analysis:write`), or an Organization admin's personal token with both scopes. Because
+`/api/v1/bom` has no organisation parameter, a personal token auto-creates there only when the
+caller can create projects in one organisation.
 
-A project-token upload is audited with the actor `anonymous` and no token id.
-With `audit-log`, an upload is recorded as `project_version.sbom_uploaded`.
+A project-token upload is audited with the actor `anonymous` and no token id; an
+organisation-token upload records a `token` actor
+([Roles and the audit log](./roles-and-audit.md#what-is-recorded)). With `audit-log`, an upload is
+recorded as `project_version.sbom_uploaded`.
 
 ## An image SBOM in CI
 
@@ -256,9 +282,10 @@ Errors are `application/problem+json` with a `code`.
 On `UPLOADS_BUSY` the CLI tries again ([`qualor upload-sbom`](./cli.md#qualor-upload-sbom)). The UI
 asks you to try again.
 
-The server refuses a declared `Content-Length` over 32 MiB before it reads the body. The CLI and
-the UI always declare it. A proxy that re-chunks the body hides the length, and a body that grows
-over the limit then ends in a reset connection, not a 413.
+The server refuses a declared `Content-Length` over 32 MiB (32 MiB + 256 KiB for `POST /api/v1/bom`
+or 48 MiB for `PUT /api/v1/bom`) before it reads the body. The CLI and the UI always declare it. A
+proxy that re-chunks the body hides the length, and a body that grows over the limit then ends in a
+reset connection, not a 413.
 
 ## Limits
 
