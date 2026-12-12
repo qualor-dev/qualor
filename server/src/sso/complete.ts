@@ -5,7 +5,7 @@ import type { Config } from '../config';
 import type { Db } from '../db/client';
 import type { Resolver } from '../http/outbound';
 import type { Edition } from '../license/edition';
-import { linkIdentity, resolveAccount, type SignInClaims } from './accounts';
+import { linkIdentity, resolveAccount, ssoUsernameFor, type SignInClaims } from './accounts';
 import { clearBindingCookie } from './binding';
 import type { LoadedConnection } from './connections';
 import { SsoFailure } from './errors';
@@ -72,6 +72,7 @@ export async function completeSignIn(
         connectionId,
         userId: sessionUser.id,
         subject: claims.subject,
+        ssoUsername: ssoUsernameFor(claims, connection.parsed),
         audit: deps.audit,
         actor: userActor(request, sessionUser),
       }),

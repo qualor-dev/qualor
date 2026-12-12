@@ -1,4 +1,6 @@
+import cookie from '@fastify/cookie';
 import { and, eq, sql } from 'drizzle-orm';
+import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createUser, type TestContext } from '../../test/app';
 import { ENTERPRISE_FEATURES } from '../../test/license';
@@ -10,11 +12,20 @@ import {
   samlConnection,
   ssoContext,
 } from '../../test/sso';
+import { flowDeps } from '../../test/sso-flow';
 import { createAuditRecorder, SYSTEM_ACTOR } from '../audit/recorder';
+import { createSession, SESSION_COOKIE } from '../auth/sessions';
 import { createDatabase, type Database, type Db } from '../db/client';
 import { identities, ssoConnections, users } from '../db/schema';
 import type { Edition } from '../license/edition';
-import { linkIdentity, resolveAccount, unlinkIdentity, type SignInClaims } from './accounts';
+import {
+  linkIdentity,
+  resolveAccount,
+  unlinkIdentity,
+  userIdentities,
+  type SignInClaims,
+} from './accounts';
+import { completeSignIn } from './complete';
 import { loadConnection } from './connections';
 
 const claims = (over: Partial<SignInClaims> = {}): SignInClaims => ({
@@ -587,6 +598,424 @@ describe('account resolution (sso-scim.md §8)', () => {
       .from(identities)
       .where(eq(identities.subject, 'sub-wes-b'));
     expect(bySubjectB).toEqual([]);
+  });
+
+  describe('ssoUsername persistence', () => {
+    it('stores ssoUsername on JIT and verified_email, and omits it from userIdentities', async () => {
+      const jit = await run(
+        conn,
+        claims({
+          subject: 'sub-sso-jit',
+          username: 'jit.upn@acme.example',
+          email: 'jit@acme.example',
+        }),
+      );
+      expect(jit).toMatchObject({
+        ok: true,
+        created: true,
+        identity: { linkedBy: 'jit', ssoUsername: 'jit.upn@acme.example' },
+      });
+
+      const jitFallback = await run(
+        conn,
+        claims({
+          subject: 'sub-sso-jit-email',
+          username: null,
+          email: 'jit-fallback@acme.example',
+          emailVerified: true,
+        }),
+      );
+      expect(jitFallback).toMatchObject({
+        ok: true,
+        created: true,
+        identity: { linkedBy: 'jit', ssoUsername: 'jit-fallback@acme.example' },
+      });
+
+      const views = await userIdentities(ctx.db, jit.ok ? jit.user.id : '');
+      expect(views).toHaveLength(1);
+      expect(Object.keys(views[0]!).sort()).toEqual([
+        'connectionId',
+        'connectionName',
+        'createdAt',
+        'id',
+        'lastSignInAt',
+        'linkedBy',
+        'protocol',
+        'scim',
+      ]);
+      expect(JSON.stringify(views)).not.toContain('jit.upn@acme.example');
+
+      const vUser = await createUser(ctx, { username: 'vemail', email: 'vemail@acme.example' });
+      const linked = await run(
+        linking,
+        claims({
+          subject: 'sub-sso-vemail',
+          username: 'vemail.upn@acme.example',
+          email: 'vemail@acme.example',
+          emailVerified: true,
+        }),
+      );
+      expect(linked).toMatchObject({
+        ok: true,
+        user: { id: vUser.id },
+        identity: { linkedBy: 'verified_email', ssoUsername: 'vemail.upn@acme.example' },
+      });
+    });
+
+    it('refreshes ssoUsername on re-sign-in and clears it when scimMatchKey becomes null', async () => {
+      const first = await run(
+        conn,
+        claims({
+          subject: 'sub-sso-refresh',
+          username: 'before.upn@acme.example',
+          email: 'refresh@acme.example',
+        }),
+      );
+      expect(first).toMatchObject({
+        ok: true,
+        identity: { ssoUsername: 'before.upn@acme.example' },
+      });
+
+      const renamed = await run(
+        conn,
+        claims({
+          subject: 'sub-sso-refresh',
+          username: 'after.upn@acme.example',
+          email: 'refresh@acme.example',
+        }),
+      );
+      expect(renamed).toMatchObject({
+        ok: true,
+        created: false,
+        identity: { ssoUsername: 'after.upn@acme.example' },
+      });
+
+      const cleared = await run(
+        conn,
+        claims({
+          subject: 'sub-sso-refresh',
+          username: null,
+          email: 'refresh@acme.example',
+          emailVerified: false,
+        }),
+      );
+      expect(cleared).toMatchObject({
+        ok: true,
+        created: false,
+        identity: { ssoUsername: null },
+      });
+      const [row] = await ctx.db
+        .select()
+        .from(identities)
+        .where(and(eq(identities.connectionId, conn), eq(identities.subject, 'sub-sso-refresh')));
+      expect(row?.ssoUsername).toBeNull();
+    });
+
+    it('never persists an unverified email in ssoUsername (OIDC and SAML)', async () => {
+      const oidcFallback = await run(
+        conn,
+        claims({
+          subject: 'sub-unverified-fb',
+          username: null,
+          email: 'unverified@acme.example',
+          emailVerified: false,
+        }),
+      );
+      expect(oidcFallback).toMatchObject({ ok: true, identity: { ssoUsername: null } });
+
+      const oidcEmailAsUser = await oidcConnection(ctx, {
+        jit: true,
+        claims: { username: 'email', email: 'email' },
+      });
+      try {
+        const oidcUnverified = await run(
+          oidcEmailAsUser,
+          claims({
+            subject: 'sub-unverified-oidc-same',
+            username: 'spoof@acme.example',
+            email: 'spoof@acme.example',
+            emailVerified: false,
+          }),
+        );
+        expect(oidcUnverified).toMatchObject({ ok: true, identity: { ssoUsername: null } });
+      } finally {
+        await drop(oidcEmailAsUser);
+      }
+
+      const samlEmailAsUser = await samlConnection(ctx, {
+        jit: true,
+        emailVerified: false,
+        claims: { username: 'mail', email: 'mail' },
+      });
+      try {
+        const samlUnverified = await run(
+          samlEmailAsUser,
+          claims({
+            subject: 'sub-unverified-saml-same',
+            username: 'spoof-saml@acme.example',
+            email: 'spoof-saml@acme.example',
+            nameId: null,
+          }),
+        );
+        expect(samlUnverified).toMatchObject({ ok: true, identity: { ssoUsername: null } });
+      } finally {
+        await drop(samlEmailAsUser);
+      }
+
+      const EMAIL_FORMAT = 'urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress';
+      const samlEmailNameId = await samlConnection(ctx, {
+        jit: true,
+        emailVerified: false,
+        nameIdFormat: EMAIL_FORMAT,
+      });
+      try {
+        const samlUnverifiedNameId = await run(
+          samlEmailNameId,
+          claims({
+            subject: 'sub-unverified-saml-nid',
+            username: null,
+            email: null,
+            nameId: 'spoof-nid@acme.example',
+          }),
+        );
+        expect(samlUnverifiedNameId).toMatchObject({ ok: true, identity: { ssoUsername: null } });
+      } finally {
+        await drop(samlEmailNameId);
+      }
+    });
+
+    it('yields null without failing sign-in when username exceeds 255 characters', async () => {
+      const r = await run(
+        conn,
+        claims({
+          subject: 'sub-sso-too-long',
+          username: 'x'.repeat(256),
+          email: null,
+          emailVerified: false,
+        }),
+      );
+      expect(r).toMatchObject({ ok: true, created: true, identity: { ssoUsername: null } });
+    });
+
+    it('never overwrites ssoUsername on an already SCIM-managed identity', async () => {
+      const scimUser = await createUser(ctx, { username: 'scim-kept' });
+      await ctx.db.insert(identities).values({
+        connectionId: conn,
+        userId: scimUser.id,
+        subject: 'sub-scim-kept',
+        linkedBy: 'scim_match',
+        scimUserName: 'scim.kept@acme.example',
+        ssoUsername: 'prior.sso@acme.example',
+      });
+      const r = await run(
+        conn,
+        claims({
+          subject: 'sub-scim-kept',
+          username: 'new.sso@acme.example',
+          email: null,
+          emailVerified: false,
+        }),
+      );
+      expect(r).toMatchObject({
+        ok: true,
+        created: false,
+        identity: { scimUserName: 'scim.kept@acme.example', ssoUsername: 'prior.sso@acme.example' },
+      });
+
+      const scimAdopted = await createUser(ctx, { username: 'scim-null' });
+      await ctx.db.insert(identities).values({
+        connectionId: conn,
+        userId: scimAdopted.id,
+        linkedBy: 'scim',
+        scimUserName: 'scim.null@acme.example',
+      });
+      const matched = await run(
+        conn,
+        claims({
+          subject: 'sub-scim-null',
+          username: 'scim.null@acme.example',
+          email: null,
+          emailVerified: false,
+        }),
+      );
+      expect(matched).toMatchObject({
+        ok: true,
+        identity: { linkedBy: 'scim_match', ssoUsername: null },
+      });
+      const again = await run(
+        conn,
+        claims({
+          subject: 'sub-scim-null',
+          username: 'scim.changed@acme.example',
+          email: null,
+          emailVerified: false,
+        }),
+      );
+      expect(again).toMatchObject({
+        ok: true,
+        created: false,
+        identity: { scimUserName: 'scim.null@acme.example', ssoUsername: null },
+      });
+    });
+
+    it('linkIdentity stores cleaned ssoUsername and completeSignIn passes ssoUsernameFor', async () => {
+      const local = await createUser(ctx, { username: 'sso-link-user' });
+      const linked = await ctx.db.transaction((tx) =>
+        linkIdentity(tx, {
+          connectionId: conn,
+          userId: local.id,
+          subject: 'sub-link-direct',
+          ssoUsername: ' \u0000direct.link@acme.example\n ',
+          audit: audit(),
+          actor: SYSTEM_ACTOR,
+        }),
+      );
+      expect(linked).toMatchObject({
+        ok: true,
+        identity: { subject: 'sub-link-direct', ssoUsername: 'direct.link@acme.example' },
+      });
+
+      // Omitting ssoUsername keeps existing value on idempotent call; passing one updates it.
+      const kept = await ctx.db.transaction((tx) =>
+        linkIdentity(tx, {
+          connectionId: conn,
+          userId: local.id,
+          subject: 'sub-link-direct',
+          audit: audit(),
+          actor: SYSTEM_ACTOR,
+        }),
+      );
+      expect(kept).toMatchObject({
+        ok: true,
+        identity: { ssoUsername: 'direct.link@acme.example' },
+      });
+
+      const refreshed = await ctx.db.transaction((tx) =>
+        linkIdentity(tx, {
+          connectionId: conn,
+          userId: local.id,
+          subject: 'sub-link-direct',
+          ssoUsername: 'updated.link@acme.example',
+          audit: audit(),
+          actor: SYSTEM_ACTOR,
+        }),
+      );
+      expect(refreshed).toMatchObject({
+        ok: true,
+        identity: { ssoUsername: 'updated.link@acme.example' },
+      });
+
+      const completeUser = await createUser(ctx, { username: 'sso-complete-link' });
+      const session = await createSession(ctx.db, {
+        userId: completeUser.id,
+        ttlHours: 1,
+        ip: null,
+        userAgent: null,
+      });
+      const loaded = (await loadConnection(ctx.db, conn, ctx.config.secretKey))!;
+      const app = Fastify();
+      await app.register(cookie);
+      app.get('/complete-link', (req, reply) =>
+        completeSignIn(flowDeps(ctx), req, reply, {
+          connection: loaded,
+          protocol: 'oidc',
+          claims: claims({
+            subject: 'sub-complete-link',
+            username: null,
+            email: 'complete-link@acme.example',
+            emailVerified: true,
+          }),
+          flow: { returnTo: '/settings/account', intent: 'link', linkUserId: completeUser.id },
+        }),
+      );
+      const res = await app.inject({
+        method: 'GET',
+        url: '/complete-link',
+        cookies: { [SESSION_COOKIE]: session.secret },
+      });
+      await app.close();
+      expect(res.statusCode).toBe(303);
+      const [completedRow] = await ctx.db
+        .select()
+        .from(identities)
+        .where(and(eq(identities.connectionId, conn), eq(identities.userId, completeUser.id)));
+      expect(completedRow).toMatchObject({
+        subject: 'sub-complete-link',
+        linkedBy: 'user',
+        ssoUsername: 'complete-link@acme.example',
+      });
+
+      const unverifiedCompleteUser = await createUser(ctx, {
+        username: 'sso-complete-link-unverified',
+      });
+      const unverifiedSession = await createSession(ctx.db, {
+        userId: unverifiedCompleteUser.id,
+        ttlHours: 1,
+        ip: null,
+        userAgent: null,
+      });
+      const unverifiedApp = Fastify();
+      await unverifiedApp.register(cookie);
+      unverifiedApp.get('/complete-link-unverified', (req, reply) =>
+        completeSignIn(flowDeps(ctx), req, reply, {
+          connection: loaded,
+          protocol: 'oidc',
+          claims: claims({
+            subject: 'sub-complete-link-unverified',
+            username: null,
+            email: 'complete-unverified@acme.example',
+            emailVerified: false,
+          }),
+          flow: {
+            returnTo: '/settings/account',
+            intent: 'link',
+            linkUserId: unverifiedCompleteUser.id,
+          },
+        }),
+      );
+      const unverifiedRes = await unverifiedApp.inject({
+        method: 'GET',
+        url: '/complete-link-unverified',
+        cookies: { [SESSION_COOKIE]: unverifiedSession.secret },
+      });
+      await unverifiedApp.close();
+      expect(unverifiedRes.statusCode).toBe(303);
+      const [unverifiedCompletedRow] = await ctx.db
+        .select()
+        .from(identities)
+        .where(
+          and(eq(identities.connectionId, conn), eq(identities.userId, unverifiedCompleteUser.id)),
+        );
+      expect(unverifiedCompletedRow).toMatchObject({
+        subject: 'sub-complete-link-unverified',
+        linkedBy: 'user',
+        ssoUsername: null,
+      });
+
+      const scimLinkUser = await createUser(ctx, { username: 'sso-link-scim' });
+      await ctx.db.insert(identities).values({
+        connectionId: conn,
+        userId: scimLinkUser.id,
+        subject: 'sub-link-scim',
+        linkedBy: 'scim_match',
+        scimUserName: 'link.scim@acme.example',
+        ssoUsername: 'kept.link@acme.example',
+      });
+      const scimKept = await ctx.db.transaction((tx) =>
+        linkIdentity(tx, {
+          connectionId: conn,
+          userId: scimLinkUser.id,
+          subject: 'sub-link-scim',
+          ssoUsername: 'ignored.link@acme.example',
+          audit: audit(),
+          actor: SYSTEM_ACTOR,
+        }),
+      );
+      expect(scimKept).toMatchObject({
+        ok: true,
+        identity: { ssoUsername: 'kept.link@acme.example' },
+      });
+    });
   });
 
   describe('concurrency (two pools)', () => {

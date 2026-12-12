@@ -50,6 +50,7 @@ export type LinkResult =
 /** spec §8.4: `-2` … `-20`. */
 const MAX_SUFFIX = 20;
 const DISPLAY_NAME_MAX = 255;
+const SSO_USERNAME_MAX = 255;
 const EMAIL = z.email().max(320);
 /** The control characters (C0, DEL and C1), which are removed from a name. */
 const CONTROL = /\p{Cc}/gu;
@@ -59,6 +60,17 @@ function clean(text: string | null, max: number): string | null {
   if (text === null) return null;
   const kept = [...text.replace(CONTROL, '')].slice(0, max).join('').trim();
   return kept.length > 0 ? kept : null;
+}
+
+/**
+ * Strips control characters and trims; returns null when empty or longer than 255 code points
+ * instead of truncating, so one person's identifier can never collapse into another's.
+ */
+function cleanSsoUsername(value: string | null): string | null {
+  if (value === null) return null;
+  const cleaned = value.replace(CONTROL, '').trim();
+  const length = [...cleaned].length;
+  return length > 0 && length <= SSO_USERNAME_MAX ? cleaned : null;
 }
 
 /**
@@ -95,6 +107,14 @@ function scimMatchKey(claims: SignInClaims, config: ConnectionConfig): string | 
   if (username !== null) return username;
   if (config.config.nameIdFormat === EMAIL_NAME_ID && !verified) return null;
   return claims.nameId ?? null;
+}
+
+/**
+ * The verified sign-in username to persist on `identities.sso_username` for future SCIM
+ * adoption, derived from `scimMatchKey` so unverified emails are never persisted.
+ */
+export function ssoUsernameFor(claims: SignInClaims, config: ConnectionConfig): string | null {
+  return cleanSsoUsername(scimMatchKey(claims, config));
 }
 
 /** One IdP subject at a time (LOCKS.ssoSubject): resolution and linking never race each other. */
@@ -216,6 +236,7 @@ async function linkVerifiedEmail(
       userId: target.id,
       subject: claims.subject,
       linkedBy: 'verified_email',
+      ssoUsername: ssoUsernameFor(claims, input.config),
     })
     // The user already has an identity on this connection (or got one meanwhile): no link.
     .onConflictDoNothing()
@@ -269,7 +290,13 @@ async function provisionUser(
   const identity = first(
     await tx
       .insert(identities)
-      .values({ connectionId, userId: user.id, subject: claims.subject, linkedBy: 'jit' })
+      .values({
+        connectionId,
+        userId: user.id,
+        subject: claims.subject,
+        linkedBy: 'jit',
+        ssoUsername: ssoUsernameFor(claims, input.config),
+      })
       .returning(),
   );
   await input.audit.record(tx, input.actor, [
@@ -350,11 +377,24 @@ export async function resolveAccount(tx: Executor, input: ResolveInput): Promise
 
   // The identity's row before the user's, the order SCIM's writes and unlinking lock them in (a
   // new or matched identity is already locked by its own write): never a deadlock with them.
-  await tx
-    .select({ id: identities.id })
+  const [lockedIdentity] = await tx
+    .select()
     .from(identities)
     .where(eq(identities.id, row.identity.id))
     .for('no key update');
+  if (lockedIdentity) row = { ...row, identity: lockedIdentity };
+
+  if (!created && row.identity.scimUserName === null) {
+    const nextSsoUsername = ssoUsernameFor(claims, input.config);
+    if (nextSsoUsername !== row.identity.ssoUsername) {
+      const [updated] = await tx
+        .update(identities)
+        .set({ ssoUsername: nextSsoUsername })
+        .where(eq(identities.id, row.identity.id))
+        .returning();
+      if (updated) row = { ...row, identity: updated };
+    }
+  }
 
   const user = created ? row.user : await refreshProfile(tx, row.user, claims, email);
   // `last_sign_in_at` is set with the session (issueSsoSession, §7.5), not here.
@@ -384,11 +424,13 @@ export async function linkIdentity(
     connectionId: string;
     userId: string;
     subject: string;
+    ssoUsername?: string | null;
     audit: AuditRecorder;
     actor: AuditActorContext;
   },
 ): Promise<LinkResult> {
   const { connectionId, userId, subject } = input;
+  const ssoUsername = cleanSsoUsername(input.ssoUsername ?? null);
   await lockSubject(tx, connectionId, subject);
   // Twice at most: a conflicting insert of a concurrent link is committed, and seen, the second time.
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -397,9 +439,22 @@ export async function linkIdentity(
       .from(identities)
       .where(and(eq(identities.connectionId, connectionId), eq(identities.subject, subject)));
     if (bySubject) {
-      return bySubject.userId === userId
-        ? { ok: true, identity: bySubject }
-        : { ok: false, reason: 'identity_in_use' };
+      if (bySubject.userId !== userId) return { ok: false, reason: 'identity_in_use' };
+      if (
+        input.ssoUsername !== undefined &&
+        bySubject.scimUserName === null &&
+        ssoUsername !== bySubject.ssoUsername
+      ) {
+        const [updated] = await tx
+          .update(identities)
+          .set({ ssoUsername })
+          .where(and(eq(identities.id, bySubject.id), isNull(identities.scimUserName)))
+          .returning();
+        if (updated) return { ok: true, identity: updated };
+        const [current] = await tx.select().from(identities).where(eq(identities.id, bySubject.id));
+        if (current) return { ok: true, identity: current };
+      }
+      return { ok: true, identity: bySubject };
     }
     const [byUser] = await tx
       .select({ id: identities.id })
@@ -408,7 +463,7 @@ export async function linkIdentity(
     if (byUser) return { ok: false, reason: 'already_linked' };
     const [identity] = await tx
       .insert(identities)
-      .values({ connectionId, userId, subject, linkedBy: 'user' })
+      .values({ connectionId, userId, subject, linkedBy: 'user', ssoUsername })
       .onConflictDoNothing()
       .returning();
     if (identity) {

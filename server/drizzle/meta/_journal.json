@@ -288,6 +288,13 @@
       "when": 1796941159370,
       "tag": "0040_organization_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797065893222,
+      "tag": "0041_identity_sso_username",
+      "breakpoints": true
     }
   ]
 }

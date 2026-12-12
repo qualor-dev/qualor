@@ -173,6 +173,37 @@ describe('migration 0006: SSO and SCIM (sso-scim.md §13)', () => {
     );
   });
 
+  it('bounds sso_username to 1..255 chars, matches ignoring case, and allows duplicates per connection', async () => {
+    const [a, b, c, d, e] = [uuidv7(), uuidv7(), uuidv7(), uuidv7(), uuidv7()];
+    await exec(
+      sql`INSERT INTO users (id, username) VALUES (${a}, 'u6g'), (${b}, 'u6h'), (${c}, 'u6i'), (${d}, 'u6j'), (${e}, 'u6k')`,
+    );
+    await expectRejection(
+      exec(sql`INSERT INTO identities (id, connection_id, user_id, subject, linked_by, sso_username)
+               VALUES (${uuidv7()}, ${oidcId}, ${a}, 's-sso-empty', 'jit', '')`),
+      /identities_sso_username_length/,
+    );
+    await expectRejection(
+      exec(sql`INSERT INTO identities (id, connection_id, user_id, subject, linked_by, sso_username)
+               VALUES (${uuidv7()}, ${oidcId}, ${a}, 's-sso-long', 'jit', ${'s'.repeat(256)})`),
+      /identities_sso_username_length/,
+    );
+    await exec(sql`INSERT INTO identities (id, connection_id, user_id, subject, linked_by, sso_username)
+                   VALUES (${uuidv7()}, ${oidcId}, ${a}, 's-sso-1', 'jit', 'x')`);
+    await exec(sql`INSERT INTO identities (id, connection_id, user_id, subject, linked_by, sso_username)
+                   VALUES (${uuidv7()}, ${oidcId}, ${b}, 's-sso-2', 'jit', 'Alice@Example.COM')`);
+    await exec(sql`INSERT INTO identities (id, connection_id, user_id, subject, linked_by, sso_username)
+                   VALUES (${uuidv7()}, ${oidcId}, ${c}, 's-sso-3', 'jit', 'alice@example.com')`);
+    await exec(sql`INSERT INTO identities (id, connection_id, user_id, subject, linked_by, sso_username)
+                   VALUES (${uuidv7()}, ${oidcId}, ${d}, 's-sso-max', 'jit', ${'s'.repeat(255)})`);
+    await exec(sql`INSERT INTO identities (id, connection_id, user_id, subject, linked_by, sso_username)
+                   VALUES (${uuidv7()}, ${oidcId}, ${e}, 's-sso-null', 'jit', NULL)`);
+    const found = await exec(
+      sql`SELECT subject FROM identities WHERE connection_id = ${oidcId} AND sso_username = 'ALICE@example.com' ORDER BY subject`,
+    );
+    expect(found.rows).toEqual([{ subject: 's-sso-2' }, { subject: 's-sso-3' }]);
+  });
+
   it('keeps SCIM group names unique per connection ignoring case', async () => {
     await exec(
       sql`INSERT INTO scim_groups (id, connection_id, display_name, external_id) VALUES (${uuidv7()}, ${oidcId}, 'Devs', 'g-1')`,
@@ -343,6 +374,8 @@ describe('migration 0006: SSO and SCIM (sso-scim.md §13)', () => {
         'CREATE UNIQUE INDEX identities_connection_scim_external_id_key ON identities (connection_id, scim_external_id) WHERE (scim_external_id IS NOT NULL)',
       identities_connection_scim_user_name_key:
         'CREATE UNIQUE INDEX identities_connection_scim_user_name_key ON identities (connection_id, scim_user_name) WHERE (scim_user_name IS NOT NULL)',
+      identities_connection_sso_username_idx:
+        'CREATE INDEX identities_connection_sso_username_idx ON identities (connection_id, sso_username) WHERE (sso_username IS NOT NULL)',
       identities_connection_subject_key:
         'CREATE UNIQUE INDEX identities_connection_subject_key ON identities (connection_id, subject) WHERE (subject IS NOT NULL)',
       identities_connection_user_key:

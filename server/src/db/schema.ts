@@ -2226,6 +2226,7 @@ export const identities = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     subject: text('subject'),
     linkedBy: text('linked_by').notNull().$type<IdentityLinkMethod>(),
+    ssoUsername: citext('sso_username'),
     scimUserName: citext('scim_user_name'),
     scimExternalId: text('scim_external_id'),
     scimName: jsonb('scim_name').$type<ScimName>(),
@@ -2238,6 +2239,9 @@ export const identities = pgTable(
       .on(t.connectionId, t.subject)
       .where(sql`subject IS NOT NULL`),
     uniqueIndex('identities_connection_user_key').on(t.connectionId, t.userId),
+    index('identities_connection_sso_username_idx')
+      .on(t.connectionId, t.ssoUsername)
+      .where(sql`sso_username IS NOT NULL`),
     uniqueIndex('identities_connection_scim_user_name_key')
       .on(t.connectionId, t.scimUserName)
       .where(sql`scim_user_name IS NOT NULL`),
@@ -2248,6 +2252,10 @@ export const identities = pgTable(
     check(
       'identities_subject_length',
       sql`subject IS NULL OR char_length(subject) BETWEEN 1 AND 255`,
+    ),
+    check(
+      'identities_sso_username_length',
+      sql`sso_username IS NULL OR char_length(sso_username) BETWEEN 1 AND 255`,
     ),
     check(
       'identities_subject_or_scim_check',

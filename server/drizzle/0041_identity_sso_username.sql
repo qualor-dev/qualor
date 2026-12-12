@@ -1,0 +1,3 @@
+ALTER TABLE "identities" ADD COLUMN "sso_username" "citext";--> statement-breakpoint
+CREATE INDEX "identities_connection_sso_username_idx" ON "identities" USING btree ("connection_id","sso_username") WHERE sso_username IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "identities" ADD CONSTRAINT "identities_sso_username_length" CHECK (sso_username IS NULL OR char_length(sso_username) BETWEEN 1 AND 255);

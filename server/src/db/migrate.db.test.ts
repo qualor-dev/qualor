@@ -80,8 +80,9 @@ describe('runMigrations / pendingMigrations', () => {
     // Ruling 1, 2026-11-25), 0038_branch_cleanup (issue #38, the cleanup of inactive branches and
     // merge requests on projects, approved 2026-11-25), 0039_task_checks (0.19, the task checks of merge
     // requests and the task-check feature of llm_requests), 0040_organization_tokens (0.20,
-    // organization access tokens on api_tokens and the token actor of audit_events).
-    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(41);
+    // organization access tokens on api_tokens and the token actor of audit_events),
+    // 0041_identity_sso_username (sso_username column, index, and length check on identities).
+    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(42);
     expect(await readinessCheck(t.db, MIGRATIONS_DIR)()).toBe(false);
     await runMigrations(t.pool, MIGRATIONS_DIR);
     expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(0);
@@ -1394,5 +1395,58 @@ describe('runMigrations / pendingMigrations', () => {
        VALUES ($1, 2, now(), 'project.created', 'success', 'token', NULL, 'ci', $2, $3, $4)`,
       [randomUUID(), orgTokenId, 'a'.repeat(64), 'b'.repeat(64)],
     );
+  });
+
+  it('0041 adds sso_username to identities without altering existing rows', async () => {
+    const db = await createTestDatabase({ migrated: false });
+    t = db;
+    const upTo40 = migrationsUpTo(41); // 0000_extensions … 0040_organization_tokens
+    try {
+      await runMigrations(db.pool, upTo40.dir);
+    } finally {
+      upTo40.remove();
+    }
+    expect(await pendingMigrations(db.db, MIGRATIONS_DIR)).toBe(journalLength() - 41);
+    const [userId, connId, identityId] = [randomUUID(), randomUUID(), randomUUID()];
+    await db.pool.query(`INSERT INTO users (id, username) VALUES ($1, 'mig0041')`, [userId]);
+    await db.pool.query(
+      `INSERT INTO sso_connections (id, name, protocol, config) VALUES ($1, 'Mig0041', 'oidc', '{}'::jsonb)`,
+      [connId],
+    );
+    await db.pool.query(
+      `INSERT INTO identities (id, connection_id, user_id, subject, linked_by)
+       VALUES ($1, $2, $3, 'sub-mig0041', 'jit')`,
+      [identityId, connId, userId],
+    );
+
+    await runMigrations(db.pool, MIGRATIONS_DIR);
+    expect(await pendingMigrations(db.db, MIGRATIONS_DIR)).toBe(0);
+
+    const { rows } = await db.pool.query(
+      `SELECT id, connection_id, user_id, subject, linked_by, sso_username
+       FROM identities WHERE id = $1`,
+      [identityId],
+    );
+    expect(rows).toEqual([
+      {
+        id: identityId,
+        connection_id: connId,
+        user_id: userId,
+        subject: 'sub-mig0041',
+        linked_by: 'jit',
+        sso_username: null,
+      },
+    ]);
+
+    const otherUserId = randomUUID();
+    await db.pool.query(`INSERT INTO users (id, username) VALUES ($1, 'mig0041-b')`, [otherUserId]);
+    await db.pool.query(
+      `INSERT INTO identities (id, connection_id, user_id, subject, linked_by, sso_username)
+       VALUES ($1, $2, $3, 'sub-mig0041-b', 'jit', 'Mig@Example.com')`,
+      [randomUUID(), connId, otherUserId],
+    );
+    await expect(
+      db.pool.query(`UPDATE identities SET sso_username = '' WHERE id = $1`, [identityId]),
+    ).rejects.toThrow(/identities_sso_username_length/);
   });
 });
