@@ -456,10 +456,18 @@ describe('readMultipartBom', () => {
         ]),
       },
       {
-        name: 'duplicate known field even when first is blank',
+        name: 'duplicate known field project even when first is blank',
         buf: multipartBody(B, [
           { headers: ['Content-Disposition: form-data; name="project"'], body: ' ' },
           { headers: ['Content-Disposition: form-data; name="project"'], body: 'abc' },
+          { headers: ['Content-Disposition: form-data; name="bom"'], body: '{}' },
+        ]),
+      },
+      {
+        name: 'duplicate known field projectName',
+        buf: multipartBody(B, [
+          { headers: ['Content-Disposition: form-data; name="projectName"'], body: 'shop-a' },
+          { headers: ['Content-Disposition: form-data; name="projectName"'], body: 'shop-b' },
           { headers: ['Content-Disposition: form-data; name="bom"'], body: '{}' },
         ]),
       },
@@ -640,6 +648,28 @@ describe('decodeBomBase64', () => {
     const b64 = Buffer.from(raw, 'utf8').toString('base64');
     const wrapped = ` \r\n${b64.slice(0, 12)}\r\n\t${b64.slice(12, 24)} ${b64.slice(24)}\n`;
     expect(decodeBomBase64(wrapped).toString('utf8')).toBe(raw);
+  });
+
+  it('allocates an exact-sized backing ArrayBuffer for whitespace-padded base64', () => {
+    const raw = Buffer.from('a'.repeat(20_000));
+    const padded = `${' \r\n'.repeat(5_000)}${raw.toString('base64')}`;
+    const decoded = decodeBomBase64(padded);
+    expect(decoded.equals(raw)).toBe(true);
+    expect(decoded.buffer.byteLength).toBe(raw.length);
+  });
+
+  it('accepts canonical padding bits and rejects non-zero trailing padding bits', async () => {
+    expect(decodeBomBase64('QQ==').equals(Buffer.from([0x41]))).toBe(true);
+    expect(decodeBomBase64('YWI=').equals(Buffer.from([0x61, 0x62]))).toBe(true);
+    expect(decodeBomBase64('/w==').equals(Buffer.from([0xff]))).toBe(true);
+    expect(decodeBomBase64('//8=').equals(Buffer.from([0xff, 0xff]))).toBe(true);
+
+    for (const nonCanonical of ['QR==', 'YWK=', '//==', '///=']) {
+      expect(await refused(() => decodeBomBase64(nonCanonical)), nonCanonical).toMatchObject({
+        status: 422,
+        code: 'SBOM_INVALID',
+      });
+    }
   });
 
   it('refuses invalid base64 with 422 SBOM_INVALID', async () => {

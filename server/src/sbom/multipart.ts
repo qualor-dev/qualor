@@ -405,23 +405,24 @@ export async function readMultipartBom(
   };
 }
 
-function isBase64Digit(code: number): boolean {
-  return (
-    (code >= 0x41 && code <= 0x5a) ||
-    (code >= 0x61 && code <= 0x7a) ||
-    (code >= 0x30 && code <= 0x39) ||
-    code === 0x2b ||
-    code === 0x2f
-  );
+function base64Value(code: number): number {
+  if (code >= 0x41 && code <= 0x5a) return code - 0x41;
+  if (code >= 0x61 && code <= 0x7a) return code - 0x61 + 26;
+  if (code >= 0x30 && code <= 0x39) return code - 0x30 + 52;
+  if (code === 0x2b) return 62;
+  if (code === 0x2f) return 63;
+  return -1;
 }
 
 /**
  * Decodes a base64 `bom` string in a single linear pass (no backtracking regex), validating
- * length, alphabet, and trailing `=` padding, and checking the decoded size cap before allocation.
+ * length, alphabet, trailing `=` padding, and canonical unused padding bits, and checking the
+ * decoded size cap before allocation.
  */
 export function decodeBomBase64(encoded: string, maxBytes?: number): Buffer {
   let nonWsLen = 0;
   let padCount = 0;
+  let lastDigitVal = 0;
 
   for (let i = 0; i < encoded.length; i += 1) {
     const code = encoded.charCodeAt(i);
@@ -432,13 +433,21 @@ export function decodeBomBase64(encoded: string, maxBytes?: number): Buffer {
       nonWsLen += 1;
       continue;
     }
-    if (padCount > 0 || !isBase64Digit(code)) {
+    const val = base64Value(code);
+    if (padCount > 0 || val < 0) {
       throw sbomInvalid('The bom field is not valid base64.');
     }
+    lastDigitVal = val;
     nonWsLen += 1;
   }
 
   if (nonWsLen === 0 || nonWsLen % 4 !== 0) {
+    throw sbomInvalid('The bom field is not valid base64.');
+  }
+  if (padCount === 2 && (lastDigitVal & 0x0f) !== 0) {
+    throw sbomInvalid('The bom field is not valid base64.');
+  }
+  if (padCount === 1 && (lastDigitVal & 0x03) !== 0) {
     throw sbomInvalid('The bom field is not valid base64.');
   }
 
@@ -447,7 +456,12 @@ export function decodeBomBase64(encoded: string, maxBytes?: number): Buffer {
   if (decodedLen > limit) {
     throw sbomTooLarge(`The SBOM is larger than ${limit} bytes.`);
   }
-  return Buffer.from(encoded, 'base64');
+  if (nonWsLen === encoded.length) {
+    return Buffer.from(encoded, 'base64');
+  }
+  const out = Buffer.alloc(decodedLen);
+  out.write(encoded, 0, decodedLen, 'base64');
+  return out;
 }
 
 function readOptionalJsonString(raw: Record<string, unknown>, field: string): string | undefined {
