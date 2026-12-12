@@ -1,7 +1,7 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, like, sql } from 'drizzle-orm';
 import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createUser, type TestContext } from '../../test/app';
+import { addMember, createUser, organizationId, type TestContext } from '../../test/app';
 import { ENTERPRISE_FEATURES } from '../../test/license';
 import {
   activeSessions,
@@ -13,6 +13,7 @@ import {
   liveTokens,
   ONE_CONNECTION_FEATURES,
   oidcConnection,
+  orgRoleOf,
   scimApp,
   scimDeps,
   ssoContext,
@@ -21,8 +22,15 @@ import {
 } from '../../test/sso';
 import { SYSTEM_ACTOR } from '../audit/recorder';
 import { issueAccountToken, peekAccountToken } from '../auth/account-tokens';
-import { accountTokens, identities, users } from '../db/schema';
+import {
+  accountTokens,
+  identities,
+  memberships,
+  users,
+  type IdentityLinkMethod,
+} from '../db/schema';
 import { inEffectConnectionIds } from '../sso/connections';
+import { replaceMappings } from '../sso/groups';
 import { updateSignInSettings } from '../sso/sign-in-policy';
 import { handleScim } from './handle';
 import { createScimToken } from './tokens';
@@ -650,5 +658,640 @@ describe('SCIM on a connection not in effect (sso-scim.md §4.4)', () => {
       await app.close();
       await ctx.close();
     }
+  });
+});
+
+describe('SCIM adoption of existing same-connection identities (sso-scim.md §12.4)', () => {
+  let ctx: TestContext;
+  let conn: string;
+  let linkingConn: string;
+  let otherConn: string;
+  let everyoneConn: string;
+  let defaultOrg: string;
+  let app: FastifyInstance;
+  let scim: Scim;
+  let scimLinking: Scim;
+  let scimEveryone: Scim;
+
+  async function seedIdentity(input: {
+    connectionId?: string;
+    username: string;
+    email?: string | null;
+    displayName?: string | null;
+    active?: boolean;
+    isInstanceAdmin?: boolean;
+    subject?: string | null;
+    linkedBy?: IdentityLinkMethod;
+    ssoUsername?: string | null;
+    scimUserName?: string | null;
+    lastSignInAt?: Date | null;
+  }) {
+    const [user] = await ctx.db
+      .insert(users)
+      .values({
+        username: input.username,
+        email: input.email ?? null,
+        displayName: input.displayName ?? null,
+        passwordHash: null,
+        passwordChangeRequired: false,
+        isInstanceAdmin: input.isInstanceAdmin ?? false,
+        active: input.active ?? true,
+      })
+      .returning();
+    if (!user) throw new Error('user insert returned nothing');
+    const [identity] = await ctx.db
+      .insert(identities)
+      .values({
+        connectionId: input.connectionId ?? conn,
+        userId: user.id,
+        subject: input.subject === undefined ? `sub-${input.username}` : input.subject,
+        linkedBy: input.linkedBy ?? 'jit',
+        ssoUsername: input.ssoUsername ?? null,
+        scimUserName: input.scimUserName ?? null,
+        lastSignInAt: input.lastSignInAt ?? null,
+      })
+      .returning();
+    if (!identity) throw new Error('identity insert returned nothing');
+    return { user, identity };
+  }
+
+  beforeAll(async () => {
+    ctx = await ssoContext({ now: LICENSED });
+    conn = await oidcConnection(ctx, { name: 'Adopt', linkByEmail: false, groupSource: 'none' });
+    linkingConn = await oidcConnection(ctx, {
+      name: 'Adopt Linking',
+      linkByEmail: true,
+      groupSource: 'none',
+    });
+    otherConn = await oidcConnection(ctx, {
+      name: 'Adopt Other',
+      linkByEmail: false,
+      groupSource: 'none',
+    });
+    everyoneConn = await oidcConnection(ctx, {
+      name: 'Adopt Everyone',
+      linkByEmail: false,
+      groupSource: 'scim',
+    });
+    defaultOrg = await organizationId(ctx, 'default');
+    await replaceMappings({ db: ctx.db, audit: scimDeps(ctx).audit }, SYSTEM_ACTOR, everyoneConn, [
+      { group: '*', organizationId: defaultOrg, projectId: null, role: 'member' },
+    ]);
+    app = scimApp(ctx);
+    await app.ready();
+    scim = client(app, await tokenFor(ctx, conn));
+    scimLinking = client(app, await tokenFor(ctx, linkingConn));
+    scimEveryone = client(app, await tokenFor(ctx, everyoneConn));
+  });
+  afterAll(async () => {
+    await app.close();
+    await ctx.close();
+  });
+
+  it('adopts a JIT identity by ssoUsername when linkByEmail is false and email is null', async () => {
+    const signedAt = new Date('2027-01-01T12:00:00.000Z');
+    const { user, identity } = await seedIdentity({
+      username: 'jit.one',
+      email: null,
+      displayName: 'Jit One',
+      subject: 'sub-jit-one',
+      linkedBy: 'jit',
+      ssoUsername: 'Jit.One@Acme.Example',
+      lastSignInAt: signedAt,
+    });
+    await addMember(ctx, defaultOrg, user.id, 'project_admin');
+    await giveSession(ctx, user.id);
+    await givePersonalToken(ctx, user.id);
+
+    // Non-SCIM identities stay invisible to GET /Users until POST /Users adopts them.
+    expect(
+      (
+        await scim(
+          'GET',
+          `/Users?filter=${encodeURIComponent('userName eq "jit.one@acme.example"')}`,
+        )
+      ).json().totalResults,
+    ).toBe(0);
+    expect((await scim('GET', `/Users/${identity.id}`)).statusCode).toBe(404);
+
+    const res = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'jit.one@acme.example',
+      externalId: 'ext-jit-one',
+      displayName: 'Jit One SCIM',
+      name: { givenName: 'Jit', familyName: 'One' },
+      active: true,
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.headers.location).toBe(`https://q.example/api/v0/ee/scim/v2/Users/${identity.id}`);
+    expect(res.json()).toMatchObject({
+      id: identity.id,
+      externalId: 'ext-jit-one',
+      userName: 'jit.one@acme.example',
+      displayName: 'Jit One SCIM',
+      name: { givenName: 'Jit', familyName: 'One' },
+      emails: [],
+      active: true,
+    });
+
+    const userRows = await ctx.db.select().from(users).where(like(users.username, 'jit.one%'));
+    expect(userRows).toHaveLength(1);
+    expect(userRows[0]).toMatchObject({
+      id: user.id,
+      username: 'jit.one',
+      passwordHash: null,
+      displayName: 'Jit One SCIM',
+      email: null,
+      active: true,
+    });
+
+    const idRows = await ctx.db
+      .select()
+      .from(identities)
+      .where(and(eq(identities.connectionId, conn), eq(identities.userId, user.id)));
+    expect(idRows).toHaveLength(1);
+    expect(idRows[0]).toMatchObject({
+      id: identity.id,
+      subject: 'sub-jit-one',
+      linkedBy: 'jit',
+      ssoUsername: 'Jit.One@Acme.Example',
+      scimUserName: 'jit.one@acme.example',
+      scimExternalId: 'ext-jit-one',
+      scimName: { givenName: 'Jit', familyName: 'One' },
+    });
+    expect(idRows[0]?.lastSignInAt?.toISOString()).toBe(signedAt.toISOString());
+    expect(idRows[0]?.createdAt.toISOString()).toBe(identity.createdAt.toISOString());
+
+    const [membership] = await ctx.db
+      .select()
+      .from(memberships)
+      .where(and(eq(memberships.organizationId, defaultOrg), eq(memberships.userId, user.id)));
+    expect(membership).toMatchObject({ role: 'project_admin', managedByConnectionId: null });
+    expect(await activeSessions(ctx, user.id)).toBe(1);
+    expect(await liveTokens(ctx, user.id)).toBe(1);
+
+    const events = await auditRows(ctx);
+    const tail = events.slice(-2);
+    expect(tail[0]).toMatchObject({
+      action: 'scim.user_created',
+      targetId: user.id,
+      details: { connectionId: conn, linkedExisting: true },
+    });
+    expect(tail[1]).toMatchObject({
+      action: 'scim.user_updated',
+      targetId: user.id,
+      details: {
+        connectionId: conn,
+        changes: [{ field: 'displayName', from: 'Jit One', to: 'Jit One SCIM' }],
+      },
+    });
+  });
+
+  it.each(['jit', 'verified_email', 'user'] as const)(
+    'adopts a pre-0.20 %s identity (ssoUsername null) by email even when linkByEmail is false',
+    async (linkedBy) => {
+      const signedAt = new Date('2026-10-15T08:00:00.000Z');
+      const email = `pre020.${linkedBy}@acme.example`;
+      const { user, identity } = await seedIdentity({
+        username: `pre020.${linkedBy}`,
+        email: `Pre020.${linkedBy}@Acme.Example`,
+        subject: `sub-pre020-${linkedBy}`,
+        linkedBy,
+        ssoUsername: null,
+        lastSignInAt: signedAt,
+      });
+
+      const res = await scim('POST', '/Users', {
+        schemas: [USER],
+        userName: `upn.${linkedBy}@acme.example`,
+        emails: [{ value: email, primary: true }],
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json()).toMatchObject({
+        id: identity.id,
+        userName: `upn.${linkedBy}@acme.example`,
+        emails: [{ value: email, primary: true, type: 'work' }],
+        active: true,
+      });
+
+      const idRows = await ctx.db
+        .select()
+        .from(identities)
+        .where(and(eq(identities.connectionId, conn), eq(identities.userId, user.id)));
+      expect(idRows).toHaveLength(1);
+      expect(idRows[0]).toMatchObject({
+        id: identity.id,
+        subject: `sub-pre020-${linkedBy}`,
+        linkedBy,
+        ssoUsername: null,
+        scimUserName: `upn.${linkedBy}@acme.example`,
+      });
+      expect(idRows[0]?.lastSignInAt?.toISOString()).toBe(signedAt.toISOString());
+      expect(
+        await ctx.db
+          .select()
+          .from(users)
+          .where(like(users.username, `upn.${linkedBy}%`)),
+      ).toEqual([]);
+      const created = (await auditRows(ctx)).filter((e) => e.action === 'scim.user_created');
+      expect(created.at(-1)).toMatchObject({
+        targetId: user.id,
+        details: { connectionId: conn, linkedExisting: true },
+      });
+    },
+  );
+
+  it('adopts by email when the IdP UPN changed (ssoUsername differs from userName) with linkByEmail false', async () => {
+    const { user, identity } = await seedIdentity({
+      username: 'upn.changed',
+      email: 'changed.upn@acme.example',
+      ssoUsername: 'old.upn@acme.example',
+    });
+
+    const res = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'new.upn@acme.example',
+      emails: [{ value: 'changed.upn@acme.example', primary: true }],
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json().id).toBe(identity.id);
+    const [row] = await ctx.db.select().from(identities).where(eq(identities.id, identity.id));
+    expect(row).toMatchObject({
+      userId: user.id,
+      ssoUsername: 'old.upn@acme.example',
+      scimUserName: 'new.upn@acme.example',
+    });
+  });
+
+  it('applies name-derived displayName, email updates, deactivation, and group sync on adoption', async () => {
+    const profile = await seedIdentity({
+      username: 'adopt.profile',
+      email: 'adopt.old@acme.example',
+      displayName: null,
+      ssoUsername: 'adopt.profile@acme.example',
+    });
+    await issueAccountToken(ctx.db, {
+      userId: profile.user.id,
+      kind: 'invitation',
+      createdBy: null,
+      ttlMinutes: 60,
+    });
+    await issueAccountToken(ctx.db, {
+      userId: profile.user.id,
+      kind: 'password_reset',
+      createdBy: null,
+      ttlMinutes: 60,
+    });
+    const updatedRes = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'adopt.profile@acme.example',
+      name: { givenName: 'Ada', familyName: 'Lovelace' },
+      emails: [{ value: 'adopt.new@acme.example', primary: true }],
+    });
+    expect(updatedRes.statusCode, updatedRes.body).toBe(201);
+    expect(updatedRes.json()).toMatchObject({
+      id: profile.identity.id,
+      displayName: 'Ada Lovelace',
+      emails: [{ value: 'adopt.new@acme.example', primary: true, type: 'work' }],
+    });
+    expect(
+      await ctx.db.select().from(accountTokens).where(eq(accountTokens.userId, profile.user.id)),
+    ).toEqual([]);
+    expect((await auditRows(ctx)).at(-1)).toMatchObject({
+      action: 'scim.user_updated',
+      targetId: profile.user.id,
+      details: {
+        changes: [
+          { field: 'displayName', from: null, to: 'Ada Lovelace' },
+          { field: 'email', from: 'adopt.old@acme.example', to: 'adopt.new@acme.example' },
+        ],
+      },
+    });
+
+    const leaver = await seedIdentity({
+      username: 'adopt.leaver',
+      ssoUsername: 'adopt.leaver@acme.example',
+    });
+    await giveSession(ctx, leaver.user.id);
+    await giveSession(ctx, leaver.user.id);
+    await givePersonalToken(ctx, leaver.user.id);
+    await issueAccountToken(ctx.db, {
+      userId: leaver.user.id,
+      kind: 'invitation',
+      createdBy: null,
+      ttlMinutes: 60,
+    });
+    const deactivatedRes = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'adopt.leaver@acme.example',
+      active: false,
+    });
+    expect(deactivatedRes.statusCode, deactivatedRes.body).toBe(201);
+    expect(deactivatedRes.json()).toMatchObject({ id: leaver.identity.id, active: false });
+    expect(await userActive(ctx, leaver.user.id)).toBe(false);
+    expect(await activeSessions(ctx, leaver.user.id)).toBe(0);
+    expect(await liveTokens(ctx, leaver.user.id)).toBe(0);
+    expect(
+      await ctx.db.select().from(accountTokens).where(eq(accountTokens.userId, leaver.user.id)),
+    ).toEqual([]);
+    const leaverEvents = (await auditRows(ctx)).filter((e) => e.targetId === leaver.user.id);
+    expect(leaverEvents.map((e) => e.action)).toEqual([
+      'scim.user_created',
+      'scim.user_deactivated',
+    ]);
+    expect(leaverEvents[0]).toMatchObject({ details: { linkedExisting: true } });
+    expect(leaverEvents[1]).toMatchObject({ details: { sessionsEnded: 2, tokensRevoked: 1 } });
+
+    const synced = await seedIdentity({
+      connectionId: everyoneConn,
+      username: 'adopt.synced',
+      ssoUsername: 'adopt.synced@acme.example',
+    });
+    const syncedRes = await scimEveryone('POST', '/Users', {
+      schemas: [USER],
+      userName: 'adopt.synced@acme.example',
+    });
+    expect(syncedRes.statusCode, syncedRes.body).toBe(201);
+    expect(syncedRes.json().id).toBe(synced.identity.id);
+    expect(await orgRoleOf(ctx, synced.user.id)).toBe('member');
+  });
+
+  it('refuses ambiguous ssoUsername (>1 match) with 409 uniqueness without creating a user', async () => {
+    const first = await seedIdentity({
+      username: 'ambig.one',
+      ssoUsername: 'ambig@acme.example',
+    });
+    const second = await seedIdentity({
+      username: 'ambig.two',
+      ssoUsername: 'AMBIG@acme.example',
+    });
+
+    const res = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'ambig@acme.example',
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+
+    expect(await ctx.db.select().from(users).where(like(users.username, 'ambig%'))).toHaveLength(2);
+    for (const id of [first.identity.id, second.identity.id]) {
+      const [row] = await ctx.db.select().from(identities).where(eq(identities.id, id));
+      expect(row?.scimUserName).toBeNull();
+    }
+  });
+
+  it('refuses cross-user email conflict (ssoUsername matches user A, email belongs to user B)', async () => {
+    const userA = await seedIdentity({
+      username: 'cross.a',
+      ssoUsername: 'cross.a@acme.example',
+    });
+    const userB = await createUser(ctx, { username: 'cross.b', email: 'cross.b@acme.example' });
+
+    const offRes = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'cross.a@acme.example',
+      emails: [{ value: 'cross.b@acme.example', primary: true }],
+    });
+    expect(offRes.statusCode).toBe(409);
+    expect(offRes.json()).toMatchObject({
+      status: '409',
+      scimType: 'uniqueness',
+      detail: 'The email belongs to another Qualor account',
+    });
+    const [untouchedA] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, userA.identity.id));
+    expect(untouchedA?.scimUserName).toBeNull();
+    expect(await ctx.db.select().from(identities).where(eq(identities.userId, userB.id))).toEqual(
+      [],
+    );
+
+    const linkingA = await seedIdentity({
+      connectionId: linkingConn,
+      username: 'cross.link.a',
+      ssoUsername: 'cross.link.a@acme.example',
+    });
+    const linkingB = await createUser(ctx, {
+      username: 'cross.link.b',
+      email: 'cross.link.b@acme.example',
+    });
+    const onRes = await scimLinking('POST', '/Users', {
+      schemas: [USER],
+      userName: 'cross.link.a@acme.example',
+      emails: [{ value: 'cross.link.b@acme.example', primary: true }],
+    });
+    expect(onRes.statusCode).toBe(409);
+    expect(onRes.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    const [untouchedLinkingA] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, linkingA.identity.id));
+    expect(untouchedLinkingA?.scimUserName).toBeNull();
+    expect(
+      await ctx.db.select().from(identities).where(eq(identities.userId, linkingB.id)),
+    ).toEqual([]);
+  });
+
+  it('refuses already SCIM-managed identities on the same connection', async () => {
+    await seedIdentity({
+      username: 'scim.managed',
+      email: 'managed@acme.example',
+      linkedBy: 'scim_match',
+      ssoUsername: 'managed.sso@acme.example',
+      scimUserName: 'managed.scim@acme.example',
+    });
+
+    for (const body of [
+      { schemas: [USER], userName: 'managed.scim@acme.example' },
+      {
+        schemas: [USER],
+        userName: 'managed.other@acme.example',
+        emails: [{ value: 'managed@acme.example', primary: true }],
+      },
+    ]) {
+      const res = await scim('POST', '/Users', body);
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    }
+    expect(await ctx.db.select().from(users).where(like(users.username, 'managed.%'))).toEqual([]);
+  });
+
+  it('never adopts or duplicates an instance admin matching ssoUsername or email', async () => {
+    const adminByUser = await seedIdentity({
+      username: 'adm.sso',
+      isInstanceAdmin: true,
+      linkedBy: 'user',
+      ssoUsername: 'adm.sso@acme.example',
+    });
+    const resByUser = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'adm.sso@acme.example',
+    });
+    expect(resByUser.statusCode).toBe(409);
+    expect(resByUser.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    const [adminIdRow] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, adminByUser.identity.id));
+    expect(adminIdRow?.scimUserName).toBeNull();
+    expect(await ctx.db.select().from(users).where(like(users.username, 'adm.sso%'))).toHaveLength(
+      1,
+    );
+
+    const adminByMail = await seedIdentity({
+      username: 'adm.mail',
+      email: 'adm.mail@acme.example',
+      isInstanceAdmin: true,
+      linkedBy: 'user',
+      ssoUsername: null,
+    });
+    const resByMail = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'adm.mail.scim@acme.example',
+      emails: [{ value: 'adm.mail@acme.example', primary: true }],
+    });
+    expect(resByMail.statusCode).toBe(409);
+    expect(resByMail.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    const [adminMailIdRow] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, adminByMail.identity.id));
+    expect(adminMailIdRow?.scimUserName).toBeNull();
+    expect(await ctx.db.select().from(users).where(like(users.username, 'adm.mail%'))).toHaveLength(
+      1,
+    );
+
+    const adminLinking = await seedIdentity({
+      connectionId: linkingConn,
+      username: 'adm.link.mail',
+      email: 'adm.link.mail@acme.example',
+      isInstanceAdmin: true,
+      linkedBy: 'user',
+      ssoUsername: null,
+    });
+    const resLinking = await scimLinking('POST', '/Users', {
+      schemas: [USER],
+      userName: 'adm.link.scim@acme.example',
+      emails: [{ value: 'adm.link.mail@acme.example', primary: true }],
+    });
+    expect(resLinking.statusCode).toBe(409);
+    expect(resLinking.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    const [adminLinkRow] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, adminLinking.identity.id));
+    expect(adminLinkRow?.scimUserName).toBeNull();
+  });
+
+  it('never adopts or duplicates an inactive user matching ssoUsername or email', async () => {
+    const inactiveByUser = await seedIdentity({
+      username: 'off.sso',
+      active: false,
+      ssoUsername: 'off.sso@acme.example',
+    });
+    const resByUser = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'off.sso@acme.example',
+    });
+    expect(resByUser.statusCode).toBe(409);
+    expect(resByUser.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    const [offUserIdRow] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, inactiveByUser.identity.id));
+    expect(offUserIdRow?.scimUserName).toBeNull();
+    expect(await ctx.db.select().from(users).where(like(users.username, 'off.sso%'))).toHaveLength(
+      1,
+    );
+
+    const inactiveByMail = await seedIdentity({
+      username: 'off.mail',
+      email: 'off.mail@acme.example',
+      active: false,
+      ssoUsername: null,
+    });
+    const resByMail = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'off.mail.scim@acme.example',
+      emails: [{ value: 'off.mail@acme.example', primary: true }],
+    });
+    expect(resByMail.statusCode).toBe(409);
+    expect(resByMail.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    const [offMailIdRow] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, inactiveByMail.identity.id));
+    expect(offMailIdRow?.scimUserName).toBeNull();
+    expect(await ctx.db.select().from(users).where(like(users.username, 'off.mail%'))).toHaveLength(
+      1,
+    );
+
+    const inactiveLinking = await seedIdentity({
+      connectionId: linkingConn,
+      username: 'off.link.mail',
+      email: 'off.link.mail@acme.example',
+      active: false,
+      ssoUsername: null,
+    });
+    const resLinking = await scimLinking('POST', '/Users', {
+      schemas: [USER],
+      userName: 'off.link.scim@acme.example',
+      emails: [{ value: 'off.link.mail@acme.example', primary: true }],
+    });
+    expect(resLinking.statusCode).toBe(409);
+    expect(resLinking.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    const [offLinkRow] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, inactiveLinking.identity.id));
+    expect(offLinkRow?.scimUserName).toBeNull();
+  });
+
+  it('never adopts across connections; linkByEmail still governs cross-connection and local accounts', async () => {
+    const otherUser = await seedIdentity({
+      connectionId: otherConn,
+      username: 'other.idp',
+      email: 'other.idp@acme.example',
+      ssoUsername: 'other.idp@acme.example',
+    });
+
+    const refused = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'other.idp@acme.example',
+      emails: [{ value: 'other.idp@acme.example', primary: true }],
+    });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({
+      status: '409',
+      scimType: 'uniqueness',
+      detail: expect.stringContaining('enable linking by verified email'),
+    });
+    expect(
+      await ctx.db
+        .select()
+        .from(identities)
+        .where(and(eq(identities.connectionId, conn), eq(identities.userId, otherUser.user.id))),
+    ).toEqual([]);
+    const [untouchedOther] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, otherUser.identity.id));
+    expect(untouchedOther?.scimUserName).toBeNull();
+
+    // With linkByEmail enabled, a cross-connection user receives a new identity on linkingConn.
+    const linked = await scimLinking('POST', '/Users', {
+      schemas: [USER],
+      userName: 'other.idp@acme.example',
+      emails: [{ value: 'other.idp@acme.example', primary: true }],
+    });
+    expect(linked.statusCode, linked.body).toBe(201);
+    expect(linked.json().id).not.toBe(otherUser.identity.id);
+    expect(await userIdOfIdentity(ctx, linked.json().id)).toBe(otherUser.user.id);
+    const [stillUntouched] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, otherUser.identity.id));
+    expect(stillUntouched?.scimUserName).toBeNull();
   });
 });

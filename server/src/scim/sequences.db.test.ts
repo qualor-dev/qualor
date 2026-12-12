@@ -1,21 +1,30 @@
+import { and, eq, like } from 'drizzle-orm';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { organizationId, type TestContext } from '../../test/app';
+import { startFakeOp, type FakeOp } from '../../test/fake-oidc';
 import {
   activeSessions,
+  auditRows,
+  connectionDeps,
   givePersonalToken,
   giveSession,
   linkScimIdentityToAdmin,
   liveTokens,
   oidcConnection,
+  oidcTestApp,
   orgRoleOf,
   scimApp,
   scimDeps,
   ssoContext,
   userActive,
   userIdOfIdentity,
+  type OidcTestApp,
 } from '../../test/sso';
 import { SYSTEM_ACTOR } from '../audit/recorder';
+import { identities, users } from '../db/schema';
+import { unlinkIdentity } from '../sso/accounts';
+import { updateConnection } from '../sso/connections';
 import { replaceMappings } from '../sso/groups';
 import { handleScim, SCIM_INVALID_JSON } from './handle';
 import { createScimToken } from './tokens';
@@ -274,5 +283,241 @@ describe('SCIM as Entra ID and Okta drive it (sso-scim.md §12)', () => {
     } finally {
       await bare.close();
     }
+  });
+});
+
+describe('Entra ID Business→Enterprise JIT-to-SCIM adoption (sso-scim.md §12.4)', () => {
+  const USER = 'urn:ietf:params:scim:schemas:core:2.0:User';
+  const PATCH = 'urn:ietf:params:scim:api:messages:2.0:PatchOp';
+  let op: FakeOp;
+  let ctx: TestContext;
+  let conn: string;
+  let token: string;
+  let oapp: OidcTestApp;
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    op = await startFakeOp();
+    ctx = await ssoContext({
+      now: LICENSED,
+      config: { ssoInternalHosts: new Set([new URL(op.issuer).host]) },
+    });
+    conn = await oidcConnection(ctx, {
+      enabled: true,
+      issuer: op.issuer,
+      clientId: op.clientId,
+      clientSecret: op.clientSecret,
+      jit: true,
+      linkByEmail: false,
+      groupSource: 'claims',
+    });
+    oapp = await oidcTestApp(ctx, op);
+    app = scimApp(ctx);
+    await app.ready();
+  });
+  afterAll(async () => {
+    await app.close();
+    await oapp.close();
+    await ctx.close();
+    await op.close();
+  });
+
+  const scim = (method: string, path: string, body?: unknown) =>
+    app.inject({
+      method: method as never,
+      url: `/scim/v2${path}`,
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/scim+json',
+      },
+      ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+    });
+
+  it('adopts an email-less JIT user on Business→Enterprise upgrade, keeps SSO sign-in, then blocks SSO on deactivation', async () => {
+    op.users.set('entra.jit', {
+      sub: 'entra-jit-sub',
+      preferred_username: 'entra.jit@acme.example',
+      name: 'Entra Jit',
+      email_verified: false,
+      groups: [],
+    });
+
+    const firstSignIn = await oapp.signIn('entra.jit', { connection: conn });
+    expect(firstSignIn.statusCode).toBe(303);
+    expect(firstSignIn.headers.location).toBe('/projects');
+
+    const [jitIdentity] = await ctx.db
+      .select()
+      .from(identities)
+      .where(and(eq(identities.connectionId, conn), eq(identities.subject, 'entra-jit-sub')));
+    expect(jitIdentity).toMatchObject({
+      linkedBy: 'jit',
+      ssoUsername: 'entra.jit@acme.example',
+      scimUserName: null,
+    });
+    expect(jitIdentity?.lastSignInAt).not.toBeNull();
+    const userId = jitIdentity!.userId;
+    const initialLastSignIn = jitIdentity!.lastSignInAt!.toISOString();
+    expect(await activeSessions(ctx, userId)).toBe(1);
+
+    await updateConnection(connectionDeps(ctx), SYSTEM_ACTOR, conn, { groupSource: 'scim' });
+    token = (
+      await createScimToken(scimDeps(ctx), SYSTEM_ACTOR, {
+        connectionId: conn,
+        name: 'entra-upgrade',
+        expiresAt: null,
+      })
+    ).token;
+
+    // Step 1: Entra checks whether the user exists in SCIM -> 0 results.
+    const lookupBefore = await scim(
+      'GET',
+      `/Users?filter=${encodeURIComponent('userName eq "entra.jit@acme.example"')}`,
+    );
+    expect(lookupBefore.statusCode).toBe(200);
+    expect(lookupBefore.json().totalResults).toBe(0);
+
+    // Step 2: Entra calls POST /Users -> adopts existing JIT identity (201, same id).
+    const adopted = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'entra.jit@acme.example',
+      externalId: 'entra-oid-jit-1',
+      displayName: 'Entra Jit SCIM',
+      active: true,
+    });
+    expect(adopted.statusCode, adopted.body).toBe(201);
+    expect(adopted.json()).toMatchObject({
+      id: jitIdentity!.id,
+      externalId: 'entra-oid-jit-1',
+      userName: 'entra.jit@acme.example',
+      displayName: 'Entra Jit SCIM',
+      emails: [],
+      active: true,
+    });
+    expect(
+      await ctx.db.select().from(users).where(like(users.username, 'entra.jit%')),
+    ).toHaveLength(1);
+
+    const [adoptedRow] = await ctx.db
+      .select()
+      .from(identities)
+      .where(eq(identities.id, jitIdentity!.id));
+    expect(adoptedRow).toMatchObject({
+      userId,
+      subject: 'entra-jit-sub',
+      linkedBy: 'jit',
+      scimUserName: 'entra.jit@acme.example',
+      scimExternalId: 'entra-oid-jit-1',
+    });
+    expect(adoptedRow?.lastSignInAt?.toISOString()).toBe(initialLastSignIn);
+
+    const createdAudit = (await auditRows(ctx)).filter((e) => e.action === 'scim.user_created');
+    expect(createdAudit.at(-1)).toMatchObject({
+      targetId: userId,
+      details: { connectionId: conn, linkedExisting: true },
+    });
+
+    // Step 3: Subsequent GET /Users sees the adopted user, and SSO sign-in continues working.
+    const lookupAfter = await scim(
+      'GET',
+      `/Users?filter=${encodeURIComponent('userName eq "entra.jit@acme.example"')}`,
+    );
+    expect(lookupAfter.json()).toMatchObject({
+      totalResults: 1,
+      Resources: [{ id: jitIdentity!.id, active: true }],
+    });
+    const secondSignIn = await oapp.signIn('entra.jit', { connection: conn });
+    expect(secondSignIn.statusCode).toBe(303);
+    expect(secondSignIn.headers.location).toBe('/projects');
+    expect(await activeSessions(ctx, userId)).toBe(2);
+
+    // Step 4: Entra deactivates with "False" -> sessions/tokens die, SSO sign-in & self-unlink fail.
+    await givePersonalToken(ctx, userId);
+    expect(await liveTokens(ctx, userId)).toBe(1);
+    const deactivated = await scim('PATCH', `/Users/${jitIdentity!.id}`, {
+      schemas: [PATCH],
+      Operations: [{ op: 'Replace', path: 'active', value: 'False' }],
+    });
+    expect(deactivated.statusCode, deactivated.body).toBe(200);
+    expect(deactivated.json().active).toBe(false);
+    expect(await activeSessions(ctx, userId)).toBe(0);
+    expect(await liveTokens(ctx, userId)).toBe(0);
+
+    const blockedSignIn = await oapp.signIn('entra.jit', { connection: conn });
+    expect(blockedSignIn.statusCode).toBe(303);
+    expect(blockedSignIn.headers.location).toBe('/login?sso_error=inactive_user');
+
+    await expect(
+      unlinkIdentity(
+        { db: ctx.db, audit: scimDeps(ctx).audit, edition: ctx.edition!, log: ctx.app.log },
+        SYSTEM_ACTOR,
+        userId,
+        jitIdentity!.id,
+        false,
+      ),
+    ).rejects.toMatchObject({ status: 409, code: 'SCIM_MANAGED_IDENTITY' });
+  });
+
+  it('adopts a pre-0.20 JIT account (ssoUsername null, verified email) on POST /Users with linkByEmail false', async () => {
+    op.users.set('pre020', {
+      sub: 'pre020-sub',
+      email: 'pre020.jit@acme.example',
+      email_verified: true,
+      name: 'Pre 020',
+      groups: [],
+    });
+    const first = await oapp.signIn('pre020', { connection: conn });
+    expect(first.statusCode).toBe(303);
+    expect(first.headers.location).toBe('/projects');
+
+    const [pre020] = await ctx.db
+      .select()
+      .from(identities)
+      .where(and(eq(identities.connectionId, conn), eq(identities.subject, 'pre020-sub')));
+    expect(pre020).toBeDefined();
+    // Simulate a pre-0.20 database row created before sso_username existed.
+    await ctx.db.update(identities).set({ ssoUsername: null }).where(eq(identities.id, pre020!.id));
+
+    const before = await scim(
+      'GET',
+      `/Users?filter=${encodeURIComponent('emails.value eq "pre020.jit@acme.example"')}`,
+    );
+    expect(before.json().totalResults).toBe(0);
+
+    const adopted = await scim('POST', '/Users', {
+      schemas: [USER],
+      userName: 'pre020.upn@acme.example',
+      emails: [{ value: 'pre020.jit@acme.example', primary: true }],
+    });
+    expect(adopted.statusCode, adopted.body).toBe(201);
+    expect(adopted.json()).toMatchObject({
+      id: pre020!.id,
+      userName: 'pre020.upn@acme.example',
+      emails: [{ value: 'pre020.jit@acme.example', primary: true, type: 'work' }],
+      active: true,
+    });
+
+    const [row] = await ctx.db.select().from(identities).where(eq(identities.id, pre020!.id));
+    expect(row).toMatchObject({
+      userId: pre020!.userId,
+      subject: 'pre020-sub',
+      linkedBy: 'jit',
+      ssoUsername: null,
+      scimUserName: 'pre020.upn@acme.example',
+    });
+    expect(row?.lastSignInAt?.toISOString()).toBe(pre020?.lastSignInAt?.toISOString());
+
+    const after = await scim(
+      'GET',
+      `/Users?filter=${encodeURIComponent('emails.value eq "pre020.jit@acme.example"')}`,
+    );
+    expect(after.json()).toMatchObject({
+      totalResults: 1,
+      Resources: [{ id: pre020!.id }],
+    });
+
+    const nextSignIn = await oapp.signIn('pre020', { connection: conn });
+    expect(nextSignIn.statusCode).toBe(303);
+    expect(nextSignIn.headers.location).toBe('/projects');
   });
 });

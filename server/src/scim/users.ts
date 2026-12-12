@@ -681,30 +681,146 @@ async function applyUserState(
 
 // ─── Writing ────────────────────────────────────────────────────────────────
 
+type CreateTarget =
+  | { kind: 'adopt'; identityId: string; refusalDetail: string }
+  | { kind: 'link'; user: UserRow }
+  | { kind: 'create' };
+
+async function connectionIdentity(
+  tx: Executor,
+  connectionId: string,
+  userId: string,
+): Promise<IdentityRow | undefined> {
+  const [row] = await tx
+    .select()
+    .from(identities)
+    .where(and(eq(identities.connectionId, connectionId), eq(identities.userId, userId)));
+  return row;
+}
+
 /**
- * The existing user a new SCIM user's email links to; undefined when no account has the email.
- * 409 with EMAIL_IN_USE unless `linkByEmail` is on and that user is active, not an instance
- * admin and without an identity on this connection.
+ * Decides what `POST /Users` does after `userNameTaken` and `externalIdTaken`:
+ * 1. Look up non-SCIM identities on `caller.connectionId` with `sso_username = userName`
+ *    (more than one is ambiguous -> 409 `uniqueness`).
+ * 2. If `state.email` is present, look up `emailOwner` and any identity of that user on this
+ *    connection.
+ * 3. Adopt a single matching non-SCIM identity of an active non-admin user on this connection
+ *    (without requiring `linkByEmail`), refuse conflicts/admins/inactive users/already-SCIM-managed
+ *    users with 409 `uniqueness`, link cross-connection/local users only when `linkByEmail` is on,
+ *    or create a new user + identity.
  */
-async function linkableOwner(
+async function resolveCreateTarget(
   tx: Executor,
   caller: ScimCaller,
   state: UserState,
-): Promise<UserRow | undefined> {
-  if (state.email === null) return undefined;
-  const owner = await emailOwner(tx, state.email);
-  if (!owner) return undefined;
-  const [here] = await tx
-    .select({ id: identities.id })
+): Promise<CreateTarget> {
+  const matches = await tx
+    .select({ identity: identities, user: users })
     .from(identities)
-    .where(and(eq(identities.connectionId, caller.connectionId), eq(identities.userId, owner.id)));
-  const may =
-    caller.connection.parsed.config.linkByEmail &&
-    owner.active &&
-    !owner.isInstanceAdmin &&
-    here === undefined;
-  if (!may) throw uniqueness(EMAIL_IN_USE);
-  return owner;
+    .innerJoin(users, eq(users.id, identities.userId))
+    .where(
+      and(
+        eq(identities.connectionId, caller.connectionId),
+        isNull(identities.scimUserName),
+        isNotNull(identities.ssoUsername),
+        sql`${identities.ssoUsername} = ${state.userName}::citext`,
+      ),
+    )
+    .orderBy(asc(identities.id))
+    .limit(2);
+  if (matches.length > 1) {
+    throw uniqueness('Multiple existing SSO accounts on this connection match this userName');
+  }
+  const byUsername = matches[0];
+  const owner = state.email === null ? undefined : await emailOwner(tx, state.email);
+  const here = owner ? await connectionIdentity(tx, caller.connectionId, owner.id) : undefined;
+
+  if (byUsername && owner && owner.id !== byUsername.user.id) {
+    throw uniqueness('The email belongs to another Qualor account');
+  }
+  if (byUsername) {
+    const refusalDetail = 'This existing SSO account cannot be adopted by SCIM';
+    if (!byUsername.user.active || byUsername.user.isInstanceAdmin) {
+      throw uniqueness(refusalDetail);
+    }
+    return { kind: 'adopt', identityId: byUsername.identity.id, refusalDetail };
+  }
+  if (owner && here) {
+    if (here.scimUserName !== null || !owner.active || owner.isInstanceAdmin) {
+      throw uniqueness(EMAIL_IN_USE);
+    }
+    return { kind: 'adopt', identityId: here.id, refusalDetail: EMAIL_IN_USE };
+  }
+  if (owner) {
+    if (!caller.connection.parsed.config.linkByEmail || !owner.active || owner.isInstanceAdmin) {
+      throw uniqueness(EMAIL_IN_USE);
+    }
+    return { kind: 'link', user: owner };
+  }
+  return { kind: 'create' };
+}
+
+/**
+ * Adopts an existing non-SCIM identity on `caller.connectionId` under the canonical lock order
+ * (`LOCKS.instanceAdmins` already held -> `identities` row lock -> `users` row lock ->
+ * `LOCKS.scimSync`), preserving `id`, `subject`, `linkedBy`, `lastSignInAt`, `createdAt`, and
+ * `ssoUsername`.
+ */
+async function adoptIdentity(
+  tx: Executor,
+  caller: ScimCaller,
+  state: UserState,
+  target: Extract<CreateTarget, { kind: 'adopt' }>,
+): Promise<{ identity: IdentityRow; user: UserRow }> {
+  const [lockedIdentity] = await tx
+    .select()
+    .from(identities)
+    .where(eq(identities.id, target.identityId))
+    .for('no key update');
+  if (
+    !lockedIdentity ||
+    lockedIdentity.connectionId !== caller.connectionId ||
+    lockedIdentity.scimUserName !== null
+  ) {
+    throw uniqueness('That Qualor account already has a SCIM user on this connection');
+  }
+  const [lockedUser] = await tx
+    .select()
+    .from(users)
+    .where(eq(users.id, lockedIdentity.userId))
+    .for('no key update');
+  if (!lockedUser || !lockedUser.active || lockedUser.isInstanceAdmin) {
+    throw uniqueness(target.refusalDetail);
+  }
+  await lockPeople(tx, [lockedIdentity.id]);
+  if (await userNameTaken(tx, caller, state.userName, lockedIdentity.id)) {
+    throw uniqueness('userName is already in use on this connection');
+  }
+  if (
+    state.externalId !== null &&
+    (await externalIdTaken(tx, caller, state.externalId, lockedIdentity.id))
+  ) {
+    throw uniqueness('externalId is already in use on this connection');
+  }
+  if (state.email !== null) {
+    const owner = await emailOwner(tx, state.email);
+    if (owner && owner.id !== lockedUser.id) {
+      throw uniqueness('The email belongs to another Qualor account');
+    }
+  }
+  const [updatedIdentity] = await tx
+    .update(identities)
+    .set({
+      scimUserName: state.userName,
+      scimExternalId: state.externalId,
+      scimName: state.name,
+    })
+    .where(and(eq(identities.id, lockedIdentity.id), isNull(identities.scimUserName)))
+    .returning();
+  if (!updatedIdentity) {
+    throw uniqueness('That Qualor account already has a SCIM user on this connection');
+  }
+  return { identity: updatedIdentity, user: lockedUser };
 }
 
 /**
@@ -741,9 +857,11 @@ async function insertScimUser(tx: Executor, state: UserState): Promise<UserRow> 
 
 /**
  * `POST /Users` (spec §12.4, 201). A `userName` or `externalId` already on the connection is 409.
- * An email that belongs to a user links to that user only with `linkByEmail` on, the user active,
- * not an instance admin and without an identity here; otherwise 409 with EMAIL_IN_USE. Else a new
- * user as JIT makes one (no password), and the identity with its SCIM record and no subject.
+ * An existing non-SCIM identity of an active non-admin user on the same connection (matched by
+ * `sso_username` or email) is adopted in place even when `linkByEmail` is off. An email belonging
+ * to an account with no identity on this connection links to that user only with `linkByEmail` on,
+ * the user active and not an instance admin; otherwise 409 with `uniqueness`. Else a new user as
+ * JIT makes one (no password), and the identity with its SCIM record and no subject.
  */
 export async function createUser(caller: ScimCaller, body: unknown): Promise<ScimUserResource> {
   const state = stateFromResource(body);
@@ -756,39 +874,52 @@ export async function createUser(caller: ScimCaller, body: unknown): Promise<Sci
     if (state.externalId !== null && (await externalIdTaken(tx, caller, state.externalId, null))) {
       throw uniqueness('externalId is already in use on this connection');
     }
-    const owner = await linkableOwner(tx, caller, state);
-    const linkedExisting = owner !== undefined;
-    const user = owner ?? (await insertScimUser(tx, state));
-    const identity = first(
-      await tx
-        .insert(identities)
-        .values({
-          connectionId: caller.connectionId,
-          userId: user.id,
-          subject: null,
-          linkedBy: 'scim',
-          scimUserName: state.userName,
-          scimExternalId: state.externalId,
-          scimName: state.name,
-        })
-        .returning(),
-    );
+    const target = await resolveCreateTarget(tx, caller, state);
+    const linkedExisting = target.kind !== 'create';
+    let result: { identity: IdentityRow; user: UserRow };
+    if (target.kind === 'adopt') {
+      result = await adoptIdentity(tx, caller, state, target);
+    } else {
+      const user = target.kind === 'link' ? target.user : await insertScimUser(tx, state);
+      const identity = first(
+        await tx
+          .insert(identities)
+          .values({
+            connectionId: caller.connectionId,
+            userId: user.id,
+            subject: null,
+            linkedBy: 'scim',
+            scimUserName: state.userName,
+            scimExternalId: state.externalId,
+            scimName: state.name,
+          })
+          .returning(),
+      );
+      result = { identity, user };
+    }
     await caller.deps.audit.record(tx, SYSTEM_ACTOR, [
       {
         action: 'scim.user_created',
-        target: userTarget(user),
+        target: userTarget(result.user),
         details: { ...scimDetails(caller), linkedExisting },
       },
     ]);
-    let result = { identity, user };
     if (linkedExisting) {
-      // The linked account's profile now follows the IdP, audited like any SCIM change.
-      result = await applyUserState(tx, caller, identity, user, stateOf(identity, user), state);
+      // The linked or adopted account's profile now follows the IdP, audited like any SCIM change.
+      // `name: {}` reflects the pre-SCIM name so `name`-only payloads still populate `displayName`.
+      result = await applyUserState(
+        tx,
+        caller,
+        result.identity,
+        result.user,
+        { ...stateOf(result.identity, result.user), name: {} },
+        state,
+      );
     }
     await syncIdentity(tx, caller, {
-      identityId: identity.id,
-      userId: user.id,
-      username: user.username,
+      identityId: result.identity.id,
+      userId: result.user.id,
+      username: result.user.username,
     });
     return userResource(result.identity, result.user, caller.baseUrl);
   });
