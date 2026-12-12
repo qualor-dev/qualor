@@ -7287,7 +7287,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
-                /** @description VERSION_LABEL_INVALID: `projectVersion` blank or over 100 characters, or absent while the SBOM names no version; SBOM_INVALID: not gzip as Content-Encoding says, not UTF-8, not JSON (SPDX tag-value included), neither CycloneDX nor SPDX, or a field of the wrong shape (`detail` names its JSON path); SBOM_FORMAT_UNSUPPORTED: CycloneDX XML, SPDX 3, an attestation or a version outside CycloneDX 1.2–1.7 and SPDX 2.2–2.3 (`detail` says what to export); SBOM_TOO_MANY_PACKAGES: over 50 000 packages; SBOM_MULTIPLE_OS: more than one operating system; VALIDATION_FAILED: invalid JSON body, invalid base64 bom, missing project/projectName, or invalid field value */
+                /** @description VERSION_LABEL_INVALID: `projectVersion` over 100 characters, or absent/blank while the SBOM names no version (or its version is over 100 characters); SBOM_INVALID: not gzip as Content-Encoding says, invalid base64 bom, not UTF-8, not JSON (SPDX tag-value included), neither CycloneDX nor SPDX, or a field of the wrong shape (`detail` names its JSON path); SBOM_FORMAT_UNSUPPORTED: CycloneDX XML, SPDX 3, an attestation or a version outside CycloneDX 1.2–1.7 and SPDX 2.2–2.3 (`detail` says what to export); SBOM_TOO_MANY_PACKAGES: over 50 000 packages; SBOM_MULTIPLE_OS: more than one operating system; VALIDATION_FAILED: invalid JSON body or field types, missing bom or project/projectName, invalid project UUID / projectName key / autoCreate, NUL or lone surrogates */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -7402,7 +7402,7 @@ export interface paths {
                         "application/problem+json": components["schemas"]["Problem"];
                     };
                 };
-                /** @description VERSION_LABEL_INVALID: `projectVersion` blank or over 100 characters, or absent while the SBOM names no version; SBOM_INVALID: not gzip as Content-Encoding says, not UTF-8, not JSON (SPDX tag-value included), neither CycloneDX nor SPDX, or a field of the wrong shape (`detail` names its JSON path); SBOM_FORMAT_UNSUPPORTED: CycloneDX XML, SPDX 3, an attestation or a version outside CycloneDX 1.2–1.7 and SPDX 2.2–2.3 (`detail` says what to export); SBOM_TOO_MANY_PACKAGES: over 50 000 packages; SBOM_MULTIPLE_OS: more than one operating system; VALIDATION_FAILED: invalid multipart body, missing project/projectName, or invalid field value */
+                /** @description VERSION_LABEL_INVALID: `projectVersion` over 100 characters, or absent/blank while the SBOM names no version (or its version is over 100 characters); SBOM_INVALID: not gzip as Content-Encoding says, not UTF-8, not JSON (SPDX tag-value included), neither CycloneDX nor SPDX, or a field of the wrong shape (`detail` names its JSON path); SBOM_FORMAT_UNSUPPORTED: CycloneDX XML, SPDX 3, an attestation or a version outside CycloneDX 1.2–1.7 and SPDX 2.2–2.3 (`detail` says what to export); SBOM_TOO_MANY_PACKAGES: over 50 000 packages; SBOM_MULTIPLE_OS: more than one operating system; VALIDATION_FAILED: invalid multipart body, missing bom or project/projectName, invalid project UUID / projectName key / autoCreate, NUL or lone surrogates */
                 422: {
                     headers: {
                         [name: string]: unknown;

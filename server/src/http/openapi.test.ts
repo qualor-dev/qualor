@@ -247,6 +247,21 @@ describe('OpenAPI document (api.md §6.1)', () => {
       expect(postBom.security).toEqual([{ apiKey: [] }, { bearer: [] }]);
       expect(postBom.responses['409']?.description).toContain('AUDIT_CHAIN_ANCHOR_MALFORMED');
 
+      const clauses = (description: string | undefined): Record<string, string> =>
+        Object.fromEntries(
+          (description ?? '').split('; ').map((part) => {
+            const sep = part.indexOf(': ');
+            return [part.slice(0, sep), part.slice(sep + 2)];
+          }),
+        );
+
+      const post422 = clauses(postBom.responses['422']?.description);
+      expect(post422.VERSION_LABEL_INVALID).toContain(
+        'absent/blank while the SBOM names no version',
+      );
+      expect(post422.VERSION_LABEL_INVALID).toContain('or its version is over 100 characters');
+      expect(post422.SBOM_INVALID).not.toContain('base64');
+
       const putBom = op('/api/v1/bom', 'put');
       expect(statuses(putBom)).toEqual([
         '200',
@@ -263,6 +278,14 @@ describe('OpenAPI document (api.md §6.1)', () => {
       expect(Object.keys(putBom.requestBody!.content)).toEqual(['application/json']);
       expect(putBom.security).toEqual([{ apiKey: [] }, { bearer: [] }]);
       expect(putBom.responses['409']?.description).toContain('AUDIT_CHAIN_ANCHOR_MALFORMED');
+
+      const put422 = clauses(putBom.responses['422']?.description);
+      expect(put422.VERSION_LABEL_INVALID).toContain(
+        'absent/blank while the SBOM names no version',
+      );
+      expect(put422.VERSION_LABEL_INVALID).toContain('or its version is over 100 characters');
+      expect(put422.SBOM_INVALID).toContain('invalid base64 bom');
+      expect(put422.VALIDATION_FAILED).not.toContain('base64');
 
       const tokenStatus = op('/api/v1/bom/token/{uuid}', 'get');
       expect(statuses(tokenStatus)).toEqual(['200', '401', '403', '404', '422']);

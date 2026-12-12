@@ -62,8 +62,10 @@ function bomOpenApi(opts: {
   bodyDescription: string;
   bodySchema: Record<string, unknown>;
   unsupportedType: string;
+  extraSbomInvalid?: string;
   extra422: string;
 }): RouteOpenApi {
+  const sbomInvalidSuffix = opts.extraSbomInvalid ? `, ${opts.extraSbomInvalid}` : '';
   return {
     problems: [404, 409, 413, 415, 422, 503],
     problemDescriptions: {
@@ -71,7 +73,7 @@ function bomOpenApi(opts: {
       409: 'ORGANIZATION_REQUIRED: autoCreate needs an organization and the caller can create projects in more than one; PROJECT_KEY_TAKEN: projectName belongs to a project in another organization; VERSION_LABEL_TAKEN: a tag scan made the version of this label; upload the image SBOM to a project of its own, with the same label',
       413: `SBOM_TOO_LARGE: the body is over ${opts.maxBodyBytes} bytes (also by its declared Content-Length, before 100 Continue), the bom is over ${SBOM_BODY_MAX_BYTES} bytes, or the SBOM holds more than ${SBOM_MAX_JSON_CONTAINERS} JSON objects and arrays, ${SBOM_MAX_JSON_VALUES} JSON keys and values or ${SBOM_MAX_JSON_KEYS} distinct JSON keys`,
       415: `UNSUPPORTED_MEDIA_TYPE: ${opts.unsupportedType}; UNSUPPORTED_ENCODING: a Content-Encoding other than gzip`,
-      422: `VERSION_LABEL_INVALID: \`projectVersion\` blank or over 100 characters, or absent while the SBOM names no version; SBOM_INVALID: not gzip as Content-Encoding says, not UTF-8, not JSON (SPDX tag-value included), neither CycloneDX nor SPDX, or a field of the wrong shape (\`detail\` names its JSON path); SBOM_FORMAT_UNSUPPORTED: CycloneDX XML, SPDX 3, an attestation or a version outside CycloneDX 1.2–1.7 and SPDX 2.2–2.3 (\`detail\` says what to export); SBOM_TOO_MANY_PACKAGES: over 50 000 packages; SBOM_MULTIPLE_OS: more than one operating system; VALIDATION_FAILED: ${opts.extra422}`,
+      422: `VERSION_LABEL_INVALID: \`projectVersion\` over 100 characters, or absent/blank while the SBOM names no version (or its version is over 100 characters); SBOM_INVALID: not gzip as Content-Encoding says${sbomInvalidSuffix}, not UTF-8, not JSON (SPDX tag-value included), neither CycloneDX nor SPDX, or a field of the wrong shape (\`detail\` names its JSON path); SBOM_FORMAT_UNSUPPORTED: CycloneDX XML, SPDX 3, an attestation or a version outside CycloneDX 1.2–1.7 and SPDX 2.2–2.3 (\`detail\` says what to export); SBOM_TOO_MANY_PACKAGES: over 50 000 packages; SBOM_MULTIPLE_OS: more than one operating system; VALIDATION_FAILED: ${opts.extra422}`,
       503: 'UPLOADS_BUSY: the upload slots are taken, or another SBOM is being read; see Retry-After',
     },
     requestBody: {
@@ -235,7 +237,8 @@ export const dependencyTrackBomRoutes: FastifyPluginAsyncZod<{
             },
           },
           unsupportedType: 'another Content-Type (send multipart/form-data with a boundary)',
-          extra422: 'invalid multipart body, missing project/projectName, or invalid field value',
+          extra422:
+            'invalid multipart body, missing bom or project/projectName, invalid project UUID / projectName key / autoCreate, NUL or lone surrogates',
         }),
       },
       schema: {
@@ -310,8 +313,9 @@ export const dependencyTrackBomRoutes: FastifyPluginAsyncZod<{
             },
           },
           unsupportedType: 'another Content-Type (send application/json)',
+          extraSbomInvalid: 'invalid base64 bom',
           extra422:
-            'invalid JSON body, invalid base64 bom, missing project/projectName, or invalid field value',
+            'invalid JSON body or field types, missing bom or project/projectName, invalid project UUID / projectName key / autoCreate, NUL or lone surrogates',
         }),
       },
       schema: {
