@@ -4,7 +4,7 @@ import { INTERNAL_HEADER, type InternalCalls } from '../mcp/internal';
 import { ProblemError, unauthenticated } from '../http/problem';
 import { isDemoUser } from './demo';
 import { apiBearerScopes } from './oauth-api';
-import { resolveRequestPrincipal, type UserPrincipal } from './principal';
+import { resolveRequestPrincipal, resolveToken, type UserPrincipal } from './principal';
 import { csrfTokenFor, isSsoSession, safeEqual, SESSION_COOKIE } from './sessions';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -45,14 +45,28 @@ export function installAuthentication(
     // here only through resolveRequestPrincipal, with an `api:` scope, and runs with the REST
     // scopes apiBearerScopes gives this route (contract C1).
     const internal = request.headers[INTERNAL_HEADER];
-    const resolved =
-      internal !== undefined
-        ? internalPrincipal(internal)
-        : await resolveRequestPrincipal(
-            deps.db,
-            request.headers.authorization,
-            request.cookies[SESSION_COOKIE],
-          );
+    let resolved;
+    if (internal !== undefined) {
+      resolved = internalPrincipal(internal);
+    } else if (request.routeOptions.config.allowApiKeyHeader === true) {
+      const rawApiKey = request.headers['x-api-key'];
+      if (rawApiKey !== undefined) {
+        resolved =
+          typeof rawApiKey === 'string' && rawApiKey.trim() !== ''
+            ? await resolveToken(deps.db, rawApiKey.trim())
+            : null;
+      } else if (request.headers.authorization !== undefined) {
+        resolved = await resolveRequestPrincipal(deps.db, request.headers.authorization, undefined);
+      } else {
+        resolved = null;
+      }
+    } else {
+      resolved = await resolveRequestPrincipal(
+        deps.db,
+        request.headers.authorization,
+        request.cookies[SESSION_COOKIE],
+      );
+    }
     if (!resolved) throw unauthenticated();
     const principal =
       resolved.kind === 'oauth' && resolved.audience === 'api'

@@ -12,6 +12,12 @@
         "scheme": "bearer",
         "description": "qlr_pat_…, qlr_org_… or qlr_prj_… token"
       },
+      "apiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Api-Key",
+        "description": "Dependency-Track-compatible API key header (qlr_org_…, qlr_prj_… or qlr_pat_…); accepted on /api/v1/bom* only"
+      },
       "session": {
         "type": "apiKey",
         "in": "cookie",

@@ -21,7 +21,10 @@ describe('OpenAPI document (api.md §6.1)', () => {
       >;
     };
     type Doc = {
-      components: { schemas: Record<string, { required?: string[] }> };
+      components: {
+        schemas: Record<string, { required?: string[] }>;
+        securitySchemes?: Record<string, unknown>;
+      };
       paths: Record<string, Record<string, Operation>>;
     };
     const problemRef = { $ref: '#/components/schemas/Problem' };
@@ -216,6 +219,54 @@ describe('OpenAPI document (api.md §6.1)', () => {
         expect(upload.responses['409']?.description).toContain(code);
       }
       expect(upload.responses['413']?.description).toContain('SNAPSHOT_TOO_LARGE');
+    });
+
+    it('documents the Dependency-Track /api/v1/bom endpoints and apiKey security scheme', () => {
+      expect(doc.components.securitySchemes?.apiKey).toEqual({
+        type: 'apiKey',
+        in: 'header',
+        name: 'X-Api-Key',
+        description:
+          'Dependency-Track-compatible API key header (qlr_org_…, qlr_prj_… or qlr_pat_…); accepted on /api/v1/bom* only',
+      });
+
+      const postBom = op('/api/v1/bom', 'post');
+      expect(statuses(postBom)).toEqual([
+        '200',
+        '401',
+        '403',
+        '404',
+        '409',
+        '413',
+        '415',
+        '422',
+        '503',
+      ]);
+      expect(postBom.requestBody?.required).toBe(true);
+      expect(Object.keys(postBom.requestBody!.content)).toEqual(['multipart/form-data']);
+      expect(postBom.security).toEqual([{ apiKey: [] }, { bearer: [] }]);
+      expect(postBom.responses['409']?.description).toContain('AUDIT_CHAIN_ANCHOR_MALFORMED');
+
+      const putBom = op('/api/v1/bom', 'put');
+      expect(statuses(putBom)).toEqual([
+        '200',
+        '401',
+        '403',
+        '404',
+        '409',
+        '413',
+        '415',
+        '422',
+        '503',
+      ]);
+      expect(putBom.requestBody?.required).toBe(true);
+      expect(Object.keys(putBom.requestBody!.content)).toEqual(['application/json']);
+      expect(putBom.security).toEqual([{ apiKey: [] }, { bearer: [] }]);
+      expect(putBom.responses['409']?.description).toContain('AUDIT_CHAIN_ANCHOR_MALFORMED');
+
+      const tokenStatus = op('/api/v1/bom/token/{uuid}', 'get');
+      expect(statuses(tokenStatus)).toEqual(['200', '401', '403', '404', '422']);
+      expect(tokenStatus.security).toEqual([{ apiKey: [] }, { bearer: [] }]);
     });
   });
 

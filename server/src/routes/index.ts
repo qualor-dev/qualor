@@ -12,6 +12,7 @@ import { authRoutes } from './auth';
 import { branchRoutes } from './branches';
 import { cleanupRoutes } from './cleanup';
 import { dependencyRoutes } from './dependencies';
+import { dependencyTrackBomRoutes } from './dependency-track-bom';
 import { gateRoutes } from './gates';
 import { githubWebhookRoutes } from './github-webhooks';
 import { azureWebhookRoutes } from './azure-webhooks';
@@ -63,6 +64,7 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
   // S11, 6I-2: one bound per app on the uploads read at once, the reports, the review snapshots
   // and the SBOMs together (QUALOR_MAX_CONCURRENT_UPLOADS).
   const uploadSlots = new TransferSlots(deps.config.maxConcurrentUploads);
+  const sbomParseSlots = new TransferSlots(1);
   await app.register(systemRoutes, { deps });
   await app.register(authRoutes, { prefix: '/api/v0', deps });
   await app.register(accountRoutes, { prefix: '/api/v0', deps });
@@ -85,7 +87,17 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
   await app.register(packageRoutes, { prefix: '/api/v0', deps });
   await app.register(exportRoutes, { prefix: '/api/v0', deps });
   // Its own plugin: its raw-stream body parsers stay in its encapsulation context (0.16 SBOM).
-  await app.register(sbomUploadRoutes, { prefix: '/api/v0', deps, uploadSlots });
+  await app.register(sbomUploadRoutes, {
+    prefix: '/api/v0',
+    deps,
+    uploadSlots,
+    parseSlots: sbomParseSlots,
+  });
+  await app.register(dependencyTrackBomRoutes, {
+    deps,
+    uploadSlots,
+    parseSlots: sbomParseSlots,
+  });
   await app.register(vulnerabilityRoutes, { prefix: '/api/v0', deps, chargeIssueChanges });
   await app.register(gateRoutes, { prefix: '/api/v0', deps });
   await app.register(issueRoutes, { prefix: '/api/v0', deps, chargeIssueChanges });

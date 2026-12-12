@@ -53,7 +53,11 @@ describe('the narrow api:write (contract C1)', () => {
       answers.push([method, url, res.statusCode, json ? res.json().code : res.body]);
     }
     expect(answers).toEqual(
-      operations.map(([method, url]) => [method, url, 403, 'INSUFFICIENT_SCOPE']),
+      operations.map(([method, url]) =>
+        url.startsWith('/api/v0/')
+          ? [method, url, 403, 'INSUFFICIENT_SCOPE']
+          : [method, url, 401, 'UNAUTHENTICATED'],
+      ),
     );
   });
 });

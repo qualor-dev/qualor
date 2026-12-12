@@ -73,5 +73,8 @@ describe('the audited core routes (rbac-audit.md §8, §10.2)', () => {
     expect(isAuditedMutation('delete', '/api/v0/projects/{id}/members/{userId}')).toBe(false);
     expect(isAuditedMutation('post', '/api/v0/organizations/{id}/tokens')).toBe(true);
     expect(isAuditedMutation('delete', '/api/v0/organizations/{id}/tokens/{tokenId}')).toBe(false);
+    expect(isAuditedMutation('post', '/api/v1/bom')).toBe(true);
+    expect(isAuditedMutation('put', '/api/v1/bom')).toBe(true);
+    expect(isAuditedMutation('get', '/api/v1/bom/token/{uuid}')).toBe(false);
   });
 });

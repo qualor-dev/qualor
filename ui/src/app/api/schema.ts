@@ -7182,6 +7182,329 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload an SBOM using the Dependency-Track JSON BOM endpoint */
+        put: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Send `gzip` for a gzipped body; without it the body is plain. */
+                    "Content-Encoding"?: "gzip";
+                    /** @description Send `100-continue` to have authentication, media type, encoding, declared length, and upload slots checked before the body is sent. */
+                    Expect?: "100-continue";
+                };
+                path?: never;
+                cookie?: never;
+            };
+            /** @description Dependency-Track JSON BOM upload: base64-encoded CycloneDX JSON 1.2–1.7 or SPDX 2.2–2.3 JSON in `bom`, with optional `project` (UUID), `projectName`, `projectVersion`, and `autoCreate` fields. */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        project?: string;
+                        projectName?: string;
+                        projectVersion?: string;
+                        autoCreate?: boolean;
+                        /**
+                         * Format: byte
+                         * @description Base64-encoded CycloneDX or SPDX JSON SBOM
+                         */
+                        bom: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            token: string;
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description PROJECT_NOT_FOUND: no such project, one the caller cannot see, or a project token of another project */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description ORGANIZATION_REQUIRED: autoCreate needs an organization and the caller can create projects in more than one; PROJECT_KEY_TAKEN: projectName belongs to a project in another organization; VERSION_LABEL_TAKEN: a tag scan made the version of this label; upload the image SBOM to a project of its own, with the same label; AUDIT_CHAIN_ANCHOR_MALFORMED: the audit-chain instance setting is malformed while no audit event is stored; an administrator must restore it (a retry does not help) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description SBOM_TOO_LARGE: the body is over 50331648 bytes (also by its declared Content-Length, before 100 Continue), the bom is over 33554432 bytes, or the SBOM holds more than 2000000 JSON objects and arrays, 6000000 JSON keys and values or 10000 distinct JSON keys */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description UNSUPPORTED_MEDIA_TYPE: another Content-Type (send application/json); UNSUPPORTED_ENCODING: a Content-Encoding other than gzip */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description VERSION_LABEL_INVALID: `projectVersion` blank or over 100 characters, or absent while the SBOM names no version; SBOM_INVALID: not gzip as Content-Encoding says, not UTF-8, not JSON (SPDX tag-value included), neither CycloneDX nor SPDX, or a field of the wrong shape (`detail` names its JSON path); SBOM_FORMAT_UNSUPPORTED: CycloneDX XML, SPDX 3, an attestation or a version outside CycloneDX 1.2–1.7 and SPDX 2.2–2.3 (`detail` says what to export); SBOM_TOO_MANY_PACKAGES: over 50 000 packages; SBOM_MULTIPLE_OS: more than one operating system; VALIDATION_FAILED: invalid JSON body, invalid base64 bom, missing project/projectName, or invalid field value */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description UPLOADS_BUSY: the upload slots are taken, or another SBOM is being read; see Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        /** Upload an SBOM using the Dependency-Track multipart BOM endpoint */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Send `gzip` for a gzipped body; without it the body is plain. */
+                    "Content-Encoding"?: "gzip";
+                    /** @description Send `100-continue` to have authentication, media type, encoding, declared length, and upload slots checked before the body is sent. */
+                    Expect?: "100-continue";
+                };
+                path?: never;
+                cookie?: never;
+            };
+            /** @description Dependency-Track multipart BOM upload: CycloneDX JSON 1.2–1.7 or SPDX 2.2–2.3 JSON in the `bom` form part, with optional `project` (UUID), `projectName`, `projectVersion`, and `autoCreate` fields. */
+            requestBody: {
+                content: {
+                    "multipart/form-data": {
+                        /** Format: uuid */
+                        project?: string;
+                        projectName?: string;
+                        projectVersion?: string;
+                        /** @enum {string} */
+                        autoCreate?: "true" | "false";
+                        /** Format: binary */
+                        bom: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            token: string;
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description PROJECT_NOT_FOUND: no such project, one the caller cannot see, or a project token of another project */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description ORGANIZATION_REQUIRED: autoCreate needs an organization and the caller can create projects in more than one; PROJECT_KEY_TAKEN: projectName belongs to a project in another organization; VERSION_LABEL_TAKEN: a tag scan made the version of this label; upload the image SBOM to a project of its own, with the same label; AUDIT_CHAIN_ANCHOR_MALFORMED: the audit-chain instance setting is malformed while no audit event is stored; an administrator must restore it (a retry does not help) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description SBOM_TOO_LARGE: the body is over 33816576 bytes (also by its declared Content-Length, before 100 Continue), the bom is over 33554432 bytes, or the SBOM holds more than 2000000 JSON objects and arrays, 6000000 JSON keys and values or 10000 distinct JSON keys */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description UNSUPPORTED_MEDIA_TYPE: another Content-Type (send multipart/form-data with a boundary); UNSUPPORTED_ENCODING: a Content-Encoding other than gzip */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description VERSION_LABEL_INVALID: `projectVersion` blank or over 100 characters, or absent while the SBOM names no version; SBOM_INVALID: not gzip as Content-Encoding says, not UTF-8, not JSON (SPDX tag-value included), neither CycloneDX nor SPDX, or a field of the wrong shape (`detail` names its JSON path); SBOM_FORMAT_UNSUPPORTED: CycloneDX XML, SPDX 3, an attestation or a version outside CycloneDX 1.2–1.7 and SPDX 2.2–2.3 (`detail` says what to export); SBOM_TOO_MANY_PACKAGES: over 50 000 packages; SBOM_MULTIPLE_OS: more than one operating system; VALIDATION_FAILED: invalid multipart body, missing project/projectName, or invalid field value */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description UPLOADS_BUSY: the upload slots are taken, or another SBOM is being read; see Retry-After */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bom/token/{uuid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check Dependency-Track BOM processing status (always complete; Qualor ingests synchronously) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    uuid: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            processing: false;
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Not found, or not visible to the caller */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Validation failed (VALIDATION_FAILED; errors[] names each field) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v0/projects/{id}/vulnerabilities/targets": {
         parameters: {
             query?: never;

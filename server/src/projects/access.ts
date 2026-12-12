@@ -1,9 +1,10 @@
 import { LLM_FEATURES } from '@qualor/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, type SQL } from 'drizzle-orm';
 import {
   hasScope,
   ORG_TOKEN_PROJECT_PERMISSIONS,
   orgTokenProjectPermissions,
+  requireOrganizationAccess,
   requirePermission,
   type AccessContext,
 } from '../auth/access';
@@ -24,6 +25,7 @@ import {
   type ProjectRole,
 } from '../db/schema';
 import { forbidden, notFound, ProblemError } from '../http/problem';
+import { resolveEnsureOrganizationId } from './ensure';
 
 export type ProjectRow = typeof projects.$inferSelect;
 
@@ -123,6 +125,104 @@ export async function projectForUpload(
   const { project, user, permissions } = await keyedProject(access, principal, projectKey);
   if (user) requirePermission(user, permissions, 'project.analyze', 'project.read', 'Project');
   return project;
+}
+
+export type BomProjectResolution =
+  | { kind: 'existing'; project: ProjectRow }
+  | { kind: 'create'; organizationId: string; key: string };
+
+async function findVisibleProject(
+  access: AccessContext,
+  principal: ApiPrincipal,
+  where: SQL,
+): Promise<{ project: ProjectRow; permissions: ReadonlySet<ProjectPermission> } | null> {
+  if (principal.kind === 'organization') {
+    const [project] = await access.db.select().from(projects).where(where);
+    if (!project || project.organizationId !== principal.organizationId) return null;
+    return { project, permissions: ORG_TOKEN_PROJECT_PERMISSIONS };
+  }
+  const [row] = await access.db
+    .select({ project: projects, ...FACTS })
+    .from(projects)
+    .leftJoin(memberships, memberOf(principal.user, projects.organizationId))
+    .leftJoin(projectMemberships, grantOf(principal.user, projects.id))
+    .where(where);
+  if (!row) return null;
+  const permissions = granted(principal.user, row);
+  if (!permissions.has('project.read')) return null;
+  return { project: row.project, permissions };
+}
+
+/**
+ * Resolves the target project for a Dependency-Track BOM upload (`POST` or `PUT /api/v1/bom`),
+ * honoring `project` UUID, `projectName` key, or project-token identity, and optionally preparing
+ * organization/scope checks for `autoCreate` when a named project does not yet exist.
+ */
+export async function projectForBomUpload(
+  access: AccessContext,
+  principal: Principal,
+  target: { projectId?: string; projectName?: string; autoCreate: boolean },
+): Promise<BomProjectResolution> {
+  const missing = (): ProblemError =>
+    new ProblemError(404, 'PROJECT_NOT_FOUND', 'Project not found');
+
+  if (target.projectId !== undefined) {
+    if (principal.kind === 'project') {
+      const [project] = await access.db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, target.projectId));
+      if (!project || project.id !== principal.projectId) throw missing();
+      return { kind: 'existing', project };
+    }
+    const found = await findVisibleProject(access, principal, eq(projects.id, target.projectId));
+    if (!found) throw missing();
+    requirePermission(principal, found.permissions, 'project.analyze', 'project.read', 'Project');
+    return { kind: 'existing', project: found.project };
+  }
+
+  if (target.projectName === undefined) {
+    if (principal.kind === 'project') {
+      const [project] = await access.db
+        .select()
+        .from(projects)
+        .where(eq(projects.id, principal.projectId));
+      if (!project) throw missing();
+      return { kind: 'existing', project };
+    }
+    throw new ProblemError(422, 'VALIDATION_FAILED', 'Specify project (UUID) or projectName');
+  }
+
+  if (principal.kind === 'project') {
+    const [project] = await access.db
+      .select()
+      .from(projects)
+      .where(eq(projects.id, principal.projectId));
+    if (project && project.key === target.projectName) {
+      return { kind: 'existing', project };
+    }
+    if (target.autoCreate) {
+      throw forbidden(
+        'TOKEN_NOT_ALLOWED',
+        'A project token cannot create projects; use an organization token or personal token',
+      );
+    }
+    throw missing();
+  }
+
+  const found = await findVisibleProject(access, principal, eq(projects.key, target.projectName));
+  if (found) {
+    requirePermission(principal, found.permissions, 'project.analyze', 'project.read', 'Project');
+    return { kind: 'existing', project: found.project };
+  }
+  if (!target.autoCreate) throw missing();
+
+  const organizationId = await resolveEnsureOrganizationId(access, principal, undefined);
+  await requireOrganizationAccess(access, principal, organizationId, 'org.projects.create');
+  if (!hasScope(principal, 'analysis:write')) {
+    throw forbidden('INSUFFICIENT_SCOPE', 'This token lacks the "analysis:write" scope');
+  }
+  return { kind: 'create', organizationId, key: target.projectName };
 }
 
 /**

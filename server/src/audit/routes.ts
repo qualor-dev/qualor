@@ -51,22 +51,23 @@ export const ACCESS_REMOVING_MUTATIONS: ReadonlySet<string> = new Set([
   'DELETE /users/:id/oauth-grants/:grantId',
 ]);
 
-const API_PREFIX = '/api/v0';
+const CORE_API_PREFIXES = ['/api/v0', '/api/v1'] as const;
 const READ_METHODS = new Set(['get', 'head', 'options']);
 
 /**
- * Whether an operation of the OpenAPI document (`post`, `/api/v0/projects/{id}`) is a core route
- * that records an audit event it may refuse (so neither unaudited nor only access-removing). Plugin routes (`/api/v0/ee/…`) document their own problems.
+ * Whether an operation of the OpenAPI document (`post`, `/api/v0/projects/{id}` or `/api/v1/bom`)
+ * is a core route that records an audit event it may refuse (so neither unaudited nor only
+ * access-removing). Plugin routes (`/api/v0/ee/…`) document their own problems.
  */
 export function isAuditedMutation(method: string, openApiPath: string): boolean {
   if (READ_METHODS.has(method.toLowerCase())) return false;
-  if (!openApiPath.startsWith(`${API_PREFIX}/`) || openApiPath.startsWith(`${API_PREFIX}/ee/`)) {
-    return false;
-  }
+  if (openApiPath.startsWith('/api/v0/ee/')) return false;
+  const prefix = CORE_API_PREFIXES.find((p) => openApiPath.startsWith(`${p}/`));
+  if (!prefix) return false;
   const path = openApiPath.replace(/\{(\w+)\}/g, ':$1');
   const ids = [
     `${method.toUpperCase()} ${path}`,
-    `${method.toUpperCase()} ${path.slice(API_PREFIX.length)}`,
+    `${method.toUpperCase()} ${path.slice(prefix.length)}`,
   ];
   return !ids.some((id) => UNAUDITED_MUTATIONS.has(id) || ACCESS_REMOVING_MUTATIONS.has(id));
 }

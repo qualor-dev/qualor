@@ -159,6 +159,9 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RouteRule>> = Object.fre
   'GET /projects/review-context': 'project.analyze',
   'GET /projects/sbom': 'project.read',
   'PUT /projects/sbom': 'project.analyze',
+  'POST /api/v1/bom': 'project.analyze',
+  'PUT /api/v1/bom': 'project.analyze',
+  'GET /api/v1/bom/token/:uuid': 'authenticated',
   'GET /projects/vex': 'project.read',
   'GET /branches/:id/measures': 'project.read',
   'GET /branches/:id/measures/history': 'project.read',
@@ -240,6 +243,7 @@ export const GUARDED_HELPERS = [
   'requireOrganizationAccess',
   'projectForUser',
   'projectForUpload',
+  'projectForBomUpload',
   'projectForExport',
   'branchForUser',
   'issueForUser',
@@ -263,6 +267,7 @@ export const GUARDED_HELPERS = [
 /** Helpers whose permission is fixed, so a route passes none. */
 export const IMPLICIT_PERMISSIONS: Readonly<Record<string, Permission>> = Object.freeze({
   projectForUpload: 'project.analyze',
+  projectForBomUpload: 'project.analyze',
   projectForExport: 'project.read',
   dependencyFixForUpload: 'project.analyze',
   analysisForPrincipal: 'project.read',
