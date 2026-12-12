@@ -25,11 +25,11 @@ the content type.
 
 ## Upload a file
 
-Both `qualor upload-sbom` and the Dependency-Track-compatible `/api/v1/bom` endpoints (with
-`autoCreate`) create a missing project on the first upload when using an organisation token
-(`qlr_org_…`) or an Organization admin's personal token with **Create projects** (`projects:create`)
-and **Upload analyses** (`analysis:write`). Otherwise the project must exist first. Direct calls to
-`PUT /api/v0/projects/sbom` never create a project.
+Both `qualor upload-sbom` and `/api/v1/bom` (with `autoCreate`) create a missing project on the
+first upload when using an organisation token (`qlr_org_…`) with both **Create projects**
+(`projects:create`) and **Upload analyses** (`analysis:write`), or an Organization admin's
+personal token (`qlr_pat_…`) with both scopes. Otherwise the project must exist first. Direct
+calls to `PUT /api/v0/projects/sbom` never create a project.
 
 ### With the CLI
 
@@ -75,20 +75,24 @@ gzip -c sbom.cdx.json | curl -fsS -X PUT \
 
 ### Dependency-Track drop-in API
 
-Existing Dependency-Track upload tools work without a wrapper script:
+Existing JSON SBOM upload steps work without a wrapper script:
 
 | Endpoint | Request | Answer |
 |---|---|---|
-| `POST /api/v1/bom` | `multipart/form-data` with the SBOM in `bom` (up to 32 MiB; body up to 32 MiB + 256 KiB), optional `project`, `projectName`, `projectVersion`, `autoCreate` | `200 {"token": "<version.id>"}` |
-| `PUT /api/v1/bom` | `application/json` with base64-encoded `bom` (body up to 48 MiB; decoded `bom` up to 32 MiB) and the same optional fields | `200 {"token": "<version.id>"}` |
+| `POST /api/v1/bom` | `multipart/form-data` with plain JSON SBOM in `bom` (up to 32 MiB; HTTP body up to 32 MiB + 256 KiB as sent and after gunzip), optional `project`, `projectName`, `projectVersion`, `autoCreate` | `200 {"token": "<version.id>"}` |
+| `PUT /api/v1/bom` | `application/json` with base64-encoded plain JSON SBOM in `bom` (decoded `bom` up to 32 MiB; HTTP body up to 48 MiB as sent and after gunzip) and the same optional fields | `200 {"token": "<version.id>"}` |
 | `GET /api/v1/bom/token/:uuid` | any valid UUID | `200 {"processing": false}` |
 
 - Authenticate with `X-Api-Key: <token>` (accepted on `/api/v1/bom*` only) or
-  `Authorization: Bearer <token>`.
-- Qualor ingests the SBOM synchronously before answering the upload, so the token poll returns
-  `{"processing": false}` immediately.
+  `Authorization: Bearer <token>`. Only `qlr_org_…`, `qlr_prj_…` and `qlr_pat_…` tokens work here;
+  browser session cookies and OAuth (`qlr_oat_…`) tokens are refused with `401 UNAUTHENTICATED`.
+- Target project: `project` (Qualor project UUID, takes precedence and never creates a project) or
+  `projectName` (Qualor project key) is required for `qlr_org_…` and `qlr_pat_…` tokens. Both may
+  be omitted only for a `qlr_prj_…` project token, which always targets its own project.
+- Qualor ingests the SBOM synchronously before answering the upload, so
+  `GET /api/v1/bom/token/:uuid` returns `{"processing": false}` immediately.
 - Both upload endpoints accept `Content-Encoding: gzip` on the HTTP body; the `bom` payload inside
-  is plain JSON.
+  must be plain JSON.
 - [Migrating from Dependency-Track](./migrate-from-dependency-track.md) gives the field mapping,
   `autoCreate` rules and CI examples.
 
@@ -106,7 +110,7 @@ shows the answer: the counts, what was skipped, the warnings, and whether monito
 |---|---|
 | The project's analysis token (`qlr_prj_…`) | nothing more. It cannot upload to another project or create projects |
 | An organisation token (`qlr_org_…`) | `analysis:write` for any project in its organisation, plus `projects:create` to create a missing project |
-| A user | `project.analyze` on the project |
+| A user | `project.analyze` on the project (UI and `PUT /api/v0/projects/sbom` only; browser session cookies and OAuth `qlr_oat_…` tokens are refused on `/api/v1/bom*` with `401 UNAUTHENTICATED`) |
 | A personal token (`qlr_pat_…`) | the same, and the `analysis:write` scope (plus `projects:create` as Organization admin or Instance admin to create a missing project) |
 
 To let `qualor upload-sbom` or `/api/v1/bom` (`autoCreate`) create a missing project first, use an
@@ -166,8 +170,10 @@ that is not a package. Qualor finds the vulnerabilities itself.
 
 | Limit | Value |
 |---|---|
-| File as sent | 32 MiB |
-| File after gunzip | 64 MiB |
+| Body as sent (`PUT /api/v0/projects/sbom`) | 32 MiB |
+| Body after gunzip (`PUT /api/v0/projects/sbom`) | 64 MiB |
+| HTTP body, as sent and after gunzip (`POST /api/v1/bom`) | 32 MiB + 256 KiB (plain `bom` part up to 32 MiB) |
+| HTTP body, as sent and after gunzip (`PUT /api/v1/bom`) | 48 MiB (decoded `bom` payload up to 32 MiB) |
 | Packages after merging duplicates | 50 000 |
 | JSON objects and arrays | 2 000 000 |
 | JSON keys and values | 6 000 000 |
@@ -265,15 +271,15 @@ Errors are `application/problem+json` with a `code`.
 
 | Status | Code | When |
 |---|---|---|
-| 401 | `UNAUTHENTICATED` | no valid token |
-| 403 | `FORBIDDEN`, `INSUFFICIENT_SCOPE` | the permission or the token scope is missing |
+| 401 | `UNAUTHENTICATED` | no valid token (browser session cookies and OAuth `qlr_oat_…` tokens are refused on `/api/v1/bom*`) |
+| 403 | `FORBIDDEN`, `INSUFFICIENT_SCOPE`, `TOKEN_NOT_ALLOWED` | the permission or the token scope is missing, or a project token sent `autoCreate: true` on `/api/v1/bom` for another `projectName` |
 | 404 | `PROJECT_NOT_FOUND` | no such project, or you cannot see it |
-| 409 | `VERSION_LABEL_TAKEN` | the label belongs to a tag-scan version. The detail suggests a project of its own |
+| 409 | `VERSION_LABEL_TAKEN`, `ORGANIZATION_REQUIRED`, `PROJECT_KEY_TAKEN` | `VERSION_LABEL_TAKEN`: the label belongs to a tag-scan version (the detail suggests a project of its own); `ORGANIZATION_REQUIRED`: personal token with `autoCreate: true` across multiple eligible organisations on `/api/v1/bom`; `PROJECT_KEY_TAKEN`: `autoCreate: true` for a key taken in another organisation |
 | 413 | `SBOM_TOO_LARGE` | the file is over a size or JSON limit of [What is read](#what-is-read). The detail says which |
 | 415 | `UNSUPPORTED_MEDIA_TYPE`, `UNSUPPORTED_ENCODING` | another content type, or an encoding other than gzip |
-| 422 | `VERSION_LABEL_INVALID` | no label, a blank one, or one over 100 characters |
-| 422 | `VALIDATION_FAILED` | the label holds a NUL or a lone surrogate |
-| 422 | `SBOM_INVALID` | not JSON (SPDX tag-value and XML other than CycloneDX included), neither CycloneDX nor SPDX, or a field has the wrong shape. The detail names the JSON path, or what to export |
+| 422 | `VERSION_LABEL_INVALID` | no label, a label over 100 characters, or a blank `?version=` on `PUT /api/v0/projects/sbom` (`/api/v1/bom` treats a blank `projectVersion` as absent and falls back to the SBOM's own version, refusing if neither gives a 1–100 character label) |
+| 422 | `VALIDATION_FAILED` | invalid query or path parameters, a NUL or lone surrogate, or invalid `/api/v1/bom*` fields (missing `project`/`projectName` for non-project tokens, invalid `project` UUID or `projectName` key, bad `autoCreate`, or malformed multipart/JSON body) |
+| 422 | `SBOM_INVALID` | not JSON (SPDX tag-value and XML other than CycloneDX included), invalid base64 `bom` on `PUT /api/v1/bom`, neither CycloneDX nor SPDX, or a field has the wrong shape. The detail names the JSON path, or what to export |
 | 422 | `SBOM_FORMAT_UNSUPPORTED` | CycloneDX XML, SPDX 3.0, an attestation, or a CycloneDX or SPDX version outside [Formats](#formats). The detail says what to export |
 | 422 | `SBOM_TOO_MANY_PACKAGES` | over 50 000 packages |
 | 422 | `SBOM_MULTIPLE_OS` | more than one distribution. The message names them |
