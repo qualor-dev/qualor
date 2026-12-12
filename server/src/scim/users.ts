@@ -66,6 +66,7 @@ export const CONTROL = /\p{Cc}/u;
 /** spec §12.4, the detail of a refused email. */
 export const EMAIL_IN_USE =
   "The email belongs to an existing Qualor account; enable linking by verified email on the connection, or change that account's email";
+const ACCOUNT_ALREADY_SCIM = 'That Qualor account already has a SCIM user on this connection';
 
 type UserRow = typeof users.$inferSelect;
 
@@ -93,7 +94,7 @@ export const scimDetails = (caller: ScimCaller) => ({
 const UNIQUE_DETAILS: Record<string, string> = {
   identities_connection_scim_user_name_key: 'userName is already in use on this connection',
   identities_connection_scim_external_id_key: 'externalId is already in use on this connection',
-  identities_connection_user_key: 'That Qualor account already has a SCIM user on this connection',
+  identities_connection_user_key: ACCOUNT_ALREADY_SCIM,
   users_email_unique: EMAIL_IN_USE,
   scim_groups_display_name_key: 'displayName is already in use on this connection',
   scim_groups_external_id_key: 'externalId is already in use on this connection',
@@ -556,9 +557,9 @@ async function writeUserState(
 ): Promise<{ identity: IdentityRow; user: UserRow }> {
   let nextIdentity = identity;
   if (
-    after.userName !== before.userName ||
-    after.externalId !== before.externalId ||
-    !sameName(after.name, before.name)
+    after.userName !== identity.scimUserName ||
+    after.externalId !== identity.scimExternalId ||
+    !sameName(after.name, identity.scimName ?? {})
   ) {
     nextIdentity = first(
       await tx
@@ -746,9 +747,8 @@ async function resolveCreateTarget(
     return { kind: 'adopt', identityId: byUsername.identity.id, refusalDetail };
   }
   if (owner && here) {
-    if (here.scimUserName !== null || !owner.active || owner.isInstanceAdmin) {
-      throw uniqueness(EMAIL_IN_USE);
-    }
+    if (here.scimUserName !== null) throw uniqueness(ACCOUNT_ALREADY_SCIM);
+    if (!owner.active || owner.isInstanceAdmin) throw uniqueness(EMAIL_IN_USE);
     return { kind: 'adopt', identityId: here.id, refusalDetail: EMAIL_IN_USE };
   }
   if (owner) {
@@ -777,12 +777,11 @@ async function adoptIdentity(
     .from(identities)
     .where(eq(identities.id, target.identityId))
     .for('no key update');
-  if (
-    !lockedIdentity ||
-    lockedIdentity.connectionId !== caller.connectionId ||
-    lockedIdentity.scimUserName !== null
-  ) {
-    throw uniqueness('That Qualor account already has a SCIM user on this connection');
+  if (!lockedIdentity || lockedIdentity.connectionId !== caller.connectionId) {
+    throw uniqueness('The matching SSO identity changed concurrently; retry the request');
+  }
+  if (lockedIdentity.scimUserName !== null) {
+    throw uniqueness(ACCOUNT_ALREADY_SCIM);
   }
   const [lockedUser] = await tx
     .select()
@@ -818,7 +817,7 @@ async function adoptIdentity(
     .where(and(eq(identities.id, lockedIdentity.id), isNull(identities.scimUserName)))
     .returning();
   if (!updatedIdentity) {
-    throw uniqueness('That Qualor account already has a SCIM user on this connection');
+    throw uniqueness(ACCOUNT_ALREADY_SCIM);
   }
   return { identity: updatedIdentity, user: lockedUser };
 }

@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createUser, type TestContext } from '../../test/app';
+import { waitForLockWaiters } from '../../test/db';
 import { ENTERPRISE_FEATURES } from '../../test/license';
 import {
   auditRows,
@@ -1181,6 +1182,114 @@ describe('account resolution (sso-scim.md §8)', () => {
         .from(identities)
         .where(and(eq(identities.connectionId, conn), eq(identities.subject, 'sub-burst')));
       expect(rows).toHaveLength(1);
+    });
+
+    const runWhileIdentityDeleted = async <T>(
+      identityId: string,
+      action: () => Promise<T>,
+    ): Promise<T> => {
+      let signalDeleted!: () => void;
+      const deleted = new Promise<void>((resolve) => {
+        signalDeleted = resolve;
+      });
+      let releaseDelete!: () => void;
+      const holdDelete = new Promise<void>((resolve) => {
+        releaseDelete = resolve;
+      });
+      const deleter = second.db.transaction(async (tx) => {
+        await tx.delete(identities).where(eq(identities.id, identityId));
+        signalDeleted();
+        await holdDelete;
+      });
+      await deleted;
+      const pending = action();
+      await waitForLockWaiters(ctx.db, 1);
+      releaseDelete();
+      await deleter;
+      return pending;
+    };
+
+    it('returns no_account in resolveAccount when the identity is deleted concurrently before FOR NO KEY UPDATE', async () => {
+      const seeded = await run(
+        conn,
+        claims({
+          subject: 'sub-concurrent-unlink-resolve',
+          username: 'concurrent.unlink.resolve',
+          email: null,
+          emailVerified: false,
+        }),
+      );
+      expect(seeded.ok).toBe(true);
+      const identityId = seeded.ok ? seeded.identity.id : '';
+
+      const result = await runWhileIdentityDeleted(identityId, () =>
+        run(
+          conn,
+          claims({
+            subject: 'sub-concurrent-unlink-resolve',
+            username: 'concurrent.unlink.resolve',
+            email: null,
+            emailVerified: false,
+          }),
+        ),
+      );
+
+      expect(result).toEqual({ ok: false, reason: 'no_account', userId: null });
+      expect(await ctx.db.select().from(identities).where(eq(identities.id, identityId))).toEqual(
+        [],
+      );
+    });
+
+    it('retries and inserts a new link in linkIdentity when the existing identity is deleted concurrently', async () => {
+      const user = await createUser(ctx, { username: 'concurrent-unlink-link' });
+      const initial = await ctx.db.transaction((tx) =>
+        linkIdentity(tx, {
+          connectionId: conn,
+          userId: user.id,
+          subject: 'sub-concurrent-unlink-link',
+          ssoUsername: 'before.unlink@acme.example',
+          audit: audit(),
+          actor: SYSTEM_ACTOR,
+        }),
+      );
+      expect(initial.ok).toBe(true);
+      const initialId = initial.ok ? initial.identity.id : '';
+
+      const result = await runWhileIdentityDeleted(initialId, () =>
+        ctx.db.transaction((tx) =>
+          linkIdentity(tx, {
+            connectionId: conn,
+            userId: user.id,
+            subject: 'sub-concurrent-unlink-link',
+            ssoUsername: 'after.unlink@acme.example',
+            audit: audit(),
+            actor: SYSTEM_ACTOR,
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({
+        ok: true,
+        identity: {
+          userId: user.id,
+          subject: 'sub-concurrent-unlink-link',
+          linkedBy: 'user',
+          ssoUsername: 'after.unlink@acme.example',
+        },
+      });
+      expect(result.ok && result.identity.id).not.toBe(initialId);
+
+      const persisted = await ctx.db
+        .select()
+        .from(identities)
+        .where(
+          and(
+            eq(identities.connectionId, conn),
+            eq(identities.subject, 'sub-concurrent-unlink-link'),
+          ),
+        );
+      expect(persisted).toHaveLength(1);
+      expect(persisted[0]?.id).toBe(result.ok ? result.identity.id : '');
     });
   });
 });

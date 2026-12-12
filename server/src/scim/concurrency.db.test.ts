@@ -364,11 +364,41 @@ describe('SCIM concurrent adoption of existing non-SCIM identities', () => {
       () => post(appA, { schemas: [USER], userName: 'race.taken@acme.example' }),
     );
     expect(res.statusCode, res.body).toBe(409);
-    expect(res.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    expect(res.json()).toMatchObject({
+      status: '409',
+      scimType: 'uniqueness',
+      detail: 'That Qualor account already has a SCIM user on this connection',
+    });
     const [row] = await ctx.db.select().from(identities).where(eq(identities.id, jit.identity.id));
     expect(row?.scimUserName).toBe('taken.first@acme.example');
     expect(
       await ctx.db.select().from(users).where(like(users.username, 'race.taken%')),
+    ).toHaveLength(1);
+  });
+
+  it('answers 409 uniqueness when the matching identity is deleted concurrently between read and lock', async () => {
+    const jit = await seedJit({
+      username: 'race.deleted',
+      ssoUsername: 'race.deleted@acme.example',
+    });
+    const res = await held(
+      blocker,
+      'DELETE FROM identities WHERE id = $1',
+      [jit.identity.id],
+      1,
+      () => post(appA, { schemas: [USER], userName: 'race.deleted@acme.example' }),
+    );
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({
+      status: '409',
+      scimType: 'uniqueness',
+      detail: 'The matching SSO identity changed concurrently; retry the request',
+    });
+    expect(
+      await ctx.db.select().from(identities).where(eq(identities.id, jit.identity.id)),
+    ).toEqual([]);
+    expect(
+      await ctx.db.select().from(users).where(like(users.username, 'race.deleted%')),
     ).toHaveLength(1);
   });
 

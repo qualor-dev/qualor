@@ -384,7 +384,8 @@ export async function resolveAccount(tx: Executor, input: ResolveInput): Promise
     .from(identities)
     .where(eq(identities.id, row.identity.id))
     .for('no key update');
-  if (lockedIdentity) row = { ...row, identity: lockedIdentity };
+  if (!lockedIdentity) return { ok: false, reason: 'no_account', userId: null };
+  row = { ...row, identity: lockedIdentity };
 
   if (!created && row.identity.scimUserName === null) {
     const nextSsoUsername = ssoUsernameFor(claims, input.config);
@@ -455,6 +456,7 @@ export async function linkIdentity(
         if (updated) return { ok: true, identity: updated };
         const [current] = await tx.select().from(identities).where(eq(identities.id, bySubject.id));
         if (current) return { ok: true, identity: current };
+        continue;
       }
       return { ok: true, identity: bySubject };
     }

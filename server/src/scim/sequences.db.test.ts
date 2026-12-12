@@ -311,6 +311,13 @@ describe('Entra ID Business→Enterprise JIT-to-SCIM adoption (sso-scim.md §12.
       linkByEmail: false,
       groupSource: 'claims',
     });
+    token = (
+      await createScimToken(scimDeps(ctx), SYSTEM_ACTOR, {
+        connectionId: conn,
+        name: 'entra-upgrade',
+        expiresAt: null,
+      })
+    ).token;
     oapp = await oidcTestApp(ctx, op);
     app = scimApp(ctx);
     await app.ready();
@@ -361,13 +368,6 @@ describe('Entra ID Business→Enterprise JIT-to-SCIM adoption (sso-scim.md §12.
     expect(await activeSessions(ctx, userId)).toBe(1);
 
     await updateConnection(connectionDeps(ctx), SYSTEM_ACTOR, conn, { groupSource: 'scim' });
-    token = (
-      await createScimToken(scimDeps(ctx), SYSTEM_ACTOR, {
-        connectionId: conn,
-        name: 'entra-upgrade',
-        expiresAt: null,
-      })
-    ).token;
 
     // Step 1: Entra checks whether the user exists in SCIM -> 0 results.
     const lookupBefore = await scim(

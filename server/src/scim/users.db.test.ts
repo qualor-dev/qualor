@@ -200,7 +200,11 @@ describe('SCIM Users (sso-scim.md §12.4–§12.6)', () => {
           emails: [{ value: 'lena@acme.example', primary: true }],
         })
       ).json(),
-    ).toMatchObject({ status: '409', scimType: 'uniqueness' });
+    ).toMatchObject({
+      status: '409',
+      scimType: 'uniqueness',
+      detail: 'That Qualor account already has a SCIM user on this connection',
+    });
     // An instance admin is never linked (spec §8.3), nor an inactive user.
     await createUser(ctx, { username: 'boss', email: 'boss@acme.example', isInstanceAdmin: true });
     await createUser(ctx, { username: 'gone', email: 'gone@acme.example', active: false });
@@ -1102,17 +1106,23 @@ describe('SCIM adoption of existing same-connection identities (sso-scim.md §12
       scimUserName: 'managed.scim@acme.example',
     });
 
-    for (const body of [
-      { schemas: [USER], userName: 'managed.scim@acme.example' },
-      {
-        schemas: [USER],
-        userName: 'managed.other@acme.example',
-        emails: [{ value: 'managed@acme.example', primary: true }],
-      },
-    ]) {
+    for (const [body, detail] of [
+      [
+        { schemas: [USER], userName: 'managed.scim@acme.example' },
+        'userName is already in use on this connection',
+      ],
+      [
+        {
+          schemas: [USER],
+          userName: 'managed.other@acme.example',
+          emails: [{ value: 'managed@acme.example', primary: true }],
+        },
+        'That Qualor account already has a SCIM user on this connection',
+      ],
+    ] as const) {
       const res = await scim('POST', '/Users', body);
       expect(res.statusCode).toBe(409);
-      expect(res.json()).toMatchObject({ status: '409', scimType: 'uniqueness' });
+      expect(res.json()).toMatchObject({ status: '409', scimType: 'uniqueness', detail });
     }
     expect(await ctx.db.select().from(users).where(like(users.username, 'managed.%'))).toEqual([]);
   });
