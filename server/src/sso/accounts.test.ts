@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ssoUsernameFor, type SignInClaims } from './accounts';
 import { OIDC_CONFIG, SAML_CONFIG, type ConnectionConfig } from './connection-config';
+import { samlClaims } from './saml';
 
 const EMAIL_NAME_ID = 'urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress';
 
@@ -13,8 +14,8 @@ const oidcConfig = (overrides: Record<string, unknown> = {}): ConnectionConfig =
   }),
 });
 
-const samlConfig = (overrides: Record<string, unknown> = {}): ConnectionConfig => ({
-  protocol: 'saml',
+const samlConfig = (overrides: Record<string, unknown> = {}) => ({
+  protocol: 'saml' as const,
   config: SAML_CONFIG.parse(overrides),
 });
 
@@ -165,6 +166,64 @@ describe('ssoUsernameFor', () => {
           emailFormatVerified,
         ),
       ).toBe('alice@acme.example');
+    });
+
+    it('uses real samlClaims output: blocks unverified emailAddress NameID when claims.username is null', () => {
+      const emailFormatUnverified = samlConfig({
+        emailVerified: false,
+        nameIdFormat: EMAIL_NAME_ID,
+      });
+      const unverifiedClaims = samlClaims(
+        {},
+        'spoof-nid@acme.example',
+        emailFormatUnverified.config,
+      );
+      expect(unverifiedClaims.username).toBe('spoof-nid@acme.example');
+      expect(ssoUsernameFor(unverifiedClaims, emailFormatUnverified)).toBeNull();
+
+      const emailFormatVerified = samlConfig({
+        emailVerified: true,
+        nameIdFormat: EMAIL_NAME_ID,
+      });
+      const verifiedClaims = samlClaims(
+        {},
+        'verified-nid@acme.example',
+        emailFormatVerified.config,
+      );
+      expect(ssoUsernameFor(verifiedClaims, emailFormatVerified)).toBe('verified-nid@acme.example');
+
+      const persistent = samlConfig({ emailVerified: false });
+      const persistentClaims = samlClaims({}, 'persistent-nid', persistent.config);
+      expect(ssoUsernameFor(persistentClaims, persistent)).toBe('persistent-nid');
+
+      // Even if a synthetic caller sets claims.username when claims.username config is null, ignore it.
+      expect(
+        ssoUsernameFor(baseClaims({ username: 'rogue', nameId: null }), persistent),
+      ).toBeNull();
+
+      // Unverified username=mail falls back to persistent NameID, but not to emailAddress NameID.
+      const mailAsUserPersistent = samlConfig({
+        emailVerified: false,
+        claims: { username: 'mail', email: 'mail' },
+      });
+      const mailPersistentClaims = samlClaims(
+        { mail: 'mail@acme.example' },
+        'persistent-nid',
+        mailAsUserPersistent.config,
+      );
+      expect(ssoUsernameFor(mailPersistentClaims, mailAsUserPersistent)).toBe('persistent-nid');
+
+      const mailAsUserEmailFormat = samlConfig({
+        emailVerified: false,
+        nameIdFormat: EMAIL_NAME_ID,
+        claims: { username: 'mail', email: 'mail' },
+      });
+      const mailEmailClaims = samlClaims(
+        { mail: 'mail@acme.example' },
+        'spoof-nid@acme.example',
+        mailAsUserEmailFormat.config,
+      );
+      expect(ssoUsernameFor(mailEmailClaims, mailAsUserEmailFormat)).toBeNull();
     });
   });
 

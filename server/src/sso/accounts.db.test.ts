@@ -27,6 +27,7 @@ import {
 } from './accounts';
 import { completeSignIn } from './complete';
 import { loadConnection } from './connections';
+import { samlClaims } from './saml';
 
 const claims = (over: Partial<SignInClaims> = {}): SignInClaims => ({
   subject: 'sub-alice',
@@ -762,6 +763,12 @@ describe('account resolution (sso-scim.md §8)', () => {
         await drop(samlEmailAsUser);
       }
 
+      const loadSaml = async (connectionId: string) => {
+        const loaded = (await loadConnection(ctx.db, connectionId, ctx.config.secretKey))!;
+        if (loaded.parsed.protocol !== 'saml') throw new Error('expected saml');
+        return loaded.parsed.config;
+      };
+
       const EMAIL_FORMAT = 'urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress';
       const samlEmailNameId = await samlConnection(ctx, {
         jit: true,
@@ -769,18 +776,72 @@ describe('account resolution (sso-scim.md §8)', () => {
         nameIdFormat: EMAIL_FORMAT,
       });
       try {
+        const cfg = await loadSaml(samlEmailNameId);
         const samlUnverifiedNameId = await run(
           samlEmailNameId,
-          claims({
-            subject: 'sub-unverified-saml-nid',
-            username: null,
-            email: null,
-            nameId: 'spoof-nid@acme.example',
-          }),
+          samlClaims({}, 'spoof-nid@acme.example', cfg),
         );
         expect(samlUnverifiedNameId).toMatchObject({ ok: true, identity: { ssoUsername: null } });
       } finally {
         await drop(samlEmailNameId);
+      }
+
+      // Also ensure linkScimRecord does not match an unverified emailAddress NameID from samlClaims.
+      const noJitUnverified = await samlConnection(ctx, {
+        jit: false,
+        emailVerified: false,
+        nameIdFormat: EMAIL_FORMAT,
+      });
+      try {
+        const target = await createUser(ctx, { username: 'saml-scim-victim' });
+        await ctx.db.insert(identities).values({
+          connectionId: noJitUnverified,
+          userId: target.id,
+          linkedBy: 'scim',
+          scimUserName: 'victim-nid@acme.example',
+        });
+        const cfg = await loadSaml(noJitUnverified);
+        expect(await run(noJitUnverified, samlClaims({}, 'victim-nid@acme.example', cfg))).toEqual({
+          ok: false,
+          reason: 'no_account',
+          userId: null,
+        });
+      } finally {
+        await drop(noJitUnverified);
+      }
+
+      const samlEmailNameIdVerified = await samlConnection(ctx, {
+        jit: true,
+        emailVerified: true,
+        nameIdFormat: EMAIL_FORMAT,
+      });
+      try {
+        const cfg = await loadSaml(samlEmailNameIdVerified);
+        const samlVerifiedNameId = await run(
+          samlEmailNameIdVerified,
+          samlClaims({}, 'verified-nid@acme.example', cfg),
+        );
+        expect(samlVerifiedNameId).toMatchObject({
+          ok: true,
+          identity: { ssoUsername: 'verified-nid@acme.example' },
+        });
+      } finally {
+        await drop(samlEmailNameIdVerified);
+      }
+
+      const samlPersistent = await samlConnection(ctx, {
+        jit: true,
+        emailVerified: false,
+      });
+      try {
+        const cfg = await loadSaml(samlPersistent);
+        const samlPersistentRes = await run(samlPersistent, samlClaims({}, 'persistent-nid', cfg));
+        expect(samlPersistentRes).toMatchObject({
+          ok: true,
+          identity: { ssoUsername: 'persistent-nid' },
+        });
+      } finally {
+        await drop(samlPersistent);
       }
     });
 

@@ -103,7 +103,9 @@ function scimMatchKey(claims: SignInClaims, config: ConnectionConfig): string | 
     return username ?? (verified ? claims.email : null);
   }
   const verified = config.config.emailVerified;
-  const username = usernameIsEmail && !verified ? null : claims.username;
+  // samlClaims fills claims.username with nameId for JIT deriveUsername when no attribute is set.
+  const username =
+    names.username === null || (usernameIsEmail && !verified) ? null : claims.username;
   if (username !== null) return username;
   if (config.config.nameIdFormat === EMAIL_NAME_ID && !verified) return null;
   return claims.nameId ?? null;
