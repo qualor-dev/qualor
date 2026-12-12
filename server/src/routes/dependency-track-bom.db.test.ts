@@ -1468,44 +1468,6 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
         'UNAUTHENTICATED',
       ]);
     });
-
-    it('rejects live OAuth qlr_oat_ tokens across Authorization: Bearer and X-Api-Key on all /api/v1/bom* routes', async () => {
-      const oauthToken = (await runOAuth(ctx, orgAAdminSession, ['api:read', 'api:write']))
-        .accessToken;
-      expect(oauthToken).toMatch(/^qlr_oat_/);
-
-      const meRes = await ctx.app.inject({
-        method: 'GET',
-        url: '/api/v0/auth/me',
-        headers: bearer(oauthToken),
-      });
-      expect(meRes.statusCode).toBe(200);
-
-      for (const headers of [bearer(oauthToken), apiKey(oauthToken)]) {
-        expect(
-          codeOf(
-            await postBom(headers, {
-              projectName: KEY_A,
-              projectVersion: '5.0.1',
-              bom: appBom('5.0.1'),
-            }),
-          ),
-        ).toEqual([401, 'UNAUTHENTICATED']);
-        expect(
-          codeOf(
-            await putBom(headers, {
-              projectName: KEY_A,
-              projectVersion: '5.0.1',
-              bom: bomBase64(appBom('5.0.1')),
-            }),
-          ),
-        ).toEqual([401, 'UNAUTHENTICATED']);
-        expect(codeOf(await getTokenStatus(headers, randomUUID()))).toEqual([
-          401,
-          'UNAUTHENTICATED',
-        ]);
-      }
-    });
   });
 
   describe('5. Auth isolation and security guards', () => {

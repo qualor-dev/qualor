@@ -261,6 +261,7 @@ describe('OpenAPI document (api.md §6.1)', () => {
       );
       expect(post422.VERSION_LABEL_INVALID).toContain('or its version is over 100 characters');
       expect(post422.SBOM_INVALID).not.toContain('base64');
+      expect(post422.VALIDATION_FAILED).not.toContain('base64');
 
       const putBom = op('/api/v1/bom', 'put');
       expect(statuses(putBom)).toEqual([
