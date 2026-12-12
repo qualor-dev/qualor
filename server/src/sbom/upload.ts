@@ -24,8 +24,28 @@ export function sbomTooLarge(detail: string): ProblemError {
   return new ProblemError(413, 'SBOM_TOO_LARGE', 'The SBOM is too large', { detail });
 }
 
-function sbomInvalid(detail: string): ProblemError {
+export function sbomInvalid(detail: string): ProblemError {
   return new ProblemError(422, 'SBOM_INVALID', 'The SBOM cannot be read', { detail });
+}
+
+/**
+ * Decodes SBOM bytes as strict UTF-8 (dropping a leading BOM). When decoding fails and the bytes
+ * start with the gzip magic header, refuses with `422 SBOM_INVALID` and a gzip hint.
+ */
+export function decodeSbomUtf8(bytes: Buffer, opts?: { gzipHint?: string }): string {
+  try {
+    // `fatal`: bytes that are not UTF-8 throw instead of turning into U+FFFD. The decoder drops a
+    // leading byte order mark (`ignoreBOM` is false).
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    const zipped = bytes[0] === GZIP_MAGIC[0] && bytes[1] === GZIP_MAGIC[1];
+    throw sbomInvalid(
+      zipped
+        ? (opts?.gzipHint ??
+            'The body is gzip. Send it with Content-Encoding: gzip, or send the plain JSON.')
+        : 'The SBOM is not UTF-8 text.',
+    );
+  }
 }
 
 function labelInvalid(detail: string): ProblemError {
@@ -54,22 +74,11 @@ export async function readSbomText(
   if (bytes.length > maxTextBytes) {
     throw sbomTooLarge(`The SBOM is larger than ${maxTextBytes} bytes.`);
   }
-  try {
-    // `fatal`: bytes that are not UTF-8 throw instead of turning into U+FFFD. The decoder drops a
-    // leading byte order mark (`ignoreBOM` is false).
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    const zipped = !o.gzip && bytes[0] === GZIP_MAGIC[0] && bytes[1] === GZIP_MAGIC[1];
-    throw sbomInvalid(
-      zipped
-        ? 'The body is gzip. Send it with Content-Encoding: gzip, or send the plain JSON.'
-        : 'The SBOM is not UTF-8 text.',
-    );
-  }
+  return decodeSbomUtf8(bytes, o.gzip ? { gzipHint: 'The SBOM is not UTF-8 text.' } : undefined);
 }
 
 /** The body, at most `maxBytes`. */
-async function readBody(body: AsyncIterable<Buffer>, maxBytes: number): Promise<Buffer> {
+export async function readBody(body: AsyncIterable<Buffer>, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let total = 0;
   try {
@@ -85,7 +94,8 @@ async function readBody(body: AsyncIterable<Buffer>, maxBytes: number): Promise<
   return Buffer.concat(chunks, total);
 }
 
-async function inflate(sent: Buffer, maxBytes: number): Promise<Buffer> {
+/** Inflates gzip `sent` up to `maxBytes`, refusing gzip bombs with 413 and corrupt streams with 422. */
+export async function inflate(sent: Buffer, maxBytes: number): Promise<Buffer> {
   try {
     return await gunzipAsync(sent, { maxOutputLength: maxBytes });
   } catch (err) {

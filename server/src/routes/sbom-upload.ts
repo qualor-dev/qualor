@@ -1,17 +1,14 @@
 import { Readable } from 'node:stream';
 import {
-  parseSbom,
   SBOM_MAX_JSON_CONTAINERS,
   SBOM_MAX_JSON_KEYS,
   SBOM_MAX_JSON_VALUES,
   type SbomInventory,
-  type SbomRefusal,
 } from '@qualor/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { RouteDeps } from '../app';
 import { actorOf } from '../audit/recorder';
-import { projectRefs } from '../audit/refs';
 import { accessOf, requirePrincipal } from '../auth/access';
 import { sendContinue } from '../http/expect-continue';
 import { closeAfterRefusal } from '../http/lingering-close';
@@ -20,17 +17,8 @@ import { noNul } from '../http/schemas';
 import { TransferSlots } from '../ingest/upload';
 import { PROJECT_KEY_PATTERN } from '../patterns';
 import { projectForUpload } from '../projects/access';
-import {
-  readSbomText,
-  SBOM_BODY_MAX_BYTES,
-  SBOM_TEXT_MAX_BYTES,
-  sbomLabel,
-  sbomTooLarge,
-  toVersionEntries,
-} from '../sbom/upload';
-import { upsertVersion } from '../versions/store';
-import { enqueueRecheck } from '../vulnerabilities/recheck';
-import { monitoringOn } from '../vulnerabilities/targets';
+import { gzipOf, readSbomInventory, storeSbomVersion } from '../sbom/ingest';
+import { SBOM_BODY_MAX_BYTES, SBOM_TEXT_MAX_BYTES, sbomLabel, sbomTooLarge } from '../sbom/upload';
 
 /** The body's types; the format is read from the content, never from the type (spec §6.1). */
 export const SBOM_CONTENT_TYPES = [
@@ -41,17 +29,6 @@ export const SBOM_CONTENT_TYPES = [
 
 const TYPE_MESSAGE =
   'Send the SBOM as application/vnd.cyclonedx+json, application/spdx+json or application/json';
-
-/** The longest `detail` a refusal of the parser carries (its messages are bounded already). */
-const DETAIL_MAX_CHARS = 2_000;
-
-const TITLES: Record<SbomRefusal['code'], string> = {
-  SBOM_INVALID: 'The SBOM cannot be read',
-  SBOM_FORMAT_UNSUPPORTED: 'The SBOM format is not supported',
-  SBOM_TOO_MANY_PACKAGES: 'The SBOM holds too many packages',
-  SBOM_MULTIPLE_OS: 'The SBOM describes more than one operating system',
-  SBOM_TOO_LARGE: 'The SBOM is too large',
-};
 
 const count = z.number().int().min(0);
 
@@ -79,49 +56,6 @@ export const sbomUploadAnswerSchema = z.object({
   }),
 });
 export type SbomUploadAnswer = z.infer<typeof sbomUploadAnswerSchema>;
-
-function refusalProblem(refusal: SbomRefusal): ProblemError {
-  const detail = refusal.message.slice(0, DETAIL_MAX_CHARS);
-  return new ProblemError(
-    refusal.code === 'SBOM_TOO_LARGE' ? 413 : 422,
-    refusal.code,
-    TITLES[refusal.code],
-    { detail },
-  );
-}
-
-/**
- * The body read and parsed. The text and the parsed document stay inside: only the inventory
- * leaves, so neither is held while the version is written.
- */
-async function readInventory(body: Readable, gzip: boolean): Promise<SbomInventory> {
-  const result = parseSbom(await readSbomText(body as AsyncIterable<Buffer>, { gzip }));
-  if ('refusal' in result) throw refusalProblem(result.refusal);
-  return result.inventory;
-}
-
-/**
- * 409: a tag scan made the version of this label, and a tag scan outranks an SBOM (spec §6.6). An
- * image's SBOM belongs in a project of its own; another label is never suggested.
- */
-function labelTaken(projectKey: string, label: string): ProblemError {
-  return new ProblemError(409, 'VERSION_LABEL_TAKEN', 'A tag scan made this version', {
-    detail: `A tag scan of this project made version ${label}, and an SBOM never replaces it. Upload the image's SBOM to a project of its own (for example ${projectKey}-image), with the same label.`,
-  });
-}
-
-/** `gzip` for `Content-Encoding: gzip`; none or `identity` is plain; any other is a 415. */
-function gzipOf(encoding: string | undefined): boolean {
-  // RFC 9110 §8.4: content codings are compared case-insensitively.
-  const coding = encoding?.trim().toLowerCase();
-  if (coding === 'gzip') return true;
-  if (coding === undefined || coding === '' || coding === 'identity') return false;
-  throw new ProblemError(
-    415,
-    'UNSUPPORTED_ENCODING',
-    'Send the SBOM plain or with Content-Encoding: gzip',
-  );
-}
 
 /**
  * `PUT /projects/sbom` (0.16 SBOM, spec §6.1, §6.6), in a plugin of its own (routes/index.ts): its
@@ -245,7 +179,7 @@ export const sbomUploadRoutes: FastifyPluginAsyncZod<{
         parses.take();
         try {
           sendContinue(request, reply);
-          inventory = await readInventory(request.body, gzip);
+          inventory = await readSbomInventory(request.body, gzip);
         } catch (err) {
           if (err instanceof ProblemError && err.code === 'CLIENT_ABORTED') {
             request.log.debug({ err }, 'client aborted the SBOM upload');
@@ -255,53 +189,21 @@ export const sbomUploadRoutes: FastifyPluginAsyncZod<{
           parses.release();
         }
         const label = sbomLabel(request.query.version, inventory.subjectVersion);
-        const { format, subject, distribution, osPackages } = inventory;
-        const packages = inventory.entries.length;
-        const dependencies = toVersionEntries(inventory.entries);
-        // One transaction: the version, its rows and the audit entry. The re-check is queued last,
-        // as after a tag scan (it holds a global lock until the commit).
-        const stored = await deps.db.transaction(async (tx) => {
-          const written = await upsertVersion(tx, {
-            projectId: project.id,
-            label,
-            source: 'sbom',
-            tag: null,
-            analysisId: null,
-            analyzedAt: new Date(),
-            inventory: { dependencies, ignores: null },
-            sbom: { format, subject, distribution },
-          });
-          if (written === 'taken') throw labelTaken(project.key, label);
-          const created = written.previous === null;
-          if (deps.audit.active()) {
-            const refs = await projectRefs(tx, project.id);
-            await deps.audit.record(tx, actorOf(request), [
-              {
-                action: 'project_version.sbom_uploaded',
-                organization: refs.organization,
-                project: refs.project,
-                target: { type: 'project', id: project.id, label: project.name },
-                details: {
-                  label,
-                  format,
-                  packages,
-                  osPackages,
-                  outcome: created ? 'created' : 'replaced',
-                },
-              },
-            ]);
-          }
-          const monitored = await monitoringOn(tx, project.id);
-          if (monitored) await enqueueRecheck(tx, { projectIds: [project.id] });
-          return { version: written.version, created, monitored };
+        const stored = await storeSbomVersion({
+          db: deps.db,
+          audit: deps.audit,
+          actor: actorOf(request),
+          project,
+          label,
+          inventory,
         });
         const answer: SbomUploadAnswer = {
           version: { id: stored.version.id, label: stored.version.label, source: 'sbom' },
-          format,
-          subject,
-          distribution,
-          packages,
-          osPackages,
+          format: inventory.format,
+          subject: inventory.subject,
+          distribution: inventory.distribution,
+          packages: inventory.entries.length,
+          osPackages: inventory.osPackages,
           skipped: inventory.skipped,
           warnings: inventory.warnings,
           monitoring: { enabled: stored.monitored, recheckQueued: stored.monitored },
