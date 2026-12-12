@@ -537,19 +537,25 @@ the other `qlr_` tokens, so a leaked one is reported as a secret.
 The Entra ID steps are tested with a real Entra ID tenant, from provisioning to the deactivation of
 a disabled account. The Okta SCIM steps are not yet tested with real accounts.
 
-**People who signed in before SCIM.** SCIM has no record of them, so Entra's create gets 409
-`uniqueness`: their email belongs to an existing Qualor account. Entra reports it as
-`SystemForCrossDomainIdentityManagementServiceIncompatibleFiltering`. Qualor links the create to
-that account only when all of these hold:
+**People who signed in before SCIM.** Qualor adopts an existing account of the **same** connection
+automatically when SCIM creates a user (`POST /Users`), even with **Link to an existing account
+with the same verified email** off. This covers accounts created at first sign-in, linked by
+verified email, or linked under **Settings → Linked accounts**, provided SCIM does not already
+manage them. Qualor matches by the person's sign-in username claim or verified email. Their
+account, history, roles and single sign-on sign-in stay intact, and SCIM manages their profile,
+groups and deactivation from then on.
+
+Qualor never adopts instance admins, deactivated accounts, a sign-in username shared by more than
+one account on the connection, or an email belonging to another account. Those requests are refused
+with 409 `uniqueness`, which Entra reports as
+`SystemForCrossDomainIdentityManagementServiceIncompatibleFiltering`.
+
+An account with no link on this connection yet (a password account, another IdP's account, or one
+SCIM deleted) links on `POST /Users` only when all of these hold:
 
 - the connection that holds the SCIM token has **Link to an existing account with the same verified
   email** ticked;
-- the account has that email, is active, and is not an instance admin;
-- the account has no link to that connection yet.
-
-A person who signed in through the same connection already has that link, so their create stays
-refused. Set up SCIM before people sign in through a connection. People already in keep their
-accounts: deactivate leavers in **Settings → Users**.
+- the account has that email, is active, and is not an instance admin.
 
 **What Qualor keeps** of a user: `userName` (unique on the connection), `externalId`, the name
 parts, `displayName`, the email and `active`. The email is the primary one, else the first work

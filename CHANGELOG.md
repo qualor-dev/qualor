@@ -21,6 +21,15 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - Claude Code marketplace and plugin manifests (`.claude-plugin/marketplace.json`,
   `integrations/claude-plugin/`) plus OpenHands hook config (`integrations/openhands/hooks.json`).
 
+### Changed
+
+- Enterprise: SCIM user creation (`POST /Users`) adopts existing non-SCIM accounts on the same
+  single sign-on connection automatically, matching by sign-in username claim or verified email
+  even when **Link to an existing account with the same verified email** is off. Existing history,
+  roles, and sign-in links stay intact, while instance admins and deactivated accounts are never
+  adopted automatically
+  ([People who signed in before SCIM](docs/guide/sso-and-scim.md#scim-with-entra-id-and-okta)).
+
 ### Fixed
 
 - Test protection mistook a file whose whole text was one of the words it used internally
