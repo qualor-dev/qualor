@@ -2679,31 +2679,31 @@
     },
     {
       "source": "shadow",
-      "version": "1:4.13+dfsg1-1+deb12u2",
+      "version": "1:4.13.1+dfsg1-0+deb12u1",
       "binaries": [
         "login",
         "passwd"
       ],
-      "archive": "debian",
-      "directory": "pool/main/s/shadow",
+      "archive": "debian-security",
+      "directory": "pool/updates/main/s/shadow",
       "files": [
         {
-          "name": "shadow_4.13+dfsg1-1+deb12u2.dsc",
-          "size": 2433,
-          "sha256": "624b24453887abb8d1e60cb6a159180685682ff149393095ba0a55fb2960e4f0",
-          "sha1": "d247b6ed3624ee276d1558235e51cacae0a3968c"
+          "name": "shadow_4.13.1+dfsg1-0+deb12u1.dsc",
+          "size": 1873,
+          "sha256": "caffa89ba4b3b331a4ca3d64622074b3309f15be3d819f57fd94e4e2a01a31f3",
+          "sha1": "b7f284341725411a3affcfb85b9106ec6cc98f6b"
         },
         {
-          "name": "shadow_4.13+dfsg1.orig.tar.xz",
-          "size": 1811752,
-          "sha256": "a8bb3a2aceff1cbe39d0f50687dcc1d7e7be0516a9d954d8e2eedb93f5906207",
-          "sha1": "521490d181c42fd2d9c19e7358a8b035e1e0db18"
+          "name": "shadow_4.13.1+dfsg1.orig.tar.xz",
+          "size": 1867432,
+          "sha256": "92a8158c7b39dca3b26939e2ed364ab4a1c94485f417617779a319023245815f",
+          "sha1": "15fc450b48eef56916724612bbe7ef50d5d0048f"
         },
         {
-          "name": "shadow_4.13+dfsg1-1+deb12u2.debian.tar.xz",
-          "size": 82876,
-          "sha256": "76272ade06e374596e8d90af58e859dc83293a2fb85cb77ab407687b4f4fdb66",
-          "sha1": "ad575aaeeed903e37857242b21e8270f22e3f2b5"
+          "name": "shadow_4.13.1+dfsg1-0+deb12u1.debian.tar.xz",
+          "size": 82972,
+          "sha256": "67e6afd665bd723d0c96daf513402a7f4c61362d50f4a8b2528b2fc7d08432d8",
+          "sha1": "098141a7d760afde52c91df3535f601a2bd4147b"
         }
       ]
     },
