@@ -38,7 +38,7 @@ interface Section {
 const SECTION = /^##\s+(\S+)\s*$/;
 const ROW = /^###\s+\S+\s+(\d+)\s*$/;
 const TARGET = /^Target:\s*(\d+)/i;
-const ANSWER = /^-\s*(true|wanted|note)\s*:\s*(.*?)\s*$/i;
+const ANSWER = /^-\s*(true|wanted|note)\s*:(.*)$/i;
 const FENCE = /^(`{3,})/;
 
 const ruleIdOf = (text: string): GuardRuleId | undefined => GUARD_RULE_IDS.find((r) => r === text);
@@ -87,7 +87,7 @@ function readSheetLine(sections: Section[], line: string): void {
   const answer = ANSWER.exec(line);
   const row = section?.rows.at(-1);
   if (answer !== null && row !== undefined) {
-    row.answers.set((answer[1] ?? '').toLowerCase(), answer[2] ?? '');
+    row.answers.set((answer[1] ?? '').toLowerCase(), (answer[2] ?? '').trim());
   }
 }
 

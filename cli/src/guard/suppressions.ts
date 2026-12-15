@@ -227,6 +227,10 @@ export function listBefore(
   return lead === undefined ? undefined : lead + text.slice(list.startIndex, attribute.startIndex);
 }
 
+function stripTrailingColon(value: string): string {
+  return value.endsWith(':') ? value.slice(0, -1).trimEnd() : value;
+}
+
 /**
  * Ruling PF45: the target of a C# attribute's list, as `assembly` in `[assembly: …]` or `return` in
  * `[return: …]`. Undefined when the list has none.
@@ -239,7 +243,7 @@ function listTarget(text: string, attribute: Node): string | undefined {
   }
   if (list?.type !== 'attribute_list') return undefined;
   const specifier = list.namedChildren.find((c) => c.type === 'attribute_target_specifier');
-  return specifier === undefined ? undefined : sourceOf(text, specifier).replace(/\s*:$/, '');
+  return specifier === undefined ? undefined : stripTrailingColon(sourceOf(text, specifier));
 }
 
 /**
@@ -692,7 +696,7 @@ function cppcheckReach(m: RegExpExecArray): Reach | null {
  */
 const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => Reach | null]> = [
   [
-    /^((?:eslint|stylelint)-disable(?:-next-line|-line)?)(?:\s+(.*))?$/,
+    /^((?:eslint|stylelint)-disable(?:-next-line|-line)?)(?:\s+(\S.*)?)?$/,
     (m) => eslintReach(m[1] ?? '', m[2]),
   ],
   [
@@ -721,12 +725,8 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
   ],
   [
     // A `ruff:` or `flake8:` prefix is part of the directive (Ruling PF45).
-    /^((?:(?:ruff|flake8):\s*)?noqa)(?::\s*(.*))?$/i,
-    (m) =>
-      reach(
-        m[1] ?? '',
-        bareOr(m[2], (list) => namesOf(list, /[\s,]+/, CODE)),
-      ),
+    /^((?:(?:ruff|flake8):\s*)?noqa)(?:(:)\s*(\S.*)?)?$/i,
+    (m) => reach(m[1] ?? '', m[2] === undefined ? EVERY_RULE : namesOf(m[3] ?? '', /[\s,]+/, CODE)),
   ],
   [/^nosec(?=$|[\s:])(.*)$/, (m) => nosecReach(m[1] ?? '')],
   [
@@ -739,21 +739,17 @@ const COMMENT_READERS: ReadonlyArray<readonly [RegExp, (m: RegExpExecArray) => R
     (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /,/, CHECK)),
   ],
   [
-    /^(rubocop: ?(?:disable|todo))\s+(.*)$/,
+    /^(rubocop: ?(?:disable|todo))\s+(\S.*)$/,
     (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /,/, COP, 'alone')),
   ],
   [
-    /^(swiftlint: ?disable(?::next|:this|:previous)?)\s+(.*)$/,
+    /^(swiftlint: ?disable(?::next|:this|:previous)?)\s+(\S.*)$/,
     (m) => reach(m[1] ?? '', namesOf(m[2] ?? '', /\s+/, WORD, 'anywhere')),
   ],
-  [/^@phpstan-ignore(-next-line|-line)?(?:\s+(.*))?$/, (m) => phpstanReach(m[1], m[2])],
+  [/^@phpstan-ignore(-next-line|-line)?(?:\s+(\S.*)?)?$/, (m) => phpstanReach(m[1], m[2])],
   [
-    /^(nosemgrep|ast-grep-ignore)(?::\s*(.*))?$/,
-    (m) =>
-      reach(
-        m[1] ?? '',
-        bareOr(m[2], (list) => namesOf(list, /,/, RULE)),
-      ),
+    /^(nosemgrep|ast-grep-ignore)(?:(:)\s*(\S.*)?)?$/,
+    (m) => reach(m[1] ?? '', m[2] === undefined ? EVERY_RULE : namesOf(m[3] ?? '', /,/, RULE)),
   ],
   [/^cppcheck-suppress(-[a-z]+)?(?:\[([^\]]*)\]|\s+(\w+))?$/, cppcheckReach],
   [/^(trivy: ?ignore):([\w-]+)$/, (m) => ({ directive: m[1] ?? '', rules: new Set([m[2] ?? '']) })],

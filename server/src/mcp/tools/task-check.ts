@@ -139,13 +139,19 @@ function measuredWords(measured: Row['measured']): string {
   return `${joined.charAt(0).toUpperCase()}${joined.slice(1)}`;
 }
 
+function stripTrailingDots(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 46) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function openRow(row: Row): string {
   const first = row.code[0];
   const where =
     first === undefined
       ? ''
       : ` (${oneLine(first.path, MAX_PATH_CHARS)}:${first.startLine}-${first.endLine})`;
-  const text = oneLine(row.text, MAX_REQUIREMENT_TEXT).replace(/\.+$/u, '');
+  const text = stripTrailingDots(oneLine(row.text, MAX_REQUIREMENT_TEXT));
   const reason = row.reason === null ? '' : oneLine(row.reason, MAX_MESSAGE_CHARS);
   const label = STATUS_LABEL[row.status];
   return (

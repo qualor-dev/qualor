@@ -1,10 +1,15 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { RouteDeps } from '../app';
 import { INTERNAL_HEADER, type InternalCalls } from '../mcp/internal';
 import { ProblemError, unauthenticated } from '../http/problem';
 import { isDemoUser } from './demo';
 import { apiBearerScopes } from './oauth-api';
-import { resolveRequestPrincipal, resolveToken, type UserPrincipal } from './principal';
+import {
+  resolveRequestPrincipal,
+  resolveToken,
+  type Principal,
+  type UserPrincipal,
+} from './principal';
 import { csrfTokenFor, isSsoSession, safeEqual, SESSION_COOKIE } from './sessions';
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -21,6 +26,97 @@ const ALLOWED_BEFORE_PASSWORD_CHANGE = new Set([
   '/api/v0/auth/logout',
 ]);
 
+async function resolveApiKeyOrBearer(
+  request: FastifyRequest,
+  deps: RouteDeps,
+): Promise<Principal | null> {
+  const rawApiKey = request.headers['x-api-key'];
+  if (rawApiKey !== undefined) {
+    return typeof rawApiKey === 'string' && rawApiKey.trim() !== ''
+      ? resolveToken(deps.db, rawApiKey.trim())
+      : null;
+  }
+  if (request.headers.authorization !== undefined) {
+    return resolveRequestPrincipal(deps.db, request.headers.authorization, undefined);
+  }
+  return null;
+}
+
+async function resolveAuthenticatedPrincipal(
+  request: FastifyRequest,
+  deps: RouteDeps,
+  internalCalls: InternalCalls,
+): Promise<Principal> {
+  // Ruling R4: the header is guarded by its one-time key alone, as before. An OAuth bearer gets
+  // here only through resolveRequestPrincipal, with an `api:` scope, and runs with the REST
+  // scopes apiBearerScopes gives this route (contract C1).
+  const internal = request.headers[INTERNAL_HEADER];
+  let resolved: Principal | null;
+  if (internal !== undefined) {
+    /** A repeated header is no key at all. */
+    resolved = typeof internal === 'string' ? internalCalls.take(internal) : null;
+  } else if (request.routeOptions.config.allowApiKeyHeader === true) {
+    resolved = await resolveApiKeyOrBearer(request, deps);
+  } else {
+    resolved = await resolveRequestPrincipal(
+      deps.db,
+      request.headers.authorization,
+      request.cookies[SESSION_COOKIE],
+    );
+  }
+  if (!resolved) throw unauthenticated();
+  if (resolved.kind === 'oauth' && resolved.audience === 'api') {
+    return {
+      ...resolved,
+      scopes: apiBearerScopes(resolved.apiScopes, {
+        method: request.method,
+        url: request.routeOptions.url,
+        params: request.params,
+      }),
+    };
+  }
+  return resolved;
+}
+
+function enforceSessionCsrf(
+  request: FastifyRequest,
+  principal: Principal,
+  secretKey: string,
+): void {
+  if (principal.kind !== 'session' || !MUTATING.has(request.method)) return;
+  const header = request.headers['x-qualor-csrf'];
+  const expected = csrfTokenFor(secretKey, principal.sessionSecret);
+  if (typeof header !== 'string' || !safeEqual(header, expected)) {
+    throw new ProblemError(403, 'CSRF_FAILED', 'Missing or invalid X-Qualor-CSRF header');
+  }
+}
+
+function enforceUserRestrictions(
+  request: FastifyRequest,
+  principal: Principal,
+  config: RouteDeps['config'],
+): void {
+  if (principal.kind === 'project' || principal.kind === 'organization') return;
+  const routeUrl = request.routeOptions.url ?? '';
+  if (
+    MUTATING.has(request.method) &&
+    isDemoUser(config.demoUser, principal.user) &&
+    !ALLOWED_TO_DEMO.has(routeUrl)
+  ) {
+    throw new ProblemError(403, 'DEMO_READ_ONLY', 'The demo is read-only');
+  }
+  if (
+    passwordChangeRequired(principal, config.secretKey) &&
+    !ALLOWED_BEFORE_PASSWORD_CHANGE.has(routeUrl)
+  ) {
+    throw new ProblemError(
+      403,
+      'PASSWORD_CHANGE_REQUIRED',
+      'Change your password before doing anything else',
+    );
+  }
+}
+
 /**
  * Global onRequest hook (ruling R14): unknown routes fall through to the 404 handler, `config:
  * { public: true }` routes skip authentication entirely, everything else needs a valid principal
@@ -36,78 +132,12 @@ export function installAuthentication(
   internalCalls: InternalCalls,
 ): void {
   app.decorateRequest('principal', null);
-  /** A repeated header is no key at all. */
-  const internalPrincipal = (key: string | string[]) =>
-    typeof key === 'string' ? internalCalls.take(key) : null;
   app.addHook('onRequest', async (request) => {
     if (request.is404 || request.routeOptions.config.public === true) return;
-    // Ruling R4: the header is guarded by its one-time key alone, as before. An OAuth bearer gets
-    // here only through resolveRequestPrincipal, with an `api:` scope, and runs with the REST
-    // scopes apiBearerScopes gives this route (contract C1).
-    const internal = request.headers[INTERNAL_HEADER];
-    let resolved;
-    if (internal !== undefined) {
-      resolved = internalPrincipal(internal);
-    } else if (request.routeOptions.config.allowApiKeyHeader === true) {
-      const rawApiKey = request.headers['x-api-key'];
-      if (rawApiKey !== undefined) {
-        resolved =
-          typeof rawApiKey === 'string' && rawApiKey.trim() !== ''
-            ? await resolveToken(deps.db, rawApiKey.trim())
-            : null;
-      } else if (request.headers.authorization !== undefined) {
-        resolved = await resolveRequestPrincipal(deps.db, request.headers.authorization, undefined);
-      } else {
-        resolved = null;
-      }
-    } else {
-      resolved = await resolveRequestPrincipal(
-        deps.db,
-        request.headers.authorization,
-        request.cookies[SESSION_COOKIE],
-      );
-    }
-    if (!resolved) throw unauthenticated();
-    const principal =
-      resolved.kind === 'oauth' && resolved.audience === 'api'
-        ? {
-            ...resolved,
-            scopes: apiBearerScopes(resolved.apiScopes, {
-              method: request.method,
-              url: request.routeOptions.url,
-              params: request.params,
-            }),
-          }
-        : resolved;
+    const principal = await resolveAuthenticatedPrincipal(request, deps, internalCalls);
     request.principal = principal;
-    if (principal.kind === 'session' && MUTATING.has(request.method)) {
-      const header = request.headers['x-qualor-csrf'];
-      const expected = csrfTokenFor(deps.config.secretKey, principal.sessionSecret);
-      if (typeof header !== 'string' || !safeEqual(header, expected)) {
-        throw new ProblemError(403, 'CSRF_FAILED', 'Missing or invalid X-Qualor-CSRF header');
-      }
-    }
-    if (
-      principal.kind !== 'project' &&
-      principal.kind !== 'organization' &&
-      MUTATING.has(request.method) &&
-      isDemoUser(deps.config.demoUser, principal.user) &&
-      !ALLOWED_TO_DEMO.has(request.routeOptions.url ?? '')
-    ) {
-      throw new ProblemError(403, 'DEMO_READ_ONLY', 'The demo is read-only');
-    }
-    if (
-      principal.kind !== 'project' &&
-      principal.kind !== 'organization' &&
-      passwordChangeRequired(principal, deps.config.secretKey) &&
-      !ALLOWED_BEFORE_PASSWORD_CHANGE.has(request.routeOptions.url ?? '')
-    ) {
-      throw new ProblemError(
-        403,
-        'PASSWORD_CHANGE_REQUIRED',
-        'Change your password before doing anything else',
-      );
-    }
+    enforceSessionCsrf(request, principal, deps.config.secretKey);
+    enforceUserRestrictions(request, principal, deps.config);
   });
 }
 

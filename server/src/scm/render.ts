@@ -611,6 +611,46 @@ function footer(
   return lines.flatMap((line) => ['', line]);
 }
 
+function summaryHead(input: SummaryInput, requestWord: string): string[] {
+  const status = input.gate.status;
+  const known = Object.hasOwn(HEADLINE, status);
+  const head = [
+    summaryMarker(input.projectId),
+    `### ${known ? STATUS_ICON[status] : '⚠️'} Qualor: ${known ? HEADLINE[status] : 'quality gate status unknown'}`,
+    '',
+    contextLine(input, requestWord),
+    ...conditionTable(input),
+  ];
+  const counts = SEVERITIES.flatMap((s) => {
+    const n = input.newIssues.bySeverity[s];
+    return typeof n === 'number' && count(n) > 0 ? [`${SEVERITY_ICON[s]} ${count(n)} ${s}`] : [];
+  });
+  if (input.newIssues.total === null) {
+    head.push('', '**New issues:** not available (no new-code baseline)');
+  } else if (counts.length > 0) {
+    head.push('', `**By severity:** ${counts.join(' · ')}`);
+  }
+  return head;
+}
+
+const optionalTail = (section: readonly string[]): string[] =>
+  section.length === 0 ? [] : ['', ...section];
+
+const roomAfter = (lines: readonly string[]): number =>
+  SUMMARY_MAX_BYTES - Buffer.byteLength(lines.join('\n'), 'utf8') - 2; // the blank line
+
+function buildPromptInput(taskCheck: SummaryInput['taskCheck'], review: SummaryInput['review']) {
+  // The findings count only when the review is done and current (R2); the rows only when the check
+  // is (promptRowsOf).
+  const findings = review?.kind === 'done' && review.latest !== false ? review : null;
+  return {
+    rows: promptRowsOf(taskCheck ?? null),
+    findings: findings?.fixPrompt ?? [],
+    openFindings:
+      findings === null ? 0 : findings.counts.high + findings.counts.medium + findings.counts.low,
+  };
+}
+
 /**
  * scm.md §5.2: the summary note. Only fixed text, catalog keys, numbers, Qualor's own links, rules'
  * documentation links, code spans and, in the AI review section, the model's words made inert by
@@ -623,34 +663,15 @@ function footer(
 export function summaryBody(input: SummaryInput): string {
   const vocabulary = input.vocabulary ?? 'gitlab';
   const words = WORDS[vocabulary];
-  const status = input.gate.status;
-  const known = Object.hasOwn(HEADLINE, status);
-  const head = [
-    summaryMarker(input.projectId),
-    `### ${known ? STATUS_ICON[status] : '⚠️'} Qualor: ${known ? HEADLINE[status] : 'quality gate status unknown'}`,
-    '',
-    contextLine(input, words.request),
-    ...conditionTable(input),
-  ];
-  const counts = SEVERITIES.flatMap((s) => {
-    const n = input.newIssues.bySeverity[s];
-    return typeof n === 'number' && count(n) > 0 ? [`${SEVERITY_ICON[s]} ${count(n)} ${s}`] : [];
-  });
-  if (input.newIssues.total === null) {
-    head.push('', '**New issues:** not available (no new-code baseline)');
-  } else if (counts.length > 0) {
-    head.push('', `**By severity:** ${counts.join(' · ')}`);
-  }
+  const head = summaryHead(input, words.request);
   // The Task check section and the AI section each take the room the head, the footer without any
   // issue and the sections before them leave, up to their own bound; the issue list gets the rest,
   // and the prompt for an agent what is left after that: the sections are whole whenever they can
   // be, and the prompt is the first part to go.
   const protection = protectionSection(input);
   const fixed = [...head, ...footer(input, words, 0), ...protection];
-  const roomAfter = (lines: readonly string[]): number =>
-    SUMMARY_MAX_BYTES - Buffer.byteLength(lines.join('\n'), 'utf8') - 2; // the blank line
   const taskCheck = input.taskCheck ?? null;
-  const taskSection =
+  const taskTail = optionalTail(
     taskCheck === null
       ? []
       : taskCheckSection(
@@ -658,25 +679,17 @@ export function summaryBody(input: SummaryInput): string {
           vocabulary,
           input.branchUrl,
           Math.min(TASK_CHECK_SECTION_MAX_BYTES, roomAfter(fixed)),
-        );
-  const taskTail = taskSection.length === 0 ? [] : ['', ...taskSection];
+        ),
+  );
   const withTask = [...fixed, ...taskTail];
   const review = input.review ?? null;
-  const section =
+  const tail = optionalTail(
     review === null
       ? []
-      : aiSummarySection(review, vocabulary, Math.min(AI_SECTION_MAX_BYTES, roomAfter(withTask)));
-  const tail = section.length === 0 ? [] : ['', ...section];
+      : aiSummarySection(review, vocabulary, Math.min(AI_SECTION_MAX_BYTES, roomAfter(withTask))),
+  );
   const bare = [...withTask, ...tail];
-  // The findings count only when the review is done and current (R2); the rows only when the check
-  // is (promptRowsOf).
-  const findings = review?.kind === 'done' && review.latest !== false ? review : null;
-  const promptInput = {
-    rows: promptRowsOf(taskCheck),
-    findings: findings?.fixPrompt ?? [],
-    openFindings:
-      findings === null ? 0 : findings.counts.high + findings.counts.medium + findings.counts.low,
-  };
+  const promptInput = buildPromptInput(taskCheck, review);
   for (let listed = Math.min(input.topIssues.length, SUMMARY_TOP_ISSUES); listed >= 0; listed--) {
     const list = input.topIssues.slice(0, listed).flatMap(issueItem);
     const lines = [

@@ -260,11 +260,18 @@ export function loadRepoEntries(file: string): { entries: RepoEntry[]; refused: 
 
 const isUrl = (repo: string) => /^[a-z][a-z0-9+.-]*:\/\//i.test(repo) || repo.startsWith('git@');
 
+function stripTrailingSeparators(value: string): string {
+  let end = value.length;
+  while (end > 0 && (value.charCodeAt(end - 1) === 47 || value.charCodeAt(end - 1) === 92)) {
+    end--;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /** A label from a folder or a URL's last segment, without `.git`. */
 export function nameFromRepo(repo: string): string {
   const last =
-    repo
-      .replace(/[\\/]+$/, '')
+    stripTrailingSeparators(repo)
       .split(/[\\/:]/)
       .pop() ?? repo;
   return last.replace(/\.git$/, '') || 'repo';

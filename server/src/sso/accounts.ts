@@ -339,6 +339,57 @@ async function refreshProfile(
   return next;
 }
 
+async function findOrProvisionAccount(
+  tx: Executor,
+  input: ResolveInput,
+  email: string | null,
+): Promise<{ ok: true; row: AccountRow; created: boolean } | Refusal> {
+  const { connectionId, claims } = input;
+  const settings = input.config.config;
+
+  // 1. Known identity.
+  const known = await knownIdentity(tx, connectionId, claims.subject);
+  if (known) return { ok: true, row: known, created: false };
+
+  // 2. A SCIM record of this connection without a subject, by its userName: the same IdP made it.
+  const scim = await linkScimRecord(tx, input);
+  if (scim) {
+    return 'ok' in scim ? scim : { ok: true, row: scim, created: false };
+  }
+
+  // 3. Verified email (§8.3): the one active, non-instance-admin user with it, not yet linked here.
+  if (settings.linkByEmail && email) {
+    const linked = await linkVerifiedEmail(tx, input, email);
+    if (linked) return { ok: true, row: linked, created: false };
+  }
+
+  // 4. JIT (§8.4): a new user, never an existing one of the same name.
+  if (settings.jit) {
+    const provisioned = await provisionUser(tx, input, email);
+    if ('ok' in provisioned) return provisioned;
+    return { ok: true, row: provisioned, created: true };
+  }
+
+  return { ok: false, reason: 'no_account', userId: null };
+}
+
+async function syncSsoUsername(
+  tx: Executor,
+  identity: IdentityRow,
+  claims: SignInClaims,
+  config: ConnectionConfig,
+): Promise<IdentityRow> {
+  if (identity.scimUserName !== null) return identity;
+  const nextSsoUsername = ssoUsernameFor(claims, config);
+  if (nextSsoUsername === identity.ssoUsername) return identity;
+  const [updated] = await tx
+    .update(identities)
+    .set({ ssoUsername: nextSsoUsername })
+    .where(eq(identities.id, identity.id))
+    .returning();
+  return updated ?? identity;
+}
+
 /**
  * sso-scim.md §8.2 for `intent: "sign_in"`, in order: the known identity, a SCIM record of this
  * connection, a verified email (`linkByEmail`), JIT (`jit`), else `no_account`. Never by username.
@@ -347,34 +398,13 @@ async function refreshProfile(
  */
 export async function resolveAccount(tx: Executor, input: ResolveInput): Promise<ResolveResult> {
   const { connectionId, claims } = input;
-  const settings = input.config.config;
   const email = verifiedEmail(claims, input.config);
   // Two first sign-ins of one subject: the second waits here, then finds the first's identity.
   await lockSubject(tx, connectionId, claims.subject);
 
-  // 1. Known identity.
-  let row: AccountRow | undefined = await knownIdentity(tx, connectionId, claims.subject);
-  let created = false;
-
-  // 2. A SCIM record of this connection without a subject, by its userName: the same IdP made it.
-  if (!row) {
-    const scim = await linkScimRecord(tx, input);
-    if (scim && 'ok' in scim) return scim;
-    row = scim;
-  }
-
-  // 3. Verified email (§8.3): the one active, non-instance-admin user with it, not yet linked here.
-  if (!row && settings.linkByEmail && email) row = await linkVerifiedEmail(tx, input, email);
-
-  // 4. JIT (§8.4): a new user, never an existing one of the same name.
-  if (!row && settings.jit) {
-    const provisioned = await provisionUser(tx, input, email);
-    if ('ok' in provisioned) return provisioned;
-    row = provisioned;
-    created = true;
-  }
-
-  if (!row) return { ok: false, reason: 'no_account', userId: null };
+  const matched = await findOrProvisionAccount(tx, input, email);
+  if (!matched.ok) return matched;
+  const { row, created } = matched;
   if (!row.user.active) return { ok: false, reason: 'inactive_user', userId: row.user.id };
 
   // The identity's row before the user's, the order SCIM's writes and unlinking lock them in (a
@@ -385,23 +415,13 @@ export async function resolveAccount(tx: Executor, input: ResolveInput): Promise
     .where(eq(identities.id, row.identity.id))
     .for('no key update');
   if (!lockedIdentity) return { ok: false, reason: 'no_account', userId: null };
-  row = { ...row, identity: lockedIdentity };
 
-  if (!created && row.identity.scimUserName === null) {
-    const nextSsoUsername = ssoUsernameFor(claims, input.config);
-    if (nextSsoUsername !== row.identity.ssoUsername) {
-      const [updated] = await tx
-        .update(identities)
-        .set({ ssoUsername: nextSsoUsername })
-        .where(eq(identities.id, row.identity.id))
-        .returning();
-      if (updated) row = { ...row, identity: updated };
-    }
-  }
-
+  const identity = created
+    ? lockedIdentity
+    : await syncSsoUsername(tx, lockedIdentity, claims, input.config);
   const user = created ? row.user : await refreshProfile(tx, row.user, claims, email);
   // `last_sign_in_at` is set with the session (issueSsoSession, §7.5), not here.
-  return { ok: true, user, identity: row.identity, created };
+  return { ok: true, user, identity, created };
 }
 
 /** The email, in a savepoint: another user taking it meanwhile leaves the old one (§8.2). */
@@ -416,22 +436,57 @@ async function setEmail(tx: Executor, user: UserRow, email: string): Promise<Use
   }
 }
 
+interface LinkIdentityInput {
+  connectionId: string;
+  userId: string;
+  subject: string;
+  ssoUsername?: string | null;
+  audit: AuditRecorder;
+  actor: AuditActorContext;
+}
+
+async function reconcileExistingSubject(
+  tx: Executor,
+  bySubject: IdentityRow,
+  input: LinkIdentityInput,
+  ssoUsername: string | null,
+): Promise<LinkResult | null> {
+  if (bySubject.userId !== input.userId) return { ok: false, reason: 'identity_in_use' };
+  const shouldSyncUsername =
+    input.ssoUsername !== undefined &&
+    bySubject.scimUserName === null &&
+    ssoUsername !== bySubject.ssoUsername;
+  if (!shouldSyncUsername) return { ok: true, identity: bySubject };
+  const [updated] = await tx
+    .update(identities)
+    .set({ ssoUsername })
+    .where(and(eq(identities.id, bySubject.id), isNull(identities.scimUserName)))
+    .returning();
+  if (updated) return { ok: true, identity: updated };
+  const [current] = await tx.select().from(identities).where(eq(identities.id, bySubject.id));
+  return current ? { ok: true, identity: current } : null;
+}
+
+async function recordUserLinkAudit(tx: Executor, input: LinkIdentityInput): Promise<void> {
+  const [user] = await tx
+    .select({ id: users.id, username: users.username })
+    .from(users)
+    .where(eq(users.id, input.userId));
+  await input.audit.record(tx, input.actor, [
+    {
+      action: 'sso.identity_linked',
+      target: { type: 'user', id: input.userId, label: user?.username ?? null },
+      details: { connectionId: input.connectionId, method: 'user' },
+    },
+  ]);
+}
+
 /**
  * spec §8.2 for `intent: "link"`: a signed-in user adds an identity on a connection. The subject
  * must not belong to another user (`identity_in_use`; the same user's link is `ok`), and the user
  * must have no identity on the connection (`already_linked`). Records `sso.identity_linked`.
  */
-export async function linkIdentity(
-  tx: Executor,
-  input: {
-    connectionId: string;
-    userId: string;
-    subject: string;
-    ssoUsername?: string | null;
-    audit: AuditRecorder;
-    actor: AuditActorContext;
-  },
-): Promise<LinkResult> {
+export async function linkIdentity(tx: Executor, input: LinkIdentityInput): Promise<LinkResult> {
   const { connectionId, userId, subject } = input;
   const ssoUsername = cleanSsoUsername(input.ssoUsername ?? null);
   await lockSubject(tx, connectionId, subject);
@@ -442,23 +497,9 @@ export async function linkIdentity(
       .from(identities)
       .where(and(eq(identities.connectionId, connectionId), eq(identities.subject, subject)));
     if (bySubject) {
-      if (bySubject.userId !== userId) return { ok: false, reason: 'identity_in_use' };
-      if (
-        input.ssoUsername !== undefined &&
-        bySubject.scimUserName === null &&
-        ssoUsername !== bySubject.ssoUsername
-      ) {
-        const [updated] = await tx
-          .update(identities)
-          .set({ ssoUsername })
-          .where(and(eq(identities.id, bySubject.id), isNull(identities.scimUserName)))
-          .returning();
-        if (updated) return { ok: true, identity: updated };
-        const [current] = await tx.select().from(identities).where(eq(identities.id, bySubject.id));
-        if (current) return { ok: true, identity: current };
-        continue;
-      }
-      return { ok: true, identity: bySubject };
+      const reconciled = await reconcileExistingSubject(tx, bySubject, input, ssoUsername);
+      if (reconciled !== null) return reconciled;
+      continue;
     }
     const [byUser] = await tx
       .select({ id: identities.id })
@@ -471,17 +512,7 @@ export async function linkIdentity(
       .onConflictDoNothing()
       .returning();
     if (identity) {
-      const [user] = await tx
-        .select({ id: users.id, username: users.username })
-        .from(users)
-        .where(eq(users.id, userId));
-      await input.audit.record(tx, input.actor, [
-        {
-          action: 'sso.identity_linked',
-          target: { type: 'user', id: userId, label: user?.username ?? null },
-          details: { connectionId, method: 'user' },
-        },
-      ]);
+      await recordUserLinkAudit(tx, input);
       return { ok: true, identity };
     }
   }

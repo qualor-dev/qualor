@@ -840,7 +840,7 @@ function securityPreparation(
   });
 }
 
-const YAML_ALIAS_RE = /(?:^|[\s:,[{])[*&][A-Za-z0-9_-]+|^\s*<<\s*:/m;
+const YAML_ALIAS_RE = /(?:^|[\s:,[{])[*&][A-Za-z0-9_-]+|^[ \t]*<<[ \t]*:/m;
 const expandedYamlCache = new Map<string, string>();
 const MAX_EXPANDED_YAML_CACHE = 512;
 

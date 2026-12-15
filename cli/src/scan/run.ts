@@ -325,7 +325,7 @@ function projectEnsurer(
     );
 }
 
-async function buildReport(inputs: {
+interface BuildReportInputs {
   settings: Settings;
   flags: ScanFlags;
   projectKey: string;
@@ -346,24 +346,137 @@ async function buildReport(inputs: {
   repositoryCacheDir: string | null;
   /** The server's version, for the test protection pass; null when unknown. */
   serverVersion: string | null;
-}): Promise<BuiltReport> {
-  const { settings, flags, projectKey, endpoint, analyzers, io, log, deps } = inputs;
-  const { root, config } = settings;
-  const analysisDate = (deps.now ?? (() => new Date()))();
-  const warnings = new Warnings();
-  for (const w of deps.extraWarnings ?? []) warnings.add(w.code, w.message);
-  for (const w of inputs.vulnerabilityDb?.warnings ?? []) warnings.add(w.code, w.message);
+}
 
-  // A tag scan is a version: the dependency list only, no analyzer, metric or coverage input.
-  const versionMode = scanTag(flags, settings.ci) !== null;
+function collectSeedWarnings(inputs: BuildReportInputs, versionMode: boolean): Warnings {
+  const warnings = new Warnings();
+  for (const w of inputs.deps.extraWarnings ?? []) warnings.add(w.code, w.message);
+  for (const w of inputs.vulnerabilityDb?.warnings ?? []) warnings.add(w.code, w.message);
+  const { config } = inputs.settings;
   if (versionMode && (config.sarif.length > 0 || config.coverage.reports.length > 0)) {
     warnings.add(
       'TAG_SCAN_IGNORES_INPUTS',
       'a tag scan records the dependency list only: --sarif and --coverage files were not read',
     );
   }
-  const external = inputs.external.captures;
   warnings.addAll(inputs.external.warnings.list());
+  return warnings;
+}
+
+async function analyzeDiscoveredFiles(
+  scope: ScopeFile[],
+  config: QualorConfig,
+  deps: ScanDeps,
+  warnings: Warnings,
+  log: Logger,
+): Promise<AnalyzedFile[]> {
+  const parsers = deps.parsers ?? (await loadParsers());
+  try {
+    return analyzeFiles(scope, {
+      parsers,
+      warnings,
+      log,
+      collectUnits: duplicationFilter(config),
+    });
+  } finally {
+    if (deps.parsers === undefined) parsers.delete();
+  }
+}
+
+async function runLicensePass(
+  inputs: BuildReportInputs,
+  knownPaths: ReadonlySet<string>,
+  warnings: Warnings,
+): Promise<Awaited<ReturnType<typeof collectDependencies>> | null> {
+  if (!inputs.analyzers.some((a) => a.id === 'trivy')) return null;
+  const licenses = await collectDependencies({
+    root: inputs.settings.root,
+    config: inputs.settings.config,
+    knownPaths,
+    log: inputs.log,
+    env: inputs.io.env,
+    cacheSkipDir: inputs.repositoryCacheDir,
+    ...inputs.deps.licensePass,
+  });
+  if (licenses !== null) warnings.addAll(licenses.warnings);
+  return licenses;
+}
+
+async function runGuardWithLogs(
+  inputs: BuildReportInputs,
+  context: {
+    git: Git;
+    scm: Awaited<ReturnType<typeof resolveScm>>['scm'];
+    files: ScopeFile[];
+    captures: readonly SarifCapture[];
+    engines: ReturnType<typeof normalizeCaptures>;
+    licenses: Awaited<ReturnType<typeof collectDependencies>> | null;
+  },
+  warnings: Warnings,
+): Promise<Awaited<ReturnType<typeof guardPassSafely>>> {
+  const engineRows = [
+    ...context.engines.engines,
+    ...(context.licenses === null ? [] : [context.licenses.engine]),
+  ];
+  const ranEngines = new Set(engineRows.filter((e) => e.status !== 'skipped').map((e) => e.id));
+  // Rulings V36, V40: a switch-off is stated only for an analyzer skipped for its configuration.
+  const skippedForConfiguration = new Set(
+    context.captures.filter((c) => c.skippedForConfiguration === true).map((c) => c.engineId),
+  );
+  const guard = await guardPassSafely(inputs.deps.guardPass ?? runGuardPass, {
+    git: context.git,
+    root: inputs.settings.root,
+    scm: context.scm,
+    settings: inputs.settings,
+    env: inputs.io.env,
+    files: context.files,
+    ranEngines,
+    skippedForConfiguration,
+    serverVersion: inputs.serverVersion,
+    ...(inputs.deps.parsers !== undefined && { parsers: inputs.deps.parsers }),
+  });
+  if (guard === null) return null;
+  warnings.addAll(guard.warnings);
+  // A protection that fails open shows in the CI log, as a failed licence pass does.
+  if (guard.engine.status === 'failed' && typeof guard.engine.reason === 'string') {
+    inputs.log.warn(guard.engine.reason);
+  }
+  // A skipped pass switches test protection off for the merge request, so it says so too.
+  if (guard.engine.status === 'skipped' && typeof guard.engine.reason === 'string') {
+    inputs.log.info(`guard: skipped (${guard.engine.reason})`);
+  }
+  return guard;
+}
+
+function buildGitLabContext(
+  captures: readonly SarifCapture[],
+  engines: Report['engines'],
+  redaction: GitLabRedaction,
+): GitLabContext {
+  const unavailable = new Set(
+    captures.filter((c) => c.unavailable === true).map((c) => c.engineId),
+  );
+  const isIncomplete = (e: Report['engines'][number]) =>
+    e.status === 'failed' || e.status === 'timeout' || unavailable.has(e.id);
+  return {
+    redaction,
+    // The licence and test protection passes put nothing in GitLab's files, so they never mark
+    // them incomplete.
+    incomplete: engines
+      .filter((e) => e.id !== LICENSE_ENGINE_ID && e.id !== GUARD_ENGINE)
+      .filter(isIncomplete)
+      .map((e) => e.id),
+  };
+}
+
+async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
+  const { settings, flags, projectKey, endpoint, analyzers, io, log, deps } = inputs;
+  const { root, config } = settings;
+  const analysisDate = (deps.now ?? (() => new Date()))();
+  // A tag scan is a version: the dependency list only, no analyzer, metric or coverage input.
+  const versionMode = scanTag(flags, settings.ci) !== null;
+  const warnings = collectSeedWarnings(inputs, versionMode);
+  const external = inputs.external.captures;
 
   const ensureForScan =
     !flags.dryRun && endpoint !== null
@@ -391,18 +504,8 @@ async function buildReport(inputs: {
   });
   logDiscoverySummary(scope, log);
   if (versionMode) return buildVersionReport({ ...inputs, scm, scope, warnings, analysisDate });
-  const parsers = deps.parsers ?? (await loadParsers());
-  let analyzed: AnalyzedFile[];
-  try {
-    analyzed = analyzeFiles(scope, {
-      parsers,
-      warnings,
-      log,
-      collectUnits: duplicationFilter(config),
-    });
-  } finally {
-    if (deps.parsers === undefined) parsers.delete();
-  }
+
+  const analyzed = await analyzeDiscoveredFiles(scope, config, deps, warnings, log);
   const duplications = detectDuplications(duplicationInputs(analyzed), config.duplication);
   const coverage = await importCoverage({
     root,
@@ -441,53 +544,19 @@ async function buildReport(inputs: {
   warnings.addAll(engines.warnings);
   // Spec §1: the licence pass, after the analyzers, wherever Trivy runs. Its failure or timeout
   // is a warning and no inventory; the vulnerability findings above are unaffected.
-  const licenses = analyzers.some((a) => a.id === 'trivy')
-    ? await collectDependencies({
-        root,
-        config,
-        knownPaths,
-        log,
-        env: io.env,
-        cacheSkipDir: cacheDir,
-        ...deps.licensePass,
-      })
-    : null;
-  if (licenses !== null) warnings.addAll(licenses.warnings);
-
+  const licenses = await runLicensePass(inputs, knownPaths, warnings);
   const dependencyIgnores = readDependencyIgnores(settings, warnings);
-
   // Test protection (R1): after the analyzers, so it knows which ones ran. It never fails the scan.
-  const ranEngines = new Set(
-    [...engines.engines, ...(licenses === null ? [] : [licenses.engine])]
-      .filter((e) => e.status !== 'skipped')
-      .map((e) => e.id),
+  const guard = await runGuardWithLogs(
+    inputs,
+    { git, scm: scm.scm, files, captures, engines, licenses },
+    warnings,
   );
-  // Rulings V36, V40: a switch-off is stated only for an analyzer skipped for its configuration.
-  const skippedForConfiguration = new Set(
-    captures.filter((c) => c.skippedForConfiguration === true).map((c) => c.engineId),
-  );
-  const guard = await guardPassSafely(deps.guardPass ?? runGuardPass, {
-    git,
-    root,
-    scm: scm.scm,
-    settings,
-    env: io.env,
-    files,
-    ranEngines,
-    skippedForConfiguration,
-    serverVersion: inputs.serverVersion,
-    ...(deps.parsers !== undefined && { parsers: deps.parsers }),
-  });
-  if (guard !== null) warnings.addAll(guard.warnings);
-  // A protection that fails open shows in the CI log, as a failed licence pass does.
-  if (guard?.engine.status === 'failed' && typeof guard.engine.reason === 'string') {
-    log.warn(guard.engine.reason);
-  }
-  // A skipped pass switches test protection off for the merge request, so it says so too.
-  if (guard?.engine.status === 'skipped' && typeof guard.engine.reason === 'string') {
-    log.info(`guard: skipped (${guard.engine.reason})`);
-  }
 
+  const extraEngines = [
+    ...(licenses === null ? [] : [licenses.engine]),
+    ...(guard === null ? [] : [guard.engine]),
+  ];
   const report = validateReport(
     scrubRuleIds(
       scrubSecretValues(
@@ -501,11 +570,7 @@ async function buildReport(inputs: {
           duplications,
           engines: {
             ...engines,
-            engines: [
-              ...engines.engines,
-              ...(licenses === null ? [] : [licenses.engine]),
-              ...(guard === null ? [] : [guard.engine]),
-            ],
+            engines: [...engines.engines, ...extraEngines],
             findings: [...engines.findings, ...maskGuardFindings(guard?.findings ?? [], redaction)],
           },
           warnings,
@@ -517,21 +582,10 @@ async function buildReport(inputs: {
       redaction.texts,
     ),
   );
-  const unavailable = new Set(
-    captures.filter((c) => c.unavailable === true).map((c) => c.engineId),
-  );
   return {
     report,
     failed: requiredFailures(captures, report.engines),
-    gitlab: {
-      redaction,
-      // The licence and test protection passes put nothing in GitLab's files, so they never mark
-      // them incomplete.
-      incomplete: report.engines
-        .filter((e) => e.id !== LICENSE_ENGINE_ID && e.id !== GUARD_ENGINE)
-        .filter((e) => e.status === 'failed' || e.status === 'timeout' || unavailable.has(e.id))
-        .map((e) => e.id),
-    },
+    gitlab: buildGitLabContext(captures, report.engines, redaction),
   };
 }
 

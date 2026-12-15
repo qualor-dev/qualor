@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Qualor.VisualStudio.Core.Lsp;
@@ -391,14 +392,13 @@ public sealed class TokenPusher : IDisposable
 
     private static Func<double> CreateDefaultRandom()
     {
-        var rng = new Random();
-        var sync = new object();
         return () =>
         {
-            lock (sync)
-            {
-                return rng.NextDouble();
-            }
+            var bytes = new byte[8];
+            using var rng = RandomNumberGenerator.Create();
+            rng.GetBytes(bytes);
+            var value = BitConverter.ToUInt64(bytes, 0) >> 11;
+            return value / (double)(1UL << 53);
         };
     }
 

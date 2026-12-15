@@ -213,7 +213,7 @@ async function rowMarkdown(
   excerpt: (f: SampledFinding) => Promise<string>,
   meta: SheetMeta,
 ): Promise<string> {
-  const text = (await excerpt(f)).replace(/\s+$/, '');
+  const text = (await excerpt(f)).trimEnd();
   const fence = fenceFor(text);
   const where = f.line === null ? `${f.path} (no line)` : `\`${f.path}:${f.line}\``;
   return [

@@ -486,11 +486,17 @@ export function filesLeavingScan(input: {
 // ---------------------------------------------------------------------------------------------
 // Files an analyzer loads
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /** A repository path from a configuration entry; null for an absolute one or one leaving the root. */
 function repoEntry(raw: string): string | null {
   const slashed = raw.replaceAll('\\', '/');
   if (slashed.startsWith('/') || /^[A-Za-z]:/.test(slashed)) return null;
-  const normal = path.posix.normalize(slashed).replace(/\/+$/, '');
+  const normal = stripTrailingSlashes(path.posix.normalize(slashed));
   if (normal === '' || normal === '.' || normal === '..' || normal.startsWith('../')) return null;
   return normal;
 }
@@ -857,7 +863,7 @@ function pointedAway(
   if (own === null) return null;
   const file = repoEntry(own);
   // `repoEntry` refuses the root too, which is inside the repository and no file.
-  const root = path.posix.normalize(own.replaceAll('\\', '/')).replace(/\/+$/, '') === '.';
+  const root = stripTrailingSlashes(path.posix.normalize(own.replaceAll('\\', '/'))) === '.';
   if (file === null) return { path: value, outside: !root };
   return hasFile(text, file) ? null : { path: value, outside: false };
 }

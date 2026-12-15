@@ -868,7 +868,10 @@ export async function installEngines(o: {
 
       const fetchBuffer = o.downloadBuffer ?? downloadToBuffer;
       const fetchFile = o.downloadFile ?? downloadToFile;
-      const base = (o.baseUrl ?? DEFAULT_RELEASE_BASE_URL).replace(/\/+$/, '');
+      const rawBase = o.baseUrl ?? DEFAULT_RELEASE_BASE_URL;
+      let baseEnd = rawBase.length;
+      while (baseEnd > 0 && rawBase.charCodeAt(baseEnd - 1) === 47) baseEnd--;
+      const base = baseEnd === rawBase.length ? rawBase : rawBase.slice(0, baseEnd);
       const releaseDir = base.endsWith(`/v${o.version}`) ? base : `${base}/v${o.version}`;
       const deadlineAt = Date.now() + DEFAULT_DOWNLOAD_TIMEOUT_MS;
       const remainingMs = () => {

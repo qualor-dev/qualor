@@ -49,6 +49,12 @@ async function configTextAt(git: Git, rev: string): Promise<FileText | undefined
  * the root `.gitleaksignore`. A replay does not count the files a gitleaks config extends (an
  * approximation in the spirit of R3).
  */
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function gitleaksFilesAt(
   config: QualorConfig,
   env: NodeJS.ProcessEnv,
@@ -57,7 +63,7 @@ function gitleaksFilesAt(
   const own = config.analyzers.gitleaks.configFile;
   const found: string[] = [];
   if (own !== null) {
-    const normal = path.posix.normalize(own.replaceAll('\\', '/')).replace(/\/+$/, '');
+    const normal = stripTrailingSlashes(path.posix.normalize(own.replaceAll('\\', '/')));
     const inside =
       !normal.startsWith('/') &&
       !/^[A-Za-z]:/.test(normal) &&
