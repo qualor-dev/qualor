@@ -1891,6 +1891,11 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         HttpClient active;
         lock (_refreshHttpGate)
         {
+            if (_disposed)
+            {
+                throw new ObjectDisposedException(nameof(QualorExtensionService));
+            }
+
             if (_refreshHttpClient is not null && string.Equals(_refreshHttpCaFile, caFile, StringComparison.Ordinal))
             {
                 return _refreshHttpClient;

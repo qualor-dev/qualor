@@ -60,8 +60,8 @@ Qualor's CLI, but no engine and no rules pack.
 
 If the server does not offer browser sign-in, or you work in a browser-based editor, the editor
 asks for a **personal access token** instead. Create one in Qualor under **Settings → Access
-tokens** ([Tokens](./users-projects-tokens.md#personal-tokens)). **Read** shows the issues. **Write**
-is also needed to mark issues.
+tokens** ([Tokens](./users-projects-tokens.md#personal-tokens)). **Read** shows the issues.
+**Write** is also needed to mark issues.
 
 | Setting | Use |
 | --- | --- |

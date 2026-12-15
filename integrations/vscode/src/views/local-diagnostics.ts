@@ -25,8 +25,9 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 function codeString(code: RawDiagnostic['code']): string {
   if (typeof code === 'string') return code;
   if (typeof code === 'number') return String(code);
-  if (code !== undefined && 'value' in code) {
-    return String(code.value);
+  const rec = asRecord(code);
+  if (rec !== undefined && (typeof rec.value === 'string' || typeof rec.value === 'number')) {
+    return String(rec.value);
   }
   return '';
 }

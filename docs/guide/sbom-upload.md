@@ -192,8 +192,8 @@ advisories of the image's distribution.
 - Families are those Trivy 0.77.0 detects, under Trivy's names. `rhel` is `redhat`, `almalinux`
   is `alma`, `amzn` is `amazon`, `ol` is `oracle`, and `mariner` is `cbl-mariner`.
 - A package is checked by its source package, as Trivy does: `libssl3` through `openssl`. The
-  source comes from Trivy's properties, SPDX `sourceInfo` or the purl's `upstream` qualifier. Without
-  any, the binary package is used.
+  source comes from Trivy's properties, SPDX `sourceInfo` or the purl's `upstream` qualifier.
+  Without any, the binary package is used.
 - Red Hat-family packages (`rpm`) are checked with their architecture and modularity label,
   from the purl's `arch` and `modularitylabel` qualifiers. Where an rpm repeats with two
   architectures, the first is kept.

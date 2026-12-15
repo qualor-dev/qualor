@@ -149,4 +149,41 @@ describe('extractLocalDiagnostics', () => {
       },
     ]);
   });
+
+  it('handles a runtime null diagnostic code without throwing', () => {
+    const entries = extractLocalDiagnostics(
+      [
+        [
+          DOC,
+          [
+            {
+              source: 'Qualor',
+              severity: 2,
+              code: null as unknown as string,
+              message: 'Diagnostic with null code',
+              range: { start: { line: 4, character: 0 }, end: { line: 4, character: 8 } },
+            },
+          ],
+        ],
+      ],
+      FOLDER,
+      'win32',
+    );
+
+    expect(entries).toEqual([
+      {
+        docUri: DOC,
+        path: 'src/App.cs',
+        ruleKey: 'qualor',
+        engine: 'qualor',
+        severity: 'low',
+        message: 'Diagnostic with null code',
+        startLine: 5,
+        startColumn: 1,
+        endLine: 5,
+        endColumn: 8,
+        folderUri: FOLDER,
+      },
+    ]);
+  });
 });
