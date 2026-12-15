@@ -44,9 +44,10 @@ function ctxPrinting(stderr: string, calls: string[] = []) {
 
 describe('PMD_EDITOR_JARS', () => {
   it('lists the Java-only jars', () => {
-    expect(PMD_EDITOR_JARS).toHaveLength(20);
-    expect(new Set(PMD_EDITOR_JARS).size).toBe(20);
+    expect(PMD_EDITOR_JARS).toHaveLength(21);
+    expect(new Set(PMD_EDITOR_JARS).size).toBe(21);
     expect(PMD_EDITOR_JARS).toContain('pmd-java-7.30.0.jar');
+    expect(PMD_EDITOR_JARS).toContain('commons-io-2.22.0.jar');
     expect(PMD_EDITOR_JARS).toContain('jline-terminal-3.29.0.jar');
     expect(PMD_EDITOR_JARS).toContain('jline-native-3.29.0.jar');
     expect(PMD_EDITOR_JARS).toContain('xmlresolver-5.3.3-data.jar');

@@ -81,7 +81,7 @@ RUN curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 7 --ret
 # (tools/deploy/images.test.ts checks; the RUN checks the built versions), and drop this stage for
 # install-go.sh's release binaries once a release links fixed modules.
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gotools
-ARG STATICCHECK_VERSION=2026.2.1
+ARG STATICCHECK_VERSION=2026.2.2
 ARG GOSEC_VERSION=2.29.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS="-trimpath -mod=readonly"
 COPY tools/analyzers/go-tools/ /src/go-tools/

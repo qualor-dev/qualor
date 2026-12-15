@@ -36,11 +36,12 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - Base images and pinned analyzers refreshed for December 2026: `qualor/server` moved from Debian 12
   distroless (EOL upstream) to `gcr.io/distroless/cc-debian13` with `node:22.24.0-trixie` and
   PostgreSQL 18.7; `qualor/scanner` updated to `node:22.24.0-bookworm-slim` (with `apt-get upgrade`
-  for current Debian 12 security fixes), Go 1.27.5, Eclipse Temurin 17.0.21.1+2, Trivy 0.77.0 with
-  the 2026-12-15 vulnerability database and `trivy-checks` 2.3.1, PMD 7.30.0 (removing `jline`'s
-  builtins/telnet CVEs), .NET SDKs 8.0.428 and 10.0.405, `github.com/klauspost/compress` 1.21.0 in
-  Gitleaks, and `golang.org/x/net` 0.65.0 in `gosec`. Debian source manifests regenerated and
-  `.trivyignore` / `deploy/scanner/.trivyignore.yaml` audited through 2027-03-31.
+  for current Debian 12 security fixes), Go 1.27.5 with `staticcheck` 2026.2.2 (for Go 1.27.2+
+  export data compatibility), Eclipse Temurin 17.0.21.1+2, Trivy 0.77.0 with the 2026-12-15
+  vulnerability database and `trivy-checks` 2.3.1, PMD 7.30.0 (removing `jline`'s builtins/telnet
+  CVEs), .NET SDKs 8.0.428 and 10.0.405, `github.com/klauspost/compress` 1.21.0 in Gitleaks, and
+  `golang.org/x/net` 0.65.0 in `gosec`. Debian source manifests regenerated and `.trivyignore` /
+  `deploy/scanner/.trivyignore.yaml` audited through 2027-03-31.
 - Qualor's own security rules (`qualor-rules` 2026.12.2, was 2026.12.1): C# security maintenance
   release updating 26 C# rules and Qualor's Roslyn taint engine. Hardens path-traversal segment and
   containment guards (`.`, `..`, Windows volume separators, `OrdinalIgnoreCase`, `is false`/OR

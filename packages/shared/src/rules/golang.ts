@@ -10,7 +10,7 @@ import type { IssueKind, ReportQuality, Severity } from '../report/taxonomy';
 export const GO_VERSION = '1.27.5';
 /** The oldest `go` the Go engines run with (staticcheck 2026.2 supports the two newest Go releases). */
 export const GO_MIN_VERSION = '1.26';
-export const STATICCHECK_VERSION = '2026.2.1';
+export const STATICCHECK_VERSION = '2026.2.2';
 export const GOSEC_VERSION = '2.29.0';
 /** gosec's noisiest rules, left out by default: G104 (unchecked errors), G115 (integer conversions) and G304 (file path from a variable, a false positive on idiomatic file reads). */
 export const GOSEC_DEFAULT_EXCLUDE: readonly string[] = ['G104', 'G115', 'G304'];

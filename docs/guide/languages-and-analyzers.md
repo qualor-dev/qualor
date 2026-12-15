@@ -19,7 +19,7 @@ C#.
 | [Swift](#swift-swiftlint) | **SwiftLint** 0.65.1 (MIT), with your `.swiftlint.yml` or SwiftLint's default rules with a few adjustments | `.swift` files are in scope |
 | [PHP](#php-phpstan) | **PHPStan** 2.2 (MIT) at level 2, with Qualor's own configuration | `.php` files are in scope |
 | [Ruby](#ruby-rubocop) | **RuboCop** 1.91 (MIT), with Qualor's selection: RuboCop's Lint and Security cops | Ruby files are in scope (`.rb`, `.rake`, `.gemspec`, `.ru`, `Gemfile`, `Rakefile`) |
-| [Go](#go-staticcheck-go-vet-gosec) | **staticcheck** 2026.2.1 (MIT), **go vet** (Go 1.27.5) and **gosec** 2.29.0 (Apache-2.0, security), offline | `.go` files and a `go.mod` are in scope |
+| [Go](#go-staticcheck-go-vet-gosec) | **staticcheck** 2026.2.2 (MIT), **go vet** (Go 1.27.5) and **gosec** 2.29.0 (Apache-2.0, security), offline | `.go` files and a `go.mod` are in scope |
 | [Java](#java-pmd-spotbugs-and-findsecbugs) | **PMD 7** (source), **SpotBugs** (bytecode) with **FindSecBugs** 1.14.0 (LGPL-3.0, security) | `.java` files exist; SpotBugs also needs compiled classes |
 | [C#](#c) | **Roslyn** analyzers of the .NET SDK, **Roslynator** and **SonarAnalyzer.CSharp** (SonarQube-compatible rules) | your build runs between `qualor dotnet begin` and `end`, with `qualor/scanner-dotnet` |
 | [C](#c-and-c-cppcheck-clang-tidy) | **cppcheck** 2.22.0 (GPL-3.0-or-later); **clang-tidy** (yours, LLVM 14+, with a compile database) | `.c` or `.h` files exist |
@@ -475,7 +475,7 @@ Limits:
 ## Go (staticcheck, go vet, gosec)
 
 The `qualor/scanner` image runs three Go analyzers on every Go module in your repository (each
-`go.mod` and the `.go` files below it): **staticcheck** 2026.2.1, **go vet** of Go 1.27.5, and
+`go.mod` and the `.go` files below it): **staticcheck** 2026.2.2, **go vet** of Go 1.27.5, and
 **gosec** 2.29.0 for security.
 
 They type-check your code, so they need your dependencies, and Qualor never downloads them.

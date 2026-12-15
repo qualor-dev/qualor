@@ -100,7 +100,7 @@ The image is about 2.7 GB, and every base image is pinned by digest.
 | ast-grep                   | 0.51.3                                                                              | Qualor's code quality rules                          |
 | PHPStan                    | 2.2.16, on Debian's PHP 8.2                                                         | PHP                                                  |
 | RuboCop                    | RuboCop 1.91.0 on Ruby 4.0.7                                                        | Ruby                                                 |
-| staticcheck, go vet, gosec | 2026.2.1, Go 1.27.5, 2.29.0                                                         | Go, offline                                          |
+| staticcheck, go vet, gosec | 2026.2.2, Go 1.27.5, 2.29.0                                                         | Go, offline                                          |
 | cppcheck                   | 2.22.0 (built from source)                                                          | C, C++                                               |
 | eslint-plugin-sonarjs      | 2.0.4, on Qualor's own ESLint 9                                                     | SonarQube-compatible JavaScript and TypeScript rules |
 | stylelint, HTMLHint        | 17.15, 1.9.2                                                                        | CSS, SCSS, HTML                                      |

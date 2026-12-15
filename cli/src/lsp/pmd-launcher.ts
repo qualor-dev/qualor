@@ -19,6 +19,7 @@ export const PMD_EDITOR_JARS: readonly string[] = [
   'xmlresolver-5.3.3.jar',
   'xmlresolver-5.3.3-data.jar',
   'commons-lang3-3.22.0.jar',
+  'commons-io-2.22.0.jar',
   'asm-9.11.1.jar',
   'gson-2.15.0.jar',
   'checker-qual-3.55.1.jar',
