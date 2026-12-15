@@ -466,6 +466,37 @@ function checkVsixEntries(z: ZipReader, add: (p: string) => void): void {
   }
 }
 
+const VS_VSIX_TAGS_MAX_LENGTH = 100;
+const VS_VSIX_TAG_MAX_LENGTH = 50;
+
+/** Validates a Visual Studio VSIX `<Tags>` value against Schema 2.0 and Marketplace limits. */
+export function vsixTagsProblems(rawTags: string): string[] {
+  const trimmed = rawTags.trim();
+  const problems: string[] = [];
+  if (trimmed.length > VS_VSIX_TAGS_MAX_LENGTH) {
+    problems.push(
+      `extension.vsixmanifest <Tags> is ${trimmed.length} characters, exceeding the ${VS_VSIX_TAGS_MAX_LENGTH}-character limit`,
+    );
+  }
+  if (trimmed.includes(',')) {
+    problems.push(
+      'extension.vsixmanifest <Tags> must use semicolons (;), not commas (,), to separate tags',
+    );
+  }
+  const tags = trimmed.split(';').map((t) => t.trim());
+  if (tags.some((t) => t === '')) {
+    problems.push('extension.vsixmanifest <Tags> contains an empty tag');
+  }
+  for (const tag of tags) {
+    if (tag.length > VS_VSIX_TAG_MAX_LENGTH) {
+      problems.push(
+        `extension.vsixmanifest <Tags> tag '${tag}' is ${tag.length} characters, exceeding the ${VS_VSIX_TAG_MAX_LENGTH}-character limit`,
+      );
+    }
+  }
+  return problems;
+}
+
 function checkVsixManifest(z: ZipReader, version: Version, add: (p: string) => void): void {
   const manifestXml = z.bytes('extension.vsixmanifest')?.toString('utf8') ?? null;
   if (manifestXml === null) {
@@ -486,6 +517,10 @@ function checkVsixManifest(z: ZipReader, version: Version, add: (p: string) => v
     add(`its version is ${manifestVersion ?? '(none)'}, not ${wantVer}`);
   }
   installationTargetProblems(manifestXml, add);
+  const tagsMatch = /<Tags\b[^>]*>([^<]*)<\/Tags>/.exec(manifestXml);
+  if (tagsMatch !== null) {
+    for (const p of vsixTagsProblems(tagsMatch[1] ?? '')) add(p);
+  }
 }
 
 function checkVsixRuntimeManifest(

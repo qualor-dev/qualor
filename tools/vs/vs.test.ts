@@ -8,6 +8,7 @@ import { ARTIFACT_SIGNING, THROWAWAY_SUBJECT } from '../release/authenticode';
 import { SUMS, SUMS_BUNDLE } from '../release/checksums';
 import { VERIFY_OFFLINE } from '../release/cosign';
 import { GALLERY_QUERY_URL } from '../release/extensions';
+import { currentVersion } from '../release/version';
 import { zipEntries, zipListing } from '../release/vsix';
 import { FAKE_VERSION, fakeVsix, peHeader } from '../vscode/test-vsix';
 import { cliBundleDir, msbuildArgs, parsePackageVsArgs, signCliArgs } from './package';
@@ -137,6 +138,7 @@ function validVsixManifestXml(
     range?: string;
     arch?: string;
     includeAllEditions?: boolean;
+    tags?: string;
   } = {},
 ): string {
   const id = o.id ?? VS_EXTENSION_ID;
@@ -144,6 +146,7 @@ function validVsixManifestXml(
   const version = o.version ?? `${v.major}.${v.minor}.${v.patch}`;
   const range = o.range ?? '[17.0,19.0)';
   const arch = o.arch ?? 'amd64';
+  const tagsLine = o.tags === undefined ? '' : `\n    <Tags>${o.tags}</Tags>`;
   const editions =
     o.includeAllEditions === false
       ? ['Microsoft.VisualStudio.Community']
@@ -162,7 +165,7 @@ function validVsixManifestXml(
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
     <Identity Id="${id}" Version="${version}" Language="en-US" Publisher="${publisher}" />
-    <DisplayName>Qualor for Visual Studio</DisplayName>
+    <DisplayName>Qualor for Visual Studio</DisplayName>${tagsLine}
   </Metadata>
   <Installation>
 ${targets}
@@ -351,6 +354,56 @@ describe('tools/vs/verify.ts VSIX layout, size, manifest, and signature checks',
     const rt = fakeRuntimeZip();
     const vsix = fakeVsVsix(rt);
     expect(vsVsixProblems(vsix, { version: v, runtimeZip: rt })).toEqual([]);
+  });
+
+  it('enforces Visual Studio Marketplace <Tags> delimiter and length limits', () => {
+    const rt = fakeRuntimeZip();
+    const checkTags = (tags: string): string[] =>
+      vsVsixProblems(
+        fakeVsVsix(rt, (f) =>
+          f.set('extension.vsixmanifest', Buffer.from(validVsixManifestXml({ tags }))),
+        ),
+        { version: v, runtimeZip: rt },
+      );
+
+    expect(checkTags('qualor;security;sast;static analysis;code quality')).toEqual([]);
+    expect(checkTags('a'.repeat(50))).toEqual([]);
+    expect(checkTags(`${'a'.repeat(49)};${'b'.repeat(50)}`)).toEqual([]);
+
+    const commaOld = checkTags('qualor, security, sast, static analysis, code quality');
+    expect(commaOld).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/semicolon/i) as unknown,
+        expect.stringMatching(/50/) as unknown,
+      ]),
+    );
+    expect(checkTags('qualor, security')).toEqual([expect.stringMatching(/semicolon/i) as unknown]);
+
+    expect(checkTags('a'.repeat(51))).toEqual([expect.stringMatching(/50/) as unknown]);
+
+    const over100 = `${'a'.repeat(30)};${'b'.repeat(30)};${'c'.repeat(30)};${'d'.repeat(10)}`;
+    expect(checkTags(over100)).toEqual([expect.stringMatching(/100/) as unknown]);
+
+    expect(checkTags('')).toEqual([expect.stringMatching(/empty tag/i) as unknown]);
+    expect(checkTags('qualor;;sast')).toEqual([expect.stringMatching(/empty tag/i) as unknown]);
+    expect(checkTags('qualor;')).toEqual([expect.stringMatching(/empty tag/i) as unknown]);
+  });
+
+  it('validates the checked-in source.extension.vsixmanifest including <Tags>', () => {
+    const cur = currentVersion();
+    const rt = fakeRuntimeZip();
+    const manifestXml = readFileSync(
+      'integrations/visual-studio/src/Qualor.VisualStudio/source.extension.vsixmanifest',
+      'utf8',
+    );
+    const vsix = fakeVsVsix(rt, (f) => {
+      f.set('extension.vsixmanifest', Buffer.from(manifestXml));
+      f.set(
+        'runtime-manifest.json',
+        Buffer.from(`${JSON.stringify(buildRuntimeManifest(cur, rt), null, 2)}\n`),
+      );
+    });
+    expect(vsVsixProblems(vsix, { version: cur, runtimeZip: rt })).toEqual([]);
   });
 
   it('rejects wrong extension ID, publisher, version, and missing [17.0,19.0) amd64 targets', () => {
