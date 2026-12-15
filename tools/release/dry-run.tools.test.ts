@@ -227,7 +227,9 @@ describe('pnpm release:dry-run --skip-images (release.md §15 item 6)', () => {
         rules: null,
         files: [{ kind: 'universal', file: vscode }],
       },
-      windowsSigning: windows ? 'throwaway' : null,
+      // packVsFixture always signs the Visual Studio VSIX and runtime with the throwaway key,
+      // even when the host target is not windows-x64.
+      windowsSigning: 'throwaway',
     });
     expect(m.files).toContain(extension);
     expect(m.files).toContain(vscode);
