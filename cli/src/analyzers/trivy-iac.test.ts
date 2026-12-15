@@ -415,7 +415,7 @@ describeWithTools(['trivy'])('Trivy IaC on real trees (real Trivy, offline)', ()
         cpSync(path.join(FIXTURES_DIR, 'iac-basic'), root, { recursive: true });
         const { capture, out, keys, seconds } = await scanTree(root);
         expect(capture.status, capture.reason ?? '').toBe('ok');
-        expect(out.engines[0]?.version).toBe('checks 2.3.0');
+        expect(out.engines[0]?.version).toBe('checks 2.3.1');
         expect(out.warnings).toEqual([]);
         for (const file of [
           'terraform/main.tf',

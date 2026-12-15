@@ -668,7 +668,7 @@ describeWithTools(['trivy'])('Trivy on the deps-vulnerable fixture (real Trivy, 
     async () => {
       const { capture, out, keys } = await scanFixtureWith(trivyAnalyzer, 'deps-vulnerable', tmp());
       expect(capture.version).toBeNull();
-      expect(out.engines[0]?.version).toBe('0.74.0');
+      expect(out.engines[0]?.version).toBe('0.77.0');
       expect(out.engines[0]?.database).toEqual({
         name: 'trivy-db',
         updatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
