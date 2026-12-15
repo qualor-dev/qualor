@@ -303,7 +303,7 @@ pinned copy in `/opt/qualor/share/trivy-iac/policy/content`, so a scan never dow
 
 | Pin (`tools/analyzers/install.sh`) | Value                                                                 |
 | ---------------------------------- | --------------------------------------------------------------------- |
-| `TRIVY_CHECKS_VERSION`             | trivy-checks 2.3.0, the bundle Trivy 0.74.0 pulls as `trivy-checks:2` |
+| `TRIVY_CHECKS_VERSION`             | trivy-checks 2.3.1, the bundle Trivy 0.77.0 pulls as `trivy-checks:2` |
 | `TRIVY_CHECKS_DIGEST`              | SHA-256 of the bundle's OCI layer                                     |
 
 `tools/analyzers/filter-trivy-checks.sh` removes the Kubernetes cluster checks (id `KCV-…`) and

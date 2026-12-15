@@ -514,7 +514,7 @@ describe('analyzer toolchain (plan 1D)', () => {
       const steps = github.jobs[job]?.steps ?? [];
       // An exact JDK 17 (fix round 2), not whatever `17` resolves to on the day.
       const java = steps.find((s) => s.uses?.startsWith('actions/setup-java@') === true);
-      expect(String(java?.with?.['java-version']), job).toMatch(/^17\.\d+\.\d+\+\d+$/);
+      expect(String(java?.with?.['java-version']), job).toMatch(/^17\.\d+\.\d+(?:\.\d+)?\+\d+$/);
       expect(
         steps.some(
           (s) =>
@@ -1665,9 +1665,9 @@ describe('the VS Code extension in CI (0.18)', () => {
     expect(job?.['timeout-minutes']).toBe(90);
     const uses = steps('vscode').flatMap((s) => (s.uses === undefined ? [] : [s.uses]));
     const java = steps('vscode').find((s) => s.uses?.startsWith(JAVA));
-    expect(java?.with).toMatchObject({ 'java-version': '17.0.20+8' });
+    expect(java?.with).toMatchObject({ 'java-version': '17.0.21.1+2' });
     const go = steps('vscode').find((s) => s.uses?.startsWith(GO));
-    expect(go?.with).toMatchObject({ 'go-version': '1.27.1', cache: false });
+    expect(go?.with).toMatchObject({ 'go-version': '1.27.5', cache: false });
     expect(steps('vscode')[0]?.with).toMatchObject({ 'persist-credentials': false });
     expect(uses.some((u) => u.startsWith('pnpm/action-setup@'))).toBe(true);
     expect(runs('vscode').map((s) => [s.run, s.env])).toEqual([
@@ -1710,10 +1710,10 @@ describe('the VS Code extension in CI (0.18)', () => {
       'bun-version': '1.3.13',
     });
     expect(all.find((s) => s.uses?.startsWith(JAVA))?.with).toMatchObject({
-      'java-version': '17.0.20+8',
+      'java-version': '17.0.21.1+2',
     });
     expect(all.find((s) => s.uses?.startsWith(GO))?.with).toMatchObject({
-      'go-version': '1.27.1',
+      'go-version': '1.27.5',
       cache: false,
     });
     const download = all.find((s) => s.uses?.startsWith('actions/download-artifact@'));

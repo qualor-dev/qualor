@@ -96,8 +96,8 @@ describe('filter-trivy-checks.sh when grep itself fails', () => {
 });
 
 describe('the trivy-checks pins of install.sh', () => {
-  it('pins 2.3.0 by a 64-hex layer digest and filters before it installs', () => {
-    expect(installSh).toMatch(/^TRIVY_CHECKS_VERSION=2\.3\.0$/m);
+  it('pins 2.3.1 by a 64-hex layer digest and filters before it installs', () => {
+    expect(installSh).toMatch(/^TRIVY_CHECKS_VERSION=2\.3\.1$/m);
     expect(installSh).toMatch(/^TRIVY_CHECKS_DIGEST=sha256:[0-9a-f]{64}$/m);
     expect(installSh).toContain(
       'https://ghcr.io/v2/aquasecurity/trivy-checks/blobs/$TRIVY_CHECKS_DIGEST',

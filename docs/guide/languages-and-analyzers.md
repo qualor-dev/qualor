@@ -19,7 +19,7 @@ C#.
 | [Swift](#swift-swiftlint) | **SwiftLint** 0.65.1 (MIT), with your `.swiftlint.yml` or SwiftLint's default rules with a few adjustments | `.swift` files are in scope |
 | [PHP](#php-phpstan) | **PHPStan** 2.2 (MIT) at level 2, with Qualor's own configuration | `.php` files are in scope |
 | [Ruby](#ruby-rubocop) | **RuboCop** 1.91 (MIT), with Qualor's selection: RuboCop's Lint and Security cops | Ruby files are in scope (`.rb`, `.rake`, `.gemspec`, `.ru`, `Gemfile`, `Rakefile`) |
-| [Go](#go-staticcheck-go-vet-gosec) | **staticcheck** 2026.2.1 (MIT), **go vet** (Go 1.27.1) and **gosec** 2.29.0 (Apache-2.0, security), offline | `.go` files and a `go.mod` are in scope |
+| [Go](#go-staticcheck-go-vet-gosec) | **staticcheck** 2026.2.1 (MIT), **go vet** (Go 1.27.5) and **gosec** 2.29.0 (Apache-2.0, security), offline | `.go` files and a `go.mod` are in scope |
 | [Java](#java-pmd-spotbugs-and-findsecbugs) | **PMD 7** (source), **SpotBugs** (bytecode) with **FindSecBugs** 1.14.0 (LGPL-3.0, security) | `.java` files exist; SpotBugs also needs compiled classes |
 | [C#](#c) | **Roslyn** analyzers of the .NET SDK, **Roslynator** and **SonarAnalyzer.CSharp** (SonarQube-compatible rules) | your build runs between `qualor dotnet begin` and `end`, with `qualor/scanner-dotnet` |
 | [C](#c-and-c-cppcheck-clang-tidy) | **cppcheck** 2.22.0 (GPL-3.0-or-later); **clang-tidy** (yours, LLVM 14+, with a compile database) | `.c` or `.h` files exist |
@@ -475,7 +475,7 @@ Limits:
 ## Go (staticcheck, go vet, gosec)
 
 The `qualor/scanner` image runs three Go analyzers on every Go module in your repository (each
-`go.mod` and the `.go` files below it): **staticcheck** 2026.2.1, **go vet** of Go 1.27.1, and
+`go.mod` and the `.go` files below it): **staticcheck** 2026.2.1, **go vet** of Go 1.27.5, and
 **gosec** 2.29.0 for security.
 
 They type-check your code, so they need your dependencies, and Qualor never downloads them.
@@ -527,7 +527,7 @@ Qualor never runs anything the repository asks for:
 - cgo is switched off (`CGO_ENABLED=0`). Files that use cgo (`import "C"`) are left out, and a
   package that needs them is reported as not analysed.
 
-A module is skipped, with a log line, when its `go` line needs a newer Go than 1.27.1, when its
+A module is skipped, with a log line, when its `go` line needs a newer Go than 1.27.5, when its
 `replace` points at a directory outside the repository, or when it contains a symbolic link out of
 the repository.
 
@@ -938,8 +938,8 @@ LOW is low. A Terraform issue in a resource of the root module is identified by 
 
 ### Offline, with pinned checks
 
-The `qualor/scanner` image holds a pinned copy of Trivy's checks (trivy-checks 2.3.0). A scan
-downloads nothing, and the engine's version in the report is `checks 2.3.0`. The copy leaves out the
+The `qualor/scanner` image holds a pinned copy of Trivy's checks (trivy-checks 2.3.1). A scan
+downloads nothing, and the engine's version in the report is `checks 2.3.1`. The copy leaves out the
 Kubernetes cluster checks (ids `KCV-…`). The pass also never reads a `trivy.yaml` of your repository.
 
 Outside the image, the pass finds the checks in `QUALOR_TRIVY_CHECKS_DIR`: an absolute path outside

@@ -718,14 +718,14 @@
         "url": "https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/12.10/Saxon-HE-12.10-sources.jar"
       },
       "sha256": "967e316e399138d286941641826c5100d8d8400171d426a446fd36ca943b626b",
-      "pinnedAt": "the Saxon-HE-12.10.jar in the lib/ directories of SpotBugs 4.10.4 and PMD 7.27.0; Maven Central's .sha1 of this file matches",
+      "pinnedAt": "the Saxon-HE-12.10.jar in the lib/ directories of SpotBugs 4.10.4 and PMD 7.30.0; Maven Central's .sha1 of this file matches",
       "why": "SpotBugs and PMD ship the unmodified Saxon-HE jar, which is under the MPL-2.0; this is its source jar on Maven Central."
     },
     {
       "file": "rhino-1.7.15.1-sources.jar",
       "name": "Rhino (bundled by PMD)",
       "component": "pmd",
-      "componentVersion": "7.27.0",
+      "componentVersion": "7.30.0",
       "ref": "1.7.15.1",
       "licence": "MPL-2.0",
       "fetch": {
@@ -733,14 +733,14 @@
         "url": "https://repo1.maven.org/maven2/org/mozilla/rhino/1.7.15.1/rhino-1.7.15.1-sources.jar"
       },
       "sha256": "bb6c4b860ea690199b5da29789244eba2f82c4ced9e11ffa4f1b23e386161e94",
-      "pinnedAt": "the rhino-1.7.15.1.jar in PMD 7.27.0's lib/ directory; Maven Central's .sha1 of this file matches",
+      "pinnedAt": "the rhino-1.7.15.1.jar in PMD 7.30.0's lib/ directory; Maven Central's .sha1 of this file matches",
       "why": "PMD ships the unmodified Rhino jar, which is under the MPL-2.0; this is its source jar on Maven Central."
     },
     {
       "file": "jsr250-api-1.0-sources.jar",
       "name": "JSR-250 annotations API (bundled by PMD)",
       "component": "pmd",
-      "componentVersion": "7.27.0",
+      "componentVersion": "7.30.0",
       "ref": "1.0",
       "licence": "CDDL-1.0",
       "fetch": {
@@ -748,7 +748,7 @@
         "url": "https://repo1.maven.org/maven2/javax/annotation/jsr250-api/1.0/jsr250-api-1.0-sources.jar"
       },
       "sha256": "025c47d76c60199381be07012a0c5f9e74661aac5bd67f5aec847741c5b7f838",
-      "pinnedAt": "the jsr250-api-1.0.jar in PMD 7.27.0's lib/ directory; Maven Central's .sha1 of this file matches",
+      "pinnedAt": "the jsr250-api-1.0.jar in PMD 7.30.0's lib/ directory; Maven Central's .sha1 of this file matches",
       "why": "PMD ships the unmodified jsr250-api jar, which is under the CDDL-1.0; this is its source jar on Maven Central."
     },
     {
@@ -806,55 +806,55 @@
       "why": "The runtime of the qualor binary. Its build scripts pin the WebKit and TinyCC commits above, carry the TinyCC patch and tie them into the runtime."
     },
     {
-      "file": "OpenJDK17U-jdk-sources_17.0.20_8.tar.gz",
+      "file": "OpenJDK17U-jdk-sources_17.0.21.1_2.tar.gz",
       "name": "Eclipse Temurin 17 (the JRE)",
       "component": "temurin",
-      "componentVersion": "17.0.20+8",
-      "ref": "jdk-17.0.20+8",
+      "componentVersion": "17.0.21.1+2",
+      "ref": "jdk-17.0.21.1+2",
       "licence": "GPL-2.0-only WITH Classpath-exception-2.0, and the licences of its bundled parts (legal/ in the JRE)",
       "fetch": {
         "type": "https",
-        "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.20%2B8/OpenJDK17U-jdk-sources_17.0.20_8.tar.gz"
+        "url": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk-sources_17.0.21.1_2.tar.gz"
       },
-      "sha256": "a9fadd969738666d59a241bc6fb01d0963154489d934ee387630dd4dca5e8f54",
-      "pinnedAt": "the eclipse-temurin:17.0.20_8-jre-noble base of deploy/scanner/Dockerfile; Adoptium's own .sha256.txt for this asset has the same digest",
+      "sha256": "8f1f079f28e006318c4f79f0736dbc1300cb4a07f8b7e3ff4d8efc3ef914ea73",
+      "pinnedAt": "the eclipse-temurin:17.0.21.1_2-jre-noble base of deploy/scanner/Dockerfile; Adoptium's own .sha256.txt for this asset has the same digest",
       "why": "The scanner image copies the Temurin JRE from that image. Adoptium publishes this source archive with the release: the OpenJDK source the binaries were built from."
     },
     {
-      "file": "trivy-0.74.0-go-cyphar-filepath-securejoin-v0.6.1.zip",
+      "file": "trivy-0.77.0-go-cyphar-filepath-securejoin-v0.7.0.zip",
       "name": "Go module github.com/cyphar/filepath-securejoin (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
-      "ref": "v0.6.1",
+      "componentVersion": "0.77.0",
+      "ref": "v0.7.0",
       "licence": "BSD-3-Clause, with MPL-2.0 files (its pathrs-lite)",
       "fetch": {
         "type": "https",
-        "url": "https://proxy.golang.org/github.com/cyphar/filepath-securejoin/@v/v0.6.1.zip"
+        "url": "https://proxy.golang.org/github.com/cyphar/filepath-securejoin/@v/v0.7.0.zip"
       },
-      "sha256": "bb04848c968a45eb74ca7e9236d10579c4612b40cf5cd78203ee3f604b05f9e9",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "sha256": "601684f1d3cfc8391cbaf7e5973b0485db6a5037426d9cccf47935ca0a4d65dd",
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-aws-sdk-go-base-v2-v2.0.0-beta.72.zip",
+      "file": "trivy-0.77.0-go-hashicorp-aws-sdk-go-base-v2-v2.0.0-beta.74.zip",
       "name": "Go module github.com/hashicorp/aws-sdk-go-base/v2 (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
-      "ref": "v2.0.0-beta.72",
+      "componentVersion": "0.77.0",
+      "ref": "v2.0.0-beta.74",
       "licence": "MPL-2.0",
       "fetch": {
         "type": "https",
-        "url": "https://proxy.golang.org/github.com/hashicorp/aws-sdk-go-base/v2/@v/v2.0.0-beta.72.zip"
+        "url": "https://proxy.golang.org/github.com/hashicorp/aws-sdk-go-base/v2/@v/v2.0.0-beta.74.zip"
       },
-      "sha256": "333c0532fbe98f3911930257569ea9748f739831c2f05d2d7e799ed9f8e98879",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "sha256": "9ab3285b841d02ef0081bd3cb46f74a997dace10afab5222f44fd961465a69bc",
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-errwrap-v1.1.0.zip",
+      "file": "trivy-0.77.0-go-hashicorp-errwrap-v1.1.0.zip",
       "name": "Go module github.com/hashicorp/errwrap (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
+      "componentVersion": "0.77.0",
       "ref": "v1.1.0",
       "licence": "MPL-2.0",
       "fetch": {
@@ -862,14 +862,14 @@
         "url": "https://proxy.golang.org/github.com/hashicorp/errwrap/@v/v1.1.0.zip"
       },
       "sha256": "209ae99bc039443e28e4d6bb66517d1756d9468b7578d31f1b63a28103d8e18c",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-go-cleanhttp-v0.5.2.zip",
+      "file": "trivy-0.77.0-go-hashicorp-go-cleanhttp-v0.5.2.zip",
       "name": "Go module github.com/hashicorp/go-cleanhttp (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
+      "componentVersion": "0.77.0",
       "ref": "v0.5.2",
       "licence": "MPL-2.0",
       "fetch": {
@@ -877,29 +877,29 @@
         "url": "https://proxy.golang.org/github.com/hashicorp/go-cleanhttp/@v/v0.5.2.zip"
       },
       "sha256": "e9f3dcfcb33172ba499b4f8e888169252d7f1e072082182124a6e2053523f7df",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-go-getter-v1.8.6.zip",
+      "file": "trivy-0.77.0-go-hashicorp-go-getter-v1.8.10.zip",
       "name": "Go module github.com/hashicorp/go-getter (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
-      "ref": "v1.8.6",
+      "componentVersion": "0.77.0",
+      "ref": "v1.8.10",
       "licence": "MPL-2.0",
       "fetch": {
         "type": "https",
-        "url": "https://proxy.golang.org/github.com/hashicorp/go-getter/@v/v1.8.6.zip"
+        "url": "https://proxy.golang.org/github.com/hashicorp/go-getter/@v/v1.8.10.zip"
       },
-      "sha256": "668b2f495498b03ad6c89533c3ffc7348d59a13d4312fa1b941cadc8a2df286d",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "sha256": "93716f9ab75f888422e591809fb57401ab631947e14eba74cb27e488d19f634a",
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-go-multierror-v1.1.1.zip",
+      "file": "trivy-0.77.0-go-hashicorp-go-multierror-v1.1.1.zip",
       "name": "Go module github.com/hashicorp/go-multierror (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
+      "componentVersion": "0.77.0",
       "ref": "v1.1.1",
       "licence": "MPL-2.0",
       "fetch": {
@@ -907,44 +907,29 @@
         "url": "https://proxy.golang.org/github.com/hashicorp/go-multierror/@v/v1.1.1.zip"
       },
       "sha256": "972cd841ee51fdeac69c5a301e57f8ea27aebf15fddd7f621d5c240f28c3000c",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-go-retryablehttp-v0.7.8.zip",
-      "name": "Go module github.com/hashicorp/go-retryablehttp (compiled into Trivy)",
-      "component": "trivy",
-      "componentVersion": "0.74.0",
-      "ref": "v0.7.8",
-      "licence": "MPL-2.0",
-      "fetch": {
-        "type": "https",
-        "url": "https://proxy.golang.org/github.com/hashicorp/go-retryablehttp/@v/v0.7.8.zip"
-      },
-      "sha256": "9e2c175e4af37cdfeba28ed89250ad1fd691eda0fab167fafa9928222646b71e",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
-    },
-    {
-      "file": "trivy-0.74.0-go-hashicorp-go-uuid-v1.0.3.zip",
+      "file": "trivy-0.77.0-go-hashicorp-go-uuid-v1.0.4.zip",
       "name": "Go module github.com/hashicorp/go-uuid (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
-      "ref": "v1.0.3",
+      "componentVersion": "0.77.0",
+      "ref": "v1.0.4",
       "licence": "MPL-2.0",
       "fetch": {
         "type": "https",
-        "url": "https://proxy.golang.org/github.com/hashicorp/go-uuid/@v/v1.0.3.zip"
+        "url": "https://proxy.golang.org/github.com/hashicorp/go-uuid/@v/v1.0.4.zip"
       },
-      "sha256": "5e9dc2bb3785d69a65d287a4b3fa7e9f583a127e41c6a2fd095ac862fed71dad",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "sha256": "659ddef02fe428597d7bced5fbaa16de4c75a1a4c15e3ee194438dea6be7fb40",
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-go-version-v1.9.0.zip",
+      "file": "trivy-0.77.0-go-hashicorp-go-version-v1.9.0.zip",
       "name": "Go module github.com/hashicorp/go-version (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
+      "componentVersion": "0.77.0",
       "ref": "v1.9.0",
       "licence": "MPL-2.0",
       "fetch": {
@@ -952,14 +937,14 @@
         "url": "https://proxy.golang.org/github.com/hashicorp/go-version/@v/v1.9.0.zip"
       },
       "sha256": "b6c05489bf11a28c81cf38119782284c859d6c2d193b811d3f0117592eb31fcb",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-golang-lru-v2-v2.0.7.zip",
+      "file": "trivy-0.77.0-go-hashicorp-golang-lru-v2-v2.0.7.zip",
       "name": "Go module github.com/hashicorp/golang-lru/v2 (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
+      "componentVersion": "0.77.0",
       "ref": "v2.0.7",
       "licence": "MPL-2.0",
       "fetch": {
@@ -967,23 +952,23 @@
         "url": "https://proxy.golang.org/github.com/hashicorp/golang-lru/v2/@v/v2.0.7.zip"
       },
       "sha256": "2eb92ff13970bccd460efae14255bfc03bb51474da0137e477a60f95561acc30",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
-      "file": "trivy-0.74.0-go-hashicorp-hcl-v2-v2.24.0.zip",
+      "file": "trivy-0.77.0-go-hashicorp-hcl-v2-v2.25.0.zip",
       "name": "Go module github.com/hashicorp/hcl/v2 (compiled into Trivy)",
       "component": "trivy",
-      "componentVersion": "0.74.0",
-      "ref": "v2.24.0",
+      "componentVersion": "0.77.0",
+      "ref": "v2.25.0",
       "licence": "MPL-2.0",
       "fetch": {
         "type": "https",
-        "url": "https://proxy.golang.org/github.com/hashicorp/hcl/v2/@v/v2.24.0.zip"
+        "url": "https://proxy.golang.org/github.com/hashicorp/hcl/v2/@v/v2.25.0.zip"
       },
-      "sha256": "53fd4e96ac9c190e192759daf49b63397865214d337ab5f6dbf6e68c1b0f4810",
-      "pinnedAt": "the module list of the trivy 0.74.0 release binary (go version -m); its go.sum pins the same version",
-      "why": "The scanner image ships the upstream trivy 0.74.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
+      "sha256": "983c3197df7ce636127e4300c285782eaa0f70b55ae421c6885684c2321b85c2",
+      "pinnedAt": "the module list of the trivy 0.77.0 release binary (go version -m); its go.sum pins the same version",
+      "why": "The scanner image ships the upstream trivy 0.77.0 binary (Apache-2.0), a static Go program that compiles in this MPL-2.0 module; the module proxy's zip is the module's source at that version."
     },
     {
       "file": "gitleaks-8.30.1-go-hashicorp-errwrap-v1.1.0.zip",

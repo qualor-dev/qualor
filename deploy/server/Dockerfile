@@ -6,7 +6,7 @@
 #   docker build -f deploy/server/Dockerfile -t qualor/server:dev .
 # Every base image is pinned by version and digest (multi-arch index); bump both together.
 
-FROM node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384 AS build
+FROM node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS build
 WORKDIR /src
 RUN corepack enable
 # Manifests first, so the dependency layer is reused until the lockfile or a manifest changes.
@@ -43,9 +43,9 @@ RUN pnpm --filter @qualor/server build \
 # database listens on a Unix socket only), with the two extensions the migrations create. The
 # base has no shell, and initdb needs one, so the cluster is made here as a template the server
 # copies into its volume on first start.
-FROM node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384 AS postgres
-ARG PG_VERSION=18.6
-ARG PG_SHA256=555610c24d53e4316da5b7d3fc25c279d96856d5e0e23ee308c328c5fa881d9f
+FROM node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS postgres
+ARG PG_VERSION=18.7
+ARG PG_SHA256=441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd
 # bison and flex are build tools of this stage only (PostgreSQL 18 tarballs ship no generated parsers).
 RUN apt-get update   && apt-get install -y --no-install-recommends bison flex   && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL -o /tmp/postgresql.tar.bz2 "https://ftp.postgresql.org/pub/source/v${PG_VERSION}/postgresql-${PG_VERSION}.tar.bz2"   && echo "${PG_SHA256}  /tmp/postgresql.tar.bz2" | sha256sum -c -   && mkdir /tmp/pg   && tar -xjf /tmp/postgresql.tar.bz2 -C /tmp/pg --strip-components=1
@@ -62,7 +62,7 @@ RUN mv /tmp/template /opt/postgresql/template   && rm -f /opt/postgresql/templat
 # the server keeps in /var/cache/qualor/vulndb). The version and the SHA-256 of the release
 # archive are read from tools/analyzers/install.sh, the one place that pins them (also for the
 # scanner image). The directory is made here because the final stage has no shell.
-FROM node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384 AS trivy
+FROM node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS trivy
 ARG TARGETARCH
 COPY tools/analyzers/install.sh /tmp/install.sh
 RUN set -eu; \
@@ -83,7 +83,7 @@ RUN set -eu; \
 
 # Only the node binary is taken from here: the runtime is distroless (no shell, no package
 # manager), and its own Node 22 lags the engines floor of package.json.
-FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS node
+FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS node
 
 FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

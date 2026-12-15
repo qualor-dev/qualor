@@ -88,7 +88,7 @@ process, plus its own PostgreSQL 18, which it starts itself and keeps on the vol
 `/var/lib/qualor`. Set `DATABASE_URL` to use an external PostgreSQL 16 or later instead.
 
 - Distroless (`gcr.io/distroless/cc-debian12`, no shell, no package manager) with Node.js
-  22.23.4, PostgreSQL 18 and Trivy, about 640 MB; every base image is pinned by digest.
+  22.24.0, PostgreSQL 18 and Trivy, about 640 MB; every base image is pinned by digest.
 - Runs as the non-root user 65532. Nothing under `/app` is writable by it; its data is on the
   volume `/var/lib/qualor` (`QUALOR_DATA_DIR`).
 - Listens on port 8080 (`HOST=0.0.0.0`, `PORT=8080`) and serves the web UI from `/app/ui` on the
@@ -98,7 +98,7 @@ process, plus its own PostgreSQL 18, which it starts itself and keeps on the vol
   them once.
 - `GET /healthz` (liveness, the image's `HEALTHCHECK`) and `GET /readyz` (503 until the database
   answers within 2 s and the migrations are applied).
-- Trivy 0.74.0 runs the vulnerability re-checks, offline. The server unpacks its copy of the
+- Trivy 0.77.0 runs the vulnerability re-checks, offline. The server unpacks its copy of the
   vulnerability database into the volume `/var/cache/qualor/vulndb` (`QUALOR_VULNDB_DIR`): give it
   4 GiB.
 - No secret is baked into the image.

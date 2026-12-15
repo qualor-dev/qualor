@@ -131,7 +131,7 @@ Make the SBOM of the image you just pushed, then upload it. Use a project of its
 
 ```sh
 # Trivy
-docker run --rm -v "$PWD":/out aquasec/trivy:0.74.0 image \
+docker run --rm -v "$PWD":/out aquasec/trivy:0.77.0 image \
   --format cyclonedx --output /out/sbom.cdx.json "$IMAGE"
 
 # or Syft

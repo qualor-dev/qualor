@@ -12,8 +12,8 @@
 # database installable for as long as the cache lives, whatever upstream deletes.
 set -eu
 
-PMD_VERSION=7.27.0
-PMD_SHA256=4ae396ffaf2b0d3ef0b73a10b2925e77066f73d57a4ce9078c60e7302bcddec9
+PMD_VERSION=7.30.0
+PMD_SHA256=14fbf34dbcb51e895e27c33898cd6d7e9d028b1cc22ae23a5e8b100f7538446e
 SPOTBUGS_VERSION=4.10.4
 SPOTBUGS_SHA256=72bc0d4edd686e462c0f71f42a049b27bf4da6708797ff7b2b56dd202714b4e5
 OPENGREP_VERSION=1.30.0
@@ -28,21 +28,21 @@ GITLEAKS_VERSION=8.30.1
 GITLEAKS_SHA256_X64=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
 GITLEAKS_SHA256_ARM64=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
 # Trivy's checksums file was checked with cosign against the release workflow's identity
-# (https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.74.0).
-TRIVY_VERSION=0.74.0
-TRIVY_SHA256_X64=2ae6fe3ee734b7fdf11335663e18c75ea12dccc76062f09f164a3b0f8be4371a
-TRIVY_SHA256_ARM64=b94ce1976bbf3c15b514b605ee88be7c6d94a29be2302847ff01cb794d47aad5
+# (https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.77.0).
+TRIVY_VERSION=0.77.0
+TRIVY_SHA256_X64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+TRIVY_SHA256_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
 # ghcr.io/aquasecurity/trivy-db:2, the db.tar.gz layer (schema 2) of the snapshot built at
 # TRIVY_DB_CREATED; architecture-independent.
-TRIVY_DB_DIGEST=sha256:7d0ae3ee84ece1ecae274d9ac146c7241ae483c981f68aeb3f4953f6c2fbc6b0
-TRIVY_DB_CREATED=2026-09-25T06:43:29Z
-# ghcr.io/aquasecurity/trivy-checks:2.3.0, the bundle layer (media type
-# application/vnd.cncf.openpolicyagent.layer.v1.tar+gzip) that Trivy 0.74.0 pulls as
+TRIVY_DB_DIGEST=sha256:d7057b10ccb4a243dd72d23f1524e879abf8b4f28e981ee2a8baf2ef7ee72dab
+TRIVY_DB_CREATED=2026-12-15T07:46:05Z
+# ghcr.io/aquasecurity/trivy-checks:2.3.1, the bundle layer (media type
+# application/vnd.cncf.openpolicyagent.layer.v1.tar+gzip) that Trivy 0.77.0 pulls as
 # trivy-checks:2, the misconfiguration checks of the `trivy-iac` engine (0.16 IaC). The tags 2
-# and 2.3.0 carried this same layer when it was pinned; architecture-independent.
+# and 2.3.1 carried this same layer when it was pinned; architecture-independent.
 # filter-trivy-checks.sh removes the KCV checks and specs/ after the unpack (Q-L180).
-TRIVY_CHECKS_VERSION=2.3.0
-TRIVY_CHECKS_DIGEST=sha256:4bf8ba41d342b378e63707561806d7784373ddd6cc04fdaf085ec7f38a19ec9d
+TRIVY_CHECKS_VERSION=2.3.1
+TRIVY_CHECKS_DIGEST=sha256:dcd18f01c06facd064fcb5fc124da29e6724fc0d98aea5d781502e46ebbe076a
 # Ruff (plan 8C), the Python linter of the `ruff` engine: the upstream release binary for
 # glibc, checked against the release's sha256.sum (the same as GitHub's asset digests of the
 # immutable release 0.16.9). RUFF_VERSION must equal RUFF_VERSION in

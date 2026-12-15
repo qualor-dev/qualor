@@ -2,7 +2,7 @@
 # A local image only, never pushed:
 #   docker build -t qualor-release-tools:local tools/release
 # Pinned by version and digest (multi-arch index), the same base as tools/analyzers/Dockerfile.
-FROM node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384
+FROM node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
 COPY install-tools.sh /tmp/install-tools.sh
 RUN sh /tmp/install-tools.sh && rm /tmp/install-tools.sh
 # The container runs with a read-only root and a tmpfs /tmp: every tool keeps its state there.

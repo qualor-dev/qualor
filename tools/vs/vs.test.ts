@@ -214,18 +214,18 @@ function fakeVsVsix(runtimeZip: Buffer, edit?: (files: Map<string, Buffer>) => v
 }
 
 describe('tools/vs/targets.ts pinned upstream dependencies & naming', () => {
-  it('pins real official SHA-256 digests for Node 22.23.4, cosign 3.1.3, Sign CLI, and VSSDK', () => {
+  it('pins real official SHA-256 digests for Node 22.24.0, cosign 3.1.3, Sign CLI, and VSSDK', () => {
     const installToolsSh = readFileSync('tools/release/install-tools.sh', 'utf8');
     const cosignPin = /^COSIGN_VERSION=(.+)$/m.exec(installToolsSh)?.[1];
     expect(COSIGN_WIN_X64.version).toBe(cosignPin);
     expect(COSIGN_WIN_X64.sha256).toBe(
       '9fe59be0eca1271873ce019061335eb1ac419b7059202e797828467ddabe33be',
     );
-    expect(NODE_WIN_X64.version).toBe('22.23.4');
+    expect(NODE_WIN_X64.version).toBe('22.24.0');
     expect(NODE_WIN_X64.sha256).toBe(
-      'cbc74b5e0982c9dbb41525fd8fb5dcd32fbee237863f7829072f4639a1ce5f20',
+      '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366',
     );
-    expect(NODE_WIN_X64.url).toBe('https://nodejs.org/dist/v22.23.4/node-v22.23.4-win-x64.zip');
+    expect(NODE_WIN_X64.url).toBe('https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip');
     expect(SIGN_CLI.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(VSSDK_BUILD_TOOLS.sha256).toMatch(/^[0-9a-f]{64}$/);
   });

@@ -127,7 +127,7 @@ describe('database modes (release.md §6.2)', () => {
     const objects = render(['ci/bundled-values.yaml']);
     const pg = find(objects, 'StatefulSet', 'qualor-postgres');
     expect(pg.spec?.template?.spec.containers[0]?.image).toBe(
-      'postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873',
+      'postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58',
     );
     find(objects, 'Service', 'qualor-postgres');
     find(objects, 'Secret', 'qualor-postgres');
@@ -505,7 +505,7 @@ describe('email (E1 spec)', () => {
 describe('fix wave: the bundled PostgreSQL (release.md §6.2, §6.4)', () => {
   const objects = render(['ci/bundled-values.yaml']);
   const pgImage =
-    'postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873';
+    'postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58';
 
   it('governs the StatefulSet with a headless Service', () => {
     const svc = find(objects, 'Service', 'qualor-postgres');

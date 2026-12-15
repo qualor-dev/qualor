@@ -115,7 +115,6 @@ describe('the pinned source manifest of the scanner image (rulings L1 and L2)', 
       'github.com/hashicorp/go-cleanhttp',
       'github.com/hashicorp/go-getter',
       'github.com/hashicorp/go-multierror',
-      'github.com/hashicorp/go-retryablehttp',
       'github.com/hashicorp/go-uuid',
       'github.com/hashicorp/go-version',
       'github.com/hashicorp/golang-lru/v2',
@@ -129,7 +128,7 @@ describe('the pinned source manifest of the scanner image (rulings L1 and L2)', 
           /^https:\/\/proxy\.golang\.org\/github\.com\/[^@]+\/@v\/v[\w.-]+\.zip$/,
         ),
       });
-      expect(e.componentVersion, e.file).toBe('0.74.0');
+      expect(e.componentVersion, e.file).toBe('0.77.0');
     }
   });
 
@@ -217,10 +216,10 @@ describe('the pinned source manifest of the scanner image (rulings L1 and L2)', 
 
   it('uses Adoptium’s published source archive of the exact Temurin build', () => {
     const jdk = byName('Eclipse Temurin 17 (the JRE)');
-    expect(jdk?.ref).toBe('jdk-17.0.20+8');
+    expect(jdk?.ref).toBe('jdk-17.0.21.1+2');
     expect(jdk?.fetch).toEqual({
       type: 'https',
-      url: 'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.20%2B8/OpenJDK17U-jdk-sources_17.0.20_8.tar.gz',
+      url: 'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk-sources_17.0.21.1_2.tar.gz',
     });
   });
 });
@@ -229,11 +228,11 @@ describe('consistency with the shipped versions', () => {
   it('reads the versions the image ships: install.sh, the CLI build and the JRE base', () => {
     expect(installedVersion(installSh, 'OPENGREP')).toBe('1.30.0');
     expect(installedVersion(installSh, 'SPOTBUGS')).toBe('4.10.4');
-    expect(installedVersion(installSh, 'TRIVY')).toBe('0.74.0');
+    expect(installedVersion(installSh, 'TRIVY')).toBe('0.77.0');
     expect(installedVersion(installSh, 'SONARJS')).toBe('2.0.4');
     expect(installedVersion(installDotnetSh, 'SONARANALYZER')).toBe('9.32.0.97167');
     expect(bunVersionOf(readFileSync('cli/scripts/targets.ts', 'utf8'))).toBe('1.3.13');
-    expect(temurinVersionOf(readFileSync('deploy/scanner/Dockerfile', 'utf8'))).toBe('17.0.20+8');
+    expect(temurinVersionOf(readFileSync('deploy/scanner/Dockerfile', 'utf8'))).toBe('17.0.21.1+2');
     const detektVersion = /^DETEKT_VERSION=(\S+)$/m.exec(installSh)?.[1];
     expect(detektVersion).toMatch(/^\d+\.\d+\.\d+$/);
     expect(installedVersion(installSh, 'DETEKT')).toBe(detektVersion);
@@ -250,10 +249,10 @@ describe('consistency with the shipped versions', () => {
     expect(pinnedVersions()).toEqual({
       opengrep: '1.30.0',
       spotbugs: '4.10.4',
-      pmd: '7.27.0',
+      pmd: '7.30.0',
       bun: '1.3.13',
-      temurin: '17.0.20+8',
-      trivy: '0.74.0',
+      temurin: '17.0.21.1+2',
+      trivy: '0.77.0',
       gitleaks: '8.30.1',
       'sonar-dotnet': '9.32.0.97167',
       sonarjs: '2.0.4',
@@ -300,10 +299,10 @@ describe('consistency with the shipped versions', () => {
     expect(versionProblems(manifest, pins).join('\n')).toContain('opengrep 1.31.0');
     const bumps = [
       { spotbugs: '4.10.5' },
-      { pmd: '7.28.0' },
+      { pmd: '7.31.0' },
       { bun: '1.3.14' },
-      { temurin: '17.0.21+9' },
-      { trivy: '0.75.0' },
+      { temurin: '17.0.22+1' },
+      { trivy: '0.78.0' },
       { gitleaks: '8.30.2' },
       { 'sonar-dotnet': '9.33.0.0' },
       { sonarjs: '2.0.5' },
@@ -501,7 +500,7 @@ describe('the notices (rulings L1 and L2)', () => {
   it('names the pinned trivy-checks bundle, its MIT text and the CIS line (0.16 IaC, Q-L180)', () => {
     const notice = readFileSync('deploy/scanner/NOTICE.md', 'utf8');
     const flat = notice.replace(/\s+/g, ' ');
-    expect(flat).toContain('trivy-checks 2.3.0');
+    expect(flat).toContain('trivy-checks 2.3.1');
     for (const pin of ['TRIVY_CHECKS_VERSION', 'TRIVY_CHECKS_DIGEST']) {
       const value = new RegExp(`^${pin}=(\\S+)$`, 'm').exec(installSh)?.[1] ?? pin;
       expect(flat, `${pin} of install.sh`).toContain(value);

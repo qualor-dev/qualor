@@ -6,13 +6,13 @@
 # 10 SDKs and Roslynator from install-dotnet.sh (plan 2D), Qualor's sonarjs pass in
 # /opt/qualor/sonarjs (plan 8A/8B) and Qualor's HTML and CSS linters in /opt/qualor/weblint
 # (stylelint and HTMLHint, plan 8D), and Qualor's Ruby pass in /opt/qualor/rubocop (plan 9B).
-# Also Go 1.27.1, staticcheck and gosec, and Qualor's Go runner from install-go.sh (plan 9C).
+# Also Go 1.27.5, staticcheck and gosec, and Qualor's Go runner from install-go.sh (plan 9C).
 # And cppcheck built from source by install-cppcheck.sh (plan 9D), and clang-tidy 22.1.8 (tests
 # only; never in qualor/scanner) from install-clang-tidy.sh (plan 9D), and Qualor's security rules
 # pack (plan 6B-1).
 #   docker build -t qualor-analyzers tools/analyzers
 # Pinned by version and digest (multi-arch index); bump both together.
-FROM node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384
+FROM node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31
 RUN apt-get update \
   && apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip php8.2-cli \
   && rm -rf /var/lib/apt/lists/*

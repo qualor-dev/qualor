@@ -21,27 +21,27 @@ table names another place.
 | Ruby (the rubocop engine's runtime)                                                   | 4.0.7                                          | Ruby's licence, used under its BSD-2-Clause option (`RUBY-BSDL.txt`; `RUBY-COPYING.txt`; `RUBY-LEGAL.txt` lists the parts under other permissive licences)                                     | https://www.ruby-lang.org/                                                                            |
 | RuboCop and the gems it runs on                                                       | 1.91.0                                         | MIT; json and racc: Ruby's licence or BSD-2-Clause (`RUBOCOP-DEPENDENCIES.txt`)                                                                                                                | https://github.com/rubocop/rubocop/tree/v1.91.0                                                       |
 | Ruby's MIT default gems (prism, syntax_suggest, bundler, psych, …)                    | those of Ruby 4.0.7                            | MIT, each with its own licence text (`RUBOCOP-DEPENDENCIES.txt`); the other default gems: Ruby's licence (`RUBY-BSDL.txt`)                                                                     | https://github.com/ruby/prism                                                                         |
-| Go (the go command and toolchain of the staticcheck, govet and gosec engines)         | 1.27.1                                         | BSD-3-Clause with Google's patent grant (`GO-LICENSE.txt`); its vendored packages carry their own licence files in `/opt/qualor/lib/go/src` (BSD-3-Clause; github.com/google/pprof Apache-2.0) | https://go.dev/dl/                                                                                    |
+| Go (the go command and toolchain of the staticcheck, govet and gosec engines)         | 1.27.5                                         | BSD-3-Clause with Google's patent grant (`GO-LICENSE.txt`); its vendored packages carry their own licence files in `/opt/qualor/lib/go/src` (BSD-3-Clause; github.com/google/pprof Apache-2.0) | https://go.dev/dl/                                                                                    |
 | staticcheck (the staticcheck engine, Go)                                              | 2026.2.1                                       | MIT (`STATICCHECK-LICENSE.txt`, with its LICENSE-THIRD-PARTY)                                                                                                                                  | https://github.com/dominikh/go-tools/tree/2026.2.1                                                    |
 | gosec (the gosec engine, Go)                                                          | 2.29.0                                         | Apache-2.0 (`GOSEC-LICENSE.txt`); the modules linked into it: `GOSEC-THIRD-PARTY.txt`                                                                                                          | https://github.com/securego/gosec/tree/v2.29.0                                                        |
 | cppcheck (the cppcheck engine, C and C++)                                             | 2.22.0                                         | GPL-3.0-or-later (`CPPCHECK-LICENSE.txt`, with the simplecpp 0BSD, tinyxml2 zlib and picojson BSD-2-Clause licences of what it compiles in)                                                    | https://github.com/cppcheck-opensource/cppcheck/tree/2.22.0                                           |
-| PMD                                                                                   | 7.27.0                                         | BSD-style, with Apache-2.0 parts (`PMD-LICENSE.txt`); its bundled libraries: see below                                                                                                         | https://github.com/pmd/pmd/tree/pmd_releases/7.27.0                                                   |
+| PMD                                                                                   | 7.30.0                                         | BSD-style, with Apache-2.0 parts (`PMD-LICENSE.txt`); its bundled libraries: see below                                                                                                         | https://github.com/pmd/pmd/tree/pmd_releases/7.30.0                                                   |
 | Gitleaks                                                                              | 8.30.1                                         | MIT (`GITLEAKS-LICENSE.txt`); its MPL-2.0 Go modules: see below                                                                                                                                | https://github.com/gitleaks/gitleaks/tree/v8.30.1                                                     |
-| Trivy                                                                                 | 0.74.0                                         | Apache-2.0 (`TRIVY-LICENSE.txt`, `TRIVY-NOTICE.txt`); its MPL-2.0 Go modules: see below                                                                                                        | https://github.com/aquasecurity/trivy/tree/v0.74.0                                                    |
+| Trivy                                                                                 | 0.77.0                                         | Apache-2.0 (`TRIVY-LICENSE.txt`, `TRIVY-NOTICE.txt`); its MPL-2.0 Go modules: see below                                                                                                        | https://github.com/aquasecurity/trivy/tree/v0.77.0                                                    |
 | Trivy vulnerability database (a filtered snapshot: library packages only)             | see `/opt/qualor/share/trivy/db/metadata.json` | each source's own terms: see below                                                                                                                                                             | https://github.com/aquasecurity/trivy-db                                                              |
-| trivy-checks 2.3.0 (a filtered bundle: the checks of the `trivy-iac` engine)          | 2.3.0 (`/opt/qualor/share/trivy-iac/version`)  | MIT (text below)                                                                                                                                                                               | https://github.com/aquasecurity/trivy-checks                                                          |
+| trivy-checks 2.3.1 (a filtered bundle: the checks of the `trivy-iac` engine)          | 2.3.1 (`/opt/qualor/share/trivy-iac/version`)  | MIT (text below)                                                                                                                                                                               | https://github.com/aquasecurity/trivy-checks                                                          |
 | eslint-plugin-sonarjs (Qualor's own `sonarjs` pass)                                   | 2.0.4                                          | LGPL-3.0 (`ESLINT-PLUGIN-SONARJS-LICENSE.txt`); its npm dependency tree, axe-core (MPL-2.0) included: see below (`SONARJS-DEPENDENCIES.txt`)                                                   | https://github.com/SonarSource/SonarJS/tree/273825f98b35b29b409fbf4f89efce075c651d96                  |
 | ast-grep (the code quality rules of the Qualor rules pack)                            | 0.51.3                                         | MIT (`AST-GREP-LICENSE`); the Rust crates it compiles in: see below (`AST-GREP-DEPENDENCIES.txt`)                                                                                              | https://github.com/ast-grep/ast-grep/tree/0.51.3                                                      |
 | Ruff (the ruff engine)                                                                | 0.16.9                                         | MIT (`RUFF-LICENSE.txt`, which also carries the licences of the projects Ruff derives from); the Rust crates it compiles in: see below (`RUFF-DEPENDENCIES.txt`)                               | https://github.com/astral-sh/ruff/tree/0.16.9                                                         |
 | stylelint and HTMLHint (Qualor's HTML and CSS linters, `/opt/qualor/weblint`)         | 17.15.0 and 1.9.2                              | MIT; their npm dependency tree (MIT, ISC, BSD, MIT-0, BlueOak-1.0.0, CC0-1.0, Python-2.0): see below (`WEBLINT-DEPENDENCIES.txt`)                                                              | https://github.com/stylelint/stylelint/tree/17.15.0, https://github.com/htmlhint/HTMLHint/tree/v1.9.2 |
-| Eclipse Temurin JRE                                                                   | 17.0.20+8                                      | GPL-2.0 with the Classpath Exception (`/opt/java/openjdk/legal/`)                                                                                                                              | `qualor/scanner-sources`                                                                              |
-| Node.js                                                                               | 22.23.4                                        | MIT and bundled licences (`NODE-LICENSE.txt`)                                                                                                                                                  | https://github.com/nodejs/node/tree/v22.23.4                                                          |
-| npm, Corepack and Yarn (from the Node.js image)                                       | 10.9.9, 0.36.0, 1.22.22                        | Artistic-2.0, MIT, BSD-2-Clause (the `LICENSE` in each package's directory)                                                                                                                    | https://github.com/nodejs/docker-node                                                                 |
+| Eclipse Temurin JRE                                                                   | 17.0.21.1+2                                    | GPL-2.0 with the Classpath Exception (`/opt/java/openjdk/legal/`)                                                                                                                              | `qualor/scanner-sources`                                                                              |
+| Node.js                                                                               | 22.24.0                                        | MIT and bundled licences (`NODE-LICENSE.txt`)                                                                                                                                                  | https://github.com/nodejs/node/tree/v22.24.0                                                          |
+| npm, Corepack and Yarn (from the Node.js image)                                       | 10.9.9, 0.37.0, 1.22.22                        | Artistic-2.0, MIT, BSD-2-Clause (the `LICENSE` in each package's directory)                                                                                                                    | https://github.com/nodejs/docker-node                                                                 |
 | Bun runtime (inside the `qualor` binary)                                              | 1.3.13                                         | MIT; it links JavaScriptCore/WebKit (LGPL-2), tinycc (LGPL-2.1) and others (`BUN-LICENSE.txt`)                                                                                                 | https://github.com/oven-sh/bun/tree/bun-v1.3.13                                                       |
 | npm packages inside the `qualor` binary (below)                                       | as locked                                      | MIT, ISC, BSD-3-Clause, Apache-2.0 OR BSD-2-Clause (`qualor/npm/<package>@<version>/`; saxes: `SAXES-LICENSE.txt`; tree-sitter-c-sharp, tree-sitter-kotlin: see below)                         | https://www.npmjs.com/                                                                                |
 | SPDX License List identifiers (`spdx-ids.json`, in the Qualor packages)               | 3.29.0                                         | CC0-1.0                                                                                                                                                                                        | https://github.com/spdx/license-list-data                                                             |
 | Debian packages (git, ca-certificates, php8.2-cli, libyaml-0-2, python3, base system) | bookworm                                       | per package, `/usr/share/doc/*/copyright`                                                                                                                                                      | `qualor/scanner-sources` (`debian/`)                                                                  |
-| .NET SDK (software only in `qualor/scanner-dotnet`)                                   | 8.0.427 and 10.0.403                           | MIT (`DOTNET-LICENSE.txt`, identical for both versions); their own third-party notices, per version: `DOTNET-8.0.427-ThirdPartyNotices.txt`, `DOTNET-10.0.403-ThirdPartyNotices.txt`           | https://github.com/dotnet/sdk                                                                         |
+| .NET SDK (software only in `qualor/scanner-dotnet`)                                   | 8.0.428 and 10.0.405                           | MIT (`DOTNET-LICENSE.txt`, identical for both versions); their own third-party notices, per version: `DOTNET-8.0.428-ThirdPartyNotices.txt`, `DOTNET-10.0.405-ThirdPartyNotices.txt`           | https://github.com/dotnet/sdk                                                                         |
 | Roslynator.Analyzers (software only in `qualor/scanner-dotnet`)                       | 5.0.0                                          | Apache-2.0, Josef Pihrt and contributors (`ROSLYNATOR-LICENSE.txt`)                                                                                                                            | https://github.com/dotnet/roslynator/tree/v5.0.0                                                      |
 | SonarAnalyzer.CSharp (software only in `qualor/scanner-dotnet`)                       | 9.32.0.97167                                   | LGPL-3.0 (`SONARANALYZER-CSHARP-LICENSE.txt`)                                                                                                                                                  | https://github.com/SonarSource/sonar-dotnet/tree/9.32.0.97167                                         |
 
@@ -53,12 +53,12 @@ themselves.
 Qualor's security rules are a separate pack of OpenGrep rules, installed unmodified from a release pinned by SHA-256 (`tools/analyzers/install-qualor-rules.sh`; releases at https://github.com/qualor-dev/qualor-rules/releases). They are licensed under the PolyForm Shield License 1.0.0, not under the MIT licence of the Qualor CLI: you may use, change and share them for any purpose except providing a product that competes with Qualor or with the rules, and anyone you give a copy to must also get the licence terms.
 
 PMD's distribution bundles third-party Java libraries under their own licences. Its CycloneDX
-SBOM, `/opt/qualor/lib/pmd-bin-7.27.0/sbom/pmd-7.27.0-cyclonedx.json` (and `.xml`), lists every one
+SBOM, `/opt/qualor/lib/pmd-bin-7.30.0/sbom/pmd-7.30.0-cyclonedx.json` (and `.xml`), lists every one
 with its version and licence. Besides Apache-2.0, MIT and BSD-2/3-Clause libraries these are:
-Saxon-HE 12.10 and Rhino 1.7.15.1 (MPL-2.0), jsr250-api 1.0 (CDDL-1.0), jline 3.21.0 and the
-Scalameta parsers 4.17.3 (`parsers`, `trees`, `common`, `io`; BSD-4-Clause), and JNA 5.12.1
-(LGPL-2.1-or-later or Apache-2.0, at the recipient's choice). They are PMD's unmodified jars in
-`/opt/qualor/lib/pmd-bin-7.27.0/lib/`. The source code of the MPL-2.0 and CDDL-1.0 libraries is
+Saxon-HE 12.10 and Rhino 1.7.15.1 (MPL-2.0), jsr250-api 1.0 (CDDL-1.0), jline 3.29.0
+(`jline-terminal`, `jline-native`) and the Scalameta parsers 4.17.4 (`parsers`, `trees`, `trees2`,
+`common`, `common2`, `io`; BSD-4-Clause), and JNA 5.12.1 (LGPL-2.1-or-later or Apache-2.0, at the
+recipient's choice). They are PMD's unmodified jars in `/opt/qualor/lib/pmd-bin-7.30.0/lib/`. The source code of the MPL-2.0 and CDDL-1.0 libraries is
 available from Maven Central, as the `-sources.jar` next to each jar:
 https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/12.10/,
 https://repo1.maven.org/maven2/org/mozilla/rhino/1.7.15.1/ and
@@ -110,19 +110,19 @@ under MPL-2.0 and have their source in `qualor/scanner-sources`: hashicorp's `er
 `go-multierror` 1.1.1, `go-version` 1.7.0, `golang-lru/v2` 2.0.7 and `hcl` 1.0.0; the rest is MIT,
 BSD, Apache-2.0 or CC0-1.0.
 
-The Trivy binary is a statically linked upstream build (Go 1.26). Of the 375 Go modules it
-compiles in (`go version -m /opt/qualor/bin/trivy` lists them), eleven are under MPL-2.0 and have
-their source in `qualor/scanner-sources`: hashicorp's `aws-sdk-go-base/v2` v2.0.0-beta.72,
-`errwrap` 1.1.0, `go-cleanhttp` 0.5.2, `go-getter` 1.8.6, `go-multierror` 1.1.1,
-`go-retryablehttp` 0.7.8, `go-uuid` 1.0.3, `go-version` 1.9.0, `golang-lru/v2` 2.0.7 and
-`hcl/v2` 2.24.0, and `cyphar/filepath-securejoin` 0.6.1 (BSD-3-Clause with MPL-2.0 files).
-`spdx/tools-golang` is Apache-2.0 or GPL-2.0-or-later at the recipient's choice, taken as
-Apache-2.0; the rest is Apache-2.0, MIT, BSD or ISC.
+The Trivy binary is a statically linked upstream build (Go 1.27). Of the 378 Go modules it
+compiles in (`go version -m /opt/qualor/bin/trivy` lists them), ten are under MPL-2.0 and have
+their source in `qualor/scanner-sources`: hashicorp's `aws-sdk-go-base/v2` v2.0.0-beta.74,
+`errwrap` 1.1.0, `go-cleanhttp` 0.5.2, `go-getter` 1.8.10, `go-multierror` 1.1.1,
+`go-uuid` 1.0.4, `go-version` 1.9.0, `golang-lru/v2` 2.0.7 and `hcl/v2` 2.25.0, and
+`cyphar/filepath-securejoin` 0.7.0 (BSD-3-Clause with MPL-2.0 files). `spdx/tools-golang` is
+Apache-2.0 or GPL-2.0-or-later at the recipient's choice, taken as Apache-2.0; the rest is
+Apache-2.0, MIT, BSD or ISC.
 
-trivy-checks 2.3.0 (`/opt/qualor/share/trivy-iac/`) is the set of misconfiguration checks that
+trivy-checks 2.3.1 (`/opt/qualor/share/trivy-iac/`) is the set of misconfiguration checks that
 Trivy runs for the `trivy-iac` engine: the layer
-`sha256:4bf8ba41d342b378e63707561806d7784373ddd6cc04fdaf085ec7f38a19ec9d` of
-`ghcr.io/aquasecurity/trivy-checks:2.3.0` (`TRIVY_CHECKS_VERSION` and `TRIVY_CHECKS_DIGEST` in
+`sha256:dcd18f01c06facd064fcb5fc124da29e6724fc0d98aea5d781502e46ebbe076a` of
+`ghcr.io/aquasecurity/trivy-checks:2.3.1` (`TRIVY_CHECKS_VERSION` and `TRIVY_CHECKS_DIGEST` in
 `tools/analyzers/install.sh`). Qualor modified the bundle when it built this image
 (`tools/analyzers/filter-trivy-checks.sh`): it removed the Kubernetes cluster checks (the ones
 with an id that starts with `KCV-`) and the `specs/` directory. Everything else is as upstream.
@@ -157,8 +157,8 @@ SOFTWARE.
 
 Trivy's vulnerability database (`/opt/qualor/share/trivy/db/`) is a filtered snapshot of
 `ghcr.io/aquasecurity/trivy-db:2`: the layer
-`sha256:7d0ae3ee84ece1ecae274d9ac146c7241ae483c981f68aeb3f4953f6c2fbc6b0` of
-2026-09-25T06:43:29Z (`TRIVY_DB_DIGEST` and `TRIVY_DB_CREATED` in `tools/analyzers/install.sh`).
+`sha256:d7057b10ccb4a243dd72d23f1524e879abf8b4f28e981ee2a8baf2ef7ee72dab` of
+2026-12-15T07:46:05Z (`TRIVY_DB_DIGEST` and `TRIVY_DB_CREATED` in `tools/analyzers/install.sh`).
 Aqua Security builds the database from public advisories. Qualor modified the snapshot when it
 built this image (`tools/analyzers/filter-trivy-db.sh`):
 
@@ -328,7 +328,7 @@ Roslynator and SonarAnalyzer.CSharp themselves only in `qualor/scanner-dotnet`:
 
 | Component            | Version              | Licence                                                                                                                                                                                                                                                                                                                              | Source                                                        |
 | -------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| .NET SDK             | 8.0.427 and 10.0.403 | MIT (`DOTNET-LICENSE.txt`, Microsoft, identical for both versions); their own third-party notices, per version (see below): `DOTNET-8.0.427-ThirdPartyNotices.txt`, `DOTNET-10.0.403-ThirdPartyNotices.txt`                                                                                                                          | https://github.com/dotnet/sdk                                 |
+| .NET SDK             | 8.0.428 and 10.0.405 | MIT (`DOTNET-LICENSE.txt`, Microsoft, identical for both versions); their own third-party notices, per version (see below): `DOTNET-8.0.428-ThirdPartyNotices.txt`, `DOTNET-10.0.405-ThirdPartyNotices.txt`                                                                                                                          | https://github.com/dotnet/sdk                                 |
 | Roslynator.Analyzers | 5.0.0                | Apache-2.0, Josef Pihrt and contributors (`ROSLYNATOR-LICENSE.txt`)                                                                                                                                                                                                                                                                  | https://github.com/dotnet/roslynator/tree/v5.0.0              |
 | SonarAnalyzer.CSharp | 9.32.0.97167         | LGPL-3.0 (`SONARANALYZER-CSHARP-LICENSE.txt`), the last release before the SONAR Source-Available License; its bundled third-party code (Google.Protobuf, BSD-3-Clause; StyleCop Lightup, MIT; Roslyn, Apache-2.0) under the package's own notices, `SONARANALYZER-CSHARP-THIRD-PARTY-NOTICES.txt` (only in `qualor/scanner-dotnet`) | https://github.com/SonarSource/sonar-dotnet/tree/9.32.0.97167 |
 
@@ -376,13 +376,13 @@ files attached to the Qualor release page of the same tag:
   source tree of its tag's commit, without its integration-test harness;
 - cppcheck 2.22.0 (GPL-3.0-or-later), built in the image: its tag archive, with the simplecpp
   (0BSD), tinyxml2 (zlib) and picojson (BSD-2-Clause) sources it compiles in;
-- the eleven MPL-2.0 Go modules compiled into Trivy 0.74.0 and the five compiled into Gitleaks
+- the ten MPL-2.0 Go modules compiled into Trivy 0.77.0 and the five compiled into Gitleaks
   8.30.1: each module's source zip from the Go module proxy (`proxy.golang.org`) at the version the
   binary names;
 - the MPL-2.0 and CDDL-1.0 Java libraries SpotBugs and PMD bundle: Saxon-HE 12.10, Rhino 1.7.15.1
   and jsr250-api 1.0 (their `-sources.jar` from Maven Central);
-- the Eclipse Temurin JRE 17.0.20+8 (GPL-2.0 with the Classpath Exception): the source archive
-  Adoptium publishes with that release, `OpenJDK17U-jdk-sources_17.0.20_8.tar.gz`;
+- the Eclipse Temurin JRE 17.0.21.1+2 (GPL-2.0 with the Classpath Exception): the source archive
+  Adoptium publishes with that release, `OpenJDK17U-jdk-sources_17.0.21.1_2.tar.gz`;
 - JavaScriptCore/WebKit (LGPL-2.0 and BSD) inside the Bun runtime of the `qualor` binary: Bun's
   fork `oven-sh/WebKit` at commit `4d5e75ebd84a14edbc7ae264245dcd77fe597c10`, the one Bun 1.3.13
   pins (`WEBKIT_VERSION` in its `scripts/build/deps/webkit.ts`), without its test suites,
@@ -411,4 +411,4 @@ issue in the Qualor repository (https://github.com/qualor-dev/qualor) or write t
 listed there. Upstream copies:
 https://github.com/opengrep/opengrep/tree/v1.30.0, https://github.com/spotbugs/spotbugs/tree/4.10.4,
 https://github.com/oven-sh/bun/tree/bun-v1.3.13, https://github.com/adoptium/jdk17u (tag
-`jdk-17.0.20+8`), https://sources.debian.org/ and https://snapshot.debian.org/.
+`jdk-17.0.21.1+2`), https://sources.debian.org/ and https://snapshot.debian.org/.

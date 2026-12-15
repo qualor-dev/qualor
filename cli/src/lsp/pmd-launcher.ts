@@ -6,11 +6,11 @@ import { JAVA_MIN_FEATURE, parseJavaFeature, type Found } from './toolchains';
 
 export const PMD_MAIN_CLASS = 'net.sourceforge.pmd.cli.PmdCli';
 
-/** The jars of `pmd-dist-7.27.0-bin.zip`'s `lib/` that the Java rules need (no other language). */
+/** The jars of `pmd-dist-7.30.0-bin.zip`'s `lib/` that the Java rules need (no other language). */
 export const PMD_EDITOR_JARS: readonly string[] = [
-  'pmd-cli-7.27.0.jar',
-  'pmd-core-7.27.0.jar',
-  'pmd-java-7.27.0.jar',
+  'pmd-cli-7.30.0.jar',
+  'pmd-core-7.30.0.jar',
+  'pmd-java-7.30.0.jar',
   'slf4j-api-1.7.36.jar',
   'slf4j-simple-1.7.36.jar',
   'jul-to-slf4j-1.7.36.jar',
@@ -18,15 +18,16 @@ export const PMD_EDITOR_JARS: readonly string[] = [
   'Saxon-HE-12.10.jar',
   'xmlresolver-5.3.3.jar',
   'xmlresolver-5.3.3-data.jar',
-  'commons-lang3-3.20.0.jar',
-  'asm-9.10.1.jar',
-  'gson-2.14.0.jar',
+  'commons-lang3-3.22.0.jar',
+  'asm-9.11.1.jar',
+  'gson-2.15.0.jar',
   'checker-qual-3.55.1.jar',
   'pcollections-4.0.2.jar',
   'nice-xml-messages-3.1.jar',
   'picocli-4.7.7.jar',
-  'progressbar-0.9.5.jar',
-  'jline-3.21.0.jar',
+  'progressbar-0.10.2.jar',
+  'jline-terminal-3.29.0.jar',
+  'jline-native-3.29.0.jar',
 ];
 
 const NO_LIB = 'pmd/lib is not in the engines directory';

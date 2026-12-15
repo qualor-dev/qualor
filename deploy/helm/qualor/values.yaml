@@ -28,8 +28,8 @@ database:
     # Pinned by digest; the chart refuses to render the bundled PostgreSQL without one.
     image:
       repository: postgres
-      tag: 18.6-alpine
-      digest: sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+      tag: 18.7-alpine
+      digest: sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
     # A Secret with the key POSTGRES_PASSWORD (hex: it goes into a URL), or the password itself.
     existingSecret: ''
     password: ''

@@ -92,7 +92,7 @@ The image is about 2.7 GB, and every base image is pinned by digest.
 
 | Tool                       | Version                                                                             | For                                                  |
 | -------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| PMD                        | 7.27.0                                                                              | Java                                                 |
+| PMD                        | 7.30.0                                                                              | Java                                                 |
 | SpotBugs with FindSecBugs  | 4.10.4, 1.14.0                                                                      | Java bytecode, security rules                        |
 | detekt                     | 1.23.8                                                                              | Kotlin                                               |
 | SwiftLint                  | 0.65.1 (static Linux build)                                                         | Swift                                                |
@@ -100,17 +100,17 @@ The image is about 2.7 GB, and every base image is pinned by digest.
 | ast-grep                   | 0.51.3                                                                              | Qualor's code quality rules                          |
 | PHPStan                    | 2.2.16, on Debian's PHP 8.2                                                         | PHP                                                  |
 | RuboCop                    | RuboCop 1.91.0 on Ruby 4.0.7                                                        | Ruby                                                 |
-| staticcheck, go vet, gosec | 2026.2.1, Go 1.27.1, 2.29.0                                                         | Go, offline                                          |
+| staticcheck, go vet, gosec | 2026.2.1, Go 1.27.5, 2.29.0                                                         | Go, offline                                          |
 | cppcheck                   | 2.22.0 (built from source)                                                          | C, C++                                               |
 | eslint-plugin-sonarjs      | 2.0.4, on Qualor's own ESLint 9                                                     | SonarQube-compatible JavaScript and TypeScript rules |
 | stylelint, HTMLHint        | 17.15, 1.9.2                                                                        | CSS, SCSS, HTML                                      |
 | OpenGrep                   | 1.30.0                                                                              | Qualor's security rules and your own rule files      |
 | Gitleaks                   | 8.30.1                                                                              | secrets                                              |
-| Trivy                      | 0.74.0, with a snapshot of its vulnerability database, filtered to library packages | dependencies                                         |
+| Trivy                      | 0.77.0, with a snapshot of its vulnerability database, filtered to library packages | dependencies                                         |
 | qualor-rules               | 2026.12.2                                                                           | Qualor's security and code quality rules             |
 
-The project's own ESLint runs on the bundled Node.js 22.23.4 (with npm and corepack). PMD, SpotBugs
-and detekt run on the Eclipse Temurin JRE 17.0.20+8. git is configured with `safe.directory '*'`,
+The project's own ESLint runs on the bundled Node.js 22.24.0 (with npm and corepack). PMD, SpotBugs
+and detekt run on the Eclipse Temurin JRE 17.0.21.1+2. git is configured with `safe.directory '*'`,
 since CI runners check out as another user. Trivy never downloads its database itself: the scan
 takes it from a Qualor server 0.15 or later, and uses the snapshot in the image otherwise. Not
 included: clang-tidy (scan in the job that built your project to use your own), the C#

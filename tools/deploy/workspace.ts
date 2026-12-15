@@ -14,7 +14,7 @@ import { must, REPO_ROOT, run, SCANNER_IMAGE, type RunResult } from './stack';
 
 /** The same Node 22 image the Dockerfiles build with (pinned by digest). */
 export const NODE_IMAGE =
-  'node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384';
+  'node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31';
 /**
  * On every container and volume the deploy scripts create outside compose, so the CI jobs can
  * remove what a cancelled run leaves behind (compose labels the stacks itself).

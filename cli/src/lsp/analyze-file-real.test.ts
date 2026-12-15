@@ -615,7 +615,7 @@ describe.skipIf(sonarjsPass() === null)(
 );
 
 /** The PMD distribution the editor's jars are copied from: QUALOR_TEST_PMD_HOME, else install.sh's. */
-const PMD_HOME = process.env['QUALOR_TEST_PMD_HOME'] || '/opt/qualor/lib/pmd-bin-7.27.0';
+const PMD_HOME = process.env['QUALOR_TEST_PMD_HOME'] || '/opt/qualor/lib/pmd-bin-7.30.0';
 
 /**
  * What the editor's PMD and Go engines need and this host lacks: a Java 17 or newer, a supported

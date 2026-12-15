@@ -33,13 +33,13 @@ export const VS_VSIX_SIZE_WARNING = 15 * 1024 * 1024;
 
 /**
  * Official Node.js 22 LTS Windows x64 archive (matches `deploy/scanner/Dockerfile` & `deploy/server/Dockerfile`).
- * SHA-256 verified from https://nodejs.org/dist/v22.23.4/SHASUMS256.txt (`node-v22.23.4-win-x64.zip`).
+ * SHA-256 verified from https://nodejs.org/dist/v22.24.0/SHASUMS256.txt (`node-v22.24.0-win-x64.zip`).
  */
 export const NODE_WIN_X64 = {
-  version: '22.23.4',
-  url: 'https://nodejs.org/dist/v22.23.4/node-v22.23.4-win-x64.zip',
-  sha256: 'cbc74b5e0982c9dbb41525fd8fb5dcd32fbee237863f7829072f4639a1ce5f20',
-  member: 'node-v22.23.4-win-x64/node.exe',
+  version: '22.24.0',
+  url: 'https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip',
+  sha256: '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366',
+  member: 'node-v22.24.0-win-x64/node.exe',
 } as const;
 
 /**

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import table from '../../rules/go-rules.json' with { type: 'json' };
 import type { IssueKind, ReportQuality, Severity } from '../report/taxonomy';
 
-export const GO_VERSION = '1.27.1';
+export const GO_VERSION = '1.27.5';
 /** The oldest `go` the Go engines run with (staticcheck 2026.2 supports the two newest Go releases). */
 export const GO_MIN_VERSION = '1.26';
 export const STATICCHECK_VERSION = '2026.2.1';

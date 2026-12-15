@@ -11,14 +11,14 @@
 # tools/analyzers/install-rubocop.sh) and what they need to run:
 # Node.js (to run a project's own ESLint), an exact Temurin JRE 17 (PMD, SpotBugs, detekt), git and
 # Debian's PHP 8.2 CLI (PHPStan) and Python 3 (cppcheck's addons).
-# Also Go 1.27.1 (trimmed, `/opt/qualor/lib/go`, `go` on PATH), staticcheck and gosec, and Qualor's
+# Also Go 1.27.5 (trimmed, `/opt/qualor/lib/go`, `go` on PATH), staticcheck and gosec, and Qualor's
 # Go runner in /opt/qualor/go (tools/analyzers/install-go.sh, plan 9C).
 # Also Qualor's own security rules (the qualor-rules pack, source-available, in /opt/qualor/rules/qualor).
 # Build from the repository root:
 #   docker build -f deploy/scanner/Dockerfile -t qualor/scanner:dev .
 # Every base image is pinned by version and digest (multi-arch index); bump both together.
 
-FROM node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384 AS cli
+FROM node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS cli
 ARG TARGETARCH
 WORKDIR /src
 RUN corepack enable && npm install -g bun@1.3.13
@@ -55,7 +55,7 @@ RUN pnpm --filter "@qualor/cli..." licenses list --prod --json > /tmp/npm-licens
 # it, and `go get` checks what it adds against the Go checksum database. Keep GITLEAKS_VERSION equal
 # to tools/analyzers/install.sh's (tools/deploy/images.test.ts checks), and drop this stage for
 # install.sh's release binary once a release is built with a fixed Go.
-FROM golang:1.27.1-bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195 AS gitleaks
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gitleaks
 ARG GITLEAKS_VERSION=8.30.1
 ARG GITLEAKS_SOURCE_SHA256=e90fb266d75837e75894c778bf594ab8e2787f12dce5a62651f21b893eaf9abb
 ARG GITLEAKS_GO_UPGRADES="golang.org/x/crypto@v0.57.0 golang.org/x/text@v0.42.0"
@@ -80,7 +80,7 @@ RUN curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 7 --ret
 # delivers the archives go.sum names. Keep the versions equal to tools/analyzers/install-go.sh's
 # (tools/deploy/images.test.ts checks; the RUN checks the built versions), and drop this stage for
 # install-go.sh's release binaries once a release links fixed modules.
-FROM golang:1.27.1-bookworm@sha256:69a7b9788769bec032d238959b61854e9ae87f57be9029ec04e9885fabf99195 AS gotools
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gotools
 ARG STATICCHECK_VERSION=2026.2.1
 ARG GOSEC_VERSION=2.29.0
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS="-trimpath -mod=readonly"
@@ -100,7 +100,7 @@ WORKDIR /src/go-tools/trivy-db-filter
 RUN go test ./... \
   && go build -ldflags "-s -w" -o /out/trivy-db-filter .
 
-FROM node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384 AS tools
+FROM node:22.24.0-bookworm@sha256:a9d1a8d55c021ed343f07bf360b214da01a663c00e1ea1ab925e64b296611a31 AS tools
 RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
 COPY tools/analyzers/install.sh tools/analyzers/filter-trivy-checks.sh tools/analyzers/install-sonarjs.sh /tmp/
 RUN sh /tmp/install.sh
@@ -154,9 +154,9 @@ COPY tools/analyzers/install-qualor-rules.sh /tmp/
 COPY tools/analyzers/qualor-rules/ /tmp/qualor-rules/
 RUN QUALOR_RULES_REQUIRED="$QUALOR_RULES_REQUIRED" sh /tmp/install-qualor-rules.sh && rm -rf /tmp/qualor-rules /tmp/install-qualor-rules.sh
 
-FROM eclipse-temurin:17.0.20_8-jre-noble@sha256:39d618b8fda3408cfe792db2b666c0e3db8ea4ae263ab4d0c3805933e5355f45 AS jre
+FROM eclipse-temurin:17.0.21.1_2-jre-noble@sha256:115348f555cbf3025f5e4815e942538d642038a74976b6236cd6130f3b039004 AS jre
 
-FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
+FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates php8.2-cli libyaml-0-2 python3 \
   && rm -rf /var/lib/apt/lists/* \

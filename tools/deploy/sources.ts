@@ -242,7 +242,9 @@ export function bunVersionOf(targetsTs: string): string {
 
 /** The scanner's `eclipse-temurin:<version>_<build>-jre…` base, as `<version>+<build>`. */
 export function temurinVersionOf(dockerfile: string): string {
-  const m = /^FROM eclipse-temurin:(\d+\.\d+\.\d+)_(\d+)-jre\S*@sha256:/m.exec(dockerfile);
+  const m = /^FROM eclipse-temurin:(\d+\.\d+\.\d+(?:\.\d+)?)_(\d+)-jre\S*@sha256:/m.exec(
+    dockerfile,
+  );
   if (!m?.[1] || !m[2]) throw new Error('deploy/scanner/Dockerfile has no eclipse-temurin stage');
   return `${m[1]}+${m[2]}`;
 }
