@@ -387,7 +387,7 @@ export const ALLOWED_TEST_KEYS: readonly AllowedKey[] = Object.freeze([
  * Task 10 review M-1: tracked files larger than this are not read by the scan. None may exist
  * unless it is listed in LARGE_FILES_NOT_SCANNED with a reason; the scan's test fails otherwise.
  */
-export const SCAN_SIZE_LIMIT = 2 * 1024 * 1024;
+export const SCAN_SIZE_LIMIT = 3 * 1024 * 1024;
 export const LARGE_FILES_NOT_SCANNED: readonly { path: string; reason: string }[] = Object.freeze([
   {
     path: 'cli/grammars/tree-sitter-swift.wasm',

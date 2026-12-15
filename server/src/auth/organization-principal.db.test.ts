@@ -189,7 +189,7 @@ describe('OrganizationPrincipal, access guards, facts, and project helpers', () 
       revision: 'e'.repeat(40),
       analysisDate: new Date('2026-12-10T00:00:00Z'),
       baselineStatus: 'first_analysis' as const,
-      scannerVersion: '0.20.0',
+      scannerVersion: '0.0.0-test',
     };
     const [anA] = await t.db
       .insert(analyses)
@@ -891,7 +891,7 @@ describe('OrganizationPrincipal, access guards, facts, and project helpers', () 
           revision: 'f'.repeat(40),
           analysisDate: new Date('2026-12-10T02:00:00Z'),
           baselineStatus: 'first_analysis',
-          scannerVersion: '0.20.0',
+          scannerVersion: '0.0.0-test',
         })
         .returning();
       await writeLlmSettings(t.db, {

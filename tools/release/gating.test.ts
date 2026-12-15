@@ -921,7 +921,18 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
   /** Every way a tracked file could push, log in or upload (shell text and argv arrays). */
   /** A quote of any kind: a template literal can hold an argument too. */
   const Q = '[`\'"]';
-  const UPLOADS: [string, RegExp][] = [
+  type UploadRule = [string, RegExp, ((file: string, text: string) => boolean)?];
+  /**
+   * Files where `{ offline: ... }` can control Cosign's Rekor transparency-log upload:
+   * anything under `tools/release/` or any file referencing Cosign signing helpers / options.
+   */
+  const COSIGN_REF =
+    /\b(?:signBlobArgs|signImageArgs|attestArgs|verifyImageArgs|verifyAttestationArgs|RegistryOptions|REKOR_FOR_REAL_RELEASES)\b|\/release\/cosign\b/;
+  const isRekorScope = (file: string, text: string): boolean =>
+    file.startsWith('tools/release/') || COSIGN_REF.test(text);
+  const matchesUpload = ([, pattern, appliesTo]: UploadRule, file: string, text: string): boolean =>
+    (!appliesTo || appliesTo(file, text)) && pattern.test(text);
+  const UPLOADS: UploadRule[] = [
     ['docker push', /\bdocker\s+(?:image\s+)?push\b/],
     ['docker login', /\bdocker\s+login\b/],
     ['helm push', /\bhelm\s+push\b/],
@@ -993,9 +1004,11 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     ],
     ['a cosign upload builder', /(?<!function\s)\b(?:signImageArgs|attestArgs)\(/],
     // Only the literal `offline: true` keeps Rekor off; any other value or a shorthand may not.
+    // Scoped to release tools and Cosign callers so unrelated CLI `--offline` flags do not trip it.
     [
       'a Rekor upload',
       /(?:^|[{,])\s*offline:\s*(?!true\b|boolean\b)[^\s,}]|\{[^{}\n]*\boffline\s*[,}]/m,
+      isRekorScope,
     ],
   ];
   /** The two modules that may upload. */
@@ -1061,8 +1074,9 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       if (UPLOADERS.includes(f)) continue;
       const exempt = ARGV_ONLY_TESTS[f] ?? EXTENSION_PUBLISHERS[f] ?? [];
       const text = code(f, read(f));
-      for (const [what, pattern] of UPLOADS) {
-        if (!exempt.includes(what) && pattern.test(text)) found.push(`${f}: ${what}`);
+      for (const rule of UPLOADS) {
+        const [what] = rule;
+        if (!exempt.includes(what) && matchesUpload(rule, f, text)) found.push(`${f}: ${what}`);
       }
     }
     expect(found).toEqual([]);
@@ -1075,8 +1089,10 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       }
     }
     // The two uploaders really are where the uploads are.
-    expect(UPLOADS.some(([, p]) => p.test(code(UPLOADERS[0]!, read(UPLOADERS[0]!))))).toBe(true);
-    expect(UPLOADS.some(([, p]) => p.test(code(UPLOADERS[1]!, read(UPLOADERS[1]!))))).toBe(true);
+    const uploader0Text = code(UPLOADERS[0]!, read(UPLOADERS[0]!));
+    const uploader1Text = code(UPLOADERS[1]!, read(UPLOADERS[1]!));
+    expect(UPLOADS.some((rule) => matchesUpload(rule, UPLOADERS[0]!, uploader0Text))).toBe(true);
+    expect(UPLOADS.some((rule) => matchesUpload(rule, UPLOADERS[1]!, uploader1Text))).toBe(true);
   });
 
   it('lets extensions.ts publish with vsce, ovsx and tfx, and nothing unpublish anywhere', () => {
@@ -1164,7 +1180,7 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       'VsixPublisher.exe publish -payload a.vsix -personalAccessToken secret',
     ]) {
       expect(
-        UPLOADS.some(([, p]) => p.test(sample)),
+        UPLOADS.some((rule) => matchesUpload(rule, 'src/example.ts', sample)),
         sample,
       ).toBe(true);
     }
@@ -1203,9 +1219,32 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
       "toolScript('ovsx')",
     ]) {
       expect(
-        UPLOADS.some(([, p]) => p.test(sample)),
+        UPLOADS.some((rule) => matchesUpload(rule, 'tools/release/example.ts', sample)),
         sample,
       ).toBe(false);
     }
+    // `a Rekor upload` ignores unrelated `offline` flags outside release/Cosign modules,
+    // while still catching `offline` in `tools/release/` or any file referencing Cosign options.
+    const rekorRule = UPLOADS.find(([what]) => what === 'a Rekor upload')!;
+    expect(matchesUpload(rekorRule, 'cli/src/args.ts', 'const opts = { offline: false };')).toBe(
+      false,
+    );
+    expect(matchesUpload(rekorRule, 'cli/src/check/run.ts', 'return { offline };')).toBe(false);
+    expect(
+      matchesUpload(rekorRule, 'cli/src/other.ts', 'signBlobArgs(k, f, b, { offline: false })'),
+    ).toBe(true);
+    expect(
+      matchesUpload(
+        rekorRule,
+        'cli/src/other.ts',
+        'const opts: RegistryOptions = { offline: false };',
+      ),
+    ).toBe(true);
+    expect(
+      matchesUpload(rekorRule, 'tools/release/helper.ts', 'const opts = { offline: false };'),
+    ).toBe(true);
+    expect(
+      matchesUpload(rekorRule, 'tools/release/helper.ts', 'const opts = { offline: true };'),
+    ).toBe(false);
   });
 });
