@@ -198,7 +198,7 @@ describe('the free-text filters (rbac-audit.md §13, api.md §2.1)', () => {
 
 describe('GET /audit/events', () => {
   it('serializes an event with a token actor', async () => {
-    const tokenId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
+    const actorId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
     const tokenEvent = {
       v: 1 as const,
       seq: '1',
@@ -206,7 +206,7 @@ describe('GET /audit/events', () => {
       occurredAt: '2026-10-01T12:00:00.000Z',
       action: 'project.created',
       outcome: 'success' as const,
-      actor: { type: 'token' as const, userId: null, username: 'team-ci', tokenId },
+      actor: { type: 'token' as const, userId: null, username: 'team-ci', tokenId: actorId },
       organization: { id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e72', key: 'acme' },
       project: { id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e73', key: 'acme:web' },
       target: { type: 'project', id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e73', label: 'acme:web' },

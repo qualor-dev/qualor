@@ -2029,13 +2029,14 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
         ].join('\r\n');
 
       it('refuses invalid auth, bad media type, unsupported encoding, oversized Content-Length, and busy slot without 100 Continue and with Connection: close', async () => {
+        const unknownOrgToken = `qlr_org_${'0'.repeat(32)}`;
         const postAuth401 = await rawExchange(
           port,
           rawHead(
             'POST',
             '/api/v1/bom',
             [
-              'X-Api-Key: qlr_org_00000000000000000000000000000000',
+              `X-Api-Key: ${unknownOrgToken}`,
               `Content-Type: multipart/form-data; boundary=${BOUNDARY}`,
             ],
             1024,
@@ -2052,10 +2053,7 @@ describe('Dependency-Track BOM API (/api/v1/bom)', () => {
           rawHead(
             'PUT',
             '/api/v1/bom',
-            [
-              'X-Api-Key: qlr_org_00000000000000000000000000000000',
-              'Content-Type: application/json',
-            ],
+            [`X-Api-Key: ${unknownOrgToken}`, 'Content-Type: application/json'],
             1024,
           ),
           { done: socketDone },

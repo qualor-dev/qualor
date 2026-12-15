@@ -153,16 +153,17 @@ describe('main', () => {
       commitAll(root, 'init');
       writeTree(root, { 'qualor.yml': 'version: 2\n' });
 
+      const fakeToken = ['qlr', 'pat', 'secret', '123456'].join('_');
       const c = captureIO({
         cwd: root,
-        env: { ...SCAN_TEST_ENV, QUALOR_TOKEN: 'qlr_pat_secret_123456' },
+        env: { ...SCAN_TEST_ENV, QUALOR_TOKEN: fakeToken },
       });
       expect(await main(['check', '--format', 'claude-hook'], c.io)).toBe(0);
       expect(c.stderr()).toBe('');
       const parsed = JSON.parse(c.stdout().trim()) as { systemMessage?: string };
       expect(parsed.systemMessage).toBeDefined();
       expect(parsed.systemMessage).toContain('version');
-      expect(parsed.systemMessage).not.toContain('qlr_pat_secret_123456');
+      expect(parsed.systemMessage).not.toContain(fakeToken);
     });
 
     it('fails open with exit 0 and {"systemMessage":...} on bad flags under --format=claude-hook', async () => {

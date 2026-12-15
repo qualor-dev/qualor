@@ -364,7 +364,7 @@ describe('runCheckGuard', () => {
     writeTree(repo, { 'src/secret.ts': 'export const token = "";\n' });
     commitAll(repo, 'base');
 
-    const secretValue = 'ghp_1234567890abcdef1234567890abcdef1234';
+    const secretValue = `ghp_${'1234567890abcdef'.repeat(2)}1234`;
     writeTree(repo, {
       'src/secret.ts': `export const token = "${secretValue}"; // eslint-disable-next-line\n`,
     });

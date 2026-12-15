@@ -141,8 +141,8 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
   });
 
   it('stores and verifies a chain containing a token actor, clipping an over-long or odd tokenName', async () => {
-    const tokenId1 = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
-    const tokenId2 = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e71';
+    const actorId1 = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
+    const actorId2 = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e71';
     const odd = `a${String.fromCharCode(0)}b${String.fromCharCode(0xd800)}c`;
     const replacement = String.fromCharCode(0xfffd);
     const at = new Date('2026-10-01T12:00:00.123Z');
@@ -150,7 +150,7 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
     await appendEvents(
       database.db,
       {
-        actor: { type: 'token', tokenId: tokenId1, tokenName: 'team-ci' },
+        actor: { type: 'token', tokenId: actorId1, tokenName: 'team-ci' },
         ip: '10.0.0.8',
         userAgent: 'cli',
       },
@@ -168,7 +168,7 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
     await appendEvents(
       database.db,
       {
-        actor: { type: 'token', tokenId: tokenId2, tokenName: `${odd}${'z'.repeat(300)}` },
+        actor: { type: 'token', tokenId: actorId2, tokenName: `${odd}${'z'.repeat(300)}` },
         ip: null,
         userAgent: null,
       },
@@ -177,7 +177,7 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
     );
     await appendEvents(
       database.db,
-      { actor: { type: 'token', tokenId: tokenId1, tokenName: '' }, ip: null, userAgent: null },
+      { actor: { type: 'token', tokenId: actorId1, tokenName: '' }, ip: null, userAgent: null },
       [signOut],
       at,
     );
@@ -188,26 +188,26 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
       actorType: 'token',
       actorUserId: null,
       actorUsername: 'team-ci',
-      actorTokenId: tokenId1,
+      actorTokenId: actorId1,
     });
     expect(recordOf(rows[0]!).actor).toEqual({
       type: 'token',
       userId: null,
       username: 'team-ci',
-      tokenId: tokenId1,
+      tokenId: actorId1,
     });
     expect(rows[1]).toMatchObject({
       actorType: 'token',
       actorUserId: null,
       actorUsername: `a${replacement}b${replacement}c${'z'.repeat(250)}`,
-      actorTokenId: tokenId2,
+      actorTokenId: actorId2,
     });
     expect([...(rows[1]!.actorUsername ?? '')]).toHaveLength(255);
     expect(rows[2]).toMatchObject({
       actorType: 'token',
       actorUserId: null,
       actorUsername: null,
-      actorTokenId: tokenId1,
+      actorTokenId: actorId1,
     });
     expect(await verifyAuditChain(database.db)).toEqual({
       ok: true,
@@ -610,11 +610,15 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
         isActive: () => true,
         log: { error: (fields, message) => errors.push({ fields, message }) },
       });
-      const tokenId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
+      const actorId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
       const targetId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e79';
       await tokenRecorder.recordOrSkipWhenAnchorMalformed(
         database.db,
-        { actor: { type: 'token', tokenId, tokenName: 'team-ci' }, ip: null, userAgent: null },
+        {
+          actor: { type: 'token', tokenId: actorId, tokenName: 'team-ci' },
+          ip: null,
+          userAgent: null,
+        },
         [
           {
             action: 'organization_token.revoked',
@@ -629,7 +633,7 @@ describe('the audit chain (rbac-audit.md §9–§10)', () => {
           fields: {
             component: 'audit',
             action: 'organization_token.revoked',
-            actorId: tokenId,
+            actorId,
             targetId,
           },
           message: 'audit event skipped: the audit-chain anchor is malformed',

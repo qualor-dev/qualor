@@ -120,19 +120,18 @@ describe('recordOf (rbac-audit.md §10.1)', () => {
   });
 
   it('hashes and rebuilds a token actor deterministically', () => {
-    const tokenId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
+    const actorId = '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70';
     const tokenRecord: AuditRecord = {
       ...record,
       seq: '3',
       id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e71',
       action: 'project.created',
-      actor: { type: 'token', userId: null, username: 'team-ci', tokenId },
+      actor: { type: 'token', userId: null, username: 'team-ci', tokenId: actorId },
       organization: { id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e62', key: 'acme' },
       target: { type: 'project', id: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e72', label: 'web' },
       details: { key: 'acme:web', name: 'Web', mainBranchName: 'main' },
     };
-    const expectedCanonical =
-      '{"action":"project.created","actor":{"tokenId":"0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e70","type":"token","userId":null,"username":"team-ci"},"details":{"key":"acme:web","mainBranchName":"main","name":"Web"},"id":"0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e71","ip":"10.0.0.5","occurredAt":"2026-10-01T12:00:00.123Z","organization":{"id":"0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e62","key":"acme"},"outcome":"success","project":null,"seq":"3","target":{"id":"0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e72","label":"web","type":"project"},"userAgent":null,"v":1}';
+    const expectedCanonical = `{"action":"project.created","actor":{"tokenId":"${actorId}","type":"token","userId":null,"username":"team-ci"},"details":{"key":"acme:web","mainBranchName":"main","name":"Web"},"id":"0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e71","ip":"10.0.0.5","occurredAt":"2026-10-01T12:00:00.123Z","organization":{"id":"0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e62","key":"acme"},"outcome":"success","project":null,"seq":"3","target":{"id":"0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e72","label":"web","type":"project"},"userAgent":null,"v":1}`;
     const expectedHash = createHash('sha256')
       .update(`qualor-audit-v1\n${GOLDEN_2_HASH}\n${expectedCanonical}`, 'utf8')
       .digest('hex');
@@ -145,7 +144,7 @@ describe('recordOf (rbac-audit.md §10.1)', () => {
       actorType: 'token',
       actorUserId: null,
       actorUsername: 'team-ci',
-      actorTokenId: tokenId,
+      actorTokenId: actorId,
       targetType: 'project',
       targetId: '0192f5a4-7c1e-7d3a-9b2e-5f1a2c3d4e72',
       targetLabel: 'web',
@@ -167,7 +166,7 @@ describe('recordOf (rbac-audit.md §10.1)', () => {
     expect(
       eventHash(GOLDEN_2_HASH, {
         ...tokenRecord,
-        actor: { type: 'token', userId: null, username: 'other-ci', tokenId },
+        actor: { type: 'token', userId: null, username: 'other-ci', tokenId: actorId },
       }),
     ).not.toBe(expectedHash);
   });

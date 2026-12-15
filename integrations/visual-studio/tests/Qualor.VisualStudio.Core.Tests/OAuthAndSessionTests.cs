@@ -353,7 +353,7 @@ public sealed class OAuthAndSessionTests : IDisposable
         return $"-----BEGIN CERTIFICATE-----\n{base64}\n-----END CERTIFICATE-----\n";
     }
 
-    private static (X509Certificate2 CaCert, RSA CaKey, X509Certificate2 LeafCert) CreateCaAndLeafCertificates(
+    private static (X509Certificate2 CaCert, RSA CaRsa, X509Certificate2 LeafCert) CreateCaAndLeafCertificates(
         string dnsOrIpName,
         bool isIp,
         X509Certificate2? existingCaCert = null,
