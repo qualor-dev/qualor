@@ -2619,7 +2619,7 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         }
 
         var v = typeof(QualorExtensionService).Assembly.GetName().Version;
-        return v is null ? "0.19.0" : v.ToString(3);
+        return v is null ? "0.20.0" : v.ToString(3);
     }
 
     private static string? ExtractHost(string? url)

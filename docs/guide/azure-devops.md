@@ -284,7 +284,7 @@ with the docker pipeline, which needs no extension.
      - task: Qualor@0
        displayName: Qualor scan
        inputs:
-         imageTag: '0.19'
+         imageTag: '0.20'
        env:
          QUALOR_TOKEN: $(QUALOR_TOKEN)
    ```

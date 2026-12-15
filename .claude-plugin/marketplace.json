@@ -1,7 +1,7 @@
 {
   "name": "qualor",
   "description": "Qualor local security, code quality, secret scanning, and test protection hooks for Claude Code.",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "owner": {
     "name": "Qualor",
     "email": "hello@qualor.dev"

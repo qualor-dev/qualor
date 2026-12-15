@@ -84,7 +84,7 @@ with both `projects:create` and `analysis:write`), then upload with `qualor uplo
 ```sh
 docker run --rm -v "$PWD":/work -w /work \
   -e QUALOR_URL -e QUALOR_TOKEN -e QUALOR_PROJECT_KEY=acme/shop \
-  qualor/scanner:0.19 upload-sbom sbom.cdx.json --version "$TAG"
+  qualor/scanner:0.20 upload-sbom sbom.cdx.json --version "$TAG"
 ```
 
 [An image SBOM in CI](./sbom-upload.md#an-image-sbom-in-ci) shows the whole step, with Trivy or

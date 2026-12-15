@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
-    <Identity Id="qualor.qualor-vs" Version="0.19.0" Language="en-US" Publisher="qualor" />
+    <Identity Id="qualor.qualor-vs" Version="0.20.0" Language="en-US" Publisher="qualor" />
     <DisplayName>Qualor for Visual Studio</DisplayName>
     <Description xml:space="preserve">Local security and code quality checks plus connected Qualor branch issues directly in Visual Studio.</Description>
     <MoreInfo>https://qualor.dev/docs/visual-studio</MoreInfo>

@@ -34,7 +34,7 @@ pool:
   vmImage: ubuntu-latest
 
 variables:
-  QUALOR_SCANNER_IMAGE: qualor/scanner:0.19
+  QUALOR_SCANNER_IMAGE: qualor/scanner:0.20
 
 steps:
   - checkout: self

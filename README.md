@@ -77,7 +77,7 @@ You need Docker with Compose v2, `curl` and `openssl`. In an empty directory:
 curl -fsSLO https://raw.githubusercontent.com/qualor-dev/qualor/main/deploy/server/compose.yml
 umask 077
 cat > .env <<EOF
-QUALOR_VERSION=0.19
+QUALOR_VERSION=0.20
 QUALOR_SECRET_KEY=$(openssl rand -hex 32)
 QUALOR_BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 16)
 EOF
@@ -95,7 +95,7 @@ Then create a project and a CI token: see [Quick start](docs/guide/quick-start.m
 ## Scan in CI
 
 Set `QUALOR_URL` and `QUALOR_TOKEN` (masked) as CI variables. The scanner image is
-`qualor/scanner:<tag>`, for example `0.19` or `0.19.0`.
+`qualor/scanner:<tag>`, for example `0.20` or `0.20.0`.
 
 **GitLab**, with the CI/CD component:
 
@@ -119,7 +119,7 @@ Ultimate only. A self-managed GitLab needs its own copy of the component. See
     fetch-depth: 0
     persist-credentials: false
     ref: '${{ github.event.pull_request.head.sha || github.sha }}'
-- uses: qualor-dev/scan-action@v0.19
+- uses: qualor-dev/scan-action@v0.20
   with:
     server-url: '${{ vars.QUALOR_URL }}'
     token: '${{ secrets.QUALOR_TOKEN }}'

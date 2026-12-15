@@ -6,6 +6,10 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-15
+
+Qualor 0.20 adds `qualor check` with Stop hooks for Claude Code and OpenHands, a Dependency-Track drop-in `/api/v1/bom` SBOM API, Qualor for Visual Studio, and organisation access tokens (`qlr_org_`). It also brings automatic SCIM adoption for existing SSO accounts, the `qualor-rules` 2026.12.2 C# security maintenance pack, and the December 2026 refresh moving `qualor/server` to Debian 13 distroless alongside updated base images and analyzers.
+
 ### Added
 
 - Dependency-Track drop-in BOM API (`POST /api/v1/bom` multipart, `PUT /api/v1/bom` JSON with
@@ -30,6 +34,17 @@ All notable changes to Qualor are listed here, newest first. The format follows
   OpenHands (`.openhands/hooks.json`) ([CLI reference](docs/guide/cli.md#qualor-hook-init)).
 - Claude Code marketplace and plugin manifests (`.claude-plugin/marketplace.json`,
   `integrations/claude-plugin/`) plus OpenHands hook config (`integrations/openhands/hooks.json`).
+- Qualor for Visual Studio: extension for Visual Studio 2022 and Visual Studio 2026 (64-bit) on
+  Windows, showing server issues, live local checks, quality gate status, rule descriptions, issue
+  actions, and AI fix diffs, with a signed `.vsix` and verified runtime archive
+  ([Visual Studio](docs/guide/visual-studio.md)).
+- Organization access tokens (`qlr_org_`): organisation-scoped tokens for CI and automation with
+  explicit `read`, `projects:create`, and `analysis:write` scopes, managed in **Settings →
+  Organization tokens** and `/api/v0/organizations/:id/tokens`
+  ([Organization tokens](docs/guide/users-projects-tokens.md#organization-tokens)).
+- **Inherited access** on **Project → Access** and `GET /api/v0/projects/:id/inherited-access`:
+  paginated read-only view of active instance admins and organisation members who inherit access to
+  a project ([Managing members](docs/guide/roles-and-audit.md#managing-members)).
 
 ### Changed
 
