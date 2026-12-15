@@ -101,6 +101,20 @@ describe('pinDatabase: the registry round trip of pnpm trivy-db:pin', () => {
     const writes: string[] = [];
     return { writes, read: () => text, write: (t: string) => void writes.push(t) };
   };
+  const current = (() => {
+    const digest = /^TRIVY_DB_DIGEST=(sha256:[0-9a-f]{64})$/m.exec(script)?.[1];
+    const created = /^TRIVY_DB_CREATED=(\S+)$/m.exec(script)?.[1];
+    if (digest === undefined || created === undefined) {
+      throw new Error('install.sh does not pin TRIVY_DB_DIGEST / TRIVY_DB_CREATED');
+    }
+    const m = JSON.parse(MANIFEST) as {
+      layers: { digest: string }[];
+      annotations: Record<string, string>;
+    };
+    m.layers[0]!.digest = digest;
+    m.annotations['org.opencontainers.image.created'] = created;
+    return JSON.stringify(m);
+  })();
   const newer = (() => {
     const m = JSON.parse(MANIFEST) as {
       layers: { digest: string }[];
@@ -136,7 +150,7 @@ describe('pinDatabase: the registry round trip of pnpm trivy-db:pin', () => {
   it('leaves install.sh untouched when the pin does not move', async () => {
     const f = file(script);
     const ci = file(gitlabCi);
-    await expect(pinDatabase(registry(200), f, ci)).resolves.toMatch(/already pinned/);
+    await expect(pinDatabase(registry(200, current), f, ci)).resolves.toMatch(/already pinned/);
     expect(f.writes).toEqual([]);
     expect(ci.writes).toEqual([]);
   });

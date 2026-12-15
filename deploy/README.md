@@ -371,7 +371,7 @@ than rely on written offers. So every release of `qualor/<image>:<tag>` also pub
    the committed `deploy/<image>/SOURCES.md`), `SHA256SUMS`, `README.md` and the manifests there.
    It never runs what it downloads. About 1.9 GB for the scanner (the WebKit tar is 1.1 GB, the
    sonar-dotnet source about 120 MB, SonarJS about 20 MB, axe-core 4 MB and the three Ruff crate
-   archives under 100 KB together, Trove4J 0.5 MB) and 120 MB for the server; a rerun keeps the files that still
+   archives under 100 KB together, Trove4J 0.5 MB) and about 170 MB for the server; a rerun keeps the files that still
    verify.
 2. `pnpm deploy:release-images --tag <tag> [--also <tag>]…` checks those files again, builds the
    server and scanner images under a staging name (`qualor-release-staging/<image>:<tag>`, which

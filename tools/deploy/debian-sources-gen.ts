@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { must, REPO_ROOT, run } from './stack';
 import {
   debianManifestPath,
@@ -35,8 +36,19 @@ import { curlArgs, hashFile, sha256File } from './sources';
  * what was fetched, so a later download that differs fails closed (deploy/README.md).
  */
 const WORK = path.join(REPO_ROOT, '.tmp', 'debian-sources-work');
-function suitesFor(base: string): readonly { archive: DebSource['archive']; suite: string }[] {
-  const codename = /(?:debian13|trixie)/.test(base) ? 'trixie' : 'bookworm';
+export function suitesFor(
+  base: string,
+): readonly { archive: DebSource['archive']; suite: string }[] {
+  let codename: 'bookworm' | 'trixie';
+  if (/(?:debian13|trixie|debian:13(?:\b|-))/.test(base)) {
+    codename = 'trixie';
+  } else if (/(?:debian12|bookworm|debian:12(?:\b|-))/.test(base)) {
+    codename = 'bookworm';
+  } else {
+    throw new Error(
+      `unsupported Debian base image "${base}": expected a Debian 12 (bookworm) or Debian 13 (trixie) base`,
+    );
+  }
   return [
     { archive: 'debian', suite: codename },
     { archive: 'debian', suite: `${codename}-updates` },
@@ -183,7 +195,12 @@ async function main(): Promise<void> {
   );
 }
 
-main().catch((error: unknown) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
-});
+if (
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main().catch((error: unknown) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}

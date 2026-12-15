@@ -159,7 +159,7 @@ describe('vscodeVsixProblems', () => {
   });
 
   it('refuses an engines folder the CLI cannot run', () => {
-    const jar = 'jline-3.21.0.jar';
+    const jar = 'jline-terminal-3.29.0.jar';
     expect(
       problems('linux-x64', (f) => {
         f.files.delete(`${E}engines/pmd/lib/${jar}`);

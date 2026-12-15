@@ -105,7 +105,8 @@ includes software developed by the "Marcin Krzyzanowski" (http://krzyzanowskim.c
 
 The Gitleaks binary is built in the image from the source of its release tag with Go 1.27, statically
 linked with the Go standard library and 65 Go modules (`go version -m /opt/qualor/bin/gitleaks`
-lists them; `golang.org/x/crypto` and `golang.org/x/text` are raised to fixed releases). Five are
+lists them; `golang.org/x/crypto`, `golang.org/x/text` and `github.com/klauspost/compress` (v1.21.0)
+are raised to fixed releases). Five are
 under MPL-2.0 and have their source in `qualor/scanner-sources`: hashicorp's `errwrap` 1.1.0,
 `go-multierror` 1.1.1, `go-version` 1.7.0, `golang-lru/v2` 2.0.7 and `hcl` 1.0.0; the rest is MIT,
 BSD, Apache-2.0 or CC0-1.0.
@@ -264,11 +265,12 @@ Foundation License; its full copyright file is `/usr/share/doc/python3.11/copyri
 is in `qualor/scanner-sources` with the other Debian packages.
 
 Go is the upstream distribution, unmodified except that `api/`, `doc/`, `misc/`, `test/`,
-`lib/wasm/` and the standard library's `testdata/` directories and `*_test.go` files are left out;
-`/opt/qualor/bin/go` links to it. staticcheck and gosec are built in the image from the upstream
-modules of those releases (`honnef.co/go/tools` v0.8.2, `github.com/securego/gosec/v2` v2.29.0),
-unmodified except for newer `golang.org/x/mod` (staticcheck, with the `golang.org/x/tools` it
-requires) and `google.golang.org/grpc` (gosec) module versions that fix known vulnerabilities; every
+`lib/wasm/`, the standard library's `testdata/` directories and `*_test.go` files, and the unused
+test fixtures `src/crypto/x509/platform_root_key.pem` and `src/crypto/x509/platform_root_cert.pem`
+are left out; `/opt/qualor/bin/go` links to it. staticcheck and gosec are built in the image from
+the upstream modules of those releases (`honnef.co/go/tools` v0.8.2, `github.com/securego/gosec/v2`
+v2.29.0), with gosec raising `google.golang.org/grpc`, `golang.org/x/net` and its updated
+`golang.org/x/*` dependencies (`crypto`, `mod`, `sys`, `text`, `tools`) to fixed releases; every
 module is pinned by hash in `tools/analyzers/go-tools/*/go.sum` (`deploy/scanner/Dockerfile`, stage
 `gotools`). None of these components is copyleft.
 

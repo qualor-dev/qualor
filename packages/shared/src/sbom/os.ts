@@ -1,7 +1,7 @@
 /**
  * Operating systems of an SBOM, named as Trivy names them.
- * Sources: Trivy v0.74.0 `pkg/fanal/types/const.go` (the `OSType` constants and `OSTypeAliases`,
- * https://github.com/aquasecurity/trivy/blob/v0.74.0/pkg/fanal/types/const.go) and the os-release
+ * Sources: Trivy v0.77.0 `pkg/fanal/types/const.go` (the `OSType` constants and `OSTypeAliases`,
+ * https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/fanal/types/const.go) and the os-release
  * `ID` values Syft reports as the distribution (`syft/linux/identify_release.go` in
  * https://github.com/anchore/syft, which passes `ID` through unchanged).
  */
@@ -12,7 +12,7 @@ export function isOsPackageType(type: string): type is OsPackageType {
   return (OS_PACKAGE_TYPES as readonly string[]).includes(type);
 }
 
-/** Every `OSType` of Trivy 0.74.0. */
+/** Every `OSType` of Trivy 0.77.0. */
 export const TRIVY_OS_FAMILIES: ReadonlySet<string> = new Set([
   'activestate',
   'alma',
@@ -43,7 +43,7 @@ export const TRIVY_OS_FAMILIES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The major releases Trivy 0.74.0 checks, for families where it checks only some (R29). Red Hat
+ * The major releases Trivy 0.77.0 checks, for families where it checks only some (R29). Red Hat
  * and CentOS advisories are found through the image's content sets; Trivy has defaults for
  * releases 6 to 9 only and needs the image's own (`aquasecurity:trivy:ContentSet`) for others,
  * which Qualor does not keep. A family not listed here has every release checked.
@@ -54,7 +54,7 @@ export const TRIVY_RELEASE_MAJORS: Readonly<Record<string, readonly number[]>> =
 };
 
 /**
- * Whether Trivy 0.74.0 checks this release of a family ({@link TRIVY_RELEASE_MAJORS}): its major,
+ * Whether Trivy 0.77.0 checks this release of a family ({@link TRIVY_RELEASE_MAJORS}): its major,
  * the digits before the first dot, written without a leading zero.
  */
 export function trivyChecksRelease(family: string, version: string): boolean {

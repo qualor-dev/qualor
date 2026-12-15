@@ -33,7 +33,7 @@ function makeVsixTree(baseDir: string, platform: NodeJS.Platform): void {
   }
   writeTree(baseDir, {
     'engines/sonarjs/worker.mjs': 'export {};',
-    'engines/pmd/lib/pmd-cli-7.27.0.jar': 'jar',
+    'engines/pmd/lib/pmd-cli-7.30.0.jar': 'jar',
     'engines/pmd/conf/simplelogger.properties': 'level=warn',
     'engines/golang/run.mjs': 'export {};',
     'rules/manifest.json': '{}',
@@ -138,7 +138,7 @@ describe('discoverEngines', () => {
       'rules/qualor/manifest.json': '{}',
       'sonarjs/worker.mjs': 'export {};',
       'go/run.mjs': 'export {};',
-      'lib/pmd-bin-7.27.0/lib/pmd-cli-7.27.0.jar': 'jar',
+      'lib/pmd-bin-7.30.0/lib/pmd-cli-7.30.0.jar': 'jar',
     });
 
     const resolved = await discoverEngines({
@@ -159,7 +159,7 @@ describe('discoverEngines', () => {
     expect(resolved.ruff).toBe(path.join(scanner, 'bin', `ruff${exe}`));
     expect(resolved.staticcheck).toBe(path.join(scanner, 'bin', `staticcheck${exe}`));
     expect(resolved.pmdBin).toBe(path.join(scanner, 'bin', 'pmd'));
-    expect(resolved.pmdDir).toBe(path.join(scanner, 'lib', 'pmd-bin-7.27.0'));
+    expect(resolved.pmdDir).toBe(path.join(scanner, 'lib', 'pmd-bin-7.30.0'));
     expect(resolved.sonarjsWorker).toBe(path.join(scanner, 'sonarjs', 'worker.mjs'));
     expect(resolved.goRunner).toBe(path.join(scanner, 'go', 'run.mjs'));
     expect(resolved.rulesDir).toBe(path.join(scanner, 'rules', 'qualor'));

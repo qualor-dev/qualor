@@ -1,7 +1,7 @@
 // Build module of gosec 2.29.0 for deploy/scanner/Dockerfile's gotools stage (plan 9C, ruling G9-6).
 module qualor.dev/go-tools/gosec
 
-go 1.27.1
+go 1.27.5
 
 tool github.com/securego/gosec/v2/cmd/gosec
 

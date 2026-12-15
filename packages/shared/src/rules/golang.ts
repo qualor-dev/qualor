@@ -21,7 +21,7 @@ function majorMinor(version: string): [number, number] | null {
   return m === null ? null : [Number(m[1]), Number(m[2])];
 }
 
-/** A `go` of GO_MIN_VERSION or newer (`1.26`, `1.27.1`, `1.28rc1`). */
+/** A `go` of GO_MIN_VERSION or newer (`1.26`, `1.27.5`, `1.28rc1`). */
 export function goVersionSupported(version: string): boolean {
   const v = majorMinor(version);
   const min = majorMinor(GO_MIN_VERSION) as [number, number];
@@ -34,7 +34,7 @@ function sameMinor(pinned: string, version: string): boolean {
   return a !== null && b !== null && a[0] === b[0] && a[1] === b[1];
 }
 
-/** staticcheck's own scheme is `year.minor.patch` (`2026.2.1`): the pinned year.minor only. */
+/** staticcheck's own scheme is `year.minor.patch` (`2026.2.2`): the pinned year.minor only. */
 export function staticcheckVersionSupported(version: string): boolean {
   return sameMinor(STATICCHECK_VERSION, version);
 }

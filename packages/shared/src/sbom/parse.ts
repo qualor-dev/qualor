@@ -374,7 +374,7 @@ function sourceOf(c: SbomComponent, name: string, version: string): SbomEntry['s
 
 /**
  * Why the OS packages of an SBOM with this distribution are not checked, or null when they are:
- * no distribution, a family Trivy does not know, or a release Trivy 0.74.0 cannot check (R29).
+ * no distribution, a family Trivy does not know, or a release Trivy 0.77.0 cannot check (R29).
  */
 function uncheckedWhy(distribution: SbomDistribution | null): string | null {
   if (distribution === null) {
@@ -385,7 +385,7 @@ function uncheckedWhy(distribution: SbomDistribution | null): string | null {
     return `${family} is not a distribution the vulnerability database covers`;
   }
   if (!trivyChecksRelease(family, version)) {
-    return `Trivy 0.74.0 needs the content sets of ${family} ${version} images, which Qualor does not keep`;
+    return `Trivy 0.77.0 needs the content sets of ${family} ${version} images, which Qualor does not keep`;
   }
   return null;
 }

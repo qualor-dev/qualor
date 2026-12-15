@@ -1648,7 +1648,7 @@ describe('the VS Code extension in CI (0.18)', () => {
   const wf = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as Workflow & {
     jobs: Record<string, { 'runs-on'?: string; needs?: string[] }>;
   };
-  const JAVA = 'actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3';
+  const JAVA = 'actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880';
   const GO = 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5';
   const steps = (job: string) => wf.jobs[job]?.steps ?? [];
   const runs = (job: string) => steps(job).filter((s) => s.run !== undefined);

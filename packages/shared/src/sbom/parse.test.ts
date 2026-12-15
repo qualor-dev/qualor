@@ -257,7 +257,7 @@ describe('no distribution', () => {
         `${name} ${version}`,
       ).toEqual(['SBOM_OS_PACKAGES_UNCHECKED']);
       expect(warnings[0]!.message).toBe(
-        `1 operating-system packages are stored but not checked for vulnerabilities: Trivy 0.74.0 needs the content sets of ${name === 'rhel' ? 'redhat' : name} ${version} images, which Qualor does not keep.`,
+        `1 operating-system packages are stored but not checked for vulnerabilities: Trivy 0.77.0 needs the content sets of ${name === 'rhel' ? 'redhat' : name} ${version} images, which Qualor does not keep.`,
       );
     }
     for (const [name, version] of [

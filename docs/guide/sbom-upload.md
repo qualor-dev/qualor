@@ -189,7 +189,7 @@ advisories of the image's distribution.
 - One SBOM holds one distribution. A file with several (an aggregated SBOM of many images) is
   refused with `SBOM_MULTIPLE_OS`. Split it, one file per image. `debian-12` and `12.15` are one
   distribution.
-- Families are those Trivy 0.74.0 detects, under Trivy's names. `rhel` is `redhat`, `almalinux`
+- Families are those Trivy 0.77.0 detects, under Trivy's names. `rhel` is `redhat`, `almalinux`
   is `alma`, `amzn` is `amazon`, `ol` is `oracle`, and `mariner` is `cbl-mariner`.
 - A package is checked by its source package, as Trivy does: `libssl3` through `openssl`. The
   source comes from Trivy's properties, SPDX `sourceInfo` or the purl's `upstream` qualifier. Without
@@ -297,5 +297,5 @@ reset connection, not a 413.
 
 | Limit | What happens |
 |---|---|
-| OS packages of RHEL 10 and CentOS 10 images are not checked: Trivy 0.74.0 needs the image's content sets, which Qualor does not keep | the upload warns `SBOM_OS_PACKAGES_UNCHECKED` |
+| OS packages of RHEL 10 and CentOS 10 images are not checked: Trivy 0.77.0 needs the image's content sets, which Qualor does not keep | the upload warns `SBOM_OS_PACKAGES_UNCHECKED` |
 | No vulnerability ranges or ids in [the package search](./dependency-vulnerabilities.md#where-used) | search by package |

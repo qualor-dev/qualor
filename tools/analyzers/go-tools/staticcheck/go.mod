@@ -1,7 +1,7 @@
 // Build module of staticcheck 2026.2.2 for deploy/scanner/Dockerfile's gotools stage (plan 9C, ruling G9-6).
 module qualor.dev/go-tools/staticcheck
 
-go 1.27.1
+go 1.27.5
 
 tool honnef.co/go/tools/cmd/staticcheck
 

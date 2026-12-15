@@ -14,6 +14,7 @@ import {
   unsign,
   type DebManifest,
 } from './debian-sources';
+import { suitesFor } from './debian-sources-gen';
 
 const STATUS = `Package: libc6
 Status: install ok installed
@@ -124,6 +125,38 @@ describe('Debian source packages of an image (ruling L2)', () => {
     );
     expect(parse({ files: [pkg.files[0], { ...pkg.files[1], sha1: 'x' }] })).toThrow(/sha1/);
     expect(parse({ archive: 'ubuntu' })).toThrow(/archive/);
+  });
+
+  it('selects Debian 12 or 13 Sources suites from the base image and rejects unknown bases', () => {
+    const bookworm = [
+      { archive: 'debian', suite: 'bookworm' },
+      { archive: 'debian', suite: 'bookworm-updates' },
+      { archive: 'debian-security', suite: 'bookworm-security' },
+    ];
+    const trixie = [
+      { archive: 'debian', suite: 'trixie' },
+      { archive: 'debian', suite: 'trixie-updates' },
+      { archive: 'debian-security', suite: 'trixie-security' },
+    ];
+    for (const base of [
+      'node:22.24.0-bookworm-slim@sha256:bb1bfa',
+      'gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a',
+      'debian:12-slim@sha256:000000',
+      'debian:12@sha256:000000',
+    ]) {
+      expect(suitesFor(base), base).toEqual(bookworm);
+    }
+    for (const base of [
+      'gcr.io/distroless/cc-debian13:nonroot@sha256:147226',
+      'node:22.24.0-trixie@sha256:d09116',
+      'debian:13-slim@sha256:000000',
+      'debian:13@sha256:000000',
+    ]) {
+      expect(suitesFor(base), base).toEqual(trixie);
+    }
+    for (const base of ['', 'ubuntu:24.04', 'alpine:3.21', 'debian:11-slim', 'debian:130']) {
+      expect(() => suitesFor(base), base).toThrow(/unsupported Debian base image/);
+    }
   });
 });
 
