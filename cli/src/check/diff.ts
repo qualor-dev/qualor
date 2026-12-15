@@ -20,8 +20,41 @@ import type { GuardChange } from '../guard/types';
 export const MAX_CHECK_FILES = 100;
 
 const REGULAR_FILE = /^100(?:644|755)$/;
-const GUARD_PRIORITY_PATH =
-  /(?:^|\/)(?:qualor\.ya?ml|\.gitignore|\.trivyignore|\.gitleaks\.toml|\.gitleaksignore|eslint\.config\.[^/]+|\.eslintrc(?:\.[^/]+)?|\.stylelintrc(?:\.[^/]+)?|\.stylelintignore|\.htmlhintrc|\.swiftlint\.ya?ml|\.clang-tidy|\.editorconfig|\.globalconfig|staticcheck\.conf|\.semgrepignore|detekt(?:-config)?\.ya?ml|package\.json)$/;
+const GUARD_PRIORITY_NAMES = new Set([
+  'qualor.yml',
+  'qualor.yaml',
+  '.gitignore',
+  '.trivyignore',
+  '.gitleaks.toml',
+  '.gitleaksignore',
+  '.eslintrc',
+  '.stylelintrc',
+  '.stylelintignore',
+  '.htmlhintrc',
+  '.swiftlint.yml',
+  '.swiftlint.yaml',
+  '.clang-tidy',
+  '.editorconfig',
+  '.globalconfig',
+  'staticcheck.conf',
+  '.semgrepignore',
+  'detekt.yml',
+  'detekt.yaml',
+  'detekt-config.yml',
+  'detekt-config.yaml',
+  'package.json',
+]);
+
+function isGuardPriorityPath(repoPath: string): boolean {
+  const slash = repoPath.lastIndexOf('/');
+  const base = slash === -1 ? repoPath : repoPath.slice(slash + 1);
+  return (
+    GUARD_PRIORITY_NAMES.has(base) ||
+    (base.startsWith('eslint.config.') && base.length > 'eslint.config.'.length) ||
+    (base.startsWith('.eslintrc.') && base.length > '.eslintrc.'.length) ||
+    (base.startsWith('.stylelintrc.') && base.length > '.stylelintrc.'.length)
+  );
+}
 const EXCLUDED_PATH = globMatcher(BUILTIN_EXCLUDES, true);
 
 export interface CheckDiff {
@@ -126,8 +159,8 @@ async function resolveBaseRevision(git: Git, base: string | undefined): Promise<
 
 function changePriority(change: GuardChange): number {
   if (
-    GUARD_PRIORITY_PATH.test(change.path) ||
-    (change.from !== null && GUARD_PRIORITY_PATH.test(change.from))
+    isGuardPriorityPath(change.path) ||
+    (change.from !== null && isGuardPriorityPath(change.from))
   ) {
     return 0;
   }
@@ -194,49 +227,57 @@ async function listStagedRegularFiles(git: Git, root: string): Promise<string[]>
   return [...new Set(found)].sort(compareCodeUnits);
 }
 
-async function discoverExplicitFiles(o: {
+function normalizeGuardChanges(rawTracked: readonly GuardChange[]): GuardChange[] {
+  const trackedChanges: GuardChange[] = [];
+  for (const c of rawTracked) {
+    const p = safeRepoPath(c.path);
+    if (p === null) continue;
+    const from = c.from === null ? null : safeRepoPath(c.from);
+    if (c.from !== null && from === null) continue;
+    trackedChanges.push({ ...c, path: p, from });
+  }
+  return trackedChanges;
+}
+
+async function resolveExplicitGitContext(o: {
   cwd: string;
   env: Env;
   base?: string;
-  files: readonly string[];
-}): Promise<CheckDiff> {
-  let root = canonicalPath(o.cwd);
-  let git: Git | null = null;
-  let baseRevision: string | null = null;
-
+}): Promise<{ root: string; git: Git | null; baseRevision: string | null }> {
   try {
     const probed = await probeGitRoot(o.cwd, o.env);
     if ('git' in probed) {
-      root = probed.root;
-      git = probed.git;
-      if (o.base !== undefined) {
-        baseRevision = await resolveBaseRevision(git, o.base);
-      }
-    } else if (o.base !== undefined) {
+      const baseRevision =
+        o.base === undefined ? null : await resolveBaseRevision(probed.git, o.base);
+      return { root: probed.root, git: probed.git, baseRevision };
+    }
+    if (o.base !== undefined) {
       throw new CliError(
         EXIT.USAGE,
         `${o.cwd} is not inside a git work tree; --base requires a git repository`,
       );
     }
+    return { root: canonicalPath(o.cwd), git: null, baseRevision: null };
   } catch (err) {
     if (
       err instanceof CliError &&
       o.base === undefined &&
       err.message.includes('git is not installed')
     ) {
-      git = null;
-    } else {
-      throw err;
+      return { root: canonicalPath(o.cwd), git: null, baseRevision: null };
     }
+    throw err;
   }
+}
 
+function resolveExplicitPaths(root: string, cwd: string, files: readonly string[]): string[] {
   const resolvedPaths: string[] = [];
   const seen = new Set<string>();
-  for (const raw of o.files) {
+  for (const raw of files) {
     if (raw === '' || raw.includes('\u0000')) {
       throw new CliError(EXIT.USAGE, `invalid file path: ${JSON.stringify(raw)}`);
     }
-    const abs = path.resolve(o.cwd, raw);
+    const abs = path.resolve(cwd, raw);
     if (!within(path.resolve(root), abs) || !staysInside(root, abs)) {
       throw new CliError(EXIT.USAGE, `file path escapes repository root: ${raw}`);
     }
@@ -249,23 +290,35 @@ async function discoverExplicitFiles(o: {
       resolvedPaths.push(repoPath);
     }
   }
+  return resolvedPaths;
+}
 
+async function loadExplicitGitStatus(
+  git: Git | null,
+  root: string,
+  baseRevision: string | null,
+): Promise<{ gitChangesByPath: Map<string, GuardChange>; untrackedSet: Set<string> }> {
   const gitChangesByPath = new Map<string, GuardChange>();
-  let untrackedSet = new Set<string>();
-  if (git !== null && baseRevision !== null) {
-    const [tracked, untracked] = await Promise.all([
-      readGuardChanges(git, baseRevision, null),
-      listUntrackedFiles(git, root),
-    ]);
-    for (const c of tracked) {
-      const p = safeRepoPath(c.path);
-      if (p === null) continue;
-      const from = c.from === null ? null : safeRepoPath(c.from);
-      if (c.from !== null && from === null) continue;
-      gitChangesByPath.set(p, { ...c, path: p, from });
-    }
-    untrackedSet = new Set(untracked);
+  if (git === null || baseRevision === null) {
+    return { gitChangesByPath, untrackedSet: new Set() };
   }
+  const [tracked, untracked] = await Promise.all([
+    readGuardChanges(git, baseRevision, null),
+    listUntrackedFiles(git, root),
+  ]);
+  for (const c of normalizeGuardChanges(tracked)) gitChangesByPath.set(c.path, c);
+  return { gitChangesByPath, untrackedSet: new Set(untracked) };
+}
+
+async function discoverExplicitFiles(o: {
+  cwd: string;
+  env: Env;
+  base?: string;
+  files: readonly string[];
+}): Promise<CheckDiff> {
+  const { root, git, baseRevision } = await resolveExplicitGitContext(o);
+  const resolvedPaths = resolveExplicitPaths(root, o.cwd, o.files);
+  const { gitChangesByPath, untrackedSet } = await loadExplicitGitStatus(git, root, baseRevision);
 
   const untrackedExplicit: string[] = [];
   const allChanges: GuardChange[] = resolvedPaths.map((p) => {
@@ -279,8 +332,7 @@ async function discoverExplicitFiles(o: {
   });
   const changedLines = new Map<string, LineRange[]>();
   for (const p of resolvedPaths) {
-    const abs = path.join(root, ...p.split('/'));
-    changedLines.set(p, fullFileRanges(abs));
+    changedLines.set(p, fullFileRanges(path.join(root, ...p.split('/'))));
   }
 
   const capped = capChanges(allChanges, changedLines, untrackedExplicit);
@@ -338,59 +390,13 @@ async function discoverUnbornDiff(root: string, git: Git): Promise<CheckDiff> {
   };
 }
 
-export async function discoverCheckDiff(o: {
-  cwd: string;
-  env: Readonly<Record<string, string | undefined>>;
-  base?: string;
-  files?: readonly string[];
-}): Promise<CheckDiff> {
-  const cwd = canonicalPath(o.cwd);
-  if (o.files !== undefined && o.files.length > 0) {
-    return discoverExplicitFiles({ cwd, env: o.env, base: o.base, files: o.files });
-  }
-
-  const probed = await probeGitRoot(cwd, o.env);
-  if (!('git' in probed)) {
-    const suffix = probed.detail === '' ? '' : `: ${probed.detail}`;
-    throw new CliError(EXIT.USAGE, `${cwd} is not inside a git work tree${suffix}`);
-  }
-  const { root, git } = probed;
-  const baseRevision = await resolveBaseRevision(git, o.base);
-  if (baseRevision === null) {
-    return discoverUnbornDiff(root, git);
-  }
-
-  const [rawTracked, untracked] = await Promise.all([
-    readGuardChanges(git, baseRevision, null),
-    listUntrackedFiles(git, root),
-  ]);
-
-  const trackedChanges: GuardChange[] = [];
-  const trackedPaths = new Set<string>();
-  for (const c of rawTracked) {
-    const p = safeRepoPath(c.path);
-    if (p === null) continue;
-    const from = c.from === null ? null : safeRepoPath(c.from);
-    if (c.from !== null && from === null) continue;
-    trackedChanges.push({ ...c, path: p, from });
-    trackedPaths.add(p);
-  }
-
-  const untrackedOnly = untracked.filter((p) => !trackedPaths.has(p));
-  if (trackedChanges.length === 0 && untrackedOnly.length === 0) {
-    return {
-      root,
-      git,
-      baseRevision,
-      changes: [],
-      changedLines: new Map(),
-      untrackedPaths: [],
-      explicitFiles: false,
-      truncatedCount: 0,
-      empty: true,
-    };
-  }
-
+async function collectChangedLineRanges(
+  git: Git,
+  root: string,
+  baseRevision: string,
+  trackedChanges: readonly GuardChange[],
+  untrackedOnly: readonly string[],
+): Promise<Map<string, LineRange[]>> {
   const patchText =
     trackedChanges.length === 0
       ? ''
@@ -408,9 +414,8 @@ export async function discoverCheckDiff(o: {
           baseRevision,
           '--',
         ]);
-  const rawPatch = parseUnifiedDiff(patchText);
   const patch = new Map<string, LineRange[]>();
-  for (const [rawPath, ranges] of rawPatch) {
+  for (const [rawPath, ranges] of parseUnifiedDiff(patchText)) {
     const p = safeRepoPath(rawPath);
     if (p !== null) patch.set(p, ranges);
   }
@@ -432,7 +437,58 @@ export async function discoverCheckDiff(o: {
   for (const p of untrackedOnly) {
     changedLines.set(p, fullFileRanges(path.join(root, ...p.split('/'))));
   }
+  return changedLines;
+}
 
+export async function discoverCheckDiff(o: {
+  cwd: string;
+  env: Readonly<Record<string, string | undefined>>;
+  base?: string;
+  files?: readonly string[];
+}): Promise<CheckDiff> {
+  const cwd = canonicalPath(o.cwd);
+  if (o.files !== undefined && o.files.length > 0) {
+    return discoverExplicitFiles({ cwd, env: o.env, base: o.base, files: o.files });
+  }
+
+  const probed = await probeGitRoot(cwd, o.env);
+  if (!('git' in probed)) {
+    const suffix = probed.detail === '' ? '' : `: ${probed.detail}`;
+    throw new CliError(EXIT.USAGE, `${cwd} is not inside a git work tree${suffix}`);
+  }
+  const { root, git } = probed;
+  const baseRevision = await resolveBaseRevision(git, o.base);
+  if (baseRevision === null) return discoverUnbornDiff(root, git);
+
+  const [rawTracked, untracked] = await Promise.all([
+    readGuardChanges(git, baseRevision, null),
+    listUntrackedFiles(git, root),
+  ]);
+  const trackedChanges = normalizeGuardChanges(rawTracked);
+  const trackedPaths = new Set(trackedChanges.map((c) => c.path));
+  const untrackedOnly = untracked.filter((p) => !trackedPaths.has(p));
+
+  if (trackedChanges.length === 0 && untrackedOnly.length === 0) {
+    return {
+      root,
+      git,
+      baseRevision,
+      changes: [],
+      changedLines: new Map(),
+      untrackedPaths: [],
+      explicitFiles: false,
+      truncatedCount: 0,
+      empty: true,
+    };
+  }
+
+  const changedLines = await collectChangedLineRanges(
+    git,
+    root,
+    baseRevision,
+    trackedChanges,
+    untrackedOnly,
+  );
   const allChanges: GuardChange[] = [
     ...trackedChanges,
     ...untrackedOnly.map((p): GuardChange => ({ status: 'A', path: p, from: null })),

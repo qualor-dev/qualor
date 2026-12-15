@@ -51,6 +51,66 @@ function trimEndOws(input: string): string {
   return input.slice(0, end);
 }
 
+function readQuotedParamValue(
+  input: string,
+  start: number,
+): { value: string; nextPos: number } | null {
+  let pos = start;
+  let value = '';
+  let closed = false;
+  while (pos < input.length) {
+    const ch = input.charCodeAt(pos);
+    if (ch === 0x22) {
+      pos += 1;
+      closed = true;
+      break;
+    }
+    if (ch === 0x5c) {
+      pos += 1;
+      if (pos >= input.length) return null;
+    }
+    value += input.charAt(pos);
+    pos += 1;
+  }
+  if (!closed) return null;
+  pos = skipOws(input, pos);
+  if (pos < input.length) {
+    if (input.charCodeAt(pos) !== 0x3b) return null;
+    pos += 1;
+  }
+  return { value, nextPos: pos };
+}
+
+function readParamName(input: string, start: number): { name: string; valueStart: number } | null {
+  let pos = start;
+  while (pos < input.length) {
+    const ch = input.charCodeAt(pos);
+    if (ch === 0x3d || ch === 0x3b || isOws(ch)) break;
+    pos += 1;
+  }
+  if (pos >= input.length || input.charCodeAt(pos) !== 0x3d) return null;
+  const rawName = input.slice(start, pos);
+  if (!HTTP_TOKEN.test(rawName)) return null;
+  return { name: rawName.toLowerCase(), valueStart: pos + 1 };
+}
+
+function readParamValue(
+  input: string,
+  pos: number,
+): { value: string; quoted: boolean; nextPos: number } | null {
+  if (pos < input.length && input.charCodeAt(pos) === 0x22) {
+    const quoted = readQuotedParamValue(input, pos + 1);
+    return quoted === null ? null : { value: quoted.value, quoted: true, nextPos: quoted.nextPos };
+  }
+  const semi = input.indexOf(';', pos);
+  const raw = semi === -1 ? input.slice(pos) : input.slice(pos, semi);
+  return {
+    value: trimEndOws(raw),
+    quoted: false,
+    nextPos: semi === -1 ? input.length : semi + 1,
+  };
+}
+
 /**
  * Parses semicolon-separated header parameters (`name=token` or `name="quoted"`), unescaping
  * `\"` / `\\` inside quoted strings so semicolons inside quotes never split parameters.
@@ -65,52 +125,12 @@ function parseMediaParams(input: string, start: number): MediaParam[] | null {
       pos += 1;
       continue;
     }
-    const nameStart = pos;
-    while (pos < input.length) {
-      const ch = input.charCodeAt(pos);
-      if (ch === 0x3d || ch === 0x3b || isOws(ch)) break;
-      pos += 1;
-    }
-    if (pos >= input.length || input.charCodeAt(pos) !== 0x3d) return null;
-    const rawName = input.slice(nameStart, pos);
-    if (!HTTP_TOKEN.test(rawName)) return null;
-    const name = rawName.toLowerCase();
-    pos += 1;
-
-    if (pos < input.length && input.charCodeAt(pos) === 0x22) {
-      pos += 1;
-      let value = '';
-      let closed = false;
-      while (pos < input.length) {
-        const ch = input.charCodeAt(pos);
-        if (ch === 0x22) {
-          pos += 1;
-          closed = true;
-          break;
-        }
-        if (ch === 0x5c) {
-          pos += 1;
-          if (pos >= input.length) return null;
-          value += input.charAt(pos);
-          pos += 1;
-        } else {
-          value += input.charAt(pos);
-          pos += 1;
-        }
-      }
-      if (!closed) return null;
-      pos = skipOws(input, pos);
-      if (pos < input.length) {
-        if (input.charCodeAt(pos) !== 0x3b) return null;
-        pos += 1;
-      }
-      params.push({ name, value, quoted: true });
-    } else {
-      const semi = input.indexOf(';', pos);
-      const raw = semi === -1 ? input.slice(pos) : input.slice(pos, semi);
-      pos = semi === -1 ? input.length : semi + 1;
-      params.push({ name, value: trimEndOws(raw), quoted: false });
-    }
+    const parsedName = readParamName(input, pos);
+    if (parsedName === null) return null;
+    const parsedVal = readParamValue(input, parsedName.valueStart);
+    if (parsedVal === null) return null;
+    pos = parsedVal.nextPos;
+    params.push({ name: parsedName.name, value: parsedVal.value, quoted: parsedVal.quoted });
   }
   return params;
 }
@@ -240,15 +260,7 @@ function parseContentDispositionName(value: string): string {
   return fieldName;
 }
 
-function parsePartHeaderName(headerBytes: Buffer): string {
-  let headerText: string;
-  try {
-    headerText = new TextDecoder('utf-8', { fatal: true }).decode(headerBytes);
-  } catch {
-    invalidBody('Multipart part headers must be UTF-8');
-  }
-  if (!hasNoNul(headerText)) throw validationFailed([{ path: 'body', message: NUL_MESSAGE }]);
-
+function unfoldHeaderLines(headerText: string): string[] {
   const lines: string[] = [];
   for (const rawLine of headerText.split('\r\n')) {
     if (rawLine.includes('\r') || rawLine.includes('\n')) {
@@ -262,16 +274,34 @@ function parsePartHeaderName(headerBytes: Buffer): string {
       lines.push(rawLine);
     }
   }
+  return lines;
+}
 
+function parseHeaderLine(line: string): { lower: string; value: string } {
+  const colon = line.indexOf(':');
+  if (colon <= 0) invalidBody('Malformed multipart header line');
+  const headerName = line.slice(0, colon);
+  if (!HTTP_TOKEN.test(headerName)) invalidBody('Malformed multipart header name');
+  return { lower: headerName.toLowerCase(), value: line.slice(colon + 1).trim() };
+}
+
+function decodeHeaderText(headerBytes: Buffer): string {
+  let headerText: string;
+  try {
+    headerText = new TextDecoder('utf-8', { fatal: true }).decode(headerBytes);
+  } catch {
+    invalidBody('Multipart part headers must be UTF-8');
+  }
+  if (!hasNoNul(headerText)) throw validationFailed([{ path: 'body', message: NUL_MESSAGE }]);
+  return headerText;
+}
+
+function parsePartHeaderName(headerBytes: Buffer): string {
+  const headerText = decodeHeaderText(headerBytes);
   let fieldName: string | undefined;
   let sawTransferEncoding = false;
-  for (const line of lines) {
-    const colon = line.indexOf(':');
-    if (colon <= 0) invalidBody('Malformed multipart header line');
-    const headerName = line.slice(0, colon);
-    if (!HTTP_TOKEN.test(headerName)) invalidBody('Malformed multipart header name');
-    const lower = headerName.toLowerCase();
-    const value = line.slice(colon + 1).trim();
+  for (const line of unfoldHeaderLines(headerText)) {
+    const { lower, value } = parseHeaderLine(line);
     if (lower === 'content-disposition') {
       if (fieldName !== undefined) invalidBody('Duplicate Content-Disposition header');
       fieldName = parseContentDispositionName(value);
@@ -312,6 +342,47 @@ function parseAutoCreateText(trimmed: string): boolean {
   ]);
 }
 
+interface MultipartAccum {
+  meta: Map<string, string>;
+  bomText: string | undefined;
+}
+
+function recordMultipartPart(
+  partBytes: Buffer,
+  limits: { maxPartHeaderBytes: number; maxBomBytes: number; maxFieldBytes: number },
+  acc: MultipartAccum,
+): void {
+  const sep = partBytes.subarray(0, limits.maxPartHeaderBytes + 4).indexOf(CRLF_CRLF);
+  if (sep === -1) {
+    invalidBody('Multipart part headers are missing or exceed the header size limit');
+  }
+  const fieldName = parsePartHeaderName(partBytes.subarray(0, sep));
+  const partBody = partBytes.subarray(sep + 4);
+
+  if (fieldName === 'bom') {
+    if (acc.bomText !== undefined) {
+      throw validationFailed([{ path: 'body.bom', message: 'Duplicate form field "bom"' }]);
+    }
+    if (partBody.length > limits.maxBomBytes) {
+      throw sbomTooLarge(`The SBOM is larger than ${limits.maxBomBytes} bytes.`);
+    }
+    acc.bomText = decodeSbomUtf8(partBody, {
+      gzipHint: 'The bom file is gzip. Send the plain JSON SBOM in the bom field.',
+    });
+    return;
+  }
+
+  const text = decodeTextField(partBody, fieldName, limits.maxFieldBytes);
+  if (!KNOWN_META_FIELDS.has(fieldName)) return;
+  if (acc.meta.has(fieldName)) {
+    throw validationFailed([
+      { path: `body.${fieldName}`, message: `Duplicate form field "${fieldName}"` },
+    ]);
+  }
+  checkStorable(`body.${fieldName}`, text);
+  acc.meta.set(fieldName, text.trim());
+}
+
 /**
  * Reads and validates an RFC 7578 `multipart/form-data` Dependency-Track BOM upload stream with
  * strict bounds on total body size, part count, part headers, metadata field sizes, and `bom` size.
@@ -329,10 +400,12 @@ export async function readMultipartBom(
   },
 ): Promise<DtBomPayload> {
   const maxBodyBytes = opts.maxBodyBytes ?? DT_MULTIPART_BODY_MAX_BYTES;
-  const maxBomBytes = opts.maxBomBytes ?? SBOM_BODY_MAX_BYTES;
   const maxParts = opts.maxParts ?? DT_MAX_PARTS;
-  const maxFieldBytes = opts.maxFieldBytes ?? DT_MAX_FIELD_BYTES;
-  const maxPartHeaderBytes = opts.maxPartHeaderBytes ?? DT_MAX_PART_HEADER_BYTES;
+  const limits = {
+    maxBomBytes: opts.maxBomBytes ?? SBOM_BODY_MAX_BYTES,
+    maxFieldBytes: opts.maxFieldBytes ?? DT_MAX_FIELD_BYTES,
+    maxPartHeaderBytes: opts.maxPartHeaderBytes ?? DT_MAX_PART_HEADER_BYTES,
+  };
 
   const sent = await readBody(body, maxBodyBytes);
   const buf = opts.gzip ? await inflate(sent, maxBodyBytes) : sent;
@@ -344,64 +417,32 @@ export async function readMultipartBom(
   const crlfDashBoundary = Buffer.from(`\r\n--${opts.boundary}`, 'ascii');
   const first = findFirstBoundary(buf, dashBoundary, crlfDashBoundary);
 
-  const meta = new Map<string, string>();
-  let bomText: string | undefined;
+  const acc: MultipartAccum = { meta: new Map(), bomText: undefined };
   let partCount = 0;
   let cursor = first.kind === 'part' ? first.nextOffset : -1;
 
   while (cursor !== -1) {
     partCount += 1;
     if (partCount > maxParts) invalidBody(`Too many multipart fields (maximum ${maxParts})`);
-
     const { boundaryIdx, match } = findNextBoundary(buf, crlfDashBoundary, cursor);
-    const partBytes = buf.subarray(cursor, boundaryIdx);
-    const sep = partBytes.subarray(0, maxPartHeaderBytes + 4).indexOf(CRLF_CRLF);
-    if (sep === -1) {
-      invalidBody('Multipart part headers are missing or exceed the header size limit');
-    }
-    const fieldName = parsePartHeaderName(partBytes.subarray(0, sep));
-    const partBody = partBytes.subarray(sep + 4);
-
-    if (fieldName === 'bom') {
-      if (bomText !== undefined) {
-        throw validationFailed([{ path: 'body.bom', message: 'Duplicate form field "bom"' }]);
-      }
-      if (partBody.length > maxBomBytes) {
-        throw sbomTooLarge(`The SBOM is larger than ${maxBomBytes} bytes.`);
-      }
-      bomText = decodeSbomUtf8(partBody, {
-        gzipHint: 'The bom file is gzip. Send the plain JSON SBOM in the bom field.',
-      });
-    } else {
-      const text = decodeTextField(partBody, fieldName, maxFieldBytes);
-      if (KNOWN_META_FIELDS.has(fieldName)) {
-        if (meta.has(fieldName)) {
-          throw validationFailed([
-            { path: `body.${fieldName}`, message: `Duplicate form field "${fieldName}"` },
-          ]);
-        }
-        checkStorable(`body.${fieldName}`, text);
-        meta.set(fieldName, text.trim());
-      }
-    }
-
+    recordMultipartPart(buf.subarray(cursor, boundaryIdx), limits, acc);
     cursor = match.kind === 'part' ? match.nextOffset : -1;
   }
 
-  if (bomText === undefined) {
+  if (acc.bomText === undefined) {
     throw validationFailed([{ path: 'body.bom', message: 'Missing required form field "bom"' }]);
   }
 
   const normalized = (name: string): string | undefined => {
-    const val = meta.get(name);
+    const val = acc.meta.get(name);
     return val === undefined || val === '' ? undefined : val;
   };
   return {
     project: normalized('project'),
     projectName: normalized('projectName'),
     projectVersion: normalized('projectVersion'),
-    autoCreate: parseAutoCreateText(meta.get('autoCreate') ?? ''),
-    bomText,
+    autoCreate: parseAutoCreateText(acc.meta.get('autoCreate') ?? ''),
+    bomText: acc.bomText,
   };
 }
 
@@ -414,19 +455,21 @@ function base64Value(code: number): number {
   return -1;
 }
 
-/**
- * Decodes a base64 `bom` string in a single linear pass (no backtracking regex), validating
- * length, alphabet, trailing `=` padding, and canonical unused padding bits, and checking the
- * decoded size cap before allocation.
- */
-export function decodeBomBase64(encoded: string, maxBytes?: number): Buffer {
+function isBase64Whitespace(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0a;
+}
+
+function scanBase64Stats(encoded: string): {
+  nonWsLen: number;
+  padCount: number;
+  lastDigitVal: number;
+} {
   let nonWsLen = 0;
   let padCount = 0;
   let lastDigitVal = 0;
-
   for (let i = 0; i < encoded.length; i += 1) {
     const code = encoded.charCodeAt(i);
-    if (code === 0x20 || code === 0x09 || code === 0x0d || code === 0x0a) continue;
+    if (isBase64Whitespace(code)) continue;
     if (code === 0x3d) {
       padCount += 1;
       if (padCount > 2) throw sbomInvalid('The bom field is not valid base64.');
@@ -440,14 +483,23 @@ export function decodeBomBase64(encoded: string, maxBytes?: number): Buffer {
     lastDigitVal = val;
     nonWsLen += 1;
   }
+  return { nonWsLen, padCount, lastDigitVal };
+}
 
-  if (nonWsLen === 0 || nonWsLen % 4 !== 0) {
-    throw sbomInvalid('The bom field is not valid base64.');
-  }
-  if (padCount === 2 && (lastDigitVal & 0x0f) !== 0) {
-    throw sbomInvalid('The bom field is not valid base64.');
-  }
-  if (padCount === 1 && (lastDigitVal & 0x03) !== 0) {
+function hasCanonicalBase64Padding(padCount: number, lastDigitVal: number): boolean {
+  if (padCount === 2) return (lastDigitVal & 0x0f) === 0;
+  if (padCount === 1) return (lastDigitVal & 0x03) === 0;
+  return true;
+}
+
+/**
+ * Decodes a base64 `bom` string in a single linear pass (no backtracking regex), validating
+ * length, alphabet, trailing `=` padding, and canonical unused padding bits, and checking the
+ * decoded size cap before allocation.
+ */
+export function decodeBomBase64(encoded: string, maxBytes?: number): Buffer {
+  const { nonWsLen, padCount, lastDigitVal } = scanBase64Stats(encoded);
+  if (nonWsLen === 0 || nonWsLen % 4 !== 0 || !hasCanonicalBase64Padding(padCount, lastDigitVal)) {
     throw sbomInvalid('The bom field is not valid base64.');
   }
 

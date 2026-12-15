@@ -153,6 +153,41 @@ async function findVisibleProject(
   return { project: row.project, permissions };
 }
 
+async function findProjectById(
+  access: AccessContext,
+  projectId: string,
+): Promise<typeof projects.$inferSelect | undefined> {
+  const [project] = await access.db.select().from(projects).where(eq(projects.id, projectId));
+  return project;
+}
+
+async function resolveProjectTokenBomTarget(
+  access: AccessContext,
+  principal: Extract<Principal, { kind: 'project' }>,
+  target: { projectId?: string; projectName?: string; autoCreate: boolean },
+  missing: () => ProblemError,
+): Promise<BomProjectResolution> {
+  const project = await findProjectById(access, principal.projectId);
+  if (target.projectId !== undefined) {
+    if (!project || project.id !== target.projectId) throw missing();
+    return { kind: 'existing', project };
+  }
+  if (target.projectName === undefined) {
+    if (!project) throw missing();
+    return { kind: 'existing', project };
+  }
+  if (project && project.key === target.projectName) {
+    return { kind: 'existing', project };
+  }
+  if (target.autoCreate) {
+    throw forbidden(
+      'TOKEN_NOT_ALLOWED',
+      'A project token cannot create projects; use an organization token or personal token',
+    );
+  }
+  throw missing();
+}
+
 /**
  * Resolves the target project for a Dependency-Track BOM upload (`POST` or `PUT /api/v1/bom`),
  * honoring `project` UUID, `projectName` key, or project-token identity, and optionally preparing
@@ -166,15 +201,11 @@ export async function projectForBomUpload(
   const missing = (): ProblemError =>
     new ProblemError(404, 'PROJECT_NOT_FOUND', 'Project not found');
 
+  if (principal.kind === 'project') {
+    return resolveProjectTokenBomTarget(access, principal, target, missing);
+  }
+
   if (target.projectId !== undefined) {
-    if (principal.kind === 'project') {
-      const [project] = await access.db
-        .select()
-        .from(projects)
-        .where(eq(projects.id, target.projectId));
-      if (!project || project.id !== principal.projectId) throw missing();
-      return { kind: 'existing', project };
-    }
     const found = await findVisibleProject(access, principal, eq(projects.id, target.projectId));
     if (!found) throw missing();
     requirePermission(principal, found.permissions, 'project.analyze', 'project.read', 'Project');
@@ -182,32 +213,7 @@ export async function projectForBomUpload(
   }
 
   if (target.projectName === undefined) {
-    if (principal.kind === 'project') {
-      const [project] = await access.db
-        .select()
-        .from(projects)
-        .where(eq(projects.id, principal.projectId));
-      if (!project) throw missing();
-      return { kind: 'existing', project };
-    }
     throw new ProblemError(422, 'VALIDATION_FAILED', 'Specify project (UUID) or projectName');
-  }
-
-  if (principal.kind === 'project') {
-    const [project] = await access.db
-      .select()
-      .from(projects)
-      .where(eq(projects.id, principal.projectId));
-    if (project && project.key === target.projectName) {
-      return { kind: 'existing', project };
-    }
-    if (target.autoCreate) {
-      throw forbidden(
-        'TOKEN_NOT_ALLOWED',
-        'A project token cannot create projects; use an organization token or personal token',
-      );
-    }
-    throw missing();
   }
 
   const found = await findVisibleProject(access, principal, eq(projects.key, target.projectName));

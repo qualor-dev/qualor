@@ -49,6 +49,12 @@ export interface PackageVsOptions {
   root?: string;
 }
 
+function requireOptionValue(rest: readonly string[], index: number): string {
+  const val = rest[index];
+  if (!val || val.startsWith('--')) throw new Error(USAGE);
+  return val;
+}
+
 export function parsePackageVsArgs(
   argv: readonly string[],
 ): Omit<PackageVsOptions, 'version' | 'root'> {
@@ -60,28 +66,36 @@ export function parsePackageVsArgs(
   let noPkgdef = false;
   let msbuildPath: string | null = null;
 
-  for (let i = 0; i < rest.length; i += 1) {
+  let i = 0;
+  while (i < rest.length) {
     const arg = rest[i];
-    if (arg === '--dry-run-manifest') dryRunManifest = true;
-    else if (arg === '--no-pkgdef') noPkgdef = true;
-    else if (arg === '--sign') {
-      const val = rest[++i];
-      if (!val || val.startsWith('--')) throw new Error(USAGE);
-      signer = signerKindArgument(['--sign', val]);
-    } else if (arg === '--runtime-manifest') {
-      const val = rest[++i];
-      if (!val || val.startsWith('--')) throw new Error(USAGE);
-      runtimeManifest = path.resolve(val);
-    } else if (arg === '--out-dir') {
-      const val = rest[++i];
-      if (!val || val.startsWith('--')) throw new Error(USAGE);
-      outDir = path.resolve(val);
-    } else if (arg === '--msbuild') {
-      const val = rest[++i];
-      if (!val || val.startsWith('--')) throw new Error(USAGE);
-      msbuildPath = path.resolve(val);
-    } else {
-      throw new Error(USAGE);
+    switch (arg) {
+      case '--dry-run-manifest':
+        dryRunManifest = true;
+        i += 1;
+        break;
+      case '--no-pkgdef':
+        noPkgdef = true;
+        i += 1;
+        break;
+      case '--sign':
+        signer = signerKindArgument(['--sign', requireOptionValue(rest, i + 1)]);
+        i += 2;
+        break;
+      case '--runtime-manifest':
+        runtimeManifest = path.resolve(requireOptionValue(rest, i + 1));
+        i += 2;
+        break;
+      case '--out-dir':
+        outDir = path.resolve(requireOptionValue(rest, i + 1));
+        i += 2;
+        break;
+      case '--msbuild':
+        msbuildPath = path.resolve(requireOptionValue(rest, i + 1));
+        i += 2;
+        break;
+      default:
+        throw new Error(USAGE);
     }
   }
   return {

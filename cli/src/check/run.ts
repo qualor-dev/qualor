@@ -53,7 +53,7 @@ import { detectLanguage } from '../discovery/languages';
 import { MAX_ANALYZED_BYTES, scopeOne, type ScopeFile } from '../discovery/discover';
 import { CliError, EXIT, type ExitCode } from '../errors';
 import { GUARD_RULES } from '../guard/findings';
-import { GUARD_MAX_FILE_BYTES } from '../guard/types';
+import { GUARD_MAX_FILE_BYTES, type GuardChange } from '../guard/types';
 import { VERSION } from '../index';
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
@@ -313,59 +313,77 @@ interface CollectedFiles {
   fileByPath: Map<string, { kind: 'main' | 'test'; language: Language }>;
 }
 
+function recordGitleaksPath(relPath: string, size: number, gitleaksPaths: string[]): boolean {
+  if (size <= MAX_ANALYZED_BYTES) {
+    gitleaksPaths.push(relPath);
+    return false;
+  }
+  return size <= GUARD_MAX_FILE_BYTES;
+}
+
+function inspectChangedFile(
+  diff: CheckDiff,
+  realRoot: string,
+  change: GuardChange,
+  config: QualorConfig,
+  log: Logger,
+  acc: CollectedFiles,
+): void {
+  if (change.status === 'D' || (change.status === 'T' && change.headRegular === false)) return;
+  const read = readSafeHead(diff.root, realRoot, change.path);
+  if (read === null) return;
+  const scoped = scopeOne({
+    root: diff.root,
+    relPath: change.path,
+    config,
+    content: read.headBytes,
+    log,
+  });
+  if (scoped.inScope) {
+    acc.scopeFiles.push({
+      path: scoped.file.path,
+      absPath: read.absPath,
+      language: scoped.file.language,
+      grammar: scoped.file.grammar,
+      kind: scoped.file.kind,
+      size: read.size,
+    });
+    acc.fileByPath.set(scoped.file.path, {
+      kind: scoped.file.kind,
+      language: scoped.file.language,
+    });
+    if (recordGitleaksPath(scoped.file.path, read.size, acc.gitleaksPaths)) {
+      acc.gitleaksSkippedLarge = true;
+    }
+    return;
+  }
+  if (scoped.reason === 'not-included' && !read.headBytes.includes(0)) {
+    if (recordGitleaksPath(change.path, read.size, acc.gitleaksPaths)) {
+      acc.gitleaksSkippedLarge = true;
+    }
+  }
+}
+
 function collectCheckedFiles(diff: CheckDiff, config: QualorConfig, log: Logger): CollectedFiles {
-  const scopeFiles: ScopeFile[] = [];
-  const gitleaksPaths: string[] = [];
-  let gitleaksSkippedLarge = false;
-  const fileByPath = new Map<string, { kind: 'main' | 'test'; language: Language }>();
+  const acc: CollectedFiles = {
+    scopeFiles: [],
+    gitleaksPaths: [],
+    gitleaksSkippedLarge: false,
+    fileByPath: new Map(),
+  };
 
   let realRoot: string;
   try {
     realRoot = realpathSync(diff.root);
   } catch {
-    return { scopeFiles, gitleaksPaths, gitleaksSkippedLarge, fileByPath };
+    return acc;
   }
 
   for (const change of diff.changes) {
-    if (change.status === 'D' || (change.status === 'T' && change.headRegular === false)) continue;
-    const read = readSafeHead(diff.root, realRoot, change.path);
-    if (read === null) continue;
-    const scoped = scopeOne({
-      root: diff.root,
-      relPath: change.path,
-      config,
-      content: read.headBytes,
-      log,
-    });
-    const binary = read.headBytes.includes(0);
-    if (scoped.inScope) {
-      scopeFiles.push({
-        path: scoped.file.path,
-        absPath: read.absPath,
-        language: scoped.file.language,
-        grammar: scoped.file.grammar,
-        kind: scoped.file.kind,
-        size: read.size,
-      });
-      fileByPath.set(scoped.file.path, {
-        kind: scoped.file.kind,
-        language: scoped.file.language,
-      });
-      if (read.size <= MAX_ANALYZED_BYTES) {
-        gitleaksPaths.push(scoped.file.path);
-      } else if (read.size <= GUARD_MAX_FILE_BYTES) {
-        gitleaksSkippedLarge = true;
-      }
-    } else if (scoped.reason === 'not-included' && !binary) {
-      if (read.size <= MAX_ANALYZED_BYTES) {
-        gitleaksPaths.push(change.path);
-      } else if (read.size <= GUARD_MAX_FILE_BYTES) {
-        gitleaksSkippedLarge = true;
-      }
-    }
+    inspectChangedFile(diff, realRoot, change, config, log, acc);
   }
 
-  return { scopeFiles, gitleaksPaths, gitleaksSkippedLarge, fileByPath };
+  return acc;
 }
 
 function makeBinaryResolver(
@@ -427,20 +445,57 @@ function buildGoExtraEnv(
   };
 }
 
-async function runSonarjsBatch(o: {
+function collectSonarjsRules(
+  rules: readonly unknown[],
+  ruleMap: Map<string, Record<string, unknown>>,
+): void {
+  for (const rule of rules) {
+    if (typeof rule === 'object' && rule !== null && 'id' in rule && typeof rule.id === 'string') {
+      if (!ruleMap.has(rule.id)) {
+        ruleMap.set(rule.id, rule as Record<string, unknown>);
+      }
+    }
+  }
+}
+
+function buildSonarjsSarif(
+  rules: Record<string, unknown>[],
+  results: unknown[],
+  includeInfoUri: boolean,
+): Record<string, unknown> {
+  return {
+    version: '2.1.0',
+    $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: 'eslint-plugin-sonarjs',
+            version: SONARJS_VERSION,
+            ...(includeInfoUri && { informationUri: 'https://github.com/SonarSource/SonarJS' }),
+            rules,
+          },
+        },
+        results,
+      },
+    ],
+  };
+}
+
+function prepareSonarjsFiles(o: {
   root: string;
   config: QualorConfig;
   files: readonly ScopeFile[];
   engines: ResolvedEngines;
-  env: Readonly<Record<string, string | undefined>>;
   log: Logger;
-  signal: AbortSignal;
   injectedWorker?: SonarjsWorker;
-}): Promise<{ capture: SarifCapture | null; skipped?: { engine: string; reason: string } }> {
+}):
+  | { ready: true; kept: ScopeFile[]; realRoot: string }
+  | { ready: false; skipped?: { engine: string; reason: string } } {
   const jsTsAll = o.files.filter((f) => f.language === 'javascript' || f.language === 'typescript');
-  if (jsTsAll.length === 0) return { capture: null };
+  if (jsTsAll.length === 0) return { ready: false };
   if (o.config.analyzers.sonarjs.enabled === false) {
-    return { capture: null, skipped: { engine: 'sonarjs', reason: DISABLED_REASON } };
+    return { ready: false, skipped: { engine: 'sonarjs', reason: DISABLED_REASON } };
   }
   if (
     o.injectedWorker === undefined &&
@@ -450,7 +505,7 @@ async function runSonarjsBatch(o: {
       o.engines.sonarjsWorker === null
         ? 'sonarjs worker is not installed (run `qualor engines install` or set --engines-dir)'
         : 'node runtime is not available for sonarjs worker';
-    return { capture: null, skipped: { engine: 'sonarjs', reason } };
+    return { ready: false, skipped: { engine: 'sonarjs', reason } };
   }
 
   const kept = jsTsAll.filter((f) => f.size <= MAX_ANALYZED_BYTES);
@@ -462,23 +517,90 @@ async function runSonarjsBatch(o: {
   }
   if (kept.length === 0) {
     return {
-      capture: null,
+      ready: false,
       skipped: {
         engine: 'sonarjs',
         reason: 'no JavaScript or TypeScript files in scope (all are larger than 1 MiB)',
       },
     };
   }
-
-  let realRoot: string;
   try {
-    realRoot = realpathSync(o.root);
+    return { ready: true, kept, realRoot: realpathSync(o.root) };
   } catch {
     return {
-      capture: null,
+      ready: false,
       skipped: { engine: 'sonarjs', reason: 'repository root could not be resolved' },
     };
   }
+}
+
+async function lintSonarjsFiles(o: {
+  worker: SonarjsWorker;
+  root: string;
+  realRoot: string;
+  kept: readonly ScopeFile[];
+  typeChecking: boolean;
+  signal: AbortSignal;
+}): Promise<{
+  ruleMap: Map<string, Record<string, unknown>>;
+  results: unknown[];
+  okCount: number;
+  stoppedReason: string | null;
+  lastError: string | null;
+}> {
+  const ruleMap = new Map<string, Record<string, unknown>>();
+  const results: unknown[] = [];
+  let okCount = 0;
+  let stoppedReason: string | null = null;
+  let lastError: string | null = null;
+
+  for (const file of o.kept) {
+    if (o.signal.aborted) {
+      stoppedReason = 'cancelled';
+      break;
+    }
+    const bytes = readPlainFile(o.root, o.realRoot, file.absPath);
+    if (bytes === null) {
+      lastError = 'path-refused';
+      continue;
+    }
+    const answer = await o.worker.lint(
+      {
+        root: o.root,
+        filePath: file.absPath,
+        text: bytes.toString('utf8'),
+        typeChecking: o.typeChecking,
+      },
+      o.signal,
+    );
+    if ('stopped' in answer) {
+      stoppedReason = answer.stopped;
+      break;
+    }
+    if (!answer.ok) {
+      lastError = answer.error;
+      continue;
+    }
+    okCount++;
+    results.push(...answer.results);
+    collectSonarjsRules(answer.rules, ruleMap);
+  }
+  return { ruleMap, results, okCount, stoppedReason, lastError };
+}
+
+async function runSonarjsBatch(o: {
+  root: string;
+  config: QualorConfig;
+  files: readonly ScopeFile[];
+  engines: ResolvedEngines;
+  env: Readonly<Record<string, string | undefined>>;
+  log: Logger;
+  signal: AbortSignal;
+  injectedWorker?: SonarjsWorker;
+}): Promise<{ capture: SarifCapture | null; skipped?: { engine: string; reason: string } }> {
+  const prep = prepareSonarjsFiles(o);
+  if (!prep.ready)
+    return { capture: null, ...(prep.skipped !== undefined && { skipped: prep.skipped }) };
 
   const worker =
     o.injectedWorker ??
@@ -491,133 +613,62 @@ async function runSonarjsBatch(o: {
     });
 
   const started = performance.now();
-  const ruleMap = new Map<string, Record<string, unknown>>();
-  const results: unknown[] = [];
-  let okCount = 0;
-  let stoppedReason: string | null = null;
-  let lastError: string | null = null;
-
+  let runOut: Awaited<ReturnType<typeof lintSonarjsFiles>>;
   try {
-    for (const file of kept) {
-      if (o.signal.aborted) {
-        stoppedReason = 'cancelled';
-        break;
-      }
-      const bytes = readPlainFile(o.root, realRoot, file.absPath);
-      if (bytes === null) {
-        lastError = 'path-refused';
-        continue;
-      }
-      const answer = await worker.lint(
-        {
-          root: o.root,
-          filePath: file.absPath,
-          text: bytes.toString('utf8'),
-          typeChecking: o.config.analyzers.sonarjs.typeChecking !== false,
-        },
-        o.signal,
-      );
-      if ('stopped' in answer) {
-        stoppedReason = answer.stopped;
-        break;
-      }
-      if (!answer.ok) {
-        lastError = answer.error;
-        continue;
-      }
-      okCount++;
-      results.push(...answer.results);
-      for (const rule of answer.rules) {
-        if (
-          typeof rule === 'object' &&
-          rule !== null &&
-          'id' in rule &&
-          typeof rule.id === 'string'
-        ) {
-          if (!ruleMap.has(rule.id)) {
-            ruleMap.set(rule.id, rule as Record<string, unknown>);
-          }
-        }
-      }
-    }
+    runOut = await lintSonarjsFiles({
+      worker,
+      root: o.root,
+      realRoot: prep.realRoot,
+      kept: prep.kept,
+      typeChecking: o.config.analyzers.sonarjs.typeChecking !== false,
+      signal: o.signal,
+    });
   } finally {
     await worker.dispose();
   }
 
   const durationMs = performance.now() - started;
   const mapping = engineMapping('sonarjs');
-  if (stoppedReason !== null) {
+  const required = o.config.analyzers.sonarjs.enabled === true;
+  if (runOut.stoppedReason !== null) {
     return {
       capture: {
         engineId: 'sonarjs',
         kind: 'builtin',
         version: SONARJS_VERSION,
-        required: o.config.analyzers.sonarjs.enabled === true,
+        required,
         status: 'failed',
-        reason: stoppedReason,
+        reason: runOut.stoppedReason,
         durationMs,
         ...(mapping !== undefined && { mapping }),
         ruleLanguages: ['typescript', 'javascript'],
-        ...(okCount > 0 && {
+        ...(runOut.okCount > 0 && {
           salvaged: true,
-          sarif: {
-            version: '2.1.0',
-            $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
-            runs: [
-              {
-                tool: {
-                  driver: {
-                    name: 'eslint-plugin-sonarjs',
-                    version: SONARJS_VERSION,
-                    rules: [...ruleMap.values()],
-                  },
-                },
-                results,
-              },
-            ],
-          },
+          sarif: buildSonarjsSarif([...runOut.ruleMap.values()], runOut.results, false),
         }),
       },
-      skipped: { engine: 'sonarjs', reason: stoppedReason },
+      skipped: { engine: 'sonarjs', reason: runOut.stoppedReason },
     };
   }
-
-  if (okCount === 0) {
+  if (runOut.okCount === 0) {
     const reason =
-      lastError === 'lint-failed'
+      runOut.lastError === 'lint-failed'
         ? 'sonarjs could not check changed files'
         : 'sonarjs skipped changed files';
     return { capture: null, skipped: { engine: 'sonarjs', reason } };
   }
-
   return {
     capture: {
       engineId: 'sonarjs',
       kind: 'builtin',
       version: SONARJS_VERSION,
-      required: o.config.analyzers.sonarjs.enabled === true,
+      required,
       status: 'ok',
       reason: null,
       durationMs,
       ...(mapping !== undefined && { mapping }),
       ruleLanguages: ['typescript', 'javascript'],
-      sarif: {
-        version: '2.1.0',
-        $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
-        runs: [
-          {
-            tool: {
-              driver: {
-                name: 'eslint-plugin-sonarjs',
-                version: SONARJS_VERSION,
-                informationUri: 'https://github.com/SonarSource/SonarJS',
-                rules: [...ruleMap.values()],
-              },
-            },
-            results,
-          },
-        ],
-      },
+      sarif: buildSonarjsSarif([...runOut.ruleMap.values()], runOut.results, true),
     },
   };
 }
@@ -628,6 +679,96 @@ interface PlannedRootAnalyzers {
   goWorkDir: string | null;
   goPath: string | null;
   sonarjsInjected: boolean;
+}
+
+function planQualorAnalyzer(
+  config: QualorConfig,
+  engines: ResolvedEngines,
+  analyzers: Analyzer[],
+  skipped: Array<{ engine: string; reason: string }>,
+): void {
+  if (config.analyzers.qualor.enabled === false) {
+    skipped.push({ engine: 'qualor', reason: DISABLED_REASON });
+    return;
+  }
+  if (engines.rulesDir === null) {
+    skipped.push({ engine: 'qualor', reason: QUALOR_RULES_NOT_INSTALLED });
+    return;
+  }
+  if (engines.opengrep !== null && engines.astGrep !== null) {
+    analyzers.push(
+      createQualorAnalyzer({
+        packDir: engines.rulesDir,
+        ruleSubset: 'file-languages',
+        part: 'all',
+      }),
+    );
+    return;
+  }
+  if (engines.opengrep !== null) {
+    analyzers.push(
+      createQualorAnalyzer({
+        packDir: engines.rulesDir,
+        ruleSubset: 'file-languages',
+        part: 'security',
+      }),
+    );
+    skipped.push({ engine: 'quality', reason: AST_GREP_NOT_INSTALLED });
+    return;
+  }
+  if (engines.astGrep !== null) {
+    analyzers.push(
+      createQualorAnalyzer({
+        packDir: engines.rulesDir,
+        ruleSubset: 'file-languages',
+        part: 'quality',
+      }),
+    );
+    skipped.push({ engine: 'qualor', reason: OPENGREP_NOT_INSTALLED });
+    return;
+  }
+  skipped.push({
+    engine: 'qualor',
+    reason: `${OPENGREP_NOT_INSTALLED}; ${AST_GREP_NOT_INSTALLED}`,
+  });
+}
+
+function planGoAnalyzers(o: {
+  root: string;
+  config: QualorConfig;
+  engines: ResolvedEngines;
+  env: Readonly<Record<string, string | undefined>>;
+  analyzers: Analyzer[];
+  skipped: Array<{ engine: string; reason: string }>;
+}): { goWorkDir: string | null; goPath: string | null } {
+  const foundGo = findGo(o.env, [{ root: o.root, uri: o.root }]);
+  const goPath = 'path' in foundGo ? foundGo.path : null;
+  if (o.engines.goRunner === null || o.engines.node === null) {
+    const reason =
+      o.engines.goRunner === null
+        ? "Qualor's Go runner is not installed (run `qualor engines install` or set --engines-dir)"
+        : 'node runtime is not available for Go analyzers';
+    if (o.config.analyzers.staticcheck.enabled !== false) {
+      o.skipped.push({ engine: 'staticcheck', reason });
+    }
+    if (o.config.analyzers.govet.enabled !== false) {
+      o.skipped.push({ engine: 'govet', reason });
+    }
+    return { goWorkDir: null, goPath };
+  }
+  const goWorkDir = createWorkDir('check-go');
+  const extraEnv = buildGoExtraEnv(o.root, o.engines, o.env, goWorkDir);
+  if (o.config.analyzers.staticcheck.enabled !== false) {
+    o.analyzers.push(createGoAnalyzer('staticcheck', { extraEnv }));
+  } else {
+    o.skipped.push({ engine: 'staticcheck', reason: DISABLED_REASON });
+  }
+  if (o.config.analyzers.govet.enabled !== false) {
+    o.analyzers.push(createGoAnalyzer('govet', { extraEnv }));
+  } else {
+    o.skipped.push({ engine: 'govet', reason: DISABLED_REASON });
+  }
+  return { goWorkDir, goPath };
 }
 
 function planDefaultRootAnalyzers(o: {
@@ -646,45 +787,7 @@ function planDefaultRootAnalyzers(o: {
   const hasMainQualor = o.scopeFiles.some(
     (f) => f.kind === 'main' && QUALOR_LANGUAGES.includes(f.language),
   );
-
-  if (hasMainQualor) {
-    if (o.config.analyzers.qualor.enabled === false) {
-      skipped.push({ engine: 'qualor', reason: DISABLED_REASON });
-    } else if (o.engines.rulesDir === null) {
-      skipped.push({ engine: 'qualor', reason: QUALOR_RULES_NOT_INSTALLED });
-    } else if (o.engines.opengrep !== null && o.engines.astGrep !== null) {
-      analyzers.push(
-        createQualorAnalyzer({
-          packDir: o.engines.rulesDir,
-          ruleSubset: 'file-languages',
-          part: 'all',
-        }),
-      );
-    } else if (o.engines.opengrep !== null) {
-      analyzers.push(
-        createQualorAnalyzer({
-          packDir: o.engines.rulesDir,
-          ruleSubset: 'file-languages',
-          part: 'security',
-        }),
-      );
-      skipped.push({ engine: 'quality', reason: AST_GREP_NOT_INSTALLED });
-    } else if (o.engines.astGrep !== null) {
-      analyzers.push(
-        createQualorAnalyzer({
-          packDir: o.engines.rulesDir,
-          ruleSubset: 'file-languages',
-          part: 'quality',
-        }),
-      );
-      skipped.push({ engine: 'qualor', reason: OPENGREP_NOT_INSTALLED });
-    } else {
-      skipped.push({
-        engine: 'qualor',
-        reason: `${OPENGREP_NOT_INSTALLED}; ${AST_GREP_NOT_INSTALLED}`,
-      });
-    }
-  }
+  if (hasMainQualor) planQualorAnalyzer(o.config, o.engines, analyzers, skipped);
 
   if (languages.has('python')) {
     if (o.config.analyzers.ruff.enabled === false) {
@@ -705,33 +808,9 @@ function planDefaultRootAnalyzers(o: {
   }
 
   if (languages.has('go')) {
-    const foundGo = findGo(o.env, [{ root: o.root, uri: o.root }]);
-    goPath = 'path' in foundGo ? foundGo.path : null;
-    if (o.engines.goRunner === null || o.engines.node === null) {
-      const reason =
-        o.engines.goRunner === null
-          ? "Qualor's Go runner is not installed (run `qualor engines install` or set --engines-dir)"
-          : 'node runtime is not available for Go analyzers';
-      if (o.config.analyzers.staticcheck.enabled !== false) {
-        skipped.push({ engine: 'staticcheck', reason });
-      }
-      if (o.config.analyzers.govet.enabled !== false) {
-        skipped.push({ engine: 'govet', reason });
-      }
-    } else {
-      goWorkDir = createWorkDir('check-go');
-      const extraEnv = buildGoExtraEnv(o.root, o.engines, o.env, goWorkDir);
-      if (o.config.analyzers.staticcheck.enabled !== false) {
-        analyzers.push(createGoAnalyzer('staticcheck', { extraEnv }));
-      } else {
-        skipped.push({ engine: 'staticcheck', reason: DISABLED_REASON });
-      }
-      if (o.config.analyzers.govet.enabled !== false) {
-        analyzers.push(createGoAnalyzer('govet', { extraEnv }));
-      } else {
-        skipped.push({ engine: 'govet', reason: DISABLED_REASON });
-      }
-    }
+    const goPlan = planGoAnalyzers({ ...o, analyzers, skipped });
+    goWorkDir = goPlan.goWorkDir;
+    goPath = goPlan.goPath;
   }
 
   return { analyzers, skipped, goWorkDir, goPath, sonarjsInjected: false };
@@ -771,55 +850,203 @@ const NO_FOUND_SECRETS: FoundSecrets = {
   unknown: false,
 };
 
+async function runMirroredGitleaks(o: {
+  input: CheckBatchInput;
+  injected: readonly Analyzer[] | undefined;
+  injectedGitleaks: Analyzer | undefined;
+  gitleaksExpected: boolean;
+  remainingTimeoutSeconds: () => number;
+  skipped: Array<{ engine: string; reason: string }>;
+}): Promise<{
+  captures: SarifCapture[];
+  mirrorDir: string | null;
+  mirrorRoot: string | null;
+  secretsUnknown: boolean;
+}> {
+  const { diff, settings, engines, gitleaksPaths, gitleaksSkippedLarge, env, log, signal } =
+    o.input;
+  if (settings.config.analyzers.gitleaks.enabled === false) {
+    if (
+      gitleaksPaths.length > 0 &&
+      (o.injected === undefined || o.injectedGitleaks !== undefined)
+    ) {
+      o.skipped.push({ engine: 'gitleaks', reason: DISABLED_REASON });
+    }
+    return { captures: [], mirrorDir: null, mirrorRoot: null, secretsUnknown: false };
+  }
+  let secretsUnknown = gitleaksSkippedLarge;
+  if (!o.gitleaksExpected) {
+    return { captures: [], mirrorDir: null, mirrorRoot: null, secretsUnknown };
+  }
+  const configProblem = checkGitleaksConfig(diff.root, settings.config, env);
+  if (configProblem !== null) {
+    o.skipped.push({ engine: 'gitleaks', reason: `analyzers.gitleaks: ${configProblem}` });
+    return { captures: [], mirrorDir: null, mirrorRoot: null, secretsUnknown: true };
+  }
+  const mirrorDir = createWorkDir('check-gitleaks');
+  const mirrorRoot = path.join(mirrorDir, 'repo');
+  mkdirSync(mirrorRoot, { recursive: true });
+  const repoConfigFiles = gitleaksRepoFiles(diff.root, settings.config, env);
+  copyIntoMirror(diff.root, mirrorRoot, [...new Set([...gitleaksPaths, ...repoConfigFiles])]);
+  const mirrorFiles = buildMirrorScopeFiles(mirrorRoot, gitleaksPaths, settings.config);
+  if (mirrorFiles.length === 0) {
+    o.skipped.push({
+      engine: 'gitleaks',
+      reason: 'changed files could not be staged into temporary scan directory',
+    });
+    return { captures: [], mirrorDir, mirrorRoot, secretsUnknown: true };
+  }
+  if (mirrorFiles.length < gitleaksPaths.length) {
+    secretsUnknown = true;
+    log.warn(
+      `gitleaks: only ${mirrorFiles.length} of ${gitleaksPaths.length} changed file(s) could be staged into temporary scan directory`,
+    );
+  }
+  const gitleaksAnalyzer = o.injectedGitleaks ?? createGitleaksAnalyzer({ target: 'tree' });
+  const captures = await runAnalyzers([gitleaksAnalyzer], {
+    root: mirrorRoot,
+    config: settings.config,
+    files: mirrorFiles,
+    log,
+    env,
+    signalHandlers: false,
+    signal,
+    maxTimeoutSeconds: o.remainingTimeoutSeconds(),
+    confineRoots: [diff.root, mirrorRoot],
+    resolveBinary: makeBinaryResolver([diff.root, mirrorRoot], engines, null),
+  });
+  return { captures, mirrorDir, mirrorRoot, secretsUnknown };
+}
+
+function normalizeBatchCaptures(o: {
+  root: string;
+  scopeFiles: readonly ScopeFile[];
+  rootCaptures: readonly SarifCapture[];
+  gitleaksCaptures: readonly SarifCapture[];
+  gitleaksPaths: readonly string[];
+  mirrorRoot: string | null;
+  gitleaksExpected: boolean;
+  initialSecretsUnknown: boolean;
+  log: Logger;
+}): {
+  engines: ReportEngine[];
+  findings: ReportFinding[];
+  warnings: NormalizeWarning[];
+  secretTexts: string[];
+  secretsUnknown: boolean;
+} {
+  let gitleaksSecretsTexts: readonly string[] = [];
+  let rootSecretsTexts: readonly string[] = [];
+  let rootSecretsUnknown = false;
+  let gitleaksNormUnknown = false;
+  let gitleaksSecretsUnknown = o.initialSecretsUnknown;
+  const gitleaksKnownPaths = new Set(o.gitleaksPaths);
+  let gitleaksFound: FoundSecrets = NO_FOUND_SECRETS;
+  let normalizedGitleaks: ReturnType<typeof normalizeCaptures> | null = null;
+
+  if (o.gitleaksCaptures.length > 0 && o.mirrorRoot !== null) {
+    normalizedGitleaks = normalizeCaptures(o.gitleaksCaptures, {
+      repoRoot: o.mirrorRoot,
+      readLines: fileLines(o.mirrorRoot),
+      knownPaths: gitleaksKnownPaths,
+      log: o.log,
+      onSecrets: (texts, unknown) => {
+        gitleaksSecretsTexts = texts;
+        gitleaksNormUnknown = unknown;
+      },
+      onFoundSecrets: (found) => {
+        gitleaksFound = found;
+      },
+    });
+  }
+
+  const scopeKnownPaths = new Set(o.scopeFiles.map((f) => f.path));
+  let rootFound: FoundSecrets = NO_FOUND_SECRETS;
+  const normalizedRoot = normalizeCaptures(o.rootCaptures, {
+    repoRoot: o.root,
+    readLines: fileLines(o.root),
+    knownPaths: scopeKnownPaths,
+    log: o.log,
+    ...(o.gitleaksCaptures.length > 0 && { foreignSecrets: gitleaksFound }),
+    onSecrets: (texts, unknown) => {
+      rootSecretsTexts = texts;
+      rootSecretsUnknown = unknown;
+    },
+    onFoundSecrets: (found) => {
+      rootFound = found;
+    },
+  });
+
+  if (
+    o.gitleaksCaptures.length > 0 &&
+    o.mirrorRoot !== null &&
+    (rootFound.texts.length > 0 || rootFound.regions.length > 0 || rootFound.unknown)
+  ) {
+    normalizedGitleaks = normalizeCaptures(o.gitleaksCaptures, {
+      repoRoot: o.mirrorRoot,
+      readLines: fileLines(o.mirrorRoot),
+      knownPaths: gitleaksKnownPaths,
+      log: o.log,
+      foreignSecrets: rootFound,
+    });
+  }
+
+  if (o.gitleaksExpected) {
+    const glEngine = normalizedGitleaks?.engines.find((e) => e.id === 'gitleaks');
+    if (glEngine === undefined || glEngine.status !== 'ok') gitleaksSecretsUnknown = true;
+  }
+
+  return {
+    engines: [...normalizedRoot.engines, ...(normalizedGitleaks?.engines ?? [])],
+    findings: [...normalizedRoot.findings, ...(normalizedGitleaks?.findings ?? [])],
+    warnings: [...normalizedRoot.warnings, ...(normalizedGitleaks?.warnings ?? [])],
+    secretTexts: [...new Set([...gitleaksSecretsTexts, ...rootSecretsTexts])],
+    secretsUnknown: gitleaksSecretsUnknown || gitleaksNormUnknown || rootSecretsUnknown,
+  };
+}
+
+function buildRootPlan(
+  input: CheckBatchInput,
+  injected: readonly Analyzer[] | undefined,
+): PlannedRootAnalyzers {
+  if (injected === undefined) {
+    return planDefaultRootAnalyzers({
+      root: input.diff.root,
+      config: input.settings.config,
+      scopeFiles: input.scopeFiles,
+      engines: input.engines,
+      env: input.env,
+    });
+  }
+  const foundGo =
+    input.engines.goRunner !== null
+      ? findGo(input.env, [{ root: input.diff.root, uri: input.diff.root }])
+      : null;
+  return {
+    analyzers: injected.filter((a) => a.id !== 'gitleaks'),
+    skipped: [],
+    goWorkDir: null,
+    goPath: foundGo !== null && 'path' in foundGo ? foundGo.path : null,
+    sonarjsInjected: injected.some((a) => a.id === 'sonarjs'),
+  };
+}
+
 async function runDefaultBatch(
   input: CheckBatchInput,
   deps: CheckRunDeps,
 ): Promise<CheckBatchResult> {
-  const {
-    diff,
-    settings,
-    engines,
-    scopeFiles,
-    gitleaksPaths,
-    gitleaksSkippedLarge,
-    env,
-    log,
-    signal,
-    deadlineAt,
-  } = input;
+  const { diff, settings, engines, scopeFiles, gitleaksPaths, env, log, signal, deadlineAt } =
+    input;
   const remainingTimeoutSeconds = () => Math.max(1, Math.ceil((deadlineAt - Date.now()) / 1000));
   const skipped: Array<{ engine: string; reason: string }> = [];
   const timingsMs: Record<string, number> = {};
   const injected = deps.analyzers;
 
-  const plan: PlannedRootAnalyzers =
-    injected !== undefined
-      ? {
-          analyzers: injected.filter((a) => a.id !== 'gitleaks'),
-          skipped: [],
-          goWorkDir: null,
-          goPath:
-            engines.goRunner !== null
-              ? (() => {
-                  const found = findGo(env, [{ root: diff.root, uri: diff.root }]);
-                  return 'path' in found ? found.path : null;
-                })()
-              : null,
-          sonarjsInjected: injected.some((a) => a.id === 'sonarjs'),
-        }
-      : planDefaultRootAnalyzers({
-          root: diff.root,
-          config: settings.config,
-          scopeFiles,
-          engines,
-          env,
-        });
-
+  const plan = buildRootPlan(input, injected);
   skipped.push(...plan.skipped);
 
   const goExtraEnv =
     engines.goRunner !== null ? { ...env, QUALOR_GO_DIR: path.dirname(engines.goRunner) } : env;
-
   const resolveBinary = makeBinaryResolver([diff.root], engines, plan.goPath);
 
   let rootCaptures: SarifCapture[] = [];
@@ -838,9 +1065,7 @@ async function runDefaultBatch(
       });
     }
   } finally {
-    if (plan.goWorkDir !== null) {
-      releaseWorkDir(plan.goWorkDir, log);
-    }
+    if (plan.goWorkDir !== null) releaseWorkDir(plan.goWorkDir, log);
   }
 
   if (!plan.sonarjsInjected) {
@@ -854,167 +1079,59 @@ async function runDefaultBatch(
       signal,
       ...(deps.sonarjsWorker !== undefined && { injectedWorker: deps.sonarjsWorker }),
     });
-    if (sonar.capture !== null) {
-      rootCaptures.push(sonar.capture);
-    } else if (sonar.skipped !== undefined) {
-      skipped.push(sonar.skipped);
-    }
+    if (sonar.capture !== null) rootCaptures.push(sonar.capture);
+    else if (sonar.skipped !== undefined) skipped.push(sonar.skipped);
   }
 
-  // Gitleaks runs in its own private temp mirror of changed files only so it never scans the whole repo.
   const injectedGitleaks = injected?.find((a) => a.id === 'gitleaks');
   const gitleaksExpected =
     settings.config.analyzers.gitleaks.enabled !== false &&
     gitleaksPaths.length > 0 &&
     (injected === undefined || injectedGitleaks !== undefined);
 
-  let gitleaksCaptures: SarifCapture[] = [];
-  let gitleaksSecretsUnknown =
-    settings.config.analyzers.gitleaks.enabled !== false && gitleaksSkippedLarge;
   let gitleaksMirrorDir: string | null = null;
-
-  let allNormalizedEngines: ReportEngine[];
-  let allFindings: ReportFinding[];
-  let allWarnings: NormalizeWarning[];
-  let gitleaksSecretsTexts: readonly string[] = [];
-  let rootSecretsTexts: readonly string[] = [];
-  let rootSecretsUnknown = false;
-  let gitleaksNormUnknown = false;
-
+  let norm: ReturnType<typeof normalizeBatchCaptures>;
   try {
-    let mirrorRoot: string | null = null;
-    if (settings.config.analyzers.gitleaks.enabled === false) {
-      if (gitleaksPaths.length > 0 && (injected === undefined || injectedGitleaks !== undefined)) {
-        skipped.push({ engine: 'gitleaks', reason: DISABLED_REASON });
-      }
-    } else if (gitleaksExpected) {
-      const configProblem = checkGitleaksConfig(diff.root, settings.config, env);
-      if (configProblem !== null) {
-        skipped.push({ engine: 'gitleaks', reason: `analyzers.gitleaks: ${configProblem}` });
-        gitleaksSecretsUnknown = true;
-      } else {
-        gitleaksMirrorDir = createWorkDir('check-gitleaks');
-        mirrorRoot = path.join(gitleaksMirrorDir, 'repo');
-        mkdirSync(mirrorRoot, { recursive: true });
-        const repoConfigFiles = gitleaksRepoFiles(diff.root, settings.config, env);
-        copyIntoMirror(diff.root, mirrorRoot, [...new Set([...gitleaksPaths, ...repoConfigFiles])]);
-        const mirrorFiles = buildMirrorScopeFiles(mirrorRoot, gitleaksPaths, settings.config);
-        if (mirrorFiles.length === 0) {
-          gitleaksSecretsUnknown = true;
-          skipped.push({
-            engine: 'gitleaks',
-            reason: 'changed files could not be staged into temporary scan directory',
-          });
-        } else {
-          if (mirrorFiles.length < gitleaksPaths.length) {
-            gitleaksSecretsUnknown = true;
-            log.warn(
-              `gitleaks: only ${mirrorFiles.length} of ${gitleaksPaths.length} changed file(s) could be staged into temporary scan directory`,
-            );
-          }
-          const gitleaksAnalyzer = injectedGitleaks ?? createGitleaksAnalyzer({ target: 'tree' });
-          gitleaksCaptures = await runAnalyzers([gitleaksAnalyzer], {
-            root: mirrorRoot,
-            config: settings.config,
-            files: mirrorFiles,
-            log,
-            env,
-            signalHandlers: false,
-            signal,
-            maxTimeoutSeconds: remainingTimeoutSeconds(),
-            confineRoots: [diff.root, mirrorRoot],
-            resolveBinary: makeBinaryResolver([diff.root, mirrorRoot], engines, null),
-          });
-        }
-      }
-    }
-
-    const gitleaksKnownPaths = new Set(gitleaksPaths);
-    let gitleaksFound: FoundSecrets = NO_FOUND_SECRETS;
-    let normalizedGitleaks: ReturnType<typeof normalizeCaptures> | null = null;
-
-    if (gitleaksCaptures.length > 0 && mirrorRoot !== null) {
-      normalizedGitleaks = normalizeCaptures(gitleaksCaptures, {
-        repoRoot: mirrorRoot,
-        readLines: fileLines(mirrorRoot),
-        knownPaths: gitleaksKnownPaths,
-        log,
-        onSecrets: (texts, unknown) => {
-          gitleaksSecretsTexts = texts;
-          gitleaksNormUnknown = unknown;
-        },
-        onFoundSecrets: (found) => {
-          gitleaksFound = found;
-        },
-      });
-    }
-
-    const scopeKnownPaths = new Set(scopeFiles.map((f) => f.path));
-    let rootFound: FoundSecrets = NO_FOUND_SECRETS;
-    const normalizedRoot = normalizeCaptures(rootCaptures, {
-      repoRoot: diff.root,
-      readLines: fileLines(diff.root),
-      knownPaths: scopeKnownPaths,
-      log,
-      ...(gitleaksCaptures.length > 0 && { foreignSecrets: gitleaksFound }),
-      onSecrets: (texts, unknown) => {
-        rootSecretsTexts = texts;
-        rootSecretsUnknown = unknown;
-      },
-      onFoundSecrets: (found) => {
-        rootFound = found;
-      },
+    const gl = await runMirroredGitleaks({
+      input,
+      injected,
+      injectedGitleaks,
+      gitleaksExpected,
+      remainingTimeoutSeconds,
+      skipped,
     });
-
-    if (
-      gitleaksCaptures.length > 0 &&
-      mirrorRoot !== null &&
-      (rootFound.texts.length > 0 || rootFound.regions.length > 0 || rootFound.unknown)
-    ) {
-      normalizedGitleaks = normalizeCaptures(gitleaksCaptures, {
-        repoRoot: mirrorRoot,
-        readLines: fileLines(mirrorRoot),
-        knownPaths: gitleaksKnownPaths,
-        log,
-        foreignSecrets: rootFound,
-      });
-    }
-
-    allNormalizedEngines = [...normalizedRoot.engines, ...(normalizedGitleaks?.engines ?? [])];
-    allFindings = [...normalizedRoot.findings, ...(normalizedGitleaks?.findings ?? [])];
-    allWarnings = [...normalizedRoot.warnings, ...(normalizedGitleaks?.warnings ?? [])];
-
-    if (gitleaksExpected) {
-      const glEngine = normalizedGitleaks?.engines.find((e) => e.id === 'gitleaks');
-      if (glEngine === undefined || glEngine.status !== 'ok') {
-        gitleaksSecretsUnknown = true;
-      }
-    }
+    gitleaksMirrorDir = gl.mirrorDir;
+    norm = normalizeBatchCaptures({
+      root: diff.root,
+      scopeFiles,
+      rootCaptures,
+      gitleaksCaptures: gl.captures,
+      gitleaksPaths,
+      mirrorRoot: gl.mirrorRoot,
+      gitleaksExpected,
+      initialSecretsUnknown: gl.secretsUnknown,
+      log,
+    });
   } finally {
-    if (gitleaksMirrorDir !== null) {
-      releaseWorkDir(gitleaksMirrorDir, log);
-    }
+    if (gitleaksMirrorDir !== null) releaseWorkDir(gitleaksMirrorDir, log);
   }
 
-  for (const engine of allNormalizedEngines) {
+  for (const engine of norm.engines) {
     timingsMs[engine.id] = engine.durationMs;
     if (engine.status !== 'ok' && !skipped.some((s) => s.engine === engine.id)) {
       skipped.push({ engine: engine.id, reason: engine.reason ?? engine.status });
     }
   }
 
-  const secretTexts = [...new Set([...gitleaksSecretsTexts, ...rootSecretsTexts])];
-  const secretsUnknown = gitleaksSecretsUnknown || gitleaksNormUnknown || rootSecretsUnknown;
   const scrubbed = scrubFindingRuleIds(
-    { engines: allNormalizedEngines, findings: allFindings },
-    secretTexts,
+    { engines: norm.engines, findings: norm.findings },
+    norm.secretTexts,
   );
-
   return {
     engines: scrubbed.engines,
     findings: scrubbed.findings,
-    warnings: allWarnings,
-    secrets: { texts: secretTexts, unknown: secretsUnknown },
+    warnings: norm.warnings,
+    secrets: { texts: norm.secretTexts, unknown: norm.secretsUnknown },
     timingsMs,
     skipped,
   };
@@ -1138,8 +1255,34 @@ function hookStopNotice(
   return null;
 }
 
+type HookFormat = 'claude-hook' | 'openhands-hook';
+
+function writeHookResponse(
+  hookFormat: HookFormat,
+  io: CliIO,
+  payload: { action: 'allow' | 'block'; reason?: string; message?: string },
+): ExitCode {
+  if (hookFormat === 'claude-hook') {
+    const out = formatClaudeHookOutput({
+      action: payload.action,
+      ...(payload.reason !== undefined && { reason: payload.reason }),
+      ...(payload.message !== undefined && { systemMessage: payload.message }),
+    });
+    if (out !== '') io.stdout(`${out}\n`);
+    return EXIT.OK;
+  }
+  const out = formatOpenhandsHookOutput({
+    action: payload.action,
+    ...(payload.reason !== undefined && { reason: payload.reason }),
+    ...(payload.message !== undefined && { warning: payload.message }),
+  });
+  if (out.stdout !== '') io.stdout(`${out.stdout}\n`);
+  if (out.stderr !== '') io.stderr(out.stderr);
+  return out.exitCode;
+}
+
 function emitHookOutcome(o: {
-  hookFormat: 'claude-hook' | 'openhands-hook';
+  hookFormat: HookFormat;
   diff: CheckDiff;
   stdin: HookStdin;
   maxRetries: number;
@@ -1160,40 +1303,241 @@ function emitHookOutcome(o: {
   });
 
   if (decision.action === 'block') {
-    const reason = formatHookReason(o.blocking, {
-      warnings: o.notices,
-      secrets: o.secrets,
-    });
-    if (o.hookFormat === 'claude-hook') {
-      const out = formatClaudeHookOutput({ action: 'block', reason });
-      if (out !== '') o.io.stdout(`${out}\n`);
-      return EXIT.OK;
-    }
-    const out = formatOpenhandsHookOutput({ action: 'block', reason });
-    if (out.stdout !== '') o.io.stdout(`${out.stdout}\n`);
-    if (out.stderr !== '') o.io.stderr(out.stderr);
-    return out.exitCode;
+    const reason = formatHookReason(o.blocking, { warnings: o.notices, secrets: o.secrets });
+    return writeHookResponse(o.hookFormat, o.io, { action: 'block', reason });
   }
 
   const stopNotice = hookStopNotice(decision.stopReason, decision.attempts, o.blocking.length);
   const message = stopNotice ?? (o.notices.length > 0 ? o.notices.join('; ') : undefined);
+  return writeHookResponse(o.hookFormat, o.io, {
+    action: 'allow',
+    ...(message !== undefined && { message }),
+  });
+}
 
-  if (o.hookFormat === 'claude-hook') {
-    const out = formatClaudeHookOutput({
-      action: 'allow',
-      ...(message !== undefined && { systemMessage: message }),
+function handleEmptyCheckDiff(o: {
+  diff: CheckDiff;
+  flags: CheckFlags;
+  hookFormat: HookFormat | null;
+  hookStdin: HookStdin;
+  startedAt: number;
+  io: CliIO;
+  deps: CheckRunDeps;
+}): ExitCode {
+  if (o.hookFormat !== null) {
+    evaluateLoopBreaker({
+      format: o.hookFormat,
+      root: o.diff.root,
+      stdin: o.hookStdin,
+      blocking: [],
+      maxRetries: o.flags.maxRetries,
+      ...(o.deps.stateDir !== undefined && { stateDir: o.deps.stateDir }),
+      ...(o.deps.now !== undefined && { now: o.deps.now }),
     });
-    if (out !== '') o.io.stdout(`${out}\n`);
     return EXIT.OK;
   }
+  const emptyResult: CheckResult = {
+    root: o.diff.root,
+    baseRevision: o.diff.baseRevision,
+    changedFiles: 0,
+    truncatedCount: o.diff.truncatedCount,
+    blocking: [],
+    warnings: [],
+    skipped: [],
+    notices: [],
+    connected: {
+      enabled: false,
+      serverUrl: null,
+      projectKey: null,
+      branchName: null,
+      suppressedCount: 0,
+      warning: null,
+    },
+    timingsMs: {},
+    totalMs: elapsedMs(o.startedAt),
+  };
+  o.io.stdout(o.flags.format === 'json' ? formatJson(emptyResult) : formatText(emptyResult));
+  return EXIT.OK;
+}
 
-  const out = formatOpenhandsHookOutput({
-    action: 'allow',
-    ...(message !== undefined && { warning: message }),
+async function applyConnectedWithTimeout(o: {
+  diff: CheckDiff;
+  effectiveCwd: string;
+  settings: ReturnType<typeof loadSettings>;
+  localCheckFindings: readonly CheckFinding[];
+  changedPaths: readonly string[];
+  languages: readonly Language[];
+  flags: CheckFlags;
+  hookFormat: HookFormat | null;
+  timeoutSeconds: number;
+  env: CliIO['env'];
+  signal: AbortSignal;
+  deps: CheckRunDeps;
+}): Promise<Awaited<ReturnType<typeof applyConnectedMode>>> {
+  const applyConnected = o.deps.applyConnected ?? applyConnectedMode;
+  try {
+    return await applyConnected({
+      root: o.diff.root,
+      cwd: o.effectiveCwd,
+      settings: o.settings,
+      findings: o.localCheckFindings,
+      changedPaths: o.changedPaths,
+      languages: o.languages,
+      hookMode: o.hookFormat !== null,
+      requireServer: o.flags.requireServer,
+      env: o.env,
+      signal: o.signal,
+    });
+  } catch (err) {
+    if (!o.signal.aborted) throw err;
+    if (o.flags.requireServer && o.hookFormat === null) {
+      throw new CliError(EXIT.SERVER, `Qualor server check timed out after ${o.timeoutSeconds} s`);
+    }
+    return {
+      connected: false,
+      serverUrl: nonEmpty(o.settings.config.server.url) ?? null,
+      projectKey: nonEmpty(o.settings.config.project.key) ?? null,
+      branchName: null,
+      findings: [...o.localCheckFindings],
+      suppressedCount: 0,
+      warning: `Connected mode timed out after ${o.timeoutSeconds} s; local analysis still runs`,
+    };
+  }
+}
+
+async function runGuardStep(o: {
+  flags: CheckFlags;
+  diff: CheckDiff;
+  settings: ReturnType<typeof loadSettings>;
+  env: CliIO['env'];
+  secrets: { texts: readonly string[]; unknown: boolean };
+  timingsMs: Record<string, number>;
+  skipped: Array<{ engine: string; reason: string }>;
+  deps: CheckRunDeps;
+}): Promise<ReportFinding[]> {
+  if (o.flags.noGuard) {
+    o.skipped.push({ engine: GUARD_ENGINE, reason: 'disabled (--no-guard)' });
+    return [];
+  }
+  const guard = o.deps.runGuard ?? runCheckGuard;
+  const guardRes = await guard({
+    diff: o.diff,
+    settings: o.settings,
+    env: o.env as NodeJS.ProcessEnv,
+    secrets: o.secrets,
   });
-  if (out.stdout !== '') o.io.stdout(`${out.stdout}\n`);
-  if (out.stderr !== '') o.io.stderr(out.stderr);
-  return out.exitCode;
+  o.timingsMs[GUARD_ENGINE] = guardRes.durationMs;
+  if (guardRes.skippedReason !== null) {
+    o.skipped.push({ engine: GUARD_ENGINE, reason: guardRes.skippedReason });
+  }
+  return guardRes.findings;
+}
+
+async function resolveCheckEngines(o: {
+  flags: CheckFlags;
+  diff: CheckDiff;
+  effectiveCwd: string;
+  hookFormat: HookFormat | null;
+  io: CliIO;
+  log: Logger;
+  deps: CheckRunDeps;
+}): Promise<ResolvedEngines> {
+  let trustedDownloadCa: string[] | undefined;
+  try {
+    trustedDownloadCa = resolveTrustedDownloadCa(o.flags, o.io.env, o.effectiveCwd);
+  } catch (err) {
+    if (o.hookFormat === null) throw err;
+    o.log.warn(err instanceof Error ? err.message : String(err));
+  }
+  const discover = o.deps.discoverEngines ?? discoverEngines;
+  return discover({
+    root: o.diff.root,
+    version: VERSION,
+    ...(o.flags.enginesDir !== undefined && { enginesDir: o.flags.enginesDir }),
+    ...(o.flags.rulesDir !== undefined && { rulesDir: o.flags.rulesDir }),
+    ...(o.flags.node !== undefined && { node: o.flags.node }),
+    offline: o.flags.offline,
+    ...(trustedDownloadCa !== undefined && { ca: trustedDownloadCa }),
+    env: o.io.env,
+    log: o.log,
+  });
+}
+
+function finalizeCheckOutcome(o: {
+  flags: CheckFlags;
+  diff: CheckDiff;
+  hookFormat: HookFormat | null;
+  hookStdin: HookStdin;
+  engines: ResolvedEngines;
+  connectedRes: Awaited<ReturnType<typeof applyConnectedMode>>;
+  skipped: Array<{ engine: string; reason: string }>;
+  timingsMs: Record<string, number>;
+  secrets: { texts: readonly string[]; unknown: boolean };
+  startedAt: number;
+  io: CliIO;
+  deps: CheckRunDeps;
+}): ExitCode {
+  const scopedFindings = o.connectedRes.connected
+    ? o.connectedRes.findings
+    : o.connectedRes.findings.filter(
+        (f) => f.fileKind === null || f.scope === 'all' || f.scope === f.fileKind,
+      );
+  const kept = scopedFindings.filter((f) =>
+    overlapsChangedLines(f, o.diff.changedLines, o.flags.allLines),
+  );
+  const blocking = sortFindings(kept.filter((f) => isBlockingFinding(f, o.flags.minSeverity)));
+  const warnings = sortFindings(kept.filter((f) => !isBlockingFinding(f, o.flags.minSeverity)));
+
+  const notices = [...o.engines.warnings];
+  if (o.diff.truncatedCount > 0) {
+    notices.push(`${o.diff.truncatedCount} changed file(s) omitted (file limit reached).`);
+  }
+
+  if (o.hookFormat !== null) {
+    const hookNotices = [
+      ...notices,
+      ...(o.connectedRes.warning !== null ? [o.connectedRes.warning] : []),
+    ];
+    return emitHookOutcome({
+      hookFormat: o.hookFormat,
+      diff: o.diff,
+      stdin: o.hookStdin,
+      maxRetries: o.flags.maxRetries,
+      blocking,
+      notices: hookNotices,
+      secrets: o.secrets,
+      io: o.io,
+      deps: o.deps,
+    });
+  }
+
+  const result: CheckResult = {
+    root: o.diff.root,
+    baseRevision: o.diff.baseRevision,
+    changedFiles: o.diff.changes.length,
+    truncatedCount: o.diff.truncatedCount,
+    blocking,
+    warnings,
+    skipped: o.skipped,
+    notices,
+    connected: {
+      enabled: o.connectedRes.connected,
+      serverUrl: o.connectedRes.serverUrl,
+      projectKey: o.connectedRes.projectKey,
+      branchName: o.connectedRes.branchName,
+      suppressedCount: o.connectedRes.suppressedCount,
+      warning: o.connectedRes.warning,
+    },
+    timingsMs: o.timingsMs,
+    totalMs: elapsedMs(o.startedAt),
+  };
+
+  o.io.stdout(
+    o.flags.format === 'json'
+      ? formatJson(result, { secrets: o.secrets })
+      : formatText(result, { secrets: o.secrets }),
+  );
+  return blocking.length > 0 ? EXIT.GATE_FAILED : EXIT.OK;
 }
 
 export async function runCheck(
@@ -1221,42 +1565,8 @@ export async function runCheck(
     ...(flags.base !== undefined && { base: flags.base }),
     ...(flags.files.length > 0 && { files: flags.files }),
   });
-
   if (diff.empty) {
-    if (hookFormat !== null) {
-      evaluateLoopBreaker({
-        format: hookFormat,
-        root: diff.root,
-        stdin: hookStdin,
-        blocking: [],
-        maxRetries: flags.maxRetries,
-        ...(deps.stateDir !== undefined && { stateDir: deps.stateDir }),
-        ...(deps.now !== undefined && { now: deps.now }),
-      });
-      return EXIT.OK;
-    }
-    const emptyResult: CheckResult = {
-      root: diff.root,
-      baseRevision: diff.baseRevision,
-      changedFiles: 0,
-      truncatedCount: diff.truncatedCount,
-      blocking: [],
-      warnings: [],
-      skipped: [],
-      notices: [],
-      connected: {
-        enabled: false,
-        serverUrl: null,
-        projectKey: null,
-        branchName: null,
-        suppressedCount: 0,
-        warning: null,
-      },
-      timingsMs: {},
-      totalMs: elapsedMs(startedAt),
-    };
-    io.stdout(flags.format === 'json' ? formatJson(emptyResult) : formatText(emptyResult));
-    return EXIT.OK;
+    return handleEmptyCheckDiff({ diff, flags, hookFormat, hookStdin, startedAt, io, deps });
   }
 
   const settings = loadSettings({
@@ -1265,26 +1575,14 @@ export async function runCheck(
     flags: resolveSettingsFlags(flags, effectiveCwd),
     log,
   });
-
-  let trustedDownloadCa: string[] | undefined;
-  try {
-    trustedDownloadCa = resolveTrustedDownloadCa(flags, io.env, effectiveCwd);
-  } catch (err) {
-    if (hookFormat === null) throw err;
-    log.warn(err instanceof Error ? err.message : String(err));
-  }
-
-  const discover = deps.discoverEngines ?? discoverEngines;
-  const engines = await discover({
-    root: diff.root,
-    version: VERSION,
-    ...(flags.enginesDir !== undefined && { enginesDir: flags.enginesDir }),
-    ...(flags.rulesDir !== undefined && { rulesDir: flags.rulesDir }),
-    ...(flags.node !== undefined && { node: flags.node }),
-    offline: flags.offline,
-    ...(trustedDownloadCa !== undefined && { ca: trustedDownloadCa }),
-    env: io.env,
+  const engines = await resolveCheckEngines({
+    flags,
+    diff,
+    effectiveCwd,
+    hookFormat,
+    io,
     log,
+    deps,
   });
 
   const timeoutSeconds =
@@ -1313,33 +1611,22 @@ export async function runCheck(
     const batch = deps.runBatch
       ? await deps.runBatch(batchInput)
       : await runDefaultBatch(batchInput, deps);
-
     const skipped: Array<{ engine: string; reason: string }> = [...batch.skipped];
     const timingsMs: Record<string, number> = { ...batch.timingsMs };
+    const guardFindings = await runGuardStep({
+      flags,
+      diff,
+      settings,
+      env: io.env,
+      secrets: batch.secrets,
+      timingsMs,
+      skipped,
+      deps,
+    });
 
-    let guardFindings: ReportFinding[] = [];
-    if (flags.noGuard) {
-      skipped.push({ engine: GUARD_ENGINE, reason: 'disabled (--no-guard)' });
-    } else {
-      const guard = deps.runGuard ?? runCheckGuard;
-      const guardRes = await guard({
-        diff,
-        settings,
-        env: io.env as NodeJS.ProcessEnv,
-        secrets: batch.secrets,
-      });
-      timingsMs[GUARD_ENGINE] = guardRes.durationMs;
-      if (guardRes.skippedReason !== null) {
-        skipped.push({ engine: GUARD_ENGINE, reason: guardRes.skippedReason });
-      }
-      guardFindings = guardRes.findings;
-    }
-
-    const combinedReportFindings = [...batch.findings, ...guardFindings];
     const localCheckFindings = dedupeCheckFindings(
-      toCheckFindings(combinedReportFindings, batch.engines, collected.fileByPath),
+      toCheckFindings([...batch.findings, ...guardFindings], batch.engines, collected.fileByPath),
     );
-
     const changedPaths = [...new Set(diff.changes.map((c) => c.path))];
     const languages = [
       ...new Set(
@@ -1347,106 +1634,35 @@ export async function runCheck(
       ),
     ];
 
-    const applyConnected = deps.applyConnected ?? applyConnectedMode;
-    let connectedRes: Awaited<ReturnType<typeof applyConnectedMode>>;
-    try {
-      connectedRes = await applyConnected({
-        root: diff.root,
-        cwd: effectiveCwd,
-        settings,
-        findings: localCheckFindings,
-        changedPaths,
-        languages,
-        hookMode: hookFormat !== null,
-        requireServer: flags.requireServer,
-        env: io.env,
-        signal: analysisController.signal,
-      });
-    } catch (err) {
-      if (analysisController.signal.aborted) {
-        if (flags.requireServer && hookFormat === null) {
-          throw new CliError(
-            EXIT.SERVER,
-            `Qualor server check timed out after ${timeoutSeconds} s`,
-          );
-        }
-        connectedRes = {
-          connected: false,
-          serverUrl: nonEmpty(settings.config.server.url) ?? null,
-          projectKey: nonEmpty(settings.config.project.key) ?? null,
-          branchName: null,
-          findings: localCheckFindings,
-          suppressedCount: 0,
-          warning: `Connected mode timed out after ${timeoutSeconds} s; local analysis still runs`,
-        };
-      } else {
-        throw err;
-      }
-    }
+    const connectedRes = await applyConnectedWithTimeout({
+      diff,
+      effectiveCwd,
+      settings,
+      localCheckFindings,
+      changedPaths,
+      languages,
+      flags,
+      hookFormat,
+      timeoutSeconds,
+      env: io.env,
+      signal: analysisController.signal,
+      deps,
+    });
 
-    const scopedFindings = connectedRes.connected
-      ? connectedRes.findings
-      : connectedRes.findings.filter(
-          (f) => f.fileKind === null || f.scope === 'all' || f.scope === f.fileKind,
-        );
-
-    const kept = scopedFindings.filter((f) =>
-      overlapsChangedLines(f, diff.changedLines, flags.allLines),
-    );
-
-    const blocking = sortFindings(kept.filter((f) => isBlockingFinding(f, flags.minSeverity)));
-    const warnings = sortFindings(kept.filter((f) => !isBlockingFinding(f, flags.minSeverity)));
-
-    const notices = [...engines.warnings];
-    if (diff.truncatedCount > 0) {
-      notices.push(`${diff.truncatedCount} changed file(s) omitted (file limit reached).`);
-    }
-
-    if (hookFormat !== null) {
-      const hookNotices = [
-        ...notices,
-        ...(connectedRes.warning !== null ? [connectedRes.warning] : []),
-      ];
-      return emitHookOutcome({
-        hookFormat,
-        diff,
-        stdin: hookStdin,
-        maxRetries: flags.maxRetries,
-        blocking,
-        notices: hookNotices,
-        secrets: batch.secrets,
-        io,
-        deps,
-      });
-    }
-
-    const result: CheckResult = {
-      root: diff.root,
-      baseRevision: diff.baseRevision,
-      changedFiles: diff.changes.length,
-      truncatedCount: diff.truncatedCount,
-      blocking,
-      warnings,
+    return finalizeCheckOutcome({
+      flags,
+      diff,
+      hookFormat,
+      hookStdin,
+      engines,
+      connectedRes,
       skipped,
-      notices,
-      connected: {
-        enabled: connectedRes.connected,
-        serverUrl: connectedRes.serverUrl,
-        projectKey: connectedRes.projectKey,
-        branchName: connectedRes.branchName,
-        suppressedCount: connectedRes.suppressedCount,
-        warning: connectedRes.warning,
-      },
       timingsMs,
-      totalMs: elapsedMs(startedAt),
-    };
-
-    io.stdout(
-      flags.format === 'json'
-        ? formatJson(result, { secrets: batch.secrets })
-        : formatText(result, { secrets: batch.secrets }),
-    );
-    return blocking.length > 0 ? EXIT.GATE_FAILED : EXIT.OK;
+      secrets: batch.secrets,
+      startedAt,
+      io,
+      deps,
+    });
   } finally {
     clearTimeout(analysisTimer);
   }

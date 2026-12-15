@@ -247,6 +247,26 @@ function buildGetRequest(url: URL): string {
   return `${lines.join('\r\n')}\r\n\r\n`;
 }
 
+function toDownloadError(err: unknown): DownloadError {
+  if (err instanceof DownloadError) return err;
+  return new DownloadError(err instanceof Error ? err.message : String(err), { cause: err });
+}
+
+function abortSinkAndReject(
+  sink: DownloadSink | undefined,
+  err: DownloadError,
+  reject: (reason?: unknown) => void,
+): void {
+  if (sink === undefined) {
+    reject(err);
+    return;
+  }
+  sink
+    .abort()
+    .finally(() => reject(err))
+    .catch(() => undefined);
+}
+
 async function connectWithAbort(
   o: Parameters<typeof openConnection>[0],
   signal?: AbortSignal,
@@ -276,11 +296,7 @@ async function connectWithAbort(
         signal?.removeEventListener('abort', onAbort);
         if (done) return;
         done = true;
-        reject(
-          err instanceof DownloadError
-            ? err
-            : new DownloadError(err instanceof Error ? err.message : String(err), { cause: err }),
-        );
+        reject(toDownloadError(err));
       },
     );
   });
@@ -296,6 +312,92 @@ class ChunkedDecoder {
   private chunkRemaining = 0;
   private trailerBytes = 0;
 
+  private stepSize(checkMax: (nextBytes: number) => void): boolean {
+    const lineEnd = this.buf.indexOf('\r\n');
+    const exceedsLine = lineEnd < 0 ? this.buf.length > MAX_CHUNK_LINE : lineEnd > MAX_CHUNK_LINE;
+    if (exceedsLine) throw new DownloadError('the server sent an invalid chunked response');
+    if (lineEnd < 0) {
+      if (this.buf.indexOf('\n') >= 0) {
+        throw new DownloadError('the server sent an invalid chunked response');
+      }
+      return false;
+    }
+    const sizeText = this.buf.subarray(0, lineEnd).toString('latin1').split(';')[0]?.trim();
+    if (sizeText === undefined || !/^[0-9a-fA-F]{1,8}$/.test(sizeText)) {
+      throw new DownloadError('the server sent an invalid chunked response');
+    }
+    this.buf = this.buf.subarray(lineEnd + 2);
+    const size = parseInt(sizeText, 16);
+    if (size === 0) {
+      this.state = 'trailers';
+    } else {
+      checkMax(size);
+      this.chunkRemaining = size;
+      this.state = 'data';
+    }
+    return true;
+  }
+
+  private stepData(onChunk: (slice: Buffer) => boolean): boolean {
+    if (this.buf.length === 0) return false;
+    const take = this.buf.subarray(0, this.chunkRemaining);
+    this.buf = this.buf.subarray(take.length);
+    this.chunkRemaining -= take.length;
+    if (!onChunk(take)) return false;
+    if (this.chunkRemaining === 0) this.state = 'crlf';
+    return true;
+  }
+
+  private stepCrlf(): boolean {
+    if (this.buf.length < 2) return false;
+    if (this.buf[0] !== 0x0d || this.buf[1] !== 0x0a) {
+      throw new DownloadError('the server sent an invalid chunked response');
+    }
+    this.buf = this.buf.subarray(2);
+    this.state = 'size';
+    return true;
+  }
+
+  private stepTrailers(onFinish: () => void): 'continue' | 'pause' | 'done' {
+    const lineEnd = this.buf.indexOf('\r\n');
+    if (lineEnd < 0) {
+      if (this.trailerBytes + this.buf.length > MAX_HEAD_BYTES) {
+        throw new DownloadError('chunked response trailers are too large');
+      }
+      if (this.buf.indexOf('\n') >= 0) {
+        throw new DownloadError('the server sent an invalid chunked response');
+      }
+      return 'pause';
+    }
+    this.trailerBytes += lineEnd + 2;
+    if (this.trailerBytes > MAX_HEAD_BYTES) {
+      throw new DownloadError('chunked response trailers are too large');
+    }
+    this.buf = this.buf.subarray(lineEnd + 2);
+    if (lineEnd === 0) {
+      onFinish();
+      return 'done';
+    }
+    return 'continue';
+  }
+
+  private step(
+    onChunk: (slice: Buffer) => boolean,
+    onFinish: () => void,
+    checkMax: (nextBytes: number) => void,
+  ): 'continue' | 'pause' | 'done' {
+    switch (this.state) {
+      case 'size':
+        return this.stepSize(checkMax) ? 'continue' : 'pause';
+      case 'data':
+        return this.stepData(onChunk) ? 'continue' : 'pause';
+      case 'crlf':
+        return this.stepCrlf() ? 'continue' : 'pause';
+      case 'trailers':
+        return this.stepTrailers(onFinish);
+    }
+  }
+
   feed(
     incoming: Buffer,
     onChunk: (slice: Buffer) => boolean,
@@ -306,70 +408,8 @@ class ChunkedDecoder {
       this.buf = this.buf.length === 0 ? incoming : Buffer.concat([this.buf, incoming]);
     }
     for (;;) {
-      if (this.state === 'size') {
-        const lineEnd = this.buf.indexOf('\r\n');
-        if (lineEnd < 0 ? this.buf.length > MAX_CHUNK_LINE : lineEnd > MAX_CHUNK_LINE) {
-          throw new DownloadError('the server sent an invalid chunked response');
-        }
-        if (lineEnd < 0) {
-          if (this.buf.indexOf('\n') >= 0) {
-            throw new DownloadError('the server sent an invalid chunked response');
-          }
-          return false;
-        }
-        const sizeText = this.buf.subarray(0, lineEnd).toString('latin1').split(';')[0]?.trim();
-        if (sizeText === undefined || !/^[0-9a-fA-F]{1,8}$/.test(sizeText)) {
-          throw new DownloadError('the server sent an invalid chunked response');
-        }
-        this.buf = this.buf.subarray(lineEnd + 2);
-        const size = parseInt(sizeText, 16);
-        if (size === 0) {
-          this.state = 'trailers';
-        } else {
-          checkMax(size);
-          this.chunkRemaining = size;
-          this.state = 'data';
-        }
-        continue;
-      }
-      if (this.state === 'data') {
-        if (this.buf.length === 0) return false;
-        const take = this.buf.subarray(0, this.chunkRemaining);
-        this.buf = this.buf.subarray(take.length);
-        this.chunkRemaining -= take.length;
-        if (!onChunk(take)) return false;
-        if (this.chunkRemaining === 0) this.state = 'crlf';
-        continue;
-      }
-      if (this.state === 'crlf') {
-        if (this.buf.length < 2) return false;
-        if (this.buf[0] !== 0x0d || this.buf[1] !== 0x0a) {
-          throw new DownloadError('the server sent an invalid chunked response');
-        }
-        this.buf = this.buf.subarray(2);
-        this.state = 'size';
-        continue;
-      }
-      // trailers
-      const lineEnd = this.buf.indexOf('\r\n');
-      if (lineEnd < 0) {
-        if (this.trailerBytes + this.buf.length > MAX_HEAD_BYTES) {
-          throw new DownloadError('chunked response trailers are too large');
-        }
-        if (this.buf.indexOf('\n') >= 0) {
-          throw new DownloadError('the server sent an invalid chunked response');
-        }
-        return false;
-      }
-      this.trailerBytes += lineEnd + 2;
-      if (this.trailerBytes > MAX_HEAD_BYTES) {
-        throw new DownloadError('chunked response trailers are too large');
-      }
-      this.buf = this.buf.subarray(lineEnd + 2);
-      if (lineEnd === 0) {
-        onFinish();
-        return true;
-      }
+      const outcome = this.step(onChunk, onFinish, checkMax);
+      if (outcome !== 'continue') return outcome === 'done';
     }
   }
 }
@@ -407,50 +447,35 @@ async function fetchHop(
       settled = true;
       cleanupTimers();
       socket.destroy();
-      const activeSink = sink;
-      if (activeSink !== undefined) {
-        void activeSink
-          .abort()
-          .finally(() => reject(err))
-          .catch(() => undefined);
-      } else {
-        reject(err);
-      }
+      abortSinkAndReject(sink, err, reject);
     };
 
     const onAbort = () =>
       fail(new DownloadError('the download was aborted', { cause: o.signal?.reason }));
 
+    const handleFinishSuccess = (res: { bytes: number; sha256: string }) => {
+      cleanupTimers();
+      if (o.signal?.aborted) {
+        abortSinkAndReject(
+          sink,
+          new DownloadError('the download was aborted', { cause: o.signal?.reason }),
+          reject,
+        );
+        return;
+      }
+      resolve({ kind: 'done', ...res });
+    };
+
+    const handleFinishError = (err: unknown) => {
+      cleanupTimers();
+      abortSinkAndReject(sink, toDownloadError(err), reject);
+    };
+
     const finish = () => {
       if (settled || sink === undefined) return;
       settled = true;
       socket.destroy();
-      void sink.finish().then(
-        (res) => {
-          cleanupTimers();
-          if (o.signal?.aborted) {
-            void sink
-              ?.abort()
-              .finally(() =>
-                reject(new DownloadError('the download was aborted', { cause: o.signal?.reason })),
-              )
-              .catch(() => undefined);
-            return;
-          }
-          resolve({ kind: 'done', ...res });
-        },
-        (err: unknown) => {
-          cleanupTimers();
-          const dlErr =
-            err instanceof DownloadError
-              ? err
-              : new DownloadError(err instanceof Error ? err.message : String(err), { cause: err });
-          void sink
-            ?.abort()
-            .finally(() => reject(dlErr))
-            .catch(() => undefined);
-        },
-      );
+      sink.finish().then(handleFinishSuccess, handleFinishError);
     };
 
     const redirect = (location: string) => {
@@ -491,33 +516,40 @@ async function fetchHop(
       chunked.feed(chunk, writeChunk, finish, checkMax);
     };
 
+    const handleParsedHead = (parsed: ParsedHead): 'continue' | 'redirect' | 'ready' => {
+      if (parsed.status === 101) throw new DownloadError('the server switched protocols');
+      if (parsed.status >= 100 && parsed.status < 200) {
+        informational += 1;
+        if (informational > MAX_INFORMATIONAL) {
+          throw new DownloadError('the server sent too many informational (1xx) answers');
+        }
+        return 'continue';
+      }
+      if (REDIRECT_STATUSES.has(parsed.status)) {
+        const loc = parsed.headers['location'];
+        if (typeof loc !== 'string' || loc.trim() === '') {
+          throw new DownloadError(`redirect response (${parsed.status}) is missing Location`);
+        }
+        redirect(loc.trim());
+        return 'redirect';
+      }
+      if (parsed.status < 200 || parsed.status >= 300) {
+        throw new DownloadError(
+          `download failed with HTTP ${parsed.status} (${url.origin}${url.pathname})`,
+        );
+      }
+      return 'ready';
+    };
+
     const consumeHead = (): Buffer | null => {
       for (;;) {
         const end = headEnd(headBuf);
         if (end < 0) return null;
         const parsed = parseHead(headBuf.subarray(0, end).toString('latin1'));
         headBuf = headBuf.subarray(end + 4);
-        if (parsed.status === 101) throw new DownloadError('the server switched protocols');
-        if (parsed.status >= 100 && parsed.status < 200) {
-          informational += 1;
-          if (informational > MAX_INFORMATIONAL) {
-            throw new DownloadError('the server sent too many informational (1xx) answers');
-          }
-          continue;
-        }
-        if (REDIRECT_STATUSES.has(parsed.status)) {
-          const loc = parsed.headers['location'];
-          if (typeof loc !== 'string' || loc.trim() === '') {
-            throw new DownloadError(`redirect response (${parsed.status}) is missing Location`);
-          }
-          redirect(loc.trim());
-          return null;
-        }
-        if (parsed.status < 200 || parsed.status >= 300) {
-          throw new DownloadError(
-            `download failed with HTTP ${parsed.status} (${url.origin}${url.pathname})`,
-          );
-        }
+        const outcome = handleParsedHead(parsed);
+        if (outcome === 'continue') continue;
+        if (outcome === 'redirect') return null;
         finalHead = parsed;
         frame = parseFraming(parsed.status, parsed.headers, maxBytes);
         sink = createSink(fail);
@@ -540,27 +572,27 @@ async function fetchHop(
       return;
     }
 
+    const handleSocketData = (d: Buffer) => {
+      if (finalHead !== undefined) {
+        feedBody(d);
+        return;
+      }
+      headBuf = headBuf.length === 0 ? d : Buffer.concat([headBuf, d]);
+      const leftover = consumeHead();
+      if (leftover === null || settled) return;
+      if (frame?.kind === 'length' && frame.remaining === 0) {
+        finish();
+        return;
+      }
+      if (leftover.length > 0) feedBody(leftover);
+    };
+
     socket.on('data', (d: Buffer) => {
       if (settled) return;
       try {
-        if (finalHead === undefined) {
-          headBuf = headBuf.length === 0 ? d : Buffer.concat([headBuf, d]);
-          const leftover = consumeHead();
-          if (leftover === null || settled) return;
-          if (frame?.kind === 'length' && frame.remaining === 0) {
-            finish();
-            return;
-          }
-          if (leftover.length > 0) feedBody(leftover);
-        } else {
-          feedBody(d);
-        }
+        handleSocketData(d);
       } catch (err) {
-        fail(
-          err instanceof DownloadError
-            ? err
-            : new DownloadError(err instanceof Error ? err.message : String(err), { cause: err }),
-        );
+        fail(toDownloadError(err));
       }
     });
 

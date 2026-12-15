@@ -104,7 +104,7 @@ public sealed class LoggingAndCrashTests
     [InlineData(unchecked((int)0x800711C7))]
     public void CrashTracker_ClassifyLaunchError_DetectsBlockedHResultsWhenFileExists(int hresult)
     {
-        var ex = new InvalidOperationException("Wrapped", new ExternalExceptionWithHr("Access blocked", hresult));
+        var ex = new InvalidOperationException("Wrapped", new ExternalWithHrException("Access blocked", hresult));
         var message = CrashTracker.ClassifyLaunchError(ex, @"C:\bin\qualor.exe", fileExists: true);
 
         Assert.Contains("Windows blocked qualor.exe", message);
@@ -125,9 +125,9 @@ public sealed class LoggingAndCrashTests
         Assert.Contains("Bearer ***", otherMsg);
     }
 
-    private sealed class ExternalExceptionWithHr : Exception
+    private sealed class ExternalWithHrException : Exception
     {
-        public ExternalExceptionWithHr(string message, int hr)
+        public ExternalWithHrException(string message, int hr)
             : base(message)
         {
             HResult = hr;

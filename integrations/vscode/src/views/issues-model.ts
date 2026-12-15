@@ -49,16 +49,21 @@ function severityRank(severity: string): number {
   return SEVERITY_RANK[severity] ?? 5;
 }
 
+function compareStrings(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 function compareLocalEntries(a: LocalDiagnosticEntry, b: LocalDiagnosticEntry): number {
   const sev = severityRank(a.severity) - severityRank(b.severity);
   if (sev !== 0) return sev;
   const pa = a.path.toLowerCase();
   const pb = b.path.toLowerCase();
-  if (pa !== pb) return pa < pb ? -1 : 1;
+  if (pa !== pb) return compareStrings(pa, pb);
   if (a.startLine !== b.startLine) return a.startLine - b.startLine;
   if (a.startColumn !== b.startColumn) return a.startColumn - b.startColumn;
-  if (a.ruleKey !== b.ruleKey) return a.ruleKey < b.ruleKey ? -1 : 1;
-  return a.message < b.message ? -1 : a.message > b.message ? 1 : 0;
+  if (a.ruleKey !== b.ruleKey) return compareStrings(a.ruleKey, b.ruleKey);
+  return compareStrings(a.message, b.message);
 }
 
 function severityIcon(severity: string): string {
@@ -262,11 +267,7 @@ export function localOnlyGroupRows(
     byFile.set(key, list);
   });
   return [...byFile.entries()]
-    .sort(([a], [b]) => {
-      const la = a.toLowerCase();
-      const lb = b.toLowerCase();
-      return la < lb ? -1 : la > lb ? 1 : 0;
-    })
+    .sort(([a], [b]) => compareStrings(a.toLowerCase(), b.toLowerCase()))
     .map(([key, children]) => {
       const slash = key.lastIndexOf('/');
       const dir = slash < 0 ? '' : key.slice(0, slash);

@@ -185,11 +185,7 @@ function mapDestination(
   return null;
 }
 
-function parseCentralDirectory(zip: Buffer): {
-  entries: ParsedZipEntry[];
-  enginesFileCount: number;
-  rulesFileCount: number;
-} {
+function readZipEndRecord(zip: Buffer): { count: number; cdOffset: number; end: number } {
   const end = zip.lastIndexOf(END_OF_DIRECTORY);
   if (end < 0 || end + 22 > zip.length) {
     throw new Error('not a valid VSIX ZIP archive');
@@ -220,81 +216,58 @@ function parseCentralDirectory(zip: Buffer): {
   if (cdOffset + cdSize > end) {
     throw new Error('corrupted VSIX central directory bounds');
   }
+  return { count, cdOffset, end };
+}
 
-  const entries: ParsedZipEntry[] = [];
-  const seenFiles = new Set<string>();
-  let totalDeclaredUncompressed = 0;
-  let enginesFileCount = 0;
-  let rulesFileCount = 0;
-  let at = cdOffset;
+function parseCentralEntry(
+  zip: Buffer,
+  at: number,
+  end: number,
+  cdOffset: number,
+): { entry: ParsedZipEntry; nextAt: number; mapped: ReturnType<typeof mapDestination> } {
+  if (at + 46 > end || zip.readUInt32LE(at) !== CENTRAL_ENTRY_SIGNATURE) {
+    throw new Error('corrupted VSIX central directory header');
+  }
+  const madeBy = zip.readUInt16LE(at + 4);
+  const flags = zip.readUInt16LE(at + 8);
+  const method = zip.readUInt16LE(at + 10);
+  const compressedSize = zip.readUInt32LE(at + 20);
+  const size = zip.readUInt32LE(at + 24);
+  const nameLen = zip.readUInt16LE(at + 28);
+  const extraLen = zip.readUInt16LE(at + 30);
+  const commentLenEntry = zip.readUInt16LE(at + 32);
+  const externalAttr = zip.readUInt32LE(at + 38);
+  const localOffset = zip.readUInt32LE(at + 42);
+  const recordEnd = at + 46 + nameLen + extraLen + commentLenEntry;
+  if (recordEnd > end) throw new Error('truncated VSIX central directory entry');
+  if ((flags & 0x0001) !== 0) throw new Error('encrypted VSIX entries are not supported');
 
-  for (let i = 0; i < count; i++) {
-    if (at + 46 > end || zip.readUInt32LE(at) !== CENTRAL_ENTRY_SIGNATURE) {
-      throw new Error('corrupted VSIX central directory header');
-    }
-    const madeBy = zip.readUInt16LE(at + 4);
-    const flags = zip.readUInt16LE(at + 8);
-    const method = zip.readUInt16LE(at + 10);
-    const compressedSize = zip.readUInt32LE(at + 20);
-    const size = zip.readUInt32LE(at + 24);
-    const nameLen = zip.readUInt16LE(at + 28);
-    const extraLen = zip.readUInt16LE(at + 30);
-    const commentLenEntry = zip.readUInt16LE(at + 32);
-    const externalAttr = zip.readUInt32LE(at + 38);
-    const localOffset = zip.readUInt32LE(at + 42);
-    const recordEnd = at + 46 + nameLen + extraLen + commentLenEntry;
-    if (recordEnd > end) {
-      throw new Error('truncated VSIX central directory entry');
-    }
-    if ((flags & 0x0001) !== 0) {
-      throw new Error('encrypted VSIX entries are not supported');
-    }
+  const rawName = zip.toString('utf8', at + 46, at + 46 + nameLen);
+  const { clean, isDir: trailingSlash } = validateZipEntryPath(rawName);
+  const rawMode = (externalAttr >>> 16) & 0o177777;
+  const fileType = rawMode & S_IFMT;
+  const madeByOs = madeBy >>> 8;
+  const isUnixMade = madeByOs === OS_UNIX || madeByOs === OS_OSX;
 
-    const rawName = zip.toString('utf8', at + 46, at + 46 + nameLen);
-    const { clean, isDir: trailingSlash } = validateZipEntryPath(rawName);
-    const rawMode = (externalAttr >>> 16) & 0o177777;
-    const fileType = rawMode & S_IFMT;
-    const madeByOs = madeBy >>> 8;
-    const isUnixMade = madeByOs === OS_UNIX || madeByOs === OS_OSX;
+  if (fileType === S_IFLNK) throw new Error(`VSIX contains symbolic link: ${rawName}`);
+  const isDir = trailingSlash || (isUnixMade && fileType === S_IFDIR);
+  if (isUnixMade && fileType !== 0 && fileType !== S_IFREG && !(isDir && fileType === S_IFDIR)) {
+    throw new Error(`VSIX contains unsupported special file type: ${rawName}`);
+  }
+  if (localOffset + 30 > cdOffset || zip.readUInt32LE(localOffset) !== LOCAL_HEADER_SIGNATURE) {
+    throw new Error(`corrupted VSIX local file header for ${rawName}`);
+  }
+  const localNameLen = zip.readUInt16LE(localOffset + 26);
+  const localExtraLen = zip.readUInt16LE(localOffset + 28);
+  const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+  if (dataStart + compressedSize > cdOffset) {
+    throw new Error(`truncated VSIX entry payload for ${rawName}`);
+  }
 
-    if (fileType === S_IFLNK) {
-      throw new Error(`VSIX contains symbolic link: ${rawName}`);
-    }
-    const isDir = trailingSlash || (isUnixMade && fileType === S_IFDIR);
-    if (isUnixMade && fileType !== 0 && fileType !== S_IFREG && !(isDir && fileType === S_IFDIR)) {
-      throw new Error(`VSIX contains unsupported special file type: ${rawName}`);
-    }
-
-    totalDeclaredUncompressed += size;
-    if (totalDeclaredUncompressed > MAX_VSIX_UNCOMPRESSED_BYTES) {
-      throw new Error(`VSIX uncompressed size exceeds ${MAX_VSIX_UNCOMPRESSED_BYTES} byte limit`);
-    }
-
-    if (localOffset + 30 > cdOffset || zip.readUInt32LE(localOffset) !== LOCAL_HEADER_SIGNATURE) {
-      throw new Error(`corrupted VSIX local file header for ${rawName}`);
-    }
-    const localNameLen = zip.readUInt16LE(localOffset + 26);
-    const localExtraLen = zip.readUInt16LE(localOffset + 28);
-    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
-    if (dataStart + compressedSize > cdOffset) {
-      throw new Error(`truncated VSIX entry payload for ${rawName}`);
-    }
-
-    const mapped = mapDestination(clean);
-    if (mapped !== null && !isDir) {
-      if (method !== 0 && method !== 8) {
-        throw new Error(`${rawName}: unsupported compression method ${method}`);
-      }
-      if (seenFiles.has(mapped.relDest)) {
-        throw new Error(`VSIX contains duplicate entry: ${rawName}`);
-      }
-      seenFiles.add(mapped.relDest);
-      if (mapped.section === 'engines') enginesFileCount++;
-      else if (mapped.section === 'rules') rulesFileCount++;
-    }
-
-    const unixMode = isUnixMade ? rawMode & 0o7777 : null;
-    entries.push({
+  const mapped = mapDestination(clean);
+  const unixMode = isUnixMade ? rawMode & 0o7777 : null;
+  return {
+    entry: {
       name: rawName,
       relDest: mapped?.relDest ?? null,
       section: mapped?.section ?? null,
@@ -304,11 +277,53 @@ function parseCentralDirectory(zip: Buffer): {
       size,
       dataStart,
       unixMode,
-    });
-    at = recordEnd;
+    },
+    nextAt: recordEnd,
+    mapped,
+  };
+}
+
+function trackMappedEntry(
+  entry: ParsedZipEntry,
+  mapped: NonNullable<ReturnType<typeof mapDestination>>,
+  seenFiles: Set<string>,
+  counts: { engines: number; rules: number },
+): void {
+  if (entry.method !== 0 && entry.method !== 8) {
+    throw new Error(`${entry.name}: unsupported compression method ${entry.method}`);
+  }
+  if (seenFiles.has(mapped.relDest)) {
+    throw new Error(`VSIX contains duplicate entry: ${entry.name}`);
+  }
+  seenFiles.add(mapped.relDest);
+  if (mapped.section === 'engines') counts.engines++;
+  else if (mapped.section === 'rules') counts.rules++;
+}
+
+function parseCentralDirectory(zip: Buffer): {
+  entries: ParsedZipEntry[];
+  enginesFileCount: number;
+  rulesFileCount: number;
+} {
+  const { count, cdOffset, end } = readZipEndRecord(zip);
+  const entries: ParsedZipEntry[] = [];
+  const seenFiles = new Set<string>();
+  const counts = { engines: 0, rules: 0 };
+  let totalDeclaredUncompressed = 0;
+  let at = cdOffset;
+
+  for (let i = 0; i < count; i++) {
+    const { entry, nextAt, mapped } = parseCentralEntry(zip, at, end, cdOffset);
+    totalDeclaredUncompressed += entry.size;
+    if (totalDeclaredUncompressed > MAX_VSIX_UNCOMPRESSED_BYTES) {
+      throw new Error(`VSIX uncompressed size exceeds ${MAX_VSIX_UNCOMPRESSED_BYTES} byte limit`);
+    }
+    if (mapped !== null && !entry.isDir) trackMappedEntry(entry, mapped, seenFiles, counts);
+    entries.push(entry);
+    at = nextAt;
   }
 
-  return { entries, enginesFileCount, rulesFileCount };
+  return { entries, enginesFileCount: counts.engines, rulesFileCount: counts.rules };
 }
 
 function readEntryData(zip: Buffer, entry: ParsedZipEntry, remainingBudget: number): Buffer {
@@ -335,6 +350,52 @@ function readEntryData(zip: Buffer, entry: ParsedZipEntry, remainingBudget: numb
   return data;
 }
 
+function extractSingleEntry(
+  vsixBuffer: Buffer,
+  entry: ParsedZipEntry,
+  resolvedDest: string,
+  remaining: number,
+  createdRoots: string[],
+): number {
+  if (entry.relDest === null) return 0;
+  const targetPath = path.join(resolvedDest, ...entry.relDest.split('/'));
+  if (!within(resolvedDest, targetPath)) {
+    throw new Error(`VSIX entry resolves outside destination: ${entry.name}`);
+  }
+  if (entry.isDir) {
+    if (!existsSync(targetPath)) {
+      mkdirSync(targetPath, { recursive: true });
+      createdRoots.push(targetPath);
+    }
+    return 0;
+  }
+  const data = readEntryData(vsixBuffer, entry, remaining);
+  mkdirSync(path.dirname(targetPath), { recursive: true });
+  writeFileSync(targetPath, data);
+  createdRoots.push(targetPath);
+  const mode =
+    entry.section === 'engines' && entry.unixMode !== null && (entry.unixMode & 0o111) !== 0
+      ? 0o755
+      : 0o644;
+  chmodSync(targetPath, mode);
+  return data.length;
+}
+
+function rollbackExtraction(
+  destExisted: boolean,
+  resolvedDest: string,
+  createdRoots: readonly string[],
+): void {
+  if (!destExisted) {
+    rmSync(resolvedDest, { recursive: true, force: true });
+    return;
+  }
+  rmSync(path.join(resolvedDest, COMPLETE_MARKER), { force: true });
+  for (const created of [...createdRoots].reverse()) {
+    rmSync(created, { recursive: true, force: true });
+  }
+}
+
 export function extractEnginesFromVsix(
   vsixBuffer: Buffer,
   destDir: string,
@@ -352,44 +413,22 @@ export function extractEnginesFromVsix(
   }
 
   const createdRoots: string[] = [];
-  if (!destExisted) {
-    mkdirSync(resolvedDest, { recursive: true });
-  }
+  if (!destExisted) mkdirSync(resolvedDest, { recursive: true });
 
   let extractedBytes = 0;
   try {
     for (const entry of parsed.entries) {
-      if (entry.relDest === null) continue;
-      const targetPath = path.join(resolvedDest, ...entry.relDest.split('/'));
-      if (!within(resolvedDest, targetPath)) {
-        throw new Error(`VSIX entry resolves outside destination: ${entry.name}`);
-      }
-      if (entry.isDir) {
-        if (!existsSync(targetPath)) {
-          mkdirSync(targetPath, { recursive: true });
-          createdRoots.push(targetPath);
-        }
-        continue;
-      }
-
-      const remaining = MAX_VSIX_UNCOMPRESSED_BYTES - extractedBytes;
-      const data = readEntryData(vsixBuffer, entry, remaining);
-      extractedBytes += data.length;
-
-      mkdirSync(path.dirname(targetPath), { recursive: true });
-      writeFileSync(targetPath, data);
-      createdRoots.push(targetPath);
-
-      const mode =
-        entry.section === 'engines' && entry.unixMode !== null && (entry.unixMode & 0o111) !== 0
-          ? 0o755
-          : 0o644;
-      chmodSync(targetPath, mode);
+      extractedBytes += extractSingleEntry(
+        vsixBuffer,
+        entry,
+        resolvedDest,
+        MAX_VSIX_UNCOMPRESSED_BYTES - extractedBytes,
+        createdRoots,
+      );
     }
 
-    const completePath = path.join(resolvedDest, COMPLETE_MARKER);
     writeFileSync(
-      completePath,
+      path.join(resolvedDest, COMPLETE_MARKER),
       `${JSON.stringify(
         {
           version: meta.version,
@@ -402,14 +441,7 @@ export function extractEnginesFromVsix(
       )}\n`,
     );
   } catch (err) {
-    if (!destExisted) {
-      rmSync(resolvedDest, { recursive: true, force: true });
-    } else {
-      rmSync(path.join(resolvedDest, COMPLETE_MARKER), { force: true });
-      for (const created of createdRoots.reverse()) {
-        rmSync(created, { recursive: true, force: true });
-      }
-    }
+    rollbackExtraction(destExisted, resolvedDest, createdRoots);
     throw err;
   }
 }
@@ -423,15 +455,16 @@ export function isCompleteEngineCache(
   const markerPath = path.join(cacheDir, COMPLETE_MARKER);
   try {
     if (!statSync(cacheDir).isDirectory() || !statSync(markerPath).isFile()) return false;
-    const raw = JSON.parse(readFileSync(markerPath, 'utf8')) as Record<string, unknown>;
+    const raw: unknown = JSON.parse(readFileSync(markerPath, 'utf8'));
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false;
-    if (raw['version'] !== version) return false;
-    if (target !== null && typeof raw['target'] === 'string' && raw['target'] !== target) {
+    const record = raw as Record<string, unknown>;
+    if (record['version'] !== version) return false;
+    if (target !== null && typeof record['target'] === 'string' && record['target'] !== target) {
       return false;
     }
     if (
       expectedVsixSha256 !== undefined &&
-      raw['vsixSha256'] !== expectedVsixSha256.toLowerCase()
+      record['vsixSha256'] !== expectedVsixSha256.toLowerCase()
     ) {
       return false;
     }
@@ -601,6 +634,38 @@ function reclaimWithoutHardLink(
   }
 }
 
+function unlinkClaimedLock(lockPath: string, platform: NodeJS.Platform): 'retry' | 'wait' {
+  try {
+    unlinkSync(lockPath);
+    return 'retry';
+  } catch (err) {
+    const code = errorCode(err);
+    if (code === 'ENOENT') return 'retry';
+    if (platform === 'win32' && (code === 'EPERM' || code === 'EBUSY')) return 'wait';
+    throw err;
+  }
+}
+
+function verifyAndUnlinkClaim(
+  lockPath: string,
+  claimPath: string,
+  expectedContent: string,
+  platform: NodeJS.Platform,
+): 'retry' | 'wait' {
+  const claimStat = lstatLockOrNull(claimPath);
+  if (claimStat === null) return 'retry';
+  const claimContent = readLockContentOrNull(claimPath);
+  if (claimContent !== expectedContent || Date.now() - claimStat.mtimeMs <= STALE_LOCK_MS) {
+    return 'wait';
+  }
+  const currentStat = lstatLockOrNull(lockPath);
+  if (currentStat === null) return 'retry';
+  if (!isSameInode(claimStat, currentStat) || currentStat.mtimeMs !== claimStat.mtimeMs) {
+    return 'wait';
+  }
+  return unlinkClaimedLock(lockPath, platform);
+}
+
 export function reclaimStaleLock(
   lockPath: string,
   expectedContent: string,
@@ -622,26 +687,7 @@ export function reclaimStaleLock(
   }
 
   try {
-    const claimStat = lstatLockOrNull(claimPath);
-    if (claimStat === null) return 'retry';
-    const claimContent = readLockContentOrNull(claimPath);
-    if (claimContent !== expectedContent || Date.now() - claimStat.mtimeMs <= STALE_LOCK_MS) {
-      return 'wait';
-    }
-    const currentStat = lstatLockOrNull(lockPath);
-    if (currentStat === null) return 'retry';
-    if (!isSameInode(claimStat, currentStat) || currentStat.mtimeMs !== claimStat.mtimeMs) {
-      return 'wait';
-    }
-    try {
-      unlinkSync(lockPath);
-    } catch (err) {
-      const code = errorCode(err);
-      if (code === 'ENOENT') return 'retry';
-      if (platform === 'win32' && (code === 'EPERM' || code === 'EBUSY')) return 'wait';
-      throw err;
-    }
-    return 'retry';
+    return verifyAndUnlinkClaim(lockPath, claimPath, expectedContent, platform);
   } finally {
     try {
       rmSync(claimPath, { force: true });

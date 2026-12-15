@@ -699,6 +699,26 @@ async function connectionIdentity(
   return row;
 }
 
+function isAdoptableUser(user: UserRow | undefined): boolean {
+  return Boolean(user?.active) && !user?.isInstanceAdmin;
+}
+
+function resolveEmailTarget(
+  caller: ScimCaller,
+  owner: UserRow,
+  here: IdentityRow | undefined,
+): CreateTarget {
+  if (here) {
+    if (here.scimUserName !== null) throw uniqueness(ACCOUNT_ALREADY_SCIM);
+    if (!isAdoptableUser(owner)) throw uniqueness(EMAIL_IN_USE);
+    return { kind: 'adopt', identityId: here.id, refusalDetail: EMAIL_IN_USE };
+  }
+  if (!caller.connection.parsed.config.linkByEmail || !isAdoptableUser(owner)) {
+    throw uniqueness(EMAIL_IN_USE);
+  }
+  return { kind: 'link', user: owner };
+}
+
 /**
  * Decides what `POST /Users` does after `userNameTaken` and `externalIdTaken`:
  * 1. Look up non-SCIM identities on `caller.connectionId` with `sso_username = userName`
@@ -741,22 +761,10 @@ async function resolveCreateTarget(
   }
   if (byUsername) {
     const refusalDetail = 'This existing SSO account cannot be adopted by SCIM';
-    if (!byUsername.user.active || byUsername.user.isInstanceAdmin) {
-      throw uniqueness(refusalDetail);
-    }
+    if (!isAdoptableUser(byUsername.user)) throw uniqueness(refusalDetail);
     return { kind: 'adopt', identityId: byUsername.identity.id, refusalDetail };
   }
-  if (owner && here) {
-    if (here.scimUserName !== null) throw uniqueness(ACCOUNT_ALREADY_SCIM);
-    if (!owner.active || owner.isInstanceAdmin) throw uniqueness(EMAIL_IN_USE);
-    return { kind: 'adopt', identityId: here.id, refusalDetail: EMAIL_IN_USE };
-  }
-  if (owner) {
-    if (!caller.connection.parsed.config.linkByEmail || !owner.active || owner.isInstanceAdmin) {
-      throw uniqueness(EMAIL_IN_USE);
-    }
-    return { kind: 'link', user: owner };
-  }
+  if (owner) return resolveEmailTarget(caller, owner, here);
   return { kind: 'create' };
 }
 
@@ -788,7 +796,7 @@ async function adoptIdentity(
     .from(users)
     .where(eq(users.id, lockedIdentity.userId))
     .for('no key update');
-  if (!lockedUser || !lockedUser.active || lockedUser.isInstanceAdmin) {
+  if (!lockedUser?.active || lockedUser.isInstanceAdmin) {
     throw uniqueness(target.refusalDetail);
   }
   await lockPeople(tx, [lockedIdentity.id]);

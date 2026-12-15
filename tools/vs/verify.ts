@@ -222,8 +222,7 @@ function unsafeZipEntry(name: string): boolean {
   if (name === '' || name.startsWith('/') || name.includes('\0')) return true;
   const parts = name.split('/');
   if (parts.some((p) => p === '..' || p === '.')) return true;
-  if (parts[0]?.includes(':')) return true;
-  return false;
+  return Boolean(parts[0]?.includes(':'));
 }
 
 function leaves(x: unknown, prefix = ''): [string, unknown][] {
@@ -240,12 +239,7 @@ function leaf(x: unknown, dotted: string): unknown {
   return at;
 }
 
-function checkPeSigned(
-  name: string,
-  bytes: Buffer,
-  add: (problem: string) => void,
-  what: string,
-): void {
+function checkPeSigned(name: string, bytes: Buffer, add: (problem: string) => void): void {
   const fmt = binaryFormat(bytes.subarray(0, HEAD_BYTES));
   if (fmt?.format !== 'pe' || fmt.arch !== 'x64') {
     add(`${name} is not a Windows x64 program`);
@@ -255,14 +249,9 @@ function checkPeSigned(
   if (sec === null || sec.offset === 0 || sec.size === 0) {
     add(`${name} is not signed (no Authenticode certificate table)`);
   }
-  void what;
 }
 
-function runtimeEnginesProblems(
-  z: ZipReader,
-  o: VsRuntimeExpectation,
-  add: (p: string) => void,
-): void {
+function checkRuntimeEngineFiles(z: ZipReader, add: (p: string) => void): void {
   const programs = new Set([
     ...ENGINE_PROGRAMS.map((p) => `engines/${p}.exe`),
     ...OPENGREP_WINDOWS_DLLS.map((d) => `engines/${d}`),
@@ -280,7 +269,7 @@ function runtimeEnginesProblems(
       add(req === 'engines/manifest.json' ? `${req} is missing` : `no ${req} in runtime archive`);
       continue;
     }
-    if (programs.has(req)) checkPeSigned(req, data, add, 'engine');
+    if (programs.has(req)) checkPeSigned(req, data, add);
   }
   for (const file of SONARJS_FILES) {
     if (!z.has(`engines/sonarjs/${file}`)) add(`engines/sonarjs/${file} is missing`);
@@ -291,27 +280,34 @@ function runtimeEnginesProblems(
   if (!z.has('engines/pmd/conf/simplelogger.properties')) {
     add('engines/pmd/conf/simplelogger.properties is missing');
   }
-  const manifest = z.json('engines/manifest.json');
-  if (manifest === null) {
-    add('engines/manifest.json is not valid JSON');
-    return;
-  }
-  if (!isRecord(manifest)) return;
+}
+
+function checkRuntimeManifestPins(
+  manifest: Record<string, unknown>,
+  o: VsRuntimeExpectation,
+  add: (p: string) => void,
+): void {
   const signing = leaf(manifest, 'signing');
   if (signing !== 'artifact-signing' && signing !== 'throwaway') {
     add('engines/manifest.json names no signer for the Windows programs');
   } else if (o.expectedSigning && signing !== o.expectedSigning) {
     add(`engines/manifest.json signing is ${String(signing)}, not ${o.expectedSigning}`);
   }
-  if (o.pins) {
-    const pinned = pinnedManifest(o.pins, 'win32-x64', o.version);
-    for (const [dotted, value] of leaves(pinned)) {
-      if (dotted === 'golang') continue;
-      if (leaf(manifest, dotted) !== value) {
-        add(`engines/manifest.json: ${dotted} does not match repository pins`);
-      }
+  if (!o.pins) return;
+  const pinned = pinnedManifest(o.pins, 'win32-x64', o.version);
+  for (const [dotted, value] of leaves(pinned)) {
+    if (dotted === 'golang') continue;
+    if (leaf(manifest, dotted) !== value) {
+      add(`engines/manifest.json: ${dotted} does not match repository pins`);
     }
   }
+}
+
+function checkRuntimeManifestHashes(
+  z: ZipReader,
+  manifest: Record<string, unknown>,
+  add: (p: string) => void,
+): void {
   for (const prog of ENGINE_PROGRAMS) {
     const data = z.bytes(`engines/${prog}.exe`);
     if (data !== null && leaf(manifest, `${PROGRAM_KEY[prog]}.sha256`) !== sha256(data)) {
@@ -337,6 +333,36 @@ function runtimeEnginesProblems(
   }
 }
 
+function runtimeEnginesProblems(
+  z: ZipReader,
+  o: VsRuntimeExpectation,
+  add: (p: string) => void,
+): void {
+  checkRuntimeEngineFiles(z, add);
+  const manifest = z.json('engines/manifest.json');
+  if (manifest === null) {
+    add('engines/manifest.json is not valid JSON');
+    return;
+  }
+  if (!isRecord(manifest)) return;
+  checkRuntimeManifestPins(manifest, o, add);
+  checkRuntimeManifestHashes(z, manifest, add);
+}
+
+function checkRulesPackPins(
+  data: { version: string; opengrep: string },
+  pins: PinInputs,
+  add: (p: string) => void,
+): void {
+  const pinned = qualorRulesPins(pins.installSh);
+  if (data.version !== pinned.version) {
+    add(`rules/manifest.json is pack ${data.version}, not install.sh's ${pinned.version}`);
+  }
+  if (data.opengrep !== pinned.opengrep) {
+    add(`rules/manifest.json is made for OpenGrep ${data.opengrep}, not ${pinned.opengrep}`);
+  }
+}
+
 function runtimeRulesProblems(
   z: ZipReader,
   pins: PinInputs | undefined,
@@ -352,17 +378,7 @@ function runtimeRulesProblems(
     if (raw !== undefined) add('rules/manifest.json is not a valid pack manifest');
     return;
   }
-  if (pins) {
-    const pinned = qualorRulesPins(pins.installSh);
-    if (parsed.data.version !== pinned.version) {
-      add(`rules/manifest.json is pack ${parsed.data.version}, not install.sh's ${pinned.version}`);
-    }
-    if (parsed.data.opengrep !== pinned.opengrep) {
-      add(
-        `rules/manifest.json is made for OpenGrep ${parsed.data.opengrep}, not ${pinned.opengrep}`,
-      );
-    }
-  }
+  if (pins) checkRulesPackPins(parsed.data, pins, add);
   const quality = Array.isArray(parsed.data.astGrepRules) ? parsed.data.astGrepRules : [];
   for (const r of [...parsed.data.rules, ...quality]) {
     const data = z.bytes(`rules/${r.path}`);
@@ -391,7 +407,7 @@ export function vsRuntimeProblems(zip: Buffer, o: VsRuntimeExpectation): string[
   const z = new ZipReader(list);
   const nodeBytes = z.bytes('node.exe');
   if (nodeBytes === null) add('no node.exe in runtime archive');
-  else checkPeSigned('node.exe', nodeBytes, add, 'node');
+  else checkPeSigned('node.exe', nodeBytes, add);
 
   runtimeEnginesProblems(z, o, add);
   runtimeRulesProblems(z, o.pins, add);
@@ -434,6 +450,96 @@ function installationTargetProblems(manifestXml: string, add: (p: string) => voi
   }
 }
 
+function checkVsixEntries(z: ZipReader, add: (p: string) => void): void {
+  for (const name of z.entries.keys()) {
+    if (unsafeZipEntry(name)) {
+      add(`unsafe entry path ${name}`);
+      continue;
+    }
+    if (name.endsWith('.pdb')) add(`${name}: VSIX must not carry debug symbols (.pdb)`);
+    if (path.posix.basename(name) === 'System.Text.Encodings.Web.dll') {
+      add('System.Text.Encodings.Web.dll must be suppressed from VSIX');
+    }
+    if (name === 'node.exe' || name.startsWith('engines/') || name.startsWith('rules/')) {
+      add(`${name}: thin VSIX must not bundle engines/ or node.exe`);
+    }
+  }
+}
+
+function checkVsixManifest(z: ZipReader, version: Version, add: (p: string) => void): void {
+  const manifestXml = z.bytes('extension.vsixmanifest')?.toString('utf8') ?? null;
+  if (manifestXml === null) {
+    add('no extension.vsixmanifest in it');
+    return;
+  }
+  const { Id, Publisher, Version: manifestVersion } = identity(manifestXml);
+  if (Id !== VS_EXTENSION_ID) {
+    add(`extension.vsixmanifest Identity Id is ${Id ?? '(none)'}, not ${VS_EXTENSION_ID}`);
+  }
+  if (Publisher !== VS_PUBLISHER) {
+    add(
+      `extension.vsixmanifest Identity Publisher is ${Publisher ?? '(none)'}, not ${VS_PUBLISHER}`,
+    );
+  }
+  const wantVer = `${version.major}.${version.minor}.${version.patch}`;
+  if (manifestVersion !== wantVer) {
+    add(`its version is ${manifestVersion ?? '(none)'}, not ${wantVer}`);
+  }
+  installationTargetProblems(manifestXml, add);
+}
+
+function checkVsixRuntimeManifest(
+  z: ZipReader,
+  o: VsVsixExpectation,
+  add: (p: string) => void,
+): void {
+  const rtRaw = z.json('runtime-manifest.json');
+  if (rtRaw === null) {
+    add('runtime-manifest.json is not valid JSON');
+    return;
+  }
+  if (rtRaw === undefined) return;
+  try {
+    const parsed = parseRuntimeManifest(rtRaw, o.version);
+    if (o.runtimeZip) {
+      for (const p of runtimeManifestMatchesZip(parsed, o.runtimeZip)) add(p);
+    }
+  } catch (e) {
+    add(e instanceof Error ? e.message : String(e));
+  }
+}
+
+function checkVsixBinariesAndSignature(
+  list: ZipEntry[],
+  z: ZipReader,
+  requireSigning: boolean,
+  add: (p: string) => void,
+): void {
+  for (const { name, data } of vsixPeCandidates(
+    list,
+    (e) => z.bytes(e.name.replaceAll('\\', '/')) ?? e.data(),
+  )) {
+    if (!VS_ALLOWED_ASSEMBLIES.has(name) && !isSpecificallyBannedPe(name)) {
+      add(`${name}: unexpected PE binary in thin VSIX`);
+    }
+    const sec = peSecurityDirectory(data.subarray(0, HEAD_BYTES));
+    if (sec === null) {
+      add(`${name} is not a valid PE binary`);
+    } else if (requireSigning && (sec.offset === 0 || sec.size === 0)) {
+      add(`${name} is not signed (no Authenticode certificate table)`);
+    }
+  }
+  if (!requireSigning) return;
+  const hasOrigin = z.has('package/services/digital-signature/origin.psdor');
+  const xmlSigs = [...z.entries.keys()].filter(
+    (n) =>
+      n.startsWith('package/services/digital-signature/xml-signature/') && n.endsWith('.psdsxs'),
+  );
+  if (!hasOrigin || xmlSigs.length === 0) {
+    add('VSIX has no OPC digital signature');
+  }
+}
+
 /** Verifies the structure, manifest, thin payload, and signatures of `qualor-vs-<v>.vsix`. */
 export function vsVsixProblems(zip: Buffer, o: VsVsixExpectation): string[] {
   let list: ZipEntry[];
@@ -448,39 +554,8 @@ export function vsVsixProblems(zip: Buffer, o: VsVsixExpectation): string[] {
   };
   const z = new ZipReader(list);
 
-  for (const name of z.entries.keys()) {
-    if (unsafeZipEntry(name)) {
-      add(`unsafe entry path ${name}`);
-      continue;
-    }
-    if (name.endsWith('.pdb')) add(`${name}: VSIX must not carry debug symbols (.pdb)`);
-    if (path.posix.basename(name) === 'System.Text.Encodings.Web.dll') {
-      add('System.Text.Encodings.Web.dll must be suppressed from VSIX');
-    }
-    if (name === 'node.exe' || name.startsWith('engines/') || name.startsWith('rules/')) {
-      add(`${name}: thin VSIX must not bundle engines/ or node.exe`);
-    }
-  }
-
-  const manifestXml = z.bytes('extension.vsixmanifest')?.toString('utf8') ?? null;
-  if (manifestXml === null) {
-    add('no extension.vsixmanifest in it');
-  } else {
-    const { Id, Publisher, Version } = identity(manifestXml);
-    if (Id !== VS_EXTENSION_ID) {
-      add(`extension.vsixmanifest Identity Id is ${Id ?? '(none)'}, not ${VS_EXTENSION_ID}`);
-    }
-    if (Publisher !== VS_PUBLISHER) {
-      add(
-        `extension.vsixmanifest Identity Publisher is ${Publisher ?? '(none)'}, not ${VS_PUBLISHER}`,
-      );
-    }
-    const wantVer = `${o.version.major}.${o.version.minor}.${o.version.patch}`;
-    if (Version !== wantVer) {
-      add(`its version is ${Version ?? '(none)'}, not ${wantVer}`);
-    }
-    installationTargetProblems(manifestXml, add);
-  }
+  checkVsixEntries(z, add);
+  checkVsixManifest(z, o.version, add);
 
   const required = [
     '[Content_Types].xml',
@@ -496,45 +571,8 @@ export function vsVsixProblems(zip: Buffer, o: VsVsixExpectation): string[] {
     if (!z.has(req)) add(`no ${req} in it`);
   }
 
-  const rtRaw = z.json('runtime-manifest.json');
-  if (rtRaw === null) {
-    add('runtime-manifest.json is not valid JSON');
-  } else if (rtRaw !== undefined) {
-    try {
-      const parsed = parseRuntimeManifest(rtRaw, o.version);
-      if (o.runtimeZip) {
-        for (const p of runtimeManifestMatchesZip(parsed, o.runtimeZip)) add(p);
-      }
-    } catch (e) {
-      add(e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  for (const { name, data } of vsixPeCandidates(
-    list,
-    (e) => z.bytes(e.name.replaceAll('\\', '/')) ?? e.data(),
-  )) {
-    if (!VS_ALLOWED_ASSEMBLIES.has(name) && !isSpecificallyBannedPe(name)) {
-      add(`${name}: unexpected PE binary in thin VSIX`);
-    }
-    const sec = peSecurityDirectory(data.subarray(0, HEAD_BYTES));
-    if (sec === null) {
-      add(`${name} is not a valid PE binary`);
-    } else if (o.requireSigning !== false && (sec.offset === 0 || sec.size === 0)) {
-      add(`${name} is not signed (no Authenticode certificate table)`);
-    }
-  }
-
-  if (o.requireSigning !== false) {
-    const hasOrigin = z.has('package/services/digital-signature/origin.psdor');
-    const xmlSigs = [...z.entries.keys()].filter(
-      (n) =>
-        n.startsWith('package/services/digital-signature/xml-signature/') && n.endsWith('.psdsxs'),
-    );
-    if (!hasOrigin || xmlSigs.length === 0) {
-      add('VSIX has no OPC digital signature');
-    }
-  }
+  checkVsixRuntimeManifest(z, o, add);
+  checkVsixBinariesAndSignature(list, z, o.requireSigning !== false, add);
   return [...found];
 }
 
@@ -560,6 +598,22 @@ function sameDn(a: string, b: string): boolean {
   return true;
 }
 
+function signerFromXmlSignature(xml: string): SignerKind | null {
+  for (const m of xml.matchAll(/<X509Certificate>([^<]+)<\/X509Certificate>/g)) {
+    const b64 = (m[1] ?? '').replace(/\s+/g, '');
+    if (b64 === '') continue;
+    try {
+      const cert = new X509Certificate(Buffer.from(b64, 'base64'));
+      if (cert.ca) continue;
+      if (sameDn(cert.subject, ARTIFACT_SIGNING.subject)) return 'artifact-signing';
+      if (sameDn(cert.subject, THROWAWAY_SUBJECT)) return 'throwaway';
+    } catch {
+      // Ignore unparseable cert blobs
+    }
+  }
+  return null;
+}
+
 /** Identifies the signer of `.vsix` from the X.509 certificate embedded in its OPC `.psdsxs` signature. */
 export function vsVsixSigner(zip: Buffer): SignerKind | null {
   let entries: ZipEntry[];
@@ -576,19 +630,8 @@ export function vsVsixSigner(zip: Buffer): SignerKind | null {
     ) {
       continue;
     }
-    const xml = e.data().toString('utf8');
-    for (const m of xml.matchAll(/<X509Certificate>([^<]+)<\/X509Certificate>/g)) {
-      const b64 = (m[1] ?? '').replace(/\s+/g, '');
-      if (b64 === '') continue;
-      try {
-        const cert = new X509Certificate(Buffer.from(b64, 'base64'));
-        if (cert.ca) continue;
-        if (sameDn(cert.subject, ARTIFACT_SIGNING.subject)) return 'artifact-signing';
-        if (sameDn(cert.subject, THROWAWAY_SUBJECT)) return 'throwaway';
-      } catch {
-        // Ignore unparseable cert blobs
-      }
-    }
+    const found = signerFromXmlSignature(e.data().toString('utf8'));
+    if (found !== null) return found;
   }
   return null;
 }
@@ -678,6 +721,12 @@ export function readVsArtifacts(
 const VERIFY_USAGE =
   'usage: pnpm vs:verify [--out-dir <dir>] [--strict-signing] [--throwaway <cer>] [--allow-no-pkgdef] [--allow-no-runtime-zip]';
 
+function requireVerifyOptionValue(rest: readonly string[], index: number): string {
+  const next = rest[index];
+  if (!next || next.startsWith('--')) throw new Error(VERIFY_USAGE);
+  return next;
+}
+
 export function parseVerifyVsArgs(argv: readonly string[]): {
   outDir: string;
   strictSigning: boolean;
@@ -691,21 +740,32 @@ export function parseVerifyVsArgs(argv: readonly string[]): {
   let throwawayCert: string | null = null;
   let allowNoPkgdef = false;
   let allowNoRuntimeZip = false;
-  for (let i = 0; i < rest.length; i += 1) {
+  let i = 0;
+  while (i < rest.length) {
     const arg = rest[i];
-    if (arg === '--strict-signing') strictSigning = true;
-    else if (arg === '--allow-no-pkgdef') allowNoPkgdef = true;
-    else if (arg === '--allow-no-runtime-zip') allowNoRuntimeZip = true;
-    else if (arg === '--out-dir') {
-      const next = rest[++i];
-      if (!next || next.startsWith('--')) throw new Error(VERIFY_USAGE);
-      outDir = path.resolve(next);
-    } else if (arg === '--throwaway') {
-      const next = rest[++i];
-      if (!next || next.startsWith('--')) throw new Error(VERIFY_USAGE);
-      throwawayCert = path.resolve(next);
-    } else {
-      throw new Error(VERIFY_USAGE);
+    switch (arg) {
+      case '--strict-signing':
+        strictSigning = true;
+        i += 1;
+        break;
+      case '--allow-no-pkgdef':
+        allowNoPkgdef = true;
+        i += 1;
+        break;
+      case '--allow-no-runtime-zip':
+        allowNoRuntimeZip = true;
+        i += 1;
+        break;
+      case '--out-dir':
+        outDir = path.resolve(requireVerifyOptionValue(rest, i + 1));
+        i += 2;
+        break;
+      case '--throwaway':
+        throwawayCert = path.resolve(requireVerifyOptionValue(rest, i + 1));
+        i += 2;
+        break;
+      default:
+        throw new Error(VERIFY_USAGE);
     }
   }
   if (strictSigning && throwawayCert !== null) {
@@ -916,6 +976,89 @@ function removeThrowawayCert(info: { storeRoot: string; thumbprint: string }): v
   }
 }
 
+function verifyWindowsRuntimeBinaries(
+  rtData: Buffer,
+  work: string,
+  strictSigning: boolean,
+  problems: string[],
+): void {
+  const rtEntries = zipListing(rtData);
+  const nodeEntry = rtEntries.find((e) => e.name.replaceAll('\\', '/') === 'node.exe');
+  if (nodeEntry) {
+    const outNode = path.join(work, 'node.exe');
+    writeFileSync(outNode, nodeEntry.data());
+    checkPeAuth(outNode, 'node.exe', /^CN=OpenJS Foundation\b/, true, null, problems);
+  }
+  const rtSigner = vsRuntimeSigner(rtData);
+  const engineSubject =
+    rtSigner === 'throwaway' && !strictSigning ? THROWAWAY_SUBJECT : ARTIFACT_SIGNING.subject;
+  const engineTs = rtSigner === 'artifact-signing' || strictSigning;
+  for (const bin of [...ENGINE_PROGRAMS.map((p) => `${p}.exe`), ...OPENGREP_WINDOWS_DLLS]) {
+    const entry = rtEntries.find((e) => e.name.replaceAll('\\', '/') === `engines/${bin}`);
+    if (!entry) continue;
+    const outBin = path.join(work, bin);
+    writeFileSync(outBin, entry.data());
+    checkPeAuth(outBin, bin, engineSubject, engineTs, null, problems);
+  }
+}
+
+function verifyWindowsSignatures(
+  vsixPath: string,
+  vsixData: Buffer,
+  rtData: Buffer | undefined,
+  o: { outDir: string; strictSigning: boolean; throwawayCert: string | null },
+  problems: string[],
+): void {
+  const certPath =
+    o.throwawayCert ??
+    (!o.strictSigning && existsSync(path.join(o.outDir, VS_THROWAWAY_CERT_FILE))
+      ? path.join(o.outDir, VS_THROWAWAY_CERT_FILE)
+      : null);
+  const expectedSubject = certPath !== null ? THROWAWAY_SUBJECT : ARTIFACT_SIGNING.subject;
+  const requireTimestamp = certPath === null;
+
+  mkdirSync(path.join(REPO_ROOT, '.tmp'), { recursive: true });
+  const work = mkdtempSync(path.join(REPO_ROOT, '.tmp', 'vs-verify-'));
+  let trusted: { storeRoot: 'LocalMachine'; thumbprint: string } | null = null;
+  let untrustedThrowawayThumb: string | null = null;
+  try {
+    if (certPath !== null) {
+      const thumb = certSha1Thumbprint(certPath);
+      trusted = tryImportLocalMachineThrowaway(certPath, thumb);
+      if (trusted === null) untrustedThrowawayThumb = thumb;
+    }
+
+    const opc = opcStatus(vsixPath, untrustedThrowawayThumb !== null ? certPath : null);
+    problems.push(
+      ...opcAuthProblems(path.basename(vsixPath), opc, {
+        expectedSubject,
+        requireThumbprint: untrustedThrowawayThumb,
+      }),
+    );
+
+    for (const { name, data } of vsixPeCandidates(zipListing(vsixData))) {
+      const outFile = path.join(work, ...name.split('/'));
+      mkdirSync(path.dirname(outFile), { recursive: true });
+      writeFileSync(outFile, data);
+      checkPeAuth(
+        outFile,
+        name,
+        expectedSubject,
+        requireTimestamp,
+        untrustedThrowawayThumb,
+        problems,
+      );
+    }
+
+    if (rtData !== undefined) {
+      verifyWindowsRuntimeBinaries(rtData, work, o.strictSigning, problems);
+    }
+  } finally {
+    if (trusted !== null) removeThrowawayCert(trusted);
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 /** Full cross-platform + Windows Authenticode/OPC verification for `pnpm vs:verify`. */
 export function verifyVsOutput(o: {
   version: Version;
@@ -960,73 +1103,8 @@ export function verifyVsOutput(o: {
     }),
   );
 
-  if (process.platform !== 'win32') return problems;
-
-  const certPath =
-    o.throwawayCert ??
-    (!o.strictSigning && existsSync(path.join(o.outDir, VS_THROWAWAY_CERT_FILE))
-      ? path.join(o.outDir, VS_THROWAWAY_CERT_FILE)
-      : null);
-  const expectedSubject = certPath !== null ? THROWAWAY_SUBJECT : ARTIFACT_SIGNING.subject;
-  const requireTimestamp = certPath === null;
-
-  mkdirSync(path.join(REPO_ROOT, '.tmp'), { recursive: true });
-  const work = mkdtempSync(path.join(REPO_ROOT, '.tmp', 'vs-verify-'));
-  let trusted: { storeRoot: 'LocalMachine'; thumbprint: string } | null = null;
-  let untrustedThrowawayThumb: string | null = null;
-  try {
-    if (certPath !== null) {
-      const thumb = certSha1Thumbprint(certPath);
-      trusted = tryImportLocalMachineThrowaway(certPath, thumb);
-      if (trusted === null) untrustedThrowawayThumb = thumb;
-    }
-
-    const opc = opcStatus(vsixPath, untrustedThrowawayThumb !== null ? certPath : null);
-    problems.push(
-      ...opcAuthProblems(path.basename(vsixPath), opc, {
-        expectedSubject,
-        requireThumbprint: untrustedThrowawayThumb,
-      }),
-    );
-
-    const vsixEntries = zipListing(vsixData);
-    for (const { name, data } of vsixPeCandidates(vsixEntries)) {
-      const outFile = path.join(work, ...name.split('/'));
-      mkdirSync(path.dirname(outFile), { recursive: true });
-      writeFileSync(outFile, data);
-      checkPeAuth(
-        outFile,
-        name,
-        expectedSubject,
-        requireTimestamp,
-        untrustedThrowawayThumb,
-        problems,
-      );
-    }
-
-    if (rtData !== undefined) {
-      const rtEntries = zipListing(rtData);
-      const nodeEntry = rtEntries.find((e) => e.name.replaceAll('\\', '/') === 'node.exe');
-      if (nodeEntry) {
-        const outNode = path.join(work, 'node.exe');
-        writeFileSync(outNode, nodeEntry.data());
-        checkPeAuth(outNode, 'node.exe', /^CN=OpenJS Foundation\b/, true, null, problems);
-      }
-      const rtSigner = vsRuntimeSigner(rtData);
-      const engineSubject =
-        rtSigner === 'throwaway' && !o.strictSigning ? THROWAWAY_SUBJECT : ARTIFACT_SIGNING.subject;
-      const engineTs = rtSigner === 'artifact-signing' || o.strictSigning;
-      for (const bin of [...ENGINE_PROGRAMS.map((p) => `${p}.exe`), ...OPENGREP_WINDOWS_DLLS]) {
-        const entry = rtEntries.find((e) => e.name.replaceAll('\\', '/') === `engines/${bin}`);
-        if (!entry) continue;
-        const outBin = path.join(work, bin);
-        writeFileSync(outBin, entry.data());
-        checkPeAuth(outBin, bin, engineSubject, engineTs, null, problems);
-      }
-    }
-  } finally {
-    if (trusted !== null) removeThrowawayCert(trusted);
-    rmSync(work, { recursive: true, force: true });
+  if (process.platform === 'win32') {
+    verifyWindowsSignatures(vsixPath, vsixData, rtData, o, problems);
   }
   return problems;
 }

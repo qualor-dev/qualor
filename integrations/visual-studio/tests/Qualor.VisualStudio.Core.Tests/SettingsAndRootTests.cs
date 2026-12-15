@@ -238,7 +238,7 @@ public sealed class SettingsAndRootTests : IDisposable
         }
 
         await Task.WhenAll(tasks);
-        Assert.True(confirmations.Origins.Count >= 0);
+        Assert.NotNull(confirmations.Origins);
     }
 
     [Fact]

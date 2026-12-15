@@ -148,6 +148,39 @@ function readLoopState(stateFile: string, nowMs: number, ttlMs: number): LoopSta
   return { attempts, lastFingerprintHash, updatedAt };
 }
 
+function isStaleStateJson(full: string, nowMs: number): boolean {
+  try {
+    const parsed = JSON.parse(readFileSync(full, 'utf8')) as unknown;
+    return (
+      isPlainObject(parsed) &&
+      typeof parsed['updatedAt'] === 'number' &&
+      Number.isFinite(parsed['updatedAt']) &&
+      nowMs - parsed['updatedAt'] > STATE_PRUNE_AGE_MS
+    );
+  } catch {
+    return false;
+  }
+}
+
+function shouldPruneStateEntry(
+  name: string,
+  full: string,
+  stat: Stats,
+  wallNow: number,
+  nowMs: number,
+  explicitNow: boolean,
+): boolean {
+  if (!stat.isFile() || stat.isSymbolicLink()) return false;
+  if (name.endsWith('.tmp')) {
+    return wallNow - stat.mtimeMs > STALE_TMP_AGE_MS || nowMs - stat.mtimeMs > STALE_TMP_AGE_MS;
+  }
+  if (!name.endsWith('.json')) return false;
+  if (wallNow - stat.mtimeMs > STATE_PRUNE_AGE_MS || nowMs - stat.mtimeMs > STATE_PRUNE_AGE_MS) {
+    return true;
+  }
+  return explicitNow && stat.size <= MAX_STATE_BYTES && isStaleStateJson(full, nowMs);
+}
+
 function pruneOldStateFiles(
   stateDir: string,
   currentStateFile: string,
@@ -164,38 +197,14 @@ function pruneOldStateFiles(
   for (const name of entries) {
     const full = path.join(stateDir, name);
     if (full === currentStateFile) continue;
-    let stat;
+    let stat: Stats;
     try {
       stat = lstatSync(full);
     } catch {
       continue;
     }
-    if (!stat.isFile() || stat.isSymbolicLink()) continue;
-    if (name.endsWith('.tmp')) {
-      if (wallNow - stat.mtimeMs > STALE_TMP_AGE_MS || nowMs - stat.mtimeMs > STALE_TMP_AGE_MS) {
-        removeFileQuietly(full);
-      }
-      continue;
-    }
-    if (!name.endsWith('.json')) continue;
-    if (wallNow - stat.mtimeMs > STATE_PRUNE_AGE_MS || nowMs - stat.mtimeMs > STATE_PRUNE_AGE_MS) {
+    if (shouldPruneStateEntry(name, full, stat, wallNow, nowMs, explicitNow)) {
       removeFileQuietly(full);
-      continue;
-    }
-    if (explicitNow && stat.size <= MAX_STATE_BYTES) {
-      try {
-        const parsed = JSON.parse(readFileSync(full, 'utf8')) as unknown;
-        if (
-          isPlainObject(parsed) &&
-          typeof parsed['updatedAt'] === 'number' &&
-          Number.isFinite(parsed['updatedAt']) &&
-          nowMs - parsed['updatedAt'] > STATE_PRUNE_AGE_MS
-        ) {
-          removeFileQuietly(full);
-        }
-      } catch {
-        // Leave unreadable foreign files alone.
-      }
     }
   }
 }
@@ -207,8 +216,7 @@ function defaultHookStateDir(): string {
 
 function isSafeStateDir(stat: Stats): boolean {
   if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
-  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) return false;
-  return true;
+  return typeof process.getuid !== 'function' || stat.uid === process.getuid();
 }
 
 function prepareStateDir(stateDir: string, create: boolean): boolean {
@@ -238,6 +246,17 @@ function prepareStateDir(stateDir: string, create: boolean): boolean {
   return true;
 }
 
+function cleanupLoopState(
+  stateDir: string,
+  stateFile: string,
+  nowMs: number,
+  explicitNow: boolean,
+): void {
+  if (!prepareStateDir(stateDir, false)) return;
+  removeFileQuietly(stateFile);
+  pruneOldStateFiles(stateDir, stateFile, nowMs, explicitNow);
+}
+
 export function evaluateLoopBreaker(o: {
   format: 'claude-hook' | 'openhands-hook';
   root: string;
@@ -251,53 +270,42 @@ export function evaluateLoopBreaker(o: {
   attempts: number;
   stopReason?: 'clean' | 'max_retries' | 'no_progress' | 'warn_only';
 } {
+  const explicitNow = o.now !== undefined;
   const nowMs = (o.now ?? (() => Date.now()))();
   const stateDir = o.stateDir ?? defaultHookStateDir();
-  const sessionId =
-    o.stdin.session_id !== undefined && o.stdin.session_id.trim() !== ''
-      ? o.stdin.session_id
-      : undefined;
+  const rawSession = o.stdin.session_id;
+  const sessionId = rawSession !== undefined && rawSession.trim() !== '' ? rawSession : undefined;
   const root = canonicalRoot(o.root);
   const scopeKey = sessionId !== undefined ? `${sessionId}\u0000${root}` : root;
   const stateFile = path.join(stateDir, `${sha256Hex(scopeKey)}.json`);
   const ttlMs = sessionId !== undefined ? SESSION_TTL_MS : SESSIONLESS_TTL_MS;
 
   if (o.blocking.length === 0) {
-    if (prepareStateDir(stateDir, false)) {
-      removeFileQuietly(stateFile);
-      pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
-    }
+    cleanupLoopState(stateDir, stateFile, nowMs, explicitNow);
     return { action: 'allow', attempts: 0, stopReason: 'clean' };
   }
-
   if (o.maxRetries <= 0) {
-    if (prepareStateDir(stateDir, false)) {
-      removeFileQuietly(stateFile);
-      pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
-    }
+    cleanupLoopState(stateDir, stateFile, nowMs, explicitNow);
     return { action: 'allow', attempts: 0, stopReason: 'warn_only' };
   }
 
   const state = prepareStateDir(stateDir, false) ? readLoopState(stateFile, nowMs, ttlMs) : null;
   const fingerprintHash = blockingFingerprintHash(o.blocking);
-  const isContinuation =
-    o.format === 'claude-hook'
-      ? o.stdin.stop_hook_active === true && state !== null
-      : state !== null;
+  const activeState =
+    o.format === 'claude-hook' && o.stdin.stop_hook_active !== true ? null : state;
 
   if (
-    isContinuation &&
-    state !== null &&
-    (state.attempts >= o.maxRetries || state.lastFingerprintHash === fingerprintHash)
+    activeState !== null &&
+    (activeState.attempts >= o.maxRetries || activeState.lastFingerprintHash === fingerprintHash)
   ) {
     const stopReason =
-      state.lastFingerprintHash === fingerprintHash ? 'no_progress' : 'max_retries';
+      activeState.lastFingerprintHash === fingerprintHash ? 'no_progress' : 'max_retries';
     removeFileQuietly(stateFile);
-    pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
-    return { action: 'allow', attempts: state.attempts, stopReason };
+    pruneOldStateFiles(stateDir, stateFile, nowMs, explicitNow);
+    return { action: 'allow', attempts: activeState.attempts, stopReason };
   }
 
-  const attempts = (isContinuation && state !== null ? state.attempts : 0) + 1;
+  const attempts = (activeState?.attempts ?? 0) + 1;
   const nextState: LoopState = {
     attempts,
     lastFingerprintHash: fingerprintHash,
@@ -305,7 +313,7 @@ export function evaluateLoopBreaker(o: {
   };
   prepareStateDir(stateDir, true);
   writeFileAtomically(stateFile, JSON.stringify(nextState), 0o600);
-  pruneOldStateFiles(stateDir, stateFile, nowMs, o.now !== undefined);
+  pruneOldStateFiles(stateDir, stateFile, nowMs, explicitNow);
   return { action: 'block', attempts };
 }
 
@@ -329,6 +337,28 @@ function isQualorHookCommand(
   return new RegExp(`(?:^|\\s)--format(?:=|\\s+)${formatFlag}(?:\\s|$)`).test(trimmed);
 }
 
+function updateQualorHookInEntry(
+  entry: unknown,
+  formatFlag: 'claude-hook' | 'openhands-hook',
+  command: string,
+): { matched: false } | { matched: true; changed: boolean; entry: unknown } {
+  if (!isPlainObject(entry) || !Array.isArray(entry['hooks'])) return { matched: false };
+  const hooksList = [...entry['hooks']];
+  for (let j = 0; j < hooksList.length; j++) {
+    const item = hooksList[j];
+    if (!isPlainObject(item) || item['type'] !== 'command') continue;
+    if (!isQualorHookCommand(item['command'], formatFlag)) continue;
+    if (item['command'] === command) return { matched: true, changed: false, entry };
+    hooksList[j] = {
+      ...item,
+      command,
+      ...(typeof item['timeout'] !== 'number' && { timeout: HOOK_TIMEOUT_SECONDS }),
+    };
+    return { matched: true, changed: true, entry: { ...entry, hooks: hooksList } };
+  }
+  return { matched: false };
+}
+
 function mergeHookEntries(
   entries: readonly unknown[],
   agent: 'claude' | 'openhands',
@@ -338,49 +368,65 @@ function mergeHookEntries(
   const nextEntries = [...entries];
 
   for (let i = 0; i < nextEntries.length; i++) {
-    const entry = nextEntries[i];
-    if (!isPlainObject(entry) || !Array.isArray(entry['hooks'])) continue;
-    const hooksList = [...entry['hooks']];
-    for (let j = 0; j < hooksList.length; j++) {
-      const item = hooksList[j];
-      if (!isPlainObject(item) || item['type'] !== 'command') continue;
-      if (!isQualorHookCommand(item['command'], formatFlag)) continue;
-      if (item['command'] === command) {
-        return { entries: nextEntries, changed: false };
-      }
-      hooksList[j] = {
-        ...item,
-        command,
-        ...(typeof item['timeout'] !== 'number' && { timeout: HOOK_TIMEOUT_SECONDS }),
-      };
-      nextEntries[i] = { ...entry, hooks: hooksList };
-      return { entries: nextEntries, changed: true };
-    }
+    const updated = updateQualorHookInEntry(nextEntries[i], formatFlag, command);
+    if (!updated.matched) continue;
+    if (updated.changed) nextEntries[i] = updated.entry;
+    return { entries: nextEntries, changed: updated.changed };
   }
 
-  const newEntry =
-    agent === 'claude'
-      ? {
-          hooks: [
-            {
-              type: 'command',
-              command,
-              timeout: HOOK_TIMEOUT_SECONDS,
-            },
-          ],
-        }
-      : {
-          matcher: '*',
-          hooks: [
-            {
-              type: 'command',
-              command,
-              timeout: HOOK_TIMEOUT_SECONDS,
-            },
-          ],
-        };
-  nextEntries.push(newEntry);
+  const hookItem = { type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS };
+  nextEntries.push(
+    agent === 'claude' ? { hooks: [hookItem] } : { matcher: '*', hooks: [hookItem] },
+  );
   return { entries: nextEntries, changed: true };
+}
+
+function parseExistingHookRoot(existingJson: string | null): Record<string, unknown> {
+  if (existingJson === null) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(existingJson);
+  } catch (err) {
+    throw new CliError(
+      EXIT.USAGE,
+      `existing hook configuration is not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!isPlainObject(parsed)) {
+    throw new CliError(EXIT.USAGE, 'existing hook configuration must be a JSON object');
+  }
+  return { ...parsed };
+}
+
+function mergeClaudeHookConfig(
+  rootObj: Record<string, unknown>,
+  existingJson: string | null,
+  command: string,
+): { json: string; changed: boolean } {
+  const existingHooks = rootObj['hooks'];
+  if (existingHooks !== undefined && !isPlainObject(existingHooks)) {
+    throw new CliError(
+      EXIT.USAGE,
+      'existing "hooks" field in .claude/settings.json must be an object',
+    );
+  }
+  const hooksObj = isPlainObject(existingHooks) ? { ...existingHooks } : {};
+  const existingStop = hooksObj['Stop'];
+  if (existingStop !== undefined && !Array.isArray(existingStop)) {
+    throw new CliError(
+      EXIT.USAGE,
+      'existing "hooks.Stop" field in .claude/settings.json must be an array',
+    );
+  }
+  const merged = mergeHookEntries(
+    Array.isArray(existingStop) ? existingStop : [],
+    'claude',
+    command,
+  );
+  if (!merged.changed && existingJson !== null) return { json: existingJson, changed: false };
+  hooksObj['Stop'] = merged.entries;
+  rootObj['hooks'] = hooksObj;
+  return { json: `${JSON.stringify(rootObj, null, 2)}\n`, changed: true };
 }
 
 export function mergeHookConfig(
@@ -391,52 +437,9 @@ export function mergeHookConfig(
   const formatFlag = agent === 'claude' ? 'claude-hook' : 'openhands-hook';
   const basePart = o?.base !== undefined ? ` --base ${validateBaseRef(o.base)}` : '';
   const command = `qualor check --format ${formatFlag}${basePart}`;
+  const rootObj = parseExistingHookRoot(existingJson);
 
-  let rootObj: Record<string, unknown> = {};
-  if (existingJson !== null) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(existingJson);
-    } catch (err) {
-      throw new CliError(
-        EXIT.USAGE,
-        `existing hook configuration is not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-    if (!isPlainObject(parsed)) {
-      throw new CliError(EXIT.USAGE, 'existing hook configuration must be a JSON object');
-    }
-    rootObj = { ...parsed };
-  }
-
-  if (agent === 'claude') {
-    const existingHooks = rootObj['hooks'];
-    if (existingHooks !== undefined && !isPlainObject(existingHooks)) {
-      throw new CliError(
-        EXIT.USAGE,
-        'existing "hooks" field in .claude/settings.json must be an object',
-      );
-    }
-    const hooksObj = isPlainObject(existingHooks) ? { ...existingHooks } : {};
-    const existingStop = hooksObj['Stop'];
-    if (existingStop !== undefined && !Array.isArray(existingStop)) {
-      throw new CliError(
-        EXIT.USAGE,
-        'existing "hooks.Stop" field in .claude/settings.json must be an array',
-      );
-    }
-    const merged = mergeHookEntries(
-      Array.isArray(existingStop) ? existingStop : [],
-      'claude',
-      command,
-    );
-    if (!merged.changed && existingJson !== null) {
-      return { json: existingJson, changed: false };
-    }
-    hooksObj['Stop'] = merged.entries;
-    rootObj['hooks'] = hooksObj;
-    return { json: `${JSON.stringify(rootObj, null, 2)}\n`, changed: true };
-  }
+  if (agent === 'claude') return mergeClaudeHookConfig(rootObj, existingJson, command);
 
   const existingStop = rootObj['stop'];
   if (existingStop !== undefined && !Array.isArray(existingStop)) {
@@ -450,11 +453,56 @@ export function mergeHookConfig(
     'openhands',
     command,
   );
-  if (!merged.changed && existingJson !== null) {
-    return { json: existingJson, changed: false };
-  }
+  if (!merged.changed && existingJson !== null) return { json: existingJson, changed: false };
   rootObj['stop'] = merged.entries;
   return { json: `${JSON.stringify(rootObj, null, 2)}\n`, changed: true };
+}
+
+function readExistingHookFile(configPath: string): string | null {
+  let existingStat: Stats;
+  try {
+    existingStat = lstatSync(configPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+  if (!existingStat.isFile()) {
+    throw new CliError(EXIT.USAGE, `hook configuration path is not a regular file: ${configPath}`);
+  }
+  return readFileSync(configPath, 'utf8');
+}
+
+function assertHookTargetDir(targetDir: string): void {
+  let dirStat: Stats;
+  try {
+    dirStat = statSync(targetDir);
+  } catch {
+    throw new CliError(EXIT.USAGE, `target directory does not exist: ${targetDir}`);
+  }
+  if (!dirStat.isDirectory()) {
+    throw new CliError(EXIT.USAGE, `target path is not a directory: ${targetDir}`);
+  }
+}
+
+async function warmHookEngines(
+  targetDir: string,
+  io: CliIO,
+  log: Logger,
+  deps: HookInitDeps,
+): Promise<void> {
+  const rawCaFile = io.env['QUALOR_CA_FILE'];
+  const caFile = rawCaFile !== undefined && rawCaFile.trim() !== '' ? rawCaFile.trim() : undefined;
+  const ca =
+    caFile === undefined ? undefined : caBundle(readCaFile(path.resolve(io.cwd, caFile), caFile));
+  const discover = deps.discoverEngines ?? discoverEngines;
+  await discover({
+    root: targetDir,
+    version: VERSION,
+    offline: false,
+    ...(ca !== undefined && { ca }),
+    env: io.env,
+    log,
+  });
 }
 
 export async function runHookInit(
@@ -465,73 +513,27 @@ export async function runHookInit(
 ): Promise<ExitCode> {
   const targetDir =
     flags.dir !== undefined ? path.resolve(io.cwd, flags.dir) : path.resolve(io.cwd);
-  let dirStat;
-  try {
-    dirStat = statSync(targetDir);
-  } catch {
-    throw new CliError(EXIT.USAGE, `target directory does not exist: ${targetDir}`);
-  }
-  if (!dirStat.isDirectory()) {
-    throw new CliError(EXIT.USAGE, `target path is not a directory: ${targetDir}`);
-  }
+  assertHookTargetDir(targetDir);
 
   const configPath =
     flags.agent === 'claude'
       ? path.join(targetDir, '.claude', 'settings.json')
       : path.join(targetDir, '.openhands', 'hooks.json');
-
-  let existingJson: string | null = null;
-  let existingStat;
-  try {
-    existingStat = lstatSync(configPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    existingStat = null;
-  }
-  if (existingStat !== null) {
-    if (!existingStat.isFile()) {
-      throw new CliError(
-        EXIT.USAGE,
-        `hook configuration path is not a regular file: ${configPath}`,
-      );
-    }
-    existingJson = readFileSync(configPath, 'utf8');
-  }
-
+  const existingJson = readExistingHookFile(configPath);
   const merged = mergeHookConfig(
     flags.agent,
     existingJson,
     flags.base === undefined ? undefined : { base: flags.base },
   );
 
-  if (merged.changed) {
-    writeFileAtomically(configPath, merged.json, 0o644);
-  }
-
-  if (!flags.offline) {
-    let ca: string[] | undefined;
-    const rawCaFile = io.env['QUALOR_CA_FILE'];
-    const caFile =
-      rawCaFile !== undefined && rawCaFile.trim() !== '' ? rawCaFile.trim() : undefined;
-    if (caFile !== undefined) {
-      ca = caBundle(readCaFile(path.resolve(io.cwd, caFile), caFile));
-    }
-    const discover = deps.discoverEngines ?? discoverEngines;
-    await discover({
-      root: targetDir,
-      version: VERSION,
-      offline: false,
-      ...(ca !== undefined && { ca }),
-      env: io.env,
-      log,
-    });
-  }
+  if (merged.changed) writeFileAtomically(configPath, merged.json, 0o644);
+  if (!flags.offline) await warmHookEngines(targetDir, io, log, deps);
 
   const agentLabel = flags.agent === 'claude' ? 'Claude Code' : 'OpenHands';
-  if (merged.changed) {
-    io.stdout(`Configured Qualor ${agentLabel} Stop hook in ${configPath}\n`);
-  } else {
-    io.stdout(`Qualor ${agentLabel} Stop hook is already configured in ${configPath}\n`);
-  }
+  io.stdout(
+    merged.changed
+      ? `Configured Qualor ${agentLabel} Stop hook in ${configPath}\n`
+      : `Qualor ${agentLabel} Stop hook is already configured in ${configPath}\n`,
+  );
   return EXIT.OK;
 }

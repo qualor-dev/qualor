@@ -165,6 +165,52 @@ function truncateUtf8Bytes(text: string, maxBytes: number, suffix = '...'): stri
   return includeSuffix ? out + suffix : out;
 }
 
+function fitHookBlocks(header: string, blocks: readonly string[], totalCount: number): string {
+  const trailerFor = (shown: number): string => {
+    const remaining = totalCount - shown;
+    if (remaining <= 0) return '';
+    return `\n\n... and ${remaining} more blocking ${remaining === 1 ? 'issue' : 'issues'}`;
+  };
+
+  let body = header;
+  let shown = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    const candidate = `${body}\n\n${blocks[i]}`;
+    if (Buffer.byteLength(candidate + trailerFor(i + 1), 'utf8') <= MAX_HOOK_REASON_BYTES) {
+      body = candidate;
+      shown = i + 1;
+      continue;
+    }
+    if (shown === 0) {
+      const prefix = `${header}\n\n`;
+      const room = Math.max(
+        0,
+        MAX_HOOK_REASON_BYTES - Buffer.byteLength(prefix + trailerFor(1), 'utf8'),
+      );
+      const fitted = truncateUtf8Bytes(blocks[0] ?? '', room, '...');
+      body = fitted.length > 0 ? prefix + fitted : header;
+      shown = 1;
+    }
+    break;
+  }
+  return body + trailerFor(shown);
+}
+
+function appendHookWarnings(out: string, warnings: readonly string[]): string {
+  if (warnings.length === 0) return out;
+  const warnHeader = '\n\nWarnings:';
+  if (Buffer.byteLength(out + warnHeader, 'utf8') > MAX_HOOK_REASON_BYTES) return out;
+  let withWarnings = out + warnHeader;
+  let addedWarning = false;
+  for (const w of warnings) {
+    const line = `\n- ${w}`;
+    if (Buffer.byteLength(withWarnings + line, 'utf8') > MAX_HOOK_REASON_BYTES) break;
+    withWarnings += line;
+    addedWarning = true;
+  }
+  return addedWarning ? withWarnings : out;
+}
+
 export function formatHookReason(
   blocking: readonly CheckFinding[],
   opts?: { warnings?: readonly string[]; secrets?: FormatSecretsInput },
@@ -176,61 +222,14 @@ export function formatHookReason(
   const pronoun = redacted.length === 1 ? 'it' : 'them';
   const header = `Qualor check found ${redacted.length} blocking ${noun} in your changes. Fix ${pronoun} before finishing:`;
 
-  const capped = redacted.slice(0, MAX_HOOK_FINDINGS);
-  const blocks = capped.map((f, idx) => formatHookFindingBlock(idx + 1, f));
-
-  const trailerFor = (shown: number): string => {
-    const remaining = redacted.length - shown;
-    if (remaining <= 0) return '';
-    return `\n\n... and ${remaining} more blocking ${remaining === 1 ? 'issue' : 'issues'}`;
-  };
-
-  let body = header;
-  let shown = 0;
-  for (let i = 0; i < blocks.length; i++) {
-    const candidate = `${body}\n\n${blocks[i]}`;
-    const withTrailer = candidate + trailerFor(i + 1);
-    if (Buffer.byteLength(withTrailer, 'utf8') <= MAX_HOOK_REASON_BYTES) {
-      body = candidate;
-      shown = i + 1;
-      continue;
-    }
-    if (shown === 0) {
-      const trailer = trailerFor(1);
-      const prefix = `${header}\n\n`;
-      const fixedBytes = Buffer.byteLength(prefix + trailer, 'utf8');
-      const room = Math.max(0, MAX_HOOK_REASON_BYTES - fixedBytes);
-      const fitted = truncateUtf8Bytes(blocks[0] ?? '', room, '...');
-      body = fitted.length > 0 ? prefix + fitted : header;
-      shown = 1;
-    }
-    break;
-  }
-
-  let out = body + trailerFor(shown);
-
+  const blocks = redacted
+    .slice(0, MAX_HOOK_FINDINGS)
+    .map((f, idx) => formatHookFindingBlock(idx + 1, f));
+  const body = fitHookBlocks(header, blocks, redacted.length);
   const warnings = (opts?.warnings ?? [])
     .map((w) => redactTextValue(w, policy.masks).trim())
     .filter((w) => w !== '');
-  if (warnings.length > 0) {
-    const warnHeader = '\n\nWarnings:';
-    if (Buffer.byteLength(out + warnHeader, 'utf8') <= MAX_HOOK_REASON_BYTES) {
-      let withWarnings = out + warnHeader;
-      let addedWarning = false;
-      for (const w of warnings) {
-        const line = `\n- ${w}`;
-        if (Buffer.byteLength(withWarnings + line, 'utf8') <= MAX_HOOK_REASON_BYTES) {
-          withWarnings += line;
-          addedWarning = true;
-        } else {
-          break;
-        }
-      }
-      if (addedWarning) out = withWarnings;
-    }
-  }
-
-  return truncateUtf8Bytes(out, MAX_HOOK_REASON_BYTES);
+  return truncateUtf8Bytes(appendHookWarnings(body, warnings), MAX_HOOK_REASON_BYTES);
 }
 
 export function formatClaudeHookOutput(o: {
@@ -289,6 +288,12 @@ function redactCheckResult(result: CheckResult, policy: SecretPolicy): CheckResu
   };
 }
 
+function appendBulletSection(lines: string[], title: string, items: readonly string[]): void {
+  if (items.length === 0) return;
+  lines.push('', title);
+  for (const item of items) lines.push(item);
+}
+
 export function formatText(result: CheckResult, opts?: { secrets?: FormatSecretsInput }): string {
   const policy = resolveSecretPolicy(opts?.secrets);
   const r = redactCheckResult(result, policy);
@@ -298,8 +303,9 @@ export function formatText(result: CheckResult, opts?: { secrets?: FormatSecrets
   if (r.blocking.length === 0 && r.warnings.length === 0) {
     lines.push(`Qualor check: clean (${filesLabel}, ${r.totalMs} ms)`);
   } else {
+    const warnWord = r.warnings.length === 1 ? 'warning' : 'warnings';
     lines.push(
-      `Qualor check: ${r.blocking.length} blocking, ${r.warnings.length} ${r.warnings.length === 1 ? 'warning' : 'warnings'} (${filesLabel}, ${r.totalMs} ms)`,
+      `Qualor check: ${r.blocking.length} blocking, ${r.warnings.length} ${warnWord} (${filesLabel}, ${r.totalMs} ms)`,
     );
   }
 
@@ -315,35 +321,29 @@ export function formatText(result: CheckResult, opts?: { secrets?: FormatSecrets
     lines.push(`Notice: ${r.truncatedCount} changed file(s) omitted (file limit reached).`);
   }
 
-  if (r.blocking.length > 0) {
-    lines.push('', 'Blocking issues:');
-    r.blocking.forEach((f, idx) => {
-      lines.push(formatHookFindingBlock(idx + 1, f));
-    });
-  }
-
-  if (r.warnings.length > 0) {
-    lines.push('', 'Warnings:');
-    r.warnings.forEach((f, idx) => {
-      lines.push(
+  appendBulletSection(
+    lines,
+    'Blocking issues:',
+    r.blocking.map((f, idx) => formatHookFindingBlock(idx + 1, f)),
+  );
+  appendBulletSection(
+    lines,
+    'Warnings:',
+    r.warnings.map(
+      (f, idx) =>
         `${idx + 1}. ${formatLocationLabel(f)} [${f.severity}] ${f.ruleKey} (${f.kind}) — ${f.message}`,
-      );
-    });
-  }
-
-  if (r.skipped.length > 0) {
-    lines.push('', 'Skipped engines:');
-    for (const s of r.skipped) {
-      lines.push(`- ${s.engine}: ${s.reason}`);
-    }
-  }
-
-  if (r.notices.length > 0) {
-    lines.push('', 'Notices:');
-    for (const n of r.notices) {
-      lines.push(`- ${n}`);
-    }
-  }
+    ),
+  );
+  appendBulletSection(
+    lines,
+    'Skipped engines:',
+    r.skipped.map((s) => `- ${s.engine}: ${s.reason}`),
+  );
+  appendBulletSection(
+    lines,
+    'Notices:',
+    r.notices.map((n) => `- ${n}`),
+  );
 
   return `${lines.join('\n')}\n`;
 }

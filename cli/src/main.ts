@@ -23,25 +23,28 @@ import { runScan } from './scan/run';
 
 type HookFormat = 'claude-hook' | 'openhands-hook';
 
+function parseHookFormatValue(val: string): HookFormat | null {
+  return val === 'claude-hook' || val === 'openhands-hook' ? val : null;
+}
+
 function detectHookFormat(argv: readonly string[]): HookFormat | null {
   if (argv[0] !== 'check') return null;
   let detected: HookFormat | null = null;
-  for (let i = 1; i < argv.length; i++) {
+  let i = 1;
+  while (i < argv.length) {
     const arg = argv[i];
     if (arg === undefined || arg === '--') break;
     if (arg === '--format') {
       const val = argv[i + 1];
-      if (val === 'claude-hook' || val === 'openhands-hook') {
-        detected = val;
-        i++;
-      } else if (val !== undefined && !val.startsWith('-')) {
-        detected = null;
-        i++;
+      if (val !== undefined && !val.startsWith('-')) {
+        detected = parseHookFormatValue(val);
+        i += 2;
+        continue;
       }
     } else if (arg.startsWith('--format=')) {
-      const val = arg.slice('--format='.length);
-      detected = val === 'claude-hook' || val === 'openhands-hook' ? val : null;
+      detected = parseHookFormatValue(arg.slice('--format='.length));
     }
+    i += 1;
   }
   return detected;
 }
@@ -103,6 +106,20 @@ async function dispatch(argv: readonly string[], io: CliIO, log: Logger): Promis
   }
 }
 
+function failOpenHook(hookFormat: HookFormat, err: unknown, io: CliIO, log: Logger): ExitCode {
+  const detail = err instanceof Error ? err.message : String(err);
+  const message = scrubHookWarning(detail, io.env);
+  if (err instanceof Error && err.stack !== undefined) log.debug(err.stack);
+  if (hookFormat === 'claude-hook') {
+    const out = formatClaudeHookOutput({ action: 'allow', systemMessage: message });
+    if (out !== '') io.stdout(`${out}\n`);
+    return EXIT.OK;
+  }
+  const out = formatOpenhandsHookOutput({ action: 'allow', warning: message });
+  if (out.stderr !== '') io.stderr(out.stderr);
+  return EXIT.OK;
+}
+
 /** The whole CLI. No globals: tests call it with a captured `CliIO`. */
 export async function main(argv: readonly string[], io: CliIO): Promise<ExitCode> {
   let log = createLogger('info', io.stderr);
@@ -113,19 +130,7 @@ export async function main(argv: readonly string[], io: CliIO): Promise<ExitCode
     return await dispatch(argv, io, log);
   } catch (err) {
     const hookFormat = detectHookFormat(argv);
-    if (hookFormat !== null) {
-      const detail = err instanceof Error ? err.message : String(err);
-      const message = scrubHookWarning(detail, io.env);
-      if (err instanceof Error && err.stack !== undefined) log.debug(err.stack);
-      if (hookFormat === 'claude-hook') {
-        const out = formatClaudeHookOutput({ action: 'allow', systemMessage: message });
-        if (out !== '') io.stdout(`${out}\n`);
-      } else {
-        const out = formatOpenhandsHookOutput({ action: 'allow', warning: message });
-        if (out.stderr !== '') io.stderr(out.stderr);
-      }
-      return EXIT.OK;
-    }
+    if (hookFormat !== null) return failOpenHook(hookFormat, err, io, log);
     if (err instanceof CliError) {
       log.error(err.message);
       return err.exitCode;

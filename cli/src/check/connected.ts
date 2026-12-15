@@ -96,30 +96,21 @@ function resolveTrustedCa(o: ApplyConnectedModeOptions): {
   abortedResult?: ConnectedFilterResult;
 } {
   if (o.settings.caFileSource === 'file') {
-    return {
-      ca: o.ca,
-      caWarning: nonEmpty(o.settings.config.server.caFile) !== undefined ? CA_SOURCE_MESSAGE : null,
-    };
+    const hasFile = nonEmpty(o.settings.config.server.caFile) !== undefined;
+    return { ca: o.ca, caWarning: hasFile ? CA_SOURCE_MESSAGE : null };
   }
-  if (o.ca !== undefined) {
-    return { ca: o.ca, caWarning: null };
+  if (o.ca !== undefined) return { ca: o.ca, caWarning: null };
+  const fromFlagOrEnv = o.settings.caFileSource === 'flag' || o.settings.caFileSource === 'env';
+  const caFile = fromFlagOrEnv ? nonEmpty(o.settings.config.server.caFile) : undefined;
+  if (caFile === undefined) return { ca: undefined, caWarning: null };
+  try {
+    const pem = readCaFile(path.resolve(o.cwd ?? o.root, caFile), caFile);
+    return { ca: [pem], caWarning: null };
+  } catch (err) {
+    if (!o.hookMode) throw err;
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ca: undefined, caWarning: null, abortedResult: disconnected(o, msg) };
   }
-  if (o.settings.caFileSource === 'flag' || o.settings.caFileSource === 'env') {
-    const caFile = nonEmpty(o.settings.config.server.caFile);
-    if (caFile !== undefined) {
-      try {
-        const pem = readCaFile(path.resolve(o.cwd ?? o.root, caFile), caFile);
-        return { ca: [pem], caWarning: null };
-      } catch (err) {
-        if (o.hookMode) {
-          const msg = err instanceof Error ? err.message : String(err);
-          return { ca: undefined, caWarning: null, abortedResult: disconnected(o, msg) };
-        }
-        throw err;
-      }
-    }
-  }
-  return { ca: undefined, caWarning: null };
 }
 
 function scopedApi(api: ConnectedApi, signal: AbortSignal): ConnectedApi {
@@ -226,6 +217,77 @@ function chunkPaths(paths: readonly string[], size: number): string[][] {
   return out;
 }
 
+function isHashableServerIssue(issue: ServerIssue): issue is ServerIssue & {
+  lineHash: string;
+  contextHash: string;
+  startLine: number;
+} {
+  return (
+    issue.lineHash !== null &&
+    issue.lineHash !== '' &&
+    issue.contextHash !== null &&
+    issue.contextHash !== '' &&
+    issue.startLine !== null
+  );
+}
+
+function partitionServerIssues(serverIssues: readonly ServerIssue[]): {
+  hashedIssues: ServerIssue[];
+  trackableCandidates: Trackable[];
+  hashlessIssues: ServerIssue[];
+} {
+  const hashedIssues: ServerIssue[] = [];
+  const trackableCandidates: Trackable[] = [];
+  const hashlessIssues: ServerIssue[] = [];
+  for (const issue of serverIssues) {
+    if (!isHashableServerIssue(issue)) {
+      hashlessIssues.push(issue);
+      continue;
+    }
+    hashedIssues.push(issue);
+    trackableCandidates.push({
+      ruleKey: issue.ruleKey,
+      path: issue.path,
+      lineHash: issue.lineHash,
+      contextHash: issue.contextHash,
+      line: issue.startLine,
+      column: issue.startColumn,
+      message: issue.message,
+      closed: issue.status !== 'open',
+    });
+  }
+  return { hashedIssues, trackableCandidates, hashlessIssues };
+}
+
+function matchHashlessFindings(
+  findings: readonly CheckFinding[],
+  hashlessIssues: readonly ServerIssue[],
+  matched: Map<number, ServerIssue>,
+): void {
+  const taken = new Set<ServerIssue>();
+  const ordered = [
+    ...hashlessIssues.filter((i) => i.status === 'open'),
+    ...hashlessIssues.filter((i) => i.status !== 'open'),
+  ];
+  for (let origIdx = 0; origIdx < findings.length; origIdx++) {
+    if (matched.has(origIdx)) continue;
+    const f = findings[origIdx];
+    const loc = f?.location ?? null;
+    if (f === undefined || loc === null || f.engine === 'guard') continue;
+    const hit = ordered.find(
+      (i) =>
+        !taken.has(i) &&
+        i.path === loc.path &&
+        i.ruleKey === f.ruleKey &&
+        i.startLine === loc.startLine,
+    );
+    if (hit !== undefined) {
+      matched.set(origIdx, hit);
+      taken.add(hit);
+    }
+  }
+}
+
 function matchLocatedFindings(
   findings: readonly CheckFinding[],
   serverIssues: readonly ServerIssue[],
@@ -247,33 +309,7 @@ function matchLocatedFindings(
     });
   });
 
-  const hashedIssues: ServerIssue[] = [];
-  const trackableCandidates: Trackable[] = [];
-  const hashlessIssues: ServerIssue[] = [];
-  for (const issue of serverIssues) {
-    if (
-      issue.lineHash === null ||
-      issue.lineHash === '' ||
-      issue.contextHash === null ||
-      issue.contextHash === '' ||
-      issue.startLine === null
-    ) {
-      hashlessIssues.push(issue);
-    } else {
-      hashedIssues.push(issue);
-      trackableCandidates.push({
-        ruleKey: issue.ruleKey,
-        path: issue.path,
-        lineHash: issue.lineHash,
-        contextHash: issue.contextHash,
-        line: issue.startLine,
-        column: issue.startColumn,
-        message: issue.message,
-        closed: issue.status !== 'open',
-      });
-    }
-  }
-
+  const { hashedIssues, trackableCandidates, hashlessIssues } = partitionServerIssues(serverIssues);
   const matched = new Map<number, ServerIssue>();
   if (trackableFindings.length > 0 && trackableCandidates.length > 0) {
     for (const [fi, ci] of matchFindings(trackableFindings, trackableCandidates)) {
@@ -282,29 +318,7 @@ function matchLocatedFindings(
       if (origIdx !== undefined && issue !== undefined) matched.set(origIdx, issue);
     }
   }
-
-  const takenHashless = new Set<ServerIssue>();
-  const orderedHashless = [
-    ...hashlessIssues.filter((i) => i.status === 'open'),
-    ...hashlessIssues.filter((i) => i.status !== 'open'),
-  ];
-  for (let origIdx = 0; origIdx < findings.length; origIdx++) {
-    if (matched.has(origIdx)) continue;
-    const f = findings[origIdx];
-    const loc = f?.location ?? null;
-    if (f === undefined || loc === null || f.engine === 'guard') continue;
-    const hit = orderedHashless.find(
-      (i) =>
-        !takenHashless.has(i) &&
-        i.path === loc.path &&
-        i.ruleKey === f.ruleKey &&
-        i.startLine === loc.startLine,
-    );
-    if (hit !== undefined) {
-      matched.set(origIdx, hit);
-      takenHashless.add(hit);
-    }
-  }
+  matchHashlessFindings(findings, hashlessIssues, matched);
 
   const suppressed = new Set<number>();
   for (const [origIdx, issue] of matched) {
@@ -380,6 +394,14 @@ function withCaWarning(caWarning: string | null, msg: string): string {
   return caWarning === null ? msg : `${caWarning}; ${msg}`;
 }
 
+function formatFailureMessage(err: unknown, origin: string): string {
+  if (err instanceof UnreachableError) return err.message;
+  if (err instanceof ApiError) {
+    return `Server error from ${origin} (${err.message}); local analysis still runs`;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 function handleFailure(
   err: unknown,
   o: ApplyConnectedModeOptions,
@@ -405,21 +427,32 @@ function handleFailure(
     if (o.requireServer && !o.hookMode) throw new CliError(EXIT.AUTH, withCa(msg));
     return disconnected(o, withCa(msg), { serverUrl, authFailed: true });
   }
-  const msg =
-    err instanceof UnreachableError
-      ? err.message
-      : err instanceof ApiError
-        ? `Server error from ${origin} (${err.message}); local analysis still runs`
-        : err instanceof Error
-          ? err.message
-          : String(err);
+  const msg = formatFailureMessage(err, origin);
   if (o.requireServer && !o.hookMode) throw new CliError(EXIT.SERVER, withCa(msg));
   return disconnected(o, withCa(msg), { serverUrl });
 }
 
-export async function applyConnectedMode(
+type ConnectedConfig =
+  | {
+      ok: true;
+      normalizedUrl: string;
+      token: string;
+      ca: string[] | undefined;
+      caWarning: string | null;
+    }
+  | { ok: false; result: ConnectedFilterResult };
+
+function failOrDisconnect(
   o: ApplyConnectedModeOptions,
-): Promise<ConnectedFilterResult> {
+  code: (typeof EXIT)[keyof typeof EXIT],
+  msg: string,
+  extra?: { serverUrl?: string; authFailed?: boolean },
+): ConnectedFilterResult {
+  if (o.requireServer && !o.hookMode) throw new CliError(code, msg);
+  return disconnected(o, msg, extra);
+}
+
+function validateConnectedConfig(o: ApplyConnectedModeOptions): ConnectedConfig {
   const rawUrl = nonEmpty(o.settings.config.server.url);
   const token = nonEmpty(o.settings.token);
   if (rawUrl === undefined || token === undefined) {
@@ -429,36 +462,123 @@ export async function applyConnectedMode(
         'a server URL (--server-url or QUALOR_URL) and a token (QUALOR_TOKEN or --token-file) are required',
       );
     }
-    return disconnected(o, null);
+    return { ok: false, result: disconnected(o, null) };
   }
-
   if (o.settings.serverUrlSource === 'file') {
-    if (o.requireServer && !o.hookMode) throw new CliError(EXIT.USAGE, URL_SOURCE_MESSAGE);
-    return disconnected(o, URL_SOURCE_MESSAGE);
+    return { ok: false, result: failOrDisconnect(o, EXIT.USAGE, URL_SOURCE_MESSAGE) };
   }
-
   if (token.startsWith('qlr_prj_')) {
-    if (o.requireServer && !o.hookMode) throw new CliError(EXIT.AUTH, PROJECT_TOKEN_MESSAGE);
-    return disconnected(o, PROJECT_TOKEN_MESSAGE, { authFailed: true });
+    return {
+      ok: false,
+      result: failOrDisconnect(o, EXIT.AUTH, PROJECT_TOKEN_MESSAGE, { authFailed: true }),
+    };
   }
-
   if (!TOKEN_CHARS.test(token)) {
     const msg = 'the token contains spaces or characters that cannot be sent in an HTTP header';
-    if (o.hookMode) return disconnected(o, msg, { authFailed: true });
-    throw new CliError(EXIT.USAGE, msg);
+    if (!o.hookMode) throw new CliError(EXIT.USAGE, msg);
+    return { ok: false, result: disconnected(o, msg, { authFailed: true }) };
   }
-
   const normalizedUrl = normalizeServerUrl(rawUrl);
   if (normalizedUrl === null) {
     const msg =
       'server.url must be a valid http or https URL without user info, query, or fragment';
-    if (o.hookMode) return disconnected(o, msg);
-    throw new CliError(EXIT.USAGE, msg);
+    if (!o.hookMode) throw new CliError(EXIT.USAGE, msg);
+    return { ok: false, result: disconnected(o, msg) };
+  }
+  const { ca, caWarning, abortedResult } = resolveTrustedCa(o);
+  if (abortedResult !== undefined) return { ok: false, result: abortedResult };
+  if (o.signal?.aborted === true) throw abortError(o.signal);
+  return { ok: true, normalizedUrl, token, ca, caWarning };
+}
+
+function buildConnectedApi(
+  o: ApplyConnectedModeOptions,
+  normalizedUrl: string,
+  tokens: TokenStore,
+  ca: string[] | undefined,
+  signal: AbortSignal,
+): ConnectedApi {
+  const rawApi = o.apiFactory
+    ? o.apiFactory(normalizedUrl, tokens, ca)
+    : httpConnectedApi({
+        serverUrl: normalizedUrl,
+        tokens,
+        ...(ca !== undefined && ca.length > 0 && { ca: ca.join('\n') }),
+        onExpired: () => undefined,
+        tokenWaitMs: 0,
+        requestTimeoutMs: o.hookMode
+          ? HOOK_CONNECTED_TIMEOUT_MS
+          : o.settings.config.server.timeoutSeconds * 1000,
+      });
+  return scopedApi(rawApi, signal);
+}
+
+async function runConnectedFiltering(
+  o: ApplyConnectedModeOptions,
+  api: ConnectedApi,
+  normalizedUrl: string,
+  origin: string,
+  caWarning: string | null,
+  signal: AbortSignal,
+): Promise<ConnectedFilterResult> {
+  const probe = await probeServer(api, VERSION);
+  if (probe.tier === 'unsupported') {
+    const msg = withCaWarning(
+      caWarning,
+      `Qualor ${probe.version} on ${origin} is too old for connected mode (0.16 or later is needed); local analysis still runs`,
+    );
+    return failOrDisconnect(o, EXIT.SERVER, msg, { serverUrl: normalizedUrl });
   }
 
-  const { ca, caWarning, abortedResult } = resolveTrustedCa(o);
-  if (abortedResult !== undefined) return abortedResult;
-  if (o.signal?.aborted === true) throw abortError(o.signal);
+  const git = o.git ?? gitProbe(o.env);
+  const outcome = await resolveBinding({
+    api,
+    tier: probe.tier,
+    origin,
+    root: o.root,
+    git,
+    projectKeySetting: nonEmpty(o.settings.config.project.key) ?? null,
+    configKey: undefined,
+    pick: async () => null,
+  });
+  if (!outcome.ok) {
+    return failOrDisconnect(o, EXIT.SERVER, withCaWarning(caWarning, outcome.message), {
+      serverUrl: normalizedUrl,
+    });
+  }
+
+  const { project, branch } = outcome.binding;
+  const views =
+    o.findings.length === 0
+      ? new Map<string, ProfileView>()
+      : await loadProfileViews(api, project.id, o.languages, o.findings, signal);
+  const afterProfile = applyProfiles(o.findings, views);
+
+  const { findings: finalFindings, suppressedCount } =
+    branch === null || afterProfile.length === 0
+      ? { findings: afterProfile, suppressedCount: 0 }
+      : await suppressByVerdicts(api, branch.id, afterProfile, signal);
+
+  const branchMessage = branch === null ? (nonEmpty(outcome.binding.message) ?? null) : null;
+  const warning = branchMessage === null ? caWarning : withCaWarning(caWarning, branchMessage);
+
+  return {
+    connected: true,
+    serverUrl: normalizedUrl,
+    projectKey: project.key,
+    branchName: branch?.name ?? null,
+    findings: finalFindings,
+    suppressedCount,
+    warning,
+  };
+}
+
+export async function applyConnectedMode(
+  o: ApplyConnectedModeOptions,
+): Promise<ConnectedFilterResult> {
+  const cfg = validateConnectedConfig(o);
+  if (!cfg.ok) return cfg.result;
+  const { normalizedUrl, token, ca, caWarning } = cfg;
 
   const origin = new URL(normalizedUrl).origin;
   const tokens = new TokenStore();
@@ -480,71 +600,8 @@ export async function applyConnectedMode(
       : AbortSignal.any([o.signal, requestController.signal]);
 
   try {
-    const rawApi = o.apiFactory
-      ? o.apiFactory(normalizedUrl, tokens, ca)
-      : httpConnectedApi({
-          serverUrl: normalizedUrl,
-          tokens,
-          ...(ca !== undefined && ca.length > 0 && { ca: ca.join('\n') }),
-          onExpired: () => undefined,
-          tokenWaitMs: 0,
-          requestTimeoutMs: o.hookMode
-            ? HOOK_CONNECTED_TIMEOUT_MS
-            : o.settings.config.server.timeoutSeconds * 1000,
-        });
-    const api = scopedApi(rawApi, signal);
-
-    const probe = await probeServer(api, VERSION);
-    if (probe.tier === 'unsupported') {
-      const msg = withCaWarning(
-        caWarning,
-        `Qualor ${probe.version} on ${origin} is too old for connected mode (0.16 or later is needed); local analysis still runs`,
-      );
-      if (o.requireServer && !o.hookMode) throw new CliError(EXIT.SERVER, msg);
-      return disconnected(o, msg, { serverUrl: normalizedUrl });
-    }
-
-    const git = o.git ?? gitProbe(o.env);
-    const outcome = await resolveBinding({
-      api,
-      tier: probe.tier,
-      origin,
-      root: o.root,
-      git,
-      projectKeySetting: nonEmpty(o.settings.config.project.key) ?? null,
-      configKey: undefined,
-      pick: async () => null,
-    });
-    if (!outcome.ok) {
-      const msg = withCaWarning(caWarning, outcome.message);
-      if (o.requireServer && !o.hookMode) throw new CliError(EXIT.SERVER, msg);
-      return disconnected(o, msg, { serverUrl: normalizedUrl });
-    }
-
-    const { project, branch } = outcome.binding;
-    const views =
-      o.findings.length === 0
-        ? new Map<string, ProfileView>()
-        : await loadProfileViews(api, project.id, o.languages, o.findings, signal);
-    const afterProfile = applyProfiles(o.findings, views);
-
-    const { findings: finalFindings, suppressedCount } =
-      branch === null || afterProfile.length === 0
-        ? { findings: afterProfile, suppressedCount: 0 }
-        : await suppressByVerdicts(api, branch.id, afterProfile, signal);
-
-    const branchMessage = branch === null ? (nonEmpty(outcome.binding.message) ?? null) : null;
-    const warning = branchMessage === null ? caWarning : withCaWarning(caWarning, branchMessage);
-
-    return {
-      connected: true,
-      serverUrl: normalizedUrl,
-      projectKey: project.key,
-      branchName: branch?.name ?? null,
-      findings: finalFindings,
-      suppressedCount,
-      warning,
-    };
+    const api = buildConnectedApi(o, normalizedUrl, tokens, ca, signal);
+    return await runConnectedFiltering(o, api, normalizedUrl, origin, caWarning, signal);
   } catch (err) {
     return handleFailure(err, o, normalizedUrl, origin, hookTimedOut, caWarning);
   } finally {

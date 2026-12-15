@@ -17,7 +17,7 @@ namespace Qualor.VisualStudio.Editor;
 /// </summary>
 public sealed class QualorErrorListSource : ITableDataSource, IDisposable
 {
-    public static readonly string[] Columns =
+    private static readonly string[] Columns =
     {
         StandardTableKeyNames.DocumentName,
         StandardTableKeyNames.Line,

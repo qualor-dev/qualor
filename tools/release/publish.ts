@@ -257,12 +257,13 @@ function vscodeProblems(m: ReleaseManifest, dir: string): string[] {
 
 /** Visual Studio VSIX + runtime archive, each inside `dir`, matching SHA-256 and signed for release. */
 function vsProblems(m: ReleaseManifest, v: Version, dir: string): string[] {
-  const vs = m.vs as Partial<ReleaseManifest['vs']> | undefined;
-  if (typeof vs !== 'object' || vs === null || Array.isArray(vs)) {
+  const rawVs: unknown = m.vs;
+  if (typeof rawVs !== 'object' || rawVs === null || Array.isArray(rawVs)) {
     return [
       'the dry run has no Visual Studio release record: run pnpm vs:package and pnpm vs:runtime before the dry run',
     ];
   }
+  const vs = rawVs as Partial<ReleaseManifest['vs']>;
   const problems: string[] = [];
   problems.push(...insideProblems(dir, 'vs.file:', vs.file));
   problems.push(...insideProblems(dir, 'vs.runtimeFile:', vs.runtimeFile));

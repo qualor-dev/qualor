@@ -62,6 +62,9 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
     private readonly object _docsGate = new();
     private readonly object _clientGate = new();
     private readonly object _uiViewModelsGate = new();
+    private readonly object _refreshHttpGate = new();
+    private HttpClient? _refreshHttpClient;
+    private string? _refreshHttpCaFile;
 
     private readonly Dictionary<string, OpenDocumentEntry> _openDocuments = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, IReadOnlyList<ProjectRef>> _lastProjectCandidates = new(StringComparer.OrdinalIgnoreCase);
@@ -979,6 +982,16 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         pull?.Dispose();
         client?.Dispose();
 
+        HttpClient? refreshHttp;
+        lock (_refreshHttpGate)
+        {
+            refreshHttp = _refreshHttpClient;
+            _refreshHttpClient = null;
+            _refreshHttpCaFile = null;
+        }
+
+        refreshHttp?.Dispose();
+
         lock (_docsGate)
         {
             _openDocuments.Clear();
@@ -1872,14 +1885,34 @@ public sealed class QualorExtensionService : IQualorExtensionService, IDisposabl
         return RefreshSessionWithCaAsync(session, caFile, cancellationToken);
     }
 
-    private static async Task<TokenRefreshResult> RefreshSessionWithCaAsync(
+    private HttpClient GetRefreshHttpClient(string? caFile)
+    {
+        HttpClient? retired = null;
+        HttpClient active;
+        lock (_refreshHttpGate)
+        {
+            if (_refreshHttpClient is not null && string.Equals(_refreshHttpCaFile, caFile, StringComparison.Ordinal))
+            {
+                return _refreshHttpClient;
+            }
+
+            retired = _refreshHttpClient;
+            active = new HttpClient(CustomCaHttpHandler.Create(caFile, allowAutoRedirect: false), disposeHandler: true);
+            _refreshHttpClient = active;
+            _refreshHttpCaFile = caFile;
+        }
+
+        retired?.Dispose();
+        return active;
+    }
+
+    private Task<TokenRefreshResult> RefreshSessionWithCaAsync(
         StoredSession session,
         string? caFile,
         CancellationToken cancellationToken)
     {
-        using var http = new HttpClient(CustomCaHttpHandler.Create(caFile, allowAutoRedirect: false), disposeHandler: true);
-        return await OAuthClient.RefreshTokensAsync(session, http, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        var http = GetRefreshHttpClient(caFile);
+        return OAuthClient.RefreshTokensAsync(session, http, cancellationToken: cancellationToken);
     }
 
     private void OnSignedOutFromRefresher(string serverUrl, string message)

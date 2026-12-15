@@ -23,10 +23,25 @@ namespace Qualor.VisualStudio.Core.Tests;
 
 public sealed class OAuthAndSessionTests : IDisposable
 {
+    private static readonly HttpClient SharedHttp = new();
     private readonly List<string> _tempDirs = new();
+    private readonly List<HttpClient> _testClients = new();
+
+    private HttpClient CreateTestHttpClient(HttpMessageHandler handler, bool disposeHandler = false)
+    {
+        var client = new HttpClient(handler, disposeHandler);
+        _testClients.Add(client);
+        return client;
+    }
 
     public void Dispose()
     {
+        foreach (var client in _testClients)
+        {
+            client.Dispose();
+        }
+        _testClients.Clear();
+
         foreach (var dir in _tempDirs)
         {
             try
@@ -599,12 +614,11 @@ public sealed class OAuthAndSessionTests : IDisposable
     public async Task MetadataClient_DiscoversSubpathMetadata_AndRejectsInvalidMetadata()
     {
         using var server = new FakeQualorOAuthServer(cimd: true, dcr: true, basePath: "/qualor");
-        using var http = new HttpClient();
 
         Assert.Equal("https://q.example.com/api", MetadataClient.ApiResource("https://q.example.com/"));
         Assert.Equal("https://q.example.com/qualor/api", MetadataClient.ApiResource("https://q.example.com/qualor/"));
 
-        var result = await MetadataClient.DiscoverAsync(server.BaseUrl, http, CancellationToken.None);
+        var result = await MetadataClient.DiscoverAsync(server.BaseUrl, SharedHttp, CancellationToken.None);
         Assert.True(result.Ok, result.ErrorMessage);
         Assert.Equal(server.BaseUrl, result.Metadata!.Issuer);
         Assert.Equal($"{server.BaseUrl}/oauth/token", result.Metadata.TokenEndpoint);
@@ -619,16 +633,15 @@ public sealed class OAuthAndSessionTests : IDisposable
         var expectedState = "expected-state-123";
         var waitTask = listener.WaitForCallbackAsync(expectedState, timeout: TimeSpan.FromSeconds(10));
 
-        using var http = new HttpClient();
-        var wrongStateResp = await http.GetAsync($"{listener.RedirectUri}?code=bad&state=wrong");
+        var wrongStateResp = await SharedHttp.GetAsync($"{listener.RedirectUri}?code=bad&state=wrong");
         Assert.Equal(HttpStatusCode.BadRequest, wrongStateResp.StatusCode);
         Assert.False(waitTask.IsCompleted);
 
-        var faviconResp = await http.GetAsync($"http://127.0.0.1:{listener.Port}/favicon.ico");
+        var faviconResp = await SharedHttp.GetAsync($"http://127.0.0.1:{listener.Port}/favicon.ico");
         Assert.Equal(HttpStatusCode.NotFound, faviconResp.StatusCode);
         Assert.False(waitTask.IsCompleted);
 
-        var okResp = await http.GetAsync($"{listener.RedirectUri}?code=auth-code-99&state={expectedState}");
+        var okResp = await SharedHttp.GetAsync($"{listener.RedirectUri}?code=auth-code-99&state={expectedState}");
         var html = await okResp.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
         Assert.Contains("You can close this tab", html);
@@ -650,8 +663,7 @@ public sealed class OAuthAndSessionTests : IDisposable
 
         using var errListener = new LoopbackOAuthListener();
         var waitTask = errListener.WaitForCallbackAsync("state-err", timeout: TimeSpan.FromSeconds(10));
-        using var http = new HttpClient();
-        var resp = await http.GetAsync(
+        var resp = await SharedHttp.GetAsync(
             $"{errListener.RedirectUri}?error=access_denied&error_description=User%20denied%00&state=state-err");
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
 
@@ -702,8 +714,7 @@ public sealed class OAuthAndSessionTests : IDisposable
         var secrets = new InMemorySecretStore();
         var clock = new FakeClock();
         var sessionStore = new SessionStore(secrets, () => clock.Now);
-        using var http = new HttpClient();
-        var oauth = new OAuthClient(secrets, http, sessionStore, () => clock.Now);
+        var oauth = new OAuthClient(secrets, SharedHttp, sessionStore, () => clock.Now);
 
         string? openedAuthUrl = null;
         var session = await oauth.SignInAsync(
@@ -723,10 +734,9 @@ public sealed class OAuthAndSessionTests : IDisposable
                 server.ExpectCode("CODE-123", q["code_challenge"], q["client_id"], q["redirect_uri"]);
                 _ = Task.Run(async () =>
                 {
-                    using var browserClient = new HttpClient();
                     var callbackUrl =
                         $"{q["redirect_uri"]}?code=CODE-123&state={Uri.EscapeDataString(q["state"])}&iss={Uri.EscapeDataString(server.BaseUrl)}";
-                    await browserClient.GetAsync(callbackUrl);
+                    await SharedHttp.GetAsync(callbackUrl);
                 });
             },
             CancellationToken.None);
@@ -753,8 +763,7 @@ public sealed class OAuthAndSessionTests : IDisposable
         var secrets = new InMemorySecretStore();
         var clock = new FakeClock();
         var sessionStore = new SessionStore(secrets, () => clock.Now);
-        using var http = new HttpClient();
-        var oauth = new OAuthClient(secrets, http, sessionStore, () => clock.Now);
+        var oauth = new OAuthClient(secrets, SharedHttp, sessionStore, () => clock.Now);
 
         var session = await oauth.SignInAsync(
             server.BaseUrl,
@@ -765,8 +774,7 @@ public sealed class OAuthAndSessionTests : IDisposable
                 server.ExpectCode("CODE-DCR", q["code_challenge"], q["client_id"], q["redirect_uri"]);
                 _ = Task.Run(async () =>
                 {
-                    using var browserClient = new HttpClient();
-                    await browserClient.GetAsync(
+                    await SharedHttp.GetAsync(
                         $"{q["redirect_uri"]}?code=CODE-DCR&state={Uri.EscapeDataString(q["state"])}&iss={Uri.EscapeDataString(server.BaseUrl)}");
                 });
             },
@@ -940,7 +948,7 @@ public sealed class OAuthAndSessionTests : IDisposable
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json"),
             });
-            using var http = new HttpClient(handler);
+            var http = CreateTestHttpClient(handler);
             return await MetadataClient.DiscoverAsync(server, http);
         }
 
@@ -1002,7 +1010,7 @@ public sealed class OAuthAndSessionTests : IDisposable
 
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
-        using var http = new HttpClient(handler);
+        var http = CreateTestHttpClient(handler);
         var tooOld = await OAuthClient.ValidatePersonalAccessTokenAsync("https://q.example.com", pat, http);
         Assert.False(tooOld.Ok);
         Assert.Contains("0.16", tooOld.ErrorMessage);
@@ -1030,7 +1038,7 @@ public sealed class OAuthAndSessionTests : IDisposable
 
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
-        using var okHttp = new HttpClient(okHandler);
+        var okHttp = CreateTestHttpClient(okHandler);
         var valid = await OAuthClient.ValidatePersonalAccessTokenAsync("https://q.example.com", pat, okHttp);
         Assert.True(valid.Ok, valid.ErrorMessage);
         Assert.Equal("0.19.0", valid.ServerVersion);
@@ -1240,26 +1248,22 @@ public sealed class OAuthAndSessionTests : IDisposable
             using var wrongHostServer = new TlsEchoServer(wrongHostLeafSignedByTrustedCa);
 
             // 1. Default handler (no caFile) rejects cert signed by private test CA.
-            using (var defaultHttp = new HttpClient(CustomCaHttpHandler.Create(null)))
-            {
-                await Assert.ThrowsAsync<HttpRequestException>(() =>
-                    defaultHttp.GetAsync($"https://127.0.0.1:{trustedServer.Port}/"));
-            }
+            var defaultHttp = CreateTestHttpClient(CustomCaHttpHandler.Create(null), disposeHandler: true);
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                defaultHttp.GetAsync($"https://127.0.0.1:{trustedServer.Port}/"));
 
             // 2. Handler with custom CA PEM accepts server cert signed by that CA.
-            using (var caHttp = new HttpClient(CustomCaHttpHandler.Create(pemPath)))
-            {
-                var resp = await caHttp.GetAsync($"https://127.0.0.1:{trustedServer.Port}/");
-                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            var caHttp = CreateTestHttpClient(CustomCaHttpHandler.Create(pemPath), disposeHandler: true);
+            var resp = await caHttp.GetAsync($"https://127.0.0.1:{trustedServer.Port}/");
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
 
-                // 3. Still rejects cert signed by a DIFFERENT unknown CA.
-                await Assert.ThrowsAsync<HttpRequestException>(() =>
-                    caHttp.GetAsync($"https://127.0.0.1:{rogueServer.Port}/"));
+            // 3. Still rejects cert signed by a DIFFERENT unknown CA.
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                caHttp.GetAsync($"https://127.0.0.1:{rogueServer.Port}/"));
 
-                // 4. Still rejects hostname mismatch even when signed by the trusted custom CA.
-                await Assert.ThrowsAsync<HttpRequestException>(() =>
-                    caHttp.GetAsync($"https://127.0.0.1:{wrongHostServer.Port}/"));
-            }
+            // 4. Still rejects hostname mismatch even when signed by the trusted custom CA.
+            await Assert.ThrowsAsync<HttpRequestException>(() =>
+                caHttp.GetAsync($"https://127.0.0.1:{wrongHostServer.Port}/"));
         }
         finally
         {
@@ -1291,7 +1295,7 @@ public sealed class OAuthAndSessionTests : IDisposable
             File.WriteAllText(pemPath, ExportCertToPem(trustedCa));
 
             using var server = new TlsEchoServer(codeSigningLeaf);
-            using var caHttp = new HttpClient(CustomCaHttpHandler.Create(pemPath));
+            var caHttp = CreateTestHttpClient(CustomCaHttpHandler.Create(pemPath), disposeHandler: true);
 
             await Assert.ThrowsAsync<HttpRequestException>(() =>
                 caHttp.GetAsync($"https://127.0.0.1:{server.Port}/"));

@@ -25,7 +25,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 function codeString(code: RawDiagnostic['code']): string {
   if (typeof code === 'string') return code;
   if (typeof code === 'number') return String(code);
-  if (typeof code === 'object' && code !== null && 'value' in code) {
+  if (code !== undefined && 'value' in code) {
     return String(code.value);
   }
   return '';
@@ -80,6 +80,58 @@ function relativePathOf(docUri: string, folderUri: string, platform: NodeJS.Plat
   return docUri;
 }
 
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+function toLocalEntry(
+  docUri: string,
+  diag: RawDiagnostic,
+  folderUri: string,
+  targetKey: string,
+  targetPrefix: string,
+  platform: NodeJS.Platform,
+): LocalDiagnosticEntry | null {
+  if (diag.source !== 'Qualor') return null;
+  const data = asRecord(diag.data);
+  const origin = typeof data?.origin === 'string' ? data.origin : undefined;
+  if (origin !== undefined && origin !== 'local') return null;
+
+  const diagFolderUri = nonEmptyString(data?.folderUri);
+  if (diagFolderUri !== undefined) {
+    if (folderKey(diagFolderUri, platform) !== targetKey) return null;
+  } else {
+    const docKey = folderKey(docUri, platform);
+    if (docKey !== targetKey && !docKey.startsWith(targetPrefix)) return null;
+  }
+
+  const effectiveFolderUri = diagFolderUri ?? folderUri;
+  const ruleKey = nonEmptyString(data?.ruleKey) ?? (codeString(diag.code) || 'qualor');
+  const engine = nonEmptyString(data?.engine) ?? 'qualor';
+
+  const startLine = Math.max(1, diag.range.start.line + 1);
+  const startColumn = Math.max(1, diag.range.start.character + 1);
+  const endLine = Math.max(startLine, diag.range.end.line + 1);
+  const endColumn =
+    endLine === startLine
+      ? Math.max(startColumn, diag.range.end.character)
+      : Math.max(0, diag.range.end.character);
+
+  return {
+    docUri,
+    path: relativePathOf(docUri, effectiveFolderUri, platform),
+    ruleKey,
+    engine,
+    severity: mapSeverity(diag.severity),
+    message: diag.message,
+    startLine,
+    startColumn,
+    endLine,
+    endColumn,
+    folderUri: effectiveFolderUri,
+  };
+}
+
 /**
  * Extracts open-file Qualor diagnostics that exist only locally (`origin === 'local'` or unset)
  * and belong to `folderUri`. Excludes `'server'` and `'both'` diagnostics to avoid duplicating
@@ -97,49 +149,8 @@ export function extractLocalDiagnostics(
 
   for (const [docUri, diagnostics] of entries) {
     for (const diag of diagnostics) {
-      if (diag.source !== 'Qualor') continue;
-      const data = asRecord(diag.data);
-      const origin = typeof data?.origin === 'string' ? data.origin : undefined;
-      if (origin !== undefined && origin !== 'local') continue;
-
-      const diagFolderUri =
-        typeof data?.folderUri === 'string' && data.folderUri !== '' ? data.folderUri : undefined;
-      if (diagFolderUri !== undefined) {
-        if (folderKey(diagFolderUri, platform) !== targetKey) continue;
-      } else {
-        const docKey = folderKey(docUri, platform);
-        if (docKey !== targetKey && !docKey.startsWith(targetPrefix)) continue;
-      }
-
-      const effectiveFolderUri = diagFolderUri ?? folderUri;
-      const ruleKey =
-        typeof data?.ruleKey === 'string' && data.ruleKey !== ''
-          ? data.ruleKey
-          : codeString(diag.code) || 'qualor';
-      const engine =
-        typeof data?.engine === 'string' && data.engine !== '' ? data.engine : 'qualor';
-
-      const startLine = Math.max(1, diag.range.start.line + 1);
-      const startColumn = Math.max(1, diag.range.start.character + 1);
-      const endLine = Math.max(startLine, diag.range.end.line + 1);
-      const endColumn =
-        endLine === startLine
-          ? Math.max(startColumn, diag.range.end.character)
-          : Math.max(0, diag.range.end.character);
-
-      result.push({
-        docUri,
-        path: relativePathOf(docUri, effectiveFolderUri, platform),
-        ruleKey,
-        engine,
-        severity: mapSeverity(diag.severity),
-        message: diag.message,
-        startLine,
-        startColumn,
-        endLine,
-        endColumn,
-        folderUri: effectiveFolderUri,
-      });
+      const entry = toLocalEntry(docUri, diag, folderUri, targetKey, targetPrefix, platform);
+      if (entry !== null) result.push(entry);
     }
   }
 

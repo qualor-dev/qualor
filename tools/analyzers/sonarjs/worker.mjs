@@ -130,22 +130,24 @@ async function lintBuffer(request) {
   // A rule that crashes is off for this request only: the guard adds it to `off`, and the request
   // is finished with a one-off instance without it. The cached instances keep every rule.
   const off = new Set();
+  const eslintFor = (types) => {
+    if (off.size === 0) {
+      return types && tsconfig !== null
+        ? typedInstanceOf(entry, root, tsconfig)
+        : untypedInstanceOf(entry, root);
+    }
+    return new ESLint(
+      eslintOptions(root, {
+        typed: types && tsconfig !== null,
+        tsconfig: tsconfig ?? path.join(root, 'tsconfig.json'),
+        disabled: off,
+        excludes: [],
+      }),
+    );
+  };
   const lint = (types) =>
     lintGuarded(
-      () =>
-        (off.size === 0
-          ? types && tsconfig !== null
-            ? typedInstanceOf(entry, root, tsconfig)
-            : untypedInstanceOf(entry, root)
-          : new ESLint(
-              eslintOptions(root, {
-                typed: types && tsconfig !== null,
-                tsconfig: tsconfig ?? path.join(root, 'tsconfig.json'),
-                disabled: off,
-                excludes: [],
-              }),
-            )
-        ).lintText(request.text, { filePath }),
+      () => eslintFor(types).lintText(request.text, { filePath }),
       off,
       (line) => debug(line.trimEnd()),
     );

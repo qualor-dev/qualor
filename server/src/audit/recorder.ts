@@ -342,12 +342,10 @@ export function createAuditRecorder(options: {
         await appendEvents(executor, context, events, now());
       } catch (err) {
         if (!(err instanceof AuditAnchorMalformedError)) throw err;
-        const actorId =
-          context.actor.type === 'system'
-            ? null
-            : context.actor.type === 'token'
-              ? context.actor.tokenId
-              : context.actor.userId;
+        let actorId: string | null;
+        if (context.actor.type === 'system') actorId = null;
+        else if (context.actor.type === 'token') actorId = context.actor.tokenId;
+        else actorId = context.actor.userId;
         for (const e of events) {
           options.log.error(
             { component: 'audit', action: e.action, actorId, targetId: e.target?.id ?? null },

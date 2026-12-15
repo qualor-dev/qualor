@@ -8,6 +8,7 @@ import {
   defaultEngineCacheDir,
   installEngines,
   isCompleteEngineCache,
+  type PlatformTarget,
 } from './install-engines';
 import type { ResolvedEngines } from './types';
 
@@ -315,6 +316,90 @@ function parseIdePatchAndTarget(
   return { patch, prerelease: true, target: null };
 }
 
+function buildVsCandidate(
+  vsRoot: string,
+  entry: string,
+  vsPrefix: string,
+  root: string,
+  platform: NodeJS.Platform,
+): IdeCandidate | null {
+  if (!entry.startsWith(vsPrefix)) return null;
+  const parsed = parseIdePatchAndTarget(entry.slice(vsPrefix.length), false);
+  if (parsed === null) return null;
+  const dir = path.join(vsRoot, entry);
+  if (!isDirectoryOutside(path.join(dir, 'engines'), root)) return null;
+  const nodeExe = path.join(dir, 'node.exe');
+  const safeNodeExe =
+    regularFileOutside(nodeExe, root) !== null && executable(nodeExe, platform) ? nodeExe : null;
+  return {
+    dir,
+    patch: parsed.patch,
+    prerelease: parsed.prerelease,
+    priority: 0,
+    runtimeNode: safeNodeExe,
+  };
+}
+
+function scanVisualStudioCandidates(o: {
+  mm: { major: number; minor: number };
+  root: string;
+  env: Readonly<Record<string, string | undefined>>;
+  platform: NodeJS.Platform;
+  candidates: IdeCandidate[];
+}): string | null {
+  const localAppData =
+    o.platform === 'win32' ? envCaseInsensitive(o.env, 'LOCALAPPDATA') : undefined;
+  if (localAppData === undefined) return null;
+  const vsRoot = path.join(localAppData, 'Qualor', 'VisualStudio', 'runtime');
+  if (!isDirectoryOutside(vsRoot, o.root)) return null;
+
+  const vsPrefix = `${o.mm.major}.${o.mm.minor}.`;
+  let bestRuntimeNode: { patch: number; path: string } | null = null;
+  for (const entry of safeReadDir(vsRoot)) {
+    const candidate = buildVsCandidate(vsRoot, entry, vsPrefix, o.root, o.platform);
+    if (candidate === null) continue;
+    if (
+      candidate.runtimeNode !== null &&
+      (bestRuntimeNode === null || candidate.patch > bestRuntimeNode.patch)
+    ) {
+      bestRuntimeNode = { patch: candidate.patch, path: candidate.runtimeNode };
+    }
+    o.candidates.push(candidate);
+  }
+  return bestRuntimeNode?.path ?? null;
+}
+
+function scanVscodeCandidates(o: {
+  mm: { major: number; minor: number };
+  root: string;
+  homeDir: string;
+  currentTarget: PlatformTarget | null;
+  candidates: IdeCandidate[];
+}): void {
+  const extPrefix = `qualor.qualor-vscode-${o.mm.major}.${o.mm.minor}.`;
+  VSCODE_EXTENSION_SUBDIRS.forEach((subdir, idx) => {
+    const extRoot = path.join(o.homeDir, subdir, 'extensions');
+    if (!isDirectoryOutside(extRoot, o.root)) return;
+    for (const entry of safeReadDir(extRoot)) {
+      if (!entry.startsWith(extPrefix)) continue;
+      const parsed = parseIdePatchAndTarget(entry.slice(extPrefix.length), true);
+      if (parsed === null) continue;
+      if (parsed.target !== null && o.currentTarget !== null && parsed.target !== o.currentTarget) {
+        continue;
+      }
+      const dir = path.join(extRoot, entry);
+      if (!isDirectoryOutside(path.join(dir, 'engines'), o.root)) continue;
+      o.candidates.push({
+        dir,
+        patch: parsed.patch,
+        prerelease: parsed.prerelease,
+        priority: idx + 1,
+        runtimeNode: null,
+      });
+    }
+  });
+}
+
 function scanIdeCandidates(o: {
   version: string;
   root: string;
@@ -327,70 +412,27 @@ function scanIdeCandidates(o: {
   if (mm === null) return { best: null, runtimeNode: null };
   const currentTarget = currentPlatformTarget(o.platform, o.arch);
   const candidates: IdeCandidate[] = [];
-  let bestRuntimeNode: { patch: number; path: string } | null = null;
 
-  const localAppData =
-    o.platform === 'win32' ? envCaseInsensitive(o.env, 'LOCALAPPDATA') : undefined;
-  if (localAppData !== undefined) {
-    const vsRoot = path.join(localAppData, 'Qualor', 'VisualStudio', 'runtime');
-    const vsPrefix = `${mm.major}.${mm.minor}.`;
-    if (isDirectoryOutside(vsRoot, o.root)) {
-      for (const entry of safeReadDir(vsRoot)) {
-        if (!entry.startsWith(vsPrefix)) continue;
-        const parsed = parseIdePatchAndTarget(entry.slice(vsPrefix.length), false);
-        if (parsed === null) continue;
-        const dir = path.join(vsRoot, entry);
-        if (!isDirectoryOutside(path.join(dir, 'engines'), o.root)) continue;
-        const nodeExe = path.join(dir, 'node.exe');
-        const safeNodeExe =
-          regularFileOutside(nodeExe, o.root) !== null && executable(nodeExe, o.platform)
-            ? nodeExe
-            : null;
-        if (
-          safeNodeExe !== null &&
-          (bestRuntimeNode === null || parsed.patch > bestRuntimeNode.patch)
-        ) {
-          bestRuntimeNode = { patch: parsed.patch, path: safeNodeExe };
-        }
-        candidates.push({
-          dir,
-          patch: parsed.patch,
-          prerelease: parsed.prerelease,
-          priority: 0,
-          runtimeNode: safeNodeExe,
-        });
-      }
-    }
-  }
-
-  const extPrefix = `qualor.qualor-vscode-${mm.major}.${mm.minor}.`;
-  VSCODE_EXTENSION_SUBDIRS.forEach((subdir, idx) => {
-    const extRoot = path.join(o.homeDir, subdir, 'extensions');
-    if (!isDirectoryOutside(extRoot, o.root)) return;
-    for (const entry of safeReadDir(extRoot)) {
-      if (!entry.startsWith(extPrefix)) continue;
-      const parsed = parseIdePatchAndTarget(entry.slice(extPrefix.length), true);
-      if (parsed === null) continue;
-      if (parsed.target !== null && currentTarget !== null && parsed.target !== currentTarget) {
-        continue;
-      }
-      const dir = path.join(extRoot, entry);
-      if (!isDirectoryOutside(path.join(dir, 'engines'), o.root)) continue;
-      candidates.push({
-        dir,
-        patch: parsed.patch,
-        prerelease: parsed.prerelease,
-        priority: idx + 1,
-        runtimeNode: null,
-      });
-    }
+  const runtimeNode = scanVisualStudioCandidates({
+    mm,
+    root: o.root,
+    env: o.env,
+    platform: o.platform,
+    candidates,
+  });
+  scanVscodeCandidates({
+    mm,
+    root: o.root,
+    homeDir: o.homeDir,
+    currentTarget,
+    candidates,
   });
 
   candidates.sort(
     (a, b) =>
       b.patch - a.patch || Number(a.prerelease) - Number(b.prerelease) || a.priority - b.priority,
   );
-  return { best: candidates[0] ?? null, runtimeNode: bestRuntimeNode?.path ?? null };
+  return { best: candidates[0] ?? null, runtimeNode };
 }
 
 export function resolveSafeNode(o: {
@@ -434,6 +476,93 @@ export function resolveSafeNode(o: {
   }
 
   return resolveFromPath('node', o.root, o.env, platform);
+}
+
+async function tryAutoInstallEngines(o: {
+  input: DiscoverEnginesInput;
+  root: string;
+  platform: NodeJS.Platform;
+  arch: string;
+  target: PlatformTarget | null;
+  cacheDir: string;
+  rulesCheck: { dir: string | null; provided: boolean };
+  warnings: string[];
+  vsixResult: (enginesDir: string, defaultRulesDir: string, source: string) => ResolvedEngines;
+}): Promise<ResolvedEngines | null> {
+  const isOffline = o.input.offline || isTruthyEnv(o.input.env['QUALOR_OFFLINE']);
+  if (isOffline || (o.rulesCheck.provided && o.rulesCheck.dir === null)) return null;
+  if (o.target === null && o.input.install === undefined) return null;
+  if (isInside(o.root, o.cacheDir)) {
+    const notice = `engine cache directory lies inside the workspace root and auto-download was skipped (${o.cacheDir})`;
+    o.input.log.warn(notice);
+    o.warnings.push(notice);
+    return null;
+  }
+  const installFn = o.input.install ?? installEngines;
+  try {
+    const installed = await installFn({
+      version: o.input.version,
+      ca: o.input.ca,
+      env: o.input.env,
+      platform: o.platform,
+      arch: o.arch,
+      log: o.input.log,
+    });
+    return o.vsixResult(installed.enginesDir, installed.rulesDir, installed.dir);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    const notice = `failed to auto-install Qualor engines (${reason}); falling back to PATH (run \`qualor engines install\` to retry)`;
+    o.input.log.warn(notice);
+    o.warnings.push(notice);
+    return null;
+  }
+}
+
+async function discoverDefaultEngines(o: {
+  input: DiscoverEnginesInput;
+  root: string;
+  platform: NodeJS.Platform;
+  arch: string;
+  node: string | null;
+  ide: { best: IdeCandidate | null; runtimeNode: string | null };
+  rulesCheck: { dir: string | null; provided: boolean };
+  warnings: string[];
+  vsixResult: (enginesDir: string, defaultRulesDir: string, source: string) => ResolvedEngines;
+}): Promise<ResolvedEngines | null> {
+  // 2. /opt/qualor scanner layout
+  const scanner = tryScannerLayout({
+    scannerRoot: o.input.scannerRoot ?? '/opt/qualor',
+    explicitRulesDir: o.rulesCheck.dir,
+    rulesProvided: o.rulesCheck.provided,
+    root: o.root,
+    platform: o.platform,
+    node: o.node,
+    warnings: o.warnings,
+  });
+  if (scanner !== null) return scanner;
+
+  // 3. Versioned user cache with .complete.json
+  const target = currentPlatformTarget(o.platform, o.arch);
+  const cacheDir = defaultEngineCacheDir(o.input.version, o.input.env, o.platform);
+  if (
+    !isInside(o.root, cacheDir) &&
+    isCompleteEngineCache(cacheDir, o.input.version, target) &&
+    isDirectoryOutside(path.join(cacheDir, 'engines'), o.root)
+  ) {
+    return o.vsixResult(path.join(cacheDir, 'engines'), path.join(cacheDir, 'rules'), cacheDir);
+  }
+
+  // 4. Installed Visual Studio runtime and VS Code / fork extensions matching major.minor
+  if (o.ide.best !== null) {
+    return o.vsixResult(
+      path.join(o.ide.best.dir, 'engines'),
+      path.join(o.ide.best.dir, 'rules'),
+      o.ide.best.dir,
+    );
+  }
+
+  // 5. Auto-download once when 1-4 miss and not offline and explicit --rules-dir was not refused
+  return tryAutoInstallEngines({ ...o, target, cacheDir });
 }
 
 export async function discoverEngines(input: DiscoverEnginesInput): Promise<ResolvedEngines> {
@@ -520,68 +649,18 @@ export async function discoverEngines(input: DiscoverEnginesInput): Promise<Reso
   }
 
   if (!enginesCheck.provided) {
-    // 2. /opt/qualor scanner layout
-    const scannerRoot = input.scannerRoot ?? '/opt/qualor';
-    const scanner = tryScannerLayout({
-      scannerRoot,
-      explicitRulesDir: rulesCheck.dir,
-      rulesProvided: rulesCheck.provided,
+    const found = await discoverDefaultEngines({
+      input,
       root,
       platform,
+      arch,
       node,
+      ide,
+      rulesCheck,
       warnings,
+      vsixResult,
     });
-    if (scanner !== null) return scanner;
-
-    // 3. Versioned user cache with .complete.json
-    const target = currentPlatformTarget(platform, arch);
-    const cacheDir = defaultEngineCacheDir(input.version, input.env, platform);
-    if (
-      !isInside(root, cacheDir) &&
-      isCompleteEngineCache(cacheDir, input.version, target) &&
-      isDirectoryOutside(path.join(cacheDir, 'engines'), root)
-    ) {
-      return vsixResult(path.join(cacheDir, 'engines'), path.join(cacheDir, 'rules'), cacheDir);
-    }
-
-    // 4. Installed Visual Studio runtime and VS Code / fork extensions matching major.minor
-    if (ide.best !== null) {
-      return vsixResult(
-        path.join(ide.best.dir, 'engines'),
-        path.join(ide.best.dir, 'rules'),
-        ide.best.dir,
-      );
-    }
-
-    // 5. Auto-download once when 1-4 miss and not offline and explicit --rules-dir was not refused
-    const isOffline = input.offline || isTruthyEnv(input.env['QUALOR_OFFLINE']);
-    if (!isOffline && !(rulesCheck.provided && rulesCheck.dir === null)) {
-      if (target !== null || input.install !== undefined) {
-        if (isInside(root, cacheDir)) {
-          const notice = `engine cache directory lies inside the workspace root and auto-download was skipped (${cacheDir})`;
-          input.log.warn(notice);
-          warnings.push(notice);
-        } else {
-          const installFn = input.install ?? installEngines;
-          try {
-            const installed = await installFn({
-              version: input.version,
-              ca: input.ca,
-              env: input.env,
-              platform,
-              arch,
-              log: input.log,
-            });
-            return vsixResult(installed.enginesDir, installed.rulesDir, installed.dir);
-          } catch (err) {
-            const reason = err instanceof Error ? err.message : String(err);
-            const notice = `failed to auto-install Qualor engines (${reason}); falling back to PATH (run \`qualor engines install\` to retry)`;
-            input.log.warn(notice);
-            warnings.push(notice);
-          }
-        }
-      }
-    }
+    if (found !== null) return found;
   }
 
   // 6. PATH fallback strictly excluding binaries inside root

@@ -311,11 +311,12 @@ export async function publishVsExtension(v: Version, d: VsPublishDeps): Promise<
     const result = invokeVsixPublisher(publisherExe, vsixFile, manifestFile, d);
     d.log(`${result.stdout}${result.stderr}`.trimEnd());
     if (result.code !== 0) {
+      const combined = `${result.stdout}\n${result.stderr}`.trim().slice(-1500);
       return {
         registry: 'Marketplace',
         extension: VS_EXTENSION_ID,
         status: 'failed',
-        detail: `VsixPublisher.exe failed (exit ${result.code}): ${`${result.stdout}\n${result.stderr}`.trim().slice(-1500)}`,
+        detail: `VsixPublisher.exe failed (exit ${result.code}): ${combined}`,
       };
     }
     return {
