@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <QualorVersion>0.20.0</QualorVersion>
+    <QualorVersion>0.20.1</QualorVersion>
     <Version>$(QualorVersion)</Version>
     <Deterministic>true</Deterministic>
     <LangVersion>latest</LangVersion>

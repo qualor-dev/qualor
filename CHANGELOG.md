@@ -6,6 +6,20 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-15
+
+### Fixed
+
+- Qualor for Visual Studio: switched VSIX manifest `<Tags>` to semicolon-separated tags so Visual
+  Studio Marketplace accepts the package (`VsixPub0023`), and added a build-time verifier guard in
+  `tools/vs/verify.ts`.
+- Code quality and security hardening: cleared all open Qualor self-scan findings across the CLI,
+  server, tooling, and Visual Studio extension (cognitive complexity refactors, linear-time regex
+  rewrites eliminating ReDoS hotspots, and `RandomNumberGenerator` retry jitter in `TokenPusher`).
+- Development dependencies: removed unused `@microsoft/eslint-formatter-sarif` and pinned `css-what`
+  (`8.1.0`), `glob` (`14.0.6`), and `diff` (`8.0.3` for Mocha) in `pnpm-lock.yaml` to close all open
+  Dependabot alerts.
+
 ## [0.20.0] - 2026-12-15
 
 Qualor 0.20 adds `qualor check` with Stop hooks for Claude Code and OpenHands, a Dependency-Track drop-in `/api/v1/bom` SBOM API, Qualor for Visual Studio, and organisation access tokens (`qlr_org_`). It also brings automatic SCIM adoption for existing SSO accounts, the `qualor-rules` 2026.12.2 C# security maintenance pack, and the December 2026 refresh moving `qualor/server` to Debian 13 distroless alongside updated base images and analyzers.

@@ -565,6 +565,10 @@ const NOT_WRITTEN = [
   'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/RuntimeManagerTests.cs',
   'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/ServerCommandBuilderTests.cs',
   'integrations/visual-studio/tests/Qualor.VisualStudio.Core.Tests/StateAndAiFixTests.cs',
+  // Third-party `pdfkit` version coincides with Qualor's 0.20.x patch line.
+  'deploy/server/NOTICE.md',
+  'enterprise/src/compliance/pdf.ts',
+  'enterprise/src/plugin.test.ts',
 ];
 // Recorded Azure DevOps answers quote the version a bench run had: data, not version files.
 const NOT_SCANNED =
