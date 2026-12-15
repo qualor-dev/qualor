@@ -58,7 +58,7 @@ RUN pnpm --filter "@qualor/cli..." licenses list --prod --json > /tmp/npm-licens
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gitleaks
 ARG GITLEAKS_VERSION=8.30.1
 ARG GITLEAKS_SOURCE_SHA256=e90fb266d75837e75894c778bf594ab8e2787f12dce5a62651f21b893eaf9abb
-ARG GITLEAKS_GO_UPGRADES="golang.org/x/crypto@v0.57.0 golang.org/x/text@v0.42.0"
+ARG GITLEAKS_GO_UPGRADES="golang.org/x/crypto@v0.57.0 golang.org/x/text@v0.42.0 github.com/klauspost/compress@v1.21.0"
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath
 WORKDIR /src
 RUN curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 7 --retry-connrefused -o /tmp/gitleaks.tar.gz \
@@ -158,6 +158,7 @@ FROM eclipse-temurin:17.0.21.1_2-jre-noble@sha256:115348f555cbf3025f5e4815e94253
 
 FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 RUN apt-get update \
+  && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends git ca-certificates php8.2-cli libyaml-0-2 python3 \
   && rm -rf /var/lib/apt/lists/* \
   # CI runners check out as another user than the image's; the scanner only reads the checkout.

@@ -53,8 +53,8 @@ trivy image --severity HIGH,CRITICAL --ignorefile deploy/scanner/.trivyignore.ya
 
 `deploy/scanner/.trivyignore.yaml` (both scanner images) lists each accepted vulnerability with its
 reason and a review date (`expired_at`, after which Trivy reports it again): Debian packages
-without a fix yet, npm's own dependencies in the npm that Node.js 22 bundles, and parts of PMD,
-Trivy and the .NET 8 SDK that the latest releases still carry. A finding with a fix is a version
+without a fix yet, npm's own dependencies in the npm that Node.js 22 bundles, and parts of the
+.NET 8 and .NET 10 SDKs that the latest releases still carry. A finding with a fix is a version
 bump, not an entry. Gitleaks is built from its release tag with a current Go in
 `deploy/scanner/Dockerfile`, because its release binaries use a Go with known vulnerabilities.
 

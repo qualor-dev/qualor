@@ -7,248 +7,339 @@
 vulnerabilities:
   # Debian bookworm packages of the base image (node:*-bookworm-slim) and of git, with no fixed
   # package in Debian yet ("affected", "fix_deferred" or "will_not_fix"). They leave with the next
-  # base image digest that carries a fix.
-  - id: CVE-2026-13221
-    statement: perl (git's dependency); no Debian fix. Qualor never runs perl.
-    expired_at: 2026-12-31
-  - id: CVE-2026-8376
-    statement: perl; 32-bit builds only, the image is 64-bit; no Debian fix.
-    expired_at: 2026-12-31
-  - id: CVE-2026-42496
-    statement: perl Archive::Tar; no Debian fix. Qualor never runs perl.
-    expired_at: 2026-12-31
-  - id: CVE-2026-42497
-    statement: perl Archive::Tar; no Debian fix. Qualor never runs perl.
-    expired_at: 2026-12-31
+  # base image or apt upgrade that carries a fix.
   - id: CVE-2026-9538
-    statement: perl Archive::Tar; no Debian fix. Qualor never runs perl.
-    expired_at: 2026-12-31
-  - id: CVE-2026-48962
-    statement: perl IO::Compress; no Debian fix. Qualor never runs perl.
-    expired_at: 2026-12-31
-  - id: CVE-2026-57432
-    statement: perl pack/unpack; no Debian fix. Qualor never runs perl.
-    expired_at: 2026-12-31
-  - id: CVE-2026-57433
-    statement: perl Storable; no Debian fix. Qualor never runs perl.
-    expired_at: 2026-12-31
+    statement: perl Archive::Tar (git's dependency); no Debian fix. Qualor never runs perl.
+    expired_at: 2027-03-31
   - id: CVE-2023-45853
     statement: zlib's MiniZip (zipOpenNewFileInZip4_6), not part of the zlib1g library; Debian will not fix.
-    expired_at: 2026-12-31
-  - id: CVE-2026-53613
-    statement: util-linux mount; no Debian fix. The scanner runs unprivileged and never mounts.
-    expired_at: 2026-12-31
-  - id: CVE-2026-76642
-    statement: util-linux mount helpers; no Debian fix. The scanner runs unprivileged and never mounts.
-    expired_at: 2026-12-31
-  - id: CVE-2026-78408
-    statement: util-linux nsenter; no Debian fix. The scanner never runs nsenter.
-    expired_at: 2026-12-31
-  - id: CVE-2026-78409
-    statement: util-linux mount; no Debian fix. The scanner runs unprivileged and never mounts.
-    expired_at: 2026-12-31
-  - id: CVE-2026-78410
-    statement: util-linux mount; no Debian fix. The scanner runs unprivileged and never mounts.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-41992
     statement: gzip LZH decompression; no Debian fix. Qualor never runs gzip.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-54369
     statement: libacl symlink traversal; no Debian fix. Qualor sets no ACLs.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
+  - id: CVE-2026-105437
+    statement: git merge size calculation integer overflow; no Debian fix. Qualor never runs git merge.
+    expired_at: 2027-03-31
+  - id: CVE-2026-111760
+    statement: git recursive submodule clone; no Debian fix. Qualor runs no recursive git clone or submodule update.
+    expired_at: 2027-03-31
+  - id: CVE-2026-114466
+    statement: git fast-import; no Debian fix. Qualor never runs git fast-import.
+    expired_at: 2027-03-31
   - id: CVE-2026-6276
     statement: libcurl, git's https transport, which the scanner uses only to fetch the base from the project's own remote; no Debian fix.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-8286
     statement: libcurl, git's https transport, which the scanner uses only to fetch the base from the project's own remote; no Debian fix.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-8458
     statement: libcurl, git's https transport, which the scanner uses only to fetch the base from the project's own remote; no Debian fix.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-8927
     statement: libcurl, git's https transport, which the scanner uses only to fetch the base from the project's own remote; no Debian fix.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-12064
     statement: libcurl SFTP/SCP; no Debian fix. Qualor makes no SFTP or SCP transfers.
-    expired_at: 2026-12-31
-  - id: CVE-2025-59375
-    statement: expat (git, and pyexpat for cppcheck's addons); Debian will not fix. The addons parse only cppcheck's dump, whose DOCTYPE-free structure and names are cppcheck's own, and a repository supplies only escaped attribute values. At worst it costs memory in the scan job, within analyzers.cppcheck.timeoutSeconds.
-    expired_at: 2026-12-31
-  - id: CVE-2026-25210
-    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. It needs an enormous element name, and the dump's element names are cppcheck's own.
-    expired_at: 2026-12-31
-  - id: CVE-2026-45186
-    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. It needs one element with many colliding attribute names, and the dump's attribute names are cppcheck's own.
-    expired_at: 2026-12-31
-  - id: CVE-2026-66046
-    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. It needs ATTLIST defaults, and the dump has no DOCTYPE.
-    expired_at: 2026-12-31
-  - id: CVE-2026-93990
-    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. It needs UTF-16 input, and the dump is UTF-8.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
+  - id: CVE-2026-113351
+    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. The addons parse only cppcheck's dump of the scanned code, bounded by analyzers.cppcheck.timeoutSeconds.
+    expired_at: 2027-03-31
+  - id: CVE-2026-115506
+    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. The dump has no DOCTYPE or entities, and at worst costs CPU/memory within analyzers.cppcheck.timeoutSeconds.
+    expired_at: 2027-03-31
+  - id: CVE-2026-117610
+    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. Needs external entity parsing; cppcheck's dump has no DOCTYPE or external entities.
+    expired_at: 2027-03-31
+  - id: CVE-2026-118370
+    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. The addons parse only cppcheck's dump, bounded by analyzers.cppcheck.timeoutSeconds.
+    expired_at: 2027-03-31
+  - id: CVE-2026-137992
+    statement: expat (git, and pyexpat for cppcheck's addons); no Debian fix. Needs duplicate ATTLIST declarations; cppcheck's dump has no DOCTYPE.
+    expired_at: 2027-03-31
   - id: CVE-2023-2953
     statement: openldap, a libcurl dependency used for ldap:// URLs only; no Debian fix. The scanner's git fetch never uses LDAP.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
+  - id: CVE-2026-107364
+    statement: krb5 KDC ASN.1 decoder; no Debian fix. Only client libraries (libkrb5-3/libgssapi-krb5-2) are installed; the image runs no KDC.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112315
+    statement: krb5 kadmind RPCSEC_GSS decoder; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112316
+    statement: krb5 kadmind xdr_krb5_tl_data; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112317
+    statement: krb5 KDC keytab decryption; no Debian fix. Only client libraries are installed; the image runs no KDC.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112318
+    statement: krb5 kadmind policy lookup; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112319
+    statement: krb5 kadmind RPC XDR allocation; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112320
+    statement: krb5 kadmind GSS-RPC auth flavor switching; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112321
+    statement: krb5 kadmind AUTH_GSSAPI_INIT; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112322
+    statement: krb5 kadmind AUTH_GSSAPI client state cleanup; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-112323
+    statement: krb5 kadmind failed AUTH_GSSAPI_INIT requests; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-118380
+    statement: krb5 kadmind request alteration; no Debian fix. Only client libraries are installed; the image runs no kadmind.
+    expired_at: 2027-03-31
+  - id: CVE-2026-119079
+    statement: krb5 KDC ASN.1 SEQUENCE OF decoding; no Debian fix. Only client libraries are installed; the image runs no KDC.
+    expired_at: 2027-03-31
+  - id: CVE-2026-71199
+    statement: krb5 CAMMAC authentication indicators (KDC); no Debian fix. Only client libraries are installed; the image runs no KDC.
+    expired_at: 2027-03-31
+  - id: CVE-2026-71200
+    statement: krb5 KDC PKINIT pre-auth request; no Debian fix. Only client libraries are installed; the image runs no KDC.
+    expired_at: 2027-03-31
   - id: CVE-2026-16742
     statement: systemd-homed; not in the image (only libsystemd0/libudev1 are); no Debian fix.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2025-69720
     statement: ncurses; no Debian fix. The scanner runs non-interactively in CI.
-    expired_at: 2026-12-31
-  - id: CVE-2026-84782
-    statement: libssl3/openssl DTLS handshake retransmission information disclosure; no Debian fix. The scanner never speaks DTLS (git/curl use TLS over TCP only).
-    expired_at: 2026-12-31
-  - id: CVE-2026-103111
-    statement: libpcre2-8-0 from the Debian base image (grep, git, PHP), an out-of-bounds write with an attacker-controlled regular expression and certain JIT API usage; no Debian fix. Qualor passes no Perl-compatible pattern to grep or git. PHPStan compiles the scanned code's preg_* pattern literals (regexp.pattern) with PHP's PCRE, so every php Qualor starts for PHPStan, its worker processes included, reads only Qualor's own qualor-php.ini (php -c, no scan directory), which sets pcre.jit=0, and the JIT path is not reached (rulings A9-22, A9-23, plan 9A). The Go tools (go vet, staticcheck, gosec) use Go's own regexp engine, not PCRE (plan 9C).
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-6653
     statement: libxml2 (PHP's xml/dom extensions in php8.2-common, pulled in by php8.2-cli, plan 9A); no Debian fix. PHPStan parses PHP with its own parser and reads only Qualor's NEON config; Qualor parses no XML through PHP.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-74860
     statement: libxml2 (PHP's xml/dom extensions in php8.2-common, pulled in by php8.2-cli, plan 9A); no Debian fix. PHPStan parses PHP with its own parser and reads only Qualor's NEON config; Qualor parses no XML through PHP.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-86138
     statement: libxml2 (PHP's xml/dom extensions in php8.2-common, pulled in by php8.2-cli, plan 9A); no Debian fix. PHPStan parses PHP with its own parser and reads only Qualor's NEON config; Qualor parses no XML through PHP.
-    expired_at: 2026-12-31
-  - id: CVE-2026-86139
-    statement: libxml2 (PHP's xml/dom extensions in php8.2-common, pulled in by php8.2-cli, plan 9A); no Debian fix. PHPStan parses PHP with its own parser and reads only Qualor's NEON config; Qualor parses no XML through PHP.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-86140
     statement: libxml2 (PHP's xml/dom extensions in php8.2-common, pulled in by php8.2-cli, plan 9A); no Debian fix. PHPStan parses PHP with its own parser and reads only Qualor's NEON config; Qualor parses no XML through PHP.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-86142
     statement: libxml2 (PHP's xml/dom extensions in php8.2-common, pulled in by php8.2-cli, plan 9A); no Debian fix. PHPStan parses PHP with its own parser and reads only Qualor's NEON config; Qualor parses no XML through PHP.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-86143
     statement: libxml2 (PHP's xml/dom extensions in php8.2-common, pulled in by php8.2-cli, plan 9A); no Debian fix. PHPStan parses PHP with its own parser and reads only Qualor's NEON config; Qualor parses no XML through PHP.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-86144
     statement: libxml2 (PHP's xml/dom extensions in php8.2-common, pulled in by php8.2-cli, plan 9A); no Debian fix. PHPStan parses PHP with its own parser and reads only Qualor's NEON config; Qualor parses no XML through PHP.
-    expired_at: 2026-12-31
-  - id: CVE-2026-91765
-    statement: PHP's SOAP extension (php8.2-cli and its php8.2-common, -opcache, -readline packages, plan 9A); no Debian fix. The image has no SOAP extension (php8.2-soap is not installed) and Qualor runs no SoapServer or SoapClient.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
 
   # Debian's python3.11, in the image only to run cppcheck's addons (issue #33), and libsqlite3-0,
   # which only python3.11's standard library depends on. None has a Debian fix. The addons load
-  # xml and pyexpat of the modules below; html, tarfile, http, ftplib and sqlite3 are never imported.
-  - id: CVE-2025-69534
-    statement: python3.11 html.parser; no Debian fix. cppcheck's addons never import it.
-    expired_at: 2026-12-31
-  - id: CVE-2026-15308
-    statement: python3.11 html.parser; no Debian fix. cppcheck's addons never import it.
-    expired_at: 2026-12-31
-  - id: CVE-2026-11940
-    statement: python3.11 tarfile; no Debian fix. cppcheck's addons never import it.
-    expired_at: 2026-12-31
-  - id: CVE-2026-3644
-    statement: python3.11 http.cookies; no Debian fix. cppcheck's addons never import it.
-    expired_at: 2026-12-31
-  - id: CVE-2026-8328
-    statement: python3.11 ftplib; no Debian fix. cppcheck's addons never import it.
-    expired_at: 2026-12-31
+  # xml and pyexpat; sqlite3 is never imported.
   - id: CVE-2026-7210
     statement: python3.11 Expat hash flooding in xml.etree; no Debian fix. The addons parse cppcheck's dump of the scanned code, so a crafted repository can only burn CPU, bounded by analyzers.cppcheck.timeoutSeconds.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2025-7458
     statement: libsqlite3-0, needs attacker-written SQL; no Debian fix. cppcheck's addons never import sqlite3 and nothing else in the image links it.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-11822
     statement: libsqlite3-0 FTS5, needs a crafted database; no Debian fix. cppcheck's addons never import sqlite3 and nothing else in the image links it.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-11824
     statement: libsqlite3-0 FTS5, needs a crafted database; no Debian fix. cppcheck's addons never import sqlite3 and nothing else in the image links it.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
+  - id: CVE-2026-119373
+    statement: libsqlite3-0 FTS5 heap buffer overflow; no Debian fix. cppcheck's addons never import sqlite3 and nothing else in the image links it.
+    expired_at: 2027-03-31
+  - id: CVE-2026-119379
+    statement: libsqlite3-0 session changesets; no Debian fix. cppcheck's addons never import sqlite3 and nothing else in the image links it.
+    expired_at: 2027-03-31
 
-  # npm, bundled with Node.js 22 (npm 10.9.9 in Node 22.23.4, the latest), is in the image only for
-  # the project's own `npm ci` before the scan; Qualor never runs it. Fixed in npm 11.
+  # npm, bundled with Node.js 22 (npm 10.9.9 in Node 22.24.0, the latest), is in the image only for
+  # the project's own `npm ci` before the scan; Qualor never runs it. Fixed in npm 11+.
   - id: CVE-2026-13149
     paths: ['usr/local/lib/node_modules/npm/**']
     statement: brace-expansion bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-14257
     paths: ['usr/local/lib/node_modules/npm/**']
     statement: brace-expansion bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-69152
     paths: ['usr/local/lib/node_modules/npm/**']
     statement: brace-expansion bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
-  - id: CVE-2026-69192
-    paths: ['usr/local/lib/node_modules/npm/**']
-    statement: ip-address bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
-  - id: CVE-2026-9496
-    paths: ['usr/local/lib/node_modules/npm/**']
-    statement: pacote bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
-  - id: CVE-2026-33671
-    paths: ['usr/local/lib/node_modules/npm/**']
-    statement: picomatch bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
-  - id: CVE-2026-48815
-    paths: ['usr/local/lib/node_modules/npm/**']
-    statement: sigstore bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-102276
     paths: ['usr/local/lib/node_modules/npm/**']
     statement: brace-expansion bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
   - id: CVE-2026-102278
     paths: ['usr/local/lib/node_modules/npm/**']
     statement: brace-expansion bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
-    expired_at: 2026-12-31
+    expired_at: 2027-03-31
+  - id: CVE-2026-137197
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: cross-spawn 7.0.6 (Windows-only command injection) bundled by npm 10.9.9 in Node.js 22.24.0; Linux image and Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-137198
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: cross-spawn 7.0.6 (Windows-only argument injection) bundled by npm 10.9.9 in Node.js 22.24.0; Linux image and Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-137199
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: cross-spawn 7.0.6 (Windows-only batch command injection) bundled by npm 10.9.9 in Node.js 22.24.0; Linux image and Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-69192
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: ip-address bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-9496
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: pacote bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-33671
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: picomatch bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-48815
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: sigstore bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140118
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140119
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140229
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140230
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140231
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140234
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140235
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140236
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140238
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140239
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140240
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140241
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140242
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140244
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140245
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140246
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140247
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140248
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140249
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140250
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140251
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
+  - id: CVE-2026-140252
+    paths: ['usr/local/lib/node_modules/npm/**']
+    statement: node-tar 7.5.22 bundled by npm 10.9.9, the npm of the latest Node.js 22; Qualor never runs npm.
+    expired_at: 2027-03-31
 
-  # PMD 7.27.0 bundles the all-in-one jline 3.21.0 jar; PMD uses its terminal only, never the
-  # builtins or the telnet server. PMD 7.28.0 ships jline-terminal 3.29.0 alone (a bump that needs
-  # its sources re-derived, deploy/README.md).
-  - id: CVE-2026-77422
-    paths: ['opt/qualor/lib/pmd-bin-*/lib/jline-*.jar']
-    statement: jline-builtins in PMD's jline 3.21.0 jar; PMD never uses the builtins.
-    expired_at: 2026-12-31
-  - id: CVE-2026-56740
-    paths: ['opt/qualor/lib/pmd-bin-*/lib/jline-*.jar']
-    statement: jline-remote-telnet in PMD's jline 3.21.0 jar; PMD never starts a telnet server.
-    expired_at: 2026-12-31
-  - id: CVE-2026-56741
-    paths: ['opt/qualor/lib/pmd-bin-*/lib/jline-*.jar']
-    statement: jline-remote-telnet in PMD's jline 3.21.0 jar; PMD never starts a telnet server.
-    expired_at: 2026-12-31
-
-  # Trivy 0.74.0 (the latest release) compiles in gRPC 1.82.1; Qualor runs `trivy fs` offline,
-  # never Trivy's client/server mode, which is what speaks gRPC.
-  - id: CVE-2026-84304
-    paths: ['opt/qualor/bin/trivy']
-    statement: gRPC in Trivy 0.74.0, the latest release; Qualor never uses Trivy's client/server mode.
-    expired_at: 2026-12-31
-  - id: CVE-2026-84445
-    paths: ['opt/qualor/bin/trivy']
-    statement: gRPC in Trivy 0.74.0, the latest release; Qualor never uses Trivy's client/server mode.
-    expired_at: 2026-12-31
-
-  # qualor/scanner-dotnet: assemblies inside the .NET SDK 8.0.427, the latest .NET 8 SDK; only a
-  # new SDK from Microsoft replaces them (tools/analyzers/install-dotnet.sh).
+  # qualor/scanner-dotnet: assemblies inside the .NET SDK 8.0.428 and 10.0.405, the latest releases
+  # of their respective channels; only a new SDK from Microsoft replaces them (install-dotnet.sh).
   - id: CVE-2025-26646
     paths: ['opt/qualor/share/dotnet/sdk/8.0.*/**']
-    statement: Microsoft.Build.Tasks.Core 17.11.69 (17.11.48 in dotnet-format) inside .NET SDK 8.0.427, the latest .NET 8 SDK.
-    expired_at: 2026-12-31
+    statement: Microsoft.Build.Tasks.Core 17.11.71 (17.11.48 in dotnet-format) inside .NET SDK 8.0.428, the latest .NET 8 SDK.
+    expired_at: 2027-03-31
+  - id: CVE-2026-84008
+    paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
+    statement: System.Security.Cryptography.Pkcs 8.0.1 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
   - id: CVE-2026-47302
     paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
-    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.427, the latest .NET 8 SDK; Qualor never runs dotnet-format.
-    expired_at: 2026-12-31
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
   - id: CVE-2026-47304
     paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
-    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.427, the latest .NET 8 SDK; Qualor never runs dotnet-format.
-    expired_at: 2026-12-31
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
   - id: CVE-2026-50525
     paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
-    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.427, the latest .NET 8 SDK; Qualor never runs dotnet-format.
-    expired_at: 2026-12-31
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
   - id: CVE-2026-50527
     paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
-    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.427, the latest .NET 8 SDK; Qualor never runs dotnet-format.
-    expired_at: 2026-12-31
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
   - id: CVE-2026-50648
     paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
-    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.427, the latest .NET 8 SDK; Qualor never runs dotnet-format.
-    expired_at: 2026-12-31
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
+  - id: CVE-2026-96222
+    paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
+  - id: CVE-2026-96958
+    paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
+  - id: CVE-2026-96959
+    paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
+  - id: CVE-2026-96960
+    paths: ['opt/qualor/share/dotnet/sdk/8.0.*/DotnetTools/dotnet-format/**']
+    statement: System.Security.Cryptography.Xml 8.0.3 of dotnet-format in .NET SDK 8.0.428, the latest .NET 8 SDK; Qualor never runs dotnet-format.
+    expired_at: 2027-03-31
+  - id: CVE-2026-128145
+    paths: ['opt/qualor/share/dotnet/sdk/10.0.*/DotnetTools/dotnet-user-jwts/**']
+    statement: Microsoft.Bcl.Cryptography 10.0.2 of dotnet-user-jwts in .NET SDK 10.0.405, the latest .NET 10 SDK; Qualor never runs dotnet-user-jwts.
+    expired_at: 2027-03-31

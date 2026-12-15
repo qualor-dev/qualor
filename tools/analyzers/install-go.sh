@@ -53,6 +53,7 @@ tar -xzf "$TMP/go.tgz" -C "$PREFIX/lib"
   rm -rf api doc misc test lib/wasm
   find src -type d -name testdata -prune -exec rm -rf {} +
   find src -type f -name '*_test.go' -delete
+  rm -f src/crypto/x509/platform_root_key.pem src/crypto/x509/platform_root_cert.pem
 )
 ln -sf ../lib/go/bin/go "$PREFIX/bin/go"
 ln -sf ../lib/go/bin/gofmt "$PREFIX/bin/gofmt"
