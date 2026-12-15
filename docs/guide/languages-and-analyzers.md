@@ -1221,8 +1221,8 @@ documentation link opens it: on the issue page, in the rules list, and on the ru
 request and pull request comments.
 
 The engine's version in a scan names the rules release, for example
-`1.30.0 + qualor-rules 2026.12.1`. When the Roslyn taint engine analysed only C# files, it is
-`qualor-taint 2026.12.1 + qualor-rules 2026.12.1`.
+`1.30.0 + qualor-rules 2026.12.2`. When the Roslyn taint engine analysed only C# files, it is
+`qualor-taint 2026.12.2 + qualor-rules 2026.12.2`.
 
 ### Settings
 

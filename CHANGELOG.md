@@ -33,6 +33,16 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Changed
 
+- Qualor's own security rules (`qualor-rules` 2026.12.2, was 2026.12.1): C# security maintenance
+  release updating 26 C# rules and Qualor's Roslyn taint engine. Hardens path-traversal segment and
+  containment guards (`.`, `..`, Windows volume separators, `OrdinalIgnoreCase`, `is false`/OR
+  guards, request-chosen prefixes), scopes `Uri` membership guards, follows local-variable lambdas,
+  detects decode-of-encode XSS (including `JavaScriptEncoder`), catches branched shell names and
+  `Process.StandardInput` shell command injection, `DataTable`/`DataView` filter injection,
+  `Request.Host` SSRF, `XmlUrlResolver` initializers, and HTTP-request-chosen types in
+  `XmlSerializer`/`DataContractSerializer`, binds TLS validation callback receivers to real .NET
+  types, widens standalone C# test-project exclusions (`Tests/`, `UnitTests/`, `IntegrationTests/`,
+  `Test/`), and speeds up the shared C# source block across all 14 request-taint carriers.
 - Enterprise: SCIM user creation (`POST /Users`) adopts existing non-SCIM accounts on the same
   single sign-on connection automatically, matching by sign-in username claim or verified email
   even when **Link to an existing account with the same verified email** is off. Existing history,
