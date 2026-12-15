@@ -8,11 +8,11 @@ This image holds files only: the complete corresponding source of the copyleft c
 [`qualor/server`](https://hub.docker.com/r/qualor/server) with the **same tag**. Every release of
 `qualor/server:<tag>` publishes `qualor/server-sources:<tag>` next to it, and the same files are
 attached to the release of that tag at <https://github.com/qualor-dev/qualor>. It is a `scratch`
-image with the files in `/sources/`, about 120 MB.
+image with the files in `/sources/`, about 170 MB.
 
 ### Contents
 
-`qualor/server` runs on the distroless `cc-debian12` base, whose Debian packages include the GNU C
+`qualor/server` runs on the distroless `cc-debian13` base, whose Debian packages include the GNU C
 library (LGPL-2.1), the GCC runtime libraries (GPL-3.0 with the GCC Runtime Library Exception) and
 OpenSSL. `/sources/debian/` holds the source package of every Debian package installed in that
 image, at the installed version: the `.dsc` and the files it lists. The rest of `qualor/server`

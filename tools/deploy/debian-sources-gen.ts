@@ -24,21 +24,25 @@ import { curlArgs, hashFile, sha256File } from './sources';
  *
  * Reads the dpkg database of a built image (without running it: `docker cp` from a created
  * container) and maps every installed binary package to its source package and version. Without
- * `--check` it looks each one up in the Debian Sources indexes of bookworm, bookworm-updates and
- * bookworm-security, downloads the .dsc, checks it against the index's SHA-256 and its file list
- * against the index, and writes deploy/<image>/debian-sources.json. With `--check` it only
- * compares the image with the committed manifest and exits 1 on any difference.
+ * `--check` it looks each one up in the Debian Sources indexes of the base's Debian release
+ * (bookworm or trixie, plus its -updates and -security suites), downloads the .dsc, checks it
+ * against the index's SHA-256 and its file list against the index, and writes
+ * deploy/<image>/debian-sources.json. With `--check` it only compares the image with the committed
+ * manifest and exits 1 on any difference.
  *
  * The Sources indexes are trusted as deb.debian.org serves them over TLS: they are not checked
  * against the suite's signed InRelease file (no PGP verification). The SHA-256 digests then pin
  * what was fetched, so a later download that differs fails closed (deploy/README.md).
  */
 const WORK = path.join(REPO_ROOT, '.tmp', 'debian-sources-work');
-const SUITES = [
-  { archive: 'debian', suite: 'bookworm' },
-  { archive: 'debian', suite: 'bookworm-updates' },
-  { archive: 'debian-security', suite: 'bookworm-security' },
-] as const;
+function suitesFor(base: string): readonly { archive: DebSource['archive']; suite: string }[] {
+  const codename = /(?:debian13|trixie)/.test(base) ? 'trixie' : 'bookworm';
+  return [
+    { archive: 'debian', suite: codename },
+    { archive: 'debian', suite: `${codename}-updates` },
+    { archive: 'debian-security', suite: `${codename}-security` },
+  ];
+}
 
 function log(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -55,10 +59,10 @@ interface IndexEntry {
   sha256: Map<string, { hash: string; size: number }>;
 }
 
-function loadIndexes(): { entries: Map<string, IndexEntry>; urls: string[] } {
+function loadIndexes(base: string): { entries: Map<string, IndexEntry>; urls: string[] } {
   const entries = new Map<string, IndexEntry>();
   const urls: string[] = [];
-  for (const { archive, suite } of SUITES) {
+  for (const { archive, suite } of suitesFor(base)) {
     const url = `https://deb.debian.org/${archive}/dists/${suite}/main/source/Sources.xz`;
     urls.push(url);
     const xz = path.join(WORK, `${suite}-Sources.xz`);
@@ -146,7 +150,7 @@ async function main(): Promise<void> {
     log(`${ref}: ${installed.size} source packages, as ${debianManifestPath(image)} pins`);
     return;
   }
-  const { entries, urls } = loadIndexes();
+  const { entries, urls } = loadIndexes(stage.base);
   // A source version the manifest already pins keeps its entry: once Debian supersedes it, it is in
   // no current Sources index, but its files stay on snapshot.debian.org under the pinned digests.
   const pinned = new Map(

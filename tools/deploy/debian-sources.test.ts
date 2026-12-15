@@ -151,7 +151,7 @@ describe('the committed Debian source manifests', () => {
       (p) => /^php\d+\.\d+-cli$/.test(p),
     );
     expect(sources('scanner')).toContain(phpCli?.replace(/-cli$/, ''));
-    expect(sources('server')).toEqual(expect.arrayContaining(['glibc', 'gcc-12', 'openssl']));
+    expect(sources('server')).toEqual(expect.arrayContaining(['glibc', 'gcc-14', 'openssl']));
     for (const image of IMAGES) {
       const m = loadDebianManifest(image);
       const keys = m.packages.map((p) => `${p.source} ${p.version}`);

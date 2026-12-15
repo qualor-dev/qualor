@@ -1,7 +1,7 @@
 # qualor/server: third-party notices
 
 The `qualor/server` image runs the Qualor server and web UI (MIT, `/app/LICENSE`) on Node.js,
-on the distroless base `gcr.io/distroless/cc-debian12` (pinned by digest in
+on the distroless base `gcr.io/distroless/cc-debian13` (pinned by digest in
 `deploy/server/Dockerfile`), and carries the Qualor Enterprise plugin, which is not MIT (below).
 Its parts are under their own licences:
 
@@ -15,7 +15,7 @@ Its parts are under their own licences:
 | PostgreSQL (`/opt/postgresql`), the embedded database, with its `citext` and `pg_trgm` extensions | 18.7                      | PostgreSQL Licence (`/opt/postgresql/COPYRIGHT`)                                                                                                       | https://ftp.postgresql.org/pub/source/v18.7/       |
 | Node.js (`/usr/local/bin/node`)                                                                   | 22.24.0                   | MIT, with the bundled libraries below (`/app/NODE-LICENSE.txt`)                                                                                        | https://github.com/nodejs/node/tree/v22.24.0       |
 | Trivy (`/usr/local/bin/trivy`), the scanner of the dependency vulnerability re-checks             | 0.77.0                    | Apache-2.0 (`/app/TRIVY-LICENSE.txt`, `/app/TRIVY-NOTICE.txt`); its MPL-2.0 Go modules: see below                                                      | https://github.com/aquasecurity/trivy/tree/v0.77.0 |
-| Debian packages of the base (below)                                                               | bookworm, as installed    | per package, `/usr/share/doc/<package>/copyright`                                                                                                      | `qualor/server-sources:<same tag>`                 |
+| Debian packages of the base (below)                                                               | trixie, as installed      | per package, `/usr/share/doc/<package>/copyright`                                                                                                      | `qualor/server-sources:<same tag>`                 |
 
 Trivy is the statically linked upstream build, the same binary as in `qualor/scanner`. Ten of
 the Go modules it compiles in are under MPL-2.0 (hashicorp's `go-getter`, `hcl/v2` and seven
@@ -115,11 +115,12 @@ The Debian packages installed in the image, by source package (`/app/SOURCES.md`
 versions and the SHA-256 of every source file):
 
 - glibc (`libc6`): LGPL-2.1-or-later, with parts under other free licences;
-- gcc-12 (`libgcc-s1`, `libgomp1`, `libstdc++6`, `gcc-12-base`): GPL-3.0-or-later with the GCC
+- gcc-14 (`libgcc-s1`, `libgomp1`, `libstdc++6`, `gcc-14-base`): GPL-3.0-or-later with the GCC
   Runtime Library Exception;
-- openssl (`libssl3`): Apache-2.0;
-- base-files, ca-certificates, media-types, netbase, tzdata: GPL-2.0-or-later, MPL-2.0 (the CA
-  certificates), public domain and other free licences.
+- openssl (`libssl3t64`): Apache-2.0;
+- libzstd (`libzstd1`) and zlib (`zlib1g`): BSD-3-Clause / GPL-2.0 and Zlib;
+- base-files, ca-certificates, media-types, netbase, tzdata (`tzdata`, `tzdata-legacy`):
+  GPL-2.0-or-later, MPL-2.0 (the CA certificates), public domain and other free licences.
 
 ## Source code
 

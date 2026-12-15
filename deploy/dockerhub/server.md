@@ -87,7 +87,7 @@ This image is the server: the HTTP API, the web UI and the analysis worker in on
 process, plus its own PostgreSQL 18, which it starts itself and keeps on the volume
 `/var/lib/qualor`. Set `DATABASE_URL` to use an external PostgreSQL 16 or later instead.
 
-- Distroless (`gcr.io/distroless/cc-debian12`, no shell, no package manager) with Node.js
+- Distroless (`gcr.io/distroless/cc-debian13`, no shell, no package manager) with Node.js
   22.24.0, PostgreSQL 18 and Trivy, about 640 MB; every base image is pinned by digest.
 - Runs as the non-root user 65532. Nothing under `/app` is writable by it; its data is on the
   volume `/var/lib/qualor` (`QUALOR_DATA_DIR`).

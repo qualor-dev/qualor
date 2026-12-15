@@ -567,7 +567,7 @@ describe('the notices (rulings L1 and L2)', () => {
   it('gives the server image a NOTICE with its Debian and Node.js parts', () => {
     const notice = readFileSync('deploy/server/NOTICE.md', 'utf8');
     expect(notice).toContain('qualor/server-sources:<same tag>');
-    for (const part of ['glibc', 'gcc-12', 'openssl', 'Node.js', 'ICU', 'NODE-LICENSE.txt']) {
+    for (const part of ['glibc', 'gcc-14', 'openssl', 'Node.js', 'ICU', 'NODE-LICENSE.txt']) {
       expect(notice, part).toContain(part);
     }
     // D31-6: the database the server downloads is third-party data, outside Qualor's licences.

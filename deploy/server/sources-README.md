@@ -3,7 +3,7 @@
 This image holds files only: the complete corresponding source of the copyleft components of the
 `qualor/server` image with the **same tag**, published next to it. The same files are attached to the Qualor release page of that tag.
 
-`qualor/server` runs on the distroless `cc-debian12` base, whose Debian packages include the GNU
+`qualor/server` runs on the distroless `cc-debian13` base, whose Debian packages include the GNU
 C library (LGPL-2.1), the GCC runtime libraries (GPL-3.0 with the GCC Runtime Library
 Exception) and OpenSSL. `debian/` holds the source package of every Debian package installed in
 the image, at the installed version: the `.dsc` and the files it lists. The image's other parts
