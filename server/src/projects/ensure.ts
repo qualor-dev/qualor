@@ -29,6 +29,52 @@ export interface EnsureProjectResult {
   created: boolean;
 }
 
+async function findOrganizationIdByKey(db: Db, organizationKey: string): Promise<string | null> {
+  const [org] = await db
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(eq(organizations.key, organizationKey));
+  return org?.id ?? null;
+}
+
+async function resolveOrganizationPrincipalOrgId(
+  access: AccessContext,
+  principal: Extract<ApiPrincipal, { kind: 'organization' }>,
+  organizationKey: string | undefined,
+): Promise<string> {
+  if (organizationKey !== undefined) {
+    const orgId = await findOrganizationIdByKey(access.db, organizationKey);
+    if (orgId !== principal.organizationId) {
+      throw new ProblemError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found');
+    }
+    return orgId;
+  }
+  if (!hasScope(principal, 'projects:create')) {
+    throw forbidden('INSUFFICIENT_SCOPE', 'This token lacks the "projects:create" scope');
+  }
+  return principal.organizationId;
+}
+
+function listEligibleOrganizations(
+  db: Db,
+  user: { id: string; isInstanceAdmin: boolean },
+): Promise<{ id: string; key: string }[]> {
+  if (user.isInstanceAdmin) {
+    return db
+      .select({ id: organizations.id, key: organizations.key })
+      .from(organizations)
+      .orderBy(asc(organizations.key))
+      .limit(MAX_LISTED_ORGANIZATIONS + 1);
+  }
+  return db
+    .select({ id: organizations.id, key: organizations.key })
+    .from(memberships)
+    .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
+    .where(and(eq(memberships.userId, user.id), inArray(memberships.role, PROJECT_CREATOR_ROLES)))
+    .orderBy(asc(organizations.key))
+    .limit(MAX_LISTED_ORGANIZATIONS + 1);
+}
+
 /**
  * Resolves the target organization id for `POST /projects/ensure`.
  * When `organizationKey` is given, unknown keys fail with `404 ORGANIZATION_NOT_FOUND` (the route
@@ -45,52 +91,18 @@ export async function resolveEnsureOrganizationId(
   organizationKey: string | undefined,
 ): Promise<string> {
   if (principal.kind === 'organization') {
-    if (organizationKey !== undefined) {
-      const [org] = await access.db
-        .select({ id: organizations.id })
-        .from(organizations)
-        .where(eq(organizations.key, organizationKey));
-      if (!org || org.id !== principal.organizationId) {
-        throw new ProblemError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found');
-      }
-      return org.id;
-    }
-    if (!hasScope(principal, 'projects:create')) {
-      throw forbidden('INSUFFICIENT_SCOPE', 'This token lacks the "projects:create" scope');
-    }
-    return principal.organizationId;
+    return resolveOrganizationPrincipalOrgId(access, principal, organizationKey);
   }
 
   if (organizationKey !== undefined) {
-    const [org] = await access.db
-      .select({ id: organizations.id })
-      .from(organizations)
-      .where(eq(organizations.key, organizationKey));
-    if (!org) {
+    const orgId = await findOrganizationIdByKey(access.db, organizationKey);
+    if (orgId === null) {
       throw new ProblemError(404, 'ORGANIZATION_NOT_FOUND', 'Organization not found');
     }
-    return org.id;
+    return orgId;
   }
 
-  const rows = principal.user.isInstanceAdmin
-    ? await access.db
-        .select({ id: organizations.id, key: organizations.key })
-        .from(organizations)
-        .orderBy(asc(organizations.key))
-        .limit(MAX_LISTED_ORGANIZATIONS + 1)
-    : await access.db
-        .select({ id: organizations.id, key: organizations.key })
-        .from(memberships)
-        .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
-        .where(
-          and(
-            eq(memberships.userId, principal.user.id),
-            inArray(memberships.role, PROJECT_CREATOR_ROLES),
-          ),
-        )
-        .orderBy(asc(organizations.key))
-        .limit(MAX_LISTED_ORGANIZATIONS + 1);
-
+  const rows = await listEligibleOrganizations(access.db, principal.user);
   if (rows.length === 0) {
     throw forbidden('FORBIDDEN', 'Your role does not allow creating projects in any organization');
   }

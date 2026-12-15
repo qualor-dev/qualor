@@ -466,6 +466,44 @@ function signingProblem(manifest: unknown, target: VsixTarget): string | null {
   return null;
 }
 
+function checkOpengrepDllHashes(
+  z: Vsix,
+  manifest: Record<string, unknown>,
+  where: string,
+  add: Add,
+): void {
+  const dlls = leaf(manifest, 'opengrep.dlls');
+  for (const dll of OPENGREP_WINDOWS_DLLS) {
+    const name = `${ENGINES}${dll}`;
+    const data = z.bytes(name);
+    if (data !== null && (!isRecord(dlls) || dlls[dll] !== sha256(data))) {
+      add(`${name} does not match ${where}`);
+    }
+  }
+}
+
+function checkEngineManifestHashes(
+  z: Vsix,
+  manifest: Record<string, unknown>,
+  target: VsixTarget,
+  where: string,
+  add: Add,
+): void {
+  const same = (file: string, key: string, hash: string): void => {
+    if (leaf(manifest, `${key}.sha256`) !== hash) add(`${file} does not match ${where}`);
+  };
+  for (const program of ENGINE_PROGRAMS) {
+    const name = `${ENGINES}${exe(program, target)}`;
+    const data = z.bytes(name);
+    if (data !== null) same(name, PROGRAM_KEY[program], sha256(data));
+  }
+  if (target === 'win32-x64') checkOpengrepDllHashes(z, manifest, where, add);
+  const golang = z.bytes(`${ENGINES}golang/run.mjs`);
+  if (golang !== null) same(`${ENGINES}golang/run.mjs`, 'golang', sha256(golang));
+  same(`${ENGINES}sonarjs`, 'sonarjs', treeSha256(z.under(`${ENGINES}sonarjs/`)));
+  same(`${ENGINES}pmd`, 'pmd', treeSha256(z.under(`${ENGINES}pmd/`)));
+}
+
 function enginesManifestProblems(z: Vsix, e: VsixExpectation, target: VsixTarget, add: Add): void {
   const where = 'extension/engines/manifest.json';
   const manifest = z.json(ENGINES_MANIFEST);
@@ -478,28 +516,7 @@ function enginesManifestProblems(z: Vsix, e: VsixExpectation, target: VsixTarget
       add(`${where}: ${dotted} is not ${from[dotted] ?? String(value)}`);
     }
   }
-  const same = (file: string, key: string, hash: string): void => {
-    if (leaf(manifest, `${key}.sha256`) !== hash) add(`${file} does not match ${where}`);
-  };
-  for (const program of ENGINE_PROGRAMS) {
-    const name = `${ENGINES}${exe(program, target)}`;
-    const data = z.bytes(name);
-    if (data !== null) same(name, PROGRAM_KEY[program], sha256(data));
-  }
-  if (target === 'win32-x64') {
-    const dlls = leaf(manifest, 'opengrep.dlls');
-    for (const dll of OPENGREP_WINDOWS_DLLS) {
-      const name = `${ENGINES}${dll}`;
-      const data = z.bytes(name);
-      if (data !== null && (!isRecord(dlls) || dlls[dll] !== sha256(data))) {
-        add(`${name} does not match ${where}`);
-      }
-    }
-  }
-  const golang = z.bytes(`${ENGINES}golang/run.mjs`);
-  if (golang !== null) same(`${ENGINES}golang/run.mjs`, 'golang', sha256(golang));
-  same(`${ENGINES}sonarjs`, 'sonarjs', treeSha256(z.under(`${ENGINES}sonarjs/`)));
-  same(`${ENGINES}pmd`, 'pmd', treeSha256(z.under(`${ENGINES}pmd/`)));
+  checkEngineManifestHashes(z, manifest, target, where, add);
   const signing = signingProblem(manifest, target);
   if (signing !== null) add(signing);
 }

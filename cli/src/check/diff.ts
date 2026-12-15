@@ -103,7 +103,7 @@ function isSafeRegularFile(root: string, repoPath: string): boolean {
     }
     if (stat.isSymbolicLink()) return false;
   }
-  return stat !== undefined && stat.isFile();
+  return stat?.isFile() ?? false;
 }
 
 function fullFileRanges(absPath: string): LineRange[] {

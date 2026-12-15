@@ -1,6 +1,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { compareCodeUnits } from '@qualor/shared';
 import { executable, isInside } from '../analyzers/binary';
 import type { Logger } from '../log';
 import {
@@ -206,8 +207,7 @@ function findScannerPmdDir(scannerRoot: string, root: string): string | null {
   try {
     const candidates = readdirSync(libDir)
       .filter((name) => name.startsWith('pmd-bin-'))
-      .sort()
-      .reverse();
+      .toSorted((a, b) => compareCodeUnits(b, a));
     for (const name of candidates) {
       const candidate = path.join(libDir, name);
       if (isDirectoryOutside(path.join(candidate, 'lib'), root)) return candidate;

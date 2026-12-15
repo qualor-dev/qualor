@@ -5,7 +5,7 @@ import { releaseBinaryName } from '../../cli/scripts/targets';
 import { REPO_ROOT, run } from '../deploy/stack';
 import { ARTIFACT_SIGNING, THROWAWAY_SUBJECT } from '../release/authenticode';
 import { currentVersion, type Version } from '../release/version';
-import { zipListing } from '../release/vsix';
+import { zipListing, type ZipEntry } from '../release/vsix';
 import { OPENGREP_WINDOWS_DLLS } from './pins';
 import { exe, vscodeVsixName } from './targets';
 import { ENGINE_PROGRAMS, type EnginesManifest } from './verify';
@@ -43,6 +43,40 @@ const MANIFEST_KEY = {
   staticcheck: 'staticcheck',
 } as const satisfies Record<(typeof ENGINE_PROGRAMS)[number], keyof EnginesManifest>;
 
+function unpackVsixEngineFile(
+  entries: ReadonlyMap<string, ZipEntry>,
+  name: string,
+  into: string,
+): string {
+  const entry = entries.get(`extension/engines/${name}`);
+  if (entry === undefined) throw new Error(`the win32 VSIX has no engines/${name}`);
+  const file = path.join(into, name);
+  writeFileSync(file, entry.data());
+  return file;
+}
+
+function vsixWindowsPrograms(win32Vsix: Buffer, into: string): WindowsProgram[] {
+  const entries = new Map(zipListing(win32Vsix).map((e) => [e.name, e]));
+  const manifestEntry = entries.get('extension/engines/manifest.json');
+  if (manifestEntry === undefined) throw new Error('the win32 VSIX has no engines/manifest.json');
+  const manifest = JSON.parse(manifestEntry.data().toString('utf8')) as EnginesManifest;
+  mkdirSync(into, { recursive: true });
+  return ENGINE_PROGRAMS.map((program) => {
+    const name = exe(program, 'win32-x64');
+    const file = unpackVsixEngineFile(entries, name, into);
+    const companions =
+      program === 'opengrep'
+        ? OPENGREP_WINDOWS_DLLS.map((dll) => unpackVsixEngineFile(entries, dll, into))
+        : undefined;
+    return {
+      file,
+      args: VERSION_ARGS[name] ?? [],
+      expect: manifest[MANIFEST_KEY[program]].version,
+      ...(companions !== undefined && { companions }),
+    };
+  });
+}
+
 /** The programs to check; the VSIX's five engines are unpacked into `into`. */
 export function windowsPrograms(o: {
   win32Vsix: Buffer | null;
@@ -50,38 +84,7 @@ export function windowsPrograms(o: {
   version: Version;
   into: string;
 }): WindowsProgram[] {
-  const programs: WindowsProgram[] = [];
-  if (o.win32Vsix !== null) {
-    const entries = new Map(zipListing(o.win32Vsix).map((e) => [e.name, e]));
-    const manifestEntry = entries.get('extension/engines/manifest.json');
-    if (manifestEntry === undefined) throw new Error('the win32 VSIX has no engines/manifest.json');
-    const manifest = JSON.parse(manifestEntry.data().toString('utf8')) as EnginesManifest;
-    mkdirSync(o.into, { recursive: true });
-    for (const program of ENGINE_PROGRAMS) {
-      const name = exe(program, 'win32-x64');
-      const entry = entries.get(`extension/engines/${name}`);
-      if (entry === undefined) throw new Error(`the win32 VSIX has no engines/${name}`);
-      const file = path.join(o.into, name);
-      writeFileSync(file, entry.data());
-      let companions: string[] | undefined;
-      if (program === 'opengrep') {
-        companions = [];
-        for (const dll of OPENGREP_WINDOWS_DLLS) {
-          const dllEntry = entries.get(`extension/engines/${dll}`);
-          if (dllEntry === undefined) throw new Error(`the win32 VSIX has no engines/${dll}`);
-          const dllFile = path.join(o.into, dll);
-          writeFileSync(dllFile, dllEntry.data());
-          companions.push(dllFile);
-        }
-      }
-      programs.push({
-        file,
-        args: VERSION_ARGS[name] ?? [],
-        expect: manifest[MANIFEST_KEY[program]].version,
-        ...(companions !== undefined && { companions }),
-      });
-    }
-  }
+  const programs = o.win32Vsix === null ? [] : vsixWindowsPrograms(o.win32Vsix, o.into);
   if (o.cliFile !== null) {
     programs.push({
       file: o.cliFile,
