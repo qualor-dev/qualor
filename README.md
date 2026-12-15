@@ -1,73 +1,22 @@
 # Qualor
 
-**The self-hosted quality server: every merge request checked against its task, its tests and your quality gate, whoever wrote it.**
-Quality gates, coverage and security rules on GitLab, GitHub and Azure DevOps, plus an AI reviewer
-on your own model. Task check shows which requirements of the linked task a change implements and
-tests. Test protection fails a change that switches off tests, silences findings or narrows the
-analysis. Open source and free for commercial use. Leaving SonarQube? Your gates, profiles
-and triage decisions come with you: see [Migrating from SonarQube](#migrating-from-sonarqube).
+**Stop paying for lines of code.**
 
-[Documentation](https://qualor.dev/docs) · [Live demo](https://review.qualor.dev) ·
-[Docker Hub](https://hub.docker.com/u/qualor) ·
-[GitLab CI/CD component](https://gitlab.com/qualor/qualor) ·
-[GitHub Action](https://github.com/qualor-dev/scan-action) ·
-[Azure Pipelines](docs/guide/azure-devops.md) ·
-[VS Code](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode) ·
-[Visual Studio](https://marketplace.visualstudio.com/items?itemName=qualor.qualor-vs)
+Qualor is a self-hosted SonarQube alternative for GitHub, GitLab and Azure DevOps.
+Community checks branches and pull requests, tracks coverage and applies quality gates to new
+code. It's free for commercial use, with no limit on projects, developers or lines of code.
 
-Star the repository to find it again.
+[Get started free](https://qualor.dev/docs/quick-start?utm_source=github&utm_medium=referral&utm_campaign=readme) ·
+[Live demo](https://review.qualor.dev) ·
+[Compare with SonarQube](https://qualor.dev/sonarqube-alternative?utm_source=github&utm_medium=referral&utm_campaign=readme) ·
+[Plans and pricing](https://qualor.dev/enterprise?utm_source=github&utm_medium=referral&utm_campaign=readme#pricing)
 
-<p align="center">
-  <img src="docs/screenshots/overview.png" width="100%" alt="A project's overview in Qualor's dark theme: the quality gate that failed and the condition that failed it, the new-code measures, coverage, issues, duplication, lines of code and ratings with their trends, the history of open issues by severity, and the open issues by severity and software quality">
-</p>
+**1 million lines or 10 million.** Qualor Business costs **$4,900 a year** for one production
+instance, including SSO and audit logs.
+[Compare your renewal quote](https://qualor.dev/sonarqube-alternative?utm_source=github&utm_medium=referral&utm_campaign=readme#calculator) ·
+[Preview your SonarQube import](https://qualor.dev/docs/migrate-from-sonarqube?utm_source=github&utm_medium=referral&utm_campaign=readme)
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/review-thread.png" alt="An AI review thread on a GitHub pull request: the finding that the last page of invoices is never exported, with a suggested change from page < pages to page <= pages">
-      <br><sub><b>AI review</b> on a pull request, with a suggested change</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/issue-ai-review.png" alt="The same AI finding in Qualor: the flagged code, the review's explanation and its suggested change, marked as never counting in the quality gate">
-      <br><sub><b>The finding in Qualor</b>, beside the analyzers' issues</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/vulnerabilities-by-version.png" alt="A project's Vulnerabilities tab by version: the main branch, an uploaded container image SBOM and three released versions, each with its Critical, High and Medium counts, and the exploited vulnerabilities in v2.1.0 and v2.2.0">
-      <br><sub><b>Vulnerabilities</b> of each branch and released version</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/vulnerabilities-by-vulnerability.png" alt="The same tab by vulnerability: Log4Shell and Spring4Shell first, as Critical and exploited, each with its fixed versions, exploit probability, the versions it is in and a Change status button">
-      <br><sub><b>By vulnerability</b>, exploited ones first, with fixed versions</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/issues.png" alt="A project's issues: filters by severity and status with counts, the severity distribution, and each issue with its rule, file and line">
-      <br><sub><b>Issues</b>, filtered by severity, status, quality and rule</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/gate.png" alt="A quality gate's conditions, each edited in its row, and the form to add one">
-      <br><sub><b>A quality gate</b> and its conditions</sub>
-    </td>
-  </tr>
-</table>
-
-The live demo is Qualor analysing its own code. Click **Explore the demo** on the sign-in page: no
-account needed.
-
-## What you get
-
-| Part                                                       | What it does                                                                                                                                                                                                                             | Edition                                                                     |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| [Code quality and security](#code-quality-and-security)    | open-source analyzers and Qualor's own security rules, a quality gate on new code, coverage and duplication, merge request comments                                                                                                      | Community                                                                   |
-| [AI code review](#ai-review)                               | reviews of merge requests on your own model, with suggested changes; an AI assistant, an MCP server, and [coding agent hooks](docs/guide/agent-hooks.md)                                                                                 | Community; automatic fix suggestions: Enterprise                            |
-| [Task check and test protection](docs/guide/task-check.md) | each merge request checked against its linked task, with the code and the test for every requirement; [test protection](docs/guide/test-protection.md) fails a change that switches off tests, silences findings or narrows the analysis | Community                                                                   |
-| [Dependency vulnerabilities](#dependency-vulnerabilities)  | main, chosen branches and releases re-checked against a fresh vulnerability database, with no new scan; merge requests that bump a vulnerable dependency; triage with VEX reasons                                                        | Community; exploited vulnerabilities, alerts, SBOM and VEX export: Business |
-| [VS Code and Visual Studio](#in-your-editor)               | issues found while you type, and your server's issues, quality gate and AI assistant in the editor                                                                                                                                       | Community                                                                   |
-
-What each edition adds: [Editions](#editions).
+[![Qualor project overview showing a failed quality gate, new-code measures, coverage and issue trends](docs/screenshots/overview.png)](https://review.qualor.dev)
 
 ## Quick start
 
@@ -85,12 +34,106 @@ docker compose up -d
 docker compose ps          # wait until the server is "healthy"
 ```
 
-Open <http://127.0.0.1:8080>, sign in as `admin` with the password from `.env`, and change it. The
-server is one container with its own PostgreSQL (see
-[`deploy/server/compose.yml`](deploy/server/compose.yml)). For TLS, backups, upgrades and
-Kubernetes, see [Install the server](docs/guide/install-server.md).
+Open <http://127.0.0.1:8080>, sign in as `admin` with the password from `.env`, and change it.
+Then [create a project and run your first scan](docs/guide/quick-start.md).
+The [server container](deploy/server/compose.yml) includes PostgreSQL. For TLS, backups,
+upgrades and Kubernetes, see [Install the server](docs/guide/install-server.md).
 
-Then create a project and a CI token: see [Quick start](docs/guide/quick-start.md).
+## Migrating from SonarQube
+
+Keep your SonarQube job in CI and try Qualor on one repository. Follow the
+[migration guide](docs/guide/migrate-from-sonarqube.md) to configure the CLI, then preview the import:
+
+```sh
+qualor import sonarqube --url https://sonar.example.com --dry-run
+```
+
+The preview shows which gates, profiles and rules map without changing either server.
+The free import only reads from SonarQube Server or Cloud. Bring the supported settings into
+Qualor and compare both tools on the same pull request. After your first scan, you can import
+the **False positive**, **Won't fix** and **Accepted** statuses for matching issues on the main
+branch. Analysis history stays in SonarQube.
+
+## Editions
+
+**Community** is free for commercial use. The core is MIT-licensed and Qualor's own rules are
+source-available. Users, projects and lines of code are unlimited on every plan.
+
+- **Business: $4,900 per production instance per year.** Use company sign-in (SSO), audit changes,
+  set a dependency licence policy, get vulnerability alerts and export SBOMs and VEX for customers.
+- **Enterprise: $12,000 per production instance per year.** Everything in Business, plus SCIM,
+  SIEM streaming, multiple identity providers, portfolio and compliance reports, automatic fix
+  suggestions and priority support.
+
+The paid features in `enterprise/` use the source-available Qualor Enterprise Licence.
+[Add a key and restart](docs/guide/enterprise.md) to try either plan free for 30 days on your
+existing server. When the trial ends, Community keeps running with your data.
+
+[See sample reports and SBOM](https://qualor.dev/enterprise?utm_source=github&utm_medium=referral&utm_campaign=readme#samples) ·
+[Try Business](https://qualor.dev/trial?plan=business&utm_source=github&utm_medium=referral&utm_campaign=readme) ·
+[Try Enterprise](https://qualor.dev/trial?plan=enterprise&utm_source=github&utm_medium=referral&utm_campaign=readme) ·
+[Request a quote](https://qualor.dev/enterprise?topic=sales&utm_source=github&utm_medium=referral&utm_campaign=readme#contact)
+
+## What you get
+
+[Documentation](https://qualor.dev/docs?utm_source=github&utm_medium=referral&utm_campaign=readme) ·
+[Docker Hub](https://hub.docker.com/u/qualor) ·
+[GitLab CI/CD component](https://gitlab.com/qualor/qualor) ·
+[GitHub Action](https://github.com/qualor-dev/scan-action) ·
+[Azure Pipelines](docs/guide/azure-devops.md) ·
+[VS Code](https://marketplace.visualstudio.com/items?itemName=Qualor.qualor-vscode) ·
+[Visual Studio](https://marketplace.visualstudio.com/items?itemName=qualor.qualor-vs)
+
+<details>
+<summary>See a pull request review, issues, dependencies and gate settings</summary>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://github.com/qualor-dev/invoices-demo/pull/2#discussion_r4400363157"><img src="docs/screenshots/invoice-review.png" alt="Qualor suggests including the last page of invoices in the CSV export"></a>
+      <br><sub><b>AI review</b> on a GitHub pull request</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/issue-ai-review.png" alt="The same AI finding in Qualor: the flagged code, the review's explanation and its suggested change, marked as never counting in the quality gate">
+      <br><sub><b>The finding in Qualor</b>, beside the analyzers' issues</sub>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/screenshots/vulnerabilities-by-version.png" alt="A project's Vulnerabilities tab by version: the main branch, an uploaded container image SBOM and three released versions, each with its Critical, High and Medium counts, and the exploited vulnerabilities in v2.1.0 and v2.2.0">
+      <br><sub><b>Vulnerabilities</b> of each branch and released version</sub>
+    </td>
+    <td valign="top">
+      <img src="docs/screenshots/vulnerabilities-by-vulnerability.png" alt="The same tab by vulnerability: Log4Shell and Spring4Shell first, as Critical and exploited, each with its fixed versions, exploit probability, the versions it is in and a Change status button">
+      <br><sub><b>By vulnerability</b>, exploited ones first, with fixed versions</sub>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <img src="docs/screenshots/issues.png" alt="A project's issues: filters by severity and status with counts, the severity distribution, and each issue with its rule, file and line">
+      <br><sub><b>Issues</b>, filtered by severity, status, quality and rule</sub>
+    </td>
+    <td valign="top">
+      <img src="docs/screenshots/gate.png" alt="A quality gate's conditions, each edited in its row, and the form to add one">
+      <br><sub><b>A quality gate</b> and its conditions</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
+
+The live demo is Qualor analysing its own code. Click **Explore the demo** on the sign-in page: no
+account needed.
+
+| Part                                                       | What it does                                                                                                                                                                                                                             | Edition                                                                     |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [Code quality and security](#code-quality-and-security)    | open-source analyzers and Qualor's own security rules, a quality gate on new code, coverage and duplication, merge request comments                                                                                                      | Community                                                                   |
+| [AI code review](#ai-review)                               | reviews of merge requests on your own model, with suggested changes; an AI assistant, an MCP server, and [coding agent hooks](docs/guide/agent-hooks.md)                                                                                 | Community; automatic fix suggestions: Enterprise                            |
+| [Task check and test protection](docs/guide/task-check.md) | each merge request checked against its linked task, with the code and the test for every requirement; [test protection](docs/guide/test-protection.md) fails a change that switches off tests, silences findings or narrows the analysis | Community                                                                   |
+| [Dependency vulnerabilities](#dependency-vulnerabilities)  | main, chosen branches and releases re-checked against a fresh vulnerability database, with no new scan; merge requests that bump a vulnerable dependency; triage with VEX reasons                                                        | Community; exploited vulnerabilities, alerts, SBOM and VEX export: Business |
+| [VS Code and Visual Studio](#in-your-editor)               | issues found while you type, and your server's issues, quality gate and AI assistant in the editor                                                                                                                                       | Community                                                                   |
+
+See [editions and prices](#editions).
 
 ## Scan in CI
 
@@ -219,12 +262,15 @@ under **Extensions → Manage Extensions**. See [Visual Studio](docs/guide/visua
 
 ## AI review
 
+**50 invoices. Zero exported rows. One incorrect comparison.** In a demo pull request,
+[Qualor caught a CSV export that skipped the last page](https://github.com/qualor-dev/invoices-demo/pull/2#discussion_r4400363157)
+but kept the total. [Read the follow-up with the developer](https://github.com/qualor-dev/invoices-demo/pull/2#discussion_r4400390335).
+
 A model reviews GitLab merge requests, GitHub pull requests and Azure DevOps pull requests on the
 projects you choose. It reads the change and any file of the repository it needs, and it is told
 what the analyzers already found.
 
-- It comments in threads on the changed lines, with suggested changes a person applies in one
-  click.
+- It comments in threads on the changed lines and suggests changes for a person to review and apply.
 - It answers replies in its threads. A `qualor review` comment asks for a review.
 - After a push, only new changes get new findings, and fixed findings close.
 - AI findings never count in the quality gate. The model never approves and never commits.
@@ -282,26 +328,6 @@ email, webhook, Slack and Teams, SBOM and VEX export, and a licence policy that 
 [Dependency vulnerabilities](docs/guide/dependency-vulnerabilities.md),
 [The vulnerability database](docs/guide/vulnerability-database.md) and
 [Dependency licences](docs/guide/dependency-licenses.md).
-
-## Migrating from SonarQube
-
-`qualor import sonarqube` copies the quality gates, quality profiles and issue statuses of a
-SonarQube Server or SonarQube Cloud organisation. It only reads from SonarQube, and `--dry-run`
-shows what would change. See [Migrating from SonarQube](docs/guide/migrate-from-sonarqube.md).
-
-## Editions
-
-The community edition is free, with no limit on lines of code, users or projects. The code is
-MIT-licensed, and Qualor's security rules are source-available.
-
-| Plan       | Adds                                                                                                                                                                         |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Business   | single sign-on, the audit log, the support bundle, exploited vulnerabilities and exploit probability, vulnerability alerts, SBOM and VEX export, a dependency licence policy |
-| Enterprise | everything in Business, plus SCIM, audit log streaming, several identity providers, compliance and portfolio reports, automatic fix suggestions                              |
-
-The code of the paid features lives in `enterprise/`, under the source-available Qualor Enterprise
-Licence, and does nothing without a key. See [Enterprise](docs/guide/enterprise.md) and
-[qualor.dev/enterprise](https://qualor.dev/enterprise).
 
 ## Documentation
 
