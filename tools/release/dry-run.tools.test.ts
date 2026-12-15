@@ -109,7 +109,7 @@ function throwawayCertBase64(): string {
 }
 
 function packVsFixture(v: Version, out: string): string {
-  const vsix = fakeVsix('win32-x64');
+  const vsix = fakeVsix('win32-x64', undefined, v);
   const rtFiles: { name: string; data: Buffer }[] = [{ name: 'node.exe', data: peHeader(true) }];
   for (const [name, data] of zipEntries(vsix)) {
     if (name.startsWith('extension/engines/') || name.startsWith('extension/rules/')) {
