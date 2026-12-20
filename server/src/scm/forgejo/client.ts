@@ -1,0 +1,430 @@
+import type { IncomingHttpHeaders } from 'node:http';
+import { z } from 'zod';
+import { outboundRequest, type Resolver } from '../../http/outbound';
+import { VERSION } from '../../index';
+import { namedRequest, ScmError, type Paged } from '../provider';
+import { retryAfterSeconds } from '../retry-after';
+import { scmRefusedAddress } from '../url';
+import {
+  FORGEJO_TEXT,
+  forgejoMessage,
+  forgejoRoute,
+  hasNextPage,
+  transportError,
+  type ForgejoMethod,
+} from './errors';
+import {
+  FORGEJO_SHAPES,
+  type ForgejoComment,
+  type ForgejoCommitStatus,
+  type ForgejoPullRequest,
+  type ForgejoRepository,
+  type ForgejoReview,
+  type ForgejoReviewComment,
+  type ForgejoUser,
+} from './shapes';
+import { forgejoApiRoot, FORGEJO_PR_NUMBER, type ForgejoRepoRef } from './url';
+
+export type {
+  ForgejoComment,
+  ForgejoCommitStatus,
+  ForgejoPullRequest,
+  ForgejoRepository,
+  ForgejoReview,
+  ForgejoReviewComment,
+  ForgejoUser,
+};
+
+/** Every request has 10 s in all, answers over 8 MiB are refused, and pages hold 50 items. */
+export const FORGEJO_TIMEOUT_MS = 10_000;
+export const MAX_FORGEJO_RESPONSE_BYTES = 8 * 1024 * 1024;
+/** Forgejo's default cap on a page is 50 (`MAX_RESPONSE_ITEMS`); a larger `limit` is cut to it. */
+export const FORGEJO_PAGE_SIZE = 50;
+/** One job makes at most this many requests. */
+export const MAX_FORGEJO_REQUESTS = 400;
+/** The pull request's diff is read up to this size; a larger one places no comment. */
+export const MAX_FORGEJO_DIFF_BYTES = 4 * 1024 * 1024;
+
+export interface ForgejoConnectionInput {
+  /** Normalised, without a trailing slash (scm/url.ts). */
+  baseUrl: string;
+  token: string;
+  /** The host is in `QUALOR_SCM_INTERNAL_HOSTS` (scm.md §2.1). */
+  allowInternalHosts: boolean;
+}
+
+export interface ForgejoClientOptions {
+  timeoutMs?: number;
+  connectTimeoutMs?: number;
+  resolve?: Resolver;
+  maxRequests?: number;
+  signal?: AbortSignal;
+}
+
+export interface CommitStatusPost {
+  /** Forgejo's own words for a state. */
+  state: 'pending' | 'success' | 'failure' | 'error' | 'warning' | 'skipped';
+  context: string;
+  description: string;
+  targetUrl: string | null;
+}
+
+/** A comment of a new review: `line` is the line's number in the new file. */
+export interface ReviewCommentInput {
+  path: string;
+  line: number;
+  body: string;
+}
+
+export interface ReviewInput {
+  commitId: string;
+  body: string;
+  comments: readonly ReviewCommentInput[];
+}
+
+/**
+ * Forgejo's REST API v1 (`<base>/api/v1`), through {@link outboundRequest}: the connection's base
+ * URL only, the SSRF rules of scm.md §2.1 unless the host is listed in
+ * `QUALOR_SCM_INTERNAL_HOSTS`, 10 s per request, bounded answers and pages, and a request budget
+ * per client (one client per job). The token goes only into `Authorization`; no error, return
+ * value or log line carries it.
+ */
+export class ForgejoClient {
+  private requestCount = 0;
+  private readonly maxRequests: number;
+  /** A true private field: the token is not an own enumerable property a logger could print. */
+  readonly #connection: ForgejoConnectionInput;
+
+  /** Forgejo has no endpoint that resolves or reopens a review conversation. */
+  readonly mayResolveThreads = false;
+
+  constructor(
+    connection: ForgejoConnectionInput,
+    private readonly options: ForgejoClientOptions = {},
+  ) {
+    this.#connection = connection;
+    this.maxRequests = options.maxRequests ?? MAX_FORGEJO_REQUESTS;
+  }
+
+  /** Requests made so far. */
+  get requests(): number {
+    return this.requestCount;
+  }
+
+  private repoPath(repo: ForgejoRepoRef): string {
+    return `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}`;
+  }
+
+  /** `/repos/{owner}/{repo}/pulls/{index}`; an index is 1-10 digits, checked here. */
+  private pullPath(repo: ForgejoRepoRef, number: string): string {
+    if (!FORGEJO_PR_NUMBER.test(number)) {
+      throw new ScmError('refused', 'The pull request number is not a Forgejo pull request index', {
+        reason: 'invalid_input',
+      });
+    }
+    return `${this.repoPath(repo)}/pulls/${number}`;
+  }
+
+  /** The pull request's issue comments: its conversation shares the pull request's index. */
+  private commentsPath(repo: ForgejoRepoRef, number: string): string {
+    this.pullPath(repo, number);
+    return `${this.repoPath(repo)}/issues/${number}/comments`;
+  }
+
+  private checkRevision(revision: string): void {
+    if (!/^[0-9a-f]{40,64}$/.test(revision)) {
+      throw new ScmError('refused', 'The revision is not a full commit SHA', {
+        reason: 'invalid_input',
+      });
+    }
+  }
+
+  private checkId(id: number): void {
+    if (!Number.isSafeInteger(id) || id < 1) {
+      throw new ScmError('refused', 'The id is not a Forgejo id', { reason: 'invalid_input' });
+    }
+  }
+
+  private send(method: ForgejoMethod, path: string, body?: unknown, maxResponseBytes?: number) {
+    if (this.requestCount >= this.maxRequests) {
+      throw new ScmError('budget', `More than ${this.maxRequests} Forgejo requests in one job`);
+    }
+    this.requestCount += 1;
+    return outboundRequest(
+      {
+        url: `${forgejoApiRoot(this.#connection.baseUrl)}${path}`,
+        method,
+        headers: {
+          authorization: `token ${this.#connection.token}`,
+          accept: 'application/json',
+          'user-agent': `Qualor/${VERSION}`,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
+      {
+        allowInternalHosts: this.#connection.allowInternalHosts,
+        refuseAddress: scmRefusedAddress(new URL(this.#connection.baseUrl)),
+        timeoutMs: this.options.timeoutMs ?? FORGEJO_TIMEOUT_MS,
+        ...(this.options.connectTimeoutMs === undefined
+          ? {}
+          : { connectTimeoutMs: this.options.connectTimeoutMs }),
+        ...(this.options.resolve ? { resolve: this.options.resolve } : {}),
+        maxResponseBytes: maxResponseBytes ?? MAX_FORGEJO_RESPONSE_BYTES,
+        overflow: 'fail',
+        names: { noun: 'Forgejo', target: 'Forgejo' },
+        ...(this.options.signal ? { signal: this.options.signal } : {}),
+      },
+    );
+  }
+
+  /** A request whose answer is JSON (an empty answer is `null`); its error names it. */
+  private async call(
+    method: ForgejoMethod,
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; headers: IncomingHttpHeaders; json: unknown }> {
+    const { status, headers, body: answer } = await this.callRaw(method, path, body);
+    if (answer.length === 0) return { status, headers, json: null };
+    try {
+      return { status, headers, json: JSON.parse(answer.toString('utf8')) };
+    } catch {
+      throw namedRequest(
+        new ScmError('bad_answer', FORGEJO_TEXT.badAnswer, { status }),
+        forgejoRoute(method, path),
+      );
+    }
+  }
+
+  /** The same request with the answer's body as it came (a diff is not JSON). */
+  private async callRaw(
+    method: ForgejoMethod,
+    path: string,
+    body?: unknown,
+    maxResponseBytes?: number,
+  ): Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }> {
+    try {
+      return await this.callRawOnce(method, path, body, maxResponseBytes);
+    } catch (err) {
+      throw namedRequest(err, forgejoRoute(method, path));
+    }
+  }
+
+  private async callRawOnce(
+    method: ForgejoMethod,
+    path: string,
+    body: unknown,
+    maxResponseBytes?: number,
+  ): Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }> {
+    const result = await this.send(method, path, body, maxResponseBytes);
+    if (result.kind === 'failed') throw transportError(result);
+    const { status, headers } = result;
+    if (status >= 200 && status < 300) return { status, headers, body: result.body };
+    const message = forgejoMessage(result.body, this.#connection.token);
+    if (status === 429) {
+      throw new ScmError('rate_limited', 'Forgejo answered HTTP 429', {
+        reason: 'http',
+        status,
+        retryAfterSeconds: retryAfterSeconds(headers),
+        providerMessage: message,
+      });
+    }
+    if (status === 401) {
+      throw new ScmError('auth', 'Forgejo refused the token (HTTP 401)', {
+        status,
+        reason: 'http',
+      });
+    }
+    if (status === 403) {
+      throw new ScmError('auth', FORGEJO_TEXT.permission, {
+        status,
+        reason: 'permission_missing',
+        providerMessage: message,
+      });
+    }
+    if (status === 404) {
+      throw new ScmError('not_found', FORGEJO_TEXT.notFound, {
+        status,
+        reason: 'http',
+        providerMessage: message,
+      });
+    }
+    throw new ScmError(status >= 500 ? 'transient' : 'refused', `Forgejo answered HTTP ${status}`, {
+      status,
+      reason: 'http',
+      providerMessage: message,
+    });
+  }
+
+  private parse<T>(schema: z.ZodType<T>, value: unknown): T {
+    const parsed = schema.safeParse(value);
+    if (!parsed.success) throw new ScmError('bad_answer', FORGEJO_TEXT.badAnswer);
+    return parsed.data;
+  }
+
+  /** A list read page by page while the `Link` header names a next one, at most `maxPages`. */
+  private async pages<T>(path: string, schema: z.ZodType<T>, maxPages: number): Promise<Paged<T>> {
+    const items: T[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const separator = path.includes('?') ? '&' : '?';
+      const { headers, json } = await this.call(
+        'GET',
+        `${path}${separator}limit=${FORGEJO_PAGE_SIZE}&page=${page}`,
+      );
+      const listed = this.parse(z.array(schema), json);
+      items.push(...listed);
+      if (!hasNextPage(headers) || listed.length === 0) return { items, complete: true };
+    }
+    return { items, complete: false };
+  }
+
+  currentUser(): Promise<ForgejoUser> {
+    return this.call('GET', '/user').then(({ json }) => this.parse(FORGEJO_SHAPES.user, json));
+  }
+
+  repository(repo: ForgejoRepoRef): Promise<ForgejoRepository> {
+    return this.call('GET', this.repoPath(repo)).then(({ json }) =>
+      this.parse(FORGEJO_SHAPES.repository, json),
+    );
+  }
+
+  async pullRequest(repo: ForgejoRepoRef, number: string): Promise<ForgejoPullRequest> {
+    const { json } = await this.call('GET', this.pullPath(repo, number));
+    return this.parse(FORGEJO_SHAPES.pullRequest, json);
+  }
+
+  /**
+   * The pull request's diff as one unified text, or null when it is larger than
+   * {@link MAX_FORGEJO_DIFF_BYTES}: no line of it is then known, so none is commented.
+   */
+  async pullRequestDiff(repo: ForgejoRepoRef, number: string): Promise<string | null> {
+    const path = `${this.pullPath(repo, number)}.diff`;
+    try {
+      const { body } = await this.callRaw('GET', path, undefined, MAX_FORGEJO_DIFF_BYTES);
+      return body.toString('utf8');
+    } catch (err) {
+      const tooLarge = err instanceof ScmError && err.message === FORGEJO_TEXT.tooLarge;
+      if (tooLarge) return null;
+      throw err;
+    }
+  }
+
+  /** The pull request's issue comments (the conversation, not the review comments). */
+  issueComments(
+    repo: ForgejoRepoRef,
+    number: string,
+    maxPages: number,
+  ): Promise<Paged<ForgejoComment>> {
+    return this.pages(this.commentsPath(repo, number), FORGEJO_SHAPES.comment, maxPages);
+  }
+
+  async createIssueComment(
+    repo: ForgejoRepoRef,
+    number: string,
+    body: string,
+  ): Promise<ForgejoComment> {
+    const { json } = await this.call('POST', this.commentsPath(repo, number), { body });
+    return this.parse(FORGEJO_SHAPES.comment, json);
+  }
+
+  async updateIssueComment(
+    repo: ForgejoRepoRef,
+    commentId: number,
+    body: string,
+  ): Promise<ForgejoComment> {
+    this.checkId(commentId);
+    const path = `${this.repoPath(repo)}/issues/comments/${commentId}`;
+    const { json } = await this.call('PATCH', path, { body });
+    return this.parse(FORGEJO_SHAPES.comment, json);
+  }
+
+  /**
+   * The newest status of each context of a commit (`GET …/commits/{sha}/status`, Forgejo's
+   * combined status), which holds one row per context however many Qualor posted.
+   */
+  async latestStatuses(
+    repo: ForgejoRepoRef,
+    revision: string,
+    maxPages: number,
+  ): Promise<Paged<ForgejoCommitStatus>> {
+    this.checkRevision(revision);
+    const items: ForgejoCommitStatus[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const { headers, json } = await this.call(
+        'GET',
+        `${this.repoPath(repo)}/commits/${revision}/status?limit=${FORGEJO_PAGE_SIZE}&page=${page}`,
+      );
+      const combined = this.parse(FORGEJO_SHAPES.combinedStatus, json);
+      items.push(...(combined.statuses ?? []));
+      if (!hasNextPage(headers) || (combined.statuses ?? []).length === 0) {
+        return { items, complete: true };
+      }
+    }
+    return { items, complete: false };
+  }
+
+  /** Posts a commit status: Forgejo adds a row for every post, so callers read before they write. */
+  async createCommitStatus(
+    repo: ForgejoRepoRef,
+    revision: string,
+    status: CommitStatusPost,
+  ): Promise<ForgejoCommitStatus> {
+    this.checkRevision(revision);
+    const { json } = await this.call('POST', `${this.repoPath(repo)}/statuses/${revision}`, {
+      state: status.state,
+      context: status.context,
+      description: status.description,
+      ...(status.targetUrl === null ? {} : { target_url: status.targetUrl }),
+    });
+    return this.parse(FORGEJO_SHAPES.commitStatus, json);
+  }
+
+  reviews(repo: ForgejoRepoRef, number: string, maxPages: number): Promise<Paged<ForgejoReview>> {
+    return this.pages(`${this.pullPath(repo, number)}/reviews`, FORGEJO_SHAPES.review, maxPages);
+  }
+
+  reviewComments(
+    repo: ForgejoRepoRef,
+    number: string,
+    reviewId: number,
+    maxPages: number,
+  ): Promise<Paged<ForgejoReviewComment>> {
+    this.checkId(reviewId);
+    return this.pages(
+      `${this.pullPath(repo, number)}/reviews/${reviewId}/comments`,
+      FORGEJO_SHAPES.reviewComment,
+      maxPages,
+    );
+  }
+
+  /**
+   * A review of event `COMMENT` that carries `comments` on lines of the new file, or
+   * `position_rejected` when Forgejo refuses a position (a 400 or 422, which makes none of the
+   * comments).
+   */
+  async createReview(
+    repo: ForgejoRepoRef,
+    number: string,
+    review: ReviewInput,
+  ): Promise<ForgejoReview | 'position_rejected'> {
+    this.checkRevision(review.commitId);
+    try {
+      const { json } = await this.call('POST', `${this.pullPath(repo, number)}/reviews`, {
+        commit_id: review.commitId,
+        event: 'COMMENT',
+        body: review.body,
+        comments: review.comments.map((c) => ({
+          path: c.path,
+          body: c.body,
+          new_position: c.line,
+        })),
+      });
+      return this.parse(FORGEJO_SHAPES.review, json);
+    } catch (err) {
+      if (err instanceof ScmError && (err.status === 400 || err.status === 422)) {
+        return 'position_rejected';
+      }
+      throw err;
+    }
+  }
+}

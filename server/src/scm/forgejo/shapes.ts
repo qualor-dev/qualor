@@ -1,0 +1,113 @@
+import { z } from 'zod';
+
+/**
+ * The fields of Forgejo's answers that Qualor reads (Forgejo 17, `api/swagger`). Every object is
+ * loose: a field Qualor does not name is ignored, never refused. `server/test/forgejo-shapes/`
+ * holds recorded answers that `client.test.ts` parses with these.
+ */
+
+const user = z.looseObject({ id: z.number().int(), login: z.string() });
+export type ForgejoUser = z.infer<typeof user>;
+
+/** A user that may be absent: Forgejo answers `null` for a deleted account. */
+const author = user.nullable().optional();
+
+const repository = z.looseObject({
+  id: z.number().int(),
+  full_name: z.string(),
+  html_url: z.string(),
+  default_branch: z.string().nullable().optional(),
+  archived: z.boolean().optional(),
+  /** The token user's own rights in the repository. */
+  permissions: z
+    .looseObject({ admin: z.boolean(), push: z.boolean(), pull: z.boolean() })
+    .nullable()
+    .optional(),
+});
+export type ForgejoRepository = z.infer<typeof repository>;
+
+const sha = z.string().regex(/^[0-9a-f]{40,64}$/);
+const branchInfo = z.looseObject({ ref: z.string(), sha });
+
+/** `state` is `open` or `closed`; `merged` tells a closed pull request that was merged. */
+const pullRequest = z.looseObject({
+  number: z.number().int(),
+  title: z.string(),
+  state: z.string(),
+  merged: z.boolean().catch(false),
+  /** A draft pull request (a `WIP:` title in older Forgejo); a missing flag reads as false. */
+  draft: z.boolean().catch(false),
+  html_url: z.string(),
+  head: branchInfo,
+  base: branchInfo,
+});
+export type ForgejoPullRequest = z.infer<typeof pullRequest>;
+
+const comment = z.looseObject({
+  id: z.number().int(),
+  body: z.string(),
+  user: author,
+});
+export type ForgejoComment = z.infer<typeof comment>;
+
+const commitStatus = z.looseObject({
+  id: z.number().int(),
+  /** `pending`, `success`, `error`, `failure`, `warning` or `skipped`. */
+  status: z.string(),
+  context: z.string(),
+  description: z.string().nullable().optional(),
+  target_url: z.string().nullable().optional(),
+});
+export type ForgejoCommitStatus = z.infer<typeof commitStatus>;
+
+/** `GET …/commits/{ref}/status`: the newest status of each context. */
+const combinedStatus = z.looseObject({
+  state: z.string(),
+  statuses: z.array(commitStatus).nullable().catch([]),
+});
+
+const review = z.looseObject({
+  id: z.number().int(),
+  body: z.string().catch(''),
+  state: z.string(),
+  commit_id: z.string().catch(''),
+  user: author,
+  comments_count: z.number().int().catch(0),
+  dismissed: z.boolean().catch(false),
+});
+export type ForgejoReview = z.infer<typeof review>;
+
+/**
+ * A comment of a review on a line. `position` is the line's number in the file at `commit_id`
+ * (Forgejo stores a line of the old side as a negative number and answers its absolute value, so
+ * Qualor, which comments only on the new side, treats it as the new line); 0 when Forgejo has no
+ * line for it any more.
+ */
+const reviewComment = z.looseObject({
+  id: z.number().int(),
+  body: z.string(),
+  path: z.string(),
+  position: z.number().int().catch(0),
+  commit_id: z.string().catch(''),
+  user: author,
+  pull_request_review_id: z.number().int().optional(),
+});
+export type ForgejoReviewComment = z.infer<typeof reviewComment>;
+
+/** Every recorded shape the client parses, for the shape tests (server/test/forgejo-shapes/). */
+export const FORGEJO_SHAPES = {
+  user,
+  repository,
+  pullRequest,
+  comment,
+  comments: z.array(comment),
+  commitStatus,
+  combinedStatus,
+  review,
+  reviews: z.array(review),
+  reviewComment,
+  reviewComments: z.array(reviewComment),
+} as const;
+
+/** The error body Forgejo answers with: `{ "message": "…", "url": "…" }`. */
+export const errorBody = z.looseObject({ message: z.unknown().optional() });
