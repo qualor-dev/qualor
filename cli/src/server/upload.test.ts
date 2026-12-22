@@ -301,12 +301,13 @@ describe('uploadReport', () => {
     'keeps uploading to a server that reads slowly, past the timeout, as long as it progresses',
     { timeout: 30_000 },
     async () => {
-      // The server pauses 300 ms after every 4 MiB of the first 24 MiB (about 13 MiB/s): 1.8 s
-      // in all, far over the 1 s timeout. Progress shows when the socket takes more bytes, and
-      // loopback buffers hold several MiB (about 0.4 s at this rate), so the timeout exceeds that.
-      // The rest is read at full speed: once the client has handed over its last byte, it cannot
-      // see the server work through what the socket buffers still hold.
-      const { file, size } = bigFile(32 * 1024 * 1024);
+      // The server pauses 500 ms after every 4 MiB of the first 24 MiB (about 8 MiB/s): 3 s in
+      // all, far over the 2 s timeout. The rest is read at full speed: once the client has
+      // handed over its last byte, it cannot see the server work through what the socket buffers
+      // still hold. So the rest is larger than those: Linux lets a receive buffer grow to 32 MiB
+      // (6 MiB on older kernels) and a send buffer to 4 MiB.
+      const { file, size } = bigFile(64 * 1024 * 1024);
+      const slow = 24 * 1024 * 1024;
       const step = 4 * 1024 * 1024;
       let got = 0;
       let pauses = 0;
@@ -316,10 +317,10 @@ describe('uploadReport', () => {
           req.on('data', (c: Buffer) => {
             const before = got;
             got += c.length;
-            if (Math.floor(got / step) > Math.floor(before / step) && before < (size * 3) / 4) {
+            if (Math.floor(got / step) > Math.floor(before / step) && before < slow) {
               pauses += 1;
               req.pause();
-              setTimeout(() => req.resume(), 300);
+              setTimeout(() => req.resume(), 500);
             }
           });
           req.on('end', () => json(res, 202, accepted));
@@ -329,7 +330,7 @@ describe('uploadReport', () => {
       const started = Date.now();
       expect(
         await uploadReport(
-          ep(url, 1_000),
+          ep(url, 2_000),
           { projectKey: 'a/b', file, size },
           { log: silentLogger },
         ),
@@ -338,7 +339,7 @@ describe('uploadReport', () => {
       expect(got).toBe(size);
       expect(pauses).toBe(6);
       // The upload outlasted the (inactivity) timeout: only progress kept it alive.
-      expect(Date.now() - started).toBeGreaterThan(1_500);
+      expect(Date.now() - started).toBeGreaterThan(2_500);
       rmSync(file);
     },
   );

@@ -389,7 +389,11 @@ describe('the answer is bounded (fix round 1)', () => {
     'still lets a slow but steady reader finish (4 MiB/s, far past the timeout)',
     { timeout: 30_000 },
     async () => {
-      const size = 24 * 1024 * 1024;
+      // 6 s at 4 MiB/s, then the rest at full speed. The rest is larger than the socket buffers
+      // (on Linux up to 32 MiB to receive and 4 MiB to send): what they hold after the client's
+      // last byte is progress it cannot see.
+      const slow = 24 * 1024 * 1024;
+      const size = 64 * 1024 * 1024;
       const rate = 4 * 1024 * 1024;
       const server = net.createServer((s) => {
         s.on('error', () => undefined);
@@ -407,7 +411,7 @@ describe('the answer is bounded (fix round 1)', () => {
             return;
           }
           const wait = t0 + (got / rate) * 1000 - Date.now();
-          if (wait > 0) {
+          if (got < slow && wait > 0) {
             s.pause();
             setTimeout(() => s.resume(), wait);
           }
