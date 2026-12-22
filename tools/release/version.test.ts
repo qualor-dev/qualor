@@ -520,6 +520,7 @@ const NOT_WRITTEN = [
   'deploy/dockerhub/scanner-dotnet.md',
   'deploy/dockerhub/scanner.md',
   'deploy/dockerhub/server.md',
+  'docs/guide/agent-hooks.md',
   'docs/guide/ai-prompts.md',
   'docs/guide/azure-devops.md',
   'docs/guide/cli.md',

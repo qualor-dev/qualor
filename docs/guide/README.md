@@ -78,8 +78,8 @@ guide of its own release, under **Docs** in the top bar (`/docs`, for signed-in 
     support request.
 36. [MCP server for AI agents](./mcp.md): Claude Code, Cursor and other agents read the gate and
     the issues.
-37. [Coding agent hooks](./agent-hooks.md): fast local checks and stop hooks for Claude Code and
-    OpenHands (`qualor check`).
+37. [Coding agent hooks](./agent-hooks.md): local checks and stop hooks for Claude Code, Codex,
+    GitHub Copilot and OpenHands (`qualor check`).
 38. [Slack and Microsoft Teams](./chat-notifications.md): gate failures and a weekly security
     digest in a channel.
 39. [Jira](./jira.md): create Jira issues from findings, with their status and fix comments.

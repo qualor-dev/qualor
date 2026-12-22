@@ -402,7 +402,7 @@ export function evaluateLoopBreaker(o: {
   maxRetries: number;
   /** When this run began, in epoch milliseconds. */
   startedAt?: number;
-  /** Set when the flags change what the check finds: such a hook keeps a counter of its own. */
+  /** The hook's flags: hooks that differ in them each keep a counter of their own. */
   scope?: string;
   stateDir?: string;
   now?: () => number;

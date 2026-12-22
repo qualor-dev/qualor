@@ -290,12 +290,15 @@ agents such as Claude Code and Cursor read the gate and the issues.
 [test protection](docs/guide/test-protection.md). It works without a server, or connects to your
 server to apply quality profiles and skip triaged findings.
 
-Stop hooks for **Claude Code** and **OpenHands** block an agent turn when new blocking issues or
-weakened tests appear, with built-in retry and stall protection. Install the Claude Code plugin with
-`/plugin marketplace add qualor-dev/qualor` and `/plugin install qualor@qualor`, or run
-`qualor hook init --agent claude` / `qualor hook init --agent openhands` (or copy
-[`integrations/openhands/hooks.json`](integrations/openhands/hooks.json)). See
-[Coding agent hooks](docs/guide/agent-hooks.md).
+Stop hooks for **Claude Code**, **Codex**, **GitHub Copilot** and **OpenHands** block an agent turn
+when new blocking issues or weakened tests appear, with built-in retry and stall protection.
+
+- For yourself: install the plugin. In Claude Code, run `/plugin marketplace add qualor-dev/qualor`
+  and `/plugin install qualor@qualor`. Codex and Copilot CLI take the same plugin.
+- For everyone in a repository: run `qualor hook init --agent claude|codex|copilot|openhands` and
+  commit the file.
+
+[Coding agent hooks](docs/guide/agent-hooks.md) has the setup for each agent.
 
 ## Dependency vulnerabilities
 
