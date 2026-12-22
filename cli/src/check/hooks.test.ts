@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -27,6 +28,7 @@ import type { ResolvedEngines } from './types';
 import type { CheckFinding, LoopState } from './types';
 import {
   blockingFingerprintHash,
+  claimStop,
   evaluateLoopBreaker,
   mergeHookConfig,
   parseHookStdin,
@@ -400,6 +402,7 @@ describe('evaluateLoopBreaker', () => {
         attempts: 1,
         stopReason: 'released',
       });
+      expect(stop(true, [findingB], 71_000, 61_000)).toMatchObject({ stopReason: 'duplicate' });
       expect(stop(false, [findingB], 90_000)).toEqual({ action: 'block', attempts: 1 });
     });
 
@@ -758,6 +761,107 @@ describe('evaluateLoopBreaker', () => {
       expect(readdirSync(targetDir)).toEqual(['keep.json']);
       expect(readFileSync(sentinelPath, 'utf8')).toBe('{"keep":true}');
     }
+  });
+});
+
+describe('claimStop', () => {
+  const T0 = 1_800_000_000_000;
+  let root: string;
+  let stateDir: string;
+  beforeEach(() => {
+    root = tmp();
+    stateDir = tmp();
+  });
+  const claim = (over: Partial<Parameters<typeof claimStop>[0]> = {}) =>
+    claimStop({
+      root,
+      stdin: { session_id: 's' },
+      stateDir,
+      now: () => T0,
+      isAlive: () => true,
+      ...over,
+    });
+  const locks = () => readdirSync(stateDir).filter((name) => name.endsWith('.lock'));
+
+  it('refuses a second copy while the first runs, and gives the stop back on release', () => {
+    const first = claim();
+    expect(first).not.toBeNull();
+    expect(claim()).toBeNull();
+    first?.release();
+    expect(locks()).toEqual([]);
+    const second = claim();
+    expect(second).not.toBeNull();
+    second?.release();
+  });
+
+  it('replaces a lock whose process is gone, and one older than eight minutes', () => {
+    expect(claim()).not.toBeNull();
+    expect(claim({ isAlive: () => false })).not.toBeNull();
+    expect(claim({ now: () => T0 + 480_000 })).toBeNull();
+    expect(claim({ now: () => T0 + 480_001 })).not.toBeNull();
+    expect(locks()).toHaveLength(1);
+  });
+
+  it('waits for a lock that is being written, and replaces one that never was', () => {
+    claim();
+    const file = path.join(stateDir, locks()[0]!);
+    writeFileSync(file, '');
+    expect(claim()).toBeNull();
+    const oldSec = Date.now() / 1000 - 6;
+    utimesSync(file, oldSec, oldSec);
+    expect(claim()).not.toBeNull();
+  });
+
+  it('leaves alone a lock that another run took over', () => {
+    const first = claim();
+    const second = claim({ isAlive: () => false });
+    first?.release();
+    expect(locks()).toHaveLength(1);
+    second?.release();
+    expect(locks()).toEqual([]);
+  });
+
+  it('checks two sessions and two scopes in one repository side by side', () => {
+    expect(claim()).not.toBeNull();
+    expect(claim({ stdin: { session_id: 'other' } })).not.toBeNull();
+    expect(claim({ scope: 'base=main' })).not.toBeNull();
+  });
+
+  it('never refuses a run without a session or without a usable state directory', () => {
+    expect(claim({ stdin: {} })).not.toBeNull();
+    expect(claim({ stdin: {} })).not.toBeNull();
+    expect(locks()).toEqual([]);
+    const file = path.join(root, 'not-a-directory');
+    writeFileSync(file, '');
+    expect(claim({ stateDir: file })).not.toBeNull();
+    expect(claim({ stateDir: file })).not.toBeNull();
+  });
+
+  it('recognises its own process as alive and a finished one as gone', () => {
+    const real = { root, stdin: { session_id: 'real' }, stateDir };
+    expect(claimStop(real)).not.toBeNull();
+    expect(claimStop(real)).toBeNull();
+    const finished = spawnSync(process.execPath, ['-e', '']).pid;
+    writeFileSync(
+      path.join(stateDir, locks()[0]!),
+      JSON.stringify({ pid: finished, at: Date.now() }),
+    );
+    expect(claimStop(real)).not.toBeNull();
+  });
+
+  it('is pruned after 24 hours like the state files', () => {
+    claim({ stdin: { session_id: 'old' }, now: () => Date.now() });
+    const oldSec = (Date.now() - 25 * 60 * 60 * 1000) / 1000;
+    utimesSync(path.join(stateDir, locks()[0]!), oldSec, oldSec);
+    evaluateLoopBreaker({
+      format: 'claude-hook',
+      root,
+      stdin: { session_id: 's' },
+      blocking: [],
+      maxRetries: 2,
+      stateDir,
+    });
+    expect(locks()).toEqual([]);
   });
 });
 

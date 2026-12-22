@@ -35,6 +35,10 @@ const HOOK_TIMEOUT_SECONDS = 180;
  * hook on the same stop (a plugin and a settings file): an agent needs longer for a turn.
  */
 const DUPLICATE_WINDOW_MS = 5_000;
+/** Longer than the longest check: a 300 s `--timeout` after a 120 s engine download. */
+const LOCK_MAX_AGE_MS = 480_000;
+/** How long a lock without readable content may still be on its way to the disk. */
+const LOCK_WRITE_MS = 5_000;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SAFE_BASE_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
 
@@ -185,7 +189,7 @@ function shouldPruneStateEntry(
   if (name.endsWith('.tmp')) {
     return wallNow - stat.mtimeMs > STALE_TMP_AGE_MS || nowMs - stat.mtimeMs > STALE_TMP_AGE_MS;
   }
-  if (!name.endsWith('.json')) return false;
+  if (!name.endsWith('.json') && !name.endsWith('.lock')) return false;
   if (wallNow - stat.mtimeMs > STATE_PRUNE_AGE_MS || nowMs - stat.mtimeMs > STATE_PRUNE_AGE_MS) {
     return true;
   }
@@ -287,10 +291,10 @@ function hookStateBase(
 }
 
 /**
- * Why a `claude-hook` run has nothing to say: another copy of the hook already answered this stop,
- * or Qualor released the agent earlier in this turn.
+ * Why a `claude-hook` run must not block: another copy of the hook already answered this stop, or
+ * Qualor released the agent earlier in this turn.
  */
-function silentReason(
+function allowReason(
   state: LoopState | null,
   active: boolean,
   fingerprintHash: string,
@@ -305,6 +309,88 @@ function silentReason(
     return 'duplicate';
   }
   return active && state.released === true ? 'released' : null;
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Whether another live check holds the lock. */
+function isLockHeld(lockFile: string, now: number, isAlive: (pid: number) => boolean): boolean {
+  let stat: Stats;
+  try {
+    stat = lstatSync(lockFile);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile() || stat.size > MAX_STATE_BYTES) return false;
+  try {
+    const raw = JSON.parse(readFileSync(lockFile, 'utf8')) as Record<string, unknown>;
+    const { pid, at } = raw;
+    if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && typeof at === 'number') {
+      return now - at <= LOCK_MAX_AGE_MS && isAlive(pid);
+    }
+  } catch {
+    // Its owner may be writing it this very moment, see below.
+  }
+  return Date.now() - stat.mtimeMs < LOCK_WRITE_MS;
+}
+
+function createLock(lockFile: string, content: string): boolean {
+  try {
+    writeFileSync(lockFile, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
+  }
+}
+
+/**
+ * Takes one agent stop for this process: agents run all their Stop hooks at once, and two Qualor
+ * hooks would analyse the same change twice. `null` means another live check has it. A run without a
+ * session, or one that cannot write the lock, is never refused.
+ */
+export function claimStop(o: {
+  root: string;
+  stdin: HookStdin;
+  scope?: string;
+  stateDir?: string;
+  now?: () => number;
+  isAlive?: (pid: number) => boolean;
+}): { release: () => void } | null {
+  const unclaimed = { release: () => {} };
+  const sessionId = o.stdin.session_id?.trim() === '' ? undefined : o.stdin.session_id;
+  if (sessionId === undefined) return unclaimed;
+  const now = (o.now ?? (() => Date.now()))();
+  const isAlive = o.isAlive ?? isProcessAlive;
+  const stateDir = o.stateDir ?? defaultHookStateDir();
+  const lockFile = `${hookStateBase(stateDir, o.root, sessionId, o.scope)}.lock`;
+  const content = JSON.stringify({ pid: process.pid, at: now, id: randomUUID() });
+  try {
+    prepareStateDir(stateDir, true);
+    if (!createLock(lockFile, content)) {
+      if (isLockHeld(lockFile, now, isAlive)) return null;
+      removeFileQuietly(lockFile);
+      if (!createLock(lockFile, content)) return null;
+    }
+  } catch {
+    return unclaimed;
+  }
+  return {
+    release: () => {
+      try {
+        if (readFileSync(lockFile, 'utf8') === content) removeFileQuietly(lockFile);
+      } catch {
+        // The lock is gone, or another run holds it now.
+      }
+    },
+  };
 }
 
 export function evaluateLoopBreaker(o: {
@@ -346,9 +432,18 @@ export function evaluateLoopBreaker(o: {
   const isClaude = o.format === 'claude-hook';
   const active = o.stdin.stop_hook_active === true;
   if (isClaude) {
-    const silent = silentReason(state, active, fingerprintHash, o.startedAt ?? nowMs);
-    if (silent !== null) {
-      return { action: 'allow', attempts: state?.attempts ?? 0, stopReason: silent };
+    const reason = allowReason(state, active, fingerprintHash, o.startedAt ?? nowMs);
+    if (state !== null && reason !== null) {
+      if (reason === 'released') {
+        // The person hears about these findings now, and a second copy of the hook stays silent.
+        const seen: LoopState = {
+          ...state,
+          lastFingerprintHash: fingerprintHash,
+          updatedAt: nowMs,
+        };
+        writeFileAtomically(stateFile, JSON.stringify(seen), 0o600);
+      }
+      return { action: 'allow', attempts: state.attempts, stopReason: reason };
     }
   }
   const activeState = isClaude && !active ? null : state;

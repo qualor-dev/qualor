@@ -728,6 +728,147 @@ describe('runCheck', () => {
     expect(parsed2.systemMessage).toContain('no progress');
   });
 
+  describe('two Qualor hooks on one stop', () => {
+    function changedRepo(): string {
+      const root = tmp();
+      initRepo(root);
+      writeTree(root, { 'src/a.py': 'a = 1\n' });
+      commitAll(root, 'init');
+      writeTree(root, { 'src/a.py': 'a = 2\n' });
+      return root;
+    }
+    const batch = {
+      engines: [
+        {
+          id: 'ruff',
+          kind: 'builtin' as const,
+          version: '0.16.9',
+          status: 'ok' as const,
+          reason: null,
+          durationMs: 5,
+          rules: [sarifRule({ id: 'S608', defaultSeverity: 'high' })],
+        },
+      ],
+      findings: [sampleIssue({ location: { path: 'src/a.py', startLine: 1 } })],
+      warnings: [],
+      secrets: { texts: [], unknown: false },
+      timingsMs: { ruff: 5 },
+      skipped: [],
+    };
+    const stdin = async () => JSON.stringify({ session_id: 'twice', stop_hook_active: false });
+    const hook = (over: Partial<CheckFlags> = {}) =>
+      defaultFlags({ format: 'claude-hook', noGuard: true, ...over });
+
+    it('analyses once and answers once when both run at the same time', async () => {
+      const root = changedRepo();
+      const stateDir = tmp();
+      let finish = () => {};
+      const gate = new Promise<void>((resolve) => (finish = resolve));
+      const runBatch = vi.fn(async () => {
+        await gate;
+        return batch;
+      });
+      const deps = {
+        discoverEngines: async () => fakeEngines(),
+        runBatch,
+        readStdin: stdin,
+        stateDir,
+      };
+      const first = testIO(root);
+      const second = testIO(root);
+      const running = runCheck(hook(), first.io, silentLogger, deps);
+      await vi.waitFor(() => expect(runBatch).toHaveBeenCalledTimes(1), 10_000);
+
+      expect(await runCheck(hook(), second.io, silentLogger, deps)).toBe(EXIT.OK);
+      expect(second.stdout()).toBe('');
+      finish();
+      expect(await running).toBe(EXIT.OK);
+      expect(JSON.parse(first.stdout())).toMatchObject({ decision: 'block' });
+      expect(runBatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('says nothing in a copy that runs right after the first, engine notices included', async () => {
+      const root = changedRepo();
+      const deps = {
+        discoverEngines: async () => fakeEngines({ warnings: ['engines are old'] }),
+        runBatch: async () => batch,
+        readStdin: stdin,
+        stateDir: tmp(),
+      };
+      const first = testIO(root);
+      const second = testIO(root);
+      await runCheck(hook(), first.io, silentLogger, deps);
+      expect(await runCheck(hook(), second.io, silentLogger, deps)).toBe(EXIT.OK);
+      expect(JSON.parse(first.stdout())).toMatchObject({ decision: 'block' });
+      expect(second.stdout()).toBe('');
+    });
+
+    it('lets a stricter copy answer for itself', async () => {
+      const root = changedRepo();
+      const deps = {
+        discoverEngines: async () => fakeEngines(),
+        runBatch: async () => batch,
+        readStdin: stdin,
+        stateDir: tmp(),
+      };
+      const first = testIO(root);
+      const second = testIO(root);
+      await runCheck(hook(), first.io, silentLogger, deps);
+      await runCheck(hook({ base: 'HEAD' }), second.io, silentLogger, deps);
+      expect(JSON.parse(second.stdout())).toMatchObject({ decision: 'block' });
+    });
+
+    it('still tells the person about findings that appear after it stopped blocking', async () => {
+      const root = changedRepo();
+      const stateDir = tmp();
+      let at = 1_800_000_000_000;
+      const run = async (active: boolean, line: number) => {
+        at += 60_000;
+        const now = at;
+        const io = testIO(root);
+        await runCheck(hook({ allLines: true }), io.io, silentLogger, {
+          discoverEngines: async () => fakeEngines(),
+          runBatch: async () => ({
+            ...batch,
+            findings: [
+              sampleIssue({
+                location: { path: 'src/a.py', startLine: 1 },
+                lineHash: String(line).repeat(32),
+              }),
+            ],
+          }),
+          readStdin: async () => JSON.stringify({ session_id: 'late', stop_hook_active: active }),
+          stateDir,
+          now: () => now,
+        });
+        return JSON.parse(io.stdout()) as { decision?: string; systemMessage?: string };
+      };
+      expect(await run(false, 1)).toMatchObject({ decision: 'block' });
+      expect((await run(true, 1)).systemMessage).toContain('no progress');
+      expect(await run(true, 2)).toEqual({
+        systemMessage:
+          'Qualor check already stopped blocking in this turn; 1 blocking issue remains for human review.',
+      });
+    });
+
+    it('gives the stop back when the analysis throws', async () => {
+      const root = changedRepo();
+      const stateDir = tmp();
+      const deps = { discoverEngines: async () => fakeEngines(), readStdin: stdin, stateDir };
+      await expect(
+        runCheck(hook(), testIO(root).io, silentLogger, {
+          ...deps,
+          runBatch: async () => {
+            throw new Error('engine crashed');
+          },
+        }),
+      ).rejects.toThrow('engine crashed');
+      const next = testIO(root);
+      await runCheck(hook(), next.io, silentLogger, { ...deps, runBatch: async () => batch });
+      expect(JSON.parse(next.stdout())).toMatchObject({ decision: 'block' });
+    });
+  });
+
   it('deduplicates equivalent cross-engine findings and handles explicit files without git', async () => {
     const root = tmp();
     writeTree(root, { 'src/app.py': 'query = "SELECT " + user_input\n' });
