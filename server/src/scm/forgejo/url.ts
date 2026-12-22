@@ -15,11 +15,6 @@ export function forgejoBaseUrlProblem(normalised: string): string | null {
   return /\/api(?:\/v\d+)?$/.test(path) ? API_ROOT_HINT : null;
 }
 
-/** Where Forgejo's own links (a pull request's `html_url`) live: the base URL itself. */
-export function forgejoWebBase(baseUrl: string): string {
-  return baseUrl;
-}
-
 /** The REST root of a normalised base URL. */
 export function forgejoApiRoot(baseUrl: string): string {
   return `${baseUrl}/api/v1`;

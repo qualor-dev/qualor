@@ -8,7 +8,6 @@ export const FORGEJO_TEXT = {
   permission:
     'The Forgejo token lacks the permission for this request (HTTP 403); it needs the write:repository, write:issue and read:user scopes and write access to the repository',
   notFound: 'The Forgejo repository or pull request was not found, or the token cannot see it',
-  tooLarge: "The pull request's diff is too large to read",
   badAnswer: "Forgejo's answer was not understood",
 } as const;
 
@@ -23,7 +22,8 @@ export function forgejoMessage(body: Buffer, token: string): string | null {
   try {
     const parsed = errorBody.safeParse(JSON.parse(body.toString('utf8')));
     if (!parsed.success || typeof parsed.data.message !== 'string') return null;
-    return parsed.data.message.split(token).join('[token]').slice(0, 1_000);
+    const message = parsed.data.message;
+    return (token === '' ? message : message.split(token).join('[token]')).slice(0, 1_000);
   } catch {
     return null;
   }
@@ -62,7 +62,7 @@ export function transportError(failed: OutboundFailed): ScmError {
         reason: 'unresolved',
       });
     case 'too_large':
-      return new ScmError('bad_answer', FORGEJO_TEXT.tooLarge);
+      return new ScmError('bad_answer', FORGEJO_TEXT.badAnswer);
     case 'timeout':
     case 'connect_timeout':
       return new ScmError('transient', 'Forgejo did not answer within 10 s', {
@@ -79,8 +79,26 @@ export function transportError(failed: OutboundFailed): ScmError {
   }
 }
 
-/** Whether a `Link` header names a next page. */
-export function hasNextPage(headers: IncomingHttpHeaders): boolean {
-  const link = headers.link;
-  return typeof link === 'string' && /rel="next"/.test(link);
+/**
+ * The `X-Total-Count` header Forgejo sends with a list it pages without a `Link` header (a commit's
+ * combined status): the number of items in all pages; null when it is absent or not a count.
+ */
+export function totalCount(headers: IncomingHttpHeaders): number | null {
+  const value: unknown = headers['x-total-count'];
+  if (typeof value !== 'string' || !/^\d{1,9}$/.test(value)) return null;
+  return Number(value);
+}
+
+/** A longer `Link` header is not read. */
+export const MAX_LINK_HEADER_CHARS = 4_096;
+
+/**
+ * Whether a `Link` header has a `rel="next"` entry; null when it cannot be read (too long, or not
+ * one string), which the caller must not take for the last page. Its URL is never used.
+ */
+export function hasNextPage(headers: IncomingHttpHeaders): boolean | null {
+  const link: unknown = headers.link;
+  if (link === undefined) return false;
+  if (typeof link !== 'string' || link.length > MAX_LINK_HEADER_CHARS) return null;
+  return link.split(',').some((part) => /;\s*rel="?next"?\s*$/.test(part.trim()));
 }

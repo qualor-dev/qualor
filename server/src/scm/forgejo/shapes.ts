@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
 /**
- * The fields of Forgejo's answers that Qualor reads (Forgejo 17, `api/swagger`). Every object is
- * loose: a field Qualor does not name is ignored, never refused. `server/test/forgejo-shapes/`
- * holds recorded answers that `client.test.ts` parses with these.
+ * The fields of Forgejo's answers that Qualor reads (Forgejo 17). Every object is loose: a field
+ * Qualor does not name is ignored, never refused. `server/test/forgejo-shapes/` holds answers
+ * captured from a Forgejo v17.0.4 instance that `client.test.ts` parses with these.
  */
 
 const user = z.looseObject({ id: z.number().int(), login: z.string() });
@@ -26,7 +26,7 @@ const repository = z.looseObject({
 });
 export type ForgejoRepository = z.infer<typeof repository>;
 
-const sha = z.string().regex(/^[0-9a-f]{40,64}$/);
+const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const branchInfo = z.looseObject({ ref: z.string(), sha });
 
 /** `state` is `open` or `closed`; `merged` tells a closed pull request that was merged. */
@@ -81,14 +81,18 @@ export type ForgejoReview = z.infer<typeof review>;
  * A comment of a review on a line. `position` is the line's number in the file at `commit_id`
  * (Forgejo stores a line of the old side as a negative number and answers its absolute value, so
  * Qualor, which comments only on the new side, treats it as the new line); 0 when Forgejo has no
- * line for it any more.
+ * line for it any more. Forgejo 17 answers `original_position` 0 and `original_commit_id` empty
+ * even for a comment a later commit made outdated: a comment is outdated when its `commit_id` is
+ * not the pull request's head.
  */
 const reviewComment = z.looseObject({
   id: z.number().int(),
   body: z.string(),
   path: z.string(),
   position: z.number().int().catch(0),
+  original_position: z.number().int().catch(0),
   commit_id: z.string().catch(''),
+  original_commit_id: z.string().catch(''),
   user: author,
   pull_request_review_id: z.number().int().optional(),
 });

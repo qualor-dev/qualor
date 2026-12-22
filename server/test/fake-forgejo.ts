@@ -7,13 +7,17 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * A local fake of the Forgejo REST v1 endpoints Qualor uses (docs/guide/forgejo.md), for tests:
- * nothing in `pnpm test` contacts a real Forgejo. Answers are built from the recorded shapes in
- * `forgejo-shapes/` (written from the Forgejo 17 swagger definitions, not captured from a live
- * instance) with the fake's own ids and values laid over them. It checks what a real Forgejo checks
- * where Qualor depends on it: the `Authorization: token` header; a commit status is a new row on
- * every post, and the combined status lists only the newest row of each context; a review comment
- * must name an added line of the pull request's diff (else 422, and no comment is made); a list
- * answers with `Link: rel="next"` while a next page exists.
+ * nothing in `pnpm test` contacts a real Forgejo. Answers are built from the shapes in
+ * `forgejo-shapes/`, captured from a Forgejo v17.0.4 instance and anonymised (host replaced by
+ * `https://forgejo.example`), with the fake's own ids and values laid over them. It behaves as that
+ * instance did where Qualor depends on it:
+ * - the `Authorization: token` header is checked;
+ * - a commit status is a new row on every post, and the combined status lists only the newest row
+ *   of each context; it is paged by `limit` (30 by default, 50 at most) and `page` with an
+ *   `X-Total-Count` header and no `Link` header, and its `total_count` is the length of the page;
+ * - a review comment is placed on any positive `new_position`, whether or not that line is in the
+ *   diff (200), and a `new_position` of 0 is answered 500 with an empty message;
+ * - other lists answer with `Link: rel="next"` while a next page exists.
  */
 
 const SHAPES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'forgejo-shapes');
@@ -88,8 +92,11 @@ export interface FakeForgejo {
   reviewComments: FakeReviewComment[];
   addRepository(fullName: string, options?: { push?: boolean }): void;
   addPull(fullName: string, pull: FakePull): void;
-  /** Answers the next requests matching `method path` with `status` (sticky until cleared). */
-  inject(match: string, status: number, headers?: Record<string, string>): void;
+  /**
+   * Answers the next requests matching `method path` with `status` (sticky until cleared), and
+   * with `body` as it is when given (malformed JSON, an answer of another shape, an oversized one).
+   */
+  inject(match: string, status: number, headers?: Record<string, string>, body?: string): void;
   clearInjections(): void;
   clearRequests(): void;
   /** The requests that changed something, as `METHOD path`. */
@@ -103,34 +110,22 @@ interface Repo {
   pulls: Map<number, FakePull>;
 }
 
-/** The added lines of a unified diff, by file path: new line number -> text. */
-function addedLines(diff: string): Map<string, Set<number>> {
-  const files = new Map<string, Set<number>>();
-  let lines: Set<number> | null = null;
-  let next = 0;
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ b/')) {
-      lines = new Set();
-      files.set(line.slice(6), lines);
-    } else if (line.startsWith('@@')) {
-      next = Number(/\+(\d+)/.exec(line)?.[1] ?? 1);
-    } else if (lines !== null && line.startsWith('+')) {
-      lines.add(next++);
-    } else if (lines !== null && !line.startsWith('-') && !line.startsWith('\\') && line !== '') {
-      next += 1;
-    }
-  }
-  return files;
-}
-
+/**
+ * `subpath` serves the instance under a path (`/forgejo`): its API is then at
+ * `<subpath>/api/v1`, and a request outside it is not found.
+ */
 export async function createFakeForgejo(
-  options: { token?: string; botId?: number } = {},
+  options: { token?: string; botId?: number; subpath?: string } = {},
 ): Promise<FakeForgejo> {
   const token = options.token ?? `fj-${randomBytes(12).toString('hex')}`;
   const botId = options.botId ?? 7;
+  const apiRoot = `${options.subpath ?? ''}/api/v1`;
   const repos = new Map<string, Repo>();
   const requests: RecordedRequest[] = [];
-  const injections = new Map<string, { status: number; headers: Record<string, string> }>();
+  const injections = new Map<
+    string,
+    { status: number; headers: Record<string, string>; body: string | undefined }
+  >();
   const statuses: FakeStatusRow[] = [];
   const comments: FakeComment[] = [];
   const reviews: FakeReview[] = [];
@@ -212,13 +207,22 @@ export async function createFakeForgejo(
   function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
     const parsed = new URL(req.url ?? '/', 'http://fake');
     const method = req.method ?? 'GET';
-    const route = parsed.pathname.replace(/^\/api\/v1/, '');
+    const underApi = parsed.pathname.startsWith(`${apiRoot}/`);
+    const route = underApi ? parsed.pathname.slice(apiRoot.length) : parsed.pathname;
     requests.push({ method, path: route, query: parsed.search.slice(1), body });
+    if (!underApi) return send(res, 404, { message: 'not found' });
     if (req.headers.authorization !== `token ${token}`) {
       return send(res, 401, { message: 'user does not exist [uid: 0, name: ]' });
     }
     const injected = injections.get(`${method} ${route}`);
-    if (injected) return send(res, injected.status, { message: 'injected' }, injected.headers);
+    if (injected) {
+      if (injected.body === undefined) {
+        return send(res, injected.status, { message: 'injected' }, injected.headers);
+      }
+      res.writeHead(injected.status, { 'content-type': 'application/json', ...injected.headers });
+      res.end(injected.body);
+      return;
+    }
     if (route === '/user') return send(res, 200, userOf(botId));
     const m = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(route);
     const repo = m ? repos.get(`${m[1]}/${m[2]}`) : undefined;
@@ -274,8 +278,11 @@ export async function createFakeForgejo(
       const newest = new Map<string, FakeStatusRow>();
       for (const s of statuses) if (s.repo === full && s.sha === r[1]) newest.set(s.context, s);
       const rows = [...newest.values()].map(statusJson);
-      const combined = { ...combinedShape, sha: r[1], statuses: rows, total_count: rows.length };
-      return send(res, 200, combined);
+      const limit = Math.min(Number(parsed.searchParams.get('limit') ?? 30), 50);
+      const page = Number(parsed.searchParams.get('page') ?? 1);
+      const slice = rows.slice((page - 1) * limit, page * limit);
+      const combined = { ...combinedShape, sha: r[1], statuses: slice, total_count: slice.length };
+      return send(res, 200, combined, { 'x-total-count': String(rows.length) });
     }
     if ((r = /^\/statuses\/([0-9a-f]+)$/.exec(rest)) && method === 'POST') {
       const row = {
@@ -298,16 +305,13 @@ export async function createFakeForgejo(
         const own = reviews.filter((x) => x.repo === full && x.number === number);
         return paged(res, parsed.searchParams, own.map(reviewJson), `${url}${route}`);
       }
-      const added = addedLines(pull.diff);
       const sent = (json['comments'] ?? []) as {
         path: string;
         body: string;
         new_position: number;
       }[];
-      for (const c of sent) {
-        if (!added.get(c.path)?.has(c.new_position)) {
-          return send(res, 422, { message: 'the line is not part of the diff' });
-        }
+      if (sent.some((c) => c.new_position === 0)) {
+        return send(res, 500, { message: '', url: `${url}/api/swagger` });
       }
       const review: FakeReview = {
         id: nextId++,
@@ -351,7 +355,7 @@ export async function createFakeForgejo(
     req.on('end', () => handle(req, res, Buffer.concat(chunks).toString('utf8')));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}${options.subpath ?? ''}`;
 
   return {
     url,
@@ -370,8 +374,8 @@ export async function createFakeForgejo(
       if (!repo) throw new Error(`fake Forgejo: no repository ${fullName}`);
       repo.pulls.set(pull.number, pull);
     },
-    inject(match, status, headers = {}) {
-      injections.set(match, { status, headers });
+    inject(match, status, headers = {}, body) {
+      injections.set(match, { status, headers, body });
     },
     clearInjections: () => injections.clear(),
     clearRequests: () => {

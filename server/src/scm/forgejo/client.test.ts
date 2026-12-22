@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createFakeForgejo, forgejoShape, type FakeForgejo } from '../../../test/fake-forgejo';
 import { ScmError } from '../provider';
-import { ForgejoClient, MAX_FORGEJO_DIFF_BYTES } from './client';
-import { FORGEJO_TEXT } from './errors';
+import { ForgejoClient, MAX_FORGEJO_DIFF_BYTES, MAX_FORGEJO_RESPONSE_BYTES } from './client';
+import { FORGEJO_TEXT, forgejoMessage, MAX_LINK_HEADER_CHARS } from './errors';
 import { FORGEJO_SHAPES } from './shapes';
 
 const SHAPES_DIR = path.resolve(
@@ -25,6 +25,8 @@ const DIFF = [
   '+three',
   '',
 ].join('\n');
+/** The added lines of DIFF, where a review comment may go. */
+const PLACEABLE = new Map([['src/a.ts', new Set([2, 3])]]);
 
 async function failure(promise: Promise<unknown>): Promise<ScmError> {
   try {
@@ -88,7 +90,7 @@ describe('Forgejo client against the fake Forgejo', () => {
     delete (pull as Record<string, unknown>)['merged'];
     const parsed = FORGEJO_SHAPES.pullRequest.safeParse(pull);
     expect(parsed.success).toBe(true);
-    expect(parsed.data).toMatchObject({ number: 12, merged: false, draft: false });
+    expect(parsed.data).toMatchObject({ number: 1, merged: false, draft: false });
   });
 
   it('reads the token user', async () => {
@@ -148,6 +150,9 @@ describe('Forgejo client against the fake Forgejo', () => {
     });
     expect(await failure(c.pullRequest(REPO, '../12'))).toMatchObject({ reason: 'invalid_input' });
     expect(await failure(c.latestStatuses(REPO, 'abc', 1))).toMatchObject({
+      reason: 'invalid_input',
+    });
+    expect(await failure(c.latestStatuses(REPO, 'a'.repeat(41), 1))).toMatchObject({
       reason: 'invalid_input',
     });
     expect(await failure(c.updateIssueComment(REPO, 0, 'x'))).toMatchObject({
@@ -231,6 +236,7 @@ describe('Forgejo client against the fake Forgejo', () => {
         { path: 'src/a.ts', line: 2, body: 'first' },
         { path: 'src/a.ts', line: 3, body: 'second' },
       ],
+      placeable: PLACEABLE,
     });
     if (review === 'position_rejected') throw new Error('the fake placed both lines');
     expect(review).toMatchObject({ state: 'COMMENT', comments_count: 2 });
@@ -253,18 +259,44 @@ describe('Forgejo client against the fake Forgejo', () => {
     ]);
   });
 
-  it('answers position_rejected when Forgejo refuses a line, and makes no comment', async () => {
+  it('answers position_rejected, with no request, for a line that is not an added one', async () => {
     const before = fake.reviewComments.length;
-    const answer = await client().createReview(REPO, '12', {
-      commitId: HEAD,
-      body: 'x',
-      comments: [
-        { path: 'src/a.ts', line: 3, body: 'placed' },
-        { path: 'src/a.ts', line: 1, body: 'a context line is no added line' },
-      ],
-    });
-    expect(answer).toBe('position_rejected');
+    for (const comment of [
+      { path: 'src/a.ts', line: 1, body: 'a context line is no added line' },
+      { path: 'src/a.ts', line: 999, body: 'past the end: Forgejo would place it' },
+      { path: 'src/other.ts', line: 2, body: 'a file the diff does not change' },
+    ]) {
+      const answer = await client().createReview(REPO, '12', {
+        commitId: HEAD,
+        body: 'x',
+        comments: [{ path: 'src/a.ts', line: 3, body: 'placed' }, comment],
+        placeable: PLACEABLE,
+      });
+      expect(answer, JSON.stringify(comment)).toBe('position_rejected');
+    }
+    expect(fake.requests).toHaveLength(0);
     expect(fake.reviewComments).toHaveLength(before);
+  });
+
+  it('reads the statuses page by page with X-Total-Count, as Forgejo sends no Link', async () => {
+    const c = client();
+    const sha = 'c'.repeat(40);
+    for (let n = 0; n < 60; n++) {
+      await c.createCommitStatus(REPO, sha, {
+        state: 'success',
+        context: `qualor/c${n}`,
+        description: 'd',
+        targetUrl: null,
+      });
+    }
+    fake.clearRequests();
+    const all = await c.latestStatuses(REPO, sha, 3);
+    expect(all.complete).toBe(true);
+    expect(all.items).toHaveLength(60);
+    expect(fake.requests.map((r) => r.query)).toEqual(['limit=50&page=1', 'limit=50&page=2']);
+    const cut = await c.latestStatuses(REPO, sha, 1);
+    expect(cut).toMatchObject({ complete: false });
+    expect(cut.items).toHaveLength(50);
   });
 
   it('never puts the token in an error', async () => {
@@ -273,5 +305,116 @@ describe('Forgejo client against the fake Forgejo', () => {
       'secret-token-value',
     );
     expect(err.request).toBe('GET /user');
+  });
+
+  it('refuses . or .. as an owner or a repository before any request', async () => {
+    const c = client();
+    for (const repo of [
+      { owner: '..', repo: 'payments' },
+      { owner: 'acme', repo: '..' },
+      { owner: '.', repo: 'payments' },
+      { owner: 'acme/..', repo: 'x' },
+    ]) {
+      expect(await failure(c.repository(repo)), JSON.stringify(repo)).toMatchObject({
+        kind: 'refused',
+        reason: 'invalid_input',
+      });
+    }
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('names the request of a malformed answer and of one of another shape', async () => {
+    fake.inject('GET /user', 200, {}, '{"id": 7, "login":');
+    expect(await failure(client().currentUser())).toMatchObject({
+      kind: 'bad_answer',
+      message: FORGEJO_TEXT.badAnswer,
+      request: 'GET /user',
+    });
+    fake.inject('GET /repos/acme/payments', 200, {}, '{"id": "seven"}');
+    expect(await failure(client().repository(REPO))).toMatchObject({
+      kind: 'bad_answer',
+      message: FORGEJO_TEXT.badAnswer,
+      request: 'GET /repos/{repo}',
+    });
+  });
+
+  it('takes a JSON answer over its bound for one not understood, not for a large diff', async () => {
+    const huge = `[${'"x",'.repeat(MAX_FORGEJO_RESPONSE_BYTES / 4)}"x"]`;
+    fake.inject('GET /repos/acme/payments/issues/12/comments', 200, {}, huge);
+    expect(await failure(client().issueComments(REPO, '12', 1))).toMatchObject({
+      kind: 'bad_answer',
+      message: FORGEJO_TEXT.badAnswer,
+      request: 'GET /repos/{repo}/issues/{id}/comments',
+    });
+  });
+
+  it('takes an unreadable Link header for an incomplete list, never for the last page', async () => {
+    const filler = '<https://forgejo.example/x>; rel="last", '.repeat(MAX_LINK_HEADER_CHARS / 32);
+    const link = `<https://forgejo.example/x?page=2>; rel="next", ${filler}<x>; rel="last"`;
+    fake.inject('GET /repos/acme/payments/issues/12/comments', 200, { link }, '[]');
+    expect(await client().issueComments(REPO, '12', 3)).toEqual({ items: [], complete: false });
+  });
+
+  it('refuses a review line that is not a line number, before any request', async () => {
+    for (const line of [0, -2, 1.5, Number.MAX_SAFE_INTEGER + 2]) {
+      const err = await failure(
+        client().createReview(REPO, '12', {
+          commitId: HEAD,
+          body: 'x',
+          comments: [{ path: 'src/a.ts', line, body: 'bad line' }],
+          placeable: PLACEABLE,
+        }),
+      );
+      expect(err, String(line)).toMatchObject({ reason: 'invalid_input' });
+    }
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('takes an error Forgejo answers on a review for an error, never for a refused position', async () => {
+    for (const status of [400, 422, 500]) {
+      fake.inject('POST /repos/acme/payments/pulls/12/reviews', status);
+      const err = await failure(
+        client().createReview(REPO, '12', {
+          commitId: HEAD,
+          body: 'x',
+          comments: [{ path: 'src/a.ts', line: 2, body: 'placed' }],
+          placeable: PLACEABLE,
+        }),
+      );
+      expect(err, String(status)).toMatchObject({ status });
+    }
+  });
+
+  it('cuts the token out of Forgejo’s message, and leaves the message whole for an empty one', () => {
+    const body = Buffer.from(JSON.stringify({ message: 'bad token fj-123 here' }));
+    expect(forgejoMessage(body, 'fj-123')).toBe('bad token [token] here');
+    expect(forgejoMessage(body, '')).toBe('bad token fj-123 here');
+  });
+});
+
+describe('Forgejo client under a base URL with a path', () => {
+  let fake: FakeForgejo;
+
+  beforeAll(async () => {
+    fake = await createFakeForgejo({ subpath: '/forgejo' });
+    fake.addRepository('acme/payments');
+    fake.addPull('acme/payments', { number: 12, headSha: HEAD, diff: DIFF });
+  });
+  afterAll(() => fake.close());
+
+  it('sends every request under <base>/api/v1', async () => {
+    expect(fake.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/forgejo$/);
+    const c = new ForgejoClient(
+      { baseUrl: fake.url, token: fake.token, allowInternalHosts: true },
+      { timeoutMs: 2_000 },
+    );
+    expect(await c.currentUser()).toMatchObject({ id: fake.botId });
+    expect(await c.pullRequest(REPO, '12')).toMatchObject({ number: 12 });
+    expect(await c.pullRequestDiff(REPO, '12')).toBe(DIFF);
+    expect(fake.requests.map((r) => r.path)).toEqual([
+      '/user',
+      '/repos/acme/payments/pulls/12',
+      '/repos/acme/payments/pulls/12.diff',
+    ]);
   });
 });
