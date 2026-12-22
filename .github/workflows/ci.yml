@@ -47,6 +47,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17.0.21.1+2' }
+      # Only Ubuntu's own apt sources: Qualor installs nothing from the others the image adds, and
+      # when packages.microsoft.com answered 403 (2026-12-16), every `apt-get update` failed.
+      - run: sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu.sources' -delete
       # PHP for PHPStan's phar (plan 9A); the phar itself comes from install.sh.
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with: { php-version: '8.2', tools: none, coverage: none }
@@ -109,6 +112,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17.0.21.1+2' }
+      # Only Ubuntu's own apt sources (see the `test` job).
+      - run: sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu.sources' -delete
       # PHP for PHPStan's phar (plan 9A); the phar itself comes from install.sh.
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with: { php-version: '8.2', tools: none, coverage: none }
@@ -157,6 +162,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17.0.21.1+2' }
+      # Only Ubuntu's own apt sources (see the `test` job).
+      - run: sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu.sources' -delete
       # PHP for PHPStan's phar (plan 9A); the phar itself comes from install.sh.
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with: { php-version: '8.2', tools: none, coverage: none }
@@ -353,6 +360,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      # Only Ubuntu's own apt sources (see the `test` job).
+      - run: sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu.sources' -delete
       - run: pnpm --filter @qualor/ui exec playwright install --with-deps chromium
       - run: pnpm ui:e2e
         env: { QUALOR_TEST_DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/postgres' }

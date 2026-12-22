@@ -89,6 +89,24 @@ describe('CI definitions', () => {
       for (const u of uses) expect(u, `${f}: ${u}`).toMatch(PINNED);
     }
   });
+
+  it('leaves apt only the Ubuntu sources before a job first uses it', () => {
+    // The runner image adds packages.microsoft.com, which Qualor installs nothing from: when it
+    // answered 403 (2026-12-16), `apt-get update` failed the job.
+    const usesApt = /\bapt-get\b|--with-deps\b|install-dotnet\.sh|setup-php@/;
+    const wf = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as Workflow;
+    const checked: string[] = [];
+    for (const [name, job] of Object.entries(wf.jobs)) {
+      const first = job.steps.findIndex((s) => usesApt.test(`${s.uses ?? ''} ${s.run ?? ''}`));
+      if (first < 0) continue;
+      checked.push(name);
+      const before = job.steps.slice(0, first).map((s) => s.run);
+      expect(before, name).toContain(
+        "sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu.sources' -delete",
+      );
+    }
+    expect(checked).toEqual(['test', 'fixtures', 'cli-binary', 'ui-e2e']);
+  });
 });
 
 describe('web UI checks (plan 1F)', () => {
