@@ -30,11 +30,6 @@ const STATE_PRUNE_AGE_MS = 24 * 60 * 60 * 1000;
 const STALE_TMP_AGE_MS = 60 * 60 * 1000;
 const MAX_STATE_BYTES = 4 * 1024;
 const HOOK_TIMEOUT_SECONDS = 180;
-/**
- * A run that starts this soon after another one finished, on the same findings, is a second Qualor
- * hook on the same stop (a plugin and a settings file): an agent needs longer for a turn.
- */
-const DUPLICATE_WINDOW_MS = 5_000;
 /** Longer than the longest check: a 300 s `--timeout` after a 120 s engine download. */
 const LOCK_MAX_AGE_MS = 480_000;
 /** How long a lock without readable content may still be on its way to the disk. */
@@ -104,6 +99,8 @@ export function parseHookStdin(raw: string): HookStdin {
     out.stop_hook_active = parsed['stop_hook_active'];
   }
   if (typeof parsed['stop_reason'] === 'string') out.stop_reason = parsed['stop_reason'];
+  if (typeof parsed['timestamp'] === 'string') out.timestamp = parsed['timestamp'];
+  out.stop = sha256Hex(raw);
   return out;
 }
 
@@ -159,7 +156,7 @@ function readLoopState(stateFile: string, nowMs: number, ttlMs: number): LoopSta
     attempts,
     lastFingerprintHash,
     updatedAt,
-    ...(typeof raw['active'] === 'boolean' && { active: raw['active'] }),
+    ...(typeof raw['stop'] === 'string' && { stop: raw['stop'] }),
     ...(raw['released'] === true && { released: true }),
   };
 }
@@ -292,24 +289,30 @@ function hookStateBase(
 }
 
 /**
+ * Whether another copy of the hook already answered this very stop. Without a timestamp in it, the
+ * input of a later stop can be the same: an agent that repeats its last message. That stop starts
+ * after the answer, while agents that send no timestamp start all copies at once.
+ */
+function isAnswered(state: LoopState, stdin: HookStdin, startedAt: number): boolean {
+  if (stdin.stop === undefined || state.stop !== stdin.stop) return false;
+  return stdin.timestamp !== undefined || startedAt < state.updatedAt;
+}
+
+/**
  * Why a `claude-hook` run must not block: another copy of the hook already answered this stop, or
  * Qualor released the agent earlier in this turn.
  */
 function allowReason(
   state: LoopState | null,
-  active: boolean,
+  stdin: HookStdin,
   fingerprintHash: string,
   startedAt: number,
 ): 'duplicate' | 'released' | null {
   if (state === null) return null;
-  if (
-    state.active === active &&
-    state.lastFingerprintHash === fingerprintHash &&
-    startedAt - state.updatedAt < DUPLICATE_WINDOW_MS
-  ) {
+  if (state.lastFingerprintHash === fingerprintHash && isAnswered(state, stdin, startedAt)) {
     return 'duplicate';
   }
-  return active && state.released === true ? 'released' : null;
+  return stdin.stop_hook_active === true && state.released === true ? 'released' : null;
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -321,8 +324,13 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-/** Whether another live check holds the lock. */
-function isLockHeld(lockFile: string, now: number, isAlive: (pid: number) => boolean): boolean {
+/** Whether another live check of the same stop holds the lock. */
+function isLockHeld(
+  lockFile: string,
+  stop: string | undefined,
+  now: number,
+  isAlive: (pid: number) => boolean,
+): boolean {
   let stat: Stats;
   try {
     stat = lstatSync(lockFile);
@@ -334,7 +342,7 @@ function isLockHeld(lockFile: string, now: number, isAlive: (pid: number) => boo
     const raw = JSON.parse(readFileSync(lockFile, 'utf8')) as Record<string, unknown>;
     const { pid, at } = raw;
     if (typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && typeof at === 'number') {
-      return now - at <= LOCK_MAX_AGE_MS && isAlive(pid);
+      return raw['stop'] === stop && now - at <= LOCK_MAX_AGE_MS && isAlive(pid);
     }
   } catch {
     // Its owner may be writing it this very moment, see below.
@@ -354,8 +362,9 @@ function createLock(lockFile: string, content: string): boolean {
 
 /**
  * Takes one agent stop for this process: agents run all their Stop hooks at once, and two Qualor
- * hooks would analyse the same change twice. `null` means another live check has it. A run without a
- * session, or one that cannot write the lock, is never refused.
+ * hooks would analyse the same change twice. `null` means another live check has it. A check of an
+ * earlier stop that outlived its hook does not count. A run without a session, or one that cannot
+ * write the lock, is never refused.
  */
 export function claimStop(o: {
   root: string;
@@ -372,13 +381,21 @@ export function claimStop(o: {
   const isAlive = o.isAlive ?? isProcessAlive;
   const stateDir = o.stateDir ?? defaultHookStateDir();
   const lockFile = `${hookStateBase(stateDir, o.root, sessionId, o.scope)}.lock`;
-  const content = JSON.stringify({ pid: process.pid, at: now, id: randomUUID() });
+  const content = JSON.stringify({
+    pid: process.pid,
+    at: now,
+    stop: o.stdin.stop,
+    id: randomUUID(),
+  });
   try {
     prepareStateDir(stateDir, true);
     if (!createLock(lockFile, content)) {
-      if (isLockHeld(lockFile, now, isAlive)) return null;
+      if (isLockHeld(lockFile, o.stdin.stop, now, isAlive)) return null;
       removeFileQuietly(lockFile);
-      if (!createLock(lockFile, content)) return null;
+      if (!createLock(lockFile, content)) {
+        // Another copy was quicker, or the dead lock cannot be removed.
+        return isLockHeld(lockFile, o.stdin.stop, now, isAlive) ? null : unclaimed;
+      }
     }
   } catch {
     return unclaimed;
@@ -432,13 +449,15 @@ export function evaluateLoopBreaker(o: {
   const fingerprintHash = blockingFingerprintHash(o.blocking);
   const isClaude = o.format === 'claude-hook';
   const active = o.stdin.stop_hook_active === true;
+  const stop = isClaude && o.stdin.stop !== undefined ? { stop: o.stdin.stop } : {};
   if (isClaude) {
-    const reason = allowReason(state, active, fingerprintHash, o.startedAt ?? nowMs);
+    const reason = allowReason(state, o.stdin, fingerprintHash, o.startedAt ?? nowMs);
     if (state !== null && reason !== null) {
       if (reason === 'released') {
         // The person hears about these findings now, and a second copy of the hook stays silent.
         const seen: LoopState = {
           ...state,
+          ...stop,
           lastFingerprintHash: fingerprintHash,
           updatedAt: nowMs,
         };
@@ -460,7 +479,7 @@ export function evaluateLoopBreaker(o: {
         attempts: activeState.attempts,
         lastFingerprintHash: fingerprintHash,
         updatedAt: nowMs,
-        active,
+        ...stop,
         released: true,
       };
       writeFileAtomically(stateFile, JSON.stringify(released), 0o600);
@@ -476,7 +495,7 @@ export function evaluateLoopBreaker(o: {
     attempts,
     lastFingerprintHash: fingerprintHash,
     updatedAt: nowMs,
-    ...(isClaude && { active }),
+    ...stop,
   };
   prepareStateDir(stateDir, true);
   writeFileAtomically(stateFile, JSON.stringify(nextState), 0o600);
@@ -616,7 +635,8 @@ export function mergeHookConfig(
     return result(merged, { ...existing, stop: merged.entries });
   }
 
-  if (agent === 'copilot' && existing['version'] !== undefined && existing['version'] !== 1) {
+  const lacksVersion = agent === 'copilot' && existing['version'] === undefined;
+  if (agent === 'copilot' && !lacksVersion && existing['version'] !== 1) {
     throw new CliError(EXIT.USAGE, `existing "version" field in ${file} must be 1`);
   }
   const hooks = existing['hooks'] ?? {};
@@ -624,11 +644,14 @@ export function mergeHookConfig(
     throw new CliError(EXIT.USAGE, `existing "hooks" field in ${file} must be an object`);
   }
   const merged = mergeHookEntries(agent, stopEntries(hooks['Stop'], 'hooks.Stop', file), command);
-  return result(merged, {
-    ...(agent === 'copilot' && { version: 1 }),
-    ...existing,
-    hooks: { ...hooks, Stop: merged.entries },
-  });
+  return result(
+    { ...merged, changed: merged.changed || lacksVersion },
+    {
+      ...(lacksVersion && { version: 1 }),
+      ...existing,
+      hooks: { ...hooks, Stop: merged.entries },
+    },
+  );
 }
 
 /** Copilot CLI and VS Code also run the hooks of `.claude/settings.json`. */

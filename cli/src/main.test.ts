@@ -188,14 +188,14 @@ describe('main', () => {
       writeTree(root, { 'qualor.yml': 'version: 1\n', 'src/a.ts': 'export const a = 1;\n' });
       commitAll(root, 'init');
       writeTree(root, { 'qualor.yml': 'version: 2\n' });
-      const run = async (stdin: object) => {
+      const run = async (stdin: object, ...flags: string[]) => {
         const stream = new PassThrough();
         stream.end(JSON.stringify(stdin));
         vi.spyOn(process, 'stdin', 'get').mockReturnValue(
           stream as unknown as typeof process.stdin,
         );
         const c = captureIO({ cwd: root, env: { ...SCAN_TEST_ENV, COPILOT_CLI: '1' } });
-        const code = await main(['check', '--format', 'claude-hook'], c.io);
+        const code = await main(['check', '--format', 'claude-hook', ...flags], c.io);
         vi.restoreAllMocks();
         return { code, stdout: c.stdout(), stderr: c.stderr() };
       };
@@ -206,6 +206,13 @@ describe('main', () => {
       expect(copilot.stderr).toMatch(
         /^Qualor check failed \(failing open\): .*invalid qualor\.yml/,
       );
+
+      const badFlag = await run(
+        { session_id: 'a', stop_reason: 'end_turn' },
+        '--min-severity=hgih',
+      );
+      expect(badFlag.code).toBe(2);
+      expect(badFlag.stderr).toMatch(/^Qualor check failed \(failing open\): .*min-severity/);
 
       const nested = await run({ session_id: 'b' });
       expect(nested.code).toBe(0);

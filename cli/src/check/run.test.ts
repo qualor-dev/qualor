@@ -754,7 +754,13 @@ describe('runCheck', () => {
       timingsMs: { ruff: 5 },
       skipped: [],
     };
-    const stdin = async () => JSON.stringify({ session_id: 'twice', stop_hook_active: false });
+    // As GitHub Copilot sends it: its copies run one after the other.
+    const stdin = async () =>
+      JSON.stringify({
+        session_id: 'twice',
+        timestamp: '2026-12-23T00:00:00.000Z',
+        stop_hook_active: false,
+      });
     const hook = (over: Partial<CheckFlags> = {}) =>
       defaultFlags({ format: 'claude-hook', noGuard: true, ...over });
 

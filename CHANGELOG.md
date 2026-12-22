@@ -8,7 +8,7 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Added
 
-- Coding agent hooks for Codex and GitHub Copilot (CLI, VS Code and cloud agent).
+- Coding agent hooks for Codex and GitHub Copilot.
   `qualor hook init --agent codex|copilot` adds the Stop hook to a repository, and the Claude Code
   plugin now also installs in Codex and Copilot CLI
   ([Coding agent hooks](docs/guide/agent-hooks.md)).
@@ -23,7 +23,7 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - Two Qualor hooks on one stop, such as the Claude Code plugin and `.claude/settings.json`, no longer
   defeat `--max-retries`: hooks with the same flags count as one, and once Qualor has stopped blocking
   it stays that way until your next prompt.
-- `qualor check` notices, such as the one after the retry limit, are now visible in GitHub Copilot.
+- `qualor check` notices, such as the one after the retry limit, are now visible in Copilot CLI.
 - `qualor/scanner`, `qualor/server` and the VS Code extension use semver 7.8.6 (was 7.8.5 and
   7.6.3) and 6.3.2 (was 6.3.1), which fix GHSA-rfgr-cjwv-66j6: a crafted `engines.node` in the
   `package.json` of a scanned repository could hold the `sonarjs` engine until its timeout.

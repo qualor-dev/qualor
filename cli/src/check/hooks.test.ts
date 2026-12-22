@@ -112,16 +112,32 @@ describe('parseHookStdin', () => {
       session_id: 'sess-123',
       cwd: '/workspace/app',
       stop_hook_active: true,
+      stop: expect.any(String) as string,
     });
   });
 
-  it('keeps the stop_reason that GitHub Copilot sends', () => {
+  it('keeps the stop_reason and the timestamp that GitHub Copilot sends', () => {
     expect(
       parseHookStdin(
         JSON.stringify({ session_id: 'cp-1', stop_reason: 'end_turn', timestamp: 'x' }),
       ),
-    ).toEqual({ session_id: 'cp-1', stop_reason: 'end_turn' });
-    expect(parseHookStdin(JSON.stringify({ stop_reason: 7 }))).toEqual({});
+    ).toEqual({
+      session_id: 'cp-1',
+      stop_reason: 'end_turn',
+      timestamp: 'x',
+      stop: expect.any(String) as string,
+    });
+    expect(parseHookStdin(JSON.stringify({ stop_reason: 7, timestamp: 8 }))).toEqual({
+      stop: expect.any(String) as string,
+    });
+  });
+
+  it('identifies a stop by the whole input', () => {
+    const input = (text: string) =>
+      parseHookStdin(JSON.stringify({ session_id: 's', last_assistant_message: text })).stop;
+    expect(input('done')).toBeDefined();
+    expect(input('done')).toBe(input('done'));
+    expect(input('done')).not.toBe(input('done again'));
   });
 
   it('parses OpenHands stop payload without stop_hook_active', () => {
@@ -135,6 +151,7 @@ describe('parseHookStdin', () => {
     ).toEqual({
       session_id: 'oh-456',
       cwd: '/workspace/app',
+      stop: expect.any(String) as string,
     });
   });
 
@@ -147,7 +164,7 @@ describe('parseHookStdin', () => {
     expect(parseHookStdin('"hello"')).toEqual({});
     expect(
       parseHookStdin(JSON.stringify({ session_id: '', cwd: 42, stop_hook_active: 'true' })),
-    ).toEqual({});
+    ).toEqual({ stop: expect.any(String) as string });
   });
 });
 
@@ -352,46 +369,61 @@ describe('evaluateLoopBreaker', () => {
       root = tmp();
       stateDir = tmp();
     });
-    /** One hook run: it starts at `startedAt` and reaches the loop breaker at `at`. */
-    const stop = (
+    /**
+     * One hook run that reaches the loop breaker at `at`. `stop` stands for the agent's input: every
+     * copy of the hook gets the same one. GitHub Copilot puts a timestamp into it.
+     */
+    const run = (
+      stop: string,
       active: boolean,
       blocking: CheckFinding[],
       at: number,
-      startedAt = at,
-      scope?: string,
+      over: { startedAt?: number; timestamp?: string; scope?: string } = {},
     ) =>
       evaluateLoopBreaker({
         format: 'claude-hook',
         root,
-        stdin: { session_id: 's', stop_hook_active: active },
+        stdin: {
+          session_id: 's',
+          stop_hook_active: active,
+          stop,
+          ...(over.timestamp !== undefined && { timestamp: over.timestamp }),
+        },
         blocking,
         maxRetries: 2,
         stateDir,
         now: () => at,
-        startedAt,
-        ...(scope !== undefined && { scope }),
+        startedAt: over.startedAt ?? at,
+        ...(over.scope !== undefined && { scope: over.scope }),
       });
 
     it('counts copies that run one after the other once and keeps the limit', () => {
-      expect(stop(false, [findingA], 10_000)).toEqual({ action: 'block', attempts: 1 });
-      expect(stop(false, [findingA], 21_000, 11_000)).toEqual({
+      const copilot = { timestamp: '2026-12-23T00:00:00.000Z' };
+      expect(run('1', false, [findingA], 10_000, copilot)).toEqual({
+        action: 'block',
+        attempts: 1,
+      });
+      expect(run('1', false, [findingA], 90_000, copilot)).toEqual({
         action: 'allow',
         attempts: 1,
         stopReason: 'duplicate',
       });
-      expect(stop(true, [findingB], 40_000)).toEqual({ action: 'block', attempts: 2 });
-      expect(stop(true, [findingB], 51_000, 41_000)).toEqual({
+      expect(run('2', true, [findingB], 100_000, copilot)).toEqual({
+        action: 'block',
+        attempts: 2,
+      });
+      expect(run('2', true, [findingB], 110_000, copilot)).toEqual({
         action: 'allow',
         attempts: 2,
         stopReason: 'duplicate',
       });
-      expect(stop(true, [findingC], 70_000)).toEqual({
+      expect(run('3', true, [findingC], 120_000, copilot)).toEqual({
         action: 'allow',
         attempts: 2,
         stopReason: 'max_retries',
       });
       // The late copy after a release stays silent too: it must not open a new cycle.
-      expect(stop(true, [findingC], 81_000, 71_000)).toEqual({
+      expect(run('3', true, [findingC], 130_000, copilot)).toEqual({
         action: 'allow',
         attempts: 2,
         stopReason: 'duplicate',
@@ -399,39 +431,62 @@ describe('evaluateLoopBreaker', () => {
     });
 
     it('takes a copy that started before the first one finished for a duplicate', () => {
-      stop(false, [findingA], 10_000);
-      expect(stop(false, [findingA], 12_000, 9_000)).toMatchObject({ stopReason: 'duplicate' });
+      run('1', false, [findingA], 10_000);
+      expect(run('1', false, [findingA], 12_000, { startedAt: 9_000 })).toMatchObject({
+        stopReason: 'duplicate',
+      });
     });
 
     it('stays released until the next prompt, whatever forces the agent on', () => {
-      stop(false, [findingA], 10_000);
-      expect(stop(true, [findingA], 30_000)).toMatchObject({ stopReason: 'no_progress' });
-      expect(stop(true, [findingB], 60_000)).toEqual({
+      run('1', false, [findingA], 10_000);
+      expect(run('2', true, [findingA], 30_000)).toMatchObject({ stopReason: 'no_progress' });
+      expect(run('3', true, [findingB], 60_000)).toEqual({
         action: 'allow',
         attempts: 1,
         stopReason: 'released',
       });
-      expect(stop(true, [findingB], 71_000, 61_000)).toMatchObject({ stopReason: 'duplicate' });
-      expect(stop(false, [findingB], 90_000)).toEqual({ action: 'block', attempts: 1 });
+      expect(run('3', true, [findingB], 61_000, { startedAt: 59_000 })).toMatchObject({
+        stopReason: 'duplicate',
+      });
+      expect(run('4', false, [findingB], 90_000)).toEqual({ action: 'block', attempts: 1 });
     });
 
-    it('reports no progress when the agent stops again at once without a change', () => {
-      stop(false, [findingA], 10_000);
-      expect(stop(true, [findingA], 11_000)).toMatchObject({ stopReason: 'no_progress' });
+    it.each([{}, { timestamp: '2026-12-23T00:00:00.000Z' }])(
+      'tells the person when the agent gives up at once with the same findings: %o',
+      (input) => {
+        run('1', false, [findingA], 10_000, input);
+        run('2', true, [findingB], 20_000, input);
+        expect(run('3', true, [findingB], 21_000, input)).toEqual({
+          action: 'allow',
+          attempts: 2,
+          stopReason: 'no_progress',
+        });
+      },
+    );
+
+    it('tells the person when the agent gives up with the very same last message', () => {
+      run('1', false, [findingA], 10_000);
+      run('same', true, [findingB], 20_000);
+      expect(run('same', true, [findingB], 21_000)).toMatchObject({ stopReason: 'no_progress' });
     });
 
-    it('counts a new stop with other findings even inside the duplicate window', () => {
-      stop(true, [findingA], 10_000);
-      expect(stop(true, [findingB], 11_000)).toEqual({ action: 'block', attempts: 2 });
+    it('does not take a new stop for a copy after the clock was set back', () => {
+      run('1', true, [findingA], 10_000_000);
+      expect(run('2', true, [findingA], 6_400_000)).toMatchObject({ stopReason: 'no_progress' });
+    });
+
+    it('counts a new stop with other findings right after the last one', () => {
+      run('1', true, [findingA], 10_000);
+      expect(run('2', true, [findingB], 11_000)).toEqual({ action: 'block', attempts: 2 });
     });
 
     it('keeps a counter per scope, and the key of 0.20 without one', () => {
-      stop(false, [findingA], 10_000);
+      run('1', false, [findingA], 10_000);
       const key = createHash('sha256')
         .update(`s\u0000${realpathSync.native(root)}`, 'utf8')
         .digest('hex');
       expect(readdirSync(stateDir)).toEqual([`${key}.json`]);
-      expect(stop(false, [findingA], 11_000, 11_000, 'base=main')).toEqual({
+      expect(run('1', false, [findingA], 11_000, { scope: 'base=main' })).toEqual({
         action: 'block',
         attempts: 1,
       });
@@ -821,6 +876,26 @@ describe('claimStop', () => {
     expect(claim()).not.toBeNull();
   });
 
+  it('does not wait for the check of an earlier stop that outlived its hook', () => {
+    const orphan = claim({ stdin: { session_id: 's', stop: 'interrupted' } });
+    const next = claim({ stdin: { session_id: 's', stop: 'next' } });
+    expect(next).not.toBeNull();
+    expect(claim({ stdin: { session_id: 's', stop: 'next' } })).toBeNull();
+    orphan?.release();
+    expect(locks()).toHaveLength(1);
+    next?.release();
+    expect(locks()).toEqual([]);
+  });
+
+  it('checks anyway when a dead lock cannot be removed', () => {
+    claim();
+    const file = path.join(stateDir, locks()[0]!);
+    rmSync(file);
+    mkdirSync(file);
+    expect(claim()).not.toBeNull();
+    expect(claim()).not.toBeNull();
+  });
+
   it('leaves alone a lock that another run took over', () => {
     const first = claim();
     const second = claim({ isAlive: () => false });
@@ -1023,6 +1098,13 @@ describe('mergeHookConfig', () => {
       },
     });
     expect(mergeHookConfig('copilot', fresh.json)).toEqual({ json: fresh.json, changed: false });
+  });
+
+  it('adds the version that GitHub Copilot requires to a file that lacks it', () => {
+    const ours = { type: 'command', command: 'qualor check --format claude-hook', timeoutSec: 60 };
+    const merged = mergeHookConfig('copilot', JSON.stringify({ hooks: { Stop: [ours] } }));
+    expect(merged.changed).toBe(true);
+    expect(JSON.parse(merged.json)).toEqual({ version: 1, hooks: { Stop: [ours] } });
   });
 
   it('updates only its own command in an existing GitHub Copilot config', () => {

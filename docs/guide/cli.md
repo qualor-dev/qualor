@@ -204,7 +204,7 @@ In `text` and `json` formats, `qualor check` exits `0` when clean, `1` when bloc
 `2` on usage or configuration errors, and `4` or `5` on server or authentication errors with
 `--require-server`. Under `claude-hook`, which also serves Codex and GitHub Copilot, it exits `0`
 (empty stdout when clean, `{"decision":"block","reason":...}` when blocking, `{"systemMessage":...}`
-on notices or errors). In GitHub Copilot, notices and errors go to stderr with exit `2` instead.
+on notices or errors). In Copilot CLI, notices and errors go to stderr with exit `2` instead.
 Under `openhands-hook`, it exits `0` when clean or on fail-open warnings (stderr), and `2` with
 `{"decision":"deny","reason":...}` on stdout when blocking.
 

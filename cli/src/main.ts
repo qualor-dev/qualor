@@ -1,9 +1,9 @@
 import { parseCommandLine, USAGE } from './args';
 import { formatOpenhandsHookOutput } from './check/format';
 import { writeClaudeHookNotice } from './check/hook-host';
-import { runHookInit } from './check/hooks';
+import { parseHookStdin, runHookInit } from './check/hooks';
 import { runEnginesInstall } from './check/install-engines';
-import { runCheck } from './check/run';
+import { readHookStdin, runCheck } from './check/run';
 import type { HookStdin } from './check/types';
 import { runFix } from './commands/fix';
 import { runImportSonarqube } from './commands/import-sonarqube';
@@ -78,7 +78,7 @@ async function dispatch(
   argv: readonly string[],
   io: CliIO,
   log: Logger,
-  onHookStdin: (stdin: HookStdin) => void,
+  hookInput: string,
 ): Promise<ExitCode> {
   const command = parseCommandLine(argv);
   switch (command.name) {
@@ -92,7 +92,7 @@ async function dispatch(
     case 'scan':
       return await runScan(command.flags, io, log);
     case 'check':
-      return await runCheck(command.flags, io, log, { onHookStdin });
+      return await runCheck(command.flags, io, log, { readStdin: async () => hookInput });
     case 'engines-install':
       return await runEnginesInstall(command.flags, io, log);
     case 'hook-init':
@@ -139,15 +139,19 @@ function failOpenHook(
 /** The whole CLI. No globals: tests call it with a captured `CliIO`. */
 export async function main(argv: readonly string[], io: CliIO): Promise<ExitCode> {
   let log = createLogger('info', io.stderr);
-  let hookStdin: HookStdin = {};
+  const hookFormat = detectHookFormat(argv);
+  let hookInput = '';
   try {
     // The scanner image hands the token over on a descriptor: closed before any command runs.
     consumeTokenFdAtStartUp(io.env);
+    // Read first: how to show a notice, also one about a bad flag, depends on the agent.
+    if (hookFormat !== null) hookInput = await readHookStdin();
     log = createLogger(startLogLevel(argv, io.env), io.stderr);
-    return await dispatch(argv, io, log, (stdin) => (hookStdin = stdin));
+    return await dispatch(argv, io, log, hookInput);
   } catch (err) {
-    const hookFormat = detectHookFormat(argv);
-    if (hookFormat !== null) return failOpenHook(hookFormat, hookStdin, err, io, log);
+    if (hookFormat !== null) {
+      return failOpenHook(hookFormat, parseHookStdin(hookInput), err, io, log);
+    }
     if (err instanceof CliError) {
       log.error(err.message);
       return err.exitCode;

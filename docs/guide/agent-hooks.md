@@ -64,6 +64,9 @@ Qualor hook. Do it again whenever the hook changes.
 
 ### GitHub Copilot
 
+Qualor is tested with Copilot CLI. For VS Code and the cloud agent, the setup follows GitHub's and
+Microsoft's documentation. In VS Code, the older Local harness ignores the hook's block.
+
 - Copilot runs a repository's hooks only in a trusted folder. With `copilot -p`, pass
   `--trust-folder`.
 - Copilot CLI and VS Code also run the hooks in `.claude/settings.json`. A repository with the Claude
@@ -158,10 +161,11 @@ Hooks include safeguards so an agent never gets stuck in an infinite stop loop:
 - **Two hooks count as one.** If the plugin and a repository hook run on the same stop with the same
   flags, only one of them answers. Hooks with different flags each answer and count for themselves.
 - **Session state.** State lives under `<tmpdir>/qualor-check-state-<uid>/` (or
-  `<tmpdir>/qualor-check-state/` on Windows), keyed by session id, repository root
-  and the hook's flags (24-hour TTL), or without a session id (15-minute TTL). It stores only attempt
-  counts, finding hashes, timestamps, and a lock file while a check runs. A clean run deletes the
-  state. With `claude-hook`, retries count only while `stop_hook_active` is `true`.
+  `<tmpdir>/qualor-check-state/` on Windows), keyed by session id, repository root and the hook's
+  flags (24-hour TTL), or without a session id (15-minute TTL). It stores only attempt counts,
+  hashes of the findings and of the hook's input, timestamps, and a lock file while a check runs. A
+  clean run deletes the state. With `claude-hook`, retries count only while `stop_hook_active` is
+  `true`.
 - **Fail-open on errors.** In `claude-hook` and `openhands-hook` modes, invalid `qualor.yml`, bad
   flags, a non-git folder, timeouts, or internal errors never block: you get a notice instead. Secrets
   are redacted from it.
@@ -171,7 +175,7 @@ A notice reaches you, not the agent. How depends on the agent, and the agent sto
 | Agent | Notice |
 | --- | --- |
 | Claude Code, Codex | `{"systemMessage":...}` on stdout, exit `0` |
-| GitHub Copilot, which does not show `systemMessage` | Text on stderr, exit `2` |
+| Copilot CLI, which does not show `systemMessage` | Text on stderr, exit `2` |
 | OpenHands | Text on stderr, exit `0` |
 
 ## Connected mode

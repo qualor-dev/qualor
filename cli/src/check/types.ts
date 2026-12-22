@@ -112,14 +112,18 @@ export interface HookStdin {
   stop_hook_active?: boolean;
   /** GitHub Copilot only. */
   stop_reason?: string;
+  /** GitHub Copilot only: when the agent stopped. */
+  timestamp?: string;
+  /** Identifies the stop: a hash of the input, which every copy of the hook gets alike. */
+  stop?: string;
 }
 
 export interface LoopState {
   attempts: number;
   lastFingerprintHash: string;
   updatedAt: number;
-  /** `stop_hook_active` of the stop that wrote the state (`claude-hook` only). */
-  active?: boolean;
+  /** `HookStdin.stop` of the stop that wrote the state (`claude-hook` only). */
+  stop?: string;
   /** Qualor let the agent stop with findings left: it stays silent until the next prompt. */
   released?: true;
 }

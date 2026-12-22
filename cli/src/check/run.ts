@@ -121,8 +121,6 @@ export interface CheckRunDeps {
   runGuard?: typeof runCheckGuard;
   applyConnected?: typeof applyConnectedMode;
   readStdin?: () => Promise<string>;
-  /** What the agent sent, for a caller that has to answer when the check throws. */
-  onHookStdin?: (stdin: HookStdin) => void;
   runBatch?: (o: CheckBatchInput) => Promise<CheckBatchResult>;
   analyzers?: readonly Analyzer[];
   sonarjsWorker?: SonarjsWorker;
@@ -1582,7 +1580,6 @@ export async function runCheck(
   if (hookFormat !== null) {
     const rawStdin = await (deps.readStdin ?? (() => readHookStdin()))();
     hookStdin = parseHookStdin(rawStdin);
-    deps.onHookStdin?.(hookStdin);
     effectiveCwd = resolveHookCwd(io.cwd, hookStdin.cwd, flags.files);
   }
 
