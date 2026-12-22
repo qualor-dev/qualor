@@ -1052,6 +1052,19 @@ describe('mergeHookConfig', () => {
     });
   });
 
+  it('keeps a timeout that a GitHub Copilot entry sets under its other name', () => {
+    const ours = { type: 'command', command: 'qualor check --format claude-hook', timeout: 90 };
+    const merged = mergeHookConfig(
+      'copilot',
+      JSON.stringify({ version: 1, hooks: { Stop: [ours] } }),
+      { base: 'main' },
+    );
+    expect(JSON.parse(merged.json)).toEqual({
+      version: 1,
+      hooks: { Stop: [{ ...ours, command: 'qualor check --format claude-hook --base main' }] },
+    });
+  });
+
   it.each([
     ['codex', '{"hooks": []}', '.codex/hooks.json'],
     ['codex', '{"hooks": {"Stop": {}}}', '.codex/hooks.json'],

@@ -522,10 +522,13 @@ function updateHook(item: unknown, hook: QualorHook): HookUpdate {
   if (!isPlainObject(item) || item['type'] !== 'command') return { matched: false };
   if (!isQualorHookCommand(item['command'], hook.format)) return { matched: false };
   if (item['command'] === hook.command) return { matched: true, changed: false, entry: item };
+  // Copilot takes `timeout` as another name for `timeoutSec`.
+  const hasTimeout =
+    typeof item[hook.timeoutKey] === 'number' || typeof item['timeout'] === 'number';
   const entry = {
     ...item,
     command: hook.command,
-    ...(typeof item[hook.timeoutKey] !== 'number' && { [hook.timeoutKey]: HOOK_TIMEOUT_SECONDS }),
+    ...(!hasTimeout && { [hook.timeoutKey]: HOOK_TIMEOUT_SECONDS }),
   };
   return { matched: true, changed: true, entry };
 }
