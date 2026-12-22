@@ -168,7 +168,7 @@ describe('Claude Code plugin, marketplace, and OpenHands configs', () => {
 
     expect(marketplace.name).toBe('qualor');
     expect(typeof marketplace.description).toBe('string');
-    expect((marketplace.description ?? '').length).toBeGreaterThan(20);
+    expect(marketplace.description).toMatch(/Claude Code.*Codex.*GitHub Copilot/);
     expect(marketplace.version).toBe(cliPkg.version);
     expect(marketplace.owner).toEqual({
       name: 'Qualor',
@@ -179,7 +179,7 @@ describe('Claude Code plugin, marketplace, and OpenHands configs', () => {
     expect(first).toBeDefined();
     expect(first?.name).toBe('qualor');
     expect(first?.category).toBe('development');
-    expect(first?.description.length).toBeGreaterThan(20);
+    expect(first?.description).toMatch(/Claude Code.*Codex.*GitHub Copilot/);
     expect(first?.source).toBe('./integrations/claude-plugin');
 
     const resolvedSource = path.resolve(REPO_ROOT, first?.source ?? '');
@@ -203,7 +203,7 @@ describe('Claude Code plugin, marketplace, and OpenHands configs', () => {
     expect(plugin.name).toBe('qualor');
     expect(plugin.version).toBe(cliPkg.version);
     expect(plugin.license).toBe('MIT');
-    expect(plugin.description.length).toBeGreaterThan(20);
+    expect(plugin.description).toMatch(/Claude Code.*Codex.*GitHub Copilot/);
     expect(plugin.author.name).toBe('Qualor');
     expect(plugin.repository).toBe('https://github.com/qualor-dev/qualor');
     expect(Array.isArray(plugin.keywords)).toBe(true);

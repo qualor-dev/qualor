@@ -37,8 +37,10 @@ export interface EnginesInstallFlags {
   caFile?: string;
 }
 
+export type HookAgent = 'claude' | 'codex' | 'copilot' | 'openhands';
+
 export interface HookInitFlags {
-  agent: 'claude' | 'openhands';
+  agent: HookAgent;
   dir?: string;
   base?: string;
   offline: boolean;

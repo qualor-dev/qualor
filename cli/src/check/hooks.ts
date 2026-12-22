@@ -22,7 +22,7 @@ import type { CliIO } from '../io';
 import type { Logger } from '../log';
 import { caBundle, readCaFile } from '../server/http';
 import { discoverEngines } from './engines';
-import type { CheckFinding, HookInitFlags, HookStdin, LoopState } from './types';
+import type { CheckFinding, HookAgent, HookInitFlags, HookStdin, LoopState } from './types';
 
 const SESSIONLESS_TTL_MS = 15 * 60 * 1000;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -494,58 +494,77 @@ function validateBaseRef(base: string): string {
   return base;
 }
 
-function isQualorHookCommand(
-  command: unknown,
-  formatFlag: 'claude-hook' | 'openhands-hook',
-): boolean {
+type HookFormatFlag = 'claude-hook' | 'openhands-hook';
+
+const HOOK_AGENTS: Record<HookAgent, { label: string; file: string; format: HookFormatFlag }> = {
+  claude: { label: 'Claude Code', file: '.claude/settings.json', format: 'claude-hook' },
+  codex: { label: 'Codex', file: '.codex/hooks.json', format: 'claude-hook' },
+  copilot: { label: 'GitHub Copilot', file: '.github/hooks/qualor.json', format: 'claude-hook' },
+  openhands: { label: 'OpenHands', file: '.openhands/hooks.json', format: 'openhands-hook' },
+};
+
+function isQualorHookCommand(command: unknown, formatFlag: HookFormatFlag): boolean {
   if (typeof command !== 'string') return false;
   const trimmed = command.trim();
   if (!/^qualor(?:\.exe)?\s+check\b/.test(trimmed)) return false;
   return new RegExp(`(?:^|\\s)--format(?:=|\\s+)${formatFlag}(?:\\s|$)`).test(trimmed);
 }
 
-function updateQualorHookInEntry(
-  entry: unknown,
-  formatFlag: 'claude-hook' | 'openhands-hook',
-  command: string,
-): { matched: false } | { matched: true; changed: boolean; entry: unknown } {
-  if (!isPlainObject(entry) || !Array.isArray(entry['hooks'])) return { matched: false };
-  const hooksList = [...entry['hooks']];
-  for (let j = 0; j < hooksList.length; j++) {
-    const item = hooksList[j];
-    if (!isPlainObject(item) || item['type'] !== 'command') continue;
-    if (!isQualorHookCommand(item['command'], formatFlag)) continue;
-    if (item['command'] === command) return { matched: true, changed: false, entry };
-    hooksList[j] = {
-      ...item,
-      command,
-      ...(typeof item['timeout'] !== 'number' && { timeout: HOOK_TIMEOUT_SECONDS }),
-    };
-    return { matched: true, changed: true, entry: { ...entry, hooks: hooksList } };
+interface QualorHook {
+  format: HookFormatFlag;
+  command: string;
+  timeoutKey: 'timeout' | 'timeoutSec';
+}
+
+type HookUpdate = { matched: false } | { matched: true; changed: boolean; entry: unknown };
+
+function updateHook(item: unknown, hook: QualorHook): HookUpdate {
+  if (!isPlainObject(item) || item['type'] !== 'command') return { matched: false };
+  if (!isQualorHookCommand(item['command'], hook.format)) return { matched: false };
+  if (item['command'] === hook.command) return { matched: true, changed: false, entry: item };
+  const entry = {
+    ...item,
+    command: hook.command,
+    ...(typeof item[hook.timeoutKey] !== 'number' && { [hook.timeoutKey]: HOOK_TIMEOUT_SECONDS }),
+  };
+  return { matched: true, changed: true, entry };
+}
+
+/** Every agent but GitHub Copilot keeps its hooks in groups: `{"hooks": [...]}`. */
+function updateHookInGroup(group: unknown, hook: QualorHook): HookUpdate {
+  if (!isPlainObject(group) || !Array.isArray(group['hooks'])) return { matched: false };
+  const merged = replaceFirstHook(group['hooks'], (item) => updateHook(item, hook));
+  if (merged === null) return { matched: false };
+  return { matched: true, changed: merged.changed, entry: { ...group, hooks: merged.entries } };
+}
+
+function replaceFirstHook(
+  entries: readonly unknown[],
+  update: (entry: unknown) => HookUpdate,
+): { entries: unknown[]; changed: boolean } | null {
+  for (const [i, entry] of entries.entries()) {
+    const updated = update(entry);
+    if (!updated.matched) continue;
+    return { entries: entries.with(i, updated.entry), changed: updated.changed };
   }
-  return { matched: false };
+  return null;
 }
 
 function mergeHookEntries(
+  agent: HookAgent,
   entries: readonly unknown[],
-  agent: 'claude' | 'openhands',
   command: string,
 ): { entries: unknown[]; changed: boolean } {
-  const formatFlag = agent === 'claude' ? 'claude-hook' : 'openhands-hook';
-  const nextEntries = [...entries];
+  const flat = agent === 'copilot';
+  const timeoutKey = flat ? 'timeoutSec' : 'timeout';
+  const hook: QualorHook = { format: HOOK_AGENTS[agent].format, command, timeoutKey };
+  const update = flat ? updateHook : updateHookInGroup;
+  const merged = replaceFirstHook(entries, (entry) => update(entry, hook));
+  if (merged !== null) return merged;
 
-  for (let i = 0; i < nextEntries.length; i++) {
-    const updated = updateQualorHookInEntry(nextEntries[i], formatFlag, command);
-    if (!updated.matched) continue;
-    if (updated.changed) nextEntries[i] = updated.entry;
-    return { entries: nextEntries, changed: updated.changed };
-  }
-
-  const hookItem = { type: 'command', command, timeout: HOOK_TIMEOUT_SECONDS };
-  nextEntries.push(
-    agent === 'claude' ? { hooks: [hookItem] } : { matcher: '*', hooks: [hookItem] },
-  );
-  return { entries: nextEntries, changed: true };
+  const item = { type: 'command', command, [timeoutKey]: HOOK_TIMEOUT_SECONDS };
+  const group = agent === 'openhands' ? { matcher: '*', hooks: [item] } : { hooks: [item] };
+  return { entries: [...entries, flat ? item : group], changed: true };
 }
 
 function parseExistingHookRoot(existingJson: string | null): Record<string, unknown> {
@@ -565,64 +584,84 @@ function parseExistingHookRoot(existingJson: string | null): Record<string, unkn
   return { ...parsed };
 }
 
-function mergeClaudeHookConfig(
-  rootObj: Record<string, unknown>,
-  existingJson: string | null,
-  command: string,
-): { json: string; changed: boolean } {
-  const existingHooks = rootObj['hooks'];
-  if (existingHooks !== undefined && !isPlainObject(existingHooks)) {
-    throw new CliError(
-      EXIT.USAGE,
-      'existing "hooks" field in .claude/settings.json must be an object',
-    );
-  }
-  const hooksObj = isPlainObject(existingHooks) ? { ...existingHooks } : {};
-  const existingStop = hooksObj['Stop'];
-  if (existingStop !== undefined && !Array.isArray(existingStop)) {
-    throw new CliError(
-      EXIT.USAGE,
-      'existing "hooks.Stop" field in .claude/settings.json must be an array',
-    );
-  }
-  const merged = mergeHookEntries(
-    Array.isArray(existingStop) ? existingStop : [],
-    'claude',
-    command,
-  );
-  if (!merged.changed && existingJson !== null) return { json: existingJson, changed: false };
-  hooksObj['Stop'] = merged.entries;
-  rootObj['hooks'] = hooksObj;
-  return { json: `${JSON.stringify(rootObj, null, 2)}\n`, changed: true };
+/** The entries of one event; `field` is its path in the file, for the error. */
+function stopEntries(value: unknown, field: string, file: string): readonly unknown[] {
+  if (value === undefined) return [];
+  if (Array.isArray(value)) return value;
+  throw new CliError(EXIT.USAGE, `existing "${field}" field in ${file} must be an array`);
 }
 
 export function mergeHookConfig(
-  agent: 'claude' | 'openhands',
+  agent: HookAgent,
   existingJson: string | null,
   o?: { base?: string },
 ): { json: string; changed: boolean } {
-  const formatFlag = agent === 'claude' ? 'claude-hook' : 'openhands-hook';
+  const { file, format } = HOOK_AGENTS[agent];
   const basePart = o?.base !== undefined ? ` --base ${validateBaseRef(o.base)}` : '';
-  const command = `qualor check --format ${formatFlag}${basePart}`;
-  const rootObj = parseExistingHookRoot(existingJson);
+  const command = `qualor check --format ${format}${basePart}`;
+  const existing = parseExistingHookRoot(existingJson);
+  const result = (
+    merged: { entries: unknown[]; changed: boolean },
+    root: Record<string, unknown>,
+  ): { json: string; changed: boolean } =>
+    !merged.changed && existingJson !== null
+      ? { json: existingJson, changed: false }
+      : { json: `${JSON.stringify(root, null, 2)}\n`, changed: true };
 
-  if (agent === 'claude') return mergeClaudeHookConfig(rootObj, existingJson, command);
-
-  const existingStop = rootObj['stop'];
-  if (existingStop !== undefined && !Array.isArray(existingStop)) {
-    throw new CliError(
-      EXIT.USAGE,
-      'existing "stop" field in .openhands/hooks.json must be an array',
-    );
+  if (agent === 'openhands') {
+    const merged = mergeHookEntries(agent, stopEntries(existing['stop'], 'stop', file), command);
+    return result(merged, { ...existing, stop: merged.entries });
   }
-  const merged = mergeHookEntries(
-    Array.isArray(existingStop) ? existingStop : [],
-    'openhands',
-    command,
+
+  if (agent === 'copilot' && existing['version'] !== undefined && existing['version'] !== 1) {
+    throw new CliError(EXIT.USAGE, `existing "version" field in ${file} must be 1`);
+  }
+  const hooks = existing['hooks'] ?? {};
+  if (!isPlainObject(hooks)) {
+    throw new CliError(EXIT.USAGE, `existing "hooks" field in ${file} must be an object`);
+  }
+  const merged = mergeHookEntries(agent, stopEntries(hooks['Stop'], 'hooks.Stop', file), command);
+  return result(merged, {
+    ...(agent === 'copilot' && { version: 1 }),
+    ...existing,
+    hooks: { ...hooks, Stop: merged.entries },
+  });
+}
+
+/** Copilot CLI and VS Code also run the hooks of `.claude/settings.json`. */
+function claudeSettingsRunQualor(targetDir: string): boolean {
+  try {
+    const settings = readExistingHookFile(path.join(targetDir, HOOK_AGENTS.claude.file));
+    return settings !== null && holdsQualorStopHook(parseExistingHookRoot(settings));
+  } catch {
+    return false;
+  }
+}
+
+function holdsQualorStopHook(root: Record<string, unknown>): boolean {
+  const hooks = root['hooks'];
+  const groups = isPlainObject(hooks) ? hooks['Stop'] : undefined;
+  return (
+    Array.isArray(groups) &&
+    groups.some(
+      (group) =>
+        isPlainObject(group) &&
+        Array.isArray(group['hooks']) &&
+        group['hooks'].some(
+          (item) => isPlainObject(item) && isQualorHookCommand(item['command'], 'claude-hook'),
+        ),
+    )
   );
-  if (!merged.changed && existingJson !== null) return { json: existingJson, changed: false };
-  rootObj['stop'] = merged.entries;
-  return { json: `${JSON.stringify(rootObj, null, 2)}\n`, changed: true };
+}
+
+function hookInitHint(agent: HookAgent, targetDir: string): string {
+  if (agent === 'codex') {
+    return 'Open Codex in this repository, run /hooks and trust the hook. Codex skips it until then.\n';
+  }
+  if (agent === 'copilot' && claudeSettingsRunQualor(targetDir)) {
+    return 'Copilot CLI and VS Code already run the Qualor hook in .claude/settings.json. The new file adds the Copilot cloud agent.\n';
+  }
+  return '';
 }
 
 function readExistingHookFile(configPath: string): string | null {
@@ -682,10 +721,8 @@ export async function runHookInit(
     flags.dir !== undefined ? path.resolve(io.cwd, flags.dir) : path.resolve(io.cwd);
   assertHookTargetDir(targetDir);
 
-  const configPath =
-    flags.agent === 'claude'
-      ? path.join(targetDir, '.claude', 'settings.json')
-      : path.join(targetDir, '.openhands', 'hooks.json');
+  const { label, file } = HOOK_AGENTS[flags.agent];
+  const configPath = path.join(targetDir, file);
   const existingJson = readExistingHookFile(configPath);
   const merged = mergeHookConfig(
     flags.agent,
@@ -696,11 +733,10 @@ export async function runHookInit(
   if (merged.changed) writeFileAtomically(configPath, merged.json, 0o644);
   if (!flags.offline) await warmHookEngines(targetDir, io, log, deps);
 
-  const agentLabel = flags.agent === 'claude' ? 'Claude Code' : 'OpenHands';
   io.stdout(
     merged.changed
-      ? `Configured Qualor ${agentLabel} Stop hook in ${configPath}\n`
-      : `Qualor ${agentLabel} Stop hook is already configured in ${configPath}\n`,
+      ? `Configured Qualor ${label} Stop hook in ${configPath}\n${hookInitHint(flags.agent, targetDir)}`
+      : `Qualor ${label} Stop hook is already configured in ${configPath}\n`,
   );
   return EXIT.OK;
 }

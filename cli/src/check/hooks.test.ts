@@ -969,6 +969,107 @@ describe('mergeHookConfig', () => {
     );
   });
 
+  it('creates a fresh Codex config, and keeps what an existing one holds', () => {
+    expect(JSON.parse(mergeHookConfig('codex', null).json)).toEqual({
+      hooks: {
+        Stop: [
+          {
+            hooks: [
+              { type: 'command', command: 'qualor check --format claude-hook', timeout: 180 },
+            ],
+          },
+        ],
+      },
+    });
+
+    const start = [{ hooks: [{ type: 'command', command: 'echo start' }] }];
+    const custom = { hooks: [{ type: 'command', command: 'echo stop' }] };
+    const merged = mergeHookConfig(
+      'codex',
+      JSON.stringify({ hooks: { SessionStart: start, Stop: [custom] } }),
+      { base: 'origin/main' },
+    );
+    expect(merged.changed).toBe(true);
+    expect(JSON.parse(merged.json)).toEqual({
+      hooks: {
+        SessionStart: start,
+        Stop: [
+          custom,
+          {
+            hooks: [
+              {
+                type: 'command',
+                command: 'qualor check --format claude-hook --base origin/main',
+                timeout: 180,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(mergeHookConfig('codex', merged.json, { base: 'origin/main' })).toEqual({
+      json: merged.json,
+      changed: false,
+    });
+  });
+
+  it('creates a fresh GitHub Copilot config with flat entries', () => {
+    const fresh = mergeHookConfig('copilot', null);
+    expect(fresh.changed).toBe(true);
+    expect(JSON.parse(fresh.json)).toEqual({
+      version: 1,
+      hooks: {
+        Stop: [{ type: 'command', command: 'qualor check --format claude-hook', timeoutSec: 180 }],
+      },
+    });
+    expect(mergeHookConfig('copilot', fresh.json)).toEqual({ json: fresh.json, changed: false });
+  });
+
+  it('updates only its own command in an existing GitHub Copilot config', () => {
+    const start = [{ type: 'command', command: 'echo start' }];
+    const custom = { type: 'command', command: 'echo stop' };
+    const ours = {
+      type: 'command',
+      command: 'qualor check --format claude-hook',
+      timeoutSec: 60,
+      env: { QUALOR_LOG_LEVEL: 'info' },
+    };
+    const merged = mergeHookConfig(
+      'copilot',
+      JSON.stringify({ version: 1, hooks: { sessionStart: start, Stop: [custom, ours] } }),
+      { base: 'origin/main' },
+    );
+    expect(merged.changed).toBe(true);
+    expect(JSON.parse(merged.json)).toEqual({
+      version: 1,
+      hooks: {
+        sessionStart: start,
+        Stop: [
+          custom,
+          { ...ours, command: 'qualor check --format claude-hook --base origin/main' },
+        ],
+      },
+    });
+  });
+
+  it.each([
+    ['codex', '{"hooks": []}', '.codex/hooks.json'],
+    ['codex', '{"hooks": {"Stop": {}}}', '.codex/hooks.json'],
+    ['copilot', '{"version": 2, "hooks": {}}', '.github/hooks/qualor.json'],
+    ['copilot', '{"version": 1, "hooks": []}', '.github/hooks/qualor.json'],
+    ['copilot', '{"version": 1, "hooks": {"Stop": {}}}', '.github/hooks/qualor.json'],
+  ] as const)('names the %s file it cannot extend: %s', (agent, existing, file) => {
+    let caught: unknown;
+    try {
+      mergeHookConfig(agent, existing);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(CliError);
+    expect((caught as CliError).exitCode).toBe(EXIT.USAGE);
+    expect((caught as CliError).message).toContain(file);
+  });
+
   it('throws CliError(EXIT.USAGE) on malformed JSON or invalid hook container types', () => {
     for (const bad of ['{broken', '', '[]', '"text"', '{"hooks": []}', '{"hooks": {"Stop": {}}}']) {
       let caught: unknown;
@@ -1091,6 +1192,49 @@ describe('runHookInit', () => {
 
     if (process.platform !== 'win32') {
       chmodSync(hooksPath, 0o644);
+    }
+  });
+
+  it('writes .codex/hooks.json and says that Codex needs the hook trusted', async () => {
+    const dir = tmp();
+    const first = captureIO({ cwd: dir, env: {} });
+    await runHookInit({ agent: 'codex', offline: true }, first.io, silentLogger);
+    const file = path.join(dir, '.codex', 'hooks.json');
+    expect(readFileSync(file, 'utf8')).toBe(mergeHookConfig('codex', null).json);
+    expect(first.stdout()).toBe(
+      `Configured Qualor Codex Stop hook in ${file}\n` +
+        'Open Codex in this repository, run /hooks and trust the hook. Codex skips it until then.\n',
+    );
+
+    const second = captureIO({ cwd: dir, env: {} });
+    await runHookInit({ agent: 'codex', offline: true }, second.io, silentLogger);
+    expect(second.stdout()).toBe(`Qualor Codex Stop hook is already configured in ${file}\n`);
+  });
+
+  it('writes .github/hooks/qualor.json and says what it adds to .claude/settings.json', async () => {
+    const plain = tmp();
+    const alone = captureIO({ cwd: plain, env: {} });
+    await runHookInit({ agent: 'copilot', offline: true }, alone.io, silentLogger);
+    const file = path.join(plain, '.github', 'hooks', 'qualor.json');
+    expect(readFileSync(file, 'utf8')).toBe(mergeHookConfig('copilot', null).json);
+    expect(alone.stdout()).toBe(`Configured Qualor GitHub Copilot Stop hook in ${file}\n`);
+
+    const withClaude = tmp();
+    writeTree(withClaude, { '.claude/settings.json': mergeHookConfig('claude', null).json });
+    const both = captureIO({ cwd: withClaude, env: {} });
+    await runHookInit({ agent: 'copilot', offline: true }, both.io, silentLogger);
+    expect(both.stdout()).toContain(
+      '\nCopilot CLI and VS Code already run the Qualor hook in .claude/settings.json. The new file adds the Copilot cloud agent.\n',
+    );
+
+    for (const settings of ['{not json', '{"hooks":{"Stop":[{"hooks":[]}]}}']) {
+      const dir = tmp();
+      writeTree(dir, { '.claude/settings.json': settings });
+      const other = captureIO({ cwd: dir, env: {} });
+      expect(await runHookInit({ agent: 'copilot', offline: true }, other.io, silentLogger)).toBe(
+        EXIT.OK,
+      );
+      expect(other.stdout()).not.toContain('already run');
     }
   });
 
