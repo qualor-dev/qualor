@@ -28,6 +28,11 @@ export type ForgejoRepository = z.infer<typeof repository>;
 
 const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const branchInfo = z.looseObject({ ref: z.string(), sha });
+/** Forgejo answers an empty `base.sha` once the base branch is deleted: read as null. */
+const baseInfo = z.looseObject({
+  ref: z.string(),
+  sha: z.union([sha, z.literal('').transform(() => null)]),
+});
 
 /** `state` is `open` or `closed`; `merged` tells a closed pull request that was merged. */
 const pullRequest = z.looseObject({
@@ -39,7 +44,7 @@ const pullRequest = z.looseObject({
   draft: z.boolean().catch(false),
   html_url: z.string(),
   head: branchInfo,
-  base: branchInfo,
+  base: baseInfo,
 });
 export type ForgejoPullRequest = z.infer<typeof pullRequest>;
 
@@ -78,12 +83,13 @@ const review = z.looseObject({
 export type ForgejoReview = z.infer<typeof review>;
 
 /**
- * A comment of a review on a line. `position` is the line's number in the file at `commit_id`
- * (Forgejo stores a line of the old side as a negative number and answers its absolute value, so
- * Qualor, which comments only on the new side, treats it as the new line); 0 when Forgejo has no
- * line for it any more. Forgejo 17 answers `original_position` 0 and `original_commit_id` empty
- * even for a comment a later commit made outdated: a comment is outdated when its `commit_id` is
- * not the pull request's head.
+ * A comment of a review on a line. `commit_id` and `position` are not the ones Qualor sent: Forgejo
+ * stores what `git blame` answers for the line, that is the commit that last wrote it and the
+ * line's number in the file at that commit. A comment made on the head of a pull request with more
+ * than one commit may so name an earlier commit and another line, and a `commit_id` that is not the
+ * head does not mean that the comment is outdated. Forgejo 17 answers nothing else to tell it by:
+ * `original_position` is 0 and `original_commit_id` is empty. So Qualor must find its own comments
+ * by the marker in their body, never by their commit or line.
  */
 const reviewComment = z.looseObject({
   id: z.number().int(),

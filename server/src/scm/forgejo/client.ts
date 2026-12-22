@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { outboundRequest, type OutboundResult, type Resolver } from '../../http/outbound';
 import { VERSION } from '../../index';
 import { namedRequest, ScmError, type Paged } from '../provider';
@@ -9,7 +9,6 @@ import {
   FORGEJO_TEXT,
   forgejoMessage,
   forgejoRoute,
-  hasNextPage,
   totalCount,
   transportError,
   type ForgejoMethod,
@@ -285,23 +284,32 @@ export class ForgejoClient {
     return parsed.data;
   }
 
-  /** A list read page by page while the `Link` header names a next one, at most `maxPages`. */
-  private async pages<T>(path: string, schema: z.ZodType<T>, maxPages: number): Promise<Paged<T>> {
-    const items: T[] = [];
+  /**
+   * A list read page by page, at most `maxPages`. Forgejo 17 sends no `Link` header with the lists
+   * Qualor reads: `X-Total-Count` says how many items there are in all, and the list ends once that
+   * many are read. Without that header, a page of any other length than asked for is the last.
+   * Forgejo may ignore `page` and answer the whole list each time (the issue comments), so an item
+   * is kept once, by id, and a page that brings nothing new ends the reading: the list is then
+   * complete only if no larger total was announced.
+   */
+  private async pages<T extends { id: number }>(
+    path: string,
+    read: (answer: { json: unknown; route: string }) => T[],
+    maxPages: number,
+  ): Promise<Paged<T>> {
+    const items = new Map<number, T>();
     for (let page = 1; page <= maxPages; page++) {
-      const separator = path.includes('?') ? '&' : '?';
-      const answer = await this.call(
-        'GET',
-        `${path}${separator}limit=${FORGEJO_PAGE_SIZE}&page=${page}`,
-      );
-      const listed = this.parse(z.array(schema), answer);
-      items.push(...listed);
-      const next = hasNextPage(answer.headers);
-      // An unreadable Link header is never "the last page": the list is then incomplete.
-      if (next === null) return { items, complete: false };
-      if (!next || listed.length === 0) return { items, complete: true };
+      const answer = await this.call('GET', `${path}?limit=${FORGEJO_PAGE_SIZE}&page=${page}`);
+      const listed = read(answer);
+      const before = items.size;
+      for (const item of listed) if (!items.has(item.id)) items.set(item.id, item);
+      const total = totalCount(answer.headers);
+      const complete = total === null ? listed.length !== FORGEJO_PAGE_SIZE : items.size >= total;
+      if (complete || items.size === before) {
+        return { items: [...items.values()], complete: complete || total === null };
+      }
     }
-    return { items, complete: false };
+    return { items: [...items.values()], complete: false };
   }
 
   currentUser(): Promise<ForgejoUser> {
@@ -333,13 +341,20 @@ export class ForgejoClient {
     }
   }
 
-  /** The pull request's issue comments (the conversation, not the review comments). */
+  /**
+   * The pull request's issue comments (the conversation, not the review comments). Forgejo 17 does
+   * not page them: its first answer holds them all.
+   */
   async issueComments(
     repo: ForgejoRepoRef,
     number: string,
     maxPages: number,
   ): Promise<Paged<ForgejoComment>> {
-    return this.pages(this.commentsPath(repo, number), FORGEJO_SHAPES.comment, maxPages);
+    return this.pages(
+      this.commentsPath(repo, number),
+      (answer) => this.parse(FORGEJO_SHAPES.comments, answer),
+      maxPages,
+    );
   }
 
   async createIssueComment(
@@ -364,10 +379,8 @@ export class ForgejoClient {
 
   /**
    * The newest status of each context of a commit (`GET …/commits/{sha}/status`, Forgejo's
-   * combined status), which holds one row per context however many Qualor posted. Forgejo pages it
-   * with `limit` and `page` but sends no `Link` header: `X-Total-Count` says how many there are in
-   * all (the body's `total_count` is the length of the page). Without that header, a page shorter
-   * than asked for is the last.
+   * combined status), which holds one row per context however many Qualor posted. The body's
+   * `total_count` is the length of the page, so only the header tells how many there are.
    */
   async latestStatuses(
     repo: ForgejoRepoRef,
@@ -375,22 +388,11 @@ export class ForgejoClient {
     maxPages: number,
   ): Promise<Paged<ForgejoCommitStatus>> {
     this.checkRevision(revision);
-    const items: ForgejoCommitStatus[] = [];
-    for (let page = 1; page <= maxPages; page++) {
-      const answer = await this.call(
-        'GET',
-        `${this.repoPath(repo)}/commits/${revision}/status?limit=${FORGEJO_PAGE_SIZE}&page=${page}`,
-      );
-      const statuses = this.parse(FORGEJO_SHAPES.combinedStatus, answer).statuses ?? [];
-      items.push(...statuses);
-      const total = totalCount(answer.headers);
-      const last =
-        total === null
-          ? statuses.length < FORGEJO_PAGE_SIZE
-          : items.length >= total || statuses.length === 0;
-      if (last) return { items, complete: true };
-    }
-    return { items, complete: false };
+    return this.pages(
+      `${this.repoPath(repo)}/commits/${revision}/status`,
+      (answer) => this.parse(FORGEJO_SHAPES.combinedStatus, answer).statuses ?? [],
+      maxPages,
+    );
   }
 
   /** Posts a commit status: Forgejo adds a row for every post, so callers read before they write. */
@@ -409,26 +411,31 @@ export class ForgejoClient {
     return this.parse(FORGEJO_SHAPES.commitStatus, answer);
   }
 
+  /** The pull request's reviews, the oldest first. */
   async reviews(
     repo: ForgejoRepoRef,
     number: string,
     maxPages: number,
   ): Promise<Paged<ForgejoReview>> {
-    return this.pages(`${this.pullPath(repo, number)}/reviews`, FORGEJO_SHAPES.review, maxPages);
+    return this.pages(
+      `${this.pullPath(repo, number)}/reviews`,
+      (answer) => this.parse(FORGEJO_SHAPES.reviews, answer),
+      maxPages,
+    );
   }
 
+  /**
+   * All the comments of a review, in one request: Forgejo 17 reads no paging parameter there and
+   * sends neither `X-Total-Count` nor `Link`.
+   */
   async reviewComments(
     repo: ForgejoRepoRef,
     number: string,
     reviewId: number,
-    maxPages: number,
-  ): Promise<Paged<ForgejoReviewComment>> {
+  ): Promise<ForgejoReviewComment[]> {
     this.checkId(reviewId);
-    return this.pages(
-      `${this.pullPath(repo, number)}/reviews/${reviewId}/comments`,
-      FORGEJO_SHAPES.reviewComment,
-      maxPages,
-    );
+    const path = `${this.pullPath(repo, number)}/reviews/${reviewId}/comments`;
+    return this.parse(FORGEJO_SHAPES.reviewComments, await this.call('GET', path));
   }
 
   /**
@@ -437,6 +444,13 @@ export class ForgejoClient {
    * (`review.placeable`). Forgejo 17 does not check a position: it answers 200 for a line that is
    * not in the diff, or past the end of the file, and 500 for line 0. So the lines are checked
    * here, and any error Forgejo answers is an error, never a refused position.
+   *
+   * Forgejo does not create a review in one transaction: it writes each comment into a pending
+   * review of the token user, then submits it. So:
+   * - after an error or a timeout, part of the comments may be there already, and sending the same
+   *   review again may write them twice: read the reviews back before a retry;
+   * - a review the token user had left pending is taken over and published with this one, so the
+   *   token should be of an account that only Qualor uses.
    */
   async createReview(
     repo: ForgejoRepoRef,

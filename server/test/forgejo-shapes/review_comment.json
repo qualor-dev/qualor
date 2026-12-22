@@ -1,6 +1,6 @@
 {
-  "id": 2,
-  "body": "Note on line 3.",
+  "id": 14,
+  "body": "Note on a line of the first commit.",
   "user": {
     "id": 2,
     "login": "bob",
@@ -13,7 +13,7 @@
     "language": "",
     "is_admin": false,
     "last_login": "1970-01-01T00:00:00Z",
-    "created": "2026-12-21T14:18:24Z",
+    "created": "2026-12-22T15:47:17Z",
     "restricted": false,
     "active": true,
     "prohibit_login": false,
@@ -28,16 +28,16 @@
     "username": "bob"
   },
   "resolver": null,
-  "pull_request_review_id": 1,
-  "created_at": "2026-12-21T14:18:33Z",
-  "updated_at": "2026-12-21T14:18:33Z",
+  "pull_request_review_id": 6,
+  "created_at": "2026-12-22T15:47:38Z",
+  "updated_at": "2026-12-22T15:47:38Z",
   "path": "src/app.txt",
-  "commit_id": "48eb9ec35028aa17d95e35256331f687b6ed22ab",
+  "commit_id": "187eee19b8d9d33b899e47d1970e3238e7f02b08",
   "original_commit_id": "",
-  "diff_hunk": "@@ -0,0 +1,10 @@\n+line 1\n+line 2\n+line 3",
-  "position": 3,
+  "diff_hunk": "@@ -0,0 +3,4 @@\n+line 3 changed\n+line 4\n+line 6\n+line 7",
+  "position": 7,
   "original_position": 0,
   "extra_lines_count": 0,
-  "html_url": "https://forgejo.example/alice/demo/pulls/1#issuecomment-2",
+  "html_url": "https://forgejo.example/alice/demo/pulls/1#issuecomment-14",
   "pull_request_url": "https://forgejo.example/alice/demo/pulls/1"
 }

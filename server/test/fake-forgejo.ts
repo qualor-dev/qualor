@@ -17,7 +17,12 @@ import { fileURLToPath } from 'node:url';
  *   `X-Total-Count` header and no `Link` header, and its `total_count` is the length of the page;
  * - a review comment is placed on any positive `new_position`, whether or not that line is in the
  *   diff (200), and a `new_position` of 0 is answered 500 with an empty message;
- * - other lists answer with `Link: rel="next"` while a next page exists.
+ * - a review comment is stored at the commit and line `git blame` answers for its line
+ *   ({@link FakePull.blame}), not at the ones sent;
+ * - the reviews are paged by `limit` and `page`, the oldest first, with `X-Total-Count`;
+ * - the issue comments are not paged: every page holds them all, with `X-Total-Count`;
+ * - the comments of a review are not paged either, and come without `X-Total-Count`;
+ * - none of these lists has a `Link` header.
  */
 
 const SHAPES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'forgejo-shapes');
@@ -32,7 +37,13 @@ export interface FakePull {
   title?: string;
   state?: 'open' | 'closed';
   headSha: string;
+  /** Empty once the base branch is deleted, as Forgejo answers it. */
   baseSha?: string;
+  /**
+   * The commit that last wrote a line of the head, and the line's number there, by `path:line`; a
+   * line it does not name was written by the commit a review is sent for, where it has that number.
+   */
+  blame?: Record<string, { commitId: string; line: number }>;
   /** The pull request's unified diff, as `GET …/pulls/{n}.diff` answers it. */
   diff: string;
 }
@@ -195,14 +206,13 @@ export async function createFakeForgejo(
     res.end(text);
   }
 
-  /** One page of `items`, `Link: rel="next"` while more follow. */
-  function paged<T>(res: ServerResponse, query: URLSearchParams, items: T[], url: string): void {
+  /** The page of `items` that `limit` (30 by default, 50 at most) and `page` ask for. */
+  function pageOf<T>(query: URLSearchParams, items: T[]): T[] {
     const limit = Math.min(Number(query.get('limit') ?? 30), 50);
     const page = Number(query.get('page') ?? 1);
-    const slice = items.slice((page - 1) * limit, page * limit);
-    const more = page * limit < items.length;
-    send(res, 200, slice, more ? { link: `<${url}?page=${page + 1}>; rel="next"` } : {});
+    return items.slice((page - 1) * limit, page * limit);
   }
+  const totalOf = (items: readonly unknown[]) => ({ 'x-total-count': String(items.length) });
 
   function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
     const parsed = new URL(req.url ?? '/', 'http://fake');
@@ -261,7 +271,7 @@ export async function createFakeForgejo(
       const number = Number(r[1]);
       if (method === 'GET') {
         const own = comments.filter((c) => c.repo === full && c.number === number);
-        return paged(res, parsed.searchParams, own.map(commentJson), `${url}${route}`);
+        return send(res, 200, own.map(commentJson), totalOf(own));
       }
       const c = { id: nextId++, repo: full, number, body: String(json['body']), userId: botId };
       comments.push(c);
@@ -278,11 +288,9 @@ export async function createFakeForgejo(
       const newest = new Map<string, FakeStatusRow>();
       for (const s of statuses) if (s.repo === full && s.sha === r[1]) newest.set(s.context, s);
       const rows = [...newest.values()].map(statusJson);
-      const limit = Math.min(Number(parsed.searchParams.get('limit') ?? 30), 50);
-      const page = Number(parsed.searchParams.get('page') ?? 1);
-      const slice = rows.slice((page - 1) * limit, page * limit);
+      const slice = pageOf(parsed.searchParams, rows);
       const combined = { ...combinedShape, sha: r[1], statuses: slice, total_count: slice.length };
-      return send(res, 200, combined, { 'x-total-count': String(rows.length) });
+      return send(res, 200, combined, totalOf(rows));
     }
     if ((r = /^\/statuses\/([0-9a-f]+)$/.exec(rest)) && method === 'POST') {
       const row = {
@@ -303,7 +311,7 @@ export async function createFakeForgejo(
       if (!pull) return send(res, 404, { message: 'not found' });
       if (method === 'GET') {
         const own = reviews.filter((x) => x.repo === full && x.number === number);
-        return paged(res, parsed.searchParams, own.map(reviewJson), `${url}${route}`);
+        return send(res, 200, pageOf(parsed.searchParams, own).map(reviewJson), totalOf(own));
       }
       const sent = (json['comments'] ?? []) as {
         path: string;
@@ -323,15 +331,16 @@ export async function createFakeForgejo(
         commentIds: [],
       };
       for (const c of sent) {
+        const blamed = pull.blame?.[`${c.path}:${c.new_position}`];
         const made = {
           id: nextId++,
           repo: full,
           number,
           reviewId: review.id,
           path: c.path,
-          position: c.new_position,
+          position: blamed?.line ?? c.new_position,
           body: c.body,
-          commitId: review.commitId,
+          commitId: blamed?.commitId ?? review.commitId,
           userId: botId,
         };
         reviewComments.push(made);
@@ -344,7 +353,7 @@ export async function createFakeForgejo(
       const own = reviewComments.filter(
         (c) => c.repo === full && c.number === Number(r![1]) && c.reviewId === Number(r![2]),
       );
-      return paged(res, parsed.searchParams, own.map(reviewCommentJson), `${url}${route}`);
+      return send(res, 200, own.map(reviewCommentJson));
     }
     return send(res, 404, { message: 'no such route in the fake' });
   }

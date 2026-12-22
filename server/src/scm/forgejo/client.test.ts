@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createFakeForgejo, forgejoShape, type FakeForgejo } from '../../../test/fake-forgejo';
 import { ScmError } from '../provider';
 import { ForgejoClient, MAX_FORGEJO_DIFF_BYTES, MAX_FORGEJO_RESPONSE_BYTES } from './client';
-import { FORGEJO_TEXT, forgejoMessage, MAX_LINK_HEADER_CHARS } from './errors';
+import { FORGEJO_TEXT, forgejoMessage } from './errors';
 import { FORGEJO_SHAPES } from './shapes';
 
 const SHAPES_DIR = path.resolve(
@@ -85,12 +85,34 @@ describe('Forgejo client against the fake Forgejo', () => {
     }
   });
 
+  it('reads a recorded comment at the commit and line that wrote its line', () => {
+    // Recorded on Forgejo 17.0.4, on a pull request of two commits. The note was sent for the head
+    // (b94021bb…), line 6; that line was written by the first commit, where it is line 7.
+    const comment = FORGEJO_SHAPES.reviewComment.parse(forgejoShape('review_comment'));
+    expect(comment).toMatchObject({
+      commit_id: '187eee19b8d9d33b899e47d1970e3238e7f02b08',
+      position: 7,
+      original_commit_id: '',
+      original_position: 0,
+    });
+  });
+
   it('ignores fields it does not name, and reads a missing flag as false', () => {
     const pull = { ...forgejoShape('pull_request'), extra: { a: 1 }, draft: undefined };
     delete (pull as Record<string, unknown>)['merged'];
     const parsed = FORGEJO_SHAPES.pullRequest.safeParse(pull);
     expect(parsed.success).toBe(true);
     expect(parsed.data).toMatchObject({ number: 1, merged: false, draft: false });
+  });
+
+  it('reads the empty base SHA of a deleted base branch as null, and still refuses an empty head', async () => {
+    fake.addPull('acme/payments', { number: 14, headSha: HEAD, baseSha: '', diff: DIFF });
+    const pull = await client().pullRequest(REPO, '14');
+    expect(pull).toMatchObject({ head: { sha: HEAD }, base: { sha: null } });
+    fake.addPull('acme/payments', { number: 15, headSha: '', diff: DIFF });
+    expect(await failure(client().pullRequest(REPO, '15'))).toMatchObject({ kind: 'bad_answer' });
+    fake.addPull('acme/payments', { number: 16, headSha: HEAD, baseSha: 'main', diff: DIFF });
+    expect(await failure(client().pullRequest(REPO, '16'))).toMatchObject({ kind: 'bad_answer' });
   });
 
   it('reads the token user', async () => {
@@ -181,18 +203,16 @@ describe('Forgejo client against the fake Forgejo', () => {
     expect(await client().pullRequestDiff(REPO, '13')).toBeNull();
   });
 
-  it('creates a comment, lists it over pages by the Link header, and edits it', async () => {
+  it('creates a comment, lists it with the others in one request, and edits it', async () => {
     const c = client();
     const first = await c.createIssueComment(REPO, '12', 'first');
     for (let n = 0; n < 60; n++) await c.createIssueComment(REPO, '12', `more ${n}`);
     fake.clearRequests();
     const all = await c.issueComments(REPO, '12', 5);
     expect(all.complete).toBe(true);
+    expect(new Set(all.items.map((x) => x.id)).size).toBe(61);
     expect(all.items).toHaveLength(61);
-    expect(fake.requests.map((r) => r.query)).toEqual(['limit=50&page=1', 'limit=50&page=2']);
-    const cut = await c.issueComments(REPO, '12', 1);
-    expect(cut).toMatchObject({ complete: false });
-    expect(cut.items).toHaveLength(50);
+    expect(fake.requests.map((r) => r.query)).toEqual(['limit=50&page=1']);
     const edited = await c.updateIssueComment(REPO, first.id, 'changed');
     expect(edited).toMatchObject({ id: first.id, body: 'changed' });
     expect(fake.comments.find((x) => x.id === first.id)?.body).toBe('changed');
@@ -252,10 +272,78 @@ describe('Forgejo client against the fake Forgejo', () => {
     });
     const listed = await c.reviews(REPO, '12', 2);
     expect(listed.items.map((r) => r.id)).toContain(review.id);
-    const comments = await c.reviewComments(REPO, '12', review.id, 2);
-    expect(comments.items.map((x) => [x.path, x.position, x.body])).toEqual([
+    const comments = await c.reviewComments(REPO, '12', review.id);
+    expect(comments.map((x) => [x.path, x.position, x.body])).toEqual([
       ['src/a.ts', 2, 'first'],
       ['src/a.ts', 3, 'second'],
+    ]);
+  });
+
+  it('reads more than 50 reviews page by page with X-Total-Count, the oldest first', async () => {
+    fake.addPull('acme/payments', { number: 17, headSha: HEAD, diff: DIFF });
+    const c = client();
+    for (let n = 0; n < 55; n++) {
+      await c.createReview(REPO, '17', {
+        commitId: HEAD,
+        body: `review ${n}`,
+        comments: [],
+        placeable: PLACEABLE,
+      });
+    }
+    fake.clearRequests();
+    const all = await c.reviews(REPO, '17', 3);
+    expect(all.complete).toBe(true);
+    expect(all.items.map((r) => r.body)).toEqual(
+      Array.from({ length: 55 }, (_, n) => `review ${n}`),
+    );
+    expect(fake.requests.map((r) => r.query)).toEqual(['limit=50&page=1', 'limit=50&page=2']);
+    const cut = await c.reviews(REPO, '17', 1);
+    expect(cut).toMatchObject({ complete: false });
+    expect(cut.items).toHaveLength(50);
+  });
+
+  it('reads all the comments of a review in one request', async () => {
+    const c = client();
+    const review = await c.createReview(REPO, '12', {
+      commitId: HEAD,
+      body: 'many',
+      comments: Array.from({ length: 55 }, (_, n) => ({
+        path: 'src/a.ts',
+        line: 2,
+        body: `note ${n}`,
+      })),
+      placeable: PLACEABLE,
+    });
+    if (review === 'position_rejected') throw new Error('line 2 is an added line');
+    fake.clearRequests();
+    const comments = await c.reviewComments(REPO, '12', review.id);
+    expect(comments.map((x) => x.body)).toEqual(Array.from({ length: 55 }, (_, n) => `note ${n}`));
+    expect(fake.requests.map((r) => r.query)).toEqual(['']);
+  });
+
+  it('reads a comment back at the commit and line that wrote its line, not at the ones sent', async () => {
+    const first = 'd'.repeat(40);
+    fake.addPull('acme/payments', {
+      number: 18,
+      headSha: HEAD,
+      diff: DIFF,
+      blame: { 'src/a.ts:3': { commitId: first, line: 7 } },
+    });
+    const c = client();
+    const review = await c.createReview(REPO, '18', {
+      commitId: HEAD,
+      body: 'marker',
+      comments: [
+        { path: 'src/a.ts', line: 2, body: 'written by the head' },
+        { path: 'src/a.ts', line: 3, body: 'written by the first commit' },
+      ],
+      placeable: PLACEABLE,
+    });
+    if (review === 'position_rejected') throw new Error('both lines are added ones');
+    const comments = await c.reviewComments(REPO, '18', review.id);
+    expect(comments.map((x) => [x.body, x.commit_id, x.position])).toEqual([
+      ['written by the head', HEAD, 2],
+      ['written by the first commit', first, 7],
     ]);
   });
 
@@ -348,11 +436,22 @@ describe('Forgejo client against the fake Forgejo', () => {
     });
   });
 
-  it('takes an unreadable Link header for an incomplete list, never for the last page', async () => {
-    const filler = '<https://forgejo.example/x>; rel="last", '.repeat(MAX_LINK_HEADER_CHARS / 32);
-    const link = `<https://forgejo.example/x?page=2>; rel="next", ${filler}<x>; rel="last"`;
-    fake.inject('GET /repos/acme/payments/issues/12/comments', 200, { link }, '[]');
-    expect(await client().issueComments(REPO, '12', 3)).toEqual({ items: [], complete: false });
+  it('takes a list that ends before its X-Total-Count for an incomplete one', async () => {
+    const list = 'GET /repos/acme/payments/issues/12/comments';
+    fake.inject(list, 200, { 'x-total-count': '2' }, '[{"id": 1, "body": "only one"}]');
+    const listed = await client().issueComments(REPO, '12', 5);
+    expect(listed).toEqual({ items: [{ id: 1, body: 'only one' }], complete: false });
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('keeps an item once when a list has no X-Total-Count and answers the same page again', async () => {
+    const page = Array.from({ length: 50 }, (_, n) => ({ id: n + 1, body: 'x' }));
+    const list = 'GET /repos/acme/payments/issues/12/comments';
+    fake.inject(list, 200, {}, JSON.stringify(page));
+    const listed = await client().issueComments(REPO, '12', 5);
+    expect(listed.complete).toBe(true);
+    expect(listed.items).toHaveLength(50);
+    expect(fake.requests).toHaveLength(2);
   });
 
   it('refuses a review line that is not a line number, before any request', async () => {
