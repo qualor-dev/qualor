@@ -67,7 +67,8 @@ Qualor hook. Do it again whenever the hook changes.
 - Copilot runs a repository's hooks only in a trusted folder. With `copilot -p`, pass
   `--trust-folder`.
 - Copilot CLI and VS Code also run the hooks in `.claude/settings.json`. A repository with the Claude
-  Code hook needs `.github/hooks/qualor.json` only for the cloud agent.
+  Code hook needs `.github/hooks/qualor.json` only for the cloud agent. With both files, Copilot CLI
+  runs one check after the other, so each stop takes twice as long.
 - Copilot ends a turn itself after 8 blocks, whatever `--max-retries` says.
 
 ### Copilot cloud agent
