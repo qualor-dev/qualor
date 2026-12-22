@@ -133,9 +133,12 @@ describe('runCheck', () => {
       helpUri: null,
       cwe: [],
     };
+    const flags = defaultFlags({ format: 'claude-hook' });
+    const scope = JSON.stringify(flags);
     evaluateLoopBreaker({
       format: 'claude-hook',
       root,
+      scope,
       stdin: { session_id: 'sess-zero', stop_hook_active: false },
       blocking: [staleFinding],
       maxRetries: 2,
@@ -146,18 +149,13 @@ describe('runCheck', () => {
     const connectedMock = vi.fn();
 
     const hookIo = testIO(root);
-    const hookExit = await runCheck(
-      defaultFlags({ format: 'claude-hook' }),
-      hookIo.io,
-      silentLogger,
-      {
-        discoverEngines: discoverMock,
-        applyConnected: connectedMock,
-        readStdin: async () =>
-          JSON.stringify({ session_id: 'sess-zero', cwd: root, stop_hook_active: true }),
-        stateDir,
-      },
-    );
+    const hookExit = await runCheck(flags, hookIo.io, silentLogger, {
+      discoverEngines: discoverMock,
+      applyConnected: connectedMock,
+      readStdin: async () =>
+        JSON.stringify({ session_id: 'sess-zero', cwd: root, stop_hook_active: true }),
+      stateDir,
+    });
     expect(hookExit).toBe(EXIT.OK);
     expect(hookIo.stdout()).toBe('');
     expect(discoverMock).not.toHaveBeenCalled();
@@ -167,6 +165,7 @@ describe('runCheck', () => {
     const next = evaluateLoopBreaker({
       format: 'claude-hook',
       root,
+      scope,
       stdin: { session_id: 'sess-zero', stop_hook_active: true },
       blocking: [staleFinding],
       maxRetries: 2,
@@ -803,7 +802,12 @@ describe('runCheck', () => {
       expect(second.stdout()).toBe('');
     });
 
-    it('lets a stricter copy answer for itself', async () => {
+    it.each<Partial<CheckFlags>>([
+      { base: 'HEAD' },
+      { maxRetries: 3 },
+      { minSeverity: 'low' },
+      { projectKey: 'other' },
+    ])('lets a copy with other flags answer for itself: %o', async (other) => {
       const root = changedRepo();
       const deps = {
         discoverEngines: async () => fakeEngines(),
@@ -814,7 +818,7 @@ describe('runCheck', () => {
       const first = testIO(root);
       const second = testIO(root);
       await runCheck(hook(), first.io, silentLogger, deps);
-      await runCheck(hook({ base: 'HEAD' }), second.io, silentLogger, deps);
+      await runCheck(hook(other), second.io, silentLogger, deps);
       expect(JSON.parse(second.stdout())).toMatchObject({ decision: 'block' });
     });
 

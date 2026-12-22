@@ -1264,11 +1264,12 @@ function hookStopNotice(
 
 type HookFormat = 'claude-hook' | 'openhands-hook';
 
-/** The flags that change what a check finds: hooks that differ in them each keep their own counter. */
-function hookScope(flags: CheckFlags): { scope?: string } {
-  const { base, minSeverity, allLines, noGuard } = flags;
-  if (base === undefined && minSeverity === 'info' && !allLines && !noGuard) return {};
-  return { scope: JSON.stringify([base ?? null, minSeverity, allLines, noGuard]) };
+/**
+ * Only copies of a hook with the very same flags answer for each other: any flag can change the
+ * verdict, so hooks that differ each check the stop and keep their own counter.
+ */
+function hookScope(flags: CheckFlags): string {
+  return JSON.stringify(flags);
 }
 
 function writeHookResponse(
@@ -1317,7 +1318,7 @@ function emitHookOutcome(o: {
     blocking: o.blocking,
     maxRetries: o.flags.maxRetries,
     startedAt: o.startedAtMs,
-    ...hookScope(o.flags),
+    scope: hookScope(o.flags),
     ...(o.deps.stateDir !== undefined && { stateDir: o.deps.stateDir }),
     ...(o.deps.now !== undefined && { now: o.deps.now }),
   });
@@ -1353,7 +1354,7 @@ function handleEmptyCheckDiff(o: {
       stdin: o.hookStdin,
       blocking: [],
       maxRetries: o.flags.maxRetries,
-      ...hookScope(o.flags),
+      scope: hookScope(o.flags),
       ...(o.deps.stateDir !== undefined && { stateDir: o.deps.stateDir }),
       ...(o.deps.now !== undefined && { now: o.deps.now }),
     });
@@ -1601,7 +1602,7 @@ export async function runCheck(
   const claim = claimStop({
     root: diff.root,
     stdin: hookStdin,
-    ...hookScope(flags),
+    scope: hookScope(flags),
     ...(deps.stateDir !== undefined && { stateDir: deps.stateDir }),
     ...(deps.now !== undefined && { now: deps.now }),
   });
