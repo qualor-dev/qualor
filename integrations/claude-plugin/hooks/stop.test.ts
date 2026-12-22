@@ -476,6 +476,25 @@ describe('integrations/claude-plugin/hooks/stop.mjs', () => {
     expect(JSON.parse(res.stdout)).toEqual({ systemMessage: NOT_INSTALLED_MSG });
   });
 
+  it('shows the install message in GitHub Copilot on stderr with exit 2, not to an agent nested in it', () => {
+    const workspace = makeTempDir('qualor-copilot-');
+    const run = (stdin: object) =>
+      runStopHook({
+        cwd: workspace,
+        stdin: JSON.stringify({ cwd: workspace, ...stdin }),
+        env: cleanBaseEnv({ PATH: '', COPILOT_CLI: '1' }),
+      });
+
+    const copilot = run({ stop_reason: 'end_turn' });
+    expect(copilot.status).toBe(2);
+    expect(copilot.stdout).toBe('');
+    expect(copilot.stderr).toBe(`${NOT_INSTALLED_MSG}\n`);
+
+    const nested = run({});
+    expect(nested.status).toBe(0);
+    expect(JSON.parse(String(nested.stdout))).toEqual({ systemMessage: NOT_INSTALLED_MSG });
+  });
+
   it('handles non-JSON or empty stdin gracefully by falling back to process.cwd()', () => {
     const workspace = makeTempDir('qualor-bad-stdin-');
     const outsideBin = makeTempDir('qualor-bin-fallback-');

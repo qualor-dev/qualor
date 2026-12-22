@@ -851,6 +851,43 @@ describe('runCheck', () => {
       });
     });
 
+    it('shows its notice in GitHub Copilot on stderr with exit 2, and blocks there as elsewhere', async () => {
+      const root = changedRepo();
+      const run = async (session: string, active: boolean, copilot: boolean, stateDir: string) => {
+        const io = captureIO({ cwd: root, env: { ...SCAN_TEST_ENV, COPILOT_CLI: '1' } });
+        const code = await runCheck(hook(), io.io, silentLogger, {
+          discoverEngines: async () => fakeEngines(),
+          runBatch: async () => batch,
+          readStdin: async () =>
+            JSON.stringify({
+              session_id: session,
+              stop_hook_active: active,
+              ...(copilot && { stop_reason: 'end_turn' }),
+            }),
+          stateDir,
+        });
+        return { code, stdout: io.stdout(), stderr: io.stderr() };
+      };
+      const notice =
+        'Qualor check stopped blocking after 1 attempt (no progress); 1 blocking issue remains for human review.';
+
+      const copilotState = tmp();
+      const block = await run('cp', false, true, copilotState);
+      expect(block.code).toBe(EXIT.OK);
+      expect(JSON.parse(block.stdout)).toMatchObject({ decision: 'block' });
+      expect(await run('cp', true, true, copilotState)).toEqual({
+        code: 2,
+        stdout: '',
+        stderr: `${notice}\n`,
+      });
+
+      const nestedState = tmp();
+      await run('nested', false, false, nestedState);
+      const nested = await run('nested', true, false, nestedState);
+      expect(nested.code).toBe(EXIT.OK);
+      expect(JSON.parse(nested.stdout)).toEqual({ systemMessage: notice });
+    });
+
     it('gives the stop back when the analysis throws', async () => {
       const root = changedRepo();
       const stateDir = tmp();

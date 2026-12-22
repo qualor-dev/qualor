@@ -318,8 +318,23 @@ function resolveComSpec(env, forbiddenRoots) {
   return null;
 }
 
-function writeSystemMessage(message) {
-  process.stdout.write(`${JSON.stringify({ systemMessage: message })}\n`);
+/**
+ * Lets the agent stop and tells the person something. GitHub Copilot does not show `systemMessage`: it
+ * shows the stderr of a hook that exits 2. An agent started from Copilot's shell inherits the variable
+ * but sends no `stop_reason`, and there exit 2 would block the stop.
+ */
+function writeNotice(message, rawStdin) {
+  let fromCopilot = false;
+  if (process.env.COPILOT_CLI === '1') {
+    try {
+      fromCopilot = typeof JSON.parse(rawStdin.toString('utf8'))?.stop_reason === 'string';
+    } catch {
+      // Not an answer from Copilot.
+    }
+  }
+  if (fromCopilot) process.stderr.write(`${message}\n`);
+  else process.stdout.write(`${JSON.stringify({ systemMessage: message })}\n`);
+  process.exitCode = fromCopilot ? 2 : 0;
 }
 
 function spawnQualor(binPath, cwd, rawStdin, env, forbiddenRoots) {
@@ -357,8 +372,7 @@ async function main() {
   const binPath = findQualorBinary(forbiddenRoots, process.env);
 
   if (binPath === null) {
-    writeSystemMessage(NOT_INSTALLED_MESSAGE);
-    process.exitCode = 0;
+    writeNotice(NOT_INSTALLED_MESSAGE, rawStdin);
     return;
   }
 
@@ -367,8 +381,7 @@ async function main() {
 
   if (result.error || result.status === null) {
     const detail = result.error ? result.error.message : `signal ${result.signal ?? 'unknown'}`;
-    writeSystemMessage(`Qualor plugin failed to run \`qualor\` (failing open): ${detail}`);
-    process.exitCode = 0;
+    writeNotice(`Qualor plugin failed to run \`qualor\` (failing open): ${detail}`, rawStdin);
     return;
   }
 

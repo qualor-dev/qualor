@@ -103,6 +103,7 @@ export function parseHookStdin(raw: string): HookStdin {
   if (typeof parsed['stop_hook_active'] === 'boolean') {
     out.stop_hook_active = parsed['stop_hook_active'];
   }
+  if (typeof parsed['stop_reason'] === 'string') out.stop_reason = parsed['stop_reason'];
   return out;
 }
 

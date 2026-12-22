@@ -74,6 +74,7 @@ import {
   formatText,
 } from './format';
 import { runCheckGuard } from './guard';
+import { writeClaudeHookNotice } from './hook-host';
 import { claimStop, evaluateLoopBreaker, parseHookStdin, type LoopStopReason } from './hooks';
 import type { CheckFinding, CheckFlags, CheckResult, HookStdin, ResolvedEngines } from './types';
 
@@ -120,6 +121,8 @@ export interface CheckRunDeps {
   runGuard?: typeof runCheckGuard;
   applyConnected?: typeof applyConnectedMode;
   readStdin?: () => Promise<string>;
+  /** What the agent sent, for a caller that has to answer when the check throws. */
+  onHookStdin?: (stdin: HookStdin) => void;
   runBatch?: (o: CheckBatchInput) => Promise<CheckBatchResult>;
   analyzers?: readonly Analyzer[];
   sonarjsWorker?: SonarjsWorker;
@@ -1271,13 +1274,16 @@ function hookScope(flags: CheckFlags): { scope?: string } {
 function writeHookResponse(
   hookFormat: HookFormat,
   io: CliIO,
+  stdin: HookStdin,
   payload: { action: 'allow' | 'block'; reason?: string; message?: string },
 ): ExitCode {
   if (hookFormat === 'claude-hook') {
+    if (payload.action === 'allow' && payload.message !== undefined) {
+      return writeClaudeHookNotice(io, stdin, payload.message);
+    }
     const out = formatClaudeHookOutput({
       action: payload.action,
       ...(payload.reason !== undefined && { reason: payload.reason }),
-      ...(payload.message !== undefined && { systemMessage: payload.message }),
     });
     if (out !== '') io.stdout(`${out}\n`);
     return EXIT.OK;
@@ -1318,14 +1324,14 @@ function emitHookOutcome(o: {
 
   if (decision.action === 'block') {
     const reason = formatHookReason(o.blocking, { warnings: o.notices, secrets: o.secrets });
-    return writeHookResponse(o.hookFormat, o.io, { action: 'block', reason });
+    return writeHookResponse(o.hookFormat, o.io, o.stdin, { action: 'block', reason });
   }
 
   // The copy that answered this stop has said it all.
   if (decision.stopReason === 'duplicate') return EXIT.OK;
   const stopNotice = hookStopNotice(decision.stopReason, decision.attempts, o.blocking.length);
   const message = stopNotice ?? (o.notices.length > 0 ? o.notices.join('; ') : undefined);
-  return writeHookResponse(o.hookFormat, o.io, {
+  return writeHookResponse(o.hookFormat, o.io, o.stdin, {
     action: 'allow',
     ...(message !== undefined && { message }),
   });
@@ -1575,6 +1581,7 @@ export async function runCheck(
   if (hookFormat !== null) {
     const rawStdin = await (deps.readStdin ?? (() => readHookStdin()))();
     hookStdin = parseHookStdin(rawStdin);
+    deps.onHookStdin?.(hookStdin);
     effectiveCwd = resolveHookCwd(io.cwd, hookStdin.cwd, flags.files);
   }
 

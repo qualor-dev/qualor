@@ -108,6 +108,8 @@ export interface HookStdin {
   session_id?: string;
   cwd?: string;
   stop_hook_active?: boolean;
+  /** GitHub Copilot only. */
+  stop_reason?: string;
 }
 
 export interface LoopState {

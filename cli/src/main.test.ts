@@ -1,10 +1,11 @@
 import { existsSync, fstatSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { PassThrough } from 'node:stream';
+import { describe, expect, it, vi } from 'vitest';
 import { captureIO } from '../test/io';
 import { commitAll, initRepo, SCAN_TEST_ENV } from '../test/git';
 import { useTempDirs, writeTree } from '../test/tmp';
-import { main } from './main';
+import { main, startLogLevel } from './main';
 import { GRAMMARS } from './parse/grammars';
 import { VERSION } from './index';
 
@@ -12,6 +13,21 @@ const tmp = useTempDirs();
 // Assembled at run time, so the repository's own Gitleaks check finds no fake secret here (.gitleaks.toml).
 const SQU_MAIN = ['squ_main', '0123456789'].join('');
 const QLR_PAT_MAIN = ['qlr_pat_main', '0123456789'].join('');
+
+describe('startLogLevel', () => {
+  it('keeps progress lines out of hook output, which GitHub Copilot shows to the person', () => {
+    expect(startLogLevel(['check', '--format', 'claude-hook'], {})).toBe('warn');
+    expect(startLogLevel(['check', '--format=openhands-hook'], {})).toBe('warn');
+    expect(startLogLevel(['check'], {})).toBe('info');
+    expect(startLogLevel(['scan'], {})).toBe('info');
+  });
+
+  it('follows QUALOR_LOG_LEVEL when it is set', () => {
+    expect(startLogLevel(['check', '--format', 'claude-hook'], { QUALOR_LOG_LEVEL: 'debug' })).toBe(
+      'debug',
+    );
+  });
+});
 
 describe('main', () => {
   it('prints the version, the platform and the embedded grammar ABI versions', async () => {
@@ -164,6 +180,36 @@ describe('main', () => {
       expect(parsed.systemMessage).toBeDefined();
       expect(parsed.systemMessage).toContain('version');
       expect(parsed.systemMessage).not.toContain(fakeToken);
+    });
+
+    it('shows a failure in GitHub Copilot on stderr with exit 2, never to an agent nested in it', async () => {
+      const root = tmp();
+      initRepo(root);
+      writeTree(root, { 'qualor.yml': 'version: 1\n', 'src/a.ts': 'export const a = 1;\n' });
+      commitAll(root, 'init');
+      writeTree(root, { 'qualor.yml': 'version: 2\n' });
+      const run = async (stdin: object) => {
+        const stream = new PassThrough();
+        stream.end(JSON.stringify(stdin));
+        vi.spyOn(process, 'stdin', 'get').mockReturnValue(
+          stream as unknown as typeof process.stdin,
+        );
+        const c = captureIO({ cwd: root, env: { ...SCAN_TEST_ENV, COPILOT_CLI: '1' } });
+        const code = await main(['check', '--format', 'claude-hook'], c.io);
+        vi.restoreAllMocks();
+        return { code, stdout: c.stdout(), stderr: c.stderr() };
+      };
+
+      const copilot = await run({ session_id: 'a', stop_reason: 'end_turn' });
+      expect(copilot.code).toBe(2);
+      expect(copilot.stdout).toBe('');
+      expect(copilot.stderr).toMatch(
+        /^Qualor check failed \(failing open\): .*invalid qualor\.yml/,
+      );
+
+      const nested = await run({ session_id: 'b' });
+      expect(nested.code).toBe(0);
+      expect(JSON.parse(nested.stdout)).toHaveProperty('systemMessage');
     });
 
     it('fails open with exit 0 and {"systemMessage":...} on bad flags under --format=claude-hook', async () => {

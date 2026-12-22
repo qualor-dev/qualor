@@ -115,6 +115,15 @@ describe('parseHookStdin', () => {
     });
   });
 
+  it('keeps the stop_reason that GitHub Copilot sends', () => {
+    expect(
+      parseHookStdin(
+        JSON.stringify({ session_id: 'cp-1', stop_reason: 'end_turn', timestamp: 'x' }),
+      ),
+    ).toEqual({ session_id: 'cp-1', stop_reason: 'end_turn' });
+    expect(parseHookStdin(JSON.stringify({ stop_reason: 7 }))).toEqual({});
+  });
+
   it('parses OpenHands stop payload without stop_hook_active', () => {
     expect(
       parseHookStdin(
