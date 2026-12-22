@@ -88,7 +88,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/@babel/core/node_modules/semver
 
 --- LICENSE
@@ -344,7 +344,7 @@ node_modules/@babel/eslint-parser/node_modules/eslint-visitor-keys
    limitations under the License.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/@babel/eslint-parser/node_modules/semver
 
 --- LICENSE
@@ -449,7 +449,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/@babel/helper-compilation-targets/node_modules/semver
 
 --- LICENSE
@@ -498,7 +498,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/@babel/helper-create-class-features-plugin/node_modules/semver
 
 --- LICENSE
@@ -547,7 +547,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/@babel/helper-create-regexp-features-plugin/node_modules/semver
 
 --- LICENSE
@@ -3339,7 +3339,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/@babel/preset-env/node_modules/semver
 
 --- LICENSE
@@ -7782,7 +7782,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/babel-plugin-polyfill-corejs2/node_modules/semver
 
 --- LICENSE
@@ -10257,7 +10257,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/eslint-plugin-react/node_modules/semver
 
 --- LICENSE
@@ -10629,7 +10629,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/eslint-plugin-sonarjs/node_modules/eslint-plugin-import/node_modules/semver
 
 --- LICENSE
@@ -10703,27 +10703,6 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
 ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-==============================================================================
-semver 7.6.3 (ISC)
-node_modules/eslint-plugin-sonarjs/node_modules/semver
-
---- LICENSE
-The ISC License
-
-Copyright (c) Isaac Z. Schlueter and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
-IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
 eslint-scope 8.4.0 (BSD-2-Clause)
@@ -13924,7 +13903,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-semver 6.3.1 (ISC)
+semver 6.3.2 (ISC)
 node_modules/node-exports-info/node_modules/semver
 
 --- LICENSE
@@ -15039,7 +15018,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-semver 7.8.5 (ISC)
+semver 7.8.6 (ISC)
 node_modules/semver
 
 --- LICENSE
