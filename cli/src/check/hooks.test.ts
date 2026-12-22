@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -6,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -14,7 +16,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureIO } from '../../test/io';
 import { TEST_CA_PEM } from '../../test/tls';
 import { useTempDirs, writeTree } from '../../test/tmp';
@@ -327,9 +329,102 @@ describe('evaluateLoopBreaker', () => {
         blocking: [findingA],
         maxRetries: 2,
         stateDir,
-        now: () => 7_000,
+        now: () => 17_000,
       }),
     ).toEqual({ action: 'block', attempts: 1 });
+  });
+
+  describe('two Qualor hooks on one stop', () => {
+    let root: string;
+    let stateDir: string;
+    beforeEach(() => {
+      root = tmp();
+      stateDir = tmp();
+    });
+    /** One hook run: it starts at `startedAt` and reaches the loop breaker at `at`. */
+    const stop = (
+      active: boolean,
+      blocking: CheckFinding[],
+      at: number,
+      startedAt = at,
+      scope?: string,
+    ) =>
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: { session_id: 's', stop_hook_active: active },
+        blocking,
+        maxRetries: 2,
+        stateDir,
+        now: () => at,
+        startedAt,
+        ...(scope !== undefined && { scope }),
+      });
+
+    it('counts copies that run one after the other once and keeps the limit', () => {
+      expect(stop(false, [findingA], 10_000)).toEqual({ action: 'block', attempts: 1 });
+      expect(stop(false, [findingA], 21_000, 11_000)).toEqual({
+        action: 'allow',
+        attempts: 1,
+        stopReason: 'duplicate',
+      });
+      expect(stop(true, [findingB], 40_000)).toEqual({ action: 'block', attempts: 2 });
+      expect(stop(true, [findingB], 51_000, 41_000)).toEqual({
+        action: 'allow',
+        attempts: 2,
+        stopReason: 'duplicate',
+      });
+      expect(stop(true, [findingC], 70_000)).toEqual({
+        action: 'allow',
+        attempts: 2,
+        stopReason: 'max_retries',
+      });
+      // The late copy after a release stays silent too: it must not open a new cycle.
+      expect(stop(true, [findingC], 81_000, 71_000)).toEqual({
+        action: 'allow',
+        attempts: 2,
+        stopReason: 'duplicate',
+      });
+    });
+
+    it('takes a copy that started before the first one finished for a duplicate', () => {
+      stop(false, [findingA], 10_000);
+      expect(stop(false, [findingA], 12_000, 9_000)).toMatchObject({ stopReason: 'duplicate' });
+    });
+
+    it('stays released until the next prompt, whatever forces the agent on', () => {
+      stop(false, [findingA], 10_000);
+      expect(stop(true, [findingA], 30_000)).toMatchObject({ stopReason: 'no_progress' });
+      expect(stop(true, [findingB], 60_000)).toEqual({
+        action: 'allow',
+        attempts: 1,
+        stopReason: 'released',
+      });
+      expect(stop(false, [findingB], 90_000)).toEqual({ action: 'block', attempts: 1 });
+    });
+
+    it('reports no progress when the agent stops again at once without a change', () => {
+      stop(false, [findingA], 10_000);
+      expect(stop(true, [findingA], 11_000)).toMatchObject({ stopReason: 'no_progress' });
+    });
+
+    it('counts a new stop with other findings even inside the duplicate window', () => {
+      stop(true, [findingA], 10_000);
+      expect(stop(true, [findingB], 11_000)).toEqual({ action: 'block', attempts: 2 });
+    });
+
+    it('keeps a counter per scope, and the key of 0.20 without one', () => {
+      stop(false, [findingA], 10_000);
+      const key = createHash('sha256')
+        .update(`s\u0000${realpathSync.native(root)}`, 'utf8')
+        .digest('hex');
+      expect(readdirSync(stateDir)).toEqual([`${key}.json`]);
+      expect(stop(false, [findingA], 11_000, 11_000, 'base=main')).toEqual({
+        action: 'block',
+        attempts: 1,
+      });
+      expect(readdirSync(stateDir)).toHaveLength(2);
+    });
   });
 
   it('stops blocking on turn 2 for identical findings in openhands-hook and enforces maxRetries and 15-min sessionless TTL (Review Focus #4)', () => {

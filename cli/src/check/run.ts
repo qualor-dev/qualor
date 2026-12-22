@@ -74,7 +74,7 @@ import {
   formatText,
 } from './format';
 import { runCheckGuard } from './guard';
-import { evaluateLoopBreaker, parseHookStdin } from './hooks';
+import { evaluateLoopBreaker, parseHookStdin, type LoopStopReason } from './hooks';
 import type { CheckFinding, CheckFlags, CheckResult, HookStdin, ResolvedEngines } from './types';
 
 const DEFAULT_HOOK_TIMEOUT_SECONDS = 45;
@@ -1239,7 +1239,7 @@ function sortFindings(findings: readonly CheckFinding[]): CheckFinding[] {
 }
 
 function hookStopNotice(
-  stopReason: 'clean' | 'max_retries' | 'no_progress' | 'warn_only' | undefined,
+  stopReason: LoopStopReason | undefined,
   attempts: number,
   blockingCount: number,
 ): string | null {

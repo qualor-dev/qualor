@@ -30,6 +30,11 @@ const STATE_PRUNE_AGE_MS = 24 * 60 * 60 * 1000;
 const STALE_TMP_AGE_MS = 60 * 60 * 1000;
 const MAX_STATE_BYTES = 4 * 1024;
 const HOOK_TIMEOUT_SECONDS = 180;
+/**
+ * A run that starts this soon after another one finished, on the same findings, is a second Qualor
+ * hook on the same stop (a plugin and a settings file): an agent needs longer for a turn.
+ */
+const DUPLICATE_WINDOW_MS = 5_000;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 const SAFE_BASE_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
 
@@ -145,7 +150,13 @@ function readLoopState(stateFile: string, nowMs: number, ttlMs: number): LoopSta
     removeFileQuietly(stateFile);
     return null;
   }
-  return { attempts, lastFingerprintHash, updatedAt };
+  return {
+    attempts,
+    lastFingerprintHash,
+    updatedAt,
+    ...(typeof raw['active'] === 'boolean' && { active: raw['active'] }),
+    ...(raw['released'] === true && { released: true }),
+  };
 }
 
 function isStaleStateJson(full: string, nowMs: number): boolean {
@@ -257,27 +268,68 @@ function cleanupLoopState(
   pruneOldStateFiles(stateDir, stateFile, nowMs, explicitNow);
 }
 
+export type LoopStopReason =
+  'clean' | 'duplicate' | 'max_retries' | 'no_progress' | 'released' | 'warn_only';
+
+/** The path, without extension, of what one session keeps for one repository and scope. */
+function hookStateBase(
+  stateDir: string,
+  root: string,
+  sessionId: string | undefined,
+  scope: string | undefined,
+): string {
+  const parts = [
+    ...(sessionId !== undefined ? [sessionId] : []),
+    canonicalRoot(root),
+    ...(scope !== undefined ? [scope] : []),
+  ];
+  return path.join(stateDir, sha256Hex(parts.join('\u0000')));
+}
+
+/**
+ * Why a `claude-hook` run has nothing to say: another copy of the hook already answered this stop,
+ * or Qualor released the agent earlier in this turn.
+ */
+function silentReason(
+  state: LoopState | null,
+  active: boolean,
+  fingerprintHash: string,
+  startedAt: number,
+): 'duplicate' | 'released' | null {
+  if (state === null) return null;
+  if (
+    state.active === active &&
+    state.lastFingerprintHash === fingerprintHash &&
+    startedAt - state.updatedAt < DUPLICATE_WINDOW_MS
+  ) {
+    return 'duplicate';
+  }
+  return active && state.released === true ? 'released' : null;
+}
+
 export function evaluateLoopBreaker(o: {
   format: 'claude-hook' | 'openhands-hook';
   root: string;
   stdin: HookStdin;
   blocking: readonly CheckFinding[];
   maxRetries: number;
+  /** When this run began, in epoch milliseconds. */
+  startedAt?: number;
+  /** Set when the flags change what the check finds: such a hook keeps a counter of its own. */
+  scope?: string;
   stateDir?: string;
   now?: () => number;
 }): {
   action: 'allow' | 'block';
   attempts: number;
-  stopReason?: 'clean' | 'max_retries' | 'no_progress' | 'warn_only';
+  stopReason?: LoopStopReason;
 } {
   const explicitNow = o.now !== undefined;
   const nowMs = (o.now ?? (() => Date.now()))();
   const stateDir = o.stateDir ?? defaultHookStateDir();
   const rawSession = o.stdin.session_id;
   const sessionId = rawSession !== undefined && rawSession.trim() !== '' ? rawSession : undefined;
-  const root = canonicalRoot(o.root);
-  const scopeKey = sessionId !== undefined ? `${sessionId}\u0000${root}` : root;
-  const stateFile = path.join(stateDir, `${sha256Hex(scopeKey)}.json`);
+  const stateFile = `${hookStateBase(stateDir, o.root, sessionId, o.scope)}.json`;
   const ttlMs = sessionId !== undefined ? SESSION_TTL_MS : SESSIONLESS_TTL_MS;
 
   if (o.blocking.length === 0) {
@@ -291,8 +343,15 @@ export function evaluateLoopBreaker(o: {
 
   const state = prepareStateDir(stateDir, false) ? readLoopState(stateFile, nowMs, ttlMs) : null;
   const fingerprintHash = blockingFingerprintHash(o.blocking);
-  const activeState =
-    o.format === 'claude-hook' && o.stdin.stop_hook_active !== true ? null : state;
+  const isClaude = o.format === 'claude-hook';
+  const active = o.stdin.stop_hook_active === true;
+  if (isClaude) {
+    const silent = silentReason(state, active, fingerprintHash, o.startedAt ?? nowMs);
+    if (silent !== null) {
+      return { action: 'allow', attempts: state?.attempts ?? 0, stopReason: silent };
+    }
+  }
+  const activeState = isClaude && !active ? null : state;
 
   if (
     activeState !== null &&
@@ -300,7 +359,18 @@ export function evaluateLoopBreaker(o: {
   ) {
     const stopReason =
       activeState.lastFingerprintHash === fingerprintHash ? 'no_progress' : 'max_retries';
-    removeFileQuietly(stateFile);
+    if (isClaude) {
+      const released: LoopState = {
+        attempts: activeState.attempts,
+        lastFingerprintHash: fingerprintHash,
+        updatedAt: nowMs,
+        active,
+        released: true,
+      };
+      writeFileAtomically(stateFile, JSON.stringify(released), 0o600);
+    } else {
+      removeFileQuietly(stateFile);
+    }
     pruneOldStateFiles(stateDir, stateFile, nowMs, explicitNow);
     return { action: 'allow', attempts: activeState.attempts, stopReason };
   }
@@ -310,6 +380,7 @@ export function evaluateLoopBreaker(o: {
     attempts,
     lastFingerprintHash: fingerprintHash,
     updatedAt: nowMs,
+    ...(isClaude && { active }),
   };
   prepareStateDir(stateDir, true);
   writeFileAtomically(stateFile, JSON.stringify(nextState), 0o600);

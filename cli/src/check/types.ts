@@ -114,4 +114,8 @@ export interface LoopState {
   attempts: number;
   lastFingerprintHash: string;
   updatedAt: number;
+  /** `stop_hook_active` of the stop that wrote the state (`claude-hook` only). */
+  active?: boolean;
+  /** Qualor let the agent stop with findings left: it stays silent until the next prompt. */
+  released?: true;
 }
