@@ -288,9 +288,11 @@ export class ForgejoClient {
    * A list read page by page, at most `maxPages`. Forgejo 17 sends no `Link` header with the lists
    * Qualor reads: `X-Total-Count` says how many items there are in all, and the list ends once that
    * many are read. Without that header, a page of any other length than asked for is the last.
+   * The total may never be reached: for the reviews it also counts the unsent (`PENDING`) ones of
+   * other users, which are not listed. An empty page is therefore the end of the list too.
    * Forgejo may ignore `page` and answer the whole list each time (the issue comments), so an item
-   * is kept once, by id, and a page that brings nothing new ends the reading: the list is then
-   * complete only if no larger total was announced.
+   * is kept once, by id, and a page that repeats items and brings nothing new ends the reading: the
+   * list is then complete only if no larger total was announced.
    */
   private async pages<T extends { id: number }>(
     path: string,
@@ -304,7 +306,9 @@ export class ForgejoClient {
       const before = items.size;
       for (const item of listed) if (!items.has(item.id)) items.set(item.id, item);
       const total = totalCount(answer.headers);
-      const complete = total === null ? listed.length !== FORGEJO_PAGE_SIZE : items.size >= total;
+      const complete =
+        listed.length === 0 ||
+        (total === null ? listed.length !== FORGEJO_PAGE_SIZE : items.size >= total);
       if (complete || items.size === before) {
         return { items: [...items.values()], complete: complete || total === null };
       }

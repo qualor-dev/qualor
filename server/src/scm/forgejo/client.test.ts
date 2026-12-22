@@ -302,6 +302,34 @@ describe('Forgejo client against the fake Forgejo', () => {
     expect(cut.items).toHaveLength(50);
   });
 
+  // The total also counts the draft, which is not listed: only an empty page tells the end.
+  it.each([
+    { sent: 1, number: 19, pages: 2 },
+    { sent: 60, number: 20, pages: 3 },
+  ])('lists all $sent reviews when another user has a draft', async ({ sent, number, pages }) => {
+    fake.addPull('acme/payments', { number, headSha: HEAD, diff: DIFF });
+    const review = (n: number) => ({
+      id: number * 1000 + n,
+      repo: 'acme/payments',
+      number,
+      body: `review ${n}`,
+      commitId: HEAD,
+      userId: fake.botId,
+      commentIds: [],
+    });
+    fake.reviews.push(...Array.from({ length: sent }, (_, n) => review(n)));
+    fake.reviews.push({ ...review(sent), body: 'draft', userId: fake.botId + 1, pending: true });
+    fake.clearRequests();
+    const all = await client().reviews(REPO, String(number), 5);
+    expect(all.complete).toBe(true);
+    expect(all.items.map((r) => r.body)).toEqual(
+      Array.from({ length: sent }, (_, n) => `review ${n}`),
+    );
+    expect(fake.requests.map((r) => r.query)).toEqual(
+      Array.from({ length: pages }, (_, n) => `limit=50&page=${n + 1}`),
+    );
+  });
+
   it('reads all the comments of a review in one request', async () => {
     const c = client();
     const review = await c.createReview(REPO, '12', {

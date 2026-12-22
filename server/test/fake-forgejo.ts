@@ -19,7 +19,8 @@ import { fileURLToPath } from 'node:url';
  *   diff (200), and a `new_position` of 0 is answered 500 with an empty message;
  * - a review comment is stored at the commit and line `git blame` answers for its line
  *   ({@link FakePull.blame}), not at the ones sent;
- * - the reviews are paged by `limit` and `page`, the oldest first, with `X-Total-Count`;
+ * - the reviews are paged by `limit` and `page`, the oldest first, with `X-Total-Count`; that total
+ *   also counts the unsent reviews of other users, which are left out of the page they fall on;
  * - the issue comments are not paged: every page holds them all, with `X-Total-Count`;
  * - the comments of a review are not paged either, and come without `X-Total-Count`;
  * - none of these lists has a `Link` header.
@@ -72,6 +73,8 @@ export interface FakeReview {
   commitId: string;
   userId: number;
   commentIds: number[];
+  /** A draft its author has not sent: listed for its author only, but counted for everyone. */
+  pending?: boolean;
 }
 export interface FakeReviewComment {
   id: number;
@@ -178,6 +181,7 @@ export async function createFakeForgejo(
     id: r.id,
     body: r.body,
     commit_id: r.commitId,
+    ...(r.pending ? { state: 'PENDING' } : {}),
     user: userOf(r.userId),
     comments_count: r.commentIds.length,
   });
@@ -311,7 +315,10 @@ export async function createFakeForgejo(
       if (!pull) return send(res, 404, { message: 'not found' });
       if (method === 'GET') {
         const own = reviews.filter((x) => x.repo === full && x.number === number);
-        return send(res, 200, pageOf(parsed.searchParams, own).map(reviewJson), totalOf(own));
+        const listed = pageOf(parsed.searchParams, own).filter(
+          (x) => !x.pending || x.userId === botId,
+        );
+        return send(res, 200, listed.map(reviewJson), totalOf(own));
       }
       const sent = (json['comments'] ?? []) as {
         path: string;
