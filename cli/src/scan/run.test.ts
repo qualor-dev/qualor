@@ -187,6 +187,51 @@ describe('qualor scan --dry-run: Azure Pipelines head fallback', () => {
   });
 });
 
+describe('qualor scan: the committed files left out', () => {
+  async function scan(files: Record<string, string>, extra: string[] = []) {
+    const repo = path.join(tmp(), 'repo');
+    writeTree(repo, files);
+    initRepo(repo);
+    commitAll(repo, 'init');
+    const c = captureIO({ cwd: repo, env: SCAN_TEST_ENV });
+    const code = await runScan(
+      scanFlags(['--dry-run', '--output', 'out/r.json.gz', '--project-key', 'k', ...extra]),
+      c.io,
+      silentLogger,
+      { analyzers: [] },
+    );
+    expect(code, c.stderr()).toBe(0);
+    return readReport(path.join(repo, 'out', 'r.json.gz'));
+  }
+
+  it('puts them into the report', async () => {
+    const report = await scan({ 'src/a.ts': 'export const a = 1;\n', 'build/x.ts': 'x\n' });
+    expect(report.notScanned).toEqual({
+      files: 1,
+      binaryFiles: 0,
+      entries: [
+        {
+          path: 'build/x.ts',
+          directory: false,
+          files: 1,
+          reason: 'built-in',
+          pattern: '**/build/**',
+        },
+      ],
+    });
+  });
+
+  it('says so when every committed file was scanned', async () => {
+    const report = await scan({ 'src/a.ts': 'export const a = 1;\n' });
+    expect(report.notScanned).toEqual({ files: 0, binaryFiles: 0, entries: [] });
+  });
+
+  it('leaves the field out of a version scan, which has no Code tab', async () => {
+    const report = await scan({ 'build/x.ts': 'x\n' }, ['--tag', 'v1.0.0']);
+    expect(report.notScanned).toBeUndefined();
+  });
+});
+
 describe('qualor scan --dry-run', () => {
   it(
     'scans ts-basic offline into a valid report that matches expected.json apart from analyzer findings',

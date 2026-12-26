@@ -1,0 +1,236 @@
+import { lstatSync } from 'node:fs';
+import path from 'node:path';
+import {
+  BUILTIN_EXCLUDES,
+  compareCodeUnits,
+  normalizeRepoPath,
+  REPORT_BOUNDS,
+  type NotScanned,
+  type NotScannedEntry,
+  type NotScannedReason,
+  type QualorConfig,
+} from '@qualor/shared';
+import { gitText, type Git } from '../git/git';
+import type { Logger } from '../log';
+import { Warnings } from '../warnings';
+import { globMatcher, isBinaryFile } from './discover';
+import { isIgnored, readIgnoreLayer, rootIgnoreLayers, type IgnoreLayer } from './gitignore';
+
+export interface NotScannedOptions {
+  git: Git;
+  root: string;
+  config: QualorConfig;
+  /** The scan's scope: normalised paths, relative to `root`. */
+  scanned: ReadonlySet<string>;
+  log: Logger;
+}
+
+interface Cause {
+  reason: NotScannedReason;
+  pattern?: string;
+}
+
+/** One path of git's index: `mode` tells a symbolic link and a submodule from a file. */
+interface Tracked {
+  /** As git spells it, so as it is on disk. */
+  raw: string;
+  /** The report path; null when the path cannot be reported. */
+  path: string | null;
+  mode: string;
+}
+
+const SYMLINK_MODE = '120000';
+const SUBMODULE_MODE = '160000';
+
+/**
+ * The committed files the scan left out and why, for the Code tab. Only files git tracks: build
+ * output and installed packages would drown the few that matter. It informs and never fails a
+ * scan: undefined when it cannot be worked out.
+ */
+export async function findNotScanned(o: NotScannedOptions): Promise<NotScanned | undefined> {
+  try {
+    const result = classify(o, await trackedPaths(o.git));
+    if (result.files > 0) o.log.info(summary(result));
+    return result.report;
+  } catch (err) {
+    o.log.debug(`the files that were not scanned could not be listed: ${String(err)}`);
+    return undefined;
+  }
+}
+
+async function trackedPaths(git: Git): Promise<Tracked[]> {
+  // Below the current folder only, and relative to it, which is the scan's root.
+  const out = await gitText(git, ['ls-files', '-z', '-s']);
+  const found = new Map<string, Tracked>();
+  for (const record of out.split('\u0000')) {
+    const tab = record.indexOf('\t');
+    if (tab === -1) continue;
+    const raw = record.slice(tab + 1);
+    // An unmerged file has up to three stages, and counts once.
+    found.set(raw, { raw, path: reportPath(raw), mode: record.slice(0, record.indexOf(' ')) });
+  }
+  return [...found.values()];
+}
+
+function reportPath(raw: string): string | null {
+  // normalizeRepoPath would read a backslash, a legal character on POSIX, as a separator.
+  if (raw.includes('\\')) return null;
+  try {
+    return normalizeRepoPath(raw);
+  } catch {
+    return null;
+  }
+}
+
+interface Classified {
+  report: NotScanned;
+  files: number;
+  byReason: Map<NotScannedReason, number>;
+}
+
+function classify(o: NotScannedOptions, tracked: readonly Tracked[]): Classified {
+  const causeOf = causeFinder(o);
+  const left = new Map<string, Cause>();
+  const byReason = new Map<NotScannedReason, number>();
+  let files = 0;
+  let binaryFiles = 0;
+  for (const t of tracked) {
+    if (t.path !== null && o.scanned.has(t.path)) continue;
+    const cause: Cause | 'binary' = t.path === null ? { reason: 'other' } : causeOf(t);
+    if (cause === 'binary') {
+      binaryFiles += 1;
+      continue;
+    }
+    files += 1;
+    byReason.set(cause.reason, (byReason.get(cause.reason) ?? 0) + 1);
+    if (t.path !== null) left.set(t.path, cause);
+  }
+  const all = tracked.flatMap((t) => (t.path === null ? [] : [t.path]));
+  const entries = rollUp(all, left).slice(0, REPORT_BOUNDS.notScannedEntries);
+  return { report: { files, binaryFiles, entries }, files, byReason };
+}
+
+/** The rule that left a tracked file out, asked in the order the scan's own walk applies them. */
+function causeFinder(o: NotScannedOptions): (t: Tracked) => Cause | 'binary' {
+  const { root, config } = o;
+  const patterns = [
+    ...BUILTIN_EXCLUDES.map((p) => excludeRule('built-in', p)),
+    ...config.sources.exclude.map((p) => excludeRule('config', p)),
+  ];
+  const include = globMatcher(config.sources.include, false);
+  const includeHidden = globMatcher(config.sources.include, true);
+  const ignored = ignoreRules(root, config.sources.useGitignore);
+
+  const excludedBy = (p: string): Cause | null => patterns.find((r) => r.matches(p))?.cause ?? null;
+  const directories = new Map<string, Cause | null>([['', null]]);
+  /** Why the walk never entered a directory, itself or one above it. */
+  const directoryCause = (dir: string): Cause | null => {
+    const known = directories.get(dir);
+    if (known !== undefined) return known;
+    const cause =
+      directoryCause(parentOf(dir)) ??
+      excludedBy(dir) ??
+      (ignored(dir, true) ? { reason: 'gitignore' as const } : null);
+    directories.set(dir, cause);
+    return cause;
+  };
+
+  return ({ raw, mode }) => {
+    const cause = directoryCause(parentOf(raw)) ?? excludedBy(raw);
+    if (cause !== null) return cause;
+    if (mode === SUBMODULE_MODE) return { reason: 'submodule' };
+    if (mode === SYMLINK_MODE) return { reason: 'symlink' };
+    if (ignored(raw, false)) return { reason: 'gitignore' };
+    const repoPath = raw.normalize('NFC');
+    if (!include(repoPath)) return { reason: includeHidden(repoPath) ? 'hidden' : 'not-included' };
+    return diskCause(path.join(root, raw));
+  };
+}
+
+function excludeRule(reason: 'built-in' | 'config', pattern: string) {
+  const cause: Cause = { reason, pattern: pattern.slice(0, REPORT_BOUNDS.notScannedPatternChars) };
+  return { matches: globMatcher([pattern], true), cause };
+}
+
+/** What the disk says of a file no rule left out. */
+function diskCause(abs: string): Cause | 'binary' {
+  try {
+    const stat = lstatSync(abs, { throwIfNoEntry: false });
+    if (stat === undefined) return { reason: 'missing' };
+    if (stat.isSymbolicLink()) return { reason: 'symlink' };
+    return stat.isFile() && isBinaryFile(abs) ? 'binary' : { reason: 'other' };
+  } catch {
+    return { reason: 'other' };
+  }
+}
+
+/** `.gitignore` as the walk applies it: each directory's file over those above it. */
+function ignoreRules(root: string, enabled: boolean): (p: string, directory: boolean) => boolean {
+  if (!enabled) return () => false;
+  // The walk has already warned about an unreadable .gitignore.
+  const warnings = new Warnings();
+  const cache = new Map<string, readonly IgnoreLayer[]>([['', rootIgnoreLayers(root, warnings)]]);
+  const layersIn = (dir: string): readonly IgnoreLayer[] => {
+    const known = cache.get(dir);
+    if (known !== undefined) return known;
+    const above = layersIn(parentOf(dir));
+    const own = readIgnoreLayer(path.join(root, dir, '.gitignore'), dir, warnings);
+    const layers = own === null ? above : [...above, own];
+    cache.set(dir, layers);
+    return layers;
+  };
+  return (p, directory) => isIgnored(layersIn(parentOf(p)), p, directory);
+}
+
+/** The directory of a repository path; '' for one at the root. */
+function parentOf(p: string): string {
+  const slash = p.lastIndexOf('/');
+  return slash === -1 ? '' : p.slice(0, slash);
+}
+
+/** `a/b/c` → `a`, `a/b`: from the top. */
+function parentsOf(p: string): string[] {
+  const parents: string[] = [];
+  for (let i = p.indexOf('/'); i !== -1; i = p.indexOf('/', i + 1)) parents.push(p.slice(0, i));
+  return parents;
+}
+
+const increment = (counts: Map<string, number>, key: string) =>
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+
+/**
+ * The rows: the topmost directory whose tracked files (`all`), two or more, were all left out by
+ * the same rule is one row, and any other file its own. The largest come first, then by path.
+ */
+export function rollUp(
+  all: readonly string[],
+  left: ReadonlyMap<string, Cause>,
+): NotScannedEntry[] {
+  const totals = new Map<string, number>();
+  for (const p of all) for (const dir of parentsOf(p)) increment(totals, dir);
+  const keyOf = (dir: string, c: Cause) => `${dir}\u0000${c.reason}\u0000${c.pattern ?? ''}`;
+  const sameCause = new Map<string, number>();
+  for (const [p, cause] of left) {
+    for (const dir of parentsOf(p)) increment(sameCause, keyOf(dir, cause));
+  }
+  const rows = new Map<string, NotScannedEntry>();
+  for (const [p, cause] of left) {
+    const whole = parentsOf(p).find((dir) => {
+      const total = totals.get(dir) ?? 0;
+      return total > 1 && sameCause.get(keyOf(dir, cause)) === total;
+    });
+    if (whole === undefined) rows.set(p, { path: p, directory: false, files: 1, ...cause });
+    else if (!rows.has(whole)) {
+      rows.set(whole, { path: whole, directory: true, files: totals.get(whole) ?? 0, ...cause });
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.files - a.files || compareCodeUnits(a.path, b.path));
+}
+
+function summary({ files, byReason }: Classified): string {
+  const reasons = [...byReason]
+    .sort(([a, m], [b, n]) => n - m || compareCodeUnits(a, b))
+    .map(([reason, n]) => `${reason} ${n}`);
+  const what = files === 1 ? '1 committed file' : `${files} committed files`;
+  return `${what} not scanned: ${reasons.join(', ')}`;
+}

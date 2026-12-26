@@ -11,6 +11,7 @@ import {
   reportSchema,
   type DependencyEntry,
   type DependencyIgnore,
+  type NotScanned,
   type QualorConfig,
   type Report,
   type ReportEngine,
@@ -41,6 +42,8 @@ export interface ReportParts {
   dependencies?: DependencyEntry[];
   /** The ids of the root `.trivyignore`; absent when there is none. */
   dependencyIgnores?: DependencyIgnore[];
+  /** The committed files the scan left out; absent when they could not be listed. */
+  notScanned?: NotScanned;
 }
 
 /** report-format §3–§8 (findings, snippets and hashes come from the SARIF normaliser). */
@@ -95,6 +98,7 @@ export function assembleReport(p: ReportParts): Report {
     warnings: p.warnings.list(),
     ...(p.dependencies !== undefined && { dependencies: p.dependencies }),
     ...(p.dependencyIgnores !== undefined && { dependencyIgnores: p.dependencyIgnores }),
+    ...(p.notScanned !== undefined && { notScanned: p.notScanned }),
   };
 }
 

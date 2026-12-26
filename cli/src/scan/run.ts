@@ -29,6 +29,7 @@ import type { CiMergeRequest } from '../config/ci';
 import { loadSettings, requireServer, type Settings } from '../config/settings';
 import { importCoverage } from '../coverage/import';
 import { discoverFiles, type ScopeFile } from '../discovery/discover';
+import { findNotScanned } from '../discovery/not-scanned';
 import { detectDuplications } from '../duplication/detect';
 import { CliError, EXIT, type ExitCode } from '../errors';
 import { createGit, type Git } from '../git/git';
@@ -553,6 +554,14 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
     warnings,
   );
 
+  const notScanned = await findNotScanned({
+    git,
+    root,
+    config,
+    scanned: new Set(scope.map((f) => f.path)),
+    log,
+  });
+
   const extraEngines = [
     ...(licenses === null ? [] : [licenses.engine]),
     ...(guard === null ? [] : [guard.engine]),
@@ -576,6 +585,7 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
           warnings,
           ...(licenses?.entries !== undefined && { dependencies: licenses.entries }),
           ...(dependencyIgnores !== undefined && { dependencyIgnores }),
+          ...(notScanned !== undefined && { notScanned }),
         }),
         [settings.token],
       ),
