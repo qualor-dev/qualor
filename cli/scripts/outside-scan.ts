@@ -18,6 +18,8 @@ import { gunzipSync } from 'node:zlib';
 /** The analyzers the bundle has a tool for and the sample has files for. */
 const FROM_THE_BUNDLE = ['gitleaks', 'qualor', 'ruff', 'sonarjs'];
 const DOWNLOAD = /^downloading Qualor engines/m;
+/** Built here, so that no secret scanner finds it in this repository. It opens nothing. */
+const FAKE_TOKEN = ['ghp', 'R7mKq2Vx9LbT4wZc8NdY1sHf6JgP3aUe5Xo0'].join('_');
 const FILES = {
   'app.py': `import os
 import subprocess
@@ -32,6 +34,7 @@ def run():
     return subprocess.check_output(request.args["cmd"], shell=True)
 `,
   'app.ts': 'export function calc(source: string): unknown {\n  return eval(source);\n}\n',
+  'deploy.sh': `curl -H "Authorization: token ${FAKE_TOKEN}" https://api.github.com/user\n`,
   'qualor.yml': 'version: 1\nproject:\n  key: smoke/outside\n',
 };
 /** CI detection must not see the host's pipeline; QUALOR_ variables are the scan's own input. */
@@ -122,7 +125,9 @@ function main(binary: string): void {
     const repo = sampleRepository(dir, env);
     const first = scan(repo, 'first');
     if (!DOWNLOAD.test(first.log)) throw new Error('the first scan downloaded no engine bundle');
-    if (first.rules.length === 0) throw new Error('the first scan found nothing');
+    // The sample has a problem for each: an engine can end well and still detect nothing.
+    const silent = FROM_THE_BUNDLE.filter((id) => !first.rules.some((r) => r.startsWith(`${id}:`)));
+    if (silent.length > 0) throw new Error(`the first scan has no finding of ${silent.join(', ')}`);
     const second = scan(repo, 'second', '--offline');
     if (DOWNLOAD.test(second.log)) throw new Error('the second scan downloaded again');
     if (second.rules.join() !== first.rules.join()) {
