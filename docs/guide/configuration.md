@@ -142,7 +142,8 @@ to an empty string, so a secret cannot leak into the report through the config.
 
 ### Built-in excludes
 
-These always apply. You can add to them, but not remove them.
+These always apply. You can add to them, but not remove them. The **Code** tab lists the committed
+files they leave out: see [What is scanned](./languages-and-analyzers.md#what-is-scanned).
 
 | Kind | Excluded |
 | --- | --- |

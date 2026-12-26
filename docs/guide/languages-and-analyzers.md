@@ -1443,6 +1443,24 @@ what `.gitignore` ignores, the [built-in excludes](./configuration.md#built-in-e
 own `sources.exclude`. A committed `coverage/` directory is not excluded automatically: add it to
 `sources.exclude` if yours is generated output.
 
+The project's **Code** tab shows how many committed files the last scan left out, such as
+**24 not scanned**. Press it for the list with the reason for each file or folder. No analyzer
+reports issues in these files, and that includes secrets.
+
+| Reason | To scan the files |
+| --- | --- |
+| Built-in exclude | Not possible: the [built-in excludes](./configuration.md#built-in-excludes) always apply |
+| qualor.yml | Remove the pattern from `sources.exclude` |
+| Not in sources.include | Add them to `sources.include` |
+| Hidden file or folder | Name them in `sources.include`, for example `['**/*', '**/.env', '.github/**']` |
+| Ignored by .gitignore | Change `.gitignore`, or set `sources.useGitignore: false` |
+| Symbolic link, Submodule | Scan the file or the repository it points to |
+| Not in the checkout | Check out the whole repository in the CI job |
+| Could not be scanned | Look for a warning about the file in the scan log |
+
+The scan log gives the same numbers by reason. The list needs a scanner 0.21 or later, and it leaves
+out files that git does not track.
+
 Test files are recognised by `tests.include`. By default these are `*.test.*`, `*.spec.*`,
 `__tests__/`, `src/test/`, `*Tests/`, `test/**/*.cs`, `tests/**/*.cs`, `test_*.py`, `*_test.py`, `conftest.py`, `tests.py`,
 `tests/**/*.py`, `*Test.php`,

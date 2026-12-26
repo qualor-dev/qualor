@@ -6,6 +6,13 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The **Code** tab shows which committed files the last scan left out, and why: a built-in exclude,
+  a pattern in `qualor.yml`, `.gitignore`, a hidden file, a symbolic link or a submodule. The scan
+  log gives the number of files by reason. API: `GET /api/v0/branches/{id}/not-scanned`. Needs a
+  scanner 0.21 or later.
+
 ### Fixed
 
 - `qualor/scanner`, `qualor/server` and the VS Code extension use semver 7.8.6 (was 7.8.5 and
