@@ -293,6 +293,8 @@ export function goEnv(o: {
     GOPATH: path.join(o.workDir, 'gopath'),
     GOMODCACHE: o.moduleCache,
     XDG_CACHE_HOME: path.join(o.workDir, 'cache'),
+    // Where XDG_CACHE_HOME puts it on Linux. Windows would need %LocalAppData%, which is not kept.
+    STATICCHECK_CACHE: path.join(o.workDir, 'cache', 'staticcheck'),
     XDG_CONFIG_HOME: path.join(o.workDir, 'config'),
   };
 }

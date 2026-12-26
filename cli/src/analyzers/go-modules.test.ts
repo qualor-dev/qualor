@@ -380,6 +380,8 @@ describe('goModuleCache and goEnv (config.md §6, plan 9C)', () => {
       GOPATH: path.join(work, 'gopath'),
       GOMODCACHE: path.resolve('/cache'),
       XDG_CACHE_HOME: path.join(work, 'cache'),
+      // Windows has no XDG_CACHE_HOME: staticcheck would look for %LocalAppData%, which it is not given.
+      STATICCHECK_CACHE: path.join(work, 'cache', 'staticcheck'),
       XDG_CONFIG_HOME: path.join(work, 'config'),
       HTTPS_PROXY: 'http://127.0.0.1:9',
     });
