@@ -172,21 +172,32 @@ describe('telemetry schema 3: feature use (telemetry.md, 0.13)', () => {
       await client('c'),
     ];
     const [u1, u2] = [await user(), await user()];
-    const grant = (userId: string, clientRowId: string, used: string, revoked = false) =>
+    const grant = (
+      userId: string,
+      clientRowId: string,
+      used: string,
+      revoked = false,
+      scopes = '{mcp:read}',
+    ) =>
       h.ctx.db.execute(sql`
         INSERT INTO oauth_grants (id, user_id, client_row_id, scopes, last_used_at, revoked_at)
-        VALUES (${uuidv7()}, ${userId}, ${clientRowId}, '{mcp:read}', ${sql.raw(used)},
+        VALUES (${uuidv7()}, ${userId}, ${clientRowId}, ${scopes}, ${sql.raw(used)},
                 ${revoked ? sql`now()` : null})`);
     await grant(u1.id, a.id, 'now()');
     await grant(u2.id, a.id, 'now()');
     await grant(u1.id, b.id, "now() - interval '31 days'");
     await grant(u2.id, c.id, 'now()', true);
+    // An editor extension signs in the same way, for the API: it is no MCP client.
+    const editor = await client('secret-editor');
+    const u3 = await user();
+    await grant(u3.id, editor.id, 'now()', false, '{api:read,api:write}');
     const p = await collect();
     expect(p.integrations.mcp).toEqual({ clients30d: 1, users30d: 2 });
     expect(p.features.mcp).toBe(true);
     expect(JSON.stringify(p)).not.toMatch(NAMED);
-    await h.ctx.db.execute(sql`DELETE FROM oauth_grants`);
+    await h.ctx.db.execute(sql`DELETE FROM oauth_grants WHERE 'mcp:read' = ANY(scopes)`);
     expect((await collect()).features.mcp).toBe(false);
+    await h.ctx.db.execute(sql`DELETE FROM oauth_grants`);
   });
 
   it('counts active Slack and Teams subscriptions and their digests, no host or time zone', async () => {

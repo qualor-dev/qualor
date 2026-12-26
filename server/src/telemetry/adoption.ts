@@ -5,9 +5,9 @@ import type { Db } from '../db/client';
 export interface AdoptionUsage {
   /** The people whose Qualor extension used its sign-in in the last 30 days, by editor. */
   editors30d: { vscode: number; visualStudio: number };
-  /** Add repositories in the last 30 days: the projects set up, and the CI merge requests opened. */
+  /** Add repositories in the last 30 days: its projects and CI merge requests, each once. */
   repositorySetup30d: { projects: number; ciMergeRequests: number };
-  /** Fix merge requests: the projects that have them on, those open now, those merged in 30 days. */
+  /** Fix merge requests: the projects with them on, those open now, the packages merged in 30 days. */
   fixMergeRequests: { projects: number; open: number; merged30d: number };
   /** The organisations connected to Jira, and the Jira issues created in the last 30 days. */
   jira: { organizations: number; issues30d: number };
@@ -45,13 +45,17 @@ export async function collectAdoptionUsage(db: Db): Promise<AdoptionUsage> {
         FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_row_id
        WHERE g.revoked_at IS NULL AND g.last_used_at > ${RECENT}`),
     row(sql`
-      SELECT count(*) FILTER (WHERE i.project_outcome IN ('created', 'adopted')) AS projects,
-             count(*) FILTER (WHERE i.ci_outcome = 'merge_request') AS ci
+      SELECT count(DISTINCT i.project_id)
+               FILTER (WHERE i.project_outcome IN ('created', 'adopted')) AS projects,
+             count(DISTINCT i.ci_url) FILTER (WHERE i.ci_outcome = 'merge_request') AS ci
         FROM repository_setup_items i JOIN repository_setup_runs r ON r.id = i.run_id
        WHERE r.created_at > ${RECENT}`),
     row(sql`
       SELECT (SELECT count(*) FROM project_fix_settings WHERE enabled) AS projects,
-             count(*) FILTER (WHERE state = 'open') AS open,
+             count(*) FILTER (
+               WHERE state = 'open'
+                  OR (state IN ('preparing', 'committing') AND mr_number IS NOT NULL)
+             ) AS open,
              count(*) FILTER (WHERE state = 'merged' AND updated_at > ${RECENT}) AS merged
         FROM dependency_fixes`),
     row(sql`

@@ -143,7 +143,7 @@ The whole report, as an example:
 
 | `integrations` field | Meaning |
 | --- | --- |
-| `mcp` | the MCP clients with an active grant that were used in the last 30 days, and the people behind them. Never a client's name or address |
+| `mcp` | the MCP clients with an active grant that were used in the last 30 days, and the people behind them. The editor extensions are not MCP clients: since 0.21 they are only in `adoption`. Never a client's name or address |
 | `chat` | the active Slack and Teams notifications, and how many of them got a weekly digest in the last 4 weeks. Never a webhook address or time zone |
 | `email` | the mails sent in the last 30 days, in total and by kind (`other` for any kind not listed). Never an address, subject or text |
 
@@ -162,10 +162,10 @@ The whole report, as an example:
 
 | `adoption` field | Meaning |
 | --- | --- |
-| `editors30d` | the people whose Qualor extension used its sign-in in the last 30 days, in VS Code (and editors built on it) and in Visual Studio |
-| `repositorySetup30d` | the projects set up with **Add repositories** in the last 30 days, and the CI setup merge requests it opened |
-| `fixMergeRequests` | the projects that have fix merge requests on, the fix merge requests open now, and those merged in the last 30 days |
-| `jira` | the organisations connected to Jira, and the Jira issues created in the last 30 days. Never a site address, a project or an issue key |
+| `editors30d` | the people whose Qualor extension used its sign-in in the last 30 days and is still signed in, in VS Code (and editors built on it) and in Visual Studio |
+| `repositorySetup30d` | the projects that **Add repositories** created or found in the last 30 days, and its CI setup merge requests. Each is counted once, and a project deleted since is not |
+| `fixMergeRequests` | the projects that have fix merge requests on, the fix merge requests open now, and the packages whose latest fix merge request was merged in the last 30 days |
+| `jira` | the organisations connected to Jira, and the links to Jira issues made in the last 30 days that still exist. Never a site address, a project or an issue key |
 | `organizationTokens30d` | the organisation tokens used in the last 30 days |
 | `vulnerabilityDecisions30d` | the decisions on vulnerabilities made or changed in the last 30 days. Never the vulnerability, the package or the reason |
 

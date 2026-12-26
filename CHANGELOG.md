@@ -25,8 +25,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
   plugin now also installs in Codex and Copilot CLI
   ([Coding agent hooks](docs/guide/agent-hooks.md)).
 - Telemetry counts the use of the editor extensions, **Add repositories**, fix merge requests, Jira,
-  organisation tokens and vulnerability decisions, in numbers only
-  ([Telemetry](docs/guide/telemetry.md)).
+  organisation tokens and vulnerability decisions, in numbers only. The editor extensions no longer
+  count as MCP clients ([Telemetry](docs/guide/telemetry.md)).
 
 ### Changed
 

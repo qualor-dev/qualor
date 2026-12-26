@@ -86,6 +86,9 @@ function perProvider(
   return out;
 }
 
+/** The grants of MCP clients: the editor extensions sign in through the same tables, for the API. */
+const FOR_MCP = sql`scopes && ARRAY['mcp:read', 'mcp:write']`;
+
 /** The one row of an aggregate query, each of its counts a number. */
 async function row<K extends string>(db: Db, query: SQL): Promise<Record<K, number>> {
   const r = (await db.execute<Record<K, string | number>>(query)).rows[0];
@@ -119,7 +122,7 @@ export async function collectUsage(
         sql`
           SELECT count(DISTINCT client_row_id) AS clients, count(DISTINCT user_id) AS users
             FROM oauth_grants
-           WHERE revoked_at IS NULL AND last_used_at > now() - interval '30 days'`,
+           WHERE revoked_at IS NULL AND ${FOR_MCP} AND last_used_at > now() - interval '30 days'`,
       ),
       row<'slack' | 'teams' | 'digest'>(
         db,
@@ -151,7 +154,10 @@ export async function collectUsage(
       db.execute<{ id: string }>(sql`SELECT id FROM organizations`),
       readLicensePolicies(db),
       readMailSettings(db),
-      row<'n'>(db, sql`SELECT count(*) AS n FROM oauth_grants WHERE revoked_at IS NULL`),
+      row<'n'>(
+        db,
+        sql`SELECT count(*) AS n FROM oauth_grants WHERE revoked_at IS NULL AND ${FOR_MCP}`,
+      ),
     ]);
 
   const byKind = Object.fromEntries([...MAIL_KINDS, 'other'].map((kind) => [kind, 0])) as Record<

@@ -93,7 +93,7 @@ describe('telemetry: adoption (0.21)', () => {
     expect((await collectAdoptionUsage(db())).editors30d).toEqual({ vscode: 2, visualStudio: 3 });
   });
 
-  it('counts the projects of Add repositories and the CI merge requests it opened', async () => {
+  it('counts each project and merge request of Add repositories once, whatever is tried again', async () => {
     const run = async (createdAt: typeof NOW) =>
       first(
         await db()
@@ -101,29 +101,45 @@ describe('telemetry: adoption (0.21)', () => {
           .values({ organizationId, createdAt: createdAt as never })
           .returning(),
       ).id;
-    const items = (runId: string, rows: [string, string][]) =>
+    type Item = Partial<typeof repositorySetupItems.$inferInsert>;
+    const items = (runId: string, rows: Item[]) =>
       db()
         .insert(repositorySetupItems)
         .values(
-          rows.map(([projectOutcome, ciOutcome], position) => ({
+          rows.map((row, position) => ({
             runId,
             position,
             repositoryRef: 'r',
             repositoryName: 'secret/repo',
-            projectOutcome: projectOutcome as 'created',
-            ciOutcome: ciOutcome as 'merge_request',
+            ...row,
           })),
         );
+    const [a, b, old] = [
+      (await h.project('secret-team/a')).id,
+      (await h.project('secret-team/b')).id,
+      (await h.project('secret-team/old')).id,
+    ];
+    const mergeRequest = (id: number): Item => ({
+      ciOutcome: 'merge_request',
+      ciUrl: `https://git.secret.test/mr/${id}`,
+    });
     await items(await run(NOW), [
-      ['created', 'merge_request'],
-      ['adopted', 'snippet'],
-      ['failed', 'skipped'],
+      { projectId: a, projectOutcome: 'created', ciOutcome: 'failed' },
+      { projectId: b, projectOutcome: 'created', ...mergeRequest(1) },
+      { projectOutcome: 'failed', ciOutcome: 'skipped' },
     ]);
-    await items(await run(OLD), [['created', 'merge_request']]);
+    // Try again: the projects exist now, and one merge request is still open.
+    await items(await run(NOW), [
+      { projectId: a, projectOutcome: 'adopted', ...mergeRequest(2) },
+      { projectId: b, projectOutcome: 'adopted', ...mergeRequest(1) },
+    ]);
+    await items(await run(OLD), [
+      { projectId: old, projectOutcome: 'created', ...mergeRequest(3) },
+    ]);
 
     expect((await collectAdoptionUsage(db())).repositorySetup30d).toEqual({
       projects: 2,
-      ciMergeRequests: 1,
+      ciMergeRequests: 2,
     });
   });
 
@@ -131,7 +147,12 @@ describe('telemetry: adoption (0.21)', () => {
     await db().insert(projectFixSettings).values({ projectId: p.id, enabled: true });
     const off = await h.project('secret-team/off');
     await db().insert(projectFixSettings).values({ projectId: off.id, enabled: false });
-    const fix = (packageName: string, state: FixState, updatedAt: typeof NOW = NOW) =>
+    const fix = (
+      packageName: string,
+      state: FixState,
+      updatedAt: typeof NOW = NOW,
+      over: Partial<typeof dependencyFixes.$inferInsert> = {},
+    ) =>
       db()
         .insert(dependencyFixes)
         .values({
@@ -144,15 +165,20 @@ describe('telemetry: adoption (0.21)', () => {
           mrNumber: 7,
           headSha: 'a'.repeat(40),
           updatedAt: updatedAt as never,
+          ...over,
         });
     await fix('a', 'open', OLD);
+    // Rebuilt from the current main: its merge request stays open meanwhile.
+    const lease = { leaseTokenHash: 'x', leaseUntil: NOW as never };
+    await fix('e', 'preparing', NOW, lease);
+    await fix('f', 'preparing', NOW, { ...lease, mrNumber: null });
     await fix('b', 'merged');
     await fix('c', 'merged', OLD);
     await fix('d', 'fixed');
 
     expect((await collectAdoptionUsage(db())).fixMergeRequests).toEqual({
       projects: 1,
-      open: 1,
+      open: 2,
       merged30d: 1,
     });
   });
