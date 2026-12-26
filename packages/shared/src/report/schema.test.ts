@@ -399,3 +399,37 @@ describe('reportSchema scm.tag and dependencyIgnores', () => {
     expect(withIgnores([{ id: 'CVE-2026-1', expiresAt: '2026-13-01' }])).not.toEqual([]);
   });
 });
+
+describe('reportSchema notScanned', () => {
+  const entry = { path: 'src/build', directory: true, files: 3, reason: 'built-in' };
+  const notScanned = {
+    files: 4,
+    binaryFiles: 2,
+    entries: [
+      { ...entry, pattern: '**/build/**' },
+      { path: '.npmrc', directory: false, files: 1, reason: 'hidden' },
+    ],
+  };
+  const withEntries = (entries: unknown) =>
+    issues({ ...base, notScanned: { ...notScanned, entries } });
+
+  it('keeps the field unchanged, and a report without it stays without it', () => {
+    expect(reportSchema.parse({ ...base, notScanned }).notScanned).toEqual(notScanned);
+    expect(reportSchema.parse(base).notScanned).toBeUndefined();
+  });
+
+  it('accepts a reason this version does not know, so a newer scanner is not refused', () => {
+    expect(withEntries([{ ...entry, reason: 'some-new-reason' }])).toEqual([]);
+    expect(withEntries([{ ...entry, reason: 'Bad Reason' }])).not.toEqual([]);
+  });
+
+  it('bounds the entries, the counts, the paths and the patterns', () => {
+    expect(withEntries(Array(500).fill(entry))).toEqual([]);
+    expect(withEntries(Array(501).fill(entry))).not.toEqual([]);
+    expect(withEntries([{ ...entry, files: 0 }])).not.toEqual([]);
+    expect(withEntries([{ ...entry, path: '../x' }])).not.toEqual([]);
+    expect(withEntries([{ ...entry, pattern: 'a'.repeat(512) }])).toEqual([]);
+    expect(withEntries([{ ...entry, pattern: 'a'.repeat(513) }])).not.toEqual([]);
+    expect(issues({ ...base, notScanned: { ...notScanned, files: -1 } })).not.toEqual([]);
+  });
+});

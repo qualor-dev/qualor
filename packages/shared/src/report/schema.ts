@@ -36,7 +36,26 @@ export const REPORT_BOUNDS = {
   engineVersionChars: 128,
   dependencies: 50_000,
   dependencyIgnores: 10_000,
+  notScannedEntries: 500,
+  notScannedPatternChars: 512,
 } as const;
+
+/**
+ * Why a committed file was not scanned, as this version's scanner says it. The report's `reason`
+ * is any short slug, so a newer scanner's reason never refuses its report.
+ */
+export const NOT_SCANNED_REASONS = [
+  'built-in',
+  'config',
+  'not-included',
+  'hidden',
+  'gitignore',
+  'symlink',
+  'submodule',
+  'missing',
+  'other',
+] as const;
+export type NotScannedReason = (typeof NOT_SCANNED_REASONS)[number];
 
 const repoPath = z.string().superRefine((p, ctx) => {
   const problem = validateRepoPath(p);
@@ -282,6 +301,29 @@ export const dependencyIgnoreSchema = z.object({
 });
 export type DependencyIgnore = z.infer<typeof dependencyIgnoreSchema>;
 
+/**
+ * The committed files the scan left out. `files` and `binaryFiles` are complete; `entries` holds
+ * the largest rows (a directory left out as a whole is one). Binary files are only counted.
+ */
+export const notScannedSchema = z.object({
+  files: z.number().int().min(0),
+  binaryFiles: z.number().int().min(0),
+  entries: z
+    .array(
+      z.object({
+        path: repoPath,
+        directory: z.boolean(),
+        files: z.number().int().min(1),
+        reason: z.string().regex(/^[a-z][a-z-]{0,31}$/),
+        /** The pattern that matched, for `built-in` and `config`. */
+        pattern: z.string().max(REPORT_BOUNDS.notScannedPatternChars).optional(),
+      }),
+    )
+    .max(REPORT_BOUNDS.notScannedEntries),
+});
+export type NotScanned = z.infer<typeof notScannedSchema>;
+export type NotScannedEntry = NotScanned['entries'][number];
+
 export const reportSchema = z
   .object({
     schemaVersion: z.literal(REPORT_SCHEMA_VERSION),
@@ -327,6 +369,8 @@ export const reportSchema = z
       .array(dependencyIgnoreSchema)
       .max(REPORT_BOUNDS.dependencyIgnores)
       .optional(),
+    // Committed files the scan left out (0.21). Optional, schemaVersion stays 1: older servers strip it.
+    notScanned: notScannedSchema.optional(),
   })
   .superRefine((r, ctx) => {
     const paths = new Set<string>();
