@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -32,6 +33,7 @@ import {
   installEngines,
   MAX_VSIX_ENTRIES,
   MAX_VSIX_UNCOMPRESSED_BYTES,
+  processSpace,
   reclaimStaleLock,
   runEnginesInstall,
 } from './install-engines';
@@ -730,7 +732,7 @@ describe('installEngines', () => {
       const cacheRoot = path.join(work, 'cache');
       const pid = endedPid();
       writeTree(cacheRoot, {
-        '.install.lock': JSON.stringify({ pid, host: hostname(), token: 'a', createdAt: 1 }),
+        '.install.lock': JSON.stringify({ pid, space: processSpace(), token: 'a', createdAt: 1 }),
         [`.download-1.2.3-${pid}-a.vsix`]: 'half',
         [`.staging-1.2.3-${pid}-a/engines/ruff`]: 'half',
       });
@@ -750,7 +752,7 @@ describe('installEngines', () => {
     },
   );
 
-  it('leaves a new lock alone unless its owner ran on this machine and has ended', () => {
+  it('leaves a new lock alone unless its owner ran among the same processes and has ended', () => {
     const lockPath = path.join(tempDir(), '.install.lock');
     const outcome = (owner: object) => {
       const content = JSON.stringify({ token: 'a', createdAt: Date.now(), ...owner });
@@ -758,11 +760,21 @@ describe('installEngines', () => {
       return reclaimStaleLock(lockPath, content);
     };
     const pid = endedPid();
-    expect(outcome({ pid: process.pid, host: hostname() })).toBe('wait');
-    // A container that shares the cache directory has its own process ids.
-    expect(outcome({ pid, host: `${hostname()}-other` })).toBe('wait');
+    const space = processSpace();
+    expect(outcome({ pid: process.pid, space })).toBe('wait');
+    expect(outcome({ pid, space: `${space} other` })).toBe('wait');
     expect(outcome({ pid })).toBe('wait');
-    expect(outcome({ pid, host: hostname() })).toBe('retry');
+    expect(outcome({ pid, space: null })).toBe('wait');
+    expect(outcome({ pid, space })).toBe('retry');
+  });
+
+  it('tells containers of one name apart: each has its own process ids', () => {
+    const space = processSpace();
+    expect(space).toContain(hostname());
+    if (process.platform === 'linux') {
+      expect(space).toContain(readlinkSync('/proc/self/ns/pid'));
+      expect(space).toContain(readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim());
+    }
   });
 
   it('says once that it waits for another install', async () => {
@@ -770,7 +782,7 @@ describe('installEngines', () => {
     const cacheRoot = path.join(work, 'cache');
     const lockPath = path.join(cacheRoot, '.install.lock');
     writeTree(cacheRoot, {
-      '.install.lock': JSON.stringify({ pid: process.pid, host: hostname(), token: 'a' }),
+      '.install.lock': JSON.stringify({ pid: process.pid, space: processSpace(), token: 'a' }),
     });
     const vsixPath = path.join(work, 'local.vsix');
     writeFileSync(vsixPath, makeSampleVsix());

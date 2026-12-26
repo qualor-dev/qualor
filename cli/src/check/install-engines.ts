@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   statSync,
@@ -541,17 +542,33 @@ function readLockContentOrNull(lockPath: string): string | null {
   }
 }
 
-/** The process that took the lock ran on this machine and has ended: it was killed. */
+/**
+ * Names the processes among which a process id of ours means something. Containers can share the
+ * cache directory and even a host name, and each has its own ids, so on Linux it holds the id
+ * namespace and the boot too. Null: not known, and then no lock is taken over early.
+ */
+export function processSpace(): string | null {
+  if (process.platform !== 'linux') return os.hostname();
+  try {
+    const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    return `${os.hostname()} ${boot} ${readlinkSync('/proc/self/ns/pid')}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The process that took the lock ran beside this one and has ended: it was killed. */
 function ownerEnded(content: string): boolean {
-  let owner: { pid?: unknown; host?: unknown } | null;
+  let owner: { pid?: unknown; space?: unknown } | null;
   try {
     owner = JSON.parse(content) as typeof owner;
   } catch {
     return false;
   }
   const pid = owner?.pid;
-  // Containers can share the cache directory; a process id says nothing in another one.
-  if (typeof pid !== 'number' || pid <= 0 || owner?.host !== os.hostname()) return false;
+  if (typeof pid !== 'number' || pid <= 0) return false;
+  const space = processSpace();
+  if (space === null || owner?.space !== space) return false;
   return !pidAlive(pid);
 }
 
@@ -726,7 +743,7 @@ async function withInstallLock<T>(
 ): Promise<T> {
   const content = JSON.stringify({
     pid: process.pid,
-    host: os.hostname(),
+    space: processSpace(),
     token: randomUUID(),
     createdAt: Date.now(),
   });
