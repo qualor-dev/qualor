@@ -5,6 +5,7 @@ import type { Db } from '../db/client';
 import { VERSION } from '../index';
 import type { Edition } from '../license/edition';
 import { readLlmSettings, type StoredLlmSettings } from '../llm/settings';
+import { collectAdoptionUsage, type AdoptionUsage } from './adoption';
 import {
   collectAiReviewUsage,
   collectAssistantUsage,
@@ -80,6 +81,8 @@ export interface TelemetryPayloadV3 extends Omit<TelemetryPayloadV2, 'schema' | 
   taskCheck?: TaskCheckUsage;
   /** 0.19: as `taskCheck`. */
   testProtection?: TestProtectionUsage;
+  /** 0.21: as `taskCheck`. */
+  adoption?: AdoptionUsage;
 }
 
 export type TelemetryPayload = TelemetryPayloadV1 | TelemetryPayloadV2 | TelemetryPayloadV3;
@@ -107,6 +110,9 @@ export const TASK_CHECK_NOT_COUNTED = 'telemetry leaves out taskCheck: not count
 
 /** What the server logs, at debug, when it leaves the `testProtection` block out. */
 export const TEST_PROTECTION_NOT_COUNTED = 'telemetry leaves out testProtection: not counted';
+
+/** What the server logs, at debug, when it leaves the `adoption` block out. */
+export const ADOPTION_NOT_COUNTED = 'telemetry leaves out adoption: not counted';
 
 /** Lowercased, deduplicated, sorted, at most 50; a value that is not a short token is dropped. */
 export function cleanList(values: Iterable<string | null | undefined>): string[] {
@@ -195,7 +201,7 @@ async function countUsage(
   }
 }
 
-/** A block of the 0.19 usage, or undefined when its query fails: the block is left out, never zeroed. */
+/** An optional block (0.19 and later), or undefined when its query fails: the block is left out, never zeroed. */
 async function countBlock<T>(
   deps: CollectDeps,
   count: () => Promise<T>,
@@ -244,6 +250,7 @@ export async function collectTelemetry(deps: CollectDeps): Promise<TelemetryPayl
     usage,
     taskCheck,
     testProtection,
+    adoption,
   ] = await Promise.all([
     count(sql`SELECT count(*) AS n FROM organizations`),
     count(sql`SELECT count(*) AS n FROM users`),
@@ -270,6 +277,7 @@ export async function collectTelemetry(deps: CollectDeps): Promise<TelemetryPayl
       countBlock(deps, () => collectTaskCheckUsage(db, read), TASK_CHECK_NOT_COUNTED),
     ),
     countBlock(deps, () => collectTestProtectionUsage(db), TEST_PROTECTION_NOT_COUNTED),
+    countBlock(deps, () => collectAdoptionUsage(db), ADOPTION_NOT_COUNTED),
   ]);
 
   const report: TelemetryPayloadV1 = {
@@ -323,5 +331,6 @@ export async function collectTelemetry(deps: CollectDeps): Promise<TelemetryPayl
     ...blocks,
     ...(taskCheck === undefined ? {} : { taskCheck }),
     ...(testProtection === undefined ? {} : { testProtection }),
+    ...(adoption === undefined ? {} : { adoption }),
   };
 }

@@ -95,6 +95,14 @@ The whole report, as an example:
       "suppressionAdded": 4, "analysisConfigChanged": 1
     },
     "accepted30d": 2
+  },
+  "adoption": {
+    "editors30d": { "vscode": 3, "visualStudio": 1 },
+    "repositorySetup30d": { "projects": 8, "ciMergeRequests": 6 },
+    "fixMergeRequests": { "projects": 4, "open": 2, "merged30d": 5 },
+    "jira": { "organizations": 1, "issues30d": 7 },
+    "organizationTokens30d": 1,
+    "vulnerabilityDecisions30d": 9
   }
 }
 ```
@@ -120,6 +128,7 @@ The whole report, as an example:
 | `ci` | the analyses of the last 30 days that ran in GitLab CI, in GitHub Actions, in Azure Pipelines or elsewhere |
 | `taskCheck` | how Task check is used, in counts only: see the `taskCheck` table |
 | `testProtection` | how often the test protection rules fire and are accepted: see the `testProtection` table |
+| `adoption` | the use of newer features, in counts only: see the `adoption` table |
 | `assistant30d` | the Explain, Suggest triage and Suggest a fix requests people made in the last 30 days. Automatic fix suggestions are not counted |
 
 | `aiReview` field | Meaning |
@@ -151,6 +160,15 @@ The whole report, as an example:
 | `findings30d` | the test protection findings raised in the last 30 days, by rule. `testRemoved` and `assertionsRemoved` stay 0 until those rules ship |
 | `accepted30d` | the test protection findings marked won't fix or false positive in the last 30 days |
 
+| `adoption` field | Meaning |
+| --- | --- |
+| `editors30d` | the people whose Qualor extension used its sign-in in the last 30 days, in VS Code (and editors built on it) and in Visual Studio |
+| `repositorySetup30d` | the projects set up with **Add repositories** in the last 30 days, and the CI setup merge requests it opened |
+| `fixMergeRequests` | the projects that have fix merge requests on, the fix merge requests open now, and those merged in the last 30 days |
+| `jira` | the organisations connected to Jira, and the Jira issues created in the last 30 days. Never a site address, a project or an issue key |
+| `organizationTokens30d` | the organisation tokens used in the last 30 days |
+| `vulnerabilityDecisions30d` | the decisions on vulnerabilities made or changed in the last 30 days. Never the vulnerability, the package or the reason |
+
 Calls of the MCP tool `qualor_task_check` are not counted.
 
 Servers before 0.13.0 send `schema` 1 or 2, without `autoFix30d`, `integrations`, `reports30d`,
@@ -161,8 +179,8 @@ before 0.12.0 send `schema` 1, without `aiReview`, `assistant30d` and the `aiRev
 `schema` 1 on a day it cannot count its AI use. It leaves the fields out and never sends a zero in
 their place.
 
-0.19: the optional blocks `taskCheck` and `testProtection`; the schema stays 3. A server that cannot
-count one leaves that block out and sends the rest.
+0.19 adds the optional blocks `taskCheck` and `testProtection`, and 0.21 adds `adoption`; the schema
+stays 3. A server that cannot count one leaves that block out and sends the rest.
 
 ## What is never sent
 
