@@ -128,6 +128,7 @@
     "release:verify": "tsx tools/release/verify-cli.ts",
     "release:dry-run": "tsx tools/release/dry-run.ts",
     "release:windows-cli": "tsx tools/release/windows-cli.ts",
+    "release:mac-cli": "tsx tools/release/mac-cli.ts",
     "release:publish": "tsx tools/release/publish.ts",
     "release:extensions": "tsx tools/release/extensions.ts",
     "release:extensions:vs": "tsx tools/vs/publish.ts",

@@ -1248,3 +1248,31 @@ describe('registry options and uploads (ruling R-REGOPTS)', () => {
     ).toBe(false);
   });
 });
+
+describe('the macOS programs on real Macs (nightly.yml)', () => {
+  const nightly = parse(read('.github/workflows/nightly.yml')) as Workflow;
+  const build = nightly.jobs['macos-build'];
+  const check = nightly.jobs['macos-check'] as Job & {
+    strategy: { 'fail-fast': boolean; matrix: { include: { runner: string; target: string }[] } };
+  };
+
+  it('builds them on Linux as the release does, and checks both on their own kind of Mac', () => {
+    expect(build?.['runs-on']).toBe('ubuntu-24.04');
+    expect(build?.steps.some((s) => s.run === 'pnpm release:mac-cli')).toBe(true);
+    expect(artifactPaths(build?.steps.at(-1))).toEqual(['.tmp/mac-cli/cli/']);
+    expect(needsOf(check)).toEqual(['macos-build']);
+    expect(check['runs-on']).toBe('${{ matrix.runner }}');
+    // An architecture that fails must not hide the other one's result.
+    expect(check.strategy['fail-fast']).toBe(false);
+    expect(check.strategy.matrix.include).toEqual([
+      { runner: 'macos-26', target: 'darwin-arm64' },
+      { runner: 'macos-26-intel', target: 'darwin-x64' },
+    ]);
+    const runs = check.steps.flatMap((s) => (s.run === undefined ? [] : [s.run]));
+    expect(runs).toEqual([
+      'chmod +x programs/*',
+      'node cli/scripts/outside-scan.ts programs/qualor-*-"$TARGET"',
+    ]);
+    expect(check.steps.at(-1)?.env).toEqual({ TARGET: '${{ matrix.target }}' });
+  });
+});
