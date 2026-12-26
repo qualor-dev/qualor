@@ -55,12 +55,14 @@ export function pmdEngineProblem(enginesDir: string): string | null {
  * shell or batch launcher, nothing starts through a shell, and PMD cannot reach a network. Java's
  * version is probed through the runner's probe cache (`reuse`): a java that answered is probed once
  * per binary, and a probe that was cancelled, timed out or failed is never kept. The classpath
- * follows `platform`'s path rules (the host's by default).
+ * follows `platform`'s path rules (the host's by default). `javaOpts` come before the dead proxy:
+ * of two `-D` for one property Java takes the last, so they cannot switch it off (ruling V5).
  */
 export function editorPmdLaunch(o: {
   pmdDir: string;
   java: Found;
   platform?: NodeJS.Platform;
+  javaOpts?: readonly string[];
 }): NonNullable<PmdAnalyzerOptions['launch']> {
   return async (ctx) => {
     if ('reason' in o.java) return { skip: o.java.reason };
@@ -80,7 +82,7 @@ export function editorPmdLaunch(o: {
     const classpath = [p.join(o.pmdDir, 'conf'), p.join(o.pmdDir, 'lib', '*')].join(p.delimiter);
     return {
       command: java,
-      args: [...DEAD_PROXY_PROPERTIES, '-cp', classpath, PMD_MAIN_CLASS],
+      args: [...(o.javaOpts ?? []), ...DEAD_PROXY_PROPERTIES, '-cp', classpath, PMD_MAIN_CLASS],
       env: {},
     };
   };

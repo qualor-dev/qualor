@@ -72,6 +72,20 @@ describe('pmdEngineProblem', () => {
 });
 
 describe('editorPmdLaunch', () => {
+  it('puts javaOpts before its own properties', async () => {
+    const launch = await editorPmdLaunch({
+      pmdDir: path.join(tmp(), 'pmd'),
+      java: { path: javaFile() },
+      javaOpts: ['-Xmx2g', '-Dx=1'],
+    })(ctxPrinting('openjdk version "17.0.20" 2026-04-21'));
+    const args = 'args' in launch ? launch.args : [];
+    expect(args.slice(0, 2 + DEAD_PROXY_PROPERTIES.length)).toEqual([
+      '-Xmx2g',
+      '-Dx=1',
+      ...DEAD_PROXY_PROPERTIES,
+    ]);
+  });
+
   it('starts Java with PMD classpath', async () => {
     const java = javaFile();
     const pmdDir = path.join(tmp(), 'pmd');

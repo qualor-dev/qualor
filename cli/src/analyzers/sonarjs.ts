@@ -7,7 +7,7 @@ import { isInside } from './binary';
 import type { Analyzer, AnalyzerContext, Preparation } from './types';
 
 /** Where the `qualor/scanner` image installs Qualor's own sonarjs pass (config.md §4). */
-const DEFAULT_DIR = '/opt/qualor/sonarjs';
+export const DEFAULT_SONARJS_DIR = '/opt/qualor/sonarjs';
 
 /** global-constraints.md: the pinned eslint-plugin-sonarjs version, never read from the tool. */
 export const SONARJS_VERSION = '2.0.4';
@@ -73,7 +73,7 @@ export function logSonarjsSummary(log: Logger, stdout: string): void {
 /** config.md §6: Qualor's own ESLint pass with eslint-plugin-sonarjs 2.0.4 (never the project's config). */
 async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   const settings = ctx.config.analyzers.sonarjs;
-  const dir = ctx.env['QUALOR_SONARJS_DIR'] || DEFAULT_DIR;
+  const dir = ctx.env['QUALOR_SONARJS_DIR'] || DEFAULT_SONARJS_DIR;
   if (!path.isAbsolute(dir) || isInside(ctx.root, dir)) {
     return { unavailable: 'QUALOR_SONARJS_DIR must be an absolute path outside the repository' };
   }
