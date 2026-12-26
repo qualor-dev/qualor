@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   writeFileSync,
 } from 'node:fs';
@@ -19,6 +20,7 @@ import {
 import { loadManifest, sha256File, sourcesDir, type SourceEntry } from '../deploy/sources';
 import { must, REPO_ROOT, run } from '../deploy/stack';
 import { binaryFormat, EXPECTED_FORMAT, hostTarget } from './binary';
+import { signMachO } from './macho';
 import { bunRuntime } from './runtimes';
 import type { Version } from './version';
 
@@ -37,6 +39,11 @@ function header(file: string): Uint8Array {
   } finally {
     closeSync(fd);
   }
+}
+
+/** Gives a macOS program a signature macOS accepts (macho.ts). */
+function signProgram(file: string): void {
+  writeFileSync(file, signMachO(readFileSync(file), 'qualor'));
 }
 
 /**
@@ -63,8 +70,9 @@ export async function buildCliRelease(
     const runtime = await bunRuntime(target);
     const r = bun(bunReleaseArgs(target, out, runtime), { cwd: CLI_DIR, stdio: 'inherit' });
     if (r.status !== 0) throw new Error(`bun build ${target} failed (exit ${r.status ?? 1})`);
-    const got = binaryFormat(header(out));
     const want = EXPECTED_FORMAT[target];
+    if (want.format === 'macho') signProgram(out);
+    const got = binaryFormat(header(out));
     if (got?.format !== want.format || got.arch !== want.arch) {
       const seen = got ? `${got.format}/${got.arch}` : 'no known header';
       throw new Error(`${rel}: expected ${want.format}/${want.arch}, found ${seen}`);

@@ -24,6 +24,9 @@ All notable changes to Qualor are listed here, newest first. The format follows
   `qualor hook init --agent codex|copilot` adds the Stop hook to a repository, and the Claude Code
   plugin now also installs in Codex and Copilot CLI
   ([Coding agent hooks](docs/guide/agent-hooks.md)).
+- Telemetry counts the use of the editor extensions, **Add repositories**, fix merge requests, Jira,
+  organisation tokens and vulnerability decisions, in numbers only
+  ([Telemetry](docs/guide/telemetry.md)).
 
 ### Changed
 
@@ -32,6 +35,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Fixed
 
+- The macOS programs have a correct code signature. The old one was wrong, and macOS 27 on Apple
+  silicon stops such a program at launch.
 - Two Qualor hooks on one stop, such as the Claude Code plugin and `.claude/settings.json`, no longer
   defeat `--max-retries`: hooks with the same flags count as one, and once Qualor has stopped blocking
   it stays that way until your next prompt.

@@ -93,4 +93,12 @@ describe('the host binary’s version run (release.md §4, ruling R-cli)', () =>
     expect(run).toBeGreaterThan(-1);
     expect(guard).toBeGreaterThan(-1);
   });
+
+  it('signs a macOS program after bun wrote it and before anything reads or runs it', () => {
+    const built = body.indexOf('bunReleaseArgs(target, out, runtime)');
+    const signed = body.indexOf("if (want.format === 'macho') signProgram(out)");
+    expect(built).toBeGreaterThan(-1);
+    expect(signed).toBeGreaterThan(built);
+    expect(body.indexOf('header(out)')).toBeGreaterThan(signed);
+  });
 });
