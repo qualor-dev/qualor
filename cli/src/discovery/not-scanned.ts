@@ -30,6 +30,9 @@ interface Cause {
   pattern?: string;
 }
 
+/** A binary file is only counted: no scan reads one. */
+const BINARY = { reason: 'binary' } as const;
+
 /** One path of git's index: `mode` tells a symbolic link and a submodule from a file. */
 interface Tracked {
   /** As git spells it; a disk that ignores letter case may hold another spelling. */
@@ -112,8 +115,8 @@ function classify(o: NotScannedOptions, tracked: readonly Tracked[]): Classified
   let binaryFiles = 0;
   for (const t of tracked) {
     if (wasScanned(t)) continue;
-    const cause: Cause | 'binary' = t.path === null ? { reason: 'other' } : causeOf(t);
-    if (cause === 'binary') {
+    const cause: Cause | typeof BINARY = t.path === null ? { reason: 'other' } : causeOf(t);
+    if (cause.reason === 'binary') {
       binaryFiles += 1;
       continue;
     }
@@ -131,7 +134,7 @@ function classify(o: NotScannedOptions, tracked: readonly Tracked[]): Classified
 function causeFinder(
   o: NotScannedOptions,
   spelling: (raw: string) => string | null,
-): (t: Tracked) => Cause | 'binary' {
+): (t: Tracked) => Cause | typeof BINARY {
   const { root, config } = o;
   const patterns = [
     ...BUILTIN_EXCLUDES.map((p) => excludeRule('built-in', p)),
@@ -169,7 +172,7 @@ function causeFinder(
     const rule = ruleFor(raw, mode);
     if (rule !== null) return rule;
     const found = diskCause(path.join(root, raw));
-    if (found === 'binary' || found.reason !== 'other') return found;
+    if (found.reason !== 'other') return found;
     const spelled = spelling(raw);
     return (spelled !== null && spelled !== raw ? ruleFor(spelled, mode) : null) ?? found;
   };
@@ -210,7 +213,7 @@ function diskSpelling(root: string): (raw: string) => string | null {
 }
 
 /** What the disk says of a file no rule left out. */
-function diskCause(abs: string): Cause | 'binary' {
+function diskCause(abs: string): Cause | typeof BINARY {
   try {
     const stat = lstatSync(abs, { throwIfNoEntry: false });
     if (stat === undefined) {
@@ -219,7 +222,7 @@ function diskCause(abs: string): Cause | 'binary' {
       return { reason: unreadable ? 'other' : 'missing' };
     }
     if (stat.isSymbolicLink()) return { reason: 'symlink' };
-    return stat.isFile() && isBinaryFile(abs) ? 'binary' : { reason: 'other' };
+    return stat.isFile() && isBinaryFile(abs) ? BINARY : { reason: 'other' };
   } catch {
     return { reason: 'other' };
   }

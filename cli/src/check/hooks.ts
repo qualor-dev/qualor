@@ -273,6 +273,11 @@ function cleanupLoopState(
 export type LoopStopReason =
   'clean' | 'duplicate' | 'max_retries' | 'no_progress' | 'released' | 'warn_only';
 
+/** The session the agent named; an empty name is none. */
+function sessionOf(stdin: HookStdin): string | undefined {
+  return stdin.session_id?.trim() === '' ? undefined : stdin.session_id;
+}
+
 /** The path, without extension, of what one session keeps for one repository and scope. */
 function hookStateBase(
   stateDir: string,
@@ -313,6 +318,26 @@ function allowReason(
     return 'duplicate';
   }
   return stdin.stop_hook_active === true && state.released === true ? 'released' : null;
+}
+
+/** Why the hook blocks nothing at all: no findings, or it only warns. */
+function passReason(
+  blocking: readonly CheckFinding[],
+  maxRetries: number,
+): 'clean' | 'warn_only' | null {
+  if (blocking.length === 0) return 'clean';
+  return maxRetries <= 0 ? 'warn_only' : null;
+}
+
+/** Why the agent gets no further attempt: the same findings again, or all its attempts are used. */
+function giveUpReason(
+  previous: LoopState | null,
+  fingerprintHash: string,
+  maxRetries: number,
+): 'no_progress' | 'max_retries' | null {
+  if (previous === null) return null;
+  if (previous.lastFingerprintHash === fingerprintHash) return 'no_progress';
+  return previous.attempts >= maxRetries ? 'max_retries' : null;
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -375,7 +400,7 @@ export function claimStop(o: {
   isAlive?: (pid: number) => boolean;
 }): { release: () => void } | null {
   const unclaimed = { release: () => {} };
-  const sessionId = o.stdin.session_id?.trim() === '' ? undefined : o.stdin.session_id;
+  const sessionId = sessionOf(o.stdin);
   if (sessionId === undefined) return unclaimed;
   const now = (o.now ?? (() => Date.now()))();
   const isAlive = o.isAlive ?? isProcessAlive;
@@ -411,6 +436,33 @@ export function claimStop(o: {
   };
 }
 
+/** What one hook remembers of its earlier runs in this session, and the time of this run. */
+function loopStore(o: {
+  root: string;
+  stdin: HookStdin;
+  scope?: string;
+  stateDir?: string;
+  now?: () => number;
+}) {
+  const explicitNow = o.now !== undefined;
+  const nowMs = (o.now ?? (() => Date.now()))();
+  const dir = o.stateDir ?? defaultHookStateDir();
+  const sessionId = sessionOf(o.stdin);
+  const file = `${hookStateBase(dir, o.root, sessionId, o.scope)}.json`;
+  const ttlMs = sessionId !== undefined ? SESSION_TTL_MS : SESSIONLESS_TTL_MS;
+  return {
+    nowMs,
+    read: () => (prepareStateDir(dir, false) ? readLoopState(file, nowMs, ttlMs) : null),
+    write: (state: LoopState) => {
+      prepareStateDir(dir, true);
+      writeFileAtomically(file, JSON.stringify(state), 0o600);
+    },
+    remove: () => removeFileQuietly(file),
+    clean: () => cleanupLoopState(dir, file, nowMs, explicitNow),
+    prune: () => pruneOldStateFiles(dir, file, nowMs, explicitNow),
+  };
+}
+
 export function evaluateLoopBreaker(o: {
   format: 'claude-hook' | 'openhands-hook';
   root: string;
@@ -428,78 +480,41 @@ export function evaluateLoopBreaker(o: {
   attempts: number;
   stopReason?: LoopStopReason;
 } {
-  const explicitNow = o.now !== undefined;
-  const nowMs = (o.now ?? (() => Date.now()))();
-  const stateDir = o.stateDir ?? defaultHookStateDir();
-  const rawSession = o.stdin.session_id;
-  const sessionId = rawSession !== undefined && rawSession.trim() !== '' ? rawSession : undefined;
-  const stateFile = `${hookStateBase(stateDir, o.root, sessionId, o.scope)}.json`;
-  const ttlMs = sessionId !== undefined ? SESSION_TTL_MS : SESSIONLESS_TTL_MS;
-
-  if (o.blocking.length === 0) {
-    cleanupLoopState(stateDir, stateFile, nowMs, explicitNow);
-    return { action: 'allow', attempts: 0, stopReason: 'clean' };
-  }
-  if (o.maxRetries <= 0) {
-    cleanupLoopState(stateDir, stateFile, nowMs, explicitNow);
-    return { action: 'allow', attempts: 0, stopReason: 'warn_only' };
+  const store = loopStore(o);
+  const passes = passReason(o.blocking, o.maxRetries);
+  if (passes !== null) {
+    store.clean();
+    return { action: 'allow', attempts: 0, stopReason: passes };
   }
 
-  const state = prepareStateDir(stateDir, false) ? readLoopState(stateFile, nowMs, ttlMs) : null;
-  const fingerprintHash = blockingFingerprintHash(o.blocking);
+  const state = store.read();
   const isClaude = o.format === 'claude-hook';
-  const active = o.stdin.stop_hook_active === true;
-  const stop = isClaude && o.stdin.stop !== undefined ? { stop: o.stdin.stop } : {};
-  if (isClaude) {
-    const reason = allowReason(state, o.stdin, fingerprintHash, o.startedAt ?? nowMs);
-    if (state !== null && reason !== null) {
-      if (reason === 'released') {
-        // The person hears about these findings now, and a second copy of the hook stays silent.
-        const seen: LoopState = {
-          ...state,
-          ...stop,
-          lastFingerprintHash: fingerprintHash,
-          updatedAt: nowMs,
-        };
-        writeFileAtomically(stateFile, JSON.stringify(seen), 0o600);
-      }
-      return { action: 'allow', attempts: state.attempts, stopReason: reason };
-    }
-  }
-  const activeState = isClaude && !active ? null : state;
-
-  if (
-    activeState !== null &&
-    (activeState.attempts >= o.maxRetries || activeState.lastFingerprintHash === fingerprintHash)
-  ) {
-    const stopReason =
-      activeState.lastFingerprintHash === fingerprintHash ? 'no_progress' : 'max_retries';
-    if (isClaude) {
-      const released: LoopState = {
-        attempts: activeState.attempts,
-        lastFingerprintHash: fingerprintHash,
-        updatedAt: nowMs,
-        ...stop,
-        released: true,
-      };
-      writeFileAtomically(stateFile, JSON.stringify(released), 0o600);
-    } else {
-      removeFileQuietly(stateFile);
-    }
-    pruneOldStateFiles(stateDir, stateFile, nowMs, explicitNow);
-    return { action: 'allow', attempts: activeState.attempts, stopReason };
-  }
-
-  const attempts = (activeState?.attempts ?? 0) + 1;
-  const nextState: LoopState = {
-    attempts,
-    lastFingerprintHash: fingerprintHash,
-    updatedAt: nowMs,
-    ...stop,
+  const seen = {
+    lastFingerprintHash: blockingFingerprintHash(o.blocking),
+    updatedAt: store.nowMs,
+    ...(isClaude && o.stdin.stop !== undefined && { stop: o.stdin.stop }),
   };
-  prepareStateDir(stateDir, true);
-  writeFileAtomically(stateFile, JSON.stringify(nextState), 0o600);
-  pruneOldStateFiles(stateDir, stateFile, nowMs, explicitNow);
+
+  if (isClaude && state !== null) {
+    const startedAt = o.startedAt ?? store.nowMs;
+    const reason = allowReason(state, o.stdin, seen.lastFingerprintHash, startedAt);
+    // The person hears about these findings now, and a second copy of the hook stays silent.
+    if (reason === 'released') store.write({ ...state, ...seen });
+    if (reason !== null) return { action: 'allow', attempts: state.attempts, stopReason: reason };
+  }
+
+  const previous = isClaude && o.stdin.stop_hook_active !== true ? null : state;
+  const stopReason = giveUpReason(previous, seen.lastFingerprintHash, o.maxRetries);
+  if (previous !== null && stopReason !== null) {
+    if (isClaude) store.write({ ...seen, attempts: previous.attempts, released: true });
+    else store.remove();
+    store.prune();
+    return { action: 'allow', attempts: previous.attempts, stopReason };
+  }
+
+  const attempts = (previous?.attempts ?? 0) + 1;
+  store.write({ ...seen, attempts });
+  store.prune();
   return { action: 'block', attempts };
 }
 

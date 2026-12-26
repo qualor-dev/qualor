@@ -45,9 +45,9 @@ function layoutOf(b: Buffer): Layout {
     const command = b.readUInt32LE(at);
     if (command === LC_CODE_SIGNATURE) signature = at;
     if (command === LC_SEGMENT_64) {
-      const name = b.toString('latin1', at + 8, at + 24).replace(/\0+$/, '');
-      if (name === '__LINKEDIT') linkedit = at;
-      if (name === '__TEXT') {
+      const name = b.toString('latin1', at + 8, at + 24);
+      if (name === '__LINKEDIT'.padEnd(16, '\0')) linkedit = at;
+      if (name === '__TEXT'.padEnd(16, '\0')) {
         text = { offset: b.readBigUInt64LE(at + 40), size: b.readBigUInt64LE(at + 48) };
       }
     }

@@ -312,7 +312,7 @@ export async function withEngineBundle(
   const helped = new Set<AnalyzerId>();
   const out = analyzers.map((a) => {
     const need = needOf(a, m);
-    if (need === null || !need.offered(engines)) return a;
+    if (!need?.offered(engines)) return a;
     const missingHere = need.missing(m);
     if (missing.has(a.id)) helped.add(a.id);
     return missingHere || VERSIONED.has(a.id) ? withBundle(a, engines) : a;
