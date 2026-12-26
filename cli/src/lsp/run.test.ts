@@ -969,7 +969,8 @@ describe('qualor lsp', () => {
     const pid = child.pid;
     if (pid === undefined) throw new Error('the child has no pid');
     const lsp = await start({ deps: { parentCheckMs: 20 } });
-    await lsp.initialize({ folders: [folderWith().uri], processId: pid });
+    // On a busy machine the check ends the server before its answer arrives; the exit code counts.
+    await lsp.initialize({ folders: [folderWith().uri], processId: pid }).catch(() => undefined);
     expect(await lsp.exited).toBe(1);
   });
 
