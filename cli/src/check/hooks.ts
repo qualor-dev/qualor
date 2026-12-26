@@ -20,7 +20,7 @@ import { CliError, EXIT, type ExitCode } from '../errors';
 import { VERSION } from '../index';
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
-import { caBundle, readCaFile } from '../server/http';
+import { trustedDownloadCa } from './download-ca';
 import { discoverEngines } from './engines';
 import type { CheckFinding, HookAgent, HookInitFlags, HookStdin, LoopState } from './types';
 
@@ -722,10 +722,7 @@ async function warmHookEngines(
   log: Logger,
   deps: HookInitDeps,
 ): Promise<void> {
-  const rawCaFile = io.env['QUALOR_CA_FILE'];
-  const caFile = rawCaFile !== undefined && rawCaFile.trim() !== '' ? rawCaFile.trim() : undefined;
-  const ca =
-    caFile === undefined ? undefined : caBundle(readCaFile(path.resolve(io.cwd, caFile), caFile));
+  const ca = trustedDownloadCa({ env: io.env, cwd: io.cwd });
   const discover = deps.discoverEngines ?? discoverEngines;
   await discover({
     root: targetDir,
