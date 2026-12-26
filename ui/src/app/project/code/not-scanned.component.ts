@@ -21,10 +21,9 @@ export class NotScannedList {
   private readonly locale = inject(LOCALE_ID);
   readonly data = input.required<NotScannedFiles>();
 
-  /** The report holds a bounded number of entries: the rows then cover fewer files than there are. */
-  protected readonly cut = computed(
-    () => this.data().entries.reduce((n, e) => n + e.files, 0) < this.data().files,
-  );
+  /** Fewer than `files` when the report's bound on entries cut the list. */
+  protected readonly covered = computed(() => this.data().entries.reduce((n, e) => n + e.files, 0));
+  protected readonly cut = computed(() => this.covered() < this.data().files);
 
   protected count(value: number): string {
     return new Intl.NumberFormat(this.locale).format(value);

@@ -1456,7 +1456,7 @@ reports issues in these files, and that includes secrets.
 | Ignored by .gitignore | Change `.gitignore`, or set `sources.useGitignore: false` |
 | Symbolic link, Submodule | Scan the file or the repository it points to |
 | Not in the checkout | Check out the whole repository in the CI job |
-| Could not be scanned | Look for a warning about the file in the scan log |
+| Could not be scanned | The scan log names the files: Qualor could not read them, or cannot handle their names |
 
 The scan log gives the same numbers by reason. The list needs a scanner 0.21 or later, and it leaves
 out files that git does not track.

@@ -1094,7 +1094,7 @@
     "notScanned.submodule": "Submodule",
     "notScanned.missing": "Not in the checkout",
     "notScanned.other": "Could not be scanned",
-    "notScanned.cut": "Showing the {$INTERPOLATION} largest entries.",
+    "notScanned.cut": "Showing {$INTERPOLATION} of {$INTERPOLATION_1} files, the largest entries first.",
     "notScanned.binary": "{VAR_PLURAL, plural, =1 {1 binary file is not scanned either.} other {{INTERPOLATION} binary files are not scanned either.}}",
     "compliance.title": "Compliance reports",
     "compliance.notLicensed": " Compliance reports need an enterprise licence with the compliance-export feature. ",

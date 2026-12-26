@@ -166,6 +166,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RouteRule>> = Object.fre
   'GET /branches/:id/measures': 'project.read',
   'GET /branches/:id/measures/history': 'project.read',
   'GET /branches/:id/files': 'project.read',
+  'GET /branches/:id/not-scanned': 'project.read',
   'GET /branches/:id/file': 'project.read',
   'GET /projects/:id/dependencies': 'project.read',
   'GET /projects/:id/versions': 'project.read',

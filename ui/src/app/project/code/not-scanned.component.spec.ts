@@ -71,6 +71,7 @@ describe('NotScannedList', () => {
     const whole = await render({ entries: [entry('hidden')] });
     expect(flat(whole)).not.toContain('binary');
     expect(flat(whole)).not.toContain('largest');
+    expect(flat(whole)).not.toContain('Showing');
     TestBed.resetTestingModule();
     const cut = await render({
       files: 900,
@@ -78,7 +79,7 @@ describe('NotScannedList', () => {
       entries: [entry('hidden'), entry('other')],
     });
     expect(flat(cut)).toContain('64 binary files are not scanned either.');
-    expect(flat(cut)).toContain('Showing the 2 largest entries.');
+    expect(flat(cut)).toContain('Showing 2 of 900 files, the largest entries first.');
   });
 
   it('links to the guide', async () => {

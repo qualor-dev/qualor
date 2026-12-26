@@ -67,7 +67,8 @@
     <p class="not-scanned-note">
       @if (cut()) {
         <span i18n="@@notScanned.cut"
-          >Showing the {{ count(data().entries.length) }} largest entries.</span
+          >Showing {{ count(covered()) }} of {{ count(data().files) }} files, the largest entries
+          first.</span
         >
       }
       @if (data().binaryFiles > 0) {

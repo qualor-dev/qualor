@@ -81,7 +81,8 @@ describe('runMigrations / pendingMigrations', () => {
     // merge requests on projects, approved 2026-11-25), 0039_task_checks (0.19, the task checks of merge
     // requests and the task-check feature of llm_requests), 0040_organization_tokens (0.20,
     // organization access tokens on api_tokens and the token actor of audit_events),
-    // 0041_identity_sso_username (sso_username column, index, and length check on identities).
+    // 0041_identity_sso_username (sso_username column, index, and length check on identities),
+    // 0042_analysis_not_scanned (0.21, the committed files a scan left out, on analyses).
     expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(43);
     expect(await readinessCheck(t.db, MIGRATIONS_DIR)()).toBe(false);
     await runMigrations(t.pool, MIGRATIONS_DIR);

@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import {
   BUILTIN_EXCLUDES,
@@ -32,7 +32,7 @@ interface Cause {
 
 /** One path of git's index: `mode` tells a symbolic link and a submodule from a file. */
 interface Tracked {
-  /** As git spells it, so as it is on disk. */
+  /** As git spells it; a disk that ignores letter case may hold another spelling. */
   raw: string;
   /** The report path; null when the path cannot be reported. */
   path: string | null;
@@ -41,6 +41,10 @@ interface Tracked {
 
 const SYMLINK_MODE = '120000';
 const SUBMODULE_MODE = '160000';
+/** What git's bytes decode to where a name is not UTF-8. */
+const REPLACEMENT_CHARACTER = 0xfffd;
+/** How many files of the reason `other` the log names. */
+const NAMED_IN_LOG = 10;
 
 /**
  * The committed files the scan left out and why, for the Code tab. Only files git tracks: build
@@ -51,6 +55,7 @@ export async function findNotScanned(o: NotScannedOptions): Promise<NotScanned |
   try {
     const result = classify(o, await trackedPaths(o.git));
     if (result.files > 0) o.log.info(summary(result));
+    if (result.unexplained.length > 0) o.log.info(unexplained(result.unexplained));
     return result.report;
   } catch (err) {
     o.log.debug(`the files that were not scanned could not be listed: ${String(err)}`);
@@ -86,16 +91,27 @@ interface Classified {
   report: NotScanned;
   files: number;
   byReason: Map<NotScannedReason, number>;
+  /** The files of the reason `other`: the log names them, as no rule does. */
+  unexplained: string[];
 }
 
 function classify(o: NotScannedOptions, tracked: readonly Tracked[]): Classified {
-  const causeOf = causeFinder(o);
+  const spelling = diskSpelling(o.root);
+  const causeOf = causeFinder(o, spelling);
+  const folded = new Set([...o.scanned].map(foldCase));
+  const wasScanned = (t: Tracked): boolean => {
+    if (t.path === null) return false;
+    if (o.scanned.has(t.path)) return true;
+    if (!folded.has(foldCase(t.path))) return false;
+    return o.scanned.has((spelling(t.raw) ?? t.raw).normalize('NFC'));
+  };
   const left = new Map<string, Cause>();
   const byReason = new Map<NotScannedReason, number>();
+  const unexplained: string[] = [];
   let files = 0;
   let binaryFiles = 0;
   for (const t of tracked) {
-    if (t.path !== null && o.scanned.has(t.path)) continue;
+    if (wasScanned(t)) continue;
     const cause: Cause | 'binary' = t.path === null ? { reason: 'other' } : causeOf(t);
     if (cause === 'binary') {
       binaryFiles += 1;
@@ -103,15 +119,19 @@ function classify(o: NotScannedOptions, tracked: readonly Tracked[]): Classified
     }
     files += 1;
     byReason.set(cause.reason, (byReason.get(cause.reason) ?? 0) + 1);
+    if (cause.reason === 'other') unexplained.push(t.path ?? t.raw);
     if (t.path !== null) left.set(t.path, cause);
   }
   const all = tracked.flatMap((t) => (t.path === null ? [] : [t.path]));
   const entries = rollUp(all, left).slice(0, REPORT_BOUNDS.notScannedEntries);
-  return { report: { files, binaryFiles, entries }, files, byReason };
+  return { report: { files, binaryFiles, entries }, files, byReason, unexplained };
 }
 
 /** The rule that left a tracked file out, asked in the order the scan's own walk applies them. */
-function causeFinder(o: NotScannedOptions): (t: Tracked) => Cause | 'binary' {
+function causeFinder(
+  o: NotScannedOptions,
+  spelling: (raw: string) => string | null,
+): (t: Tracked) => Cause | 'binary' {
   const { root, config } = o;
   const patterns = [
     ...BUILTIN_EXCLUDES.map((p) => excludeRule('built-in', p)),
@@ -135,28 +155,69 @@ function causeFinder(o: NotScannedOptions): (t: Tracked) => Cause | 'binary' {
     return cause;
   };
 
-  return ({ raw, mode }) => {
+  const ruleFor = (raw: string, mode: string): Cause | null => {
     const cause = directoryCause(parentOf(raw)) ?? excludedBy(raw);
     if (cause !== null) return cause;
     if (mode === SUBMODULE_MODE) return { reason: 'submodule' };
     if (mode === SYMLINK_MODE) return { reason: 'symlink' };
-    if (ignored(raw, false)) return { reason: 'gitignore' };
     const repoPath = raw.normalize('NFC');
     if (!include(repoPath)) return { reason: includeHidden(repoPath) ? 'hidden' : 'not-included' };
-    return diskCause(path.join(root, raw));
+    return excludedBy(repoPath) ?? (ignored(raw, false) ? { reason: 'gitignore' } : null);
+  };
+
+  return ({ raw, mode }) => {
+    const rule = ruleFor(raw, mode);
+    if (rule !== null) return rule;
+    const found = diskCause(path.join(root, raw));
+    if (found === 'binary' || found.reason !== 'other') return found;
+    const spelled = spelling(raw);
+    return (spelled !== null && spelled !== raw ? ruleFor(spelled, mode) : null) ?? found;
   };
 }
 
 function excludeRule(reason: 'built-in' | 'config', pattern: string) {
-  const cause: Cause = { reason, pattern: pattern.slice(0, REPORT_BOUNDS.notScannedPatternChars) };
+  const cause: Cause = { reason, pattern: cutPattern(pattern) };
   return { matches: globMatcher([pattern], true), cause };
+}
+
+/** A pattern within the report's bound; a cut never splits a surrogate pair (jsonb refuses one). */
+function cutPattern(pattern: string): string {
+  const max = REPORT_BOUNDS.notScannedPatternChars;
+  if (pattern.length <= max) return pattern;
+  const last = pattern.charCodeAt(max - 1);
+  return pattern.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+const foldCase = (p: string) => p.normalize('NFC').toLowerCase();
+
+/**
+ * A tracked path as the disk spells it: git's index keeps the letter case of the commit, and
+ * Windows and macOS open the file under another. Null when it is not on disk, or when the path
+ * leads somewhere else, such as below a linked directory.
+ */
+function diskSpelling(root: string): (raw: string) => string | null {
+  let realRoot: string | undefined;
+  return (raw) => {
+    try {
+      realRoot ??= realpathSync.native(root);
+      const real = path.relative(realRoot, realpathSync.native(path.join(root, raw)));
+      const spelled = real.split(path.sep).join('/');
+      return foldCase(spelled) === foldCase(raw) ? spelled : null;
+    } catch {
+      return null;
+    }
+  };
 }
 
 /** What the disk says of a file no rule left out. */
 function diskCause(abs: string): Cause | 'binary' {
   try {
     const stat = lstatSync(abs, { throwIfNoEntry: false });
-    if (stat === undefined) return { reason: 'missing' };
+    if (stat === undefined) {
+      // A name that is not UTF-8 cannot be looked up, which does not make it missing.
+      const unreadable = abs.includes(String.fromCodePoint(REPLACEMENT_CHARACTER));
+      return { reason: unreadable ? 'other' : 'missing' };
+    }
     if (stat.isSymbolicLink()) return { reason: 'symlink' };
     return stat.isFile() && isBinaryFile(abs) ? 'binary' : { reason: 'other' };
   } catch {
@@ -233,4 +294,11 @@ function summary({ files, byReason }: Classified): string {
     .map(([reason, n]) => `${reason} ${n}`);
   const what = files === 1 ? '1 committed file' : `${files} committed files`;
   return `${what} not scanned: ${reasons.join(', ')}`;
+}
+
+/** Quoted as JSON, so that a line break in a name cannot start a line of the log. */
+function unexplained(paths: readonly string[]): string {
+  const shown = [...paths].sort(compareCodeUnits).slice(0, NAMED_IN_LOG);
+  const more = paths.length > shown.length ? ` and ${paths.length - shown.length} more` : '';
+  return `could not be scanned: ${shown.map((p) => JSON.stringify(p)).join(', ')}${more}`;
 }
