@@ -4,7 +4,7 @@ import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
 import { describeWithDotnet } from '../../test/analyzers';
-import { commitAll, initRepo } from '../../test/git';
+import { commitAll, initRepo, NO_ENGINES_DIR } from '../../test/git';
 import { captureIO } from '../../test/io';
 import { testParsers } from '../../test/parsers';
 import { useTempDirs } from '../../test/tmp';
@@ -56,6 +56,7 @@ describeWithDotnet()('qualor dotnet with a real build (fixtures/csharp-basic)', 
       commitAll(root, 'fixture');
       const env = {
         ...process.env,
+        QUALOR_ENGINES_DIR: NO_ENGINES_DIR,
         XDG_DATA_HOME: tmp(),
         DOTNET_CLI_TELEMETRY_OPTOUT: '1',
         DOTNET_NOLOGO: '1',
@@ -95,6 +96,7 @@ describeWithDotnet()('qualor dotnet with a real build (fixtures/csharp-basic)', 
       cpSync(FIXTURE, root, { recursive: true });
       const env = {
         ...process.env,
+        QUALOR_ENGINES_DIR: NO_ENGINES_DIR,
         XDG_DATA_HOME: tmp(),
         DOTNET_CLI_TELEMETRY_OPTOUT: '1',
         DOTNET_NOLOGO: '1',
@@ -116,6 +118,7 @@ describeWithDotnet()('qualor dotnet with a real build (fixtures/csharp-basic)', 
       const root = tmp();
       const env = {
         ...process.env,
+        QUALOR_ENGINES_DIR: NO_ENGINES_DIR,
         XDG_DATA_HOME: tmp(),
         DOTNET_CLI_TELEMETRY_OPTOUT: '1',
         DOTNET_NOLOGO: '1',
@@ -172,6 +175,7 @@ public class Big
       const root = tmp();
       const env = {
         ...process.env,
+        QUALOR_ENGINES_DIR: NO_ENGINES_DIR,
         XDG_DATA_HOME: tmp(),
         DOTNET_CLI_TELEMETRY_OPTOUT: '1',
         DOTNET_NOLOGO: '1',
@@ -316,6 +320,7 @@ describeWithDotnet()(
       commitAll(root, 'fixture');
       const env = {
         ...process.env,
+        QUALOR_ENGINES_DIR: NO_ENGINES_DIR,
         XDG_DATA_HOME: tmp(),
         DOTNET_CLI_TELEMETRY_OPTOUT: '1',
         DOTNET_NOLOGO: '1',

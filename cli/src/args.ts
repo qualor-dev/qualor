@@ -30,6 +30,8 @@ export interface ScanFlags {
   gitlabSast?: string;
   /** scm.md §9 (plan 2B): where to write GitLab's Dependency Scanning report. */
   gitlabDependencyScanning?: string;
+  /** Never download the engine bundle (0.21). The scan still talks to the server. */
+  offline?: true;
 }
 
 /** `qualor upload-sbom` (0.16 SBOM, spec §6.10). */
@@ -125,7 +127,7 @@ export const USAGE = `Usage:
   qualor hook init --agent claude|openhands [--dir PATH] [--base REF] [--offline]
   qualor scan [--config PATH] [--project-key KEY] [--organization KEY] [--sarif PATH]... [--coverage PATH]...
               [--branch NAME] [--mr ID --mr-target BRANCH] [--tag NAME] [--no-wait] [--token-file PATH]
-              [--server-url URL] [--ca-file PATH] [--dry-run --output report.json.gz]
+              [--server-url URL] [--ca-file PATH] [--offline] [--dry-run --output report.json.gz]
               [--gitlab-code-quality FILE] [--gitlab-sast FILE]
               [--gitlab-dependency-scanning FILE]
   qualor import sonarqube --url URL [--token TOKEN | --token-file PATH]
@@ -223,6 +225,7 @@ function parseScan(args: string[]): Command {
         'gitlab-code-quality': { type: 'string' },
         'gitlab-sast': { type: 'string' },
         'gitlab-dependency-scanning': { type: 'string' },
+        offline: { type: 'boolean' },
       },
     }),
   );
@@ -231,6 +234,7 @@ function parseScan(args: string[]): Command {
     coverage: values('coverage', v.coverage),
     wait: v['no-wait'] !== true,
     dryRun: v['dry-run'] === true,
+    ...(v.offline === true && { offline: true as const }),
   };
   const optional = {
     config: value('config', v.config),

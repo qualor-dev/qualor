@@ -110,6 +110,13 @@ describe('parseCommandLine', () => {
     });
   });
 
+  it('parses --offline of a scan and of dotnet end', () => {
+    const scan = parseCommandLine(['scan', '--offline']);
+    expect(scan.name === 'scan' && scan.flags.offline).toBe(true);
+    const end = parseCommandLine(['dotnet', 'end', '--offline']);
+    expect(end.name === 'dotnet-end' && end.flags.offline).toBe(true);
+  });
+
   it('defaults a bare scan', () => {
     expect(parseCommandLine(['scan'])).toEqual({
       name: 'scan',

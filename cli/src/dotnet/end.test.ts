@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { EXIT } from '../errors';
 import { createLogger, silentLogger } from '../log';
 import { captureIO } from '../../test/io';
-import { commitAll, initRepo } from '../../test/git';
+import { commitAll, initRepo, NO_ENGINES_DIR } from '../../test/git';
 import { testParsers } from '../../test/parsers';
 import { engineSarif, writeEnginePack } from '../../test/taint';
 import { useTempDirs } from '../../test/tmp';
@@ -86,6 +86,7 @@ function setup(config: string = WITHOUT_QUALOR) {
     QUALOR_CACHE_DIR: tmp(),
     QUALOR_DOTNET_ANALYZERS: tmp(),
     DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+    QUALOR_ENGINES_DIR: NO_ENGINES_DIR,
     PATH: process.env['PATH'] ?? '',
   };
   return { root, env };

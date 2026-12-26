@@ -367,6 +367,8 @@ export function scanEnv(
     GIT_COMMITTER_NAME: 'Qualor Fixtures',
     GIT_COMMITTER_EMAIL: 'fixtures@qualor.invalid',
     QUALOR_LOG_LEVEL: 'warn',
+    // A fixture shows what the installed analyzers find: no engine bundle is looked for.
+    QUALOR_ENGINES_DIR: path.join(root, 'cli', 'test', 'no-engines', 'engines'),
   };
 }
 

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expectedSchema, reportFingerprints, type Report } from '@qualor/shared';
@@ -292,6 +292,10 @@ describe('scanEnv', () => {
     // Isolated from the user's and the system's git configuration (hooks, signing, autocrlf).
     expect(env['GIT_CONFIG_GLOBAL']).toBe('/tmp/empty.gitconfig');
     expect(env['GIT_CONFIG_NOSYSTEM']).toBe('1');
+  });
+  it('names an engines directory without engines, so no fixture downloads or finds a bundle', () => {
+    const dir = scanEnv({ QUALOR_ENGINES_DIR: '/home/u/engines' }, '/tmp/empty.gitconfig')['QUALOR_ENGINES_DIR'];
+    expect(readdirSync(dir ?? '')).toEqual(['README.md']);
   });
 });
 

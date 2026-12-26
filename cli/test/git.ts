@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseConfig, type QualorConfigInput } from '@qualor/shared';
 import { detectCi, type CiInfo } from '../src/config/ci';
 import type { Settings } from '../src/config/settings';
@@ -62,7 +62,11 @@ export function settingsFor(
 
 const CI_VARIABLE = /^(CI|CI_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*)$/i;
 
+/** `QUALOR_ENGINES_DIR` of a scan that must not look for the engine bundle, nor download it. */
+export const NO_ENGINES_DIR = fileURLToPath(new URL('./no-engines/engines', import.meta.url));
+
 /** For end-to-end scans: no CI detection, no QUALOR_* leaking in from the developer's shell or CI. */
-export const SCAN_TEST_ENV: Record<string, string | undefined> = Object.fromEntries(
-  Object.entries(GIT_TEST_ENV).filter(([key]) => !CI_VARIABLE.test(key)),
-);
+export const SCAN_TEST_ENV: Record<string, string | undefined> = {
+  ...Object.fromEntries(Object.entries(GIT_TEST_ENV).filter(([key]) => !CI_VARIABLE.test(key))),
+  QUALOR_ENGINES_DIR: NO_ENGINES_DIR,
+};

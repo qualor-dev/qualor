@@ -28,6 +28,8 @@ import { platformId } from '../commands/version';
 import type { CiMergeRequest } from '../config/ci';
 import { loadSettings, requireServer, type Settings } from '../config/settings';
 import { importCoverage } from '../coverage/import';
+import { trustedDownloadCa } from '../check/download-ca';
+import { discoverEngines } from '../check/engines';
 import { discoverFiles, type ScopeFile } from '../discovery/discover';
 import { findNotScanned } from '../discovery/not-scanned';
 import { detectDuplications } from '../duplication/detect';
@@ -61,6 +63,7 @@ import {
   versionLabel,
 } from './version';
 import { collectDependencies, type DependencyPassHooks } from './dependencies';
+import { withEngineBundle } from './engine-bundle';
 import { repositoryCacheDirOf, resolveVulnerabilityDb, type VulnerabilityDbChoice } from './vulndb';
 import {
   analyzeFiles,
@@ -127,6 +130,11 @@ export interface ScanDeps {
   resolveTrivy?: (o: ResolveBinaryOptions) => string | null;
   /** Replaces the test protection pass (tests only: to make it fail). */
   guardPass?: typeof runGuardPass;
+  /**
+   * How the engine bundle is found when an analyzer has no tool here (0.21). undefined: for real
+   * (installed, or one signed download), unless the caller gives its own `analyzers`; null: never.
+   */
+  discoverEngines?: typeof discoverEngines | null;
 }
 
 /**
@@ -154,6 +162,8 @@ interface BuiltReport {
   failed: string[];
   /** What the GitLab report files need beyond the report (scm.md §9, ruling G6). */
   gitlab: GitLabContext;
+  /** The analyzers as they ran: those without a tool here use the engine bundle's. */
+  analyzers: readonly Analyzer[];
 }
 
 interface GitLabContext {
@@ -198,6 +208,7 @@ function readDependencyIgnores(
  */
 async function buildVersionReport(inputs: {
   settings: Settings;
+  analyzers: readonly Analyzer[];
   projectKey: string;
   io: CliIO;
   log: Logger;
@@ -252,6 +263,7 @@ async function buildVersionReport(inputs: {
     report,
     failed: [],
     gitlab: { redaction: { texts: [], unknown: false }, incomplete: [] },
+    analyzers: inputs.analyzers,
   };
 }
 
@@ -470,8 +482,33 @@ function buildGitLabContext(
   };
 }
 
+/** The scan's analyzers, those without a tool on this machine with the engine bundle's (0.21). */
+async function analyzersWithTools(
+  { settings, flags, analyzers, io, log, deps }: BuildReportInputs,
+  files: readonly ScopeFile[],
+): Promise<readonly Analyzer[]> {
+  const own = deps.analyzers === undefined ? discoverEngines : null;
+  const discover = deps.discoverEngines === undefined ? own : deps.discoverEngines;
+  if (discover === null) return analyzers;
+  return withEngineBundle(analyzers, {
+    root: settings.root,
+    config: settings.config,
+    files,
+    env: io.env,
+    offline: flags.offline === true,
+    ca: () =>
+      trustedDownloadCa({
+        ...(flags.caFile !== undefined && { caFile: flags.caFile }),
+        env: io.env,
+        cwd: io.cwd,
+      }),
+    log,
+    discover,
+  });
+}
+
 async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
-  const { settings, flags, projectKey, endpoint, analyzers, io, log, deps } = inputs;
+  const { settings, flags, projectKey, endpoint, io, log, deps } = inputs;
   const { root, config } = settings;
   const analysisDate = (deps.now ?? (() => new Date()))();
   // A tag scan is a version: the dependency list only, no analyzer, metric or coverage input.
@@ -519,6 +556,7 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
   const files = analyzed.map((a) => a.file);
   // The scan's scope: a finding (and a lockfile of the licence pass) elsewhere is left out.
   const knownPaths = new Set(files.map((f) => f.path));
+  const analyzers = await analyzersWithTools(inputs, files);
   const captures = [
     ...(await runAnalyzers(analyzers, {
       root,
@@ -596,6 +634,7 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
     report,
     failed: requiredFailures(captures, report.engines),
     gitlab: buildGitLabContext(captures, report.engines, redaction),
+    analyzers,
   };
 }
 
@@ -1269,10 +1308,10 @@ export async function runScan(
 ): Promise<ExitCode> {
   log.info(`qualor ${VERSION} (${platformId()})`);
   const prepared = await withAzureHead(prepareScan(flags, io, log, deps), io, deps);
-  const { settings, analyzers, tag, endpoint, projectKey } = prepared;
+  const { settings, tag, endpoint, projectKey } = prepared;
   const external = readExternalSarif(settings, tag);
   const serverVersion = await askServerVersion(endpoint, deps, log);
-  const { report, failed, gitlab } = await buildScanReport(
+  const { report, failed, gitlab, analyzers } = await buildScanReport(
     flags,
     io,
     log,

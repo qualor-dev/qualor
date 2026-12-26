@@ -153,11 +153,15 @@ async function ok<T>(method: string, route: string, body?: unknown): Promise<T> 
   return res.json;
 }
 
-const baseEnv: Record<string, string> = Object.fromEntries(
-  Object.entries(process.env).filter(
-    (e): e is [string, string] => e[1] !== undefined && !CI_VARIABLE.test(e[0]),
+const baseEnv: Record<string, string> = {
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      (e): e is [string, string] => e[1] !== undefined && !CI_VARIABLE.test(e[0]),
+    ),
   ),
-);
+  // No engine bundle: the scan must not download one, nor find the developer's.
+  QUALOR_ENGINES_DIR: path.join(repoRoot, 'cli', 'test', 'no-engines', 'engines'),
+};
 
 /** git with no system or global configuration, so no credential helper stores anything. */
 function git(cwd: string, args: string[], extraEnv: Record<string, string> = {}): string {

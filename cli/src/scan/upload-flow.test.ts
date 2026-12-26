@@ -17,13 +17,15 @@ import {
   type SnapshotLine,
   type SnapshotOmittedLine,
 } from '@qualor/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { metadataJson, trivyArchive } from '@qualor/shared/test/trivy-archive';
 import { describeWithTools } from '../../test/analyzers';
 import { commitAll, gitSync, initRepo, SCAN_TEST_ENV } from '../../test/git';
 import { json, problem, useTestServers } from '../../test/http';
 import { captureIO } from '../../test/io';
+import { withoutTool } from '../../test/no-image';
 import { snapshotLinesOf } from '../../test/review-snapshot';
+import { bundleWith } from '../../test/engine-bundle';
 import { fakeSecret, fakeSecretEngine } from '../../test/secret-engine';
 import { useTempDirs, writeTree } from '../../test/tmp';
 import { createQualorAnalyzer } from '../analyzers/qualor';
@@ -37,6 +39,12 @@ import { createGit, type Git } from '../git/git';
 import { VERSION } from '../index';
 import { createLogger } from '../log';
 import { runScan, type ScanDeps } from './run';
+
+/** On: `/opt/qualor`, where CI installs the analyzers, does not exist. */
+const image = vi.hoisted(() => ({ hidden: false }));
+vi.mock('node:fs', async (original) =>
+  (await import('../../test/no-image')).withoutImage(await original(), () => image.hidden),
+);
 
 const tmp = useTempDirs();
 const serve = useTestServers();
@@ -1634,6 +1642,52 @@ describe('qualor scan: the AI review snapshot of a merge request (6I-2)', () => 
       );
     },
   );
+});
+
+describe("qualor scan: the merge base's secrets with the engine bundle's Gitleaks", () => {
+  afterEach(() => {
+    image.hidden = false;
+  });
+
+  it('scans the merge base with the Gitleaks the scan ran', { timeout: 60_000 }, async () => {
+    image.hidden = true;
+    const removed = fakeSecret('only-at-the-merge-base');
+    const mr = mrRepo({
+      base: { 'src/old.ts': `export const k = '${removed}';\nexport const b = 1;\n` },
+      head: { 'src/old.ts': 'export const b = 1;\n' },
+    });
+    const bundled = path.join(tmp(), 'engines', 'gitleaks');
+    const engine = fakeSecretEngine(tmp());
+    // Gitleaks as it is on this machine: only the bundle has it.
+    const gitleaks: Analyzer = {
+      ...engine.analyzer,
+      prepare: (ctx) =>
+        ctx.resolveBinary('gitleaks') === bundled
+          ? engine.analyzer.prepare(ctx)
+          : Promise.resolve({ unavailable: 'Gitleaks is not installed' }),
+    };
+    const server = await fakeServer([done('passed')], undefined, { context: REVIEW_ON });
+    const c = captureIO({
+      cwd: mr.root,
+      env: {
+        ...withoutTool('gitleaks', SCAN_TEST_ENV),
+        QUALOR_URL: server.url,
+        QUALOR_TOKEN: TOKEN,
+        ...gitlabMr(mr.head),
+      },
+    });
+    const code = await runScan(flags(), c.io, createLogger('info', c.io.stderr), {
+      analyzers: [gitleaks],
+      wait: () => Promise.resolve(),
+      discoverEngines: () => Promise.resolve(bundleWith({ gitleaks: bundled })),
+    });
+    expect(code, c.stderr()).toBe(0);
+    expect(engine.runs()).toHaveLength(2);
+    expect(server.snapshots).toHaveLength(1);
+    expect(gunzipSync(server.snapshots[0]?.body ?? Buffer.alloc(0)).toString()).not.toContain(
+      removed,
+    );
+  });
 });
 
 describe('qualor scan: the head files the scan did not see (6I-2, ruling R14)', () => {

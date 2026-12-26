@@ -60,6 +60,8 @@ const baseEnv: Record<string, string> = {
   GIT_AUTHOR_EMAIL: 'e2e@qualor.invalid',
   GIT_COMMITTER_NAME: 'e2e',
   GIT_COMMITTER_EMAIL: 'e2e@qualor.invalid',
+  // No engine bundle: the scan must not download one, nor find the developer's.
+  QUALOR_ENGINES_DIR: path.join(repoRoot, 'cli', 'test', 'no-engines', 'engines'),
 };
 
 function git(cwd: string, ...args: string[]): string {
