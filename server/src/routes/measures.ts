@@ -13,6 +13,7 @@ import {
   isMetricKey,
   latestMeasures,
   measureHistory,
+  notScannedFiles,
 } from '../measures/read';
 import { branchForUser } from '../projects/access';
 
@@ -62,6 +63,29 @@ const treeItemSchema = z.object({
 });
 
 const lineRanges = z.array(z.tuple([z.number().int(), z.number().int()]));
+
+/** The committed files the branch's last scan left out (the report's `notScanned`). */
+const notScannedSchema = z.object({
+  notScanned: z
+    .object({
+      analysisId: z.uuid(),
+      /** Every file left out but the binary ones, also those beyond `entries`. */
+      files: z.number().int(),
+      binaryFiles: z.number().int(),
+      /** The largest first; a directory left out as a whole is one entry. */
+      entries: z.array(
+        z.object({
+          path: z.string(),
+          directory: z.boolean(),
+          files: z.number().int(),
+          /** `built-in`, `config`, `hidden` and others; a newer scanner may send new ones. */
+          reason: z.string(),
+          pattern: z.string().nullable(),
+        }),
+      ),
+    })
+    .nullable(),
+});
 
 const fileIssueSchema = z.object({
   id: z.uuid(),
@@ -255,6 +279,27 @@ export const measureRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (
         items,
         nextCursor: rows.length > limit && last ? encodeNameCursor(last.name) : null,
       };
+    },
+  );
+
+  app.get(
+    '/branches/:id/not-scanned',
+    {
+      schema: {
+        tags: ['measures'],
+        summary: 'The committed files the last scan of a branch left out, and why',
+        params: idParams,
+        response: { 200: notScannedSchema },
+      },
+    },
+    async (request) => {
+      const branch = await branchForUser(
+        accessOf(deps),
+        requireApiPrincipal(request),
+        request.params.id,
+        'project.read',
+      );
+      return { notScanned: await notScannedFiles(deps.db, branch.lastAnalysisId) };
     },
   );
 

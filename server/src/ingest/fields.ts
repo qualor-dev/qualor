@@ -38,6 +38,7 @@ export function analysisFields(
     branchId,
     // The report's ignore list for vulnerability monitoring; NULL when it carried none.
     dependencyIgnores: report.dependencyIgnores ?? null,
+    notScanned: report.notScanned ?? null,
     // scm.md §7: what a later re-evaluation needs of the report, which is not kept.
     scmContext: scmContextOf(report, logger),
     revision: report.scm.revision,

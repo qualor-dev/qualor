@@ -1,6 +1,7 @@
+import type { NotScanned } from '@qualor/shared';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bearer, createUser, login, type Session } from '../../test/app';
+import { addMember, bearer, createUser, login, type Session } from '../../test/app';
 import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
 import { file, finding, reportWith } from '../../test/reports';
 import { seedAiIssue } from '../../test/review';
@@ -234,6 +235,50 @@ describe('measures and files API (api.md, server step 10)', () => {
     expect(list.items[0].measures).toMatchObject({ issues: 2, new_coverage: 75 });
   });
 
+  it('GET /branches/{id}/not-scanned returns what the last scan left out', async () => {
+    const own = await h.project('measures/not-scanned');
+    const ingest = async (day: string, notScanned?: NotScanned) => {
+      const report = reportWith({ projectKey: own.key, analysisDate: `2026-09-${day}T10:00:00Z` });
+      return own.ingestOk(notScanned === undefined ? report : { ...report, notScanned });
+    };
+    const [branch] = await h.ctx.db.select().from(branches).where(eq(branches.projectId, own.id));
+    const url = `/branches/${branch!.id}/not-scanned`;
+    expect((await get(url)).json(), 'no analysis yet').toEqual({ notScanned: null });
+
+    const entry = { path: 'src/build', directory: true, files: 3, reason: 'built-in' };
+    await ingest('20', { files: 1, binaryFiles: 0, entries: [{ ...entry, files: 1 }] });
+    const last = {
+      files: 4,
+      binaryFiles: 2,
+      entries: [
+        { ...entry, pattern: '**/build/**' },
+        { path: 'x.ts', directory: false, files: 1, reason: 'a-newer-reason' },
+      ],
+    };
+    const analysisId = await ingest('21', last);
+    const user = await createUser(h.ctx, { username: 'measures-viewer' });
+    await addMember(h.ctx, h.organizationId, user.id, 'viewer');
+    const viewer = await login(h.ctx, user.username, user.password);
+    for (const session of [h.orgAdmin, viewer]) {
+      const res = await get(url, session);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({
+        notScanned: {
+          analysisId,
+          files: 4,
+          binaryFiles: 2,
+          entries: [
+            { ...entry, pattern: '**/build/**' },
+            { path: 'x.ts', directory: false, files: 1, reason: 'a-newer-reason', pattern: null },
+          ],
+        },
+      });
+    }
+
+    await ingest('22');
+    expect((await get(url)).json(), 'an older scanner sends none').toEqual({ notScanned: null });
+  });
+
   it('hides branches of other organisations (404) and needs authentication (401)', async () => {
     const outsider = await createUser(h.ctx, { username: 'measures-outsider' });
     const session = await login(h.ctx, outsider.username, outsider.password);
@@ -242,6 +287,7 @@ describe('measures and files API (api.md, server step 10)', () => {
       `/branches/${mainId}/measures/history?metrics=issues`,
       `/branches/${mainId}/files`,
       `/branches/${mainId}/file?path=src/a.ts`,
+      `/branches/${mainId}/not-scanned`,
     ]) {
       expect((await get(url, session)).statusCode, url).toBe(404);
       const anonymous = await h.ctx.app.inject({ method: 'GET', url: `/api/v0${url}` });
@@ -252,7 +298,7 @@ describe('measures and files API (api.md, server step 10)', () => {
     const outsider = await createUser(h.ctx, { username: 'measures-outsider-2' });
     const session = await login(h.ctx, outsider.username, outsider.password);
     const missing = '0190a0a0-0000-7000-8000-000000000000';
-    for (const suffix of ['/measures', '/files', '/file?path=src/a.ts']) {
+    for (const suffix of ['/measures', '/files', '/file?path=src/a.ts', '/not-scanned']) {
       const hidden = await get(`/branches/${mainId}${suffix}`, session);
       const absent = await get(`/branches/${missing}${suffix}`, session);
       expect(hidden.statusCode, suffix).toBe(404);

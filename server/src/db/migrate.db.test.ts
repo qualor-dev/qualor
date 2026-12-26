@@ -82,7 +82,7 @@ describe('runMigrations / pendingMigrations', () => {
     // requests and the task-check feature of llm_requests), 0040_organization_tokens (0.20,
     // organization access tokens on api_tokens and the token actor of audit_events),
     // 0041_identity_sso_username (sso_username column, index, and length check on identities).
-    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(42);
+    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(43);
     expect(await readinessCheck(t.db, MIGRATIONS_DIR)()).toBe(false);
     await runMigrations(t.pool, MIGRATIONS_DIR);
     expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(0);

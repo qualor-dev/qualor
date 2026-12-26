@@ -2,7 +2,7 @@ import { coverageMeasures, ratio, resolveMetricKey } from '@qualor/shared';
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { textList } from '../db/bulk';
 import type { Executor } from '../db/client';
-import { branchFiles, issues, measures, rules } from '../db/schema';
+import { analyses, branchFiles, issues, measures, rules } from '../db/schema';
 import { notAiIssue } from '../review/rules';
 
 /** Shown next to every project and branch in list responses (api.md: "headline measures"). */
@@ -297,6 +297,23 @@ export async function fileTree(
     kind: r.is_file ? r.kind : null,
     measures: itemMeasures(r, counts.get(r.name) ?? 0),
   }));
+}
+
+/** What the scan behind an analysis left out; null without an analysis or from an older scanner. */
+export async function notScannedFiles(db: Executor, analysisId: string | null) {
+  if (analysisId === null) return null;
+  const [row] = await db
+    .select({ notScanned: analyses.notScanned })
+    .from(analyses)
+    .where(eq(analyses.id, analysisId));
+  if (!row?.notScanned) return null;
+  const { files, binaryFiles, entries } = row.notScanned;
+  return {
+    analysisId,
+    files,
+    binaryFiles,
+    entries: entries.map((e) => ({ ...e, pattern: e.pattern ?? null })),
+  };
 }
 
 /** api.md GET /branches/{id}/file: at most this many issues are listed for one file. */

@@ -1,6 +1,7 @@
 import type {
   DependencyIgnore,
   LlmFeature,
+  NotScanned,
   RuleScope,
   ScmProvider,
   Severity,
@@ -687,6 +688,8 @@ export const analyses = pgTable(
     scannerVersion: text('scanner_version'),
     engines: jsonb('engines').notNull().default(emptyJsonArray).$type<AnalysisEngine[]>(),
     warnings: jsonb('warnings').notNull().default(emptyJsonArray).$type<AnalysisWarning[]>(),
+    // The report's `notScanned`: the committed files the scan left out; NULL when it carried none.
+    notScanned: jsonb('not_scanned').$type<NotScanned>(),
     gateStatus: text('gate_status').$type<GateStatus>(),
     gateResult: jsonb('gate_result').$type<unknown>(),
     // scm.md §7: the report's SCM context, written at ingestion; NULL for older rows.
