@@ -116,7 +116,7 @@ analyzers:
   `references`, analysing each project separately across worker threads. Untyped files also lint in
   parallel.
 - Files larger than 1 MiB are skipped, and the scan log says how many.
-- Outside the `qualor/scanner` image, sonarjs needs Node.js on the `PATH`.
+- Outside the `qualor/scanner` image, sonarjs needs Node.js 18.18 or later on the `PATH`.
 - S2430, the rule for constructors called without `new`, does not report calls to HTTP-verb methods
   such as `client.GET()` or `api.POST()`, the request methods of openapi-fetch style clients.
 

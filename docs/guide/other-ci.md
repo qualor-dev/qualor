@@ -82,9 +82,9 @@ pipelines:
 ## Without Docker
 
 Where a job cannot run containers, use the `qualor` binary from the
-[GitHub release](https://github.com/qualor-dev/qualor/releases). It needs git and nothing else: on the
-first scan it downloads the analyzers itself
-([how it finds them](./cli.md#outside-the-scanner-image)). Install it outside the checkout:
+[GitHub release](https://github.com/qualor-dev/qualor/releases). It needs git, and
+the runtimes in the table below for some languages. On the first scan it downloads the analyzers
+itself ([how it finds them](./cli.md#outside-the-scanner-image)). Install it outside the checkout:
 
 ```sh
 version=<version>
@@ -106,7 +106,7 @@ Then run `~/.local/bin/qualor scan` at the root of the checkout, with the variab
 | Qualor's security rules and code quality rules | – |
 | Ruff (Python) | – |
 | OpenGrep with [your own rule files](./languages-and-analyzers.md#sast-patterns-opengrep-semgrep) | – |
-| sonarjs (JavaScript, TypeScript) | Node.js on `PATH` |
+| sonarjs (JavaScript, TypeScript) | Node.js 18.18 or later on `PATH` |
 | ESLint | Node.js, and the project's dependencies installed |
 | PMD (Java) | Java 17 or later: `JAVA_HOME`, or `java` on `PATH` |
 | staticcheck, go vet (Go) | Go 1.26 or later and Node.js on `PATH` |
@@ -116,8 +116,9 @@ detekt, SwiftLint, PHPStan, RuboCop, cppcheck, stylelint and HTMLHint. The scan 
 install them yourself. The C# analyzers run in [your own build](./languages-and-analyzers.md#c). Use
 the image when you need any of these.
 
-The bundle is about 120 MB. An agent that starts empty downloads it in every job, so keep the
-directory between jobs with your CI's cache: `~/.cache/qualor/engines` on Linux
+The bundle is a download of about 120 MB and takes about 400 MB on disk. An agent that starts empty
+downloads it in every job, so keep the directory between jobs with your CI's cache:
+`~/.cache/qualor/engines` on Linux
 ([other systems](./agent-hooks.md#first-run-engine-download-and-cosign-verification)). It must stay
 outside the checkout.
 

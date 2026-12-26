@@ -69,8 +69,8 @@ The `qualor` binary also scans without the image, with no setup. When an analyze
 your files is not installed, the scan takes it from Qualor's engine bundle. It looks for each tool in
 this order:
 
-1. `PATH`. A tool you installed is the one that runs. A Ruff or staticcheck of a version Qualor does
-   not support gives way to the bundle's, when the bundle is there.
+1. `PATH`. A tool you installed is the one that runs. Only a Ruff or staticcheck of a version Qualor
+   does not support gives way to the bundle's, in a scan that uses the bundle.
 2. `/opt/qualor`, where the image keeps its tools.
 3. The engine bundle: `QUALOR_ENGINES_DIR`, the user cache, or an installed Qualor extension for
    VS Code or Visual Studio of the same `major.minor` version.
@@ -81,6 +81,7 @@ this order:
 - The log names what the bundle is used for: `using Qualor's engine bundle in … for gitleaks,
   qualor, sonarjs`.
 - Nothing inside the checkout is ever used as an engine.
+- Scans that start together on one machine share one download: the others wait for it, and say so.
 - When the download fails, the scan logs a warning and goes on with the tools it has. `--offline` or
   `QUALOR_OFFLINE=1` turns the download off.
 - In the image, nothing is looked for and nothing is downloaded.
