@@ -5,6 +5,7 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -18,10 +19,12 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { inflateRawSync } from 'node:zlib';
 import { within } from '../analyzers/binary';
+import { trackWorkDir, untrackWorkDir, withEmergencyCleanup } from '../analyzers/runner';
 import { CliError, EXIT, type ExitCode } from '../errors';
 import { VERSION } from '../index';
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
+import { pidAlive } from '../pid';
 import { parseSha256Sums, verifyCosignBundle, verifySha256File } from './cosign-verify';
 import {
   DEFAULT_DOWNLOAD_TIMEOUT_MS,
@@ -538,6 +541,24 @@ function readLockContentOrNull(lockPath: string): string | null {
   }
 }
 
+/** The process that took the lock ran on this machine and has ended: it was killed. */
+function ownerEnded(content: string): boolean {
+  let owner: { pid?: unknown; host?: unknown } | null;
+  try {
+    owner = JSON.parse(content) as typeof owner;
+  } catch {
+    return false;
+  }
+  const pid = owner?.pid;
+  // Containers can share the cache directory; a process id says nothing in another one.
+  if (typeof pid !== 'number' || pid <= 0 || owner?.host !== os.hostname()) return false;
+  return !pidAlive(pid);
+}
+
+function isAbandoned(lock: Stats, content: string): boolean {
+  return Date.now() - lock.mtimeMs > STALE_LOCK_MS || ownerEnded(content);
+}
+
 function claimHash(content: string): string {
   return createHash('sha256').update(content).digest('hex').slice(0, 16);
 }
@@ -589,7 +610,7 @@ function reclaimWithoutHardLink(
     if (
       !currentStat.isFile() ||
       currentContent !== expectedContent ||
-      Date.now() - currentStat.mtimeMs <= STALE_LOCK_MS
+      !isAbandoned(currentStat, currentContent)
     ) {
       return 'wait';
     }
@@ -608,7 +629,7 @@ function reclaimWithoutHardLink(
       if (
         movedStat !== null &&
         movedContent !== null &&
-        (movedContent !== expectedContent || Date.now() - movedStat.mtimeMs <= STALE_LOCK_MS)
+        (movedContent !== expectedContent || !isAbandoned(movedStat, movedContent))
       ) {
         try {
           writeFileSync(lockPath, movedContent, { flag: 'wx', mode: 0o600 });
@@ -655,7 +676,7 @@ function verifyAndUnlinkClaim(
   const claimStat = lstatLockOrNull(claimPath);
   if (claimStat === null) return 'retry';
   const claimContent = readLockContentOrNull(claimPath);
-  if (claimContent !== expectedContent || Date.now() - claimStat.mtimeMs <= STALE_LOCK_MS) {
+  if (claimContent !== expectedContent || !isAbandoned(claimStat, claimContent)) {
     return 'wait';
   }
   const currentStat = lstatLockOrNull(lockPath);
@@ -700,14 +721,17 @@ export function reclaimStaleLock(
 async function withInstallLock<T>(
   lockPath: string,
   timeoutMs: number,
+  log: Logger,
   work: () => Promise<T>,
 ): Promise<T> {
   const content = JSON.stringify({
     pid: process.pid,
+    host: os.hostname(),
     token: randomUUID(),
     createdAt: Date.now(),
   });
   const deadline = Date.now() + timeoutMs;
+  let waiting = false;
 
   for (;;) {
     if (tryAcquireLockFile(lockPath, content) === 'acquired') break;
@@ -716,22 +740,26 @@ async function withInstallLock<T>(
     if (!stat.isFile()) {
       throw new Error(`install lock path is not a regular file: ${lockPath}`);
     }
-    if (Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
-      const staleContent = readLockContentOrNull(lockPath);
-      if (staleContent !== null && reclaimStaleLock(lockPath, staleContent) === 'retry') {
-        continue;
-      }
+    const owner = readLockContentOrNull(lockPath);
+    if (
+      owner !== null &&
+      isAbandoned(stat, owner) &&
+      reclaimStaleLock(lockPath, owner) === 'retry'
+    ) {
+      continue;
     }
     if (Date.now() >= deadline) {
       throw new Error(`timed out waiting for engine install lock (${lockPath})`);
     }
+    if (!waiting) log.info('waiting for another Qualor process that installs the engines');
+    waiting = true;
     await sleep(LOCK_POLL_MS);
   }
 
   activeInstallLocks.set(lockPath, content);
   registerExitCleanup();
   try {
-    return await work();
+    return await withEmergencyCleanup(log, work);
   } finally {
     releaseOwnLock(lockPath, content);
   }
@@ -770,6 +798,18 @@ function swapIntoPlace(stagingDir: string, destDir: string): void {
       rmSync(backupDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
     } catch {
       // Best-effort cleanup of old cache backup after swap succeeded.
+    }
+  }
+}
+
+/** Removes what killed installs left. Only the owner of the lock may call it. */
+function removeLeftovers(parentDir: string): void {
+  for (const name of readdirSync(parentDir)) {
+    if (!name.startsWith('.staging-') && !name.startsWith('.download-')) continue;
+    try {
+      rmSync(path.join(parentDir, name), { recursive: true, force: true });
+    } catch {
+      // Best-effort: the next install tries again.
     }
   }
 }
@@ -841,7 +881,8 @@ export async function installEngines(o: {
   mkdirSync(parentDir, { recursive: true });
   const lockPath = path.join(parentDir, '.install.lock');
 
-  return withInstallLock(lockPath, DEFAULT_DOWNLOAD_TIMEOUT_MS + 10_000, async () => {
+  return withInstallLock(lockPath, DEFAULT_DOWNLOAD_TIMEOUT_MS + 10_000, o.log, async () => {
+    removeLeftovers(parentDir);
     if (isCompleteEngineCache(destDir, o.version, target, localVsixSha)) {
       return buildResult(destDir, true);
     }
@@ -850,6 +891,7 @@ export async function installEngines(o: {
     const baseName = path.basename(destDir);
     const stagingDir = path.join(parentDir, `.staging-${baseName}-${token}`);
     const tempVsixPath = path.join(parentDir, `.download-${baseName}-${token}.vsix`);
+    trackWorkDir(tempVsixPath);
 
     try {
       if (localVsixBuf !== undefined && localVsixSha !== undefined) {
@@ -935,6 +977,7 @@ export async function installEngines(o: {
       return buildResult(destDir, false);
     } finally {
       rmSync(tempVsixPath, { force: true });
+      untrackWorkDir(tempVsixPath);
       rmSync(stagingDir, { recursive: true, force: true });
     }
   });

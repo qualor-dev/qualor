@@ -1,3 +1,4 @@
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import * as fs from 'node:fs';
 import {
@@ -14,8 +15,10 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import { captureIO } from '../../test/io';
@@ -56,6 +59,9 @@ function canCreateDirLinks(): boolean {
 }
 
 const tempDir = useTempDirs();
+
+/** The id of a process that has ended. */
+const endedPid = (): number => spawnSync(process.execPath, ['-e', '']).pid;
 
 interface TestZipEntry {
   name: string;
@@ -715,6 +721,114 @@ describe('installEngines', () => {
       expect(existsSync(path.join(danglingDest, '.complete.json'))).toBe(true);
     }
   });
+
+  it(
+    'takes over at once from an install that was killed on this machine, and removes what it left',
+    { timeout: 10_000 },
+    async () => {
+      const work = tempDir();
+      const cacheRoot = path.join(work, 'cache');
+      const pid = endedPid();
+      writeTree(cacheRoot, {
+        '.install.lock': JSON.stringify({ pid, host: hostname(), token: 'a', createdAt: 1 }),
+        [`.download-1.2.3-${pid}-a.vsix`]: 'half',
+        [`.staging-1.2.3-${pid}-a/engines/ruff`]: 'half',
+      });
+      const vsixPath = path.join(work, 'local.vsix');
+      writeFileSync(vsixPath, makeSampleVsix());
+
+      await installEngines({
+        version: '1.2.3',
+        destDir: path.join(cacheRoot, '1.2.3'),
+        fromFile: vsixPath,
+        platform: 'linux',
+        arch: 'x64',
+        log: silentLogger,
+      });
+
+      expect(readdirSync(cacheRoot)).toEqual(['1.2.3']);
+    },
+  );
+
+  it('leaves a new lock alone unless its owner ran on this machine and has ended', () => {
+    const lockPath = path.join(tempDir(), '.install.lock');
+    const outcome = (owner: object) => {
+      const content = JSON.stringify({ token: 'a', createdAt: Date.now(), ...owner });
+      writeFileSync(lockPath, content);
+      return reclaimStaleLock(lockPath, content);
+    };
+    const pid = endedPid();
+    expect(outcome({ pid: process.pid, host: hostname() })).toBe('wait');
+    // A container that shares the cache directory has its own process ids.
+    expect(outcome({ pid, host: `${hostname()}-other` })).toBe('wait');
+    expect(outcome({ pid })).toBe('wait');
+    expect(outcome({ pid, host: hostname() })).toBe('retry');
+  });
+
+  it('says once that it waits for another install', async () => {
+    const work = tempDir();
+    const cacheRoot = path.join(work, 'cache');
+    const lockPath = path.join(cacheRoot, '.install.lock');
+    writeTree(cacheRoot, {
+      '.install.lock': JSON.stringify({ pid: process.pid, host: hostname(), token: 'a' }),
+    });
+    const vsixPath = path.join(work, 'local.vsix');
+    writeFileSync(vsixPath, makeSampleVsix());
+    const lines: string[] = [];
+    setTimeout(() => rmSync(lockPath), 450);
+
+    await installEngines({
+      version: '1.2.3',
+      destDir: path.join(cacheRoot, '1.2.3'),
+      fromFile: vsixPath,
+      platform: 'linux',
+      arch: 'x64',
+      log: { ...silentLogger, info: (line: string) => lines.push(line) },
+    });
+
+    expect(lines).toEqual(['waiting for another Qualor process that installs the engines']);
+  });
+
+  // Windows ends a cancelled job without a signal: there the next install finds that the owner is gone.
+  it.skipIf(process.platform === 'win32')(
+    'removes its lock and its half download when the job is cancelled',
+    { timeout: 30_000 },
+    async () => {
+      const work = tempDir();
+      const cacheRoot = path.join(work, 'cache');
+      const sums = Buffer.from(`${'0'.repeat(64)}  qualor-vscode-1.2.3-linux-x64.vsix\n`, 'utf8');
+      const { publicKeyPem, bundle } = makeSigningBundle(sums);
+      const script = path.join(work, 'install.mjs');
+      writeFileSync(
+        script,
+        `import { writeFileSync } from 'node:fs';
+        const { installEngines } = await import(${JSON.stringify(new URL('./install-engines.ts', import.meta.url).href)});
+        const log = { debug() {}, info() {}, warn() {}, error() {} };
+        await installEngines({
+          version: '1.2.3', destDir: ${JSON.stringify(path.join(cacheRoot, '1.2.3'))},
+          platform: 'linux', arch: 'x64', publicKeyPem: ${JSON.stringify(publicKeyPem)}, log,
+          downloadBuffer: async (o) => Buffer.from(o.url.pathname.endsWith('.bundle')
+            ? ${JSON.stringify(bundle)} : ${JSON.stringify(sums.toString('utf8'))}),
+          downloadFile: (o) => {
+            writeFileSync(o.destPath, 'half');
+            console.log('downloading');
+            return new Promise((resolve) => setTimeout(resolve, 60_000));
+          },
+        });`,
+      );
+      const tsx = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
+      const child = spawn(process.execPath, ['--import', tsx, script], {
+        stdio: ['ignore', 'pipe', 'inherit'],
+      });
+      const ended = new Promise((resolve) => child.once('exit', resolve));
+      await new Promise((resolve) => child.stdout.once('data', resolve));
+      expect(readdirSync(cacheRoot)).toHaveLength(2);
+      child.kill('SIGTERM');
+
+      expect(await ended).toBe(143);
+      expect(readdirSync(cacheRoot)).toEqual([]);
+    },
+  );
 
   it('serializes concurrent installEngines callers racing on a stale .install.lock', async () => {
     const cacheRoot = tempDir();

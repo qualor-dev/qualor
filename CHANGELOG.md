@@ -24,7 +24,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 ### Fixed
 
 - `qualor check` and `qualor engines install` give up after 15 seconds, not two minutes, when a
-  firewall drops the connection to GitHub.
+  firewall drops the connection to GitHub. An install that was cancelled or killed no longer holds up
+  the next one for two minutes.
 - `qualor/scanner`, `qualor/server` and the VS Code extension use semver 7.8.6 (was 7.8.5 and
   7.6.3) and 6.3.2 (was 6.3.1), which fix GHSA-rfgr-cjwv-66j6: a crafted `engines.node` in the
   `package.json` of a scanned repository could hold the `sonarjs` engine until its timeout.

@@ -13,6 +13,7 @@ import path from 'node:path';
 import { within } from '../analyzers/binary';
 import { readPlainFile } from '../analyzers/checked-copy';
 import type { Logger } from '../log';
+import { pidAlive } from '../pid';
 
 const utf8Strict = new TextDecoder('utf-8', { fatal: true });
 const utf8Lax = new TextDecoder('utf-8');
@@ -169,15 +170,6 @@ export function createLspWorkDir(tmpRoot: string = os.tmpdir()): string {
   const dir = mkdtempSync(path.join(tmpRoot, WORK_PREFIX));
   writeOwner(dir);
   return dir;
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
 }
 
 function ownerPid(dir: string): number | null {
