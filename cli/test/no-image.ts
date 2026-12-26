@@ -1,6 +1,4 @@
 import type * as fs from 'node:fs';
-import path from 'node:path';
-import { resolveBinary } from '../src/analyzers/binary';
 
 /** `/opt/qualor` or below it, also as `path.join` writes it on Windows. */
 const IN_IMAGE = /^(?:[a-z]:)?[\\/]opt[\\/]qualor(?:[\\/]|$)/i;
@@ -13,6 +11,9 @@ const IN_IMAGE = /^(?:[a-z]:)?[\\/]opt[\\/]qualor(?:[\\/]|$)/i;
  *       (await import('../../test/no-image')).withoutImage(await original()));
  *
  * `on` turns it on for some tests of a file only.
+ *
+ * This file imports no code under test: that code would load with the real `node:fs` while the mock
+ * is still being made, and `/opt/qualor` would stay in sight.
  */
 export function withoutImage(actual: typeof fs, on: () => boolean = () => true): typeof fs {
   const hidden = (p: unknown): boolean => typeof p === 'string' && on() && IN_IMAGE.test(p);
@@ -22,17 +23,4 @@ export function withoutImage(actual: typeof fs, on: () => boolean = () => true):
     return actual.statSync(p, options);
   }) as typeof fs.statSync;
   return { ...actual, existsSync, statSync };
-}
-
-/** `env` with a `PATH` that has no `tool`, whatever this machine has installed. */
-export function withoutTool(
-  tool: string,
-  env: Readonly<Record<string, string | undefined>>,
-): Record<string, string | undefined> {
-  const dirs = (env['PATH'] ?? env['Path'] ?? '').split(path.delimiter);
-  const PATH = dirs
-    .filter((dir) => resolveBinary(tool, { root: '/nowhere', env: { PATH: dir } }) === null)
-    .join(path.delimiter);
-  const rest = Object.entries(env).filter(([key]) => key.toUpperCase() !== 'PATH');
-  return { ...Object.fromEntries(rest), PATH };
 }
