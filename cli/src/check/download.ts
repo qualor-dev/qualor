@@ -13,6 +13,11 @@ export const RELEASE_HOST_ALLOWLIST: ReadonlySet<string> = new Set([
   'release-assets.githubusercontent.com',
 ]);
 export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 120_000;
+/**
+ * The limit for one connection (TCP, the proxy's answer and TLS): a runner whose firewall drops
+ * packets learns in seconds that there is no download, not after the whole deadline.
+ */
+export const CONNECT_TIMEOUT_MS = 15_000;
 export const MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024;
 
 const MAX_REDIRECT_HOPS = 5;
@@ -28,6 +33,8 @@ export interface DownloadOptions {
   destPath: string;
   maxBytes?: number;
   timeoutMs?: number;
+  /** At most `CONNECT_TIMEOUT_MS` by default; `timeoutMs` still bounds the whole download. */
+  connectTimeoutMs?: number;
   ca?: string[];
   env?: Readonly<Record<string, string | undefined>>;
   allowedHosts?: ReadonlySet<string>;
@@ -425,7 +432,11 @@ async function fetchHop(
   createSink: (onWriteError: (err: DownloadError) => void) => DownloadSink,
 ): Promise<HopResult> {
   const reqHead = buildGetRequest(url);
-  const socket = await connectWithAbort({ url, ca: o.ca, timeoutMs, env: o.env }, o.signal);
+  const connectMs = Math.min(timeoutMs, o.connectTimeoutMs ?? CONNECT_TIMEOUT_MS);
+  const socket = await connectWithAbort(
+    { url, ca: o.ca, timeoutMs: connectMs, env: o.env },
+    o.signal,
+  );
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -647,6 +658,7 @@ async function runDownload(
   const hopOpts = {
     ca: o.ca,
     env: o.env,
+    connectTimeoutMs: o.connectTimeoutMs,
     allowedHosts,
     allowLoopbackHttp,
     signal: o.signal,

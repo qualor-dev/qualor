@@ -424,6 +424,9 @@ describe('discoverEngines', () => {
     expect(fallback.staticcheck).toBeNull();
     expect(fallback.rulesDir).toBeNull();
     expect(fallback.warnings.some((w) => w.includes('network down'))).toBe(true);
+    expect(fallback.warnings.at(-1)).toContain(
+      '(run `qualor engines install` to retry, or set QUALOR_OFFLINE=1 to stop trying)',
+    );
     expect(warnLines.some((w) => w.includes('network down'))).toBe(true);
   });
 

@@ -50,7 +50,8 @@ function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.trim() === '' ? undefined : value.trim();
 }
 
-function isTruthyEnv(value: string | undefined): boolean {
+/** Whether a switch such as `QUALOR_OFFLINE` is on: `1` or `true`. */
+export function isTruthyEnv(value: string | undefined): boolean {
   if (value === undefined) return false;
   const trimmed = value.trim().toLowerCase();
   return trimmed === '1' || trimmed === 'true';
@@ -511,7 +512,7 @@ async function tryAutoInstallEngines(o: {
     return o.vsixResult(installed.enginesDir, installed.rulesDir, installed.dir);
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    const notice = `failed to auto-install Qualor engines (${reason}); falling back to PATH (run \`qualor engines install\` to retry)`;
+    const notice = `failed to auto-install Qualor engines (${reason}); falling back to PATH (run \`qualor engines install\` to retry, or set QUALOR_OFFLINE=1 to stop trying)`;
     o.input.log.warn(notice);
     o.warnings.push(notice);
     return null;

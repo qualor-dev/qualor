@@ -62,9 +62,9 @@ import { editorPmdLaunch, pmdEngineProblem } from '../lsp/pmd-launcher';
 import { SonarjsWorker } from '../lsp/sonarjs-worker';
 import { findGo, findJava, goCaches } from '../lsp/toolchains';
 import { scrubFindingRuleIds } from '../scan/report';
-import { caBundle, readCaFile } from '../server/http';
 import { applyConnectedMode } from './connected';
 import { discoverCheckDiff, type CheckDiff } from './diff';
+import { trustedDownloadCa } from './download-ca';
 import { discoverEngines } from './engines';
 import {
   formatClaudeHookOutput,
@@ -247,16 +247,6 @@ function resolveHookCwd(
   } catch {
     return defaultCwd;
   }
-}
-
-function resolveTrustedDownloadCa(
-  flags: CheckFlags,
-  env: Readonly<Record<string, string | undefined>>,
-  cwd: string,
-): string[] | undefined {
-  const raw = flags.caFile ?? nonEmpty(env['QUALOR_CA_FILE']);
-  if (raw === undefined) return undefined;
-  return caBundle(readCaFile(path.resolve(cwd, raw), raw));
 }
 
 function resolveSettingsFlags(flags: CheckFlags, cliCwd: string): ConfigFlags {
@@ -1442,9 +1432,13 @@ async function resolveCheckEngines(o: {
   log: Logger;
   deps: CheckRunDeps;
 }): Promise<ResolvedEngines> {
-  let trustedDownloadCa: string[] | undefined;
+  let downloadCa: string[] | undefined;
   try {
-    trustedDownloadCa = resolveTrustedDownloadCa(o.flags, o.io.env, o.effectiveCwd);
+    downloadCa = trustedDownloadCa({
+      ...(o.flags.caFile !== undefined && { caFile: o.flags.caFile }),
+      env: o.io.env,
+      cwd: o.effectiveCwd,
+    });
   } catch (err) {
     if (o.hookFormat === null) throw err;
     o.log.warn(err instanceof Error ? err.message : String(err));
@@ -1457,7 +1451,7 @@ async function resolveCheckEngines(o: {
     ...(o.flags.rulesDir !== undefined && { rulesDir: o.flags.rulesDir }),
     ...(o.flags.node !== undefined && { node: o.flags.node }),
     offline: o.flags.offline,
-    ...(trustedDownloadCa !== undefined && { ca: trustedDownloadCa }),
+    ...(downloadCa !== undefined && { ca: downloadCa }),
     env: o.io.env,
     log: o.log,
   });

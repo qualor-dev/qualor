@@ -22,7 +22,6 @@ import { CliError, EXIT, type ExitCode } from '../errors';
 import { VERSION } from '../index';
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
-import { caBundle, readCaFile } from '../server/http';
 import { parseSha256Sums, verifyCosignBundle, verifySha256File } from './cosign-verify';
 import {
   DEFAULT_DOWNLOAD_TIMEOUT_MS,
@@ -31,6 +30,7 @@ import {
   downloadToFile,
   MAX_DOWNLOAD_BYTES,
 } from './download';
+import { trustedDownloadCa } from './download-ca';
 import type { EnginesInstallFlags } from './types';
 
 export const MAX_VSIX_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024;
@@ -959,11 +959,11 @@ export async function runEnginesInstall(
     throw new CliError(EXIT.USAGE, badVersion);
   }
 
-  let ca: string[] | undefined;
-  const caFile = flags.caFile ?? nonEmpty(io.env['QUALOR_CA_FILE']);
-  if (caFile !== undefined) {
-    ca = caBundle(readCaFile(path.resolve(io.cwd, caFile), caFile));
-  }
+  const ca = trustedDownloadCa({
+    ...(flags.caFile !== undefined && { caFile: flags.caFile }),
+    env: io.env,
+    cwd: io.cwd,
+  });
 
   let fromFile: string | undefined;
   if (flags.fromFile !== undefined) {

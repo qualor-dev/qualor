@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import { existsSync, readFileSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import https from 'node:https';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startConnectProxy, type ConnectProxy } from '../../test/proxy';
@@ -11,6 +11,7 @@ import { TEST_CA_PEM, TEST_SERVER_CERT_PEM, TEST_SERVER_KEY_PEM } from '../../te
 import { useTempDirs } from '../../test/tmp';
 import { openConnection, RawHttpError } from '../server/raw-http';
 import {
+  CONNECT_TIMEOUT_MS,
   DEFAULT_DOWNLOAD_TIMEOUT_MS,
   DownloadError,
   downloadToBuffer,
@@ -174,6 +175,7 @@ describe('download constants', () => {
       ]),
     );
     expect(DEFAULT_DOWNLOAD_TIMEOUT_MS).toBe(120_000);
+    expect(CONNECT_TIMEOUT_MS).toBe(15_000);
     expect(MAX_DOWNLOAD_BYTES).toBe(300 * 1024 * 1024);
   });
 });
@@ -519,6 +521,49 @@ describe('downloadToFile and downloadToBuffer', () => {
     ).rejects.toThrow(DownloadError);
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(existsSync(destPath)).toBe(false);
+  });
+
+  it('gives up on a server that never answers the connection before the whole deadline', async () => {
+    // Accepts the TCP connection and stays silent, so the TLS handshake never ends.
+    const sockets: net.Socket[] = [];
+    const silent = net.createServer((s) => {
+      sockets.push(s);
+      s.on('error', () => undefined);
+    });
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    const { port } = silent.address() as AddressInfo;
+    const started = Date.now();
+    try {
+      await expect(
+        downloadToBuffer({
+          url: new URL(`https://127.0.0.1:${port}/silent`),
+          connectTimeoutMs: 200,
+          timeoutMs: 30_000,
+          allowedHosts: LOCAL_HOSTS,
+        }),
+      ).rejects.toThrow(DownloadError);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      for (const s of sockets) s.destroy();
+      await new Promise((resolve) => silent.close(resolve));
+    }
+  });
+
+  it('gives a slow download the whole deadline, not the connect timeout', async () => {
+    const slow = await startHttps((_req, res) => {
+      res.writeHead(200, { 'content-length': '2' });
+      res.write('o');
+      setTimeout(() => res.end('k'), 900);
+    });
+    const { bytes } = await downloadToFile({
+      url: new URL(`https://127.0.0.1:${slow.port}/slow`),
+      destPath: path.join(tempDir(), 'slow.bin'),
+      connectTimeoutMs: 600,
+      timeoutMs: 20_000,
+      ca: [TEST_CA_PEM],
+      allowedHosts: LOCAL_HOSTS,
+    });
+    expect(bytes).toBe(2);
   });
 
   it('aborts close-delimited responses exceeding maxBytes and removes partial file', async () => {
