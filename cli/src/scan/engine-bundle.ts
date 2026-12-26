@@ -291,6 +291,9 @@ export async function withEngineBundle(
     root: o.root,
     version: VERSION,
     offline,
+    // `missing` is what neither PATH nor /opt/qualor has. A directory of that name that holds a
+    // server, or only some of the tools, must not end the search.
+    scannerRoot: null,
     ...(ca !== undefined && { ca }),
     env: o.env,
     log: o.log,

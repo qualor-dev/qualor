@@ -26,7 +26,8 @@ export interface DiscoverEnginesInput {
   arch?: string;
   log: Logger;
   install?: typeof installEngines;
-  scannerRoot?: string;
+  /** `/opt/qualor` unless set; null: the caller has looked there itself. */
+  scannerRoot?: string | null;
   homeDir?: string;
 }
 
@@ -531,15 +532,19 @@ async function discoverDefaultEngines(o: {
   vsixResult: (enginesDir: string, defaultRulesDir: string, source: string) => ResolvedEngines;
 }): Promise<ResolvedEngines | null> {
   // 2. /opt/qualor scanner layout
-  const scanner = tryScannerLayout({
-    scannerRoot: o.input.scannerRoot ?? '/opt/qualor',
-    explicitRulesDir: o.rulesCheck.dir,
-    rulesProvided: o.rulesCheck.provided,
-    root: o.root,
-    platform: o.platform,
-    node: o.node,
-    warnings: o.warnings,
-  });
+  const { scannerRoot = '/opt/qualor' } = o.input;
+  const scanner =
+    scannerRoot === null
+      ? null
+      : tryScannerLayout({
+          scannerRoot,
+          explicitRulesDir: o.rulesCheck.dir,
+          rulesProvided: o.rulesCheck.provided,
+          root: o.root,
+          platform: o.platform,
+          node: o.node,
+          warnings: o.warnings,
+        });
   if (scanner !== null) return scanner;
 
   // 3. Versioned user cache with .complete.json

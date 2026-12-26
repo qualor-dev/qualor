@@ -293,6 +293,8 @@ describe('withEngineBundle', () => {
     await withEngineBundle(all, online.o);
     expect(online.calls).toHaveLength(1);
     expect(online.calls[0]).toMatchObject({ root: s.root, offline: false, ca: ['PEM'] });
+    // The scan has looked in /opt/qualor itself, tool by tool. A server may live there too.
+    expect(online.calls[0]).toMatchObject({ scannerRoot: null });
     expect(online.calls[0]?.env).toBe(online.o.env);
     const ca = vi.fn(() => ['PEM']);
     const offline = s.input({ offline: true, ca });
