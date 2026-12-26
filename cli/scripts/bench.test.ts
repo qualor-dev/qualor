@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { builtinAnalyzers } from '../src/analyzers/registry';
 import { useTempDirs } from '../test/tmp';
 import { BENCH_QUALOR_YML, BENCH_SEED, DEFAULT_FILES, generateRepo, runBench } from './bench';
 
@@ -19,8 +20,9 @@ function tree(root: string): Record<string, string> {
 describe('benchmark (CLI step 14)', () => {
   it('generates 239-line TypeScript files and disables every analyzer', () => {
     expect(generateRepo(tmp(), 10)).toBe(2_390);
-    for (const analyzer of ['eslint', 'pmd', 'spotbugs', 'semgrep', 'gitleaks']) {
-      expect(BENCH_QUALOR_YML).toContain(`  ${analyzer}:\n    enabled: false`);
+    // One that stays on would be timed, and would look for the engine bundle or download it.
+    for (const { id } of builtinAnalyzers()) {
+      expect(BENCH_QUALOR_YML).toContain(`  ${id}:\n    enabled: false`);
     }
   });
 

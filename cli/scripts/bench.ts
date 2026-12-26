@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { generateSources } from '../test/generate';
+import { SMOKE_ANALYZERS } from './scan-smoke';
 import { CLI_DIR } from './targets';
 
 /**
@@ -28,7 +29,7 @@ const FUNCTIONS_PER_FILE = 20;
 export const BENCH_QUALOR_YML = [
   'version: 1',
   'analyzers:',
-  ...['eslint', 'pmd', 'spotbugs', 'semgrep', 'gitleaks'].map((a) => `  ${a}:\n    enabled: false`),
+  ...SMOKE_ANALYZERS.map((a) => `  ${a}:\n    enabled: false`),
   '',
 ].join('\n');
 
