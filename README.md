@@ -11,10 +11,9 @@ code. It's free for commercial use, with no limit on projects, developers or lin
 [Compare with SonarQube](https://qualor.dev/sonarqube-alternative?utm_source=github&utm_medium=referral&utm_campaign=readme) ·
 [Plans and pricing](https://qualor.dev/enterprise?utm_source=github&utm_medium=referral&utm_campaign=readme#pricing)
 
-**1 million lines or 10 million.** Qualor Business costs **$4,900 a year** for one production
-instance, including SSO and audit logs.
-[Compare your renewal quote](https://qualor.dev/sonarqube-alternative?utm_source=github&utm_medium=referral&utm_campaign=readme#calculator) ·
-[Preview your SonarQube import](https://qualor.dev/docs/migrate-from-sonarqube?utm_source=github&utm_medium=referral&utm_campaign=readme)
+**Already on SonarQube?**
+[Preview your import](https://qualor.dev/docs/migrate-from-sonarqube?utm_source=github&utm_medium=referral&utm_campaign=readme) ·
+[Compare your renewal quote](https://qualor.dev/sonarqube-alternative?utm_source=github&utm_medium=referral&utm_campaign=readme#calculator)
 
 [![Qualor project overview showing a failed quality gate, new-code measures, coverage and issue trends](docs/screenshots/overview.png)](https://review.qualor.dev)
 
@@ -59,11 +58,13 @@ branch. Analysis history stays in SonarQube.
 **Community** is free for commercial use. The core is MIT-licensed and Qualor's own rules are
 source-available. Users, projects and lines of code are unlimited on every plan.
 
-- **Business: $4,900 per production instance per year.** Use company sign-in (SSO), audit changes,
-  set a dependency licence policy, get vulnerability alerts and export SBOMs and VEX for customers.
-- **Enterprise: $12,000 per production instance per year.** Everything in Business, plus SCIM,
-  SIEM streaming, multiple identity providers, portfolio and compliance reports, automatic fix
-  suggestions and priority support.
+- **Business:** use company sign-in (SSO), audit changes, set a dependency licence policy, get
+  vulnerability alerts and export SBOMs and VEX for customers.
+- **Enterprise:** everything in Business, plus SCIM, SIEM streaming, multiple identity providers,
+  portfolio and compliance reports, automatic fix suggestions and priority support.
+
+Both are priced per production instance, never by seat or line of code. See
+[plans and pricing](https://qualor.dev/enterprise?utm_source=github&utm_medium=referral&utm_campaign=readme#pricing).
 
 The paid features in `enterprise/` use the source-available Qualor Enterprise Licence.
 [Add a key and restart](docs/guide/enterprise.md) to try either plan free for 30 days on your
