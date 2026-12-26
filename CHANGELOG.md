@@ -8,6 +8,14 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Added
 
+- `qualor scan` works outside the scanner image without setup. When an analyzer that applies to your
+  files is not installed, the scan takes it from Qualor's engine bundle: an installed one, or one
+  signed download. That covers Gitleaks, Qualor's own rules, sonarjs, Ruff, PMD, staticcheck and go
+  vet ([Without Docker](docs/guide/other-ci.md#without-docker)). A tool on `PATH` still wins, and the
+  image downloads nothing. If you already scan with the `qualor` binary:
+  - A fresh agent downloads about 120 MB. Cache the directory between jobs, or turn the download off
+    with `--offline` or `QUALOR_OFFLINE=1`. A bundle that is already installed is still used.
+  - Analyzers that were skipped before now run, so new findings may appear.
 - The **Code** tab shows which committed files the last scan left out, and why: a built-in exclude,
   a pattern in `qualor.yml`, `.gitignore`, a hidden file, a symbolic link or a submodule. The scan
   log gives the number of files by reason. API: `GET /api/v0/branches/{id}/not-scanned`. Needs a
@@ -15,6 +23,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Fixed
 
+- `qualor check` and `qualor engines install` give up after 15 seconds, not two minutes, when a
+  firewall drops the connection to GitHub.
 - `qualor/scanner`, `qualor/server` and the VS Code extension use semver 7.8.6 (was 7.8.5 and
   7.6.3) and 6.3.2 (was 6.3.1), which fix GHSA-rfgr-cjwv-66j6: a crafted `engines.node` in the
   `package.json` of a scanned repository could hold the `sonarjs` engine until its timeout.

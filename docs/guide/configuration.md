@@ -182,8 +182,10 @@ The server's variables, such as `QUALOR_PUBLIC_URL`, `QUALOR_SCM_INTERNAL_HOSTS`
 | `QUALOR_PROJECT_KEY` | overrides `project.key` |
 | `QUALOR_ORGANIZATION` | overrides `project.organization` (same as `--organization`): organisation key when auto-creating a project |
 | `QUALOR_CONFIG` | path to the config file |
-| `QUALOR_CA_FILE` | a PEM CA bundle for the server's certificate. Keep it outside the checkout |
+| `QUALOR_CA_FILE` | a PEM CA bundle for the server's certificate, and for the engine bundle's download. Keep it outside the checkout |
 | `QUALOR_LOG_LEVEL` | `error`, `warn`, `info` (default) or `debug` |
+| `QUALOR_OFFLINE` | `1` or `true`: never download the engine bundle, like `--offline`. Only matters [outside the scanner image](./cli.md#outside-the-scanner-image) |
+| `QUALOR_ENGINES_DIR` | the `engines` directory of an engine bundle to use in place of the installed or downloaded one (absolute, outside the checkout). Nothing is downloaded when it is set |
 | `QUALOR_TRIVY_CACHE_DIR` | where the scanner keeps the vulnerability database it downloads from the server (absolute; default `~/.cache/qualor/trivy`; may be inside the checkout). See [the vulnerability database](./languages-and-analyzers.md#the-vulnerability-database) |
 | `QUALOR_TRIVY_CHECKS_DIR` | another location for the infrastructure-as-code checks (absolute, outside the checkout, with `policy/content` in it; default `/opt/qualor/share/trivy-iac`, set in `qualor/scanner`). See [Infrastructure as code](./languages-and-analyzers.md#infrastructure-as-code-trivy) |
 | `QUALOR_SONARJS_DIR` | another location for Qualor's sonarjs pass (absolute, outside the checkout; default `/opt/qualor/sonarjs`, set in `qualor/scanner`) |
@@ -197,7 +199,7 @@ The server's variables, such as `QUALOR_PUBLIC_URL`, `QUALOR_SCM_INTERNAL_HOSTS`
 | `QUALOR_MSBUILD_USER_DIR` | MSBuild's user extensions directory, where `qualor dotnet begin` installs its hook (absolute, outside the checkout; default: the one MSBuild uses) |
 | `QUALOR_TAINT_TIME_LIMIT` | time budget of Qualor's Roslyn taint engine in `qualor dotnet end`, in seconds (default `600`) |
 | `QUALOR_TAINT_MEMORY_LIMIT` | memory budget of the same engine, in megabytes (default: half of the job's memory, at least 4096 and leaving 1024 free; see [Languages and analyzers](./languages-and-analyzers.md)) |
-| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | a proxy between the runner and the server (`http://` proxies) |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | a proxy between the runner and the server, and for the engine bundle's download (`http://` proxies) |
 
 `SEMGREP_*` and `OPENGREP_*` variables are never passed to OpenGrep or Semgrep, by the `semgrep` or
 the `qualor` engine. `SEMGREP_BASELINE_REF` and `SEMGREP_BASELINE_COMMIT` would silently hide every

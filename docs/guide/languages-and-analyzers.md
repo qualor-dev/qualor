@@ -12,7 +12,7 @@ C#.
 |---|---|---|
 | [JavaScript, TypeScript](#eslint) | **ESLint**, with the project's own config and plugins | the repository has an ESLint config and its dependencies are installed |
 | [JavaScript, TypeScript](#sonarjs) | **sonarjs**: SonarQube-compatible rules (eslint-plugin-sonarjs 2.0.4, LGPL-3.0) | JS/TS files are in scope |
-| [Python](#python-ruff) | **Ruff** (Qualor's rule selection: Pyflakes, pycodestyle errors, flake8-bugbear, Pylint errors, flake8-bandit's security rules) | `.py` files are in scope; outside the image, a Ruff 0.16 is on the `PATH` |
+| [Python](#python-ruff) | **Ruff** (Qualor's rule selection: Pyflakes, pycodestyle errors, flake8-bugbear, Pylint errors, flake8-bandit's security rules) | `.py` files are in scope |
 | [HTML](#html-htmlhint) | **HTMLHint** 1.9.2, with the project's `.htmlhintrc` or Qualor's rule set | `.html` or `.htm` files are in scope |
 | [CSS, SCSS](#css-and-scss-stylelint) | **stylelint** 17.15, with the project's JSON or YAML config or Qualor's default | `.css` or `.scss` files are in scope |
 | [Kotlin](#kotlin-detekt) | **detekt** 1.23.8 (Apache-2.0), with your `detekt.yml` or detekt's default rule set with the settings detekt recommends for Jetpack Compose | `.kt` or `.kts` files are in scope |
@@ -35,6 +35,8 @@ C#.
 
 The `qualor/scanner` image holds every analyzer except three: ESLint runs from your `node_modules`,
 clang-tidy comes from your job, and the C# analyzers run in your build with `qualor/scanner-dotnet`.
+Without the image, the `qualor` binary brings the most used of them itself
+([Without Docker](./other-ci.md#without-docker)).
 
 ## How analyzers run
 
@@ -46,7 +48,9 @@ Each analyzer has `enabled: auto | true | false` in `qualor.yml`:
 - `false` turns it off.
 
 The analyzers run in parallel, at most 4 at once, and offline: no analyzer downloads rules,
-databases or plugins during a scan. Every setting and its default is in the
+databases or plugins during a scan. Outside the image, Qualor itself may download its
+[engine bundle](./cli.md#outside-the-scanner-image) before they start. Every setting and its default
+is in the
 [configuration reference](./configuration.md#qualoryml).
 
 ## Metrics and duplication
@@ -112,7 +116,7 @@ analyzers:
   `references`, analysing each project separately across worker threads. Untyped files also lint in
   parallel.
 - Files larger than 1 MiB are skipped, and the scan log says how many.
-- Outside the `qualor/scanner` image, sonarjs is skipped.
+- Outside the `qualor/scanner` image, sonarjs needs Node.js on the `PATH`.
 - S2430, the rule for constructors called without `new`, does not report calls to HTTP-verb methods
   such as `client.GET()` or `api.POST()`, the request methods of openapi-fetch style clients.
 
@@ -839,8 +843,9 @@ Gitleaks scans the working tree with its built-in rules, or with `.gitleaks.toml
 root. It honours `.gitleaksignore` and `gitleaks:allow` comments. The secret itself never reaches
 the report or the server: the finding's message is the rule's text.
 
-Gitleaks is `enabled: true` by default, so a scan outside the scanner image without Gitleaks
-exits 3. Set `analyzers.gitleaks.enabled: auto` to make it optional.
+Gitleaks is `enabled: true` by default. Outside the scanner image it comes with the
+[engine bundle](./cli.md#outside-the-scanner-image). Where neither the bundle nor a Gitleaks is
+installed, the scan exits 3. Set `analyzers.gitleaks.enabled: auto` to make it optional.
 
 ## Dependencies (Trivy)
 
@@ -1245,11 +1250,16 @@ the rules, the licence text is at `/opt/qualor/licenses/qualor-rules/LICENSE`.
 
 ### Outside the image
 
-Rules releases are published at <https://github.com/qualor-dev/qualor-rules/releases>, each with its
+The rules, OpenGrep and ast-grep come with the [engine bundle](./cli.md#outside-the-scanner-image),
+so there is nothing to set up.
+
+To pin another version of the rules, install it yourself. Rules releases are published at
+<https://github.com/qualor-dev/qualor-rules/releases>, each with its
 SHA-256. Unpack one, set `QUALOR_RULES_DIR` to it, and put the OpenGrep version that its
 `manifest.json` names (`opengrep`) on the `PATH`. With another version, the scan logs a warning.
-A release that lists [code quality rules](#code-quality-rules-qualor) also needs ast-grep 0.51.3 on
-the `PATH` ([Outside the image: code quality rules](#outside-the-image-code-quality-rules)).
+A release that lists [code quality rules](#code-quality-rules-qualor) also needs ast-grep 0.51.3
+([Outside the image: code quality rules](#outside-the-image-code-quality-rules)). A tool that is not
+on the `PATH` comes from the bundle.
 
 Without the rules, the engine is skipped with the message "Qualor's security rules are not
 installed" (see [Troubleshooting](./troubleshooting.md)), and nothing else changes. A rules release
@@ -1298,9 +1308,10 @@ Each rule has its own page, in the same place as the security rules' pages (see
 
 ### Outside the image: code quality rules
 
-A rules release that lists code quality rules needs ast-grep 0.51.3 on the `PATH`, besides the
-setup in [Outside the image](#outside-the-image) above (`QUALOR_RULES_DIR` and OpenGrep). A release
-without code quality rules needs no ast-grep. Without OpenGrep, the code quality rules do not run
+The [engine bundle](./cli.md#outside-the-scanner-image) has ast-grep and the code quality rules. If
+you install a rules release yourself ([Outside the image](#outside-the-image)), one that lists code
+quality rules needs ast-grep 0.51.3, from the `PATH` or the bundle. A release without code quality
+rules needs no ast-grep. Without OpenGrep, the code quality rules do not run
 either.
 
 Without ast-grep, the `qualor` engine is skipped, with this reason:
@@ -1336,6 +1347,8 @@ network.
 
 - `qualor-default` next to your files is left out on a runner without the scanner image. Your
   files still run.
+- Outside the image, your files run on the OpenGrep or Semgrep on the `PATH`. Without either, the
+  OpenGrep of the [engine bundle](./cli.md#outside-the-scanner-image) runs them.
 - A file that does not exist is logged as `semgrep: <path> does not exist` and reported as a
   `SEMGREP_CONFIG_MISSING` warning. The other files still run. If none is left, the engine is
   skipped.

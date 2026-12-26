@@ -9,8 +9,8 @@ CI systems on this page.
 
 ## What every job needs
 
-1. The `qualor/scanner` image, or the `qualor` binary with the analyzers on `PATH`. The image is
-   much simpler.
+1. The `qualor/scanner` image, which has every analyzer, or the `qualor` binary
+   ([Without Docker](#without-docker)).
 2. The repository checked out with **full history**, at the root of the working directory.
 3. `QUALOR_URL` and `QUALOR_TOKEN` in the environment, with the token from the CI's secret store.
    Repository code that runs in the same CI job outside the scanner (build steps) can read the job's
@@ -78,6 +78,54 @@ pipelines:
           script:
             - qualor scan --project-key acme/payments-api --branch main
 ```
+
+## Without Docker
+
+Where a job cannot run containers, use the `qualor` binary from the
+[GitHub release](https://github.com/qualor-dev/qualor/releases). It needs git and nothing else: on the
+first scan it downloads the analyzers itself
+([how it finds them](./cli.md#outside-the-scanner-image)). Install it outside the checkout:
+
+```sh
+version=<version>
+base=https://github.com/qualor-dev/qualor/releases/download/v$version
+curl -fsSL --remote-name-all "$base/qualor-$version-linux-x64" "$base/SHA256SUMS" "$base/SHA256SUMS.bundle"
+curl -fsSLO https://qualor.dev/cosign.pub
+cosign verify-blob --key cosign.pub --insecure-ignore-tlog=true --bundle SHA256SUMS.bundle SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+install -D -m 755 "qualor-$version-linux-x64" ~/.local/bin/qualor
+```
+
+Then run `~/.local/bin/qualor scan` at the root of the checkout, with the variables and options of
+[every job](#what-every-job-needs). The files for macOS and Windows are in
+[Install the CLI](./agent-hooks.md#1-install-the-qualor-cli).
+
+| Runs without the image | Needs on the machine |
+| --- | --- |
+| Gitleaks (secrets) | – |
+| Qualor's security rules and code quality rules | – |
+| Ruff (Python) | – |
+| OpenGrep with [your own rule files](./languages-and-analyzers.md#sast-patterns-opengrep-semgrep) | – |
+| sonarjs (JavaScript, TypeScript) | Node.js on `PATH` |
+| ESLint | Node.js, and the project's dependencies installed |
+| PMD (Java) | Java 17 or later: `JAVA_HOME`, or `java` on `PATH` |
+| staticcheck, go vet (Go) | Go 1.26 or later and Node.js on `PATH` |
+
+These are not in the bundle: Trivy (dependencies, licences, infrastructure as code), SpotBugs, gosec,
+detekt, SwiftLint, PHPStan, RuboCop, cppcheck, stylelint and HTMLHint. The scan skips them unless you
+install them yourself. The C# analyzers run in [your own build](./languages-and-analyzers.md#c). Use
+the image when you need any of these.
+
+The bundle is about 120 MB. An agent that starts empty downloads it in every job, so keep the
+directory between jobs with your CI's cache: `~/.cache/qualor/engines` on Linux
+([other systems](./agent-hooks.md#first-run-engine-download-and-cosign-verification)). It must stay
+outside the checkout.
+
+A runner without internet access:
+
+- Behind a proxy, set `HTTPS_PROXY`. If the proxy has its own certificate, set `QUALOR_CA_FILE` too.
+- With no access at all, [install the bundle from a file](./agent-hooks.md#offline-and-air-gapped-setup)
+  once, and set `QUALOR_OFFLINE=1`.
 
 ## The vulnerability database cache
 

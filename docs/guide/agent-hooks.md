@@ -149,7 +149,9 @@ Qualor downloads the engine and rules bundle for your platform (`linux-x64`, `li
 | macOS | `~/Library/Caches/Qualor/engines/<version>` |
 | Windows | `%LOCALAPPDATA%\Qualor\engines\<version>` |
 
-Qualor discovers engines in this order, always refusing any path inside the repository root:
+`qualor check` discovers engines in this order, always refusing any path inside the repository root.
+`qualor scan` uses the same bundle outside the scanner image, after `PATH`
+([its order](./cli.md#outside-the-scanner-image)).
 
 1. Explicit `--engines-dir` or `QUALOR_ENGINES_DIR`.
 2. `/opt/qualor` (the `qualor/scanner` container layout).

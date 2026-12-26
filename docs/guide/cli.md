@@ -10,8 +10,9 @@ and call `qualor` in `script`. `qualor help` (or `--help`) prints the usage.
 qualor scan [--config PATH] [--project-key KEY] [--organization KEY] [--sarif PATH]...
             [--coverage PATH]... [--branch NAME] [--mr ID --mr-target BRANCH] [--tag NAME]
             [--no-wait] [--token-file PATH] [--server-url URL] [--ca-file PATH]
-            [--dry-run --output report.json.gz] [--gitlab-code-quality FILE]
-            [--gitlab-sast FILE] [--gitlab-dependency-scanning FILE]
+            [--offline] [--dry-run --output report.json.gz]
+            [--gitlab-code-quality FILE] [--gitlab-sast FILE]
+            [--gitlab-dependency-scanning FILE]
 ```
 
 It runs the analyzers, computes metrics, duplication, coverage and the diff against the baseline,
@@ -32,7 +33,8 @@ as a [version](./releases.md) instead.
 | `--no-wait` | exit 0 once the server has queued the analysis, without waiting for the gate |
 | `--token-file PATH` | read the token from a file (overrides `QUALOR_TOKEN`) |
 | `--server-url URL` | the server (overrides `QUALOR_URL`) |
-| `--ca-file PATH` | a PEM CA bundle for the server (overrides `QUALOR_CA_FILE`) |
+| `--ca-file PATH` | a PEM CA bundle for the server and for the engine bundle's download (overrides `QUALOR_CA_FILE`) |
+| `--offline` | do not download the [engine bundle](#outside-the-scanner-image). The scan still talks to your Qualor server |
 | `--dry-run --output FILE` | build the report and write it to `FILE`. Nothing is uploaded |
 | `--gitlab-code-quality FILE` | also write GitLab's Code Quality report |
 | `--gitlab-sast FILE` | also write GitLab's SAST report (security findings) |
@@ -60,6 +62,32 @@ analyzer logs its reason instead.
 also uploads a snapshot of the repository right after the report. Its log lines start with
 `AI review`. A failure there is only a warning: the exit code stays the quality gate's. A scan that
 exits 3 sends no snapshot.
+
+### Outside the scanner image
+
+The `qualor` binary also scans without the image, with no setup. When an analyzer that applies to
+your files is not installed, the scan takes it from Qualor's engine bundle. It looks for each tool in
+this order:
+
+1. `PATH`. A tool you installed is the one that runs. A Ruff or staticcheck of a version Qualor does
+   not support gives way to the bundle's, when the bundle is there.
+2. `/opt/qualor`, where the image keeps its tools.
+3. The engine bundle: `QUALOR_ENGINES_DIR`, the user cache, or an installed Qualor extension for
+   VS Code or Visual Studio of the same `major.minor` version.
+4. A download of the bundle from the GitHub release, about 120 MB, once per release and machine. Its
+   signature is checked before it is unpacked
+   ([how](./agent-hooks.md#first-run-engine-download-and-cosign-verification)).
+
+- The log names what the bundle is used for: `using Qualor's engine bundle in … for gitleaks,
+  qualor, sonarjs`.
+- Nothing inside the checkout is ever used as an engine.
+- When the download fails, the scan logs a warning and goes on with the tools it has. `--offline` or
+  `QUALOR_OFFLINE=1` turns the download off.
+- In the image, nothing is looked for and nothing is downloaded.
+- A tag scan records dependencies only. It does not use the bundle.
+
+[Without Docker](./other-ci.md#without-docker) lists the analyzers that run this way, and those that
+still need the image.
 
 ## `qualor upload-sbom`
 
@@ -214,7 +242,8 @@ qualor engines install [--version VERSION] [--dir DIR] [--from-file VSIX] [--ca-
 ```
 
 Downloads, Cosign-verifies, and extracts the local analyzer engines and rules pack for
-`qualor check` into the user cache (or installs offline from `--from-file`). See
+`qualor check`, and for `qualor scan` [outside the scanner image](#outside-the-scanner-image), into
+the user cache (or installs offline from `--from-file`). See
 [Offline and air-gapped setup](./agent-hooks.md#offline-and-air-gapped-setup).
 
 | Option | Meaning |
@@ -254,7 +283,7 @@ invalid existing JSON.
 | 0 | report accepted, and the gate passed (or `--no-wait`, or the project has no gate) | — |
 | 1 | the **gate failed**, or ended in `error` (for example, no baseline) | fix the new issues, or read the printed conditions |
 | 2 | usage or configuration error: invalid `qualor.yml`, no URL or token, not a git work tree, no project key | read the message; run `qualor validate` |
-| 3 | a required analyzer (`enabled: true`) failed or is missing | install it, use the scanner image, or set `enabled: auto` |
+| 3 | a required analyzer (`enabled: true`) failed or is missing | run `qualor engines install`, use the scanner image, or set `enabled: auto` |
 | 4 | server unreachable, upload rejected (including `PROJECT_NOT_FOUND` when the token cannot create a missing project), gate wait timed out, or an internal error | check `QUALOR_URL`, the proxy and TLS setup, and the server logs |
 | 5 | authentication or authorisation failure (401/403) | check the token, its scope and its project |
 | 130 / 143 / 129 | interrupted (SIGINT / SIGTERM / SIGHUP) | — |
