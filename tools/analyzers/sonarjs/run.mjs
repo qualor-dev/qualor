@@ -1044,6 +1044,19 @@ async function main(args) {
   process.stdout.write(`${JSON.stringify(summary(mode, results, disabled, keyOf))}\n`);
 }
 
+/**
+ * This file is the program that was started. Node gives a module its real path, while the command
+ * line may name it through a link: a linked cache or home directory, or macOS's /var.
+ */
+function startedDirectly() {
+  const started = process.argv[1];
+  return (
+    started !== undefined &&
+    existsSync(started) &&
+    realpathSync(started) === realpathSync(fileURLToPath(import.meta.url))
+  );
+}
+
 if (!isMainThread && parentPort && workerData) {
   const { kind, root, disabled: initialDisabled, excludes } = workerData;
   const workerDisabled = new Set(initialDisabled);
@@ -1066,11 +1079,7 @@ if (!isMainThread && parentPort && workerData) {
     );
     parentPort.postMessage({ ...out, disabled: [...workerDisabled] });
   }
-} else if (
-  isMainThread &&
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+} else if (isMainThread && startedDirectly()) {
   try {
     await main(process.argv.slice(2));
   } catch (err) {

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   GO_MIN_VERSION,
@@ -97,7 +97,7 @@ function context(
     },
     root,
     work,
-    runner: path.join(runnerDir, 'run.mjs'),
+    runner: realpathSync(path.join(runnerDir, 'run.mjs')),
   };
 }
 
@@ -259,6 +259,14 @@ describe('the Go analyzers prepare a runner spec (config.md §6, plan 9C)', () =
     const count = (text: string) => lines.join('').split(text).length - 1;
     expect(count('tools is not analysed')).toBe(1);
     expect(count('is inside the repository and is not used')).toBe(1);
+  });
+
+  it('starts the runner by its real path when its directory is reached through a link', async () => {
+    const { ctx, runner } = context(MODULE);
+    const link = path.join(tmp(), 'go');
+    symlinkSync(path.dirname(runner), link, 'junction');
+    const cmd = await run({ ...ctx, env: { ...ctx.env, QUALOR_GO_DIR: link } });
+    expect(cmd.args[0]).toBe(runner);
   });
 
   it('skips, never unavailable, when the image-only pieces are missing or of another version (ruling G6)', async () => {

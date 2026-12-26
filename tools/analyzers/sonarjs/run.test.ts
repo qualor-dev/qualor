@@ -665,6 +665,15 @@ describe.skipIf(!have && !required)('sonarjs run.mjs', { timeout: 120_000 }, () 
     expect(ruleIds(log)).toEqual(['S1871']);
   });
 
+  it('runs when its directory is reached through a link, as in macOS temporary folders', () => {
+    const root = repo({ 'a.js': BRANCHES });
+    const out = path.join(root, '..', path.basename(root) + '.sarif');
+    const link = path.join(mkdtempSync(path.join(os.tmpdir(), 'sonarjs-link-')), 'sonarjs');
+    symlinkSync(DIR, link, 'junction');
+    execFileSync(process.execPath, [path.join(link, 'run.mjs'), '--root', root, '--out', out]);
+    expect(ruleIds(JSON.parse(readFileSync(out, 'utf8')))).toEqual(['S1871']);
+  });
+
   it('exits 2 on an internal error', () => {
     expect(() =>
       execFileSync(process.execPath, [RUN, '--out', path.join(os.tmpdir(), 'x.sarif')], {

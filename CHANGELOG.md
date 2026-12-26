@@ -37,6 +37,9 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 - The macOS programs have a correct code signature. The old one was wrong, and macOS 27 on Apple
   silicon stops such a program at launch.
+- `sonarjs`, staticcheck, go vet and gosec work when Qualor's engines are reached through a symbolic
+  link, such as a linked cache or home directory. Outside the scanner image they failed there with
+  `produced no SARIF output`.
 - Two Qualor hooks on one stop, such as the Claude Code plugin and `.claude/settings.json`, no longer
   defeat `--max-retries`: hooks with the same flags count as one, and once Qualor has stopped blocking
   it stays that way until your next prompt.

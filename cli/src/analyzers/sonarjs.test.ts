@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { parseConfig } from '@qualor/shared';
 import { describe, expect, it } from 'vitest';
@@ -105,7 +105,7 @@ describe('sonarjsAnalyzer.prepare', () => {
     if (!('run' in p)) throw new Error(JSON.stringify(p));
     const out = path.join(work, 'sonarjs.sarif');
     const list = path.join(work, 'sonarjs-files.json');
-    const script = path.join(dir, 'run.mjs');
+    const script = realpathSync(path.join(dir, 'run.mjs'));
     expect(p.run.args).toEqual([
       script,
       '--root',
@@ -128,6 +128,18 @@ describe('sonarjsAnalyzer.prepare', () => {
     expect(p.run.sarifPath).toBe(out);
     expect(p.run.okExitCodes).toEqual([0]);
     expect(p.run.version).toBe('2.0.4');
+  });
+
+  it('starts run.mjs by its real path when its directory is reached through a link', async () => {
+    const dir = fakeSonarjsDir();
+    const link = path.join(tmp(), 'sonarjs');
+    symlinkSync(dir, link, 'junction');
+    const p = await sonarjsAnalyzer.prepare({
+      ...ctx({ env: { QUALOR_SONARJS_DIR: link }, workDir: tmp() }),
+      files: [scopeFile('src/a.ts', 'typescript')],
+    });
+    if (!('run' in p)) throw new Error(JSON.stringify(p));
+    expect(p.run.args[0]).toBe(realpathSync(path.join(dir, 'run.mjs')));
   });
 
   it('is skipped when no JavaScript or TypeScript file is in scope', async () => {

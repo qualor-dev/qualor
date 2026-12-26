@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   mkdirSync,
@@ -20,6 +21,15 @@ const posix = process.platform !== 'win32';
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe('run.mjs as a program', () => {
+  it('runs when its directory is reached through a link, as in macOS temporary folders', () => {
+    const link = path.join(tmp(), 'go');
+    symlinkSync(path.resolve('tools/analyzers/golang'), link, 'junction');
+    const r = spawnSync(process.execPath, [path.join(link, 'run.mjs')], { encoding: 'utf8' });
+    expect(r).toMatchObject({ status: 2, stderr: 'go: fatal: missing --spec\n' });
+  });
 });
 
 describe('run.mjs helpers (plan 9C)', () => {

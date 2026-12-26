@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   GO_MIN_VERSION,
@@ -44,7 +44,8 @@ export function goRunnerScript(
   }
   const script = path.join(dir, 'run.mjs');
   if (!existsSync(script)) return { skip: GO_RUNNER_NOT_INSTALLED };
-  return { script };
+  // The real path: a runner of 0.20 or older does nothing when it is started through a link.
+  return { script: realpathSync(script) };
 }
 
 /** `go version go1.27.1 linux/amd64` → `1.27.1` (`1.28rc1` too; `devel` builds: null). */

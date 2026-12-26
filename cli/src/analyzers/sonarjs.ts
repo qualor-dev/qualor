@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { MAX_ANALYZED_BYTES } from '../discovery/discover';
@@ -103,7 +103,8 @@ async function prepare(ctx: AnalyzerContext): Promise<Preparation> {
   writeFileSync(list, JSON.stringify(files));
   const out = path.join(ctx.workDir, 'sonarjs.sarif');
   const args = [
-    script,
+    // The real path: a run.mjs of 0.20 or older does nothing when it is started through a link.
+    realpathSync(script),
     '--root',
     ctx.root,
     '--out',

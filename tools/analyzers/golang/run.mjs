@@ -569,9 +569,17 @@ export function main(
   }
 }
 
-if (
-  process.argv[1] !== undefined &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  process.exitCode = main();
+/**
+ * This file is the program that was started. Node gives a module its real path, while the command
+ * line may name it through a link: a linked cache or home directory, or macOS's /var.
+ */
+function startedDirectly() {
+  const started = process.argv[1];
+  return (
+    started !== undefined &&
+    existsSync(started) &&
+    realpathSync(started) === realpathSync(fileURLToPath(import.meta.url))
+  );
 }
+
+if (startedDirectly()) process.exitCode = main();
