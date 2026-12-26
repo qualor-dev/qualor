@@ -37,8 +37,10 @@ export interface EnginesInstallFlags {
   caFile?: string;
 }
 
+export type HookAgent = 'claude' | 'codex' | 'copilot' | 'openhands';
+
 export interface HookInitFlags {
-  agent: 'claude' | 'openhands';
+  agent: HookAgent;
   dir?: string;
   base?: string;
   offline: boolean;
@@ -108,10 +110,20 @@ export interface HookStdin {
   session_id?: string;
   cwd?: string;
   stop_hook_active?: boolean;
+  /** GitHub Copilot only. */
+  stop_reason?: string;
+  /** GitHub Copilot only: when the agent stopped. */
+  timestamp?: string;
+  /** Identifies the stop: a hash of the input, which every copy of the hook gets alike. */
+  stop?: string;
 }
 
 export interface LoopState {
   attempts: number;
   lastFingerprintHash: string;
   updatedAt: number;
+  /** `HookStdin.stop` of the stop that wrote the state (`claude-hook` only). */
+  stop?: string;
+  /** Qualor let the agent stop with findings left: it stays silent until the next prompt. */
+  released?: true;
 }

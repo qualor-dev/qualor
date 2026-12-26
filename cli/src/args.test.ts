@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseCommandLine } from './args';
+import { parseCommandLine, USAGE } from './args';
 import { CliError, EXIT } from './errors';
 
 function usageError(argv: string[]): CliError {
@@ -818,6 +818,20 @@ describe('qualor hook init', () => {
         offline: true,
       },
     });
+  });
+
+  it.each(['codex', 'copilot'] as const)('parses hook init for %s', (agent) => {
+    expect(parseCommandLine(['hook', 'init', '--agent', agent])).toEqual({
+      name: 'hook-init',
+      flags: { agent, offline: false },
+    });
+  });
+
+  it('names every agent when --agent is missing, and in the usage text', () => {
+    expect(usageError(['hook', 'init']).message).toContain(
+      'qualor hook init needs --agent claude|codex|copilot|openhands',
+    );
+    expect(USAGE).toContain('qualor hook init --agent claude|codex|copilot|openhands');
   });
 
   it('rejects missing or unknown --agent, invalid subcommands, and positionals', () => {

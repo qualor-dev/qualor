@@ -124,7 +124,7 @@ export const USAGE = `Usage:
                [--server-url URL] [--token-file PATH] [--ca-file PATH]
                [--require-server] [FILE...]
   qualor engines install [--version VERSION] [--dir DIR] [--from-file VSIX] [--ca-file PATH]
-  qualor hook init --agent claude|openhands [--dir PATH] [--base REF] [--offline]
+  qualor hook init --agent claude|codex|copilot|openhands [--dir PATH] [--base REF] [--offline]
   qualor scan [--config PATH] [--project-key KEY] [--organization KEY] [--sarif PATH]... [--coverage PATH]...
               [--branch NAME] [--mr ID --mr-target BRANCH] [--tag NAME] [--no-wait] [--token-file PATH]
               [--server-url URL] [--ca-file PATH] [--offline] [--dry-run --output report.json.gz]
@@ -689,9 +689,11 @@ function parseHook(rest: string[]): Command {
       },
     }),
   );
-  if (v.agent === undefined) throw usageError('qualor hook init needs --agent claude|openhands');
+  if (v.agent === undefined) {
+    throw usageError('qualor hook init needs --agent claude|codex|copilot|openhands');
+  }
   const flags: HookInitFlags = {
-    agent: oneOf('agent', v.agent, ['claude', 'openhands'] as const, 'claude'),
+    agent: oneOf('agent', v.agent, ['claude', 'codex', 'copilot', 'openhands'] as const, 'claude'),
     offline: v.offline === true,
   };
   applyOptional(flags, {

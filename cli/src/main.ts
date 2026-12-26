@@ -1,8 +1,10 @@
 import { parseCommandLine, USAGE } from './args';
-import { formatClaudeHookOutput, formatOpenhandsHookOutput } from './check/format';
-import { runHookInit } from './check/hooks';
+import { formatOpenhandsHookOutput } from './check/format';
+import { writeClaudeHookNotice } from './check/hook-host';
+import { parseHookStdin, runHookInit } from './check/hooks';
 import { runEnginesInstall } from './check/install-engines';
-import { runCheck } from './check/run';
+import { readHookStdin, runCheck } from './check/run';
+import type { HookStdin } from './check/types';
 import { runFix } from './commands/fix';
 import { runImportSonarqube } from './commands/import-sonarqube';
 import { runUploadSbom } from './commands/upload-sbom';
@@ -14,7 +16,7 @@ import { runDotnetBegin } from './dotnet/begin';
 import { runDotnetEnd } from './dotnet/end';
 import { CliError, EXIT, type ExitCode } from './errors';
 import type { CliIO } from './io';
-import { createLogger, parseLogLevel, type Logger } from './log';
+import { createLogger, parseLogLevel, type Logger, type LogLevel } from './log';
 import { connectedExtension } from './lsp/connected/extension';
 import { gitProbe } from './lsp/connected/git';
 import { runLsp } from './lsp/run';
@@ -65,7 +67,19 @@ function scrubHookWarning(raw: string, env: CliIO['env']): string {
   return `Qualor check failed (failing open): ${cleaned}`;
 }
 
-async function dispatch(argv: readonly string[], io: CliIO, log: Logger): Promise<ExitCode> {
+/** Hook output is read by the agent and the person: engine progress lines do not belong there. */
+export function startLogLevel(argv: readonly string[], env: CliIO['env']): LogLevel {
+  const set = env['QUALOR_LOG_LEVEL'];
+  const isSet = set !== undefined && set.trim() !== '';
+  return !isSet && detectHookFormat(argv) !== null ? 'warn' : parseLogLevel(set);
+}
+
+async function dispatch(
+  argv: readonly string[],
+  io: CliIO,
+  log: Logger,
+  hookInput: string,
+): Promise<ExitCode> {
   const command = parseCommandLine(argv);
   switch (command.name) {
     case 'help':
@@ -78,7 +92,7 @@ async function dispatch(argv: readonly string[], io: CliIO, log: Logger): Promis
     case 'scan':
       return await runScan(command.flags, io, log);
     case 'check':
-      return await runCheck(command.flags, io, log);
+      return await runCheck(command.flags, io, log, { readStdin: async () => hookInput });
     case 'engines-install':
       return await runEnginesInstall(command.flags, io, log);
     case 'hook-init':
@@ -106,15 +120,17 @@ async function dispatch(argv: readonly string[], io: CliIO, log: Logger): Promis
   }
 }
 
-function failOpenHook(hookFormat: HookFormat, err: unknown, io: CliIO, log: Logger): ExitCode {
+function failOpenHook(
+  hookFormat: HookFormat,
+  stdin: HookStdin,
+  err: unknown,
+  io: CliIO,
+  log: Logger,
+): ExitCode {
   const detail = err instanceof Error ? err.message : String(err);
   const message = scrubHookWarning(detail, io.env);
   if (err instanceof Error && err.stack !== undefined) log.debug(err.stack);
-  if (hookFormat === 'claude-hook') {
-    const out = formatClaudeHookOutput({ action: 'allow', systemMessage: message });
-    if (out !== '') io.stdout(`${out}\n`);
-    return EXIT.OK;
-  }
+  if (hookFormat === 'claude-hook') return writeClaudeHookNotice(io, stdin, message);
   const out = formatOpenhandsHookOutput({ action: 'allow', warning: message });
   if (out.stderr !== '') io.stderr(out.stderr);
   return EXIT.OK;
@@ -123,14 +139,19 @@ function failOpenHook(hookFormat: HookFormat, err: unknown, io: CliIO, log: Logg
 /** The whole CLI. No globals: tests call it with a captured `CliIO`. */
 export async function main(argv: readonly string[], io: CliIO): Promise<ExitCode> {
   let log = createLogger('info', io.stderr);
+  const hookFormat = detectHookFormat(argv);
+  let hookInput = '';
   try {
     // The scanner image hands the token over on a descriptor: closed before any command runs.
     consumeTokenFdAtStartUp(io.env);
-    log = createLogger(parseLogLevel(io.env['QUALOR_LOG_LEVEL']), io.stderr);
-    return await dispatch(argv, io, log);
+    // Read first: how to show a notice, also one about a bad flag, depends on the agent.
+    if (hookFormat !== null) hookInput = await readHookStdin();
+    log = createLogger(startLogLevel(argv, io.env), io.stderr);
+    return await dispatch(argv, io, log, hookInput);
   } catch (err) {
-    const hookFormat = detectHookFormat(argv);
-    if (hookFormat !== null) return failOpenHook(hookFormat, err, io, log);
+    if (hookFormat !== null) {
+      return failOpenHook(hookFormat, parseHookStdin(hookInput), err, io, log);
+    }
     if (err instanceof CliError) {
       log.error(err.message);
       return err.exitCode;

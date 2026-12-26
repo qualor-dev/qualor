@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync,
   existsSync,
@@ -6,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -14,7 +17,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { captureIO } from '../../test/io';
 import { TEST_CA_PEM } from '../../test/tls';
 import { useTempDirs, writeTree } from '../../test/tmp';
@@ -25,6 +28,7 @@ import type { ResolvedEngines } from './types';
 import type { CheckFinding, LoopState } from './types';
 import {
   blockingFingerprintHash,
+  claimStop,
   evaluateLoopBreaker,
   mergeHookConfig,
   parseHookStdin,
@@ -108,7 +112,32 @@ describe('parseHookStdin', () => {
       session_id: 'sess-123',
       cwd: '/workspace/app',
       stop_hook_active: true,
+      stop: expect.any(String) as string,
     });
+  });
+
+  it('keeps the stop_reason and the timestamp that GitHub Copilot sends', () => {
+    expect(
+      parseHookStdin(
+        JSON.stringify({ session_id: 'cp-1', stop_reason: 'end_turn', timestamp: 'x' }),
+      ),
+    ).toEqual({
+      session_id: 'cp-1',
+      stop_reason: 'end_turn',
+      timestamp: 'x',
+      stop: expect.any(String) as string,
+    });
+    expect(parseHookStdin(JSON.stringify({ stop_reason: 7, timestamp: 8 }))).toEqual({
+      stop: expect.any(String) as string,
+    });
+  });
+
+  it('identifies a stop by the whole input', () => {
+    const input = (text: string) =>
+      parseHookStdin(JSON.stringify({ session_id: 's', last_assistant_message: text })).stop;
+    expect(input('done')).toBeDefined();
+    expect(input('done')).toBe(input('done'));
+    expect(input('done')).not.toBe(input('done again'));
   });
 
   it('parses OpenHands stop payload without stop_hook_active', () => {
@@ -122,6 +151,7 @@ describe('parseHookStdin', () => {
     ).toEqual({
       session_id: 'oh-456',
       cwd: '/workspace/app',
+      stop: expect.any(String) as string,
     });
   });
 
@@ -134,7 +164,7 @@ describe('parseHookStdin', () => {
     expect(parseHookStdin('"hello"')).toEqual({});
     expect(
       parseHookStdin(JSON.stringify({ session_id: '', cwd: 42, stop_hook_active: 'true' })),
-    ).toEqual({});
+    ).toEqual({ stop: expect.any(String) as string });
   });
 });
 
@@ -327,9 +357,141 @@ describe('evaluateLoopBreaker', () => {
         blocking: [findingA],
         maxRetries: 2,
         stateDir,
-        now: () => 7_000,
+        now: () => 17_000,
       }),
     ).toEqual({ action: 'block', attempts: 1 });
+  });
+
+  describe('two Qualor hooks on one stop', () => {
+    let root: string;
+    let stateDir: string;
+    beforeEach(() => {
+      root = tmp();
+      stateDir = tmp();
+    });
+    /**
+     * One hook run that reaches the loop breaker at `at`. `stop` stands for the agent's input: every
+     * copy of the hook gets the same one. GitHub Copilot puts a timestamp into it.
+     */
+    const run = (
+      stop: string,
+      active: boolean,
+      blocking: CheckFinding[],
+      at: number,
+      over: { startedAt?: number; timestamp?: string; scope?: string } = {},
+    ) =>
+      evaluateLoopBreaker({
+        format: 'claude-hook',
+        root,
+        stdin: {
+          session_id: 's',
+          stop_hook_active: active,
+          stop,
+          ...(over.timestamp !== undefined && { timestamp: over.timestamp }),
+        },
+        blocking,
+        maxRetries: 2,
+        stateDir,
+        now: () => at,
+        startedAt: over.startedAt ?? at,
+        ...(over.scope !== undefined && { scope: over.scope }),
+      });
+
+    it('counts copies that run one after the other once and keeps the limit', () => {
+      const copilot = { timestamp: '2026-12-23T00:00:00.000Z' };
+      expect(run('1', false, [findingA], 10_000, copilot)).toEqual({
+        action: 'block',
+        attempts: 1,
+      });
+      expect(run('1', false, [findingA], 90_000, copilot)).toEqual({
+        action: 'allow',
+        attempts: 1,
+        stopReason: 'duplicate',
+      });
+      expect(run('2', true, [findingB], 100_000, copilot)).toEqual({
+        action: 'block',
+        attempts: 2,
+      });
+      expect(run('2', true, [findingB], 110_000, copilot)).toEqual({
+        action: 'allow',
+        attempts: 2,
+        stopReason: 'duplicate',
+      });
+      expect(run('3', true, [findingC], 120_000, copilot)).toEqual({
+        action: 'allow',
+        attempts: 2,
+        stopReason: 'max_retries',
+      });
+      // The late copy after a release stays silent too: it must not open a new cycle.
+      expect(run('3', true, [findingC], 130_000, copilot)).toEqual({
+        action: 'allow',
+        attempts: 2,
+        stopReason: 'duplicate',
+      });
+    });
+
+    it('takes a copy that started before the first one finished for a duplicate', () => {
+      run('1', false, [findingA], 10_000);
+      expect(run('1', false, [findingA], 12_000, { startedAt: 9_000 })).toMatchObject({
+        stopReason: 'duplicate',
+      });
+    });
+
+    it('stays released until the next prompt, whatever forces the agent on', () => {
+      run('1', false, [findingA], 10_000);
+      expect(run('2', true, [findingA], 30_000)).toMatchObject({ stopReason: 'no_progress' });
+      expect(run('3', true, [findingB], 60_000)).toEqual({
+        action: 'allow',
+        attempts: 1,
+        stopReason: 'released',
+      });
+      expect(run('3', true, [findingB], 61_000, { startedAt: 59_000 })).toMatchObject({
+        stopReason: 'duplicate',
+      });
+      expect(run('4', false, [findingB], 90_000)).toEqual({ action: 'block', attempts: 1 });
+    });
+
+    it.each([{}, { timestamp: '2026-12-23T00:00:00.000Z' }])(
+      'tells the person when the agent gives up at once with the same findings: %o',
+      (input) => {
+        run('1', false, [findingA], 10_000, input);
+        run('2', true, [findingB], 20_000, input);
+        expect(run('3', true, [findingB], 21_000, input)).toEqual({
+          action: 'allow',
+          attempts: 2,
+          stopReason: 'no_progress',
+        });
+      },
+    );
+
+    it('tells the person when the agent gives up with the very same last message', () => {
+      run('1', false, [findingA], 10_000);
+      run('same', true, [findingB], 20_000);
+      expect(run('same', true, [findingB], 21_000)).toMatchObject({ stopReason: 'no_progress' });
+    });
+
+    it('does not take a new stop for a copy after the clock was set back', () => {
+      run('1', true, [findingA], 10_000_000);
+      expect(run('2', true, [findingA], 6_400_000)).toMatchObject({ stopReason: 'no_progress' });
+    });
+
+    it('counts a new stop with other findings right after the last one', () => {
+      run('1', true, [findingA], 10_000);
+      expect(run('2', true, [findingB], 11_000)).toEqual({ action: 'block', attempts: 2 });
+    });
+
+    it('keeps a counter per scope, and the key of 0.20 without one', () => {
+      run('1', false, [findingA], 10_000);
+      const key = createHash('sha256')
+        .update(`s\u0000${realpathSync.native(root)}`, 'utf8')
+        .digest('hex');
+      expect(readdirSync(stateDir)).toEqual([`${key}.json`]);
+      expect(run('1', false, [findingA], 11_000, { scope: 'base=main' })).toEqual({
+        action: 'block',
+        attempts: 1,
+      });
+      expect(readdirSync(stateDir)).toHaveLength(2);
+    });
   });
 
   it('stops blocking on turn 2 for identical findings in openhands-hook and enforces maxRetries and 15-min sessionless TTL (Review Focus #4)', () => {
@@ -666,6 +828,127 @@ describe('evaluateLoopBreaker', () => {
   });
 });
 
+describe('claimStop', () => {
+  const T0 = 1_800_000_000_000;
+  let root: string;
+  let stateDir: string;
+  beforeEach(() => {
+    root = tmp();
+    stateDir = tmp();
+  });
+  const claim = (over: Partial<Parameters<typeof claimStop>[0]> = {}) =>
+    claimStop({
+      root,
+      stdin: { session_id: 's' },
+      stateDir,
+      now: () => T0,
+      isAlive: () => true,
+      ...over,
+    });
+  const locks = () => readdirSync(stateDir).filter((name) => name.endsWith('.lock'));
+
+  it('refuses a second copy while the first runs, and gives the stop back on release', () => {
+    const first = claim();
+    expect(first).not.toBeNull();
+    expect(claim()).toBeNull();
+    first?.release();
+    expect(locks()).toEqual([]);
+    const second = claim();
+    expect(second).not.toBeNull();
+    second?.release();
+  });
+
+  it('replaces a lock whose process is gone, and one older than eight minutes', () => {
+    expect(claim()).not.toBeNull();
+    expect(claim({ isAlive: () => false })).not.toBeNull();
+    expect(claim({ now: () => T0 + 480_000 })).toBeNull();
+    expect(claim({ now: () => T0 + 480_001 })).not.toBeNull();
+    expect(locks()).toHaveLength(1);
+  });
+
+  it('waits for a lock that is being written, and replaces one that never was', () => {
+    claim();
+    const file = path.join(stateDir, locks()[0]!);
+    writeFileSync(file, '');
+    expect(claim()).toBeNull();
+    const oldSec = Date.now() / 1000 - 6;
+    utimesSync(file, oldSec, oldSec);
+    expect(claim()).not.toBeNull();
+  });
+
+  it('does not wait for the check of an earlier stop that outlived its hook', () => {
+    const orphan = claim({ stdin: { session_id: 's', stop: 'interrupted' } });
+    const next = claim({ stdin: { session_id: 's', stop: 'next' } });
+    expect(next).not.toBeNull();
+    expect(claim({ stdin: { session_id: 's', stop: 'next' } })).toBeNull();
+    orphan?.release();
+    expect(locks()).toHaveLength(1);
+    next?.release();
+    expect(locks()).toEqual([]);
+  });
+
+  it('checks anyway when a dead lock cannot be removed', () => {
+    claim();
+    const file = path.join(stateDir, locks()[0]!);
+    rmSync(file);
+    mkdirSync(file);
+    expect(claim()).not.toBeNull();
+    expect(claim()).not.toBeNull();
+  });
+
+  it('leaves alone a lock that another run took over', () => {
+    const first = claim();
+    const second = claim({ isAlive: () => false });
+    first?.release();
+    expect(locks()).toHaveLength(1);
+    second?.release();
+    expect(locks()).toEqual([]);
+  });
+
+  it('checks two sessions and two scopes in one repository side by side', () => {
+    expect(claim()).not.toBeNull();
+    expect(claim({ stdin: { session_id: 'other' } })).not.toBeNull();
+    expect(claim({ scope: 'base=main' })).not.toBeNull();
+  });
+
+  it('never refuses a run without a session or without a usable state directory', () => {
+    expect(claim({ stdin: {} })).not.toBeNull();
+    expect(claim({ stdin: {} })).not.toBeNull();
+    expect(locks()).toEqual([]);
+    const file = path.join(root, 'not-a-directory');
+    writeFileSync(file, '');
+    expect(claim({ stateDir: file })).not.toBeNull();
+    expect(claim({ stateDir: file })).not.toBeNull();
+  });
+
+  it('recognises its own process as alive and a finished one as gone', () => {
+    const real = { root, stdin: { session_id: 'real' }, stateDir };
+    expect(claimStop(real)).not.toBeNull();
+    expect(claimStop(real)).toBeNull();
+    const finished = spawnSync(process.execPath, ['-e', '']).pid;
+    writeFileSync(
+      path.join(stateDir, locks()[0]!),
+      JSON.stringify({ pid: finished, at: Date.now() }),
+    );
+    expect(claimStop(real)).not.toBeNull();
+  });
+
+  it('is pruned after 24 hours like the state files', () => {
+    claim({ stdin: { session_id: 'old' }, now: () => Date.now() });
+    const oldSec = (Date.now() - 25 * 60 * 60 * 1000) / 1000;
+    utimesSync(path.join(stateDir, locks()[0]!), oldSec, oldSec);
+    evaluateLoopBreaker({
+      format: 'claude-hook',
+      root,
+      stdin: { session_id: 's' },
+      blocking: [],
+      maxRetries: 2,
+      stateDir,
+    });
+    expect(locks()).toEqual([]);
+  });
+});
+
 describe('mergeHookConfig', () => {
   it('creates fresh Claude Code and OpenHands hook configs with timeout 180 and optional --base', () => {
     const claude = mergeHookConfig('claude', null);
@@ -759,6 +1042,127 @@ describe('mergeHookConfig', () => {
     expect(updatedClaude.hooks.Stop[1]!.hooks[0]!.command).toBe(
       'qualor check --format claude-hook --base origin/main',
     );
+  });
+
+  it('creates a fresh Codex config, and keeps what an existing one holds', () => {
+    expect(JSON.parse(mergeHookConfig('codex', null).json)).toEqual({
+      hooks: {
+        Stop: [
+          {
+            hooks: [
+              { type: 'command', command: 'qualor check --format claude-hook', timeout: 180 },
+            ],
+          },
+        ],
+      },
+    });
+
+    const start = [{ hooks: [{ type: 'command', command: 'echo start' }] }];
+    const custom = { hooks: [{ type: 'command', command: 'echo stop' }] };
+    const merged = mergeHookConfig(
+      'codex',
+      JSON.stringify({ hooks: { SessionStart: start, Stop: [custom] } }),
+      { base: 'origin/main' },
+    );
+    expect(merged.changed).toBe(true);
+    expect(JSON.parse(merged.json)).toEqual({
+      hooks: {
+        SessionStart: start,
+        Stop: [
+          custom,
+          {
+            hooks: [
+              {
+                type: 'command',
+                command: 'qualor check --format claude-hook --base origin/main',
+                timeout: 180,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(mergeHookConfig('codex', merged.json, { base: 'origin/main' })).toEqual({
+      json: merged.json,
+      changed: false,
+    });
+  });
+
+  it('creates a fresh GitHub Copilot config with flat entries', () => {
+    const fresh = mergeHookConfig('copilot', null);
+    expect(fresh.changed).toBe(true);
+    expect(JSON.parse(fresh.json)).toEqual({
+      version: 1,
+      hooks: {
+        Stop: [{ type: 'command', command: 'qualor check --format claude-hook', timeoutSec: 180 }],
+      },
+    });
+    expect(mergeHookConfig('copilot', fresh.json)).toEqual({ json: fresh.json, changed: false });
+  });
+
+  it('adds the version that GitHub Copilot requires to a file that lacks it', () => {
+    const ours = { type: 'command', command: 'qualor check --format claude-hook', timeoutSec: 60 };
+    const merged = mergeHookConfig('copilot', JSON.stringify({ hooks: { Stop: [ours] } }));
+    expect(merged.changed).toBe(true);
+    expect(JSON.parse(merged.json)).toEqual({ version: 1, hooks: { Stop: [ours] } });
+  });
+
+  it('updates only its own command in an existing GitHub Copilot config', () => {
+    const start = [{ type: 'command', command: 'echo start' }];
+    const custom = { type: 'command', command: 'echo stop' };
+    const ours = {
+      type: 'command',
+      command: 'qualor check --format claude-hook',
+      timeoutSec: 60,
+      env: { QUALOR_LOG_LEVEL: 'info' },
+    };
+    const merged = mergeHookConfig(
+      'copilot',
+      JSON.stringify({ version: 1, hooks: { sessionStart: start, Stop: [custom, ours] } }),
+      { base: 'origin/main' },
+    );
+    expect(merged.changed).toBe(true);
+    expect(JSON.parse(merged.json)).toEqual({
+      version: 1,
+      hooks: {
+        sessionStart: start,
+        Stop: [
+          custom,
+          { ...ours, command: 'qualor check --format claude-hook --base origin/main' },
+        ],
+      },
+    });
+  });
+
+  it('keeps a timeout that a GitHub Copilot entry sets under its other name', () => {
+    const ours = { type: 'command', command: 'qualor check --format claude-hook', timeout: 90 };
+    const merged = mergeHookConfig(
+      'copilot',
+      JSON.stringify({ version: 1, hooks: { Stop: [ours] } }),
+      { base: 'main' },
+    );
+    expect(JSON.parse(merged.json)).toEqual({
+      version: 1,
+      hooks: { Stop: [{ ...ours, command: 'qualor check --format claude-hook --base main' }] },
+    });
+  });
+
+  it.each([
+    ['codex', '{"hooks": []}', '.codex/hooks.json'],
+    ['codex', '{"hooks": {"Stop": {}}}', '.codex/hooks.json'],
+    ['copilot', '{"version": 2, "hooks": {}}', '.github/hooks/qualor.json'],
+    ['copilot', '{"version": 1, "hooks": []}', '.github/hooks/qualor.json'],
+    ['copilot', '{"version": 1, "hooks": {"Stop": {}}}', '.github/hooks/qualor.json'],
+  ] as const)('names the %s file it cannot extend: %s', (agent, existing, file) => {
+    let caught: unknown;
+    try {
+      mergeHookConfig(agent, existing);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(CliError);
+    expect((caught as CliError).exitCode).toBe(EXIT.USAGE);
+    expect((caught as CliError).message).toContain(file);
   });
 
   it('throws CliError(EXIT.USAGE) on malformed JSON or invalid hook container types', () => {
@@ -883,6 +1287,49 @@ describe('runHookInit', () => {
 
     if (process.platform !== 'win32') {
       chmodSync(hooksPath, 0o644);
+    }
+  });
+
+  it('writes .codex/hooks.json and says that Codex needs the hook trusted', async () => {
+    const dir = tmp();
+    const first = captureIO({ cwd: dir, env: {} });
+    await runHookInit({ agent: 'codex', offline: true }, first.io, silentLogger);
+    const file = path.join(dir, '.codex', 'hooks.json');
+    expect(readFileSync(file, 'utf8')).toBe(mergeHookConfig('codex', null).json);
+    expect(first.stdout()).toBe(
+      `Configured Qualor Codex Stop hook in ${file}\n` +
+        'Open Codex in this repository, run /hooks and trust the hook. Codex skips it until then.\n',
+    );
+
+    const second = captureIO({ cwd: dir, env: {} });
+    await runHookInit({ agent: 'codex', offline: true }, second.io, silentLogger);
+    expect(second.stdout()).toBe(`Qualor Codex Stop hook is already configured in ${file}\n`);
+  });
+
+  it('writes .github/hooks/qualor.json and says what it adds to .claude/settings.json', async () => {
+    const plain = tmp();
+    const alone = captureIO({ cwd: plain, env: {} });
+    await runHookInit({ agent: 'copilot', offline: true }, alone.io, silentLogger);
+    const file = path.join(plain, '.github', 'hooks', 'qualor.json');
+    expect(readFileSync(file, 'utf8')).toBe(mergeHookConfig('copilot', null).json);
+    expect(alone.stdout()).toBe(`Configured Qualor GitHub Copilot Stop hook in ${file}\n`);
+
+    const withClaude = tmp();
+    writeTree(withClaude, { '.claude/settings.json': mergeHookConfig('claude', null).json });
+    const both = captureIO({ cwd: withClaude, env: {} });
+    await runHookInit({ agent: 'copilot', offline: true }, both.io, silentLogger);
+    expect(both.stdout()).toContain(
+      '\nCopilot CLI and VS Code already run the Qualor hook in .claude/settings.json. The new file adds the Copilot cloud agent.\n',
+    );
+
+    for (const settings of ['{not json', '{"hooks":{"Stop":[{"hooks":[]}]}}']) {
+      const dir = tmp();
+      writeTree(dir, { '.claude/settings.json': settings });
+      const other = captureIO({ cwd: dir, env: {} });
+      expect(await runHookInit({ agent: 'copilot', offline: true }, other.io, silentLogger)).toBe(
+        EXIT.OK,
+      );
+      expect(other.stdout()).not.toContain('already run');
     }
   });
 

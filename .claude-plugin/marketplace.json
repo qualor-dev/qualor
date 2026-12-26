@@ -1,6 +1,6 @@
 {
   "name": "qualor",
-  "description": "Qualor local security, code quality, secret scanning, and test protection hooks for Claude Code.",
+  "description": "Qualor local security, code quality, secret scanning, and test protection hooks for Claude Code, Codex and GitHub Copilot.",
   "version": "0.20.1",
   "owner": {
     "name": "Qualor",
@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "qualor",
-      "description": "Fast local security, code quality, secret scanning, and test protection on every agent turn.",
+      "description": "Fast local security, code quality, secret scanning, and test protection on every turn of Claude Code, Codex and GitHub Copilot.",
       "category": "development",
       "source": "./integrations/claude-plugin"
     }

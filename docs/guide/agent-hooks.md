@@ -1,8 +1,11 @@
 # Coding agent hooks
 
-`qualor check` checks uncommitted changes locally and stops Claude Code or OpenHands when a turn
-adds security issues, bugs, leaked secrets, or weakened tests. Clean checks finish in under a
-second, and no Qualor server is required.
+`qualor check` checks uncommitted changes locally and stops Claude Code, Codex, GitHub Copilot or
+OpenHands when a turn adds security issues, bugs, leaked secrets, or weakened tests. No Qualor server
+is required.
+
+A turn without changes passes in under a second. Otherwise the check takes as long as the analyzers
+need for the changed files: about 7 seconds for one JavaScript file, most of it `sonarjs`.
 
 ## Quick start
 
@@ -28,14 +31,18 @@ Check the install with `qualor version`. Inside `qualor/scanner`, `qualor` and t
 | --- | --- | --- |
 | Claude Code (plugin) | Run `/plugin marketplace add qualor-dev/qualor` then `/plugin install qualor@qualor` | Installs the `qualor` Stop hook plugin globally |
 | Claude Code (per repository) | Run `qualor hook init --agent claude` | Adds the Stop hook to `.claude/settings.json` |
+| Codex (plugin) | Run `codex plugin marketplace add qualor-dev/qualor` then `codex plugin add qualor@qualor`, and [trust the hook](#codex) | Installs the same plugin for Codex |
+| Codex (per repository) | Run `qualor hook init --agent codex`, and [trust the hook](#codex) | Adds the Stop hook to `.codex/hooks.json` |
+| Copilot CLI (plugin) | Run `copilot plugin marketplace add qualor-dev/qualor` then `copilot plugin install qualor@qualor` | Installs the same plugin for Copilot CLI |
+| GitHub Copilot (per repository: CLI, VS Code, [cloud agent](#copilot-cloud-agent)) | Run `qualor hook init --agent copilot` | Adds the Stop hook to `.github/hooks/qualor.json` |
 | OpenHands (per repository) | Run `qualor hook init --agent openhands`, or copy [`integrations/openhands/hooks.json`](../../integrations/openhands/hooks.json) | Adds the stop hook to `.openhands/hooks.json` |
 
 - `qualor hook init` merges Qualor's Stop hook without overwriting your other settings or hooks,
   and running it again is idempotent.
 - Pass `--base REF` to `qualor hook init` to compare against another git branch or revision, `--dir
   PATH` to target another folder, or `--offline` to skip warming the engine cache.
-- The Claude Code plugin searches `PATH` and the standard install paths outside the repository,
-  sets `QUALOR_TELEMETRY=false`, and exits `0` with a notice if `qualor` is not installed.
+- The plugin searches `PATH` and the standard install paths outside the repository and sets
+  `QUALOR_TELEMETRY=false`. If `qualor` is not installed, it shows a notice and lets the agent stop.
 
 ### 3. Run manually from the command line
 
@@ -45,6 +52,57 @@ qualor check
 
 `qualor check` prints a text summary and exits `1` when blocking issues exist. See
 [CLI reference](./cli.md#qualor-check) for all flags.
+
+## Notes for each agent
+
+### Codex
+
+Codex runs a hook only after you trust it. Open Codex in the repository, run `/hooks` and trust the
+Qualor hook. Do it again whenever the hook changes.
+
+`codex exec` skips an untrusted hook without saying so.
+
+### GitHub Copilot
+
+Qualor is tested with Copilot CLI. For VS Code and the cloud agent, the setup follows GitHub's and
+Microsoft's documentation. In VS Code, the older Local harness ignores the hook's block.
+
+- Copilot runs a repository's hooks only in a trusted folder. With `copilot -p`, pass
+  `--trust-folder`.
+- Copilot CLI and VS Code also run the hooks in `.claude/settings.json`. A repository with the Claude
+  Code hook needs `.github/hooks/qualor.json` only for the cloud agent. With both files, Copilot CLI
+  runs one check after the other, so each stop takes twice as long.
+- Copilot ends a turn itself after 8 blocks, whatever `--max-retries` says.
+
+### Copilot cloud agent
+
+The cloud agent reads only `.github/hooks/*.json`, and only from the default branch. Its machine
+starts without `qualor`, so install it in `.github/workflows/copilot-setup-steps.yml`, also on the
+default branch:
+
+```yaml
+name: Copilot setup steps
+on: workflow_dispatch
+jobs:
+  copilot-setup-steps: # Copilot looks for this name
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Install Qualor
+        env:
+          QUALOR_VERSION: 0.20.1
+        run: |
+          cd "$(mktemp -d)"
+          url="https://github.com/qualor-dev/qualor/releases/download/v$QUALOR_VERSION"
+          curl -fsSLO "$url/qualor-$QUALOR_VERSION-linux-x64" -O "$url/SHA256SUMS"
+          sha256sum --ignore-missing -c SHA256SUMS
+          sudo install -m 755 "qualor-$QUALOR_VERSION-linux-x64" /usr/local/bin/qualor
+          qualor engines install
+```
+
+`qualor engines install` downloads the analyzers before the agent starts, so its first check does not
+have to. To try the file, run the workflow from the repository's **Actions** tab.
 
 ## What runs and what blocks
 
@@ -82,8 +140,8 @@ priority, followed by source and test files, then other files.
 | --- | --- | --- | --- |
 | `text` | Exit `0`, summary | Exit `1`, numbered findings and remediation actions | `120` s |
 | `json` | Exit `0`, JSON result | Exit `1`, JSON result with `status: "failed"` | `120` s |
-| `claude-hook` | Exit `0`, empty stdout | Exit `0`, `{"decision":"block","reason":...}` on stdout | `45` s |
-| `openhands-hook` | Exit `0`, empty stdout | Exit `2`, `{"decision":"deny","reason":...}` on stdout | `45` s |
+| `claude-hook` (Claude Code, Codex, GitHub Copilot) | Exit `0`, empty stdout | Exit `0`, `{"decision":"block","reason":...}` on stdout | `45` s |
+| `openhands-hook` (OpenHands) | Exit `0`, empty stdout | Exit `2`, `{"decision":"deny","reason":...}` on stdout | `45` s |
 
 Hook blocking payloads include up to 25 findings (capped at 8 KiB) with remediation actions and
 rule links.
@@ -97,14 +155,28 @@ Hooks include safeguards so an agent never gets stuck in an infinite stop loop:
   `--max-retries 0` for warn-only mode.
 - **Stall detection.** If consecutive blocking runs produce the exact same blocking findings, Qualor
   stops blocking on the next attempt instead of repeating the same block.
+- **Until your next prompt.** Once Qualor has stopped blocking, it does not block again until your
+  next prompt or a clean check. New findings get a notice. OpenHands does not report prompts, so there
+  the next stop starts a new count.
+- **Two hooks count as one.** If the plugin and a repository hook run on the same stop with the same
+  flags, only one of them answers. Hooks with different flags each answer and count for themselves.
 - **Session state.** State lives under `<tmpdir>/qualor-check-state-<uid>/` (or
-  `<tmpdir>/qualor-check-state/` on Windows), keyed by session id and repository root (24-hour
-  TTL) or repository root alone (15-minute TTL). It stores only attempt counts, finding hashes, and
-  timestamps. A clean run deletes the file. In Claude Code, retries count only while
-  `stop_hook_active` is `true`.
+  `<tmpdir>/qualor-check-state/` on Windows), keyed by session id, repository root and the hook's
+  flags (24-hour TTL), or without a session id (15-minute TTL). It stores only attempt counts,
+  hashes of the findings and of the hook's input, timestamps, and a lock file while a check runs. A
+  clean run deletes the state. With `claude-hook`, retries count only while `stop_hook_active` is
+  `true`.
 - **Fail-open on errors.** In `claude-hook` and `openhands-hook` modes, invalid `qualor.yml`, bad
-  flags, a non-git folder, timeouts, or internal errors exit `0` with a notice (`systemMessage` on
-  stdout for Claude Code, stderr for OpenHands). Secrets are redacted from error notices.
+  flags, a non-git folder, timeouts, or internal errors never block: you get a notice instead. Secrets
+  are redacted from it.
+
+A notice reaches you, not the agent. How depends on the agent, and the agent stops in every case:
+
+| Agent | Notice |
+| --- | --- |
+| Claude Code, Codex | `{"systemMessage":...}` on stdout, exit `0` |
+| Copilot CLI, which does not show `systemMessage` | Text on stderr, exit `2` |
+| OpenHands | Text on stderr, exit `0` |
 
 ## Connected mode
 
@@ -203,5 +275,5 @@ qualor engines install --from-file qualor-vscode-<version>-<target>.vsix
 | `QUALOR_PROJECT_KEY` | Overrides `project.key` for connected mode (`--project-key`) |
 | `QUALOR_CONFIG` | Path to `qualor.yml` (`--config`) |
 | `QUALOR_CA_FILE` | PEM CA bundle for connected mode and engine downloads (`--ca-file`) |
-| `QUALOR_LOG_LEVEL` | `error`, `warn`, `info` (default), or `debug` |
+| `QUALOR_LOG_LEVEL` | `error`, `warn` (default in hook formats), `info` (default otherwise), or `debug` |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Proxy settings for connected mode and engine downloads |

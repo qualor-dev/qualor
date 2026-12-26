@@ -168,7 +168,7 @@ describe('Claude Code plugin, marketplace, and OpenHands configs', () => {
 
     expect(marketplace.name).toBe('qualor');
     expect(typeof marketplace.description).toBe('string');
-    expect((marketplace.description ?? '').length).toBeGreaterThan(20);
+    expect(marketplace.description).toMatch(/Claude Code.*Codex.*GitHub Copilot/);
     expect(marketplace.version).toBe(cliPkg.version);
     expect(marketplace.owner).toEqual({
       name: 'Qualor',
@@ -179,7 +179,7 @@ describe('Claude Code plugin, marketplace, and OpenHands configs', () => {
     expect(first).toBeDefined();
     expect(first?.name).toBe('qualor');
     expect(first?.category).toBe('development');
-    expect(first?.description.length).toBeGreaterThan(20);
+    expect(first?.description).toMatch(/Claude Code.*Codex.*GitHub Copilot/);
     expect(first?.source).toBe('./integrations/claude-plugin');
 
     const resolvedSource = path.resolve(REPO_ROOT, first?.source ?? '');
@@ -203,7 +203,7 @@ describe('Claude Code plugin, marketplace, and OpenHands configs', () => {
     expect(plugin.name).toBe('qualor');
     expect(plugin.version).toBe(cliPkg.version);
     expect(plugin.license).toBe('MIT');
-    expect(plugin.description.length).toBeGreaterThan(20);
+    expect(plugin.description).toMatch(/Claude Code.*Codex.*GitHub Copilot/);
     expect(plugin.author.name).toBe('Qualor');
     expect(plugin.repository).toBe('https://github.com/qualor-dev/qualor');
     expect(Array.isArray(plugin.keywords)).toBe(true);
@@ -474,6 +474,25 @@ describe('integrations/claude-plugin/hooks/stop.mjs', () => {
     expect(res.status).toBe(0);
     expect(res.stderr).toBe('');
     expect(JSON.parse(res.stdout)).toEqual({ systemMessage: NOT_INSTALLED_MSG });
+  });
+
+  it('shows the install message in GitHub Copilot on stderr with exit 2, not to an agent nested in it', () => {
+    const workspace = makeTempDir('qualor-copilot-');
+    const run = (stdin: object) =>
+      runStopHook({
+        cwd: workspace,
+        stdin: JSON.stringify({ cwd: workspace, ...stdin }),
+        env: cleanBaseEnv({ PATH: '', COPILOT_CLI: '1' }),
+      });
+
+    const copilot = run({ stop_reason: 'end_turn' });
+    expect(copilot.status).toBe(2);
+    expect(copilot.stdout).toBe('');
+    expect(copilot.stderr).toBe(`${NOT_INSTALLED_MSG}\n`);
+
+    const nested = run({});
+    expect(nested.status).toBe(0);
+    expect(JSON.parse(String(nested.stdout))).toEqual({ systemMessage: NOT_INSTALLED_MSG });
   });
 
   it('handles non-JSON or empty stdin gracefully by falling back to process.cwd()', () => {

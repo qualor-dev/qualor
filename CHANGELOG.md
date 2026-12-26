@@ -20,9 +20,22 @@ All notable changes to Qualor are listed here, newest first. The format follows
   a pattern in `qualor.yml`, `.gitignore`, a hidden file, a symbolic link or a submodule. The scan
   log gives the number of files by reason. API: `GET /api/v0/branches/{id}/not-scanned`. Needs a
   scanner 0.21 or later.
+- Coding agent hooks for Codex and GitHub Copilot.
+  `qualor hook init --agent codex|copilot` adds the Stop hook to a repository, and the Claude Code
+  plugin now also installs in Codex and Copilot CLI
+  ([Coding agent hooks](docs/guide/agent-hooks.md)).
+
+### Changed
+
+- `qualor check` in hook formats logs from `warn` on unless `QUALOR_LOG_LEVEL` is set, so analyzer
+  timings no longer reach the agent's output.
 
 ### Fixed
 
+- Two Qualor hooks on one stop, such as the Claude Code plugin and `.claude/settings.json`, no longer
+  defeat `--max-retries`: hooks with the same flags count as one, and once Qualor has stopped blocking
+  it stays that way until your next prompt.
+- `qualor check` notices, such as the one after the retry limit, are now visible in Copilot CLI.
 - `qualor check` and `qualor engines install` give up after 15 seconds, not two minutes, when a
   firewall drops the connection to GitHub. An install that was cancelled or killed no longer holds up
   the next one for two minutes.

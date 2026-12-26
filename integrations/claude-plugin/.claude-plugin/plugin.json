@@ -1,7 +1,7 @@
 {
   "name": "qualor",
   "version": "0.20.1",
-  "description": "Fast local security, code quality, secret scanning, and test protection on every agent turn.",
+  "description": "Fast local security, code quality, secret scanning, and test protection on every turn of Claude Code, Codex and GitHub Copilot.",
   "author": {
     "name": "Qualor",
     "email": "hello@qualor.dev",
@@ -10,5 +10,15 @@
   "homepage": "https://qualor.dev/docs/agent-hooks",
   "repository": "https://github.com/qualor-dev/qualor",
   "license": "MIT",
-  "keywords": ["qualor", "security", "sast", "code-quality", "secrets", "hooks", "claude-code"]
+  "keywords": [
+    "qualor",
+    "security",
+    "sast",
+    "code-quality",
+    "secrets",
+    "hooks",
+    "claude-code",
+    "codex",
+    "github-copilot"
+  ]
 }

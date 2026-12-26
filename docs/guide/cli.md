@@ -231,8 +231,9 @@ quality, secret, and test-protection issues, and optionally filters against your
 
 In `text` and `json` formats, `qualor check` exits `0` when clean, `1` when blocking issues exist,
 `2` on usage or configuration errors, and `4` or `5` on server or authentication errors with
-`--require-server`. Under `claude-hook`, it always exits `0` (empty stdout when clean,
-`{"decision":"block","reason":...}` when blocking, `{"systemMessage":...}` on notices or errors).
+`--require-server`. Under `claude-hook`, which also serves Codex and GitHub Copilot, it exits `0`
+(empty stdout when clean, `{"decision":"block","reason":...}` when blocking, `{"systemMessage":...}`
+on notices or errors). In Copilot CLI, notices and errors go to stderr with exit `2` instead.
 Under `openhands-hook`, it exits `0` when clean or on fail-open warnings (stderr), and `2` with
 `{"decision":"deny","reason":...}` on stdout when blocking.
 
@@ -260,16 +261,22 @@ Exits `0` when installed or already present, `2` on invalid flags or an unreadab
 ## `qualor hook init`
 
 ```text
-qualor hook init --agent claude|openhands [--dir PATH] [--base REF] [--offline]
+qualor hook init --agent claude|codex|copilot|openhands [--dir PATH] [--base REF] [--offline]
 ```
 
-Idempotently writes or updates Qualor's Stop hook in `.claude/settings.json` (`claude`) or
-`.openhands/hooks.json` (`openhands`) while keeping existing configuration. See
+Idempotently writes or updates Qualor's Stop hook while keeping existing configuration. See
 [Coding agent hooks](./agent-hooks.md#quick-start).
+
+| Agent | File |
+| --- | --- |
+| `claude` | `.claude/settings.json` |
+| `codex` | `.codex/hooks.json` |
+| `copilot` | `.github/hooks/qualor.json` |
+| `openhands` | `.openhands/hooks.json` |
 
 | Option | Meaning |
 | --- | --- |
-| `--agent AGENT` | Required: `claude` or `openhands` |
+| `--agent AGENT` | Required: `claude`, `codex`, `copilot`, or `openhands` |
 | `--dir PATH` | Target repository directory (default: current directory) |
 | `--base REF` | Pass `--base REF` in the generated `qualor check` hook command |
 | `--offline` | Write the hook configuration without downloading engines |

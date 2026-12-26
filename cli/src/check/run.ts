@@ -74,7 +74,8 @@ import {
   formatText,
 } from './format';
 import { runCheckGuard } from './guard';
-import { evaluateLoopBreaker, parseHookStdin } from './hooks';
+import { writeClaudeHookNotice } from './hook-host';
+import { claimStop, evaluateLoopBreaker, parseHookStdin, type LoopStopReason } from './hooks';
 import type { CheckFinding, CheckFlags, CheckResult, HookStdin, ResolvedEngines } from './types';
 
 const DEFAULT_HOOK_TIMEOUT_SECONDS = 45;
@@ -1229,34 +1230,49 @@ function sortFindings(findings: readonly CheckFinding[]): CheckFinding[] {
 }
 
 function hookStopNotice(
-  stopReason: 'clean' | 'max_retries' | 'no_progress' | 'warn_only' | undefined,
+  stopReason: LoopStopReason | undefined,
   attempts: number,
   blockingCount: number,
 ): string | null {
   const noun = blockingCount === 1 ? 'issue' : 'issues';
+  const verb = blockingCount === 1 ? 'remains' : 'remain';
   if (stopReason === 'max_retries' || stopReason === 'no_progress') {
     const attemptWord = attempts === 1 ? 'attempt' : 'attempts';
     const why = stopReason === 'no_progress' ? 'no progress' : 'max retries reached';
-    return `Qualor check stopped blocking after ${attempts} ${attemptWord} (${why}); ${blockingCount} blocking ${noun} remain for human review.`;
+    return `Qualor check stopped blocking after ${attempts} ${attemptWord} (${why}); ${blockingCount} blocking ${noun} ${verb} for human review.`;
   }
   if (stopReason === 'warn_only') {
     return `Qualor check found ${blockingCount} blocking ${noun} (--max-retries 0, warn-only): run \`qualor check\` to review.`;
+  }
+  if (stopReason === 'released') {
+    return `Qualor check already stopped blocking in this turn; ${blockingCount} blocking ${noun} ${verb} for human review.`;
   }
   return null;
 }
 
 type HookFormat = 'claude-hook' | 'openhands-hook';
 
+/**
+ * Only copies of a hook with the very same flags answer for each other: any flag can change the
+ * verdict, so hooks that differ each check the stop and keep their own counter.
+ */
+function hookScope(flags: CheckFlags): string {
+  return JSON.stringify(flags);
+}
+
 function writeHookResponse(
   hookFormat: HookFormat,
   io: CliIO,
+  stdin: HookStdin,
   payload: { action: 'allow' | 'block'; reason?: string; message?: string },
 ): ExitCode {
   if (hookFormat === 'claude-hook') {
+    if (payload.action === 'allow' && payload.message !== undefined) {
+      return writeClaudeHookNotice(io, stdin, payload.message);
+    }
     const out = formatClaudeHookOutput({
       action: payload.action,
       ...(payload.reason !== undefined && { reason: payload.reason }),
-      ...(payload.message !== undefined && { systemMessage: payload.message }),
     });
     if (out !== '') io.stdout(`${out}\n`);
     return EXIT.OK;
@@ -1275,7 +1291,8 @@ function emitHookOutcome(o: {
   hookFormat: HookFormat;
   diff: CheckDiff;
   stdin: HookStdin;
-  maxRetries: number;
+  flags: CheckFlags;
+  startedAtMs: number;
   blocking: readonly CheckFinding[];
   notices: readonly string[];
   secrets: { texts: readonly string[]; unknown: boolean };
@@ -1287,19 +1304,23 @@ function emitHookOutcome(o: {
     root: o.diff.root,
     stdin: o.stdin,
     blocking: o.blocking,
-    maxRetries: o.maxRetries,
+    maxRetries: o.flags.maxRetries,
+    startedAt: o.startedAtMs,
+    scope: hookScope(o.flags),
     ...(o.deps.stateDir !== undefined && { stateDir: o.deps.stateDir }),
     ...(o.deps.now !== undefined && { now: o.deps.now }),
   });
 
   if (decision.action === 'block') {
     const reason = formatHookReason(o.blocking, { warnings: o.notices, secrets: o.secrets });
-    return writeHookResponse(o.hookFormat, o.io, { action: 'block', reason });
+    return writeHookResponse(o.hookFormat, o.io, o.stdin, { action: 'block', reason });
   }
 
+  // The copy that answered this stop has said it all.
+  if (decision.stopReason === 'duplicate') return EXIT.OK;
   const stopNotice = hookStopNotice(decision.stopReason, decision.attempts, o.blocking.length);
   const message = stopNotice ?? (o.notices.length > 0 ? o.notices.join('; ') : undefined);
-  return writeHookResponse(o.hookFormat, o.io, {
+  return writeHookResponse(o.hookFormat, o.io, o.stdin, {
     action: 'allow',
     ...(message !== undefined && { message }),
   });
@@ -1321,6 +1342,7 @@ function handleEmptyCheckDiff(o: {
       stdin: o.hookStdin,
       blocking: [],
       maxRetries: o.flags.maxRetries,
+      scope: hookScope(o.flags),
       ...(o.deps.stateDir !== undefined && { stateDir: o.deps.stateDir }),
       ...(o.deps.now !== undefined && { now: o.deps.now }),
     });
@@ -1468,6 +1490,7 @@ function finalizeCheckOutcome(o: {
   timingsMs: Record<string, number>;
   secrets: { texts: readonly string[]; unknown: boolean };
   startedAt: number;
+  startedAtMs: number;
   io: CliIO;
   deps: CheckRunDeps;
 }): ExitCode {
@@ -1496,7 +1519,8 @@ function finalizeCheckOutcome(o: {
       hookFormat: o.hookFormat,
       diff: o.diff,
       stdin: o.hookStdin,
-      maxRetries: o.flags.maxRetries,
+      flags: o.flags,
+      startedAtMs: o.startedAtMs,
       blocking,
       notices: hookNotices,
       secrets: o.secrets,
@@ -1541,6 +1565,7 @@ export async function runCheck(
   deps: CheckRunDeps = {},
 ): Promise<ExitCode> {
   const startedAt = performance.now();
+  const startedAtMs = (deps.now ?? (() => Date.now()))();
   const hookFormat =
     flags.format === 'claude-hook' || flags.format === 'openhands-hook' ? flags.format : null;
 
@@ -1563,6 +1588,37 @@ export async function runCheck(
     return handleEmptyCheckDiff({ diff, flags, hookFormat, hookStdin, startedAt, io, deps });
   }
 
+  const run = { flags, io, log, deps, diff, effectiveCwd, hookStdin, startedAt, startedAtMs };
+  if (hookFormat === null) return checkChanges({ ...run, hookFormat });
+  const claim = claimStop({
+    root: diff.root,
+    stdin: hookStdin,
+    scope: hookScope(flags),
+    ...(deps.stateDir !== undefined && { stateDir: deps.stateDir }),
+    ...(deps.now !== undefined && { now: deps.now }),
+  });
+  // Another copy of the hook is checking this very stop: its answer is the answer.
+  if (claim === null) return EXIT.OK;
+  try {
+    return await checkChanges({ ...run, hookFormat });
+  } finally {
+    claim.release();
+  }
+}
+
+async function checkChanges(o: {
+  flags: CheckFlags;
+  io: CliIO;
+  log: Logger;
+  deps: CheckRunDeps;
+  diff: CheckDiff;
+  effectiveCwd: string;
+  hookFormat: HookFormat | null;
+  hookStdin: HookStdin;
+  startedAt: number;
+  startedAtMs: number;
+}): Promise<ExitCode> {
+  const { flags, io, log, deps, diff, effectiveCwd, hookFormat, hookStdin } = o;
   const settings = loadSettings({
     cwd: diff.root,
     env: io.env,
@@ -1653,7 +1709,8 @@ export async function runCheck(
       skipped,
       timingsMs,
       secrets: batch.secrets,
-      startedAt,
+      startedAt: o.startedAt,
+      startedAtMs: o.startedAtMs,
       io,
       deps,
     });
