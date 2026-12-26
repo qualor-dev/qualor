@@ -1,0 +1,27 @@
+:host {
+  display: block;
+  margin-bottom: 16px;
+}
+/* A long list must not push the tree out of reach. */
+.panel-scroll {
+  max-height: 30rem;
+  overflow-y: auto;
+}
+.path {
+  min-width: 7rem;
+  overflow-wrap: anywhere;
+}
+.reason {
+  min-width: 8.5rem;
+  overflow-wrap: anywhere;
+}
+/* Not .note: that global class is the callout of styles.css. */
+.not-scanned-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 10px 22px 16px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}

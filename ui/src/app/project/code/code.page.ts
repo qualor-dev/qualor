@@ -4,6 +4,7 @@ import {
   effect,
   inject,
   input,
+  linkedSignal,
   LOCALE_ID,
   resource,
   signal,
@@ -17,6 +18,7 @@ import { KeysetList } from '../../shared/keyset';
 import { codeFileLink } from '../code-links';
 import { CurrentProject } from '../current-project';
 import { BranchPicker } from './branch-picker';
+import { NotScannedList } from './not-scanned.component';
 import { crumbs, sortTree, type TreeItem, type TreeSort } from './tree';
 
 const PAGE_SIZE = 200;
@@ -40,7 +42,7 @@ export function coverageTone(coverage: number): Tone {
  */
 @Component({
   selector: 'q-code-page',
-  imports: [BranchPicker, Icon, RouterLink],
+  imports: [BranchPicker, Icon, NotScannedList, RouterLink],
   templateUrl: './code.page.html',
   styleUrl: './code.page.css',
 })
@@ -113,6 +115,27 @@ export class CodePage {
           },
         }),
       ),
+  });
+
+  /** The committed files the branch's last scan left out, for the root. */
+  private readonly notScannedFiles = resource({
+    params: () => (this.dir() === '' ? (this.branchId() ?? undefined) : undefined),
+    loader: async ({ params }) =>
+      ok(
+        this.api.client.GET('/api/v0/branches/{id}/not-scanned', {
+          params: { path: { id: params } },
+        }),
+      ),
+  });
+  /** Null when nothing was left out, an older scanner did not say, or the request failed. */
+  protected readonly notScanned = computed(() => {
+    const found = this.notScannedFiles.hasValue() ? this.notScannedFiles.value().notScanned : null;
+    return found && found.files > 0 ? found : null;
+  });
+  /** Whether the list is open; another branch or directory starts with it closed. */
+  protected readonly notScannedOpen = linkedSignal({
+    source: () => ({ branch: this.branchId(), dir: this.dir() }),
+    computation: () => false,
   });
 
   /** Files, lines of code, coverage and open issues of the directory shown; null when unknown. */

@@ -18,6 +18,7 @@ const PROJECT = 'p1';
 const MAIN = 'b-main';
 const OTHER = 'b-other';
 const FILES = (b: string) => `/api/v0/branches/${b}/files`;
+const NOT_SCANNED = (b: string) => `/api/v0/branches/${b}/not-scanned`;
 
 const dir = (name: string, path: string, m: Record<string, number | null> = {}) =>
   ({ type: 'dir', name, path, language: null, kind: null, measures: m }) as TreeItem;
@@ -64,6 +65,7 @@ function setup(items: TreeItem[], nextCursor: string | null = null): FakeServer 
       { metric: 'issues', overall: 7, new: null },
     ],
   });
+  server.on('GET', /\/not-scanned$/, { body: { notScanned: null } });
   TestBed.configureTestingModule({
     providers: [provideRouter([{ path: '**', children: [] }]), provideFakeServer(server)],
   });
@@ -264,5 +266,94 @@ describe('CodePage (spec §4.2)', () => {
     const { root } = await render();
     expect(root.querySelector('.panel [role="alert"]')).not.toBeNull();
     expect(root.querySelector('.empty-state')).toBeNull();
+  });
+
+  describe('files that were not scanned', () => {
+    const notScanned = (files: number, binaryFiles = 0) => ({
+      body: {
+        notScanned: {
+          analysisId: 'a1',
+          files,
+          binaryFiles,
+          entries: [
+            {
+              path: 'src/build',
+              directory: true,
+              files,
+              reason: 'built-in',
+              pattern: '**/build/**',
+            },
+          ],
+        },
+      },
+    });
+    const toggle = (root: HTMLElement) =>
+      root.querySelector<HTMLButtonElement>('button.not-scanned-toggle');
+
+    it('opens and closes the list from the summary', async () => {
+      const server = setup([file('a.ts', 'a.ts')]);
+      server.on('GET', NOT_SCANNED(MAIN), notScanned(1234));
+      const { fixture, root } = await render();
+      expect(flat(toggle(root))).toBe('1,234 not scanned');
+      expect(toggle(root)?.getAttribute('aria-expanded')).toBe('false');
+      expect(root.querySelector('q-not-scanned')).toBeNull();
+      toggle(root)?.click();
+      await settle(fixture);
+      expect(toggle(root)?.getAttribute('aria-expanded')).toBe('true');
+      const panel = root.querySelector('q-not-scanned');
+      expect(panel?.id).toBe(toggle(root)?.getAttribute('aria-controls'));
+      expect(flat(panel)).toContain('src/build/');
+      toggle(root)?.click();
+      await settle(fixture);
+      expect(root.querySelector('q-not-scanned')).toBeNull();
+    });
+
+    it('still offers the list when the scan left every file out', async () => {
+      const server = setup([]);
+      server.on('GET', NOT_SCANNED(MAIN), notScanned(3));
+      const { root } = await render();
+      expect(root.querySelector('.empty-state')).not.toBeNull();
+      expect(flat(toggle(root))).toBe('3 not scanned');
+    });
+
+    it('says nothing without data, with binary files only, or when the request fails', async () => {
+      for (const reply of [
+        { body: { notScanned: null } },
+        notScanned(0, 12),
+        { status: 500, body: problem(500, 'INTERNAL') },
+      ]) {
+        TestBed.resetTestingModule();
+        const server = setup([file('a.ts', 'a.ts')]);
+        server.on('GET', NOT_SCANNED(MAIN), reply);
+        const { root } = await render();
+        expect(root.querySelector('.code-summary')).not.toBeNull();
+        expect(toggle(root)).toBeNull();
+        expect(root.querySelector('[role="alert"]')).toBeNull();
+      }
+    });
+
+    it('belongs to the root: a directory neither asks for it nor shows it', async () => {
+      const server = setup([file('b.ts', 'src/b.ts')]);
+      server.on('GET', NOT_SCANNED(MAIN), notScanned(3));
+      const { root } = await render('/?dir=src');
+      expect(toggle(root)).toBeNull();
+      expect(server.requestsTo('GET', NOT_SCANNED(MAIN))).toHaveLength(0);
+    });
+
+    it('closes when another branch is shown, and shows that branch’s own count', async () => {
+      const server = setup([file('a.ts', 'a.ts')]);
+      server.on('GET', NOT_SCANNED(MAIN), notScanned(3));
+      server.on('GET', NOT_SCANNED(OTHER), notScanned(5));
+      server.on('GET', `/api/v0/branches/${OTHER}/measures`, {
+        body: [{ metric: 'files', overall: 1, new: null }],
+      });
+      const { fixture, root } = await render();
+      toggle(root)?.click();
+      await settle(fixture);
+      await TestBed.inject(Router).navigateByUrl(`/?branch=${OTHER}`);
+      await settle(fixture);
+      expect(flat(toggle(root))).toBe('5 not scanned');
+      expect(root.querySelector('q-not-scanned')).toBeNull();
+    });
   });
 });

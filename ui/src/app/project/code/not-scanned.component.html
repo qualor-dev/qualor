@@ -1,0 +1,81 @@
+<section class="card panel" aria-labelledby="not-scanned-heading">
+  <div class="panel-head">
+    <h2 id="not-scanned-heading" i18n="@@notScanned.heading">Files not scanned</h2>
+    <a
+      class="panel-sub"
+      routerLink="/docs/languages-and-analyzers"
+      fragment="what-is-scanned"
+      i18n="@@notScanned.guide"
+      >What is scanned</a
+    >
+  </div>
+  <div class="panel-scroll" tabindex="0" role="group" aria-labelledby="not-scanned-heading">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col" i18n="@@notScanned.col.path">Path</th>
+          <th scope="col" class="num" i18n="@@notScanned.col.files">Files</th>
+          <th scope="col" i18n="@@notScanned.col.reason">Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (e of data().entries; track $index) {
+          <tr>
+            <td class="path">{{ e.directory ? e.path + '/' : e.path }}</td>
+            <td class="num">{{ count(e.files) }}</td>
+            <td class="reason">
+              @switch (e.reason) {
+                @case ('built-in') {
+                  <span i18n="@@notScanned.builtIn"
+                    >Built-in exclude: <code>{{ e.pattern }}</code></span
+                  >
+                }
+                @case ('config') {
+                  <span i18n="@@notScanned.config"
+                    >qualor.yml: <code>{{ e.pattern }}</code></span
+                  >
+                }
+                @case ('not-included') {
+                  <span i18n="@@notScanned.notIncluded">Not in sources.include</span>
+                }
+                @case ('hidden') {
+                  <span i18n="@@notScanned.hidden">Hidden file or folder</span>
+                }
+                @case ('gitignore') {
+                  <span i18n="@@notScanned.gitignore">Ignored by .gitignore</span>
+                }
+                @case ('symlink') {
+                  <span i18n="@@notScanned.symlink">Symbolic link</span>
+                }
+                @case ('submodule') {
+                  <span i18n="@@notScanned.submodule">Submodule</span>
+                }
+                @case ('missing') {
+                  <span i18n="@@notScanned.missing">Not in the checkout</span>
+                }
+                @default {
+                  <span i18n="@@notScanned.other">Could not be scanned</span>
+                }
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if (cut() || data().binaryFiles > 0) {
+    <p class="not-scanned-note">
+      @if (cut()) {
+        <span i18n="@@notScanned.cut"
+          >Showing the {{ count(data().entries.length) }} largest entries.</span
+        >
+      }
+      @if (data().binaryFiles > 0) {
+        <span i18n="@@notScanned.binary">{data().binaryFiles, plural,
+          =1 {1 binary file is not scanned either.}
+          other {{{ count(data().binaryFiles) }} binary files are not scanned either.}
+        }</span>
+      }
+    </p>
+  }
+</section>

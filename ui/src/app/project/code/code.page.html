@@ -39,9 +39,25 @@
           other {{{ count(s.issues) }} open issues}
         }</span>
       }
+      @if (notScanned(); as n) {
+        <button
+          type="button"
+          class="btn-link not-scanned-toggle"
+          aria-controls="not-scanned"
+          [attr.aria-expanded]="notScannedOpen()"
+          (click)="notScannedOpen.set(!notScannedOpen())"
+          i18n="@@code.sum.notScanned"
+        >
+          {{ count(n.files) }} not scanned
+        </button>
+      }
     </p>
   }
 </div>
+
+@if (notScannedOpen() && notScanned(); as n) {
+  <q-not-scanned id="not-scanned" [data]="n" />
+}
 
 <section class="card panel">
   @if (list.error(); as message) {
