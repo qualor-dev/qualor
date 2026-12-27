@@ -50,6 +50,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - `qualor/scanner`, `qualor/server` and the VS Code extension use semver 7.8.6 (was 7.8.5 and
   7.6.3) and 6.3.2 (was 6.3.1), which fix GHSA-rfgr-cjwv-66j6: a crafted `engines.node` in the
   `package.json` of a scanned repository could hold the `sonarjs` engine until its timeout.
+- `qualor/scanner` uses postcss-selector-parser 7.2.1 (was 7.1.6), which fixes GHSA-67xj-gfww-g738: a
+  crafted CSS selector in a scanned repository could hold `stylelint` until its timeout.
 - Development dependencies: vite 8.3.7 (was 8.3.3), which fixes GHSA-p4f5-76q4-ffq7, parse5 8.1.1
   (was 8.0.1), which fixes CVE-2026-133245, and domutils 4.1.2 (was 4.0.2), which fixes
   GHSA-42h4-gpjh-8xhf and GHSA-67qx-9g9r-35qr. Qualor ships none of them.
