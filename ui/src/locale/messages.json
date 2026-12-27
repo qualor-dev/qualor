@@ -1088,7 +1088,7 @@
     "notScanned.builtIn": "Built-in exclude: {$START_TAG_CODE}{$INTERPOLATION}{$CLOSE_TAG_CODE}",
     "notScanned.config": "qualor.yml: {$START_TAG_CODE}{$INTERPOLATION}{$CLOSE_TAG_CODE}",
     "notScanned.notIncluded": "Not in sources.include",
-    "notScanned.hidden": "Hidden file or folder",
+    "notScanned.hidden": "Hidden file or folder: searched for secrets only",
     "notScanned.gitignore": "Ignored by .gitignore",
     "notScanned.symlink": "Symbolic link",
     "notScanned.submodule": "Submodule",

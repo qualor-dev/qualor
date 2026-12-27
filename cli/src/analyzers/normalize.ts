@@ -20,6 +20,8 @@ export interface NormalizeCapturesOptions {
   repoRoot: string;
   readLines(repoPath: string): readonly string[] | null;
   knownPaths: ReadonlySet<string>;
+  /** Committed hidden files outside `knownPaths`: Gitleaks, and no other engine, reports on them. */
+  secretPaths?: ReadonlySet<string>;
   log: Logger;
   /**
    * Receives the secret texts every engine found, and whether a secret engine's output could not
@@ -121,6 +123,8 @@ function normalizeOne(
       repoRoot: o.repoRoot,
       readLines: o.readLines,
       knownPaths: o.knownPaths,
+      ...(c.engineId === 'gitleaks' &&
+        o.secretPaths !== undefined && { secretPaths: o.secretPaths }),
       ...(c.sourceRoots !== undefined && { sourceRoots: c.sourceRoots }),
       ...(c.mapping !== undefined && { mapping: c.mapping }),
       ...(extraRegions.length > 0 && { extraSecretRegions: extraRegions }),

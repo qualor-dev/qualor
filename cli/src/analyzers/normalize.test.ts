@@ -133,6 +133,20 @@ describe('normalizeCaptures', () => {
     expect(out.warnings).toContainEqual(expect.objectContaining({ code: 'FINDING_OUT_OF_SCOPE' }));
   });
 
+  it('keeps findings in secret paths for Gitleaks alone', () => {
+    const out = normalizeCaptures(
+      [
+        capture({ sarif: sarif('.env') }),
+        capture({ engineId: 'gitleaks', sarif: sarif('.env') }),
+        capture({ engineId: 'ext-gitleaks', kind: 'external', sarif: sarif('.env') }),
+      ],
+      { ...opts, secretPaths: new Set(['.env']) },
+    );
+    expect(out.findings.map((f) => [f.engineId, f.location?.path])).toEqual([['gitleaks', '.env']]);
+    const dropped = out.warnings.filter((w) => w.code === 'FINDING_OUT_OF_SCOPE');
+    expect(dropped).toHaveLength(2);
+  });
+
   it('never leaks a fragment of the input into the report when SARIF fails schema validation (fix-round-2 finding 1)', () => {
     const SECRET = 'ghp_SUPERSECRETTOKENVALUE1234567890';
     // A malformed run whose only content is the fake secret: if zod's rejection message were

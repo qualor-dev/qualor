@@ -39,7 +39,9 @@
                   <span i18n="@@notScanned.notIncluded">Not in sources.include</span>
                 }
                 @case ('hidden') {
-                  <span i18n="@@notScanned.hidden">Hidden file or folder</span>
+                  <span i18n="@@notScanned.hidden"
+                    >Hidden file or folder: searched for secrets only</span
+                  >
                 }
                 @case ('gitignore') {
                   <span i18n="@@notScanned.gitignore">Ignored by .gitignore</span>

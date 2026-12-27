@@ -25,6 +25,13 @@ export interface NotScannedOptions {
   log: Logger;
 }
 
+export interface LeftOut {
+  /** What the report says about them. */
+  report: NotScanned;
+  /** The hidden files alone, for the secret scan: report path to path on disk, below `root`. */
+  hidden: ReadonlyMap<string, string>;
+}
+
 interface Cause {
   reason: NotScannedReason;
   pattern?: string;
@@ -54,12 +61,12 @@ const NAMED_IN_LOG = 10;
  * output and installed packages would drown the few that matter. It informs and never fails a
  * scan: undefined when it cannot be worked out.
  */
-export async function findNotScanned(o: NotScannedOptions): Promise<NotScanned | undefined> {
+export async function findNotScanned(o: NotScannedOptions): Promise<LeftOut | undefined> {
   try {
     const result = classify(o, await trackedPaths(o.git));
     if (result.files > 0) o.log.info(summary(result));
     if (result.unexplained.length > 0) o.log.info(unexplained(result.unexplained));
-    return result.report;
+    return { report: result.report, hidden: result.hidden };
   } catch (err) {
     o.log.debug(`the files that were not scanned could not be listed: ${String(err)}`);
     return undefined;
@@ -90,8 +97,7 @@ function reportPath(raw: string): string | null {
   }
 }
 
-interface Classified {
-  report: NotScanned;
+interface Classified extends LeftOut {
   files: number;
   byReason: Map<NotScannedReason, number>;
   /** The files of the reason `other`: the log names them, as no rule does. */
@@ -111,6 +117,7 @@ function classify(o: NotScannedOptions, tracked: readonly Tracked[]): Classified
   const left = new Map<string, Cause>();
   const byReason = new Map<NotScannedReason, number>();
   const unexplained: string[] = [];
+  const hidden = new Map<string, string>();
   let files = 0;
   let binaryFiles = 0;
   for (const t of tracked) {
@@ -123,11 +130,15 @@ function classify(o: NotScannedOptions, tracked: readonly Tracked[]): Classified
     files += 1;
     byReason.set(cause.reason, (byReason.get(cause.reason) ?? 0) + 1);
     if (cause.reason === 'other') unexplained.push(t.path ?? t.raw);
+    if (cause.reason === 'hidden') {
+      const onDisk = spelling(t.raw) ?? t.raw;
+      hidden.set(onDisk.normalize('NFC'), onDisk);
+    }
     if (t.path !== null) left.set(t.path, cause);
   }
   const all = tracked.flatMap((t) => (t.path === null ? [] : [t.path]));
   const entries = rollUp(all, left).slice(0, REPORT_BOUNDS.notScannedEntries);
-  return { report: { files, binaryFiles, entries }, files, byReason, unexplained };
+  return { report: { files, binaryFiles, entries }, hidden, files, byReason, unexplained };
 }
 
 /** The rule that left a tracked file out, asked in the order the scan's own walk applies them. */

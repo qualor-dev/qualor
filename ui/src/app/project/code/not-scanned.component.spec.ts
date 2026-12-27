@@ -39,7 +39,7 @@ describe('NotScannedList', () => {
     const rows = [...root.querySelectorAll('tbody tr')].map((r) => [...r.children].map(flat));
     expect(rows).toEqual([
       ['src/build/', '1,234', 'Built-in exclude: **/build/**'],
-      ['f/hidden', '1', 'Hidden file or folder'],
+      ['f/hidden', '1', 'Hidden file or folder: searched for secrets only'],
     ]);
   });
 

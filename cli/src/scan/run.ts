@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   assertNever,
+  compareCodeUnits,
   engineMapping,
   GUARD_ENGINE,
   REPORT_BOUNDS,
@@ -90,6 +91,7 @@ import {
   withPrivateReportFile,
   writeReport,
 } from './report';
+import { listSecretFiles } from './secret-files';
 
 export interface ScanDeps {
   parsers?: Parsers;
@@ -570,17 +572,33 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
     })),
     ...external,
   ];
+  const leftOut = await findNotScanned({
+    git,
+    root,
+    config,
+    scanned: new Set(scope.map((f) => f.path)),
+    log,
+  });
+  const hidden = leftOut?.hidden ?? new Map<string, string>();
   let redaction: GitLabRedaction = { texts: [], unknown: false };
-  const engines = normalizeCaptures(captures, {
+  const normalized = normalizeCaptures(captures, {
     repoRoot: root,
     readLines: fileLines(root),
     knownPaths,
+    secretPaths: new Set(hidden.keys()),
     log,
     onSecrets: (texts, unknown) => {
       redaction = { texts, unknown };
     },
   });
-  warnings.addAll(engines.warnings);
+  warnings.addAll(normalized.warnings);
+  const { engines, files: secretFiles } = listSecretFiles(normalized, {
+    root,
+    config,
+    hidden,
+    warnings,
+    log,
+  });
   // Spec §1: the licence pass, after the analyzers, wherever Trivy runs. Its failure or timeout
   // is a warning and no inventory; the vulnerability findings above are unaffected.
   const licenses = await runLicensePass(inputs, knownPaths, warnings);
@@ -591,14 +609,6 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
     { git, scm: scm.scm, files, captures, engines, licenses },
     warnings,
   );
-
-  const notScanned = await findNotScanned({
-    git,
-    root,
-    config,
-    scanned: new Set(scope.map((f) => f.path)),
-    log,
-  });
 
   const extraEngines = [
     ...(licenses === null ? [] : [licenses.engine]),
@@ -612,7 +622,9 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
           projectKey,
           scm,
           analysisDate,
-          files: analyzed,
+          files: [...analyzed, ...secretFiles].sort((a, b) =>
+            compareCodeUnits(a.file.path, b.file.path),
+          ),
           coverage,
           duplications,
           engines: {
@@ -623,7 +635,7 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
           warnings,
           ...(licenses?.entries !== undefined && { dependencies: licenses.entries }),
           ...(dependencyIgnores !== undefined && { dependencyIgnores }),
-          ...(notScanned !== undefined && { notScanned }),
+          ...(leftOut !== undefined && { notScanned: leftOut.report }),
         }),
         [settings.token],
       ),

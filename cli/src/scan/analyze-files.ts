@@ -10,11 +10,16 @@ import { FAMILY_RULES, familyOf } from '../metrics/rules';
 import { DEFAULT_PARSE_TIMEOUT_MS, type Parsers } from '../parse/grammars';
 import type { Warnings } from '../warnings';
 
-export interface AnalyzedFile {
-  file: ScopeFile;
+/** One file as the report lists it. */
+export interface ReportedFile {
+  file: Pick<ScopeFile, 'path' | 'language' | 'kind'>;
   sha256: string;
   lines: number;
   metrics?: FileMetrics;
+}
+
+export interface AnalyzedFile extends ReportedFile {
+  file: ScopeFile;
   /** Duplication units; present only for files that `collectUnits` selected. */
   units?: LineUnit[];
 }

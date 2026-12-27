@@ -9,7 +9,7 @@ import { createGit, type Git } from '../git/git';
 import { silentLogger, type Logger } from '../log';
 import { Warnings } from '../warnings';
 import { discoverFiles } from './discover';
-import { findNotScanned, rollUp } from './not-scanned';
+import { findNotScanned, rollUp, type LeftOut } from './not-scanned';
 
 const tmp = useTempDirs();
 /** Whether the disk ignores letter case, as Windows and macOS do by default. */
@@ -29,6 +29,14 @@ async function find(
   config: Partial<QualorConfigInput> = {},
   o: { git?: Git; log?: Logger } = {},
 ): Promise<NotScanned | undefined> {
+  return (await findAll(root, config, o))?.report;
+}
+
+async function findAll(
+  root: string,
+  config: Partial<QualorConfigInput> = {},
+  o: { git?: Git; log?: Logger } = {},
+): Promise<LeftOut | undefined> {
   const settings = settingsFor(root, config);
   const scope = discoverFiles({
     root,
@@ -145,6 +153,27 @@ describe('findNotScanned', () => {
     expect(rows(await find(root))).toEqual([['.env', 1, 'hidden']]);
   });
 
+  it('names every committed hidden file by its report path, for the secret scan', async () => {
+    const nfd = 'donn\u0065\u0301es'.normalize('NFD');
+    const root = repoWith({
+      '.env': 'x\n',
+      '.github/workflows/ci.yml': 'x\n',
+      '.github/workflows/release.yml': 'x\n',
+      [`.config/${nfd}`]: 'x\n',
+      '.venv/lib.py': 'x\n',
+      '.aws/config': 'x\n',
+      'a.ts': 'x\n',
+    });
+    writeTree(root, { '.gitignore': '.env\n', '.npmrc': 'written by the job\n' });
+    const hidden = (await findAll(root, { sources: { exclude: ['.aws/**'] } }))?.hidden;
+    expect([...(hidden ?? [])].sort(([a], [b]) => (a < b ? -1 : 1))).toEqual([
+      [`.config/${nfd.normalize('NFC')}`, `.config/${nfd}`],
+      ['.env', '.env'],
+      ['.github/workflows/ci.yml', '.github/workflows/ci.yml'],
+      ['.github/workflows/release.yml', '.github/workflows/release.yml'],
+    ]);
+  });
+
   it('finds the pattern of a folder whose name is decomposed on disk', async () => {
     const nfd = 'donn\u0065\u0301es'.normalize('NFD');
     const root = repoWith({ 'a.ts': 'x\n', [`${nfd}/b.ts`]: 'x\n' });
@@ -227,7 +256,7 @@ describe('findNotScanned', () => {
       scanned: new Set(['a.ts', nfd.normalize('NFC')]),
       log: silentLogger,
     });
-    expect(found).toEqual({ files: 0, binaryFiles: 0, entries: [] });
+    expect(found?.report).toEqual({ files: 0, binaryFiles: 0, entries: [] });
   });
 
   it('keeps the 500 largest rows and counts every file', async () => {

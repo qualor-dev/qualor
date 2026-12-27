@@ -74,6 +74,12 @@ export interface NormalizeOptions {
   repoRoot: string;
   readLines(path: string): readonly string[] | null;
   knownPaths?: ReadonlySet<string>;
+  /**
+   * Files outside `knownPaths` whose findings are kept too: committed hidden files, such as
+   * `.env`, which only a secret scan reads. Their snippets and hashes hold the secret's name
+   * alone, because what is around a secret there is often another one that no rule knows.
+   */
+  secretPaths?: ReadonlySet<string>;
   /** Prefixes tried (in order) when a result path is not a readable/known file, e.g. ['src/main/java']. */
   sourceRoots?: readonly string[];
   mapping?: EngineMapping;
@@ -284,10 +290,13 @@ function resolveRegionUnscoped(
 function resolveLocation(
   run: SarifRun,
   l: SarifLocation | undefined,
-  o: Pick<NormalizeOptions, 'repoRoot' | 'knownPaths' | 'readLines' | 'sourceRoots'>,
+  o: Pick<
+    NormalizeOptions,
+    'repoRoot' | 'knownPaths' | 'secretPaths' | 'readLines' | 'sourceRoots'
+  >,
 ): PathOutcome {
   const resolved = resolveRegionUnscoped(run, l, o);
-  if (typeof resolved === 'string') return resolved;
+  if (typeof resolved === 'string' || o.secretPaths?.has(resolved.path)) return resolved;
   if (o.knownPaths && !o.knownPaths.has(resolved.path)) return 'out-of-scope';
   return resolved;
 }
@@ -839,6 +848,24 @@ class Scrubbers {
   }
 }
 
+/**
+ * The name a secret is assigned to: `NAME=`, `name: ` or `"name":"`. A colon counts only before a
+ * space or a quote, so the user of `user:password@host` is no name.
+ */
+const ASSIGNED_NAME = /(?<![\w.-])[a-z_][\w.-]{0,63}["']?\s{0,4}(?:=|:(?=["'\s]))\s{0,4}["']?$/i;
+/** More than `ASSIGNED_NAME` can match, so a longer name is not cut into a shorter one. */
+const NAME_WINDOW = 120;
+
+/** The name directly before `secret` on its line, with what assigns it; '' when there is none. */
+function secretName(line: string, region: SourceRegion, secret: string | undefined): string {
+  const start = secret?.split('\n', 1)[0]?.trimEnd();
+  if (!start) return '';
+  // Gitleaks' columns may be one too high.
+  const at = line.indexOf(start, Math.max(0, (region.startColumn ?? 1) - 2));
+  if (at === -1) return '';
+  return ASSIGNED_NAME.exec(line.slice(Math.max(0, at - NAME_WINDOW), at))?.[0] ?? '';
+}
+
 /** Pass 2 of `normalizeCore`: one finding per prepared result. */
 class FindingBuilder {
   private readonly o: NormalizeOptions;
@@ -898,7 +925,13 @@ class FindingBuilder {
       finding.lineHash = filelessHash(ruleKey, identity, primary.path);
       finding.contextHash = finding.lineHash;
     }
-    if (raw !== null && primary.startLine <= raw.length) {
+    if (raw !== null && primary.startLine <= raw.length && this.o.secretPaths?.has(primary.path)) {
+      const line = raw[primary.startLine - 1] ?? '';
+      const shown = this.s.scrub(secretName(line, primary, p.ownSecretText)) + REDACTED;
+      finding.lineHash = lineHash([shown], 1, 1);
+      finding.contextHash = finding.lineHash;
+      finding.snippet = { startLine: primary.startLine, lines: [shown] };
+    } else if (raw !== null && primary.startLine <= raw.length) {
       this.hashAndSnippet(finding, p, primary, raw, identity);
     } else if (identity === undefined) {
       // With an identity there is nothing to fall back from: it is the hash input (a large

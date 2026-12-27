@@ -847,6 +847,19 @@ Gitleaks is `enabled: true` by default. Outside the scanner image it comes with 
 [engine bundle](./cli.md#outside-the-scanner-image). Where neither the bundle nor a Gitleaks is
 installed, the scan exits 3. Set `analyzers.gitleaks.enabled: auto` to make it optional.
 
+Hidden files are searched too, such as `.env` and everything in `.github/`, although no other
+analyzer reads them:
+
+- Only files that git tracks count. An `.npmrc` or a cache that the CI job writes is left out, and a
+  committed `.env` is searched even when `.gitignore` names it.
+- The issue shows only the name of the secret, such as `API_KEY=«redacted»`. The rest of the line and
+  the lines around it are not sent to the server, because in such a file they often hold other
+  secrets.
+- To leave a file out, add it to `sources.exclude`.
+
+This needs a scanner 0.21 or later. Earlier ones report a hidden file only when `sources.include`
+names it.
+
 ## Dependencies (Trivy)
 
 Trivy reads lockfiles and manifests (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `pom.xml`,
@@ -1458,14 +1471,15 @@ own `sources.exclude`. A committed `coverage/` directory is not excluded automat
 
 The project's **Code** tab shows how many committed files the last scan left out, such as
 **24 not scanned**. Press it for the list with the reason for each file or folder. No analyzer
-reports issues in these files, and that includes secrets.
+reports issues in these files, except that Gitleaks looks for secrets in hidden ones, such as `.env`
+([Secrets](#secrets-gitleaks)).
 
 | Reason | To scan the files |
 | --- | --- |
 | Built-in exclude | Not possible: the [built-in excludes](./configuration.md#built-in-excludes) always apply |
 | qualor.yml | Remove the pattern from `sources.exclude` |
 | Not in sources.include | Add them to `sources.include` |
-| Hidden file or folder | Name them in `sources.include`, for example `['**/*', '**/.env', '.github/**']` |
+| Hidden file or folder | Secrets are found anyway. For the other analyzers, name the files in `sources.include`, for example `['**/*', '.github/**']` |
 | Ignored by .gitignore | Change `.gitignore`, or set `sources.useGitignore: false` |
 | Symbolic link, Submodule | Scan the file or the repository it points to |
 | Not in the checkout | Check out the whole repository in the CI job |

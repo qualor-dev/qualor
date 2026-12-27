@@ -35,6 +35,11 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Fixed
 
+- Secrets in committed hidden files, such as `.env` and `.github/`, are reported. Gitleaks found
+  them, but the scan dropped them with a warning. No other analyzer reads these files, and the issue
+  shows only the name of the secret. A repository with such a secret gets a new issue after the
+  upgrade; `sources.exclude` leaves a file out
+  ([Secrets](docs/guide/languages-and-analyzers.md#secrets-gitleaks)).
 - The macOS programs have a correct code signature. The old one was wrong, and macOS 27 on Apple
   silicon stops such a program at launch.
 - `sonarjs`, staticcheck, go vet and gosec work when Qualor's engines are reached through a symbolic

@@ -26,14 +26,14 @@ import { CliError, EXIT } from '../errors';
 import type { ScmResolution } from '../git/scm';
 import { VERSION } from '../index';
 import type { Warnings } from '../warnings';
-import type { AnalyzedFile } from './analyze-files';
+import type { ReportedFile } from './analyze-files';
 
 export interface ReportParts {
   config: QualorConfig;
   projectKey: string;
   scm: ScmResolution;
   analysisDate: Date;
-  files: readonly AnalyzedFile[];
+  files: readonly ReportedFile[];
   coverage: ReadonlyMap<string, FileCoverage>;
   duplications: DuplicationGroup[];
   engines: NormalizedEngines;

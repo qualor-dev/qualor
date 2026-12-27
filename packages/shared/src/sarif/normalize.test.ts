@@ -1286,6 +1286,84 @@ describe('normalizeSarif secret redaction across findings', () => {
     expect(JSON.stringify(result)).not.toContain(S1);
   });
 
+  it('keeps a finding in a secret path, and says of its line only what the secret is named', () => {
+    const { result } = normalizeSarifWithSecrets(
+      gitleaks([leak('src/two-secrets.ts', 2)]),
+      opts({
+        engineId: 'gitleaks',
+        mapping: { redactRegion: (rule) => rule?.id === 'generic-api-key' },
+        knownPaths: new Set(['src/a.ts']),
+        secretPaths: new Set(['src/two-secrets.ts']),
+      }),
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        location: expect.objectContaining({ path: 'src/two-secrets.ts', startLine: 2 }),
+        snippet: { startLine: 2, lines: [`k1 = "${REDACTED}`] },
+      }),
+    ]);
+    // The secret of line 4, which no result names, is within the usual three lines.
+    expect(JSON.stringify(result)).not.toContain(S2);
+    // Nor may a weak one there be guessed from a hash of the lines around.
+    expect(result.findings[0]?.contextHash).toBe(result.findings[0]?.lineHash);
+  });
+
+  /** One Gitleaks result on `line` of a secret path; `from` is where its match starts. */
+  const bare = (line: string, from = line.indexOf(S1) + 1, text: string | undefined = S1) => {
+    const region = {
+      startLine: 1,
+      startColumn: from,
+      endColumn: line.length + 1,
+      ...(text !== undefined && { snippet: { text } }),
+    };
+    const result = {
+      ruleId: 'generic-api-key',
+      message: { text: 'x' },
+      locations: [{ physicalLocation: { artifactLocation: { uri: '.env' }, region } }],
+    };
+    const [finding] = normalizeSarif(
+      gitleaks([result]),
+      opts({
+        engineId: 'gitleaks',
+        mapping: { redactRegion: true, exactSecretText: true },
+        readLines: () => [line],
+        knownPaths: new Set(),
+        secretPaths: new Set(['.env']),
+      }),
+    ).findings;
+    return finding!;
+  };
+
+  it.each([
+    ['API_KEY=', '', 'API_KEY='],
+    ['export API_KEY="', '" # weakpass', 'API_KEY="'],
+    ['  token: ', '', 'token: '],
+    ['{"password":"weakpass","token":"', '","pin":"weakpass"}', 'token":"'],
+    ['//registry.example.org/:_authToken=', '', '_authToken='],
+    ['login weakpass password ', '', ''],
+    ['DB=postgres://weakpass:', '@db/weakpass', ''],
+    ['Authorization: Bearer ', '', ''],
+    [`${'weakpass'.repeat(20)}=`, '', ''],
+  ])('names the secret after %j and before %j as %j, and nothing else', (before, after, name) => {
+    const finding = bare(`${before}${S1}${after}`);
+    expect(finding.snippet).toEqual({ startLine: 1, lines: [`${name}${REDACTED}`] });
+    expect(finding.lineHash).toBe(bare(`${before}${S1}`).lineHash);
+  });
+
+  it('tells two secrets of one rule in a secret path apart by their names', () => {
+    // Gitleaks' match may start at the name, so the redacted region would hide it.
+    const a = bare(`A_KEY=${S1}`, 1);
+    const b = bare(`B_KEY=${S1}`, 1);
+    expect(a.snippet?.lines).toEqual([`A_KEY=${REDACTED}`]);
+    expect(a.lineHash).not.toBe(b.lineHash);
+  });
+
+  it('names nothing in a secret path when the secret is not on the line as such', () => {
+    const encoded = bare('KEY=weakpass-c2VjcmV0', 5, 'decoded by the tool');
+    expect(encoded.snippet?.lines).toEqual([REDACTED]);
+  });
+
   it('drops properties and partialFingerprints entirely for a redacting result (finding 2)', () => {
     const out = normalizeSarif(
       gitleaks([

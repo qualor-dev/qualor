@@ -232,6 +232,149 @@ describe('qualor scan: the committed files left out', () => {
   });
 });
 
+describe('qualor scan: secrets in hidden files', () => {
+  /** Gitleaks as the runner sees it: a process that names SECRET wherever `dir .` would read it. */
+  const GITLEAKS = `import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+const [out, secret, ...remove] = process.argv.slice(2);
+const results = [];
+for (const e of readdirSync('.', { recursive: true, withFileTypes: true })) {
+  const file = (e.parentPath === '.' ? '' : e.parentPath.replaceAll('\\\\', '/') + '/') + e.name;
+  if (!e.isFile() || file.startsWith('.git/')) continue;
+  readFileSync(file, 'utf8').split('\\n').forEach((line, i) => {
+    const at = line.indexOf(secret);
+    if (at === -1) return;
+    const region = { startLine: i + 1, startColumn: at + 1, endLine: i + 1, endColumn: at + 1 + secret.length, snippet: { text: secret } };
+    results.push({ ruleId: 'generic-api-key', message: { text: 'found ' + secret }, locations: [{ physicalLocation: { artifactLocation: { uri: encodeURI(file) }, region } }] });
+  });
+}
+for (const file of remove) rmSync(file);
+writeFileSync(out, JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'gitleaks', rules: [{ id: 'generic-api-key' }] } }, results }] }));
+`;
+  const ENV = `# production\nDB_PASSWORD=hunter2\nAPI_KEY=${SECRET}\nSMTP_PASSWORD=letmein\n`;
+
+  async function scan(o: {
+    committed: Record<string, string>;
+    /** Written after the commit, as a CI job does. */
+    later?: Record<string, string>;
+    /** Gone once Gitleaks has read them. */
+    removed?: string[];
+  }) {
+    const repo = path.join(tmp(), 'repo');
+    writeTree(repo, o.committed);
+    initRepo(repo);
+    commitAll(repo, 'init');
+    writeTree(repo, o.later ?? {});
+    const tools = tmp();
+    writeTree(tools, { 'gitleaks.mjs': GITLEAKS });
+    const gitleaks: Analyzer = {
+      id: 'gitleaks',
+      languages: [],
+      prepare: (ctx) => {
+        const out = path.join(ctx.workDir, 'gitleaks.sarif');
+        const args = [path.join(tools, 'gitleaks.mjs'), out, SECRET, ...(o.removed ?? [])];
+        return Promise.resolve({
+          run: {
+            command: process.execPath,
+            args,
+            cwd: ctx.root,
+            sarifPath: out,
+            okExitCodes: [0],
+          },
+        });
+      },
+    };
+    const c = captureIO({ cwd: repo, env: SCAN_TEST_ENV });
+    const output = path.join(tools, 'r.json.gz');
+    const code = await runScan(
+      scanFlags(['--dry-run', '--output', output, '--project-key', 'k']),
+      c.io,
+      silentLogger,
+      { analyzers: [gitleaks] },
+    );
+    expect(code, c.stderr()).toBe(0);
+    const report = readReport(output);
+    expect(JSON.stringify(report)).not.toContain(SECRET);
+    return report;
+  }
+  const paths = (report: Report) => report.findings.map((f) => f.location?.path);
+
+  it('reports the secret of a committed .env, and of that file nothing but its name', async () => {
+    const report = await scan({ committed: { '.env': ENV, 'src/a.ts': 'export const a = 1;\n' } });
+    expect(report.findings).toEqual([
+      expect.objectContaining({
+        engineId: 'gitleaks',
+        severity: 'blocker',
+        location: expect.objectContaining({ path: '.env', startLine: 3 }),
+        snippet: { startLine: 3, lines: [`API_KEY=${REDACTED}`] },
+      }),
+    ]);
+    expect(JSON.stringify(report)).not.toMatch(/hunter2|letmein/);
+    expect(report.files).toEqual([
+      expect.objectContaining({ path: '.env', language: 'other', kind: 'main', lines: 4 }),
+      expect.objectContaining({ path: 'src/a.ts' }),
+    ]);
+    // Every other analyzer still leaves the file out.
+    expect(report.notScanned?.entries).toEqual([
+      { path: '.env', directory: false, files: 1, reason: 'hidden' },
+    ]);
+    expect(report.warnings.map((w) => w.code)).not.toContain('FINDING_OUT_OF_SCOPE');
+  });
+
+  it('lists a hidden file only when it holds a secret, and measures none', async () => {
+    const report = await scan({
+      committed: {
+        '.eslintrc.js': `module.exports = { key: '${SECRET}' };\n`,
+        '.prettierrc.js': 'module.exports = {};\n',
+        'src/a.ts': 'export const a = 1;\n',
+      },
+    });
+    expect(report.files.map((f) => [f.path, f.metrics !== undefined])).toEqual([
+      ['.eslintrc.js', false],
+      ['src/a.ts', true],
+    ]);
+  });
+
+  it('reports a committed file that .gitignore names, and nothing the CI job wrote', async () => {
+    const report = await scan({
+      committed: { '.env': ENV, 'src/a.ts': 'x\n' },
+      later: { '.gitignore': '.env*\n', '.npmrc': ENV, '.m2/settings.xml': ENV, '.env.local': ENV },
+    });
+    expect(paths(report)).toEqual(['.env']);
+    expect(report.warnings).toContainEqual(
+      expect.objectContaining({ code: 'FINDING_OUT_OF_SCOPE', count: 3 }),
+    );
+  });
+
+  it('keeps to the excludes', async () => {
+    const report = await scan({
+      committed: {
+        '.env.example': ENV,
+        '.venv/x.py': ENV,
+        'qualor.yml': "version: 1\nsources:\n  exclude: ['**/.env.example']\n",
+        'src/a.ts': 'x\n',
+      },
+    });
+    expect(paths(report)).toEqual([]);
+  });
+
+  it('leaves binary files out, as the scan does everywhere', async () => {
+    const report = await scan({
+      committed: { '.cache.db': `${ENV}${String.fromCharCode(0)}`, 'src/a.ts': 'x\n' },
+    });
+    expect(paths(report)).toEqual([]);
+    expect(report.warnings.map((w) => w.code)).toContain('FINDING_OUT_OF_SCOPE');
+  });
+
+  it('drops the finding of a file that can no longer be read, and the scan goes on', async () => {
+    const report = await scan({
+      committed: { '.env': ENV, '.npmrc': ENV, 'src/a.ts': 'x\n' },
+      removed: ['.env'],
+    });
+    expect(paths(report)).toEqual(['.npmrc']);
+    expect(report.warnings.map((w) => w.code)).toContain('FILE_UNREADABLE');
+  });
+});
+
 describe('qualor scan --dry-run', () => {
   it(
     'scans ts-basic offline into a valid report that matches expected.json apart from analyzer findings',
