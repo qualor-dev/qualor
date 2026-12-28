@@ -118,8 +118,8 @@ resources:
 # again from its PostgreSQL after the pod is rescheduled to another node.
 vulnerabilityDatabase:
   cacheSizeLimit: 6Gi
-  # With the ingress on, the upload of a database file (PUT /api/v0/system/vulnerability-db/file)
-  # has an Ingress of its own with this body size (ingress-nginx format), no request buffering and
+  # With the ingress on, the upload of the database and of the lists of malicious packages (PUT
+  # /api/v0/system/vulnerability-db/file and below) has an Ingress of its own with this body size (ingress-nginx format), no request buffering and
   # a 300 s read timeout. Keep it at QUALOR_VULNDB_UPLOAD_MAX_BYTES (1 GiB by default).
   uploadBodySize: 1g
 

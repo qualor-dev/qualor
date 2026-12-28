@@ -69,7 +69,7 @@ spec:
       http:
         paths:
           - path: /api/v0/system/vulnerability-db/file
-            pathType: Exact
+            pathType: Prefix
             backend:
               service:
                 name: {{ include "qualor.fullname" . }}

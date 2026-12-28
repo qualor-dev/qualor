@@ -313,8 +313,8 @@ The default ingress annotations are for ingress-nginx: a 50 MB request body, no 
 and a 300 s read timeout. Give any other ingress controller or load balancer the same limits. Your
 `ingress.annotations` add to these defaults. Set one to `null` to drop it.
 
-The chart adds a second Ingress for the vulnerability database file upload,
-`/api/v0/system/vulnerability-db/file`, on the same host. It allows a body of
+The chart adds a second Ingress for the uploads of the vulnerability database page,
+`/api/v0/system/vulnerability-db/file` and the paths below it, on the same host. It allows a body of
 `vulnerabilityDatabase.uploadBodySize` (`1g`, which matches `QUALOR_VULNDB_UPLOAD_MAX_BYTES`). It
 carries your `ingress.annotations` too, under its own body size, buffering and timeout.
 
@@ -476,7 +476,7 @@ location / {
   proxy_set_header X-Forwarded-Proto $scheme;
   proxy_read_timeout 300s;
 }
-location = /api/v0/system/vulnerability-db/file {
+location /api/v0/system/vulnerability-db/file {
   client_max_body_size 1g;         # = QUALOR_VULNDB_UPLOAD_MAX_BYTES
   proxy_request_buffering off;
   proxy_pass http://127.0.0.1:8080;
@@ -491,10 +491,12 @@ The same body limit covers [AI review](./ai-review.md) snapshots, whose own limi
 (`QUALOR_REVIEW_SNAPSHOT_MAX_COMPRESSED_BYTES`) is also 50 MiB by default. Set the proxy to the
 larger of the two limits.
 
-The second `location` is the [vulnerability database](./vulnerability-database.md#offline) file
-upload. It has a limit of its own, `QUALOR_VULNDB_UPLOAD_MAX_BYTES`, 1 GiB by default. Without it,
-the proxy refuses the file. Under a path prefix, put the prefix in this `location`, for example
-`location = /qualor/api/v0/system/vulnerability-db/file`.
+The second `location` is for the uploads of the
+[vulnerability database](./vulnerability-database.md#offline) page: the database and the lists of
+malicious packages. They have a limit of their own, `QUALOR_VULNDB_UPLOAD_MAX_BYTES`, 1 GiB by
+default. Without it, the proxy refuses the file. Under a path prefix, put the prefix in this
+`location`, for example `location /qualor/api/v0/system/vulnerability-db/file`. A `location =` from
+the guide before 0.22 covers the database only: remove the `=`.
 
 A cloud load balancer works too. Give it the same body size limits and a 300 s timeout, and set
 `QUALOR_TRUST_PROXY` to its hop count or address range. A load balancer with one limit for every
