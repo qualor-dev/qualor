@@ -262,6 +262,58 @@ describe('Trivy licence JSON to the dependency inventory (spec §1)', () => {
     expect(yarn.map((e) => e.name)).toEqual(['express', 'readline-sync']);
   });
 
+  it("drops the packages of the project's own folders from an npm lockfile", () => {
+    const dir = root();
+    const lock = {
+      lockfileVersion: 3,
+      packages: {
+        '': { name: 'shop', workspaces: ['packages/*'], dependencies: { ms: '2.1.3' } },
+        'node_modules/@shop/ui': { resolved: 'packages/ui', link: true },
+        'node_modules/lib': { resolved: '../lib', link: true },
+        'node_modules/ms': { version: '2.1.3' },
+        'node_modules/ui': { version: '1.2.0' },
+        'packages/ui': { name: '@shop/ui', version: '1.2.0' },
+        '../lib': { version: '0.1.0' },
+      },
+    };
+    writeTree(dir, {
+      'package-lock.json': JSON.stringify(lock, null, 2),
+      'bad/package-lock.json': '{',
+    });
+    const Packages = [
+      { Name: '@shop/ui', Version: '1.2.0', Relationship: 'direct' },
+      { Name: 'lib', Version: '0.1.0', Relationship: 'direct' },
+      { Name: 'ms', Version: '2.1.3', Relationship: 'direct' },
+      { Name: 'ui', Version: '1.2.0', Relationship: 'direct' },
+    ];
+    const names = (Target: string) =>
+      trivyJsonToInventory(trivyJson([{ Target, Type: 'npm', Packages }]), dir).entries.map(
+        (e) => e.name,
+      );
+    expect(names('package-lock.json')).toEqual(['ms', 'ui']);
+    // A lockfile that cannot be read says nothing about them.
+    expect(names('bad/package-lock.json')).toHaveLength(4);
+    expect(names('missing/package-lock.json')).toHaveLength(4);
+  });
+
+  it('drops the members of a workspace that Trivy marks, as in Cargo and uv lockfiles', () => {
+    const { entries } = trivyJsonToInventory(
+      trivyJson([
+        {
+          Target: 'Cargo.lock',
+          Type: 'cargo',
+          Packages: [
+            { Relationship: 'root' },
+            { Name: 'member-a', Version: '0.1.0', Relationship: 'workspace' },
+            { Name: 'itoa', Version: '1.0.11', Relationship: 'direct' },
+          ],
+        },
+      ]),
+      root(),
+    );
+    expect(entries.map((e) => e.name)).toEqual(['itoa']);
+  });
+
   it('leaves direct out when Trivy does not say', () => {
     const pip = trivyJsonToInventory(recorded('pip-requirements'), root()).entries;
     expect(pip.map((e) => [e.name, e.line, 'direct' in e])).toEqual([
