@@ -113,7 +113,8 @@ one per language (`typescript`, `javascript`, `java`, `csharp`, `python`, `html`
 `swift`, `php`, `ruby`, `go`, `c`, `cpp`), plus `*` for everything else: secrets, dependencies,
 OpenGrep, external SARIF and files without a language. The built-in profiles are called "Qualor
 way". `*` also governs the
-[test protection](./test-protection.md#switching-a-rule-off) rules, wherever their findings are.
+[test protection](./test-protection.md#switching-a-rule-off) rules and the
+[architecture rules](./architecture-rules.md#the-issue), wherever their findings are.
 
 - To change one, press **Copy** in its row of **Quality profiles**. In the copy, turn rules on or
   off and override severities, then make the copy the default.

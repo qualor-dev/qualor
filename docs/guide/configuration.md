@@ -122,6 +122,14 @@ scm:
   autoFetch: true                   # fetch missing baseline commits when the clone is shallow; false fetches nothing
   mainBranch: null                  # default: the server's main branch, else CI, origin/HEAD, or main
 
+architecture:                       # no section by default: no layers, no check (scanner 0.22 or later)
+  layers:                           # a file is in the first layer that matches it
+    domain: src/domain/**           # a glob or a list of globs
+    app: [src/app/**, src/jobs/**]
+  rules:                            # the layers each layer may depend on; no entry = any
+    domain: []
+    app: [domain]
+
 gate:
   wait: true                        # wait for the verdict and use it for the exit code
   timeoutSeconds: 300
@@ -129,6 +137,8 @@ gate:
 ```
 
 `tests.include` and `tests.exclude` also decide which files [test protection](./test-protection.md#tests) and [Task check](./task-check.md#what-code-checks) treat as tests.
+
+[Architecture rules](./architecture-rules.md) explains the `architecture` section.
 
 There is no licence policy in `qualor.yml`: an organisation admin sets it on the server. For
 `analyzers.trivy.licenses` and `licenseTimeoutSeconds`, see

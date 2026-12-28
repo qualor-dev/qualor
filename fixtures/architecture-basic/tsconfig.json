@@ -1,0 +1,4 @@
+{
+  // The alias of the app layer.
+  "compilerOptions": { "paths": { "@/*": ["./src/*"] } }
+}

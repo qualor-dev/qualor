@@ -1,0 +1,9 @@
+version: 1
+architecture:
+  layers:
+    domain: src/domain/**
+    app: src/app/**
+    infra: src/infra/**
+  rules:
+    domain: []
+    app: [domain]
