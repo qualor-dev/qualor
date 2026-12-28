@@ -105,6 +105,24 @@ describe('checkArchitecture', () => {
     expect(await check(missing, ...files)).toMatchObject({ status: 'failed', reason });
   });
 
+  it('shows a file name without its control characters', async () => {
+    const name = `src/app/a${String.fromCharCode(10, 27)}[31m.ts`;
+    const files = [{ file: fileOf('/', name), imports: null }];
+    const root = tmp();
+    const capture = await architectureCapture({
+      config,
+      root,
+      git: createGit(root, process.env),
+      files,
+      untracked: false,
+      timeLimitMs: 60_000,
+      log: silentLogger,
+    });
+    const codes = [...(capture?.reason ?? '')].map((c) => c.charCodeAt(0));
+    expect(codes.filter((code) => code < 32)).toEqual([]);
+    expect(capture?.reason).toContain('src/app/a');
+  });
+
   it('needs no parser when no changed file is in a layer with a rule', async () => {
     const never = () => Promise.reject(new Error('not needed'));
     expect(await check(never, 'src/infra/c.ts')).toBeUndefined();

@@ -1,5 +1,6 @@
 import { ARCHITECTURE_ENGINE, type QualorConfig } from '@qualor/shared';
 import type { Node, Tree } from 'web-tree-sitter';
+import { shown } from '../analyzers/reason';
 import { logDuration } from '../analyzers/runner';
 import type { SarifCapture } from '../analyzers/types';
 import { testMatcher, type ScopeFile } from '../discovery/discover';
@@ -52,7 +53,7 @@ export function importCollector(
     try {
       return collectImports(root, file.grammar);
     } catch (error) {
-      log.debug(`architecture: cannot read the imports of ${file.path}: ${String(error)}`);
+      log.debug(`architecture: cannot read the imports of ${shown(file.path)}: ${String(error)}`);
       return null;
     }
   };
@@ -108,7 +109,7 @@ function notRead([first = '', ...others]: readonly string[], log: Logger): Sarif
     others.length === 0
       ? ''
       : ` and ${others.length} more ${others.length === 1 ? 'file' : 'files'}`;
-  const reason = `the imports of ${first.slice(0, 1000)}${more} could not be read`;
+  const reason = `the imports of ${shown(first)}${more} could not be read`;
   log.warn(`architecture: ${reason}`);
   return {
     engineId: ARCHITECTURE_ENGINE,
