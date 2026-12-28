@@ -28,6 +28,8 @@ export type PackageFacts =
       byKey: ReadonlyMap<string, Date | 'not_found'>;
       /** Names without an answer; null when the lookup as a whole failed. */
       missing: number | null;
+      /** Names that the API does not take: nothing is known of them, now or later. */
+      refused: readonly string[];
     };
 
 export interface LookupDeps {
@@ -120,11 +122,15 @@ async function storeAnswers(
   }
 }
 
-/** Asks the API for `names`; answers only for those it knows something about. */
-async function ask(
-  deps: LookupDeps,
-  names: readonly Name[],
-): Promise<(Name & { first: Date | 'not_found' })[]> {
+interface Asked {
+  /** Only for the names that it knows something about. */
+  answers: (Name & { first: Date | 'not_found' })[];
+  /** The names that it does not take. */
+  refused: Name[];
+}
+
+/** Asks the API for `names`. */
+async function ask(deps: LookupDeps, names: readonly Name[]): Promise<Asked> {
   const signal = AbortSignal.timeout(deps.totalMs ?? ALL_ANSWERS_MS);
   const one = (type: RegistryType, name: string) =>
     signal.aborted
@@ -134,20 +140,22 @@ async function ask(
     const first = await one(type, name);
     return first === null ? [] : [{ type, name, first }];
   });
-  const answers = got.flat();
+  const all = got.flat();
   // An API that moved, or a proxy on the way, knows no package at all: that is no answer.
-  const unknown = new Set(answers.filter((a) => !(a.first instanceof Date)).map((a) => a.type));
+  const unknown = new Set(all.filter((a) => !(a.first instanceof Date)).map((a) => a.type));
   for (const type of unknown) {
     const isKnowing =
-      answers.some((a) => a.type === type && a.first instanceof Date) ||
+      all.some((a) => a.type === type && a.first instanceof Date) ||
       (await one(type, REGISTRIES[type].known)) instanceof Date;
     if (isKnowing) unknown.delete(type);
   }
-  return answers.flatMap(({ first, ...name }) => {
-    if (!(first instanceof Date) && unknown.has(name.type)) return [];
-    // The API will never say more about a name it does not take: it is not reported.
-    return [{ ...name, first: first === 'refused' ? LONG_AGO : first }];
-  });
+  const asked: Asked = { answers: [], refused: [] };
+  for (const { first, ...name } of all) {
+    if (!(first instanceof Date) && unknown.has(name.type)) continue;
+    if (first === 'refused') asked.refused.push(name);
+    else asked.answers.push({ ...name, first });
+  }
+  return asked;
 }
 
 /**
@@ -169,22 +177,22 @@ export async function lookUpPackages(deps: LookupDeps, report: Report): Promise<
     }
     const byKey = await storedAnswers(deps.db, [...names.values()], now);
     const open = [...names.values()].filter((name) => !byKey.has(keyOf(name)));
-    const answers = await ask(deps, open.slice(0, deps.maxNames ?? MAX_NAMES));
+    const { answers, refused } = await ask(deps, open.slice(0, deps.maxNames ?? MAX_NAMES));
     if (answers.length > 0) await storeAnswers(deps.db, answers, now);
     for (const answer of answers) byKey.set(keyOf(answer), answer.first);
-    const missing = names.size - byKey.size;
+    const missing = names.size - byKey.size - refused.length;
     if (open.length > 0) {
       deps.logger?.info(
-        { names: names.size, asked: open.length, missing },
+        { names: names.size, asked: open.length, missing, refused: refused.length },
         'packages looked up in their registries',
       );
     }
-    return { enabled: true, at: now, byKey, missing };
+    return { enabled: true, at: now, byKey, missing, refused: refused.map(({ name }) => name) };
   } catch (err) {
     deps.logger?.warn(
       { errorClass: err instanceof Error ? err.constructor.name : typeof err },
       'packages could not be looked up in their registries',
     );
-    return { enabled: true, at: now, byKey: new Map(), missing: null };
+    return { enabled: true, at: now, byKey: new Map(), missing: null, refused: [] };
   }
 }

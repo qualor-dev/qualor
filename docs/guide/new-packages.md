@@ -146,6 +146,7 @@ a proxy.
 |---|---|---|
 | `MALICIOUS_PACKAGES_NOT_CHECKED` | the list of a registry is not loaded, so its packages were not compared. Open issues stay open | on a first analysis, none: the server is loading the list. Otherwise read the state under **Data** in **Settings → Vulnerability database** |
 | `REGISTRY_CHECK_INCOMPLETE` | `api.deps.dev` did not answer about some packages. Open issues stay open | none if it happens once. Otherwise check that the server can reach `api.deps.dev` |
+| `REGISTRY_CHECK_REFUSED` | `api.deps.dev` does not accept a package's name, so nothing is known of that package. The warning names up to three. The other packages were checked | look at the package yourself: a registry rarely has a package whose name is not valid |
 
 ## False reports
 

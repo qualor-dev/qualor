@@ -38,6 +38,9 @@ const DAY_MS = 24 * 60 * 60_000;
 
 /** The analysis warning for names that the API did not answer. */
 export const REGISTRY_CHECK_INCOMPLETE = 'REGISTRY_CHECK_INCOMPLETE';
+/** The analysis warning for names that the API does not take. */
+export const REGISTRY_CHECK_REFUSED = 'REGISTRY_CHECK_REFUSED';
+const NAMES_IN_WARNING = 3;
 
 type Judged = Omit<FlaggedPackage, 'rule'> & { ruleId: 'not-found' | 'recent' };
 
@@ -75,13 +78,25 @@ function warnMissing(ctx: IngestionContext, missing: number | null): void {
   });
 }
 
+function warnRefused(ctx: IngestionContext, refused: readonly string[]): void {
+  const count = refused.length;
+  const more = count > NAMES_IN_WARNING ? ` and ${count - NAMES_IN_WARNING} more` : '';
+  const names = `${count === 1 ? 'name' : 'names'} (${refused.slice(0, NAMES_IN_WARNING).join(', ')}${more})`;
+  ctx.warnings.push({
+    code: REGISTRY_CHECK_REFUSED,
+    message: `The registry check could not check ${count} of the direct dependencies: api.deps.dev does not accept the ${names}`,
+    count,
+  });
+}
+
 /**
  * Makes an issue of engine `new-packages` for each direct dependency that its public registry does
  * not have, or has had for less than 30 days, from the answers of the lookup before the
  * transaction (lookup.ts).
  *
  * Tracking is told that the engine ran, which closes the issues not found again, only when every
- * name of the whole inventory has an answer; and while the check is switched off, so that its
+ * name of the whole inventory has an answer; a name that the API does not take will never have one,
+ * so it only makes a warning. And while the check is switched off, so that its
  * issues do not stay open for ever.
  */
 export const newPackagesStage: IngestionStage = {
@@ -103,6 +118,7 @@ export const newPackagesStage: IngestionStage = {
       });
       addPackageFindings(ctx, flagged, 'new or unknown packages');
     }
+    if (facts.refused.length > 0) warnRefused(ctx, facts.refused);
     if (facts.missing !== 0) warnMissing(ctx, facts.missing);
     else if (!isInventoryCut(ctx.report)) serverEngineRan(ctx, NEW_PACKAGES_ENGINE);
   },

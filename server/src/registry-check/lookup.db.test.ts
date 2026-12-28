@@ -164,13 +164,20 @@ describe('lookUpPackages', () => {
     expect(await t.db.select().from(packagePublications)).toEqual([]);
   });
 
-  it('has nothing to say about a name that the API does not take, and waits for no answer', async () => {
+  it('counts a name that the API does not take, in every analysis, and waits for no answer', async () => {
     host.packages.set('npm odd', { status: 400 });
-    const got = { missing: 0, byKey: { [factKey('npm', 'odd')]: LONG_AGO } };
-    expect(await answers([dep('odd')])).toEqual(got);
-    expect(host.asked()).toEqual(['npm odd', 'npm react']);
-    expect(await answers([dep('odd')])).toEqual(got);
-    expect(host.asked()).toEqual([]);
+    for (let i = 0; i < 2; i += 1) {
+      const got = await lookUp([dep('odd')]);
+      expect(got).toEqual({
+        enabled: true,
+        at: NOW,
+        byKey: new Map(),
+        missing: 0,
+        refused: ['odd'],
+      });
+      expect(host.asked()).toEqual(['npm odd', 'npm react']);
+    }
+    expect(await t.db.select().from(packagePublications)).toEqual([]);
     // When it takes no name at all, it is not the API that answers.
     host.packages.set('npm react', { status: 400 });
     host.packages.set('npm other', { status: 400 });
@@ -206,6 +213,7 @@ describe('lookUpPackages', () => {
       enabled: true,
       at: NOW,
       missing: null,
+      refused: [],
       byKey: new Map(),
     });
   });

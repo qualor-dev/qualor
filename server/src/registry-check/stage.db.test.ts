@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
 import { engine, file, reportWith, type ReportParts } from '../../test/reports';
 import { analyses, branches, issues, rules } from '../db/schema';
+import { LONG_AGO } from './client';
 import { factKey, type PackageFacts } from './lookup';
 
 const LOCK = 'package-lock.json';
@@ -30,11 +31,15 @@ describe('new and unknown packages in an analysis', () => {
     ...(line === undefined ? {} : { line }),
     ...more,
   });
-  const know = (byName: Record<string, Date | 'not_found'>, missing: number | null = 0) => {
+  const know = (
+    byName: Record<string, Date | 'not_found'>,
+    missing: number | null = 0,
+    refused: string[] = [],
+  ) => {
     const byKey = new Map(
       Object.entries(byName).map(([name, first]) => [factKey('npm', name), first] as const),
     );
-    facts = { enabled: true, at: NOW, byKey, missing };
+    facts = { enabled: true, at: NOW, byKey, missing, refused };
   };
   const ingest = async (dependencies: DependencyEntry[], parts: ReportParts = {}) => {
     const id = await p.ingestOk(
@@ -178,6 +183,25 @@ describe('new and unknown packages in an analysis', () => {
     know({ b: 'not_found' });
     await ingest([dep('b', 5)]);
     expect(await open()).toEqual([expect.stringMatching(/^b is not in/)]);
+  });
+
+  it('warns of names that the API does not take, and closes what is answered', async () => {
+    know({ a: 'not_found' });
+    await ingest([dep('a', 3)]);
+    know({ a: LONG_AGO }, 0, ['odd']);
+    expect((await ingest([dep('a', 3), dep('odd', 5)])).warnings).toEqual([
+      {
+        code: 'REGISTRY_CHECK_REFUSED',
+        message:
+          'The registry check could not check 1 of the direct dependencies: api.deps.dev does not accept the name (odd)',
+        count: 1,
+      },
+    ]);
+    expect(await open()).toEqual([]);
+    know({}, 0, ['o1', 'o2', 'o3', 'o4']);
+    expect((await ingest([dep('o1', 3)])).warnings).toMatchObject([
+      { message: expect.stringMatching(/ 4 of .* the names \(o1, o2, o3 and 1 more\)$/), count: 4 },
+    ]);
   });
 
   it('closes its issues when an administrator switches it off', async () => {
