@@ -33,7 +33,7 @@ function repository(files: Record<string, string>): string {
   return root;
 }
 
-async function scan(root: string, lines: string[] = []): Promise<Report> {
+async function scan(root: string, lines: string[] = [], exitCode = 0): Promise<Report> {
   const command = parseCommandLine([
     'scan',
     '--dry-run',
@@ -45,7 +45,7 @@ async function scan(root: string, lines: string[] = []): Promise<Report> {
   if (command.name !== 'scan') throw new Error('not a scan');
   const c = captureIO({ cwd: root, env: SCAN_TEST_ENV });
   const log = createLogger('info', (text) => lines.push(text));
-  expect(await runScan(command.flags, c.io, log, { analyzers: [] })).toBe(0);
+  expect(await runScan(command.flags, c.io, log, { analyzers: [] })).toBe(exitCode);
   const file = path.join(root, 'out/r.json.gz');
   return reportSchema.parse(JSON.parse(gunzipSync(readFileSync(file)).toString('utf8')));
 }
@@ -137,6 +137,23 @@ describe('the architecture rules in a scan', () => {
     const report = await scan(root);
     expect(engineOf(report)).toMatchObject({ status: 'ok' });
     expect(findingsOf(report)).toEqual([]);
+  });
+
+  it('fails the scan, with its report, when the rules could not be checked', async () => {
+    // A change could otherwise switch the rules off with a file nobody looks at.
+    const workspaces = Array.from({ length: 2001 }, (_, i) => `p${i}`);
+    const root = repository({
+      'qualor.yml': CONFIG,
+      'src/domain/a.ts': "import 'db';\nimport '../infra/db';\n",
+      'src/infra/db.ts': '',
+      'fixtures/package.json': JSON.stringify({ workspaces }),
+    });
+    const lines: string[] = [];
+    const report = await scan(root, lines, 3);
+    const reason = 'the package.json files list more than 2000 workspaces patterns';
+    expect(engineOf(report)).toMatchObject({ status: 'failed', reason });
+    expect(lines.join('')).toContain(`architecture: ${reason}`);
+    expect(lines.join('')).toContain('required analyzers failed: architecture');
   });
 
   it('warns about a layer without files', async () => {

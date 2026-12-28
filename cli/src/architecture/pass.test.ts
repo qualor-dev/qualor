@@ -257,7 +257,7 @@ describe('runArchitecturePass', () => {
     ).toHaveLength(1);
   });
 
-  it('fails the engine, not the scan, when something in it throws', () => {
+  it('fails the engine, and does not throw, when something in it does', () => {
     const capture = run({
       files: { 'src/app/a.cs': [at('Acme.Infra')] },
       grammar: 'csharp',
@@ -268,7 +268,7 @@ describe('runArchitecturePass', () => {
     expect(capture).toMatchObject({
       engineId: 'architecture',
       status: 'failed',
-      required: false,
+      required: true,
       reason: 'the architecture rules could not be checked',
     });
     expect(capture.sarif).toBeUndefined();

@@ -144,8 +144,8 @@ const sarifOf = (violations: readonly Violation[]) => ({
 });
 
 /**
- * Checks the imports of the files against the architecture rules of qualor.yml. It never fails
- * the scan: whatever goes wrong fails this engine alone.
+ * Checks the imports of the files against the architecture rules of qualor.yml. It never throws:
+ * whatever goes wrong fails this engine, and the scan uploads its report before it exits with 3.
  */
 export function runArchitecturePass(input: ArchitecturePassInput): SarifCapture {
   const started = performance.now();
@@ -153,7 +153,7 @@ export function runArchitecturePass(input: ArchitecturePassInput): SarifCapture 
     engineId: ARCHITECTURE_ENGINE,
     kind: 'builtin',
     version: VERSION,
-    required: false,
+    required: true, // whoever writes rules wants to know that nothing checked them
   } as const;
   const duration = () => Math.round(performance.now() - started);
   const checkTime = () => {

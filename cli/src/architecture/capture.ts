@@ -108,7 +108,7 @@ function notRead(count: number, log: Logger): SarifCapture {
     engineId: ARCHITECTURE_ENGINE,
     kind: 'builtin',
     version: VERSION,
-    required: false,
+    required: true, // whoever writes rules wants to know that nothing checked them
     status: 'failed',
     reason,
     durationMs: 0,

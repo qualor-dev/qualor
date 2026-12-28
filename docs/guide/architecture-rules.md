@@ -116,6 +116,6 @@ that are still open stay open.
 - The imports inside `.vue` and `.svelte` files are not checked. Other files can import them.
 - Generated code that is not in git is known by its folder in JavaScript, TypeScript and Go only.
 - Files over 1 MiB are not read.
-- The check stops after 5 minutes. The engine is then marked as timed out, and its issues stay as
-  they are.
+- The check stops after 5 minutes. If it runs out of time or fails, the scan uploads its report,
+  the open issues stay as they are, and the scan exits with code 3.
 - The rules cover one project. The editor extensions do not show these issues as you type.
