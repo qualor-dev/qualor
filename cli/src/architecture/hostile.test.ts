@@ -1,5 +1,6 @@
 import { parseConfig } from '@qualor/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { budgetMs } from '../../test/perf';
 import { silentLogger } from '../log';
 import { loadParsers, type GrammarId, type Parsers } from '../parse/grammars';
 import { declaredTypes } from './declared';
@@ -146,7 +147,7 @@ describe('package.json and tsconfig.json', () => {
     const started = performance.now();
     expect(resolve('src/a.ts', 'typescript', refTo('far'))).toEqual([]);
     expect(resolve('src/a.ts', 'typescript', refTo('db'))).toEqual(['packages/db/package.json']);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(performance.now() - started).toBeLessThan(budgetMs(500));
   });
 });
 

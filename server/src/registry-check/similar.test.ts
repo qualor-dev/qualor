@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { budgetMs } from '../../test/perf';
 import popular from './popular.json' with { type: 'json' };
 import { similarPopular } from './similar';
 
@@ -33,7 +34,7 @@ describe('similarPopular', () => {
   it('is quick for a large inventory', () => {
     const start = performance.now();
     for (let i = 0; i < 2_000; i++) similarPopular('npm', `some-package-name-${i}`);
-    expect(performance.now() - start).toBeLessThan(500);
+    expect(performance.now() - start).toBeLessThan(budgetMs(500));
   });
 
   it('has a list that says where it is from', () => {

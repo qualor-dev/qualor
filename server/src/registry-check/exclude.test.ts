@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { budgetMs } from '../../test/perf';
 import { excluder } from './exclude';
 
 describe('excluder', () => {
@@ -34,6 +35,6 @@ describe('excluder', () => {
     const isExcluded = excluder(['*a'.repeat(100) + 'b']);
     const start = performance.now();
     for (let i = 0; i < 200; i++) expect(isExcluded('a'.repeat(512))).toBe(false);
-    expect(performance.now() - start).toBeLessThan(500);
+    expect(performance.now() - start).toBeLessThan(budgetMs(500));
   });
 });

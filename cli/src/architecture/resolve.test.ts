@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { budgetMs } from '../../test/perf';
 import type { GrammarId } from '../parse/grammars';
 import type { ImportRef } from './imports';
 import { createResolver } from './resolve';
@@ -522,7 +523,7 @@ it('reads hostile C# in linear time', () => {
     const at = resolverOf({ 'a.cs': part.repeat(Math.floor(900_000 / part.length)), 'b.cs': '' });
     const started = performance.now();
     expect(at('b.cs', 'csharp', 'Acme')).toEqual([]);
-    expect(performance.now() - started, part).toBeLessThan(2_000);
+    expect(performance.now() - started, part).toBeLessThan(budgetMs(2_000));
   }
 });
 
@@ -559,7 +560,7 @@ it('reads a go.mod of blank lines in linear time', () => {
   const at = resolverOf({ 'go.mod': '\n'.repeat(1_000_000), 'a.go': '' });
   const started = performance.now();
   expect(at('a.go', 'go', 'github.com/acme/app')).toEqual([]);
-  expect(performance.now() - started).toBeLessThan(2_000);
+  expect(performance.now() - started).toBeLessThan(budgetMs(2_000));
 });
 
 it('resolves nothing for a language without support', () => {

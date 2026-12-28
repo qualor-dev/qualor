@@ -1,6 +1,7 @@
 import { asc, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../test/db';
+import { budgetMs } from '../../test/perf';
 import { maliciousPackages } from '../db/schema';
 import type { MalwareType } from './ecosystems';
 import type { MalwareRecord } from './osv';
@@ -132,6 +133,6 @@ describe('the store of malicious packages', () => {
     }));
     const started = performance.now();
     expect((await findMalicious(t.db, packages)).size).toBe(50);
-    expect(performance.now() - started).toBeLessThan(5000);
+    expect(performance.now() - started).toBeLessThan(budgetMs(5000));
   });
 });
