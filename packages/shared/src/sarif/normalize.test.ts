@@ -1360,7 +1360,9 @@ describe('normalizeSarif secret redaction across findings', () => {
   });
 
   it('names nothing in a secret path when the secret is not on the line as such', () => {
-    const encoded = bare('KEY=weakpass-c2VjcmV0', 5, 'decoded by the tool');
+    // Encoded at run time, so this file holds nothing that looks like a key itself.
+    const text = 'decoded by the tool';
+    const encoded = bare(`KEY=${Buffer.from(text).toString('base64')}`, 5, text);
     expect(encoded.snippet?.lines).toEqual([REDACTED]);
   });
 
