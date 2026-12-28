@@ -1,3 +1,5 @@
+import { joinNames } from './limits';
+
 const NAME = String.raw`@?[\p{L}_][\p{L}\p{N}_]*`;
 const DOTTED = String.raw`${NAME}(?:\.${NAME})*`;
 
@@ -29,41 +31,42 @@ const TOKEN = new RegExp(
  */
 export function declaredTypes(text: string): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>();
-  const typesOf = (space: string): Set<string> => {
+  const addTo = (space: string | undefined, type?: string): void => {
+    if (space === undefined) return;
     const types = found.get(space) ?? new Set<string>();
     found.set(space, types);
-    return types;
+    if (type !== undefined) types.add(type);
   };
-  /** The open braces: a namespace's name, or '' for any other block. */
-  const open: string[] = [];
+  /** The namespace inside each open brace; undefined when its name is too long. */
+  const open: (string | undefined)[] = [];
   /** `namespace A.B;` and `package a.b`: for the rest of the file. */
-  let ofFile = '';
+  let ofFile: string | undefined = '';
   let pending: string | undefined;
   let last: string | undefined;
-  const current = () => [ofFile, ...open].filter((name) => name !== '').join('.');
+  const current = () => (open.length === 0 ? ofFile : open[open.length - 1]);
   for (const { groups = {} } of text.matchAll(TOKEN)) {
     const { mark, space } = groups;
     const path = groups.path?.replaceAll('@', '');
     const type = groups.type?.replace('@', '');
     if (space === 'package') {
-      ofFile = path ?? '';
-      typesOf(ofFile);
+      ofFile = joinNames('', path ?? '');
+      addTo(ofFile);
     } else if (space === 'namespace') {
       pending = path;
     } else if (type !== undefined) {
-      typesOf(current()).add(type);
+      addTo(current(), type);
     } else if (mark === '{') {
-      open.push(pending ?? '');
+      open.push(joinNames(current(), pending ?? ''));
     } else if (mark === '}') {
       open.pop();
     } else if (mark === ';' && pending !== undefined) {
-      ofFile = pending;
+      ofFile = joinNames('', pending);
     }
     if (mark !== undefined && pending !== undefined) {
       last = current();
       pending = undefined;
     }
   }
-  if (found.size === 0 && last !== undefined) typesOf(last);
+  if (found.size === 0) addTo(last);
   return found;
 }

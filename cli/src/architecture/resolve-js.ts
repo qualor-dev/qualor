@@ -1,3 +1,4 @@
+import { MAX_NAME_LENGTH, MAX_TARGETS } from './limits';
 import { createPackages, type Manifest, type Packages } from './manifests';
 import { NODE_MODULES } from './platforms';
 import { dirOf, joinPath, type SourceTree } from './tree';
@@ -45,7 +46,7 @@ function moduleFile(tree: SourceTree, path: string): string | undefined {
   ].find((file) => tree.has(file));
 }
 
-const firstFile = (tree: SourceTree, paths: readonly string[]): string | undefined => {
+const firstFile = (tree: SourceTree, paths: Iterable<string>): string | undefined => {
   for (const path of paths) {
     const file = moduleFile(tree, path);
     if (file !== undefined) return file;
@@ -53,22 +54,31 @@ const firstFile = (tree: SourceTree, paths: readonly string[]): string | undefin
   return undefined;
 };
 
-/** Every path named below a value of `exports`: a string, conditions, or a list of them. */
-function exportedPaths(value: unknown, depth = 0): string[] {
-  if (typeof value === 'string') return [value];
-  if (typeof value !== 'object' || value === null || depth > MAX_EXPORT_DEPTH) return [];
-  return Object.values(value).flatMap((inner) => exportedPaths(inner, depth + 1));
+/** The paths named below a value of `exports`: a string, conditions, or a list of them. */
+function* exportedPaths(value: unknown, depth = 0): Generator<string> {
+  if (typeof value === 'string') yield value;
+  if (typeof value !== 'object' || value === null || depth > MAX_EXPORT_DEPTH) return;
+  for (const inner of Object.values(value)) yield* exportedPaths(inner, depth + 1);
+}
+
+/** The first of those paths, with `matched` in the place of each `*`. */
+function* targetsOf(value: unknown, matched: string): Generator<string> {
+  let left = MAX_TARGETS;
+  for (const path of exportedPaths(value)) {
+    if (left-- === 0) return;
+    if (path.length <= MAX_NAME_LENGTH) yield path.replaceAll('*', () => matched);
+  }
 }
 
 /** What `exports` gives for `.` or `./sub`: the entry of that name, else the closest pattern. */
-function exportedAs(exports: unknown, subpath: string): string[] {
+function exportedAs(exports: unknown, subpath: string): Iterable<string> {
   const entries: [string, unknown][] =
     typeof exports === 'object' && exports !== null ? Object.entries(exports) : [];
   if (!entries.some(([key]) => key.startsWith('.'))) {
-    return subpath === '.' ? exportedPaths(exports) : [];
+    return subpath === '.' ? targetsOf(exports, '*') : [];
   }
   const exact = entries.find(([key]) => key === subpath);
-  if (exact !== undefined) return exportedPaths(exact[1]);
+  if (exact !== undefined) return targetsOf(exact[1], '*');
   let best: { prefix: string; matched: string; value: unknown } | undefined;
   for (const [key, value] of entries) {
     const [prefix = '', suffix, ...more] = key.split('*');
@@ -78,21 +88,23 @@ function exportedAs(exports: unknown, subpath: string): string[] {
     const matched = subpath.slice(prefix.length, subpath.length - suffix.length);
     best = { prefix, matched, value };
   }
-  if (best === undefined) return [];
-  const { matched } = best;
-  return exportedPaths(best.value).map((path) => path.replaceAll('*', () => matched));
+  return best === undefined ? [] : targetsOf(best.value, best.matched);
 }
 
-function packageFile(tree: SourceTree, pkg: Manifest, subpath: string): string {
-  const candidates = [
-    ...exportedAs(pkg.exports, subpath === '' ? '.' : `./${subpath}`),
-    `src/${subpath}`,
-    subpath,
-  ];
-  const paths = candidates.map((path) => joinPath(pkg.dir, path)).filter((p) => p !== undefined);
-  // The package's own file stands for it when its entry is built output.
-  return firstFile(tree, paths) ?? pkg.file;
+/** Where a package can have a file, one at a time: most imports are answered by the first. */
+function* placesIn(pkg: Manifest, subpath: string): Generator<string> {
+  const exported = exportedAs(pkg.exports, subpath === '' ? '.' : `./${subpath}`);
+  for (const places of [exported, [`src/${subpath}`, subpath]]) {
+    for (const place of places) {
+      const path = joinPath(pkg.dir, place);
+      if (path !== undefined) yield path;
+    }
+  }
 }
+
+/** The file of a package; its package.json stands for it when its entry is built output. */
+const packageFile = (tree: SourceTree, pkg: Manifest, subpath: string): string =>
+  firstFile(tree, placesIn(pkg, subpath)) ?? pkg.file;
 
 /** `@scope/name/sub` → `@scope/name` and `sub`. */
 function splitPackage(specifier: string): { name: string; subpath: string } {

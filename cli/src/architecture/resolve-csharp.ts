@@ -24,10 +24,11 @@ const within = (name: string, outer: string) => name === outer || name.startsWit
 const related = (a: string, b: string) => within(a, b) || within(b, a);
 
 /** `Acme.Domain` → `Acme.Domain.`, `Acme.` and ``: where C# looks a name up, in this order. */
-function prefixes(scope: string | undefined): string[] {
-  const parts = scope === undefined ? [] : scope.split('.');
-  const out = parts.map((_, i) => `${parts.slice(0, parts.length - i).join('.')}.`);
-  return [...out, ''];
+function* prefixes(scope = ''): Generator<string> {
+  for (let end = scope.length; end > 0; end = scope.lastIndexOf('.', end - 1)) {
+    yield `${scope.slice(0, end)}.`;
+  }
+  yield '';
 }
 
 export function createCsharpResolver(tree: SourceTree) {
@@ -43,7 +44,11 @@ export function createCsharpResolver(tree: SourceTree) {
         const space = found.get(name) ?? { files: [], types: new Map<string, string[]>() };
         found.set(name, space);
         space.files.push(path);
-        for (const type of types) space.types.set(type, [...(space.types.get(type) ?? []), path]);
+        for (const type of types) {
+          const files = space.types.get(type);
+          if (files === undefined) space.types.set(type, [path]);
+          else files.push(path);
+        }
       }
     }
     namespaces = found;
@@ -58,16 +63,16 @@ export function createCsharpResolver(tree: SourceTree) {
   const isLibrary = (name: string): boolean => {
     if (libraries === undefined) {
       const projects = tree.withExtension('.csproj');
-      const texts = [...projects, ...PROJECT_FILES.flatMap((file) => tree.named(file))].map(
-        (path) => tree.read(path) ?? '',
+      const packages = new Set<string>();
+      const own = new Set(
+        projects.map((path) => nameOf(path).slice(0, -'.csproj'.length).toLowerCase()),
       );
-      const all = (pattern: RegExp) =>
-        texts.flatMap((text) => [...text.matchAll(pattern)].map((m) => m[1]?.toLowerCase() ?? ''));
-      const names = projects.map((path) => nameOf(path).slice(0, -'.csproj'.length).toLowerCase());
-      libraries = {
-        packages: [...new Set(all(PACKAGE))],
-        own: [...new Set([...names, ...all(ROOT_NAMESPACE)])],
-      };
+      for (const path of [...projects, ...PROJECT_FILES.flatMap((file) => tree.named(file))]) {
+        const text = tree.read(path) ?? '';
+        for (const [, name = ''] of text.matchAll(PACKAGE)) packages.add(name.toLowerCase());
+        for (const [, name = ''] of text.matchAll(ROOT_NAMESPACE)) own.add(name.toLowerCase());
+      }
+      libraries = { packages: [...packages], own: [...own] };
     }
     const lower = name.toLowerCase();
     if (libraries.own.some((own) => related(lower, own))) return false;
@@ -79,10 +84,11 @@ export function createCsharpResolver(tree: SourceTree) {
     const space = known.get(name);
     if (space !== undefined) return PLATFORM.test(name) || isLibrary(name) ? [] : space.files;
     // `using static A.B.Type` and `using X = A.B.Type`: the files of A.B that declare Type.
-    const parts = name.split('.');
-    for (let count = parts.length - 1; count > 0; count--) {
-      const files = known.get(parts.slice(0, count).join('.'))?.types.get(parts[count] ?? '');
+    for (let dot = name.lastIndexOf('.'), end = name.length; dot > 0;) {
+      const files = known.get(name.slice(0, dot))?.types.get(name.slice(dot + 1, end));
       if (files !== undefined) return files;
+      end = dot;
+      dot = name.lastIndexOf('.', dot - 1);
     }
     return undefined;
   };

@@ -1,5 +1,6 @@
 import type { Node } from 'web-tree-sitter';
 import type { GrammarId } from '../parse/grammars';
+import { joinNames, MAX_NAME_LENGTH } from './limits';
 
 /** One import of a file, as written. Lines and columns are 1-based, the end column exclusive. */
 export interface ImportRef {
@@ -105,28 +106,37 @@ function csharpName(text: string): string | undefined {
   return /^@?[\p{L}_][\p{L}\p{N}_]*(?:\.@?[\p{L}_][\p{L}\p{N}_]*)*$/u.test(name) ? name : undefined;
 }
 
-/** The namespace blocks around a node, joined: `namespace A { namespace B.C { … } }` → A.B.C. */
-function enclosingNamespace(node: Node): string {
-  const names: string[] = [];
-  for (let at = node.parent; at !== null; at = at.parent) {
-    if (at.type !== 'namespace_declaration') continue;
-    names.unshift(withoutSpace(at.childForFieldName('name')?.text ?? ''));
-  }
-  return names.join('.');
+const USING = 'using_directive';
+const FILE_NAMESPACE = 'file_scoped_namespace_declaration';
+
+function usingDirective(node: Node, scope: string | undefined): Found[] {
+  const at = node.namedChildren.filter(present).at(-1);
+  const specifier = at === undefined ? undefined : csharpName(at.text);
+  if (at === undefined || specifier === undefined || scope === undefined) return [];
+  return [{ specifier, ...(scope !== '' && { scope }), at }];
 }
 
+/**
+ * One walk in file order, with the namespaces around the current place in a stack:
+ * `namespace A { namespace B.C { … } }` → A.B.C.
+ */
 function csharpImports(root: Node): Found[][] {
-  // `namespace A.B;` holds for what follows it, in no node of its own.
-  const ofFile = descendants(root, 'file_scoped_namespace_declaration')[0];
-  const fileName = withoutSpace(ofFile?.childForFieldName('name')?.text ?? '');
-  return descendants(root, 'using_directive').map((node) => {
-    const at = node.namedChildren.filter(present).at(-1);
-    const specifier = at === undefined ? undefined : csharpName(at.text);
-    if (at === undefined || specifier === undefined) return [];
-    const follows = ofFile !== undefined && node.startIndex > ofFile.startIndex;
-    const scope = follows ? fileName : enclosingNamespace(node);
-    return [{ specifier, ...(scope !== '' && { scope }), at }];
-  });
+  const open: { readonly name: string | undefined; readonly end: number }[] = [];
+  const found: Found[][] = [];
+  for (const node of descendants(root, [USING, 'namespace_declaration', FILE_NAMESPACE])) {
+    while ((open.at(-1)?.end ?? Infinity) <= node.startIndex) open.pop();
+    const outer = open.at(-1);
+    const scope = outer === undefined ? '' : outer.name;
+    if (node.type === USING) {
+      found.push(usingDirective(node, scope));
+      continue;
+    }
+    // `namespace A.B;` holds for what follows it, in no node of its own.
+    const end = node.type === FILE_NAMESPACE ? Infinity : node.endIndex;
+    const own = withoutSpace(node.childForFieldName('name')?.text ?? '');
+    open.push({ name: joinNames(scope, own), end });
+  }
+  return found;
 }
 
 function goImport(node: Node): Found[] {
@@ -171,6 +181,7 @@ function statements(root: Node, grammar: GrammarId): Found[][] {
  */
 export function collectImports(root: Node, grammar: GrammarId): ImportRef[] {
   return statements(root, grammar)
+    .map((found) => found.filter(({ specifier }) => specifier.length <= MAX_NAME_LENGTH))
     .filter((found) => found.length > 0)
     .flatMap((found, statement) =>
       found.map(({ specifier, name, scope, at }) => ({

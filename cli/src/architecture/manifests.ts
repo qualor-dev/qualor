@@ -1,7 +1,7 @@
-import picomatch from 'picomatch';
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { dirOf, foldersUp, joinPath, type SourceTree } from './tree';
+import { workspaceFolders } from './workspaces';
 
 /** A package.json of the repository; a value of another shape counts as not set. */
 export interface Manifest {
@@ -35,14 +35,7 @@ const LOCAL = /^(?:file|link|portal):(.+)$/s;
 
 /** The folders that `workspaces` patterns name, seen from the folder of the file they are in. */
 function workspaceMatcher(dir: string, patterns: readonly string[]): (path: string) => boolean {
-  const own = patterns.map((pattern) =>
-    pattern.replace(/^(!?)(?:\.\/)+/, '$1').replace(/\/+$/, ''),
-  );
-  const positive = own.filter((pattern) => pattern !== '' && !pattern.startsWith('!'));
-  if (positive.length === 0) return () => false;
-  const matches = picomatch(positive, {
-    ignore: own.filter((pattern) => pattern.startsWith('!')).map((pattern) => pattern.slice(1)),
-  });
+  const matches = workspaceFolders(patterns);
   const start = dir === '' ? '' : `${dir}/`;
   return (path) => path.startsWith(start) && matches(path.slice(start.length));
 }

@@ -27,7 +27,7 @@ export function createResolver(tree: SourceTree): ImportResolver {
   const java = createJavaResolver(tree);
   const go = createGoResolver(tree);
   const csharp = createCsharpResolver(tree);
-  const known = new Map<string, readonly string[]>();
+  const known = new Map<string, Map<string, readonly string[]>>();
 
   const resolve: ImportResolver = (from, grammar, ref) => {
     switch (grammar) {
@@ -51,9 +51,12 @@ export function createResolver(tree: SourceTree): ImportResolver {
   return (from, grammar, ref) => {
     // The files of one folder import the same modules again and again.
     const place = ANYWHERE.has(grammar) ? '' : dirOf(from);
-    const key = [grammar, place, ref.specifier, ref.name ?? '', ref.scope ?? ''].join('\0');
-    const found = known.get(key) ?? resolve(from, grammar, ref);
-    known.set(key, found);
+    const key = [grammar, place, ref.specifier].join('\0');
+    const ofModule = known.get(key) ?? new Map<string, readonly string[]>();
+    known.set(key, ofModule);
+    const part = `${ref.name ?? ''}\0${ref.scope ?? ''}`;
+    const found = ofModule.get(part) ?? resolve(from, grammar, ref);
+    ofModule.set(part, found);
     return found;
   };
 }

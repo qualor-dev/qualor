@@ -72,12 +72,14 @@ function violationsOf(
   layers: LayerTable,
   resolve: ImportResolver,
   isTest: (path: string) => boolean,
+  checkTime: () => void,
 ): Violation[] {
   const layer = layers.layerOf(file.path);
   const allowed = layer === undefined ? undefined : layers.allowed(layer);
   if (layer === undefined || allowed === undefined) return [];
   const found = new Map<string, Violation>();
   for (const ref of file.imports) {
+    checkTime();
     const targets = resolve(file.path, file.grammar, ref);
     // The tests of a Java package or a C# namespace lie in it too, and no import means them.
     const code = targets.length > 1 ? targets.filter((path) => !isTest(path)) : targets;
@@ -158,7 +160,11 @@ export function runArchitecturePass(input: ArchitecturePassInput): SarifCapture 
   };
   const tree: SourceTree = {
     ...input.tree,
-    // Most of the time goes into reading, and one import can lead to every C# file.
+    // One import can lead to every C# file, and a configuration can name any number of paths.
+    has: (path) => {
+      checkTime();
+      return input.tree.has(path);
+    },
     read: (path) => {
       checkTime();
       return input.tree.read(path);
@@ -167,10 +173,9 @@ export function runArchitecturePass(input: ArchitecturePassInput): SarifCapture 
   try {
     const layers = layerTable(input.architecture);
     const resolve = createResolver(tree);
-    const violations = input.files.flatMap((file) => {
-      checkTime();
-      return violationsOf(file, layers, resolve, input.isTest);
-    });
+    const violations = input.files.flatMap((file) =>
+      violationsOf(file, layers, resolve, input.isTest, checkTime),
+    );
     const empty = layers.withoutFiles(tree.paths());
     const mapping = engineMapping(ARCHITECTURE_ENGINE);
     return {

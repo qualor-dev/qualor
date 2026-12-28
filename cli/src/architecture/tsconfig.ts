@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { parseJsonc } from '../jsonc';
+import { MAX_NAME_LENGTH, MAX_TARGETS } from './limits';
 import { dirOf, foldersUp, joinPath, type SourceTree } from './tree';
 
 /** `paths` and `baseUrl` of a TypeScript configuration, as folders of the repository. */
@@ -93,9 +94,14 @@ interface Settings {
 
 function ownPaths(raw: Readonly<Record<string, unknown>>): Map<string, readonly string[]> {
   const map = new Map<string, readonly string[]>();
-  for (const [pattern, targets] of Object.entries(raw)) {
-    const list = stringLists.safeParse(targets);
-    if (list.success) map.set(pattern, list.data);
+  for (const [pattern, value] of Object.entries(raw)) {
+    const list = stringLists.safeParse(value);
+    if (!list.success) continue;
+    const targets = list.data.slice(0, MAX_TARGETS);
+    map.set(
+      pattern,
+      targets.filter((target) => target.length <= MAX_NAME_LENGTH),
+    );
   }
   return map;
 }
