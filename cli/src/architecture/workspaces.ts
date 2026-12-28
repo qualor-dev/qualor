@@ -1,4 +1,6 @@
-/** How many patterns are read in one repository, each with braces counted for all it stands for. */
+import { NotChecked } from './limits';
+
+/** The most patterns of one repository, each with braces counted for all it stands for. */
 const MAX_PATTERNS = 2000;
 const MAX_PATTERN_LENGTH = 256;
 /** How many patterns one with braces can stand for. */
@@ -75,7 +77,8 @@ function patternMatcher(pattern: string): (folders: readonly string[]) => boolea
 /**
  * Reads the `workspaces` patterns of one repository, a list for each file that has one, into the
  * question whether they name a folder. `!` takes folders out. Patterns of another kind, such as
- * `!(a|b)` inside a name, match nothing.
+ * `!(a|b)` inside a name, match nothing. Throws when a repository has too many: a file in some
+ * corner of it could otherwise hide its packages, and with them the imports that break a rule.
  */
 export function createWorkspaces(): (patterns: readonly string[]) => (path: string) => boolean {
   let left = MAX_PATTERNS;
@@ -83,12 +86,16 @@ export function createWorkspaces(): (patterns: readonly string[]) => (path: stri
     const members: ReturnType<typeof patternMatcher>[] = [];
     const others: typeof members = [];
     for (const written of patterns) {
-      if (left <= 0) break;
       const out = written.startsWith('!');
       const pattern = out ? written.slice(1) : written;
       const usable = pattern !== '' && pattern.length <= MAX_PATTERN_LENGTH;
-      const found = usable ? alternatives(pattern).slice(0, left) : [];
+      const found = usable ? alternatives(pattern) : [];
       left -= Math.max(1, found.length);
+      if (left < 0) {
+        throw new NotChecked(
+          `the package.json files list more than ${MAX_PATTERNS} workspaces patterns`,
+        );
+      }
       (out ? others : members).push(...found.map(patternMatcher));
     }
     return (path) => {

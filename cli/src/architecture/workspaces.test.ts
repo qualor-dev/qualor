@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NotChecked } from './limits';
 import { createWorkspaces } from './workspaces';
 
 const matching = (patterns: string[], folders: string[]) =>
@@ -36,12 +37,12 @@ describe('createWorkspaces', () => {
     expect(matching(['{a,b}'.repeat(7)], ['abababa'])).toEqual([]);
   });
 
-  it('reads no more patterns of one repository than any has', () => {
+  it('refuses more patterns than any repository has, in all its files together', () => {
     const folders = createWorkspaces();
-    const many = Array.from({ length: 1000 }, (_, i) => `p${i}/{a,b,c,d}`);
-    expect(folders(many)('p0/a')).toBe(true);
-    expect(folders([...many, 'far/*'])('far/a')).toBe(false);
-    // Nothing is left for the other files of the repository either.
-    expect(folders(['packages/*'])('packages/a')).toBe(false);
+    const many = Array.from({ length: 499 }, (_, i) => `p${i}/{a,b,c,d}`);
+    expect(folders(many)('p498/d')).toBe(true);
+    expect(folders(['packages/*'])('packages/a')).toBe(true);
+    // Leaving some out would hide packages, and with them the imports that break a rule.
+    expect(() => folders(['a', 'b', 'c', 'd'])).toThrow(NotChecked);
   });
 });

@@ -234,6 +234,19 @@ describe('runArchitecturePass', () => {
     expect(reads).toBe(10);
   });
 
+  it('fails with the reason when a repository has too much to check', () => {
+    const workspaces = Array.from({ length: 2001 }, (_, i) => `p${i}`);
+    const capture = run({
+      files: { 'src/app/a.ts': [at('db')] },
+      others: ['fixtures/package.json'],
+      read: () => JSON.stringify({ workspaces }),
+    });
+    expect(capture).toMatchObject({
+      status: 'failed',
+      reason: 'the package.json files list more than 2000 workspaces patterns',
+    });
+  });
+
   it('matches files in hidden folders', () => {
     const architecture = config({
       layers: { ci: '.ci/**', app: 'src/**' },

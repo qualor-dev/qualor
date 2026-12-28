@@ -5,6 +5,7 @@ import type { Logger } from '../log';
 import type { GrammarId } from '../parse/grammars';
 import type { ImportRef } from './imports';
 import { layerTable, type LayerTable } from './layers';
+import { NotChecked } from './limits';
 import { createResolver, type ImportResolver } from './resolve';
 import type { SourceTree } from './tree';
 
@@ -200,6 +201,9 @@ export function runArchitecturePass(input: ArchitecturePassInput): SarifCapture 
     if (error instanceof TimeLimit) {
       const reason = 'the time limit was reached';
       return { ...capture, status: 'timeout', reason, durationMs: duration() };
+    }
+    if (error instanceof NotChecked) {
+      return { ...capture, status: 'failed', reason: error.message, durationMs: duration() };
     }
     input.log.debug(
       `architecture: ${error instanceof Error ? (error.stack ?? '') : String(error)}`,
