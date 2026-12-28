@@ -9,6 +9,8 @@ import type { Db, Executor } from '../db/client';
 import { uuidv7 } from '../db/ids';
 import { LOCKS } from '../db/locks';
 import { projects } from '../db/schema';
+import { MALWARE_ID } from '../malicious/osv';
+import { syncMaliciousMatches } from '../malicious/matches';
 import { enqueue } from '../queue/queue';
 import type { JobHandlers } from '../queue/worker';
 import { withLocalDatabase, type LocalProblem } from '../vulndb/local';
@@ -353,7 +355,10 @@ function timestampOf(text: string | null): string | null {
   return Number.isNaN(at) ? null : new Date(at).toISOString();
 }
 
-/** Replaces the matches of `purls` and marks them matched against `digest`, in one transaction. */
+/**
+ * Replaces Trivy's matches of `purls` and marks them matched against `digest`, in one transaction.
+ * The `MAL-` ids belong to the list of malicious packages (malicious/matches.ts).
+ */
 async function storeMatches(
   db: Db,
   purls: readonly string[],
@@ -366,6 +371,7 @@ async function storeMatches(
     // report, with the vendor ids of both. `vendor_ids` is always sent: a missing key is NULL.
     const byId = new Map<string, { vendor_ids: string[] }>();
     for (const m of matches.get(purl) ?? []) {
+      if (MALWARE_ID.test(m.vulnerabilityId)) continue;
       const kept = byId.get(m.vulnerabilityId);
       if (kept !== undefined) {
         kept.vendor_ids = [...new Set([...kept.vendor_ids, ...m.vendorIds])].slice(
@@ -390,7 +396,9 @@ async function storeMatches(
   }
   await db.transaction(async (tx) => {
     for (const part of slices(purls, LIST_CHUNK)) {
-      await tx.execute(sql`DELETE FROM vulnerability_matches WHERE purl IN ${textList(part)}`);
+      await tx.execute(sql`
+        DELETE FROM vulnerability_matches
+         WHERE purl IN ${textList(part)} AND vulnerability_id NOT LIKE 'MAL-%'`);
     }
     for (const chunk of jsonChunks(rows)) {
       await tx.execute(sql`
@@ -1368,8 +1376,8 @@ function wantedRows(
 
 /**
  * The second pass of {@link recheckAll} for one batch of projects: matches the packages that
- * entered an inventory since the first pass, then diffs the batch's tracked targets. Answers the
- * failure or stop of a Trivy run, else null.
+ * entered an inventory since the first pass, looks all of them up in the list of malicious packages,
+ * then diffs the batch's tracked targets. Answers the failure or stop of a Trivy run, else null.
  */
 async function recheckBatch(
   run: Run,
@@ -1386,6 +1394,7 @@ async function recheckBatch(
     const lateFailure = await matchPackages(run, [...late.values()]);
     if (lateFailure !== null) return lateFailure;
   }
+  await syncMaliciousMatches(run.db, new Map(batchInventories.flatMap((i) => [...i.packages])));
   const vulnerabilities = await vulnerabilitiesOf(run.db, purls);
   await writeTargets(
     run.db,
