@@ -82,8 +82,10 @@ describe('runMigrations / pendingMigrations', () => {
     // requests and the task-check feature of llm_requests), 0040_organization_tokens (0.20,
     // organization access tokens on api_tokens and the token actor of audit_events),
     // 0041_identity_sso_username (sso_username column, index, and length check on identities),
-    // 0042_analysis_not_scanned (0.21, the committed files a scan left out, on analyses).
-    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(43);
+    // 0042_analysis_not_scanned (0.21, the committed files a scan left out, on analyses),
+    // 0043_malicious_packages (0.22, the malware list and the publication dates of packages,
+    // approved 2026-12-28).
+    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(44);
     expect(await readinessCheck(t.db, MIGRATIONS_DIR)()).toBe(false);
     await runMigrations(t.pool, MIGRATIONS_DIR);
     expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(0);
@@ -351,6 +353,8 @@ describe('runMigrations / pendingMigrations', () => {
       'project_fix_settings', // 0033_fix_mrs
       'project_jira_settings', // 0032_jira
       'matched_packages', // 0021_vulndb
+      'malicious_packages', // 0043_malicious_packages
+      'package_publications', // 0043_malicious_packages
       'target_vulnerabilities', // 0021_vulndb
       'vulnerability_decisions', // 0022_vulnerability_decisions
       'vulnerability_alert_items', // 0024_vulnerability_alerts

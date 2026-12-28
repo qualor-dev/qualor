@@ -1,5 +1,6 @@
 import { compareVersions } from '@qualor/shared/fix';
 import { MALWARE_ECOSYSTEMS, type MalwareType } from './ecosystems';
+import { compareFreeForm } from './free-form';
 
 /** The versions of a package that a record is about. */
 export interface AffectedVersions {
@@ -26,7 +27,7 @@ function compare(type: MalwareType, a: string, b: string): number | null {
   const { versions, freeForm } = { freeForm: false, ...MALWARE_ECOSYSTEMS[type] };
   const inOrder = compareVersions(versions, a, b);
   if (inOrder !== null || !freeForm) return inOrder;
-  return compareVersions('maven', a.replace(/^v/i, ''), b.replace(/^v/i, ''));
+  return compareFreeForm(a, b);
 }
 
 /** Whether a record is about this version. A version without an order is in no bounded range. */

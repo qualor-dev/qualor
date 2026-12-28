@@ -5,7 +5,7 @@ interface Ecosystem {
   /** The ecosystem's name in OSV's files. */
   readonly osv: string;
   readonly versions: VersionScheme;
-  /** Versions need not be SemVer here (`1.2.3.4`, `2.0.0.rc1`): Maven's order takes any. */
+  /** Versions need not be SemVer here: `1.2.3.4`, `2.0.0.rc1` (free-form.ts). */
   readonly freeForm?: true;
 }
 

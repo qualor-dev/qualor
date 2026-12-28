@@ -168,4 +168,6 @@ export const LOCKS = {
   boardsSchedule: 7_310_043,
   /** `pg_advisory_xact_lock(key)`: one writer of the `cleanup` settings row at a time (issue #38). */
   cleanupSettings: 7_310_044,
+  /** `pg_advisory_xact_lock(key)`: one writer of the malicious packages and their state at a time. */
+  maliciousPackages: 7_310_045,
 } as const;
