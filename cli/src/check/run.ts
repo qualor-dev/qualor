@@ -27,6 +27,7 @@ import {
   type RuleMeta,
   type Severity,
 } from '@qualor/shared';
+import { checkArchitecture } from '../architecture/capture';
 import { isInside, staysInside, within } from '../analyzers/binary';
 import { readPlainFile } from '../analyzers/checked-copy';
 import {
@@ -55,6 +56,7 @@ import { CliError, EXIT, type ExitCode } from '../errors';
 import { GUARD_RULES } from '../guard/findings';
 import { GUARD_MAX_FILE_BYTES, type GuardChange } from '../guard/types';
 import { VERSION } from '../index';
+import { createGit } from '../git/git';
 import type { CliIO } from '../io';
 import type { Logger } from '../log';
 import { copyIntoMirror } from '../lsp/mirror';
@@ -1073,6 +1075,17 @@ async function runDefaultBatch(
     if (sonar.capture !== null) rootCaptures.push(sonar.capture);
     else if (sonar.skipped !== undefined) skipped.push(sonar.skipped);
   }
+
+  const architecture = await checkArchitecture({
+    architecture: settings.config.architecture,
+    root: diff.root,
+    git: createGit(diff.root, env),
+    files: scopeFiles,
+    untracked: true,
+    log,
+    signal,
+  });
+  if (architecture !== undefined) rootCaptures.push(architecture);
 
   const injectedGitleaks = injected?.find((a) => a.id === 'gitleaks');
   const gitleaksExpected =

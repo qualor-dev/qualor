@@ -10,6 +10,7 @@ import {
   type QualorConfig,
   type Report,
 } from '@qualor/shared';
+import { architectureCapture, importFilter } from '../architecture/capture';
 import { resolveBinary, type ResolveBinaryOptions } from '../analyzers/binary';
 import { loadExternalSarif } from '../analyzers/external';
 import { fileLines, normalizeCaptures } from '../analyzers/normalize';
@@ -392,6 +393,7 @@ async function analyzeDiscoveredFiles(
       warnings,
       log,
       collectUnits: duplicationFilter(config),
+      collectImports: importFilter(config.architecture),
     });
   } finally {
     if (deps.parsers === undefined) parsers.delete();
@@ -559,6 +561,14 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
   // The scan's scope: a finding (and a lockfile of the licence pass) elsewhere is left out.
   const knownPaths = new Set(files.map((f) => f.path));
   const analyzers = await analyzersWithTools(inputs, files);
+  const architecture = await architectureCapture({
+    architecture: config.architecture,
+    root,
+    git,
+    files: analyzed,
+    untracked: false,
+    log,
+  });
   const captures = [
     ...(await runAnalyzers(analyzers, {
       root,
@@ -570,6 +580,7 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
       trivyDatabaseDir: inputs.vulnerabilityDb?.dir ?? null,
       trivyCacheSkipDir: cacheDir,
     })),
+    ...(architecture === undefined ? [] : [architecture]),
     ...external,
   ];
   const leftOut = await findNotScanned({

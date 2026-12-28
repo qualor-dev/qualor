@@ -112,8 +112,19 @@ function goImport(node: Node): Found[] {
   return at === null ? [] : [{ specifier: at.text.slice(1, -1), at }];
 }
 
-/** The imports of a file, one list for each statement; undefined = a language without support. */
-function statements(root: Node, grammar: GrammarId): Found[][] | undefined {
+/** The languages whose imports are read. */
+export const IMPORT_GRAMMARS: ReadonlySet<GrammarId> = new Set<GrammarId>([
+  'typescript',
+  'tsx',
+  'javascript',
+  'python',
+  'java',
+  'csharp',
+  'go',
+]);
+
+/** The imports of a file, one list for each statement. */
+function statements(root: Node, grammar: GrammarId): Found[][] {
   switch (grammar) {
     case 'typescript':
     case 'tsx':
@@ -128,7 +139,7 @@ function statements(root: Node, grammar: GrammarId): Found[][] | undefined {
     case 'go':
       return descendants(root, 'import_spec').map(goImport);
     default:
-      return undefined;
+      return [];
   }
 }
 
@@ -137,7 +148,7 @@ function statements(root: Node, grammar: GrammarId): Found[][] | undefined {
  * a computed target, reflection and a fully qualified name in the code are not seen.
  */
 export function collectImports(root: Node, grammar: GrammarId): ImportRef[] {
-  return (statements(root, grammar) ?? [])
+  return statements(root, grammar)
     .filter((found) => found.length > 0)
     .flatMap((found, statement) =>
       found.map(({ specifier, name, at }) => ({

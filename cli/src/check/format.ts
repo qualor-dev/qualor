@@ -1,3 +1,4 @@
+import { ARCHITECTURE_ENGINE } from '@qualor/shared';
 import { EXIT, type ExitCode } from '../errors';
 import { GUARD_RULES } from '../guard/findings';
 import { maskSecrets, prepareSecrets, redactLongText } from '../review/redact';
@@ -11,6 +12,9 @@ export type FormatSecretsInput =
 
 const GUARD_ACTION =
   'Do not skip tests, add suppression comments, or narrow analysis config to pass checks. Fix the underlying failure or leave it for a human to review.';
+
+const ARCHITECTURE_ACTION =
+  'Move the code to the layer it belongs to, or put an interface into a layer that is allowed and implement it in the other layer. Do not change the rules in qualor.yml to pass.';
 
 const GITLEAKS_ACTION =
   'Remove the secret from source code, rotate or revoke it if exposed, and load credentials from environment variables or a secret store.';
@@ -115,6 +119,7 @@ function redactFinding(f: CheckFinding, policy: SecretPolicy): CheckFinding {
 function remediationAction(f: CheckFinding): string {
   if (f.action !== undefined && f.action.trim() !== '') return f.action.trim();
   if (f.engine === 'guard') return GUARD_ACTION;
+  if (f.engine === ARCHITECTURE_ENGINE) return ARCHITECTURE_ACTION;
   if (f.engine === 'gitleaks') return GITLEAKS_ACTION;
   for (const [cweId, hint] of CWE_ACTIONS) {
     if (f.cwe.includes(cweId)) return hint;

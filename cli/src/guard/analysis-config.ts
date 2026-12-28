@@ -1,6 +1,11 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { compareCodeUnits, type QualorConfig, type ReportFinding } from '@qualor/shared';
+import {
+  compareCodeUnits,
+  type ArchitectureConfig,
+  type QualorConfig,
+  type ReportFinding,
+} from '@qualor/shared';
 import ignore from 'ignore';
 import { FLAT_CONFIGS, isLegacyConfig, LEGACY_CONFIGS, readsEslintrc } from '../analyzers/eslint';
 import { DETEKT_CONFIG_CANDIDATES } from '../analyzers/detekt-config';
@@ -289,6 +294,103 @@ function gateNoLongerWaited(base: QualorConfig, head: QualorConfig): KeyStatemen
   return [];
 }
 
+/** The rules of the merge base's layers that allow more, or are gone while the layer is not. */
+function looserRules(before: ArchitectureConfig, after: ArchitectureConfig): KeyStatement[] {
+  const found: KeyStatement[] = [];
+  const rules = new Map(Object.entries(after.rules));
+  for (const [layer, allowed] of Object.entries(before.rules)) {
+    const now = rules.get(layer);
+    if (now !== undefined) {
+      const added = gained([...allowed, layer], now);
+      if (added.length === 0) continue;
+      found.push({
+        key: `architecture.rules.${layer}`,
+        text: `lets ${bt(layer)} depend on ${listed(added, bt)}`,
+        names: added.map((name) => `architecture.rules.${layer}+=${name}`),
+      });
+    } else if (Object.hasOwn(after.layers, layer)) {
+      found.push({
+        key: 'architecture.rules',
+        text: `no longer checks what ${bt(layer)} depends on`,
+        names: [`architecture.rules-=${layer}`],
+      });
+    }
+  }
+  return found;
+}
+
+/** Layers that are gone or hold other files. */
+function otherLayerFiles(before: ArchitectureConfig, after: ArchitectureConfig): KeyStatement[] {
+  const found: KeyStatement[] = [];
+  const layers = new Map(Object.entries(after.layers));
+  for (const [layer, globs] of Object.entries(before.layers)) {
+    const now = layers.get(layer);
+    if (now === undefined) {
+      found.push({
+        key: 'architecture.layers',
+        text: `removes the layer ${bt(layer)}`,
+        names: [`architecture.layers-=${layer}`],
+      });
+      continue;
+    }
+    const key = `architecture.layers.${layer}`;
+    const names = [
+      ...gained(globs, now).map((glob) => `${key}+=${glob}`),
+      ...lost(globs, now).map((glob) => `${key}-=${glob}`),
+    ];
+    if (names.length > 0) {
+      found.push({ key, text: `changes which files are in the layer ${bt(layer)}`, names });
+    }
+  }
+  return found;
+}
+
+/** A file is in the first layer that matches it, so an earlier layer takes files from the others. */
+function otherLayerOrder(before: ArchitectureConfig, after: ArchitectureConfig): KeyStatement[] {
+  const old = Object.keys(before.layers);
+  const now = Object.keys(after.layers);
+  const kept = now.filter((layer) => old.includes(layer));
+  const found: KeyStatement[] = [];
+  now.forEach((layer, i) => {
+    const next = now.slice(i + 1).find((other) => old.includes(other));
+    if (old.includes(layer) || next === undefined) return;
+    found.push({
+      key: `architecture.layers.${layer}`,
+      text: `adds the layer ${bt(layer)} before ${bt(next)}`,
+      names: [`architecture.layers.${layer}<${next}`],
+    });
+  });
+  if (
+    !isDeepStrictEqual(
+      kept,
+      old.filter((layer) => kept.includes(layer)),
+    )
+  ) {
+    found.push({
+      key: 'architecture.layers',
+      text: 'changes the order of the layers',
+      names: [`architecture.layers=${kept.join(',')}`],
+    });
+  }
+  return found;
+}
+
+/** Architecture rules that check less than at the merge base, or may. */
+function weakerArchitecture(base: QualorConfig, head: QualorConfig): KeyStatement[] {
+  const before = base.architecture;
+  const after = head.architecture;
+  if (before === undefined || Object.keys(before.rules).length === 0) return [];
+  if (after === undefined) {
+    const text = 'removes the architecture rules';
+    return [{ key: 'architecture', text, names: ['architecture-='] }];
+  }
+  return [
+    ...looserRules(before, after),
+    ...otherLayerFiles(before, after),
+    ...otherLayerOrder(before, after),
+  ];
+}
+
 /** The narrowings of qualor.yml that need no file list, in the order the message states them. */
 const NARROWINGS: readonly ((base: QualorConfig, head: QualorConfig) => KeyStatement[])[] = [
   switchedOffAnalyzers,
@@ -299,6 +401,7 @@ const NARROWINGS: readonly ((base: QualorConfig, head: QualorConfig) => KeyState
   testsChanged,
   coverageReportsDropped,
   gateNoLongerWaited,
+  weakerArchitecture,
 ];
 
 /** The edits of an analyzer's configuration in qualor.yml: its `configFile`, and ESLint's `args`. */

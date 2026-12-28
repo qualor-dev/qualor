@@ -1,4 +1,5 @@
 import type { QualorConfig } from '@qualor/shared';
+import { collectImports, type ImportRef } from '../architecture/imports';
 import { globMatcher, MAX_ANALYZED_BYTES, type ScopeFile } from '../discovery/discover';
 import { readSource, type SourceText } from '../discovery/source';
 import type { DuplicationInput } from '../duplication/detect';
@@ -22,6 +23,8 @@ export interface AnalyzedFile extends ReportedFile {
   file: ScopeFile;
   /** Duplication units; present only for files that `collectUnits` selected. */
   units?: LineUnit[];
+  /** Import statements; present only for files that `collectImports` selected. */
+  imports?: ImportRef[];
 }
 
 export interface AnalyzeOptions {
@@ -30,6 +33,8 @@ export interface AnalyzeOptions {
   log: Logger;
   parseTimeoutMs?: number;
   collectUnits?: (file: ScopeFile) => boolean;
+  /** The files whose imports the architecture rules check. */
+  collectImports?: (file: ScopeFile) => boolean;
 }
 
 /** report-format §8: main files only, minus `duplication.exclude`; nothing when disabled. */
@@ -93,6 +98,9 @@ export function analyzeFiles(files: readonly ScopeFile[], o: AnalyzeOptions): An
       }
       analyzed.metrics = computeMetrics(tree.rootNode, family);
       if (o.collectUnits?.(file) === true) analyzed.units = lineUnits(tree.rootNode, family);
+      if (o.collectImports?.(file) === true) {
+        analyzed.imports = collectImports(tree.rootNode, file.grammar);
+      }
     } finally {
       tree.delete();
     }
