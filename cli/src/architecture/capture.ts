@@ -1,4 +1,5 @@
 import type { QualorConfig } from '@qualor/shared';
+import { logDuration } from '../analyzers/runner';
 import type { SarifCapture } from '../analyzers/types';
 import { MAX_ANALYZED_BYTES, type ScopeFile } from '../discovery/discover';
 import { readSource } from '../discovery/source';
@@ -52,7 +53,7 @@ export async function architectureCapture(
     untracked: o.untracked,
     log: o.log,
   });
-  return runArchitecturePass({
+  const capture = runArchitecturePass({
     architecture: o.architecture,
     files: o.files.flatMap(({ file, imports }) =>
       imports === undefined || file.grammar === null
@@ -62,6 +63,9 @@ export async function architectureCapture(
     tree: repositoryTree(o.root, files),
     log: o.log,
   });
+  logDuration(capture, o.log);
+  if (capture.status === 'failed') o.log.warn(`architecture: ${capture.reason ?? 'failed'}`);
+  return capture;
 }
 
 function parseImports(file: ScopeFile, parsers: Parsers): ImportRef[] {

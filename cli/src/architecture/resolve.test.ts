@@ -227,7 +227,6 @@ describe('Python', () => {
     ['shop.infra.db', undefined, 'src/shop/infra/db.py'],
     ['shop.infra', 'db', 'src/shop/infra/db.py'],
     ['shop.infra', undefined, 'src/shop/infra/__init__.py'],
-    ['shop.infra.sql', undefined, 'src/shop/infra/sql/query.py'],
     ['shop.infra.sql', 'query', 'src/shop/infra/sql/query.py'],
   ])('resolves %s import %s', (specifier, name, target) => {
     expect(resolve(from, 'python', specifier, name)).toEqual([target]);
@@ -237,6 +236,13 @@ describe('Python', () => {
     expect(resolve(from, 'python', 'os')).toEqual([]);
     expect(resolve(from, 'python', 'sqlalchemy.orm', 'Session')).toEqual([]);
     expect(resolve(from, 'python', '.....far', 'x')).toEqual([]);
+  });
+
+  it('does not take a folder without modules of that name for a library', () => {
+    const at = resolverOf(empty('app/main.py', 'kafka/setup_topics.py', 'kafka/docker/x.py'));
+    expect(at('app/main.py', 'python', 'kafka')).toEqual([]);
+    expect(at('app/main.py', 'python', 'kafka', 'KafkaConsumer')).toEqual([]);
+    expect(at('app/main.py', 'python', 'kafka', 'setup_topics')).toEqual(['kafka/setup_topics.py']);
   });
 
   it('does not take a module beside the importing one for an absolute import', () => {
@@ -263,15 +269,15 @@ describe('Python', () => {
 });
 
 describe('Java', () => {
-  const resolve = resolverOf(
-    empty(
+  const resolve = resolverOf({
+    ...empty(
       'core/src/main/java/com/acme/domain/Order.java',
       'core/src/main/java/com/acme/infra/Db.java',
-      'core/src/main/java/com/acme/infra/Pool.java',
-      'core/src/main/kotlin/com/acme/infra/Kt.kt',
       'core/src/main/java/com/acme/App.java',
     ),
-  );
+    'core/src/main/java/com/acme/infra/Pool.java': 'public class Pool {}\nfinal class Helper {}\n',
+    'core/src/main/kotlin/com/acme/infra/Kt.kt': 'data class Row(val id: Int)\nobject Registry\n',
+  });
   const from = 'core/src/main/java/com/acme/domain/Order.java';
   const db = 'core/src/main/java/com/acme/infra/Db.java';
   const pool = 'core/src/main/java/com/acme/infra/Pool.java';
@@ -283,8 +289,13 @@ describe('Java', () => {
     ['com.acme.infra.Db.open', [db]],
     ['com.acme.infra.Db.*', [db]],
     ['com.acme.infra.*', [db, pool, kt]],
-    // A type with another file's name, or written in Kotlin: its package.
-    ['com.acme.infra.Helper', [db, pool, kt]],
+    // A type in a file with another name, also in Kotlin.
+    ['com.acme.infra.Helper', [pool]],
+    ['com.acme.infra.Helper.create', [pool]],
+    ['com.acme.infra.Row', [kt]],
+    ['com.acme.infra.Registry', [kt]],
+    // A library with a package of the same name: the type is not here.
+    ['com.acme.infra.Session', []],
     ['java.util.List', []],
     ['com.acme.shared.Money', []],
     ['com.acme.shared.*', []],
@@ -307,6 +318,9 @@ describe('C#', () => {
     'src/Infra/Db.cs': '\uFEFFnamespace Acme.Infra\n{\n  public static class Db {}\n}\n',
     'src/Infra/Pool.cs':
       'using System;\r\nnamespace Acme.Infra;\r\npublic record struct Pool(int N);\r\n',
+    // .NET projects put their own extension methods into the platform's namespaces.
+    'src/Infra/Extensions.cs':
+      'namespace Microsoft.Extensions.DependencyInjection;\npublic static class InfraExtensions {}\n',
     'src/App.cs': '// namespace Acme.Fake;\nnamespace Acme;\nclass App {}\n',
   });
   const from = 'src/Domain/Order.cs';
@@ -321,6 +335,8 @@ describe('C#', () => {
     // Another package of the same company: `Acme` is here, `Acme.Shared` is not.
     ['Acme.Shared', []],
     ['System.Collections.Generic.List', []],
+    ['Microsoft.Extensions.DependencyInjection', []],
+    ['Microsoft.Extensions.DependencyInjection.InfraExtensions', ['src/Infra/Extensions.cs']],
   ])('resolves %s', (specifier, targets) => {
     expect(resolve(from, 'csharp', specifier)).toEqual(targets);
   });

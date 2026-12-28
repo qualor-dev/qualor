@@ -852,7 +852,7 @@ function sarifResultCount(sarif: unknown): number {
  * One info line for an analyzer that ran to the end, with the duration the report records.
  * Skipped, failed and timed-out analyzers already have their own line.
  */
-function logDuration(c: SarifCapture, log: Logger): void {
+export function logDuration(c: SarifCapture, log: Logger): void {
   if (c.status !== 'ok') return;
   const seconds = (Math.max(0, Math.round(c.durationMs)) / 1000).toFixed(1);
   log.info(`${c.engineId}: ${seconds} s, ${sarifResultCount(c.sarif)} findings`);

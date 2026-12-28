@@ -8,15 +8,15 @@ const inside = (dir: string, name: string) => (dir === '' ? name : `${dir}/${nam
 
 const isPackage = (tree: SourceTree, dir: string) => tree.has(inside(dir, '__init__.py'));
 
-/** A module: `a/b.py`, the package `a/b/__init__.py`, or the files of a folder without one. */
+/**
+ * A module: `a/b.py` or the package `a/b/__init__.py`. A folder without that file is none: an
+ * installed library of the same name goes before it, so `kafka/` with scripts is not `kafka`.
+ */
 function moduleFiles(tree: SourceTree, path: string): readonly string[] {
-  if (path !== '') {
-    const file = EXTENSIONS.map((e) => path + e).find((p) => tree.has(p));
-    if (file !== undefined) return [file];
-  }
-  const init = EXTENSIONS.map((e) => inside(path, `__init__${e}`)).find((p) => tree.has(p));
-  if (init !== undefined) return [init];
-  return tree.filesIn(path).filter((p) => EXTENSIONS.some((e) => p.endsWith(e)));
+  const files = path === '' ? [] : EXTENSIONS.map((e) => path + e);
+  const inits = EXTENSIONS.map((e) => inside(path, `__init__${e}`));
+  const found = [...files, ...inits].find((file) => tree.has(file));
+  return found === undefined ? [] : [found];
 }
 
 /** `from module import name`: the module `name` inside it, or the module that defines `name`. */

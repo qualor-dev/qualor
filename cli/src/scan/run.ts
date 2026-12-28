@@ -569,6 +569,7 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
     untracked: false,
     log,
   });
+  for (const warning of architecture?.warnings ?? []) log.warn(warning.message);
   const captures = [
     ...(await runAnalyzers(analyzers, {
       root,

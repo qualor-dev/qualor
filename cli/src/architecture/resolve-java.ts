@@ -1,3 +1,4 @@
+import { declaresType } from './declared';
 import { nameOf, type SourceTree } from './tree';
 
 const inPackage = /\.(?:java|kt)$/;
@@ -43,9 +44,13 @@ export function createJavaResolver(tree: SourceTree) {
     }
     const files = typeFiles(parts);
     if (files.length > 0) return files;
-    // A type without a file of its name (Kotlin, a second class in a file): its package, which
-    // ends before the first capital letter.
-    const type = parts.findIndex((part) => /^\p{Lu}/u.test(part));
-    return type > 0 ? packageFiles(parts.slice(0, type)) : [];
+    // A type without a file of its name (Kotlin, a second class in a file) is the first name with
+    // a capital letter. Its package can also be a library's, so a file has to declare it.
+    const at = parts.findIndex((part) => /^\p{Lu}/u.test(part));
+    const type = parts[at];
+    if (type === undefined) return [];
+    return packageFiles(parts.slice(0, at)).filter((path) =>
+      declaresType(tree.read(path) ?? '', type),
+    );
   };
 }

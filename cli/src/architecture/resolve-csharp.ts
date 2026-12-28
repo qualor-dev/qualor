@@ -1,12 +1,13 @@
+import { declaresType } from './declared';
 import type { SourceTree } from './tree';
 
 const NAMESPACE = /^\uFEFF?[ \t]*namespace\s+(@?[\p{L}_][\p{L}\p{N}_.@]*)\s*[;{]/gmu;
 
-const declares = (text: string, type: string) =>
-  /^@?[\p{L}\p{N}_]+$/u.test(type) &&
-  new RegExp(`\\b(?:class|struct|record|interface|enum|delegate\\s+\\S+)\\s+${type}\\b`, 'u').test(
-    text,
-  );
+/**
+ * The platform's namespaces. Projects declare extension methods in them, as .NET advises for
+ * `Microsoft.Extensions.DependencyInjection`, and importing one still means the platform.
+ */
+const PLATFORM = /^(?:System|Microsoft)(?:\.|$)/;
 
 export function createCsharpResolver(tree: SourceTree) {
   /** The files of each namespace. A folder says nothing about it, so every file is read once. */
@@ -31,13 +32,13 @@ export function createCsharpResolver(tree: SourceTree) {
   return (specifier: string): readonly string[] => {
     const known = index();
     const files = known.get(specifier);
-    if (files !== undefined) return files;
+    if (files !== undefined) return PLATFORM.test(specifier) ? [] : files;
     // `using static A.B.Type` and `using X = A.B.Type`: the files of A.B that declare Type.
     const parts = specifier.split('.');
     for (let count = parts.length - 1; count > 0; count--) {
       const type = parts[count] ?? '';
       const found = (known.get(parts.slice(0, count).join('.')) ?? []).filter((path) =>
-        declares(tree.read(path) ?? '', type),
+        declaresType(tree.read(path) ?? '', type),
       );
       if (found.length > 0) return found;
     }
