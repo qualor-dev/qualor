@@ -419,10 +419,20 @@ describe('architecture rules (0.22)', () => {
   it('refuses no layers, an empty glob, an empty list and more than 100 layers', () => {
     const pathsOf = (layers: unknown) => issuesOf({ layers }).map((i) => i.path);
     expect(pathsOf({})).toEqual(['architecture.layers']);
-    expect(pathsOf({ a: '' })).toEqual(['architecture.layers.a']);
+    expect(pathsOf({ a: '' })).toEqual(['architecture.layers.a.0']);
     expect(pathsOf({ a: [] })).toEqual(['architecture.layers.a']);
     const many = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`l${i}`, 'a/**']));
     expect(pathsOf(many)).toEqual(['architecture.layers']);
+  });
+
+  it('refuses a negated glob, which would match every other file', () => {
+    expect(issuesOf({ layers: { app: ['src/**', '!src/gen/**'] } })).toEqual([
+      {
+        path: 'architecture.layers.app.1',
+        message: 'a layer cannot leave files out with "!": list them in a layer before this one',
+      },
+    ]);
+    expect(issuesOf({ layers: { app: '!(test)/**' } })).toEqual([]);
   });
 
   it('keeps the engine id for the scanner', () => {

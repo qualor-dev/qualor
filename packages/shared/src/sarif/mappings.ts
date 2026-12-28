@@ -508,7 +508,13 @@ const clangTidy: EngineMapping = {
   severity: (result, r) => clangTidyMeta(result.ruleId ?? r?.id ?? '').severity,
 };
 
+/** The architecture rules (0.22): the CLI writes this SARIF itself, with one rule. */
+const architecture: EngineMapping = {
+  rule: () => ({ quality: 'maintainability', defaultSeverity: 'medium', kind: 'issue' }),
+};
+
 export const ENGINE_MAPPINGS = {
+  architecture,
   eslint,
   pmd,
   spotbugs,

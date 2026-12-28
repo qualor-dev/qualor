@@ -1,6 +1,7 @@
 /** The files of the repository, as the import resolvers look them up. Paths are `/`-separated. */
 export interface SourceTree {
   has(path: string): boolean;
+  paths(): Iterable<string>;
   /** The files directly in a folder (`''` = the root). */
   filesIn(dir: string): readonly string[];
   /** The folders that hold a file directly. */
@@ -62,6 +63,7 @@ export function createSourceTree(
   const byName = group(list, nameOf);
   return {
     has: (path) => all.has(path),
+    paths: () => list,
     filesIn: (dir) => byFolder.get(dir) ?? [],
     folders: () => byFolder.keys(),
     named: (name) => byName.get(name) ?? [],

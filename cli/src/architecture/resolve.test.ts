@@ -149,6 +149,42 @@ describe('JavaScript and TypeScript', () => {
     expect(odd(from, 'typescript', '@/x')).toEqual([]);
   });
 
+  it('reads each configuration once, however often others extend it', () => {
+    // Every file extends all the others: following each chain would take 12! steps.
+    const names = Array.from({ length: 12 }, (_, i) => `c${i}.json`);
+    const configs = Object.fromEntries(
+      names.map((name) => [
+        name,
+        JSON.stringify({ extends: names.filter((n) => n !== name).map((n) => `./${n}`) }),
+      ]),
+    );
+    const texts: Record<string, string> = {
+      ...files,
+      ...configs,
+      'tsconfig.json': JSON.stringify({ extends: names.map((n) => `./${n}`) }),
+    };
+    let reads = 0;
+    const resolve = createResolver(
+      createSourceTree(Object.keys(texts), (path) => {
+        reads += 1;
+        return texts[path];
+      }),
+    );
+    const ref = { specifier: '@/x', statement: 0, line: 1, column: 1, endLine: 1, endColumn: 2 };
+    expect(resolve(from, 'typescript', ref)).toEqual([]);
+    expect(reads).toBeLessThan(40);
+  });
+
+  it('takes paths from the last file of extends that has them', () => {
+    const at = resolverOf({
+      ...files,
+      'a.json': '{ "compilerOptions": { "paths": { "@/*": ["./src/infra/*"] } } }',
+      'b.json': '{ "compilerOptions": { "strict": true } }',
+      'tsconfig.json': '{ "extends": ["./a.json", "./b.json"] }',
+    });
+    expect(at(from, 'typescript', '@/db')).toEqual(['src/infra/db.ts']);
+  });
+
   it('finds the packages of the repository by their name', () => {
     const at = resolverOf({
       ...empty('apps/web/src/a.ts', 'packages/db/src/index.ts', 'packages/db/src/sql.ts'),
@@ -316,6 +352,13 @@ describe('Go', () => {
   ])('resolves %s', (specifier, targets) => {
     expect(resolve('domain/order.go', 'go', specifier)).toEqual(targets);
   });
+});
+
+it('reads a go.mod of blank lines in linear time', () => {
+  const at = resolverOf({ 'go.mod': '\n'.repeat(1_000_000), 'a.go': '' });
+  const started = performance.now();
+  expect(at('a.go', 'go', 'github.com/acme/app')).toEqual([]);
+  expect(performance.now() - started).toBeLessThan(2_000);
 });
 
 it('resolves nothing for a language without support', () => {

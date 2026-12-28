@@ -422,7 +422,13 @@ const LAYER_NAME = /^[A-Za-z][\w.-]{0,63}$/;
 const MAX_LAYERS = 100;
 const MAX_LAYER_GLOBS = 100;
 
-const layerGlob = z.string().min(1).max(1_024);
+const layerGlob = z
+  .string()
+  .min(1)
+  .max(1_024)
+  .refine((glob) => !glob.startsWith('!') || glob.startsWith('!('), {
+    message: 'a layer cannot leave files out with "!": list them in a layer before this one',
+  });
 
 /**
  * The architecture rules (0.22): which files make up a layer, and which layers a layer may depend
@@ -433,10 +439,10 @@ const architecture = z
     layers: z
       .record(
         z.string().regex(LAYER_NAME),
-        z.union([
-          layerGlob.transform((glob) => [glob]),
+        z.preprocess(
+          (value) => (typeof value === 'string' ? [value] : value),
           z.array(layerGlob).min(1).max(MAX_LAYER_GLOBS),
-        ]),
+        ),
         {
           error: (issue) =>
             issue.code === 'invalid_key'

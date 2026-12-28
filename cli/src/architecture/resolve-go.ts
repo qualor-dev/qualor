@@ -1,6 +1,7 @@
 import { dirOf, joinPath, type SourceTree } from './tree';
 
-const MODULE = /^\s*module\s+"?([^\s"]+)"?/m;
+// Spaces and tabs only: `\s` would run through blank lines again from each of them.
+const MODULE = /^[ \t]*module[ \t]+"?([^\s"]+)/m;
 
 export function createGoResolver(tree: SourceTree) {
   /** The repository's modules, the longest path first: a module can lie inside another. */

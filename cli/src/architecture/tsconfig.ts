@@ -11,8 +11,8 @@ export interface PathAliases {
 }
 
 const CONFIG_NAMES = ['tsconfig.json', 'jsconfig.json'] as const;
-/** Configurations that extend each other, or very long chains, end here. */
-const MAX_CHAIN = 16;
+/** The most configurations one folder's own can lead to. */
+const MAX_CONFIGS = 64;
 
 /** Only what is read here; a value of another shape counts as not set. */
 const tsconfigSchema = z.object({
@@ -58,29 +58,48 @@ function configFile(tree: SourceTree, dir: string, name: string): string | undef
 const inDir = (dir: string, target: string) =>
   joinPath(dir, target.replace(/^\$\{configDir\}\/?/, './'));
 
-/** The aliases a configuration has, its own before those of the files it extends. */
-function aliasesOf(tree: SourceTree, path: string, depth = 0): PathAliases | undefined {
-  const config = depth < MAX_CHAIN ? readTsconfig(tree, path) : undefined;
-  if (config === undefined) return undefined;
-  const dir = dirOf(path);
-  // The last file of `extends` wins, as in TypeScript.
-  const parent = (config.extends ?? [])
-    .toReversed()
-    .map((name) => configFile(tree, dir, name))
-    .filter((file) => file !== undefined)
-    .map((file) => aliasesOf(tree, file, depth + 1))
-    .find((aliases) => aliases !== undefined);
-  const { baseUrl: ownBase, paths: ownPaths } = config.compilerOptions ?? {};
-  const baseUrl = ownBase === undefined ? parent?.baseUrl : inDir(dir, ownBase);
-  if (ownPaths === undefined) {
-    return { pathsDir: parent?.pathsDir ?? dir, paths: parent?.paths ?? new Map(), baseUrl };
-  }
-  const paths = new Map<string, readonly string[]>();
-  for (const [pattern, targets] of Object.entries(ownPaths)) {
+/** What a configuration sets: its own values before those of the files it extends. */
+interface Settings {
+  baseUrl?: string;
+  paths?: { dir: string; map: ReadonlyMap<string, readonly string[]> };
+}
+
+function ownPaths(raw: Readonly<Record<string, unknown>>): Map<string, readonly string[]> {
+  const map = new Map<string, readonly string[]>();
+  for (const [pattern, targets] of Object.entries(raw)) {
     const list = stringLists.safeParse(targets);
-    if (list.success) paths.set(pattern, list.data);
+    if (list.success) map.set(pattern, list.data);
   }
-  return { pathsDir: baseUrl ?? dir, paths, baseUrl };
+  return map;
+}
+
+/**
+ * Reads a configuration and the ones it extends. `read` keeps what each file gave, so a file
+ * that several others extend is read once; a file that extends itself in the end gives nothing.
+ */
+function settingsOf(tree: SourceTree, path: string, read: Map<string, Settings>): Settings {
+  const known = read.get(path);
+  if (known !== undefined) return known;
+  const settings: Settings = {};
+  read.set(path, settings);
+  const config = read.size > MAX_CONFIGS ? undefined : readTsconfig(tree, path);
+  if (config === undefined) return settings;
+  const dir = dirOf(path);
+  // Each file of `extends` overrides the ones before it, as in TypeScript.
+  for (const name of config.extends ?? []) {
+    const file = configFile(tree, dir, name);
+    if (file !== undefined) Object.assign(settings, settingsOf(tree, file, read));
+  }
+  const { baseUrl, paths } = config.compilerOptions ?? {};
+  const base = baseUrl === undefined ? undefined : inDir(dir, baseUrl);
+  if (base !== undefined) settings.baseUrl = base;
+  if (paths !== undefined) settings.paths = { dir: settings.baseUrl ?? dir, map: ownPaths(paths) };
+  return settings;
+}
+
+function aliasesOf(tree: SourceTree, path: string, read: Map<string, Settings>): PathAliases {
+  const { baseUrl, paths } = settingsOf(tree, path, read);
+  return { pathsDir: paths?.dir ?? '', paths: paths?.map ?? new Map(), baseUrl };
 }
 
 /** The aliases of a folder's own configuration and of the ones it references. */
@@ -92,9 +111,8 @@ export function folderAliases(tree: SourceTree, dir: string): PathAliases[] {
   const referenced = (readTsconfig(tree, path)?.references ?? [])
     .map((reference) => configFile(tree, dir, reference.path))
     .filter((file) => file !== undefined);
-  return [path, ...referenced]
-    .map((file) => aliasesOf(tree, file))
-    .filter((aliases) => aliases !== undefined);
+  const read = new Map<string, Settings>();
+  return [path, ...referenced].map((file) => aliasesOf(tree, file, read));
 }
 
 /** The targets of an import under the pattern that matches it best; [] = no pattern does. */
