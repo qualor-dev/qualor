@@ -100,6 +100,10 @@ export const BUILTIN_ENGINES = [
   'ai',
   // 0.19: the CLI's test protection pass on merge requests. Reserved: no external engine may take the id.
   'guard',
+  // 0.22: the server's findings on dependencies that are known malware, and on those the public
+  // registry does not know or knows only since days. Reserved: no report engine may take the ids.
+  'malicious-packages',
+  'new-packages',
 ] as const;
 export type BuiltinEngine = (typeof BUILTIN_ENGINES)[number];
 

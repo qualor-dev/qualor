@@ -1,5 +1,6 @@
 import { gateStage } from '../gates/stage';
 import { licensePolicyStage } from '../licenses/stage';
+import { maliciousListsStage, maliciousPackagesStage } from '../malicious/stage';
 import { measuresStage } from '../measures/stage';
 import { notificationStage } from '../notifications/stage';
 import { reviewSnapshotStage } from '../review/stage';
@@ -13,16 +14,19 @@ import type { IngestionStage } from './process';
 
 /**
  * Order matters: each stage reads what earlier ones put in `ctx.state` (state.ts). The SCM stage
- * only enqueues a decoration job (scm.md §4.1). The licence policy stage adds its findings to the
- * rules stage's before tracking (6M §6). The review snapshot stage (6I-2) links a merge request's
- * snapshot to its newest analysis. The webhook stage is the last stage that may touch the
- * analysis (stages.test.ts): its payload is the analysis as ingestion stores it. Only stages that
- * write no analysis column come after it: the notification stage (mail E3), then the
- * vulnerability re-check request (0.15), last because it holds a global lock until the commit.
+ * only enqueues a decoration job (scm.md §4.1). The licence policy (6M §6) and the malicious
+ * packages (0.22) stages add their findings to the rules stage's before tracking. The review
+ * snapshot stage (6I-2) links a merge request's snapshot to its newest analysis. The webhook stage
+ * is the last stage that may touch the analysis (stages.test.ts): its payload is the analysis as
+ * ingestion stores it. Only stages that write no analysis column come after it: the notification
+ * stage (mail E3), then the requests for lists of malicious packages (0.22) and for a
+ * vulnerability re-check (0.15), last because they hold global locks until the commit, and in this
+ * order (db/locks.ts `maliciousPackages`).
  */
 export const DEFAULT_STAGES: readonly IngestionStage[] = [
   rulesStage,
   licensePolicyStage,
+  maliciousPackagesStage,
   trackingStage,
   measuresStage,
   versionLabelStage,
@@ -31,5 +35,6 @@ export const DEFAULT_STAGES: readonly IngestionStage[] = [
   reviewSnapshotStage,
   webhookStage,
   notificationStage,
+  maliciousListsStage,
   vulnerabilityRecheckStage,
 ];

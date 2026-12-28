@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { licensePolicyStage } from '../licenses/stage';
+import { maliciousListsStage, maliciousPackagesStage } from '../malicious/stage';
 import { measuresStage } from '../measures/stage';
 import { notificationStage } from '../notifications/stage';
 import { reviewSnapshotStage } from '../review/stage';
@@ -13,18 +14,20 @@ import { DEFAULT_STAGES } from './stages';
 
 describe('DEFAULT_STAGES', () => {
   it('ends with the webhook stage, then only stages that write no analysis column', () => {
-    expect(DEFAULT_STAGES.at(-3)).toBe(webhookStage);
-    expect(DEFAULT_STAGES.at(-2)).toBe(notificationStage);
+    expect(DEFAULT_STAGES.at(-4)).toBe(webhookStage);
+    expect(DEFAULT_STAGES.at(-3)).toBe(notificationStage);
+    expect(DEFAULT_STAGES.at(-2)).toBe(maliciousListsStage);
     expect(DEFAULT_STAGES.at(-1)).toBe(vulnerabilityRecheckStage);
     expect(DEFAULT_STAGES.filter((s) => s === webhookStage)).toHaveLength(1);
     expect(DEFAULT_STAGES.filter((s) => s === notificationStage)).toHaveLength(1);
   });
 
-  it('judges licences after the rules stage and before tracking (6M §6)', () => {
+  it('judges the dependencies after the rules stage and before tracking (6M §6)', () => {
     const at = DEFAULT_STAGES.indexOf(licensePolicyStage);
     expect(licensePolicyStage.name).toBe('license-policy');
     expect(DEFAULT_STAGES[at - 1]).toBe(rulesStage);
-    expect(DEFAULT_STAGES[at + 1]).toBe(trackingStage);
+    expect(DEFAULT_STAGES[at + 1]).toBe(maliciousPackagesStage);
+    expect(DEFAULT_STAGES[at + 2]).toBe(trackingStage);
   });
 
   it('takes versions from labels right after the measures stage', () => {

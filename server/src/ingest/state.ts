@@ -62,14 +62,13 @@ export type MeasureValues = Record<string, number | null>;
  */
 export interface IngestionState {
   /**
-   * Set by the rules stage: the findings that become (or match) issues. The licence policy stage
-   * appends its own.
+   * Set by the rules stage: the findings that become (or match) issues. The stages of the server's
+   * own engines append theirs (dependencies/findings.ts).
    */
   findings?: readonly AcceptedFinding[];
   /**
-   * Set by the licence policy stage when it judged the report's inventory: the server engines
-   * (rules/server-engines.ts) that ran with status ok, so tracking may close their
-   * issues that were not found again. A report's own entry for one of them never counts.
+   * Each stage of a server engine (rules/server-engines.ts) appends its engine when it judged the
+   * report's whole inventory, so tracking may close its issues that were not found again. A report's own entry for one of them never counts.
    */
   serverOkEngines?: readonly string[];
   /** Set by the measures stage. */
