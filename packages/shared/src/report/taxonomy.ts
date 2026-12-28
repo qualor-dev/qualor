@@ -100,8 +100,13 @@ export const BUILTIN_ENGINES = [
   'ai',
   // 0.19: the CLI's test protection pass on merge requests. Reserved: no external engine may take the id.
   'guard',
+  // 0.22: the CLI's check of the layers declared in qualor.yml. Reserved like the others.
+  'architecture',
 ] as const;
 export type BuiltinEngine = (typeof BUILTIN_ENGINES)[number];
+
+/** The engine of the architecture rules (`architecture` in qualor.yml). */
+export const ARCHITECTURE_ENGINE = 'architecture';
 
 export const GUARD_ENGINE = 'guard';
 export const GUARD_RULE_IDS = [
