@@ -84,14 +84,20 @@ function compareText(a: string, b: string): number {
 
 const byName = (a: Dirent, b: Dirent) => compareText(a.name, b.name);
 
+/** Whether a path is a test by the globs of `tests`. */
+export function testMatcher(config: QualorConfig): (p: string) => boolean {
+  const include = globMatcher(config.tests.include, true);
+  const exclude = globMatcher(config.tests.exclude, true);
+  return (p) => include(p) && !exclude(p);
+}
+
 /** One discovery's walk: its options, the matchers built from them, and what it found so far. */
 interface Walk {
   o: DiscoverOptions;
   leaveOut: ReadonlySet<string>;
   include: (p: string) => boolean;
   excluded: (p: string) => boolean;
-  testInclude: (p: string) => boolean;
-  testExclude: (p: string) => boolean;
+  isTest: (p: string) => boolean;
   useGitignore: boolean;
   files: ScopeFile[];
   pending: PendingDir[];
@@ -106,8 +112,7 @@ function createWalk(o: DiscoverOptions): Walk {
     leaveOut: new Set(o.leaveOut ?? []),
     include: globMatcher(config.sources.include, false), // ruling C16: no dotfiles by default
     excluded: globMatcher([...BUILTIN_EXCLUDES, ...config.sources.exclude], true),
-    testInclude: globMatcher(config.tests.include, true),
-    testExclude: globMatcher(config.tests.exclude, true),
+    isTest: testMatcher(config),
     useGitignore,
     files: [],
     pending: [{ abs: root, rel: '', layers: useGitignore ? rootIgnoreLayers(root, warnings) : [] }],
@@ -198,7 +203,7 @@ function queueDirectory(walk: Walk, next: PendingDir, name: string): void {
 }
 
 function kindOf(walk: Walk, repoPath: string): 'main' | 'test' {
-  return walk.testInclude(repoPath) && !walk.testExclude(repoPath) ? 'test' : 'main';
+  return walk.isTest(repoPath) ? 'test' : 'main';
 }
 
 /** Adds a file when it is in scope: reportable, included, not excluded or ignored, not binary. */

@@ -2,8 +2,7 @@ import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { normalizeRepoPath } from '@qualor/shared';
 import { staysInside } from '../analyzers/binary';
-import { MAX_ANALYZED_BYTES } from '../discovery/discover';
-import { readSource } from '../discovery/source';
+import { readSourceText } from '../discovery/source';
 import type { Git } from '../git/git';
 import { gitText } from '../git/git';
 import type { Logger } from '../log';
@@ -59,9 +58,7 @@ export function repositoryTree(root: string, files: Iterable<string>): SourceTre
     if (!folderInside(dirOf(file))) return undefined;
     try {
       const abs = path.join(root, file);
-      const stat = lstatSync(abs);
-      if (!stat.isFile() || stat.size > MAX_ANALYZED_BYTES) return undefined;
-      return readSource(abs).text ?? undefined;
+      return lstatSync(abs).isFile() ? (readSourceText(abs) ?? undefined) : undefined;
     } catch {
       return undefined;
     }

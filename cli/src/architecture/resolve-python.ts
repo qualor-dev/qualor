@@ -1,12 +1,25 @@
 import type { ImportRef } from './imports';
+import { PYTHON_MODULES } from './platforms';
 import { dirOf, foldersUp, joinPath, type SourceTree } from './tree';
 
 const EXTENSIONS = ['.py', '.pyi'];
 const PROJECT_FILES = ['pyproject.toml', 'setup.py', 'setup.cfg'];
+/** An application starts in a folder with one of these, also when the folder is a package. */
+const START_FILES = [...PROJECT_FILES, 'manage.py', 'requirements.txt', 'Pipfile'];
+/** Packages that every project has for itself. */
+const OWN_ONLY = new Set(['test', 'tests']);
+
+/** A folder where an absolute import is looked up. */
+interface Root {
+  readonly dir: string;
+  /** Only its packages count: a loose module there may be meant for its own project alone. */
+  readonly packagesOnly: boolean;
+}
 
 const inside = (dir: string, name: string) => (dir === '' ? name : `${dir}/${name}`);
 
-const isPackage = (tree: SourceTree, dir: string) => tree.has(inside(dir, '__init__.py'));
+const isPackage = (tree: SourceTree, dir: string) =>
+  EXTENSIONS.some((e) => tree.has(inside(dir, `__init__${e}`)));
 
 /**
  * A module: `a/b.py` or the package `a/b/__init__.py`. A folder without that file is none: an
@@ -26,20 +39,28 @@ function imported(tree: SourceTree, module: string, name: string | undefined): r
 }
 
 export function createPythonResolver(tree: SourceTree) {
-  /** The folders of the repository's Python projects, each with its `src`. */
-  let projects: string[] | undefined;
-  const withSrc = (dir: string) => [dir, inside(dir, 'src')];
+  /** The roots of every Python project of the repository, for the files of the others. */
+  let projects: Root[] | undefined;
+
+  /** The folder, unless it is a package inside a larger one, and its `src`. */
+  const rootsAt = (dir: string): Root[] => {
+    const starts = !isPackage(tree, dir) || START_FILES.some((name) => tree.has(inside(dir, name)));
+    const src = inside(dir, 'src');
+    return [
+      ...(starts ? [{ dir, packagesOnly: false }] : []),
+      { dir: src, packagesOnly: isPackage(tree, src) },
+    ];
+  };
 
   /**
-   * Where an absolute import is looked up: the folders above the file, the nearest first, then
-   * the other projects of the repository. A package's own folder is no such place: `import db`
-   * in a package means a top-level module, not the file beside it.
+   * The folders above the file, the nearest first, then the other projects of the repository. A
+   * package's own folder is no root: `import db` in a package is not the file beside it.
    */
-  const roots = (from: string): string[] => {
-    projects ??= PROJECT_FILES.flatMap((name) => tree.named(name)).map(dirOf);
-    return [...foldersUp(dirOf(from)), ...projects]
-      .flatMap(withSrc)
-      .filter((dir) => !isPackage(tree, dir));
+  const roots = (from: string): Root[] => {
+    projects ??= PROJECT_FILES.flatMap((name) => tree.named(name))
+      .flatMap((file) => rootsAt(dirOf(file)))
+      .map(({ dir }) => ({ dir, packagesOnly: true }));
+    return [...foldersUp(dirOf(from)).flatMap(rootsAt), ...projects];
   };
 
   return (from: string, ref: ImportRef): readonly string[] => {
@@ -49,8 +70,11 @@ export function createPythonResolver(tree: SourceTree) {
       const base = joinPath(dirOf(from), '../'.repeat(dots - 1));
       return base === undefined ? [] : imported(tree, joinPath(base, module) ?? '', ref.name);
     }
-    for (const root of roots(from)) {
-      const files = imported(tree, inside(root, module), ref.name);
+    const top = module.split('/', 1)[0] ?? '';
+    if (PYTHON_MODULES.has(top)) return [];
+    for (const { dir, packagesOnly } of roots(from)) {
+      if (packagesOnly && (OWN_ONLY.has(top) || !isPackage(tree, inside(dir, top)))) continue;
+      const files = imported(tree, inside(dir, module), ref.name);
       if (files.length > 0) return files;
     }
     return [];

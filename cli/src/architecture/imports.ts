@@ -7,6 +7,8 @@ export interface ImportRef {
   readonly specifier: string;
   /** Python's `from module import name`: the name, which can be a module of its own. */
   readonly name?: string;
+  /** The C# namespace a `using` is written in, which its name can start from. */
+  readonly scope?: string;
   /** The import statement this belongs to, counted from 0: Python imports several names in one. */
   readonly statement: number;
   readonly line: number;
@@ -19,6 +21,7 @@ export interface ImportRef {
 interface Found {
   readonly specifier: string;
   readonly name?: string;
+  readonly scope?: string;
   /** The node an issue points at. */
   readonly at: Node;
 }
@@ -51,7 +54,8 @@ function jsCall(node: Node): Found[] {
   const loads =
     callee?.type === 'import' || (callee?.type === 'identifier' && callee.text === 'require');
   const args = loads ? node.childForFieldName('arguments') : null;
-  const at = args?.namedChildren.find(present) ?? null;
+  // Bundlers read settings from a comment before the path: `import(/* webpackChunkName: "a" */ './a')`.
+  const at = args?.namedChildren.filter(present).find((arg) => arg.type !== 'comment') ?? null;
   const specifier = plainString(at);
   return at === null || specifier === undefined ? [] : [{ specifier, at }];
 }
@@ -101,10 +105,28 @@ function csharpName(text: string): string | undefined {
   return /^@?[\p{L}_][\p{L}\p{N}_]*(?:\.@?[\p{L}_][\p{L}\p{N}_]*)*$/u.test(name) ? name : undefined;
 }
 
-function csharpUsing(node: Node): Found[] {
-  const at = node.namedChildren.filter(present).at(-1);
-  const specifier = at === undefined ? undefined : csharpName(at.text);
-  return at === undefined || specifier === undefined ? [] : [{ specifier, at }];
+/** The namespace blocks around a node, joined: `namespace A { namespace B.C { … } }` → A.B.C. */
+function enclosingNamespace(node: Node): string {
+  const names: string[] = [];
+  for (let at = node.parent; at !== null; at = at.parent) {
+    if (at.type !== 'namespace_declaration') continue;
+    names.unshift(withoutSpace(at.childForFieldName('name')?.text ?? ''));
+  }
+  return names.join('.');
+}
+
+function csharpImports(root: Node): Found[][] {
+  // `namespace A.B;` holds for what follows it, in no node of its own.
+  const ofFile = descendants(root, 'file_scoped_namespace_declaration')[0];
+  const fileName = withoutSpace(ofFile?.childForFieldName('name')?.text ?? '');
+  return descendants(root, 'using_directive').map((node) => {
+    const at = node.namedChildren.filter(present).at(-1);
+    const specifier = at === undefined ? undefined : csharpName(at.text);
+    if (at === undefined || specifier === undefined) return [];
+    const follows = ofFile !== undefined && node.startIndex > ofFile.startIndex;
+    const scope = follows ? fileName : enclosingNamespace(node);
+    return [{ specifier, ...(scope !== '' && { scope }), at }];
+  });
 }
 
 function goImport(node: Node): Found[] {
@@ -135,7 +157,7 @@ function statements(root: Node, grammar: GrammarId): Found[][] {
     case 'java':
       return descendants(root, 'import_declaration').map(javaImport);
     case 'csharp':
-      return descendants(root, 'using_directive').map(csharpUsing);
+      return csharpImports(root);
     case 'go':
       return descendants(root, 'import_spec').map(goImport);
     default:
@@ -151,9 +173,10 @@ export function collectImports(root: Node, grammar: GrammarId): ImportRef[] {
   return statements(root, grammar)
     .filter((found) => found.length > 0)
     .flatMap((found, statement) =>
-      found.map(({ specifier, name, at }) => ({
+      found.map(({ specifier, name, scope, at }) => ({
         specifier,
         ...(name !== undefined && { name }),
+        ...(scope !== undefined && { scope }),
         statement,
         line: at.startPosition.row + 1,
         column: at.startPosition.column + 1,

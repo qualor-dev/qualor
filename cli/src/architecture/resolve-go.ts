@@ -19,6 +19,10 @@ export function createGoResolver(tree: SourceTree) {
     if (module === undefined) return [];
     const dir = joinPath(module.dir, specifier.slice(module.name.length));
     if (dir === undefined) return [];
-    return tree.filesIn(dir).filter((path) => path.endsWith('.go') && !path.endsWith('_test.go'));
+    const files = tree
+      .filesIn(dir)
+      .filter((path) => path.endsWith('.go') && !path.endsWith('_test.go'));
+    // A package of the module without files is generated code: its folder still names the layer.
+    return files.length > 0 ? files : [dir === '' ? 'generated.go' : `${dir}/generated.go`];
   };
 }

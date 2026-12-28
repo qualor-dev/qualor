@@ -10,7 +10,7 @@ import {
   type QualorConfig,
   type Report,
 } from '@qualor/shared';
-import { architectureCapture, importFilter } from '../architecture/capture';
+import { architectureCapture, importCollector, SCAN_TIME_LIMIT_MS } from '../architecture/capture';
 import { resolveBinary, type ResolveBinaryOptions } from '../analyzers/binary';
 import { loadExternalSarif } from '../analyzers/external';
 import { fileLines, normalizeCaptures } from '../analyzers/normalize';
@@ -393,7 +393,7 @@ async function analyzeDiscoveredFiles(
       warnings,
       log,
       collectUnits: duplicationFilter(config),
-      collectImports: importFilter(config.architecture),
+      collectImports: importCollector(config.architecture, log),
     });
   } finally {
     if (deps.parsers === undefined) parsers.delete();
@@ -562,11 +562,12 @@ async function buildReport(inputs: BuildReportInputs): Promise<BuiltReport> {
   const knownPaths = new Set(files.map((f) => f.path));
   const analyzers = await analyzersWithTools(inputs, files);
   const architecture = await architectureCapture({
-    architecture: config.architecture,
+    config,
     root,
     git,
     files: analyzed,
     untracked: false,
+    timeLimitMs: SCAN_TIME_LIMIT_MS,
     log,
   });
   for (const warning of architecture?.warnings ?? []) log.warn(warning.message);

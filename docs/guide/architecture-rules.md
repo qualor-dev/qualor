@@ -41,28 +41,43 @@ from your code: [Write architecture rules](./ai-prompts.md#write-architecture-ru
 | Which layer is a file in? | The first layer in the list that matches it. So a narrower layer goes first: `ports: src/domain/ports/**` before `domain: src/domain/**`. |
 | What may a layer depend on? | Itself and the layers in its rule. A layer without a rule may depend on anything. |
 | What about a file in no layer? | Its imports are not checked, and any layer may import it. |
-| What about libraries? | They are never reported. |
-| What about tests? | Test files (`tests.include`) are not checked. |
+| What about libraries? | They are in no layer, so any layer may import them. |
+| What about tests? | Test files (`tests.include`) are not checked, and a package or namespace is judged without them. |
 
 - **Layers.** Up to 100, each with one glob or a list of globs. A name starts with a letter and has
   letters, digits, `.`, `_` and `-`. A glob cannot leave files out with `!`: put them in a layer
   before this one.
-- **A folder** is written with `/**`. A layer that matches no file gives the warning
-  `ARCHITECTURE_LAYER_EMPTY`, as its rule protects nothing.
+- **A folder** is written with `/**`. A layer without files gives the warning
+  `ARCHITECTURE_LAYER_EMPTY`, as its rule protects nothing: its globs match no file, or the layers
+  before it take them all.
 - **A rule** that names a layer not in the list is a configuration error (exit code 2).
 
 ## Languages
 
 | Language | Read | How an import finds its file |
 |---|---|---|
-| JavaScript, TypeScript | `import`, `export … from`, `require('…')`, `import('…')`, also type-only imports | relative paths, `paths` and `baseUrl` of the nearest `tsconfig.json` or `jsconfig.json` (with `extends` and `references`), and the names of the repository's own packages |
-| Python | `import`, `from … import` | relative imports, then from the folders above the file, their `src`, and the repository's other projects |
-| Java | `import`, `import static`, wildcards | the package's folder and the type's file name |
+| JavaScript, TypeScript | `import`, `export … from`, `require('…')`, `import('…')`, also type-only imports | relative paths, `paths` and `baseUrl` of the nearest `tsconfig.json` or `jsconfig.json` (with `extends` and `references`), workspace packages (`workspaces`, `pnpm-workspace.yaml`) and `file:` or `link:` dependencies |
+| Python | `import`, `from … import` | relative imports, then from the folders above the file, their `src`, and the packages of the repository's other projects |
+| Java | `import`, `import static`, wildcards | the `package` line and the types of the `.java` and `.kt` files in a folder of that name |
 | C# | `using`, `using static`, aliases, `global using` | the namespaces that the repository's `.cs` files declare |
 | Go | `import` | the module path of the repository's `go.mod` files |
 
 An import can stand for several files, such as a Java package or a C# namespace. It is reported only
 when all of them are in layers that the rule does not allow.
+
+### When a library has the same name as your code
+
+In doubt the import is the library, and is not reported:
+
+- **The platform** goes first: Node.js modules (`events`), Python's standard library (`logging`),
+  `java.*` and `kotlin.*`, `System.*` and `Microsoft.*`.
+- **npm:** a dependency that `package.json` lists goes before a file under `baseUrl`. Your own
+  `paths` alias goes before both.
+- **NuGet:** a namespace of a referenced package is the package's, also when you add extension
+  methods to it (`namespace Serilog;`). Namespaces that start like a project's name or
+  `RootNamespace` are yours.
+- **Python:** another project of the repository counts only with its packages, not with a single file
+  such as `celery.py`. A folder without `__init__.py` counts only through the modules in it.
 
 ## The issue
 
@@ -98,9 +113,9 @@ that are still open stay open.
   same Java package or of an enclosing C# namespace, which need no import.
 - JavaScript aliases are read from `tsconfig.json` and `jsconfig.json` only, not from Vite or webpack
   settings. `imports` (`#name`) of `package.json` are not read.
-- A C# import of a `System` or `Microsoft` namespace always means the platform, also when the
-  project declares extension methods in it.
-- A Python folder without `__init__.py` counts only through the modules in it, so
-  `from kafka import KafkaConsumer` is the library even next to a folder `kafka/`.
+- The imports inside `.vue` and `.svelte` files are not checked. Other files can import them.
+- Generated code that is not in git is known by its folder in JavaScript, TypeScript and Go only.
 - Files over 1 MiB are not read.
+- The check stops after 5 minutes. The engine is then marked as timed out, and its issues stay as
+  they are.
 - The rules cover one project. The editor extensions do not show these issues as you type.

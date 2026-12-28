@@ -33,9 +33,17 @@ interface Case {
   others?: string[];
   grammar?: GrammarId;
   read?: (path: string) => string | undefined;
+  expired?: () => boolean;
 }
 
-function run({ architecture = LAYERS, files, others = [], grammar = 'typescript', read }: Case) {
+/** The text of a Java file in `<layer>/com/x/`; the other files need none. */
+const packageLine = (path: string) =>
+  path.endsWith('.java')
+    ? `package ${path.replace(/^.*?(?=com\/)|\/[^/]*$/g, '').replaceAll('/', '.')};`
+    : '';
+
+function run(c: Case) {
+  const { architecture = LAYERS, files, others = [], grammar = 'typescript' } = c;
   const importing: ImportingFile[] = Object.entries(files).map(([path, imports]) => ({
     path,
     grammar,
@@ -44,7 +52,9 @@ function run({ architecture = LAYERS, files, others = [], grammar = 'typescript'
   return runArchitecturePass({
     architecture,
     files: importing,
-    tree: createSourceTree([...Object.keys(files), ...others], read ?? (() => '')),
+    tree: createSourceTree([...Object.keys(files), ...others], c.read ?? packageLine),
+    isTest: (path) => /(?:^|\/)tests?\//.test(path),
+    expired: c.expired ?? (() => false),
     log: silentLogger,
   });
 }
@@ -139,6 +149,12 @@ describe('runArchitecturePass', () => {
     expect(run2(['src/infra/com/x/A.java', 'src/infra/com/x/B.java'])).toHaveLength(1);
   });
 
+  it('does not count the tests of a package, which lie in the same package', () => {
+    const files = { 'src/app/A.java': [at('com.x.*')] };
+    const others = ['src/infra/com/x/A.java', 'src/test/java/com/x/ATest.java'];
+    expect(messages({ files, others, grammar: 'java' })).toHaveLength(1);
+  });
+
   it('names every layer a package lies in', () => {
     const architecture = config({
       layers: { app: 'src/app/**', web: 'src/web/**', infra: 'src/infra/**' },
@@ -182,10 +198,40 @@ describe('runArchitecturePass', () => {
       {
         code: 'ARCHITECTURE_LAYER_EMPTY',
         message:
-          'architecture: no file matches the layer `infra` of qualor.yml (a folder is written as `src/app/**`)',
+          'architecture: no file is in the layer `infra` of qualor.yml: its globs match none (a folder is written as `src/app/**`), or the layers before it take them all',
         count: 1,
       },
     ]);
+  });
+
+  it('warns about a layer whose files all belong to the layers before it', () => {
+    const architecture = config({
+      layers: { all: 'src/**', domain: 'src/domain/**' },
+      rules: { domain: [] },
+    });
+    const capture = run({ architecture, files: { 'src/domain/a.ts': [] } });
+    expect(capture.warnings).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('the layer `domain`') }),
+    ]);
+  });
+
+  it('stops as an engine that timed out when its time is up, also inside a resolver', () => {
+    const late = {
+      engineId: 'architecture',
+      status: 'timeout',
+      reason: 'the time limit was reached',
+    };
+    const files = { 'src/app/a.cs': [at('Acme.Infra')] };
+    expect(run({ files, grammar: 'csharp', expired: () => true })).toMatchObject(late);
+    let reads = 0;
+    const read = () => {
+      reads += 1;
+      return 'namespace Acme.Infra;';
+    };
+    const others = Array.from({ length: 50 }, (_, i) => `src/infra/${i}.cs`);
+    const expired = () => reads >= 10;
+    expect(run({ files, others, grammar: 'csharp', read, expired })).toMatchObject(late);
+    expect(reads).toBe(10);
   });
 
   it('matches files in hidden folders', () => {

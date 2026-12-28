@@ -8,9 +8,14 @@ import { createSourceTree } from './tree';
 function resolverOf(files: Record<string, string>) {
   const tree = createSourceTree(Object.keys(files), (path) => files[path]);
   const resolve = createResolver(tree);
-  return (from: string, grammar: GrammarId, specifier: string, name?: string) => {
+  return (from: string, grammar: GrammarId, specifier: string, name?: string, scope?: string) => {
     const place = { statement: 0, line: 1, column: 1, endLine: 1, endColumn: 2 };
-    const ref: ImportRef = { specifier, ...(name !== undefined && { name }), ...place };
+    const ref: ImportRef = {
+      specifier,
+      ...(name !== undefined && { name }),
+      ...(scope !== undefined && { scope }),
+      ...place,
+    };
     return [...resolve(from, grammar, ref)].sort();
   };
 }
@@ -76,6 +81,7 @@ describe('JavaScript and TypeScript', () => {
         // aliases
         "compilerOptions": { "paths": { "@infra/*": ["./src/infra/*"], "@db": ["./src/infra/db.ts"], }, },
       }`,
+      'package.json': '{ "name": "shop" }',
     });
     expect(at(from, 'typescript', '@infra/view')).toEqual(['src/infra/view.tsx']);
     expect(at(from, 'typescript', '@infra/gone')).toEqual(['src/infra/gone']);
@@ -175,6 +181,50 @@ describe('JavaScript and TypeScript', () => {
     expect(reads).toBeLessThan(40);
   });
 
+  it('names the folder of a generated file only when the name cannot be a library', () => {
+    const tsconfig =
+      '{ "compilerOptions": { "paths": { "@/*": ["src/*"], "@infra/*": ["src/infra/*"] } } }';
+    const alone = resolverOf({ ...files, 'tsconfig.json': tsconfig });
+    // `@/` is no name of a package; `@infra/gone` can be one, and nothing says it is not.
+    expect(alone(from, 'typescript', '@/infra/gone')).toEqual(['src/infra/gone']);
+    expect(alone(from, 'typescript', '@infra/gone')).toEqual([]);
+  });
+
+  it('counts paths from the baseUrl that is in force, and ${configDir} from the last file', () => {
+    const web = empty('apps/web/src/a.ts', 'apps/web/src/lib/db.ts', 'apps/web/code/lib/db.ts');
+    const inherited = resolverOf({
+      ...web,
+      'tsconfig.base.json': '{ "compilerOptions": { "paths": { "@/*": ["lib/*"] } } }',
+      'apps/web/tsconfig.json':
+        '{ "extends": "../../tsconfig.base.json", "compilerOptions": { "baseUrl": "./src" } }',
+    });
+    expect(inherited('apps/web/src/a.ts', 'typescript', '@/db')).toEqual([
+      'apps/web/src/lib/db.ts',
+    ]);
+    const shared = resolverOf({
+      ...web,
+      'tsconfig.base.json':
+        '{ "compilerOptions": { "paths": { "@/*": ["${configDir}/code/*"] }, "baseUrl": "${configDir}/src" } }',
+      'apps/web/tsconfig.json': '{ "extends": "../../tsconfig.base.json" }',
+    });
+    expect(shared('apps/web/src/a.ts', 'typescript', '@/lib/db')).toEqual([
+      'apps/web/code/lib/db.ts',
+    ]);
+    expect(shared('apps/web/src/a.ts', 'typescript', 'lib/db')).toEqual(['apps/web/src/lib/db.ts']);
+  });
+
+  it('extends the configuration of a workspace package', () => {
+    const at = resolverOf({
+      ...empty('apps/web/src/a.ts', 'apps/web/src/db.ts'),
+      'pnpm-workspace.yaml': 'packages: ["tooling/*"]',
+      'tooling/ts/package.json': '{ "name": "@repo/tsconfig" }',
+      'tooling/ts/base.json':
+        '{ "compilerOptions": { "paths": { "~/*": ["${configDir}/src/*"] } } }',
+      'apps/web/tsconfig.json': '{ "extends": "@repo/tsconfig/base.json" }',
+    });
+    expect(at('apps/web/src/a.ts', 'typescript', '~/db')).toEqual(['apps/web/src/db.ts']);
+  });
+
   it('takes paths from the last file of extends that has them', () => {
     const at = resolverOf({
       ...files,
@@ -188,16 +238,21 @@ describe('JavaScript and TypeScript', () => {
   it('finds the packages of the repository by their name', () => {
     const at = resolverOf({
       ...empty('apps/web/src/a.ts', 'packages/db/src/index.ts', 'packages/db/src/sql.ts'),
+      'package.json': '{ "workspaces": ["packages/*"] }',
       'packages/db/package.json': '{ "name": "@acme/db" }',
       'packages/ui/package.json':
-        '{ "name": "ui", "exports": { "./x": { "import": "./lib/x.ts" } } }',
+        '{ "name": "ui", "exports": { "./x": { "import": "./lib/x.ts" }, "./*": "./parts/*.tsx" } }',
       'packages/ui/lib/x.ts': '',
+      'packages/ui/parts/button.tsx': '',
+      'packages/deep/package.json': `{ "name": "deep", "exports": ${'{"a":'.repeat(50_000)}1${'}'.repeat(50_000)} }`,
       'packages/bad/package.json': '{',
     });
     const a = 'apps/web/src/a.ts';
     expect(at(a, 'typescript', '@acme/db')).toEqual(['packages/db/src/index.ts']);
     expect(at(a, 'typescript', '@acme/db/sql')).toEqual(['packages/db/src/sql.ts']);
     expect(at(a, 'typescript', 'ui/x')).toEqual(['packages/ui/lib/x.ts']);
+    expect(at(a, 'typescript', 'ui/button')).toEqual(['packages/ui/parts/button.tsx']);
+    expect(at(a, 'typescript', 'deep')).toEqual(['packages/deep/package.json']);
     // Built output is not in git: the package's own file stands for it.
     expect(at(a, 'typescript', 'ui')).toEqual(['packages/ui/package.json']);
     expect(at(a, 'typescript', 'ui-kit')).toEqual([]);
@@ -254,6 +309,26 @@ describe('Python', () => {
     expect(resolve('tools/run.py', 'python', 'shop.infra.db')).toEqual(['src/shop/infra/db.py']);
   });
 
+  it('starts from a folder that is a package and yet where the application runs', () => {
+    const at = resolverOf(
+      empty(
+        'backend/__init__.py',
+        'backend/requirements.txt',
+        'backend/domain/order.py',
+        'backend/infra/db.py',
+        'web/src/__init__.py',
+        'web/src/redis.py',
+        'web/src/domain/__init__.py',
+        'web/src/domain/order.py',
+        'web/src/infra/__init__.py',
+        'web/src/infra/db.py',
+      ),
+    );
+    expect(at('backend/domain/order.py', 'python', 'infra.db')).toEqual(['backend/infra/db.py']);
+    expect(at('web/src/domain/order.py', 'python', 'infra.db')).toEqual(['web/src/infra/db.py']);
+    expect(at('web/src/domain/order.py', 'python', 'redis')).toEqual([]);
+  });
+
   it('finds the packages of other projects in the repository', () => {
     const at = resolverOf(
       empty(
@@ -270,18 +345,22 @@ describe('Python', () => {
 
 describe('Java', () => {
   const resolve = resolverOf({
-    ...empty(
-      'core/src/main/java/com/acme/domain/Order.java',
-      'core/src/main/java/com/acme/infra/Db.java',
-      'core/src/main/java/com/acme/App.java',
-    ),
-    'core/src/main/java/com/acme/infra/Pool.java': 'public class Pool {}\nfinal class Helper {}\n',
-    'core/src/main/kotlin/com/acme/infra/Kt.kt': 'data class Row(val id: Int)\nobject Registry\n',
+    'core/src/main/java/com/acme/domain/Order.java': 'package com.acme.domain;\n',
+    'core/src/main/java/com/acme/infra/Db.java':
+      '/* package com.acme.fake; */\npackage com.acme.infra;\npublic class Db {}\n',
+    'core/src/main/java/com/acme/App.java': 'package com.acme;\nclass App {}\n',
+    'core/src/main/java/com/acme/infra/Pool.java':
+      'package com.acme.infra;\npublic class Pool {}\nfinal class Helper {}\n// class Ghost {}\n',
+    'core/src/main/kotlin/com/acme/infra/Kt.kt':
+      'package com.acme.infra\n\ndata class Row(val id: Int)\nobject Registry\n',
+    // Kotlin leaves the common root out of the folders, as its style guide advises.
+    'core/src/main/kotlin/cache/store.kt': 'package com.acme.cache\n\nfun open() {}\nclass Lru\n',
   });
   const from = 'core/src/main/java/com/acme/domain/Order.java';
   const db = 'core/src/main/java/com/acme/infra/Db.java';
   const pool = 'core/src/main/java/com/acme/infra/Pool.java';
   const kt = 'core/src/main/kotlin/com/acme/infra/Kt.kt';
+  const store = 'core/src/main/kotlin/cache/store.kt';
 
   it.each([
     ['com.acme.infra.Db', [db]],
@@ -294,6 +373,11 @@ describe('Java', () => {
     ['com.acme.infra.Helper.create', [pool]],
     ['com.acme.infra.Row', [kt]],
     ['com.acme.infra.Registry', [kt]],
+    ['com.acme.infra.Ghost', []],
+    ['com.acme.cache.Lru', [store]],
+    ['com.acme.cache.*', [store]],
+    // The class that Kotlin makes of a file's functions.
+    ['com.acme.cache.StoreKt.open', [store]],
     // A library with a package of the same name: the type is not here.
     ['com.acme.infra.Session', []],
     ['java.util.List', []],
@@ -304,7 +388,12 @@ describe('Java', () => {
   });
 
   it('gives every file with the name, as modules can repeat one', () => {
-    const at = resolverOf(empty('a/com/x/Db.java', 'b/com/x/Db.java', 'c/other/com/x/ADb.java'));
+    const text = 'package com.x;\n';
+    const at = resolverOf({
+      'a/com/x/Db.java': text,
+      'b/com/x/Db.java': text,
+      'c/other/com/x/ADb.java': text,
+    });
     expect(at('a/com/x/Db.java', 'java', 'com.x.Db')).toEqual([
       'a/com/x/Db.java',
       'b/com/x/Db.java',
@@ -322,6 +411,12 @@ describe('C#', () => {
     'src/Infra/Extensions.cs':
       'namespace Microsoft.Extensions.DependencyInjection;\npublic static class InfraExtensions {}\n',
     'src/App.cs': '// namespace Acme.Fake;\nnamespace Acme;\nclass App {}\n',
+    'src/Forms/Nested.cs':
+      'namespace Acme { namespace Nested { class A { string s = "}"; char c = \'}\'; } class B {} } }\n',
+    'src/Forms/Commented.cs':
+      "#region it's here\n/* c */ namespace Acme.Commented // why\n{\n  class C {}\n}\n#endregion\n",
+    'src/Forms/Text.cs':
+      'namespace Acme.Text;\nclass T { string a = @"\\"; string b = """ namespace X; { """; }\nclass U {}\n',
   });
   const from = 'src/Domain/Order.cs';
 
@@ -332,6 +427,12 @@ describe('C#', () => {
     ['Acme.Infra.Db.Nested', ['src/Infra/Db.cs']],
     ['Acme', ['src/App.cs']],
     ['Acme.Fake', []],
+    ['Acme.Nested', ['src/Forms/Nested.cs']],
+    ['Acme.Nested.B', ['src/Forms/Nested.cs']],
+    ['Acme.B', []],
+    ['Acme.Commented', ['src/Forms/Commented.cs']],
+    ['Acme.Text.U', ['src/Forms/Text.cs']],
+    ['X', []],
     // Another package of the same company: `Acme` is here, `Acme.Shared` is not.
     ['Acme.Shared', []],
     ['System.Collections.Generic.List', []],
@@ -340,6 +441,47 @@ describe('C#', () => {
   ])('resolves %s', (specifier, targets) => {
     expect(resolve(from, 'csharp', specifier)).toEqual(targets);
   });
+});
+
+it('finds a C# namespace from the one the using is in', () => {
+  const at = resolverOf({
+    'a.cs': 'namespace Acme.Domain { using Infra; }',
+    'b.cs': 'namespace Acme.Infra { class Db {} }',
+  });
+  expect(at('a.cs', 'csharp', 'Infra')).toEqual([]);
+  expect(at('a.cs', 'csharp', 'Infra', undefined, 'Acme.Domain')).toEqual(['b.cs']);
+});
+
+it('reads each C# and Java file once, whoever imports from it', () => {
+  const texts: Record<string, string> = {};
+  for (let i = 0; i < 50; i++) {
+    texts[`src/common/C${i}.cs`] = `namespace Acme.Common;\nclass C${i} {}\n`;
+    texts[`src/common/J${i}.java`] = `package common;\nclass J${i} {}\n`;
+  }
+  let reads = 0;
+  const resolve = createResolver(
+    createSourceTree(Object.keys(texts), (path) => {
+      reads += 1;
+      return texts[path];
+    }),
+  );
+  const place = { statement: 0, line: 1, column: 1, endLine: 1, endColumn: 2 };
+  for (let folder = 0; folder < 20; folder++) {
+    for (const name of ['Logging', 'Http']) {
+      resolve(`src/${folder}/a.cs`, 'csharp', { specifier: `Acme.Common.${name}`, ...place });
+      resolve(`src/${folder}/A.java`, 'java', { specifier: `common.${name}`, ...place });
+    }
+  }
+  expect(reads).toBe(100);
+});
+
+it('reads hostile C# in linear time', () => {
+  for (const part of ['/*', '"""', '@"', '"\\', "'", '{', 'namespace ', 'delegate ', '#']) {
+    const at = resolverOf({ 'a.cs': part.repeat(Math.floor(900_000 / part.length)), 'b.cs': '' });
+    const started = performance.now();
+    expect(at('b.cs', 'csharp', 'Acme')).toEqual([]);
+    expect(performance.now() - started, part).toBeLessThan(2_000);
+  }
 });
 
 describe('Go', () => {
@@ -363,7 +505,8 @@ describe('Go', () => {
     ['github.com/acme/app', ['main.go']],
     ['github.com/acme/app/tools/gen', ['tools/gen/gen.go']],
     ['github.com/acme/application', []],
-    ['github.com/acme/app/none', []],
+    // Generated code is not in git: the folder still says which layer it is in.
+    ['github.com/acme/app/infra/pb', ['infra/pb/generated.go']],
     ['fmt', []],
   ])('resolves %s', (specifier, targets) => {
     expect(resolve('domain/order.go', 'go', specifier)).toEqual(targets);

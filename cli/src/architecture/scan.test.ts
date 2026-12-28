@@ -144,7 +144,7 @@ describe('the architecture rules in a scan', () => {
     const lines: string[] = [];
     const report = await scan(root, lines);
     expect(lines.join('')).toMatch(/^architecture: \d+\.\d s, 0 findings$/m);
-    expect(lines.join('')).toContain('warn: architecture: no file matches the layers `domain` or');
+    expect(lines.join('')).toContain('warn: architecture: no file is in the layers `domain` or');
     expect(report.warnings).toContainEqual(
       expect.objectContaining({
         code: 'ARCHITECTURE_LAYER_EMPTY',

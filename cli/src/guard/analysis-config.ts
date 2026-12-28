@@ -351,13 +351,14 @@ function otherLayerOrder(before: ArchitectureConfig, after: ArchitectureConfig):
   const now = Object.keys(after.layers);
   const kept = now.filter((layer) => old.includes(layer));
   const found: KeyStatement[] = [];
-  now.forEach((layer, i) => {
+  Object.entries(after.layers).forEach(([layer, globs], i) => {
     const next = now.slice(i + 1).find((other) => old.includes(other));
     if (old.includes(layer) || next === undefined) return;
     found.push({
       key: `architecture.layers.${layer}`,
-      text: `adds the layer ${bt(layer)} before ${bt(next)}`,
-      names: [`architecture.layers.${layer}<${next}`],
+      text: `adds the layer ${bt(layer)} (${listed(globs, bt)}) before ${bt(next)}`,
+      // With its globs: an accepted layer that later takes more files is another fact.
+      names: globs.map((glob) => `architecture.layers.${layer}<${next}=${glob}`),
     });
   });
   if (

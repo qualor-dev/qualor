@@ -7,7 +7,10 @@ export interface LayerTable {
   layerOf(path: string): string | undefined;
   /** The layers a layer may depend on besides itself; undefined = it has no rule and is free. */
   allowed(layer: string): readonly string[] | undefined;
-  /** The layers none of these files is in, in the order of qualor.yml. */
+  /**
+   * The layers none of these files is in, in the order of qualor.yml: their globs match nothing,
+   * or the layers before them take every file they match.
+   */
   withoutFiles(paths: Iterable<string>): string[];
 }
 
@@ -27,12 +30,13 @@ export function layerTable(config: ArchitectureConfig): LayerTable {
     },
     allowed: (layer) => rules.get(layer),
     withoutFiles(paths) {
-      let left = layers;
+      const left = new Set(layers.map((l) => l.name));
       for (const path of paths) {
-        if (left.length === 0) break;
-        left = left.filter((l) => !l.matches(path));
+        if (left.size === 0) break;
+        const layer = this.layerOf(path);
+        if (layer !== undefined) left.delete(layer);
       }
-      return left.map((l) => l.name);
+      return [...left];
     },
   };
 }

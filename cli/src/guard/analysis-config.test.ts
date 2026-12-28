@@ -346,12 +346,19 @@ describe('architecture rules', () => {
       'changes which files are in the layer `infra`',
     ]);
     expect(texts({ ...base, layers: { free: 'src/domain/x.ts', ...base.layers } })).toEqual([
-      'adds the layer `free` before `domain`',
+      'adds the layer `free` (`src/domain/x.ts`) before `domain`',
     ]);
     const { domain, app, infra } = base.layers;
     expect(texts({ ...base, layers: { app, domain, infra } })).toEqual([
       'changes the order of the layers',
     ]);
+  });
+
+  it('names the globs of a layer put before others, so that more of them is another fact', () => {
+    const names = (free: string[]) =>
+      statements({ ...base, layers: { free, ...base.layers } }).flatMap((s) => s.names);
+    expect(names(['src/domain/x.ts'])).toEqual(['architecture.layers.free<domain=src/domain/x.ts']);
+    expect(names(['src/domain/**'])).not.toEqual(names(['src/domain/x.ts']));
   });
 
   it('says nothing about stricter rules, a new layer at the end or the first rules', () => {

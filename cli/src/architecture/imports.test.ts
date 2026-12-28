@@ -56,6 +56,21 @@ describe('collectImports', () => {
     ]);
   });
 
+  it('reads past the comments that bundlers take for settings', () => {
+    const text = [
+      "import(/* webpackChunkName: 'db' */ './a');",
+      "import(\n  /* @vite-ignore */\n  './b'\n);",
+      "require(/* c */ './c');",
+      "import('./d' /* c */);",
+    ].join('\n');
+    expect(importsOf('typescript', text).map((r) => r.specifier)).toEqual([
+      './a',
+      './b',
+      './c',
+      './d',
+    ]);
+  });
+
   it('leaves out imports whose target is computed, and other calls', () => {
     const text = [
       'await import(name);',
@@ -152,6 +167,23 @@ describe('collectImports', () => {
       [5, 'System.Collections.Generic.List'],
       [6, 'Acme.Root'],
       [8, 'Acme.Inner'],
+    ]);
+  });
+
+  it('says in which C# namespace a using directive is', () => {
+    const scopes = (text: string) => importsOf('csharp', text).map((r) => [r.specifier, r.scope]);
+    expect(
+      scopes(
+        'using A;\nnamespace Acme {\n  using B;\n  namespace Domain.Orders {\n    using C;\n  }\n}\n',
+      ),
+    ).toEqual([
+      ['A', undefined],
+      ['B', 'Acme'],
+      ['C', 'Acme.Domain.Orders'],
+    ]);
+    expect(scopes('using A;\nnamespace Acme.Domain;\nusing B;\nclass C {}\n')).toEqual([
+      ['A', undefined],
+      ['B', 'Acme.Domain'],
     ]);
   });
 

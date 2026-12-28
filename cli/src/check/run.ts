@@ -1077,11 +1077,12 @@ async function runDefaultBatch(
   }
 
   const architecture = await checkArchitecture({
-    architecture: settings.config.architecture,
+    config: settings.config,
     root: diff.root,
     git: createGit(diff.root, env),
     files: scopeFiles,
     untracked: true,
+    timeLimitMs: Math.max(0, deadlineAt - Date.now()),
     log,
     signal,
   });

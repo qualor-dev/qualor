@@ -17,6 +17,9 @@ export type ImportResolver = (
   ref: ImportRef,
 ) => readonly string[];
 
+/** The languages whose imports mean the same wherever they are written. */
+const ANYWHERE: ReadonlySet<GrammarId> = new Set<GrammarId>(['java', 'csharp', 'go']);
+
 /** Resolves imports from the list of files alone: it runs no tool and installs nothing. */
 export function createResolver(tree: SourceTree): ImportResolver {
   const js = createJsResolver(tree);
@@ -37,7 +40,7 @@ export function createResolver(tree: SourceTree): ImportResolver {
       case 'java':
         return java(ref.specifier);
       case 'csharp':
-        return csharp(ref.specifier);
+        return csharp(ref);
       case 'go':
         return go(ref.specifier);
       default:
@@ -47,7 +50,8 @@ export function createResolver(tree: SourceTree): ImportResolver {
 
   return (from, grammar, ref) => {
     // The files of one folder import the same modules again and again.
-    const key = [grammar, dirOf(from), ref.specifier, ref.name ?? ''].join('\0');
+    const place = ANYWHERE.has(grammar) ? '' : dirOf(from);
+    const key = [grammar, place, ref.specifier, ref.name ?? '', ref.scope ?? ''].join('\0');
     const found = known.get(key) ?? resolve(from, grammar, ref);
     known.set(key, found);
     return found;

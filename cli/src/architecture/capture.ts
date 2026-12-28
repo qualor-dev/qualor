@@ -1,9 +1,11 @@
-import type { QualorConfig } from '@qualor/shared';
+import { ARCHITECTURE_ENGINE, type QualorConfig } from '@qualor/shared';
+import type { Node } from 'web-tree-sitter';
 import { logDuration } from '../analyzers/runner';
 import type { SarifCapture } from '../analyzers/types';
-import { MAX_ANALYZED_BYTES, type ScopeFile } from '../discovery/discover';
-import { readSource } from '../discovery/source';
+import { testMatcher, type ScopeFile } from '../discovery/discover';
+import { readSourceText } from '../discovery/source';
 import type { Git } from '../git/git';
+import { VERSION } from '../index';
 import type { Logger } from '../log';
 import { DEFAULT_PARSE_TIMEOUT_MS, loadParsers, type Parsers } from '../parse/grammars';
 import { collectImports, IMPORT_GRAMMARS, type ImportRef } from './imports';
@@ -13,10 +15,13 @@ import { repositoryFiles, repositoryTree } from './repository';
 
 type Architecture = QualorConfig['architecture'];
 
-/** A file of the scan, with its imports when `importFilter` selected it. */
+/** A scan takes no longer than this over the rules; `qualor check` has its own limit. */
+export const SCAN_TIME_LIMIT_MS = 5 * 60_000;
+
+/** A file of the scan. `imports`: absent when it is not checked, null when they were not read. */
 export interface ScannedFile {
   readonly file: ScopeFile;
-  readonly imports?: readonly ImportRef[];
+  readonly imports?: readonly ImportRef[] | null;
 }
 
 /** The files whose imports the rules can forbid: no tests, and only layers that have a rule. */
@@ -31,13 +36,35 @@ export function importFilter(architecture: Architecture): (file: ScopeFile) => b
   };
 }
 
+/**
+ * Collects the imports of the files that `importFilter` selects: undefined for any other file,
+ * null when collecting them fails, which must fail this engine alone and not the scan.
+ */
+export function importCollector(
+  architecture: Architecture,
+  log: Logger,
+): (file: ScopeFile, root: Node) => ImportRef[] | null | undefined {
+  const selected = importFilter(architecture);
+  return (file, root) => {
+    if (file.grammar === null || !selected(file)) return undefined;
+    try {
+      return collectImports(root, file.grammar);
+    } catch (error) {
+      log.debug(`architecture: cannot read the imports of ${file.path}: ${String(error)}`);
+      return null;
+    }
+  };
+}
+
 export interface ArchitectureCaptureOptions {
-  readonly architecture: Architecture;
+  readonly config: QualorConfig;
   readonly root: string;
   readonly git: Git;
   readonly files: readonly ScannedFile[];
   /** Also resolve to files that are not in git yet, which only `qualor check` meets. */
   readonly untracked: boolean;
+  /** How long the rules may take. */
+  readonly timeLimitMs: number;
   readonly log: Logger;
 }
 
@@ -45,7 +72,11 @@ export interface ArchitectureCaptureOptions {
 export async function architectureCapture(
   o: ArchitectureCaptureOptions,
 ): Promise<SarifCapture | undefined> {
-  if (o.architecture === undefined) return undefined;
+  const { architecture } = o.config;
+  if (architecture === undefined) return undefined;
+  const deadline = performance.now() + o.timeLimitMs;
+  const unread = o.files.filter(({ imports }) => imports === null).length;
+  if (unread > 0) return notRead(unread, o.log);
   const scanned = o.files.map(({ file }) => file.path);
   const files = await repositoryFiles({
     git: o.git,
@@ -54,32 +85,52 @@ export async function architectureCapture(
     log: o.log,
   });
   const capture = runArchitecturePass({
-    architecture: o.architecture,
+    architecture,
     files: o.files.flatMap(({ file, imports }) =>
-      imports === undefined || file.grammar === null
+      imports === undefined || imports === null || file.grammar === null
         ? []
         : [{ path: file.path, grammar: file.grammar, imports }],
     ),
     tree: repositoryTree(o.root, files),
+    isTest: testMatcher(o.config),
+    expired: () => performance.now() > deadline,
     log: o.log,
   });
   logDuration(capture, o.log);
-  if (capture.status === 'failed') o.log.warn(`architecture: ${capture.reason ?? 'failed'}`);
+  if (capture.status !== 'ok') o.log.warn(`architecture: ${capture.reason ?? capture.status}`);
   return capture;
 }
 
-function parseImports(file: ScopeFile, parsers: Parsers): ImportRef[] {
-  if (file.grammar === null || file.size > MAX_ANALYZED_BYTES) return [];
+function notRead(count: number, log: Logger): SarifCapture {
+  const reason = `the imports of ${count} ${count === 1 ? 'file' : 'files'} could not be read`;
+  log.warn(`architecture: ${reason}`);
+  return {
+    engineId: ARCHITECTURE_ENGINE,
+    kind: 'builtin',
+    version: VERSION,
+    required: false,
+    status: 'failed',
+    reason,
+    durationMs: 0,
+  };
+}
+
+function parseImports(
+  file: ScopeFile,
+  parsers: Parsers,
+  collect: ReturnType<typeof importCollector>,
+): ImportRef[] | null | undefined {
+  if (file.grammar === null) return undefined;
   let text: string | null;
   try {
-    ({ text } = readSource(file.absPath));
+    text = readSourceText(file.absPath);
   } catch {
     return []; // gone or locked since the changes were listed
   }
   const tree = text === null ? null : parsers.parse(file.grammar, text, DEFAULT_PARSE_TIMEOUT_MS);
   if (tree === null) return [];
   try {
-    return collectImports(tree.rootNode, file.grammar);
+    return collect(file, tree.rootNode);
   } finally {
     tree.delete();
   }
@@ -92,19 +143,23 @@ export async function checkArchitecture(
     readonly signal: AbortSignal;
   },
 ): Promise<SarifCapture | undefined> {
-  const selected = o.files.filter(importFilter(o.architecture));
+  const selected = o.files.filter(importFilter(o.config.architecture));
   if (selected.length === 0) return undefined;
+  const started = performance.now();
   const parsers = await loadParsers();
+  const collect = importCollector(o.config.architecture, o.log);
   const files: ScannedFile[] = [];
   try {
     for (const file of selected) {
       if (o.signal.aborted) return undefined;
-      files.push({ file, imports: parseImports(file, parsers) });
+      const imports = parseImports(file, parsers, collect);
+      files.push({ file, ...(imports !== undefined && { imports }) });
     }
   } finally {
     parsers.delete();
   }
-  const capture = await architectureCapture({ ...o, files });
+  const timeLimitMs = Math.max(0, o.timeLimitMs - (performance.now() - started));
+  const capture = await architectureCapture({ ...o, files, timeLimitMs });
   if (capture === undefined) return undefined;
   // A layer without files is the scan's to report, not every commit's.
   return { ...capture, warnings: [] };

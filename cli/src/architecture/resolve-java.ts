@@ -1,16 +1,45 @@
-import { declaresType } from './declared';
-import { nameOf, type SourceTree } from './tree';
+import { declaredTypes } from './declared';
+import { dirOf, nameOf, type SourceTree } from './tree';
 
-const inPackage = /\.(?:java|kt)$/;
+/** Packages no project declares its own types in. */
+const PLATFORM = /^(?:java|javax|jakarta|jdk|sun|kotlin|kotlinx)\./;
+const SOURCE = /\.(?:java|kt)$/;
 
 const endsWithPath = (path: string, end: string) => path === end || path.endsWith(`/${end}`);
 
-export function createJavaResolver(tree: SourceTree) {
-  /** Folders by their last name: `com/acme/infra` is looked up under `infra`. */
-  let folders: Map<string, string[]> | undefined;
+/** The class Kotlin makes of the functions of a file: `store.kt` → `StoreKt`. */
+function facadeOf(path: string): string | undefined {
+  const name = nameOf(path);
+  if (!name.endsWith('.kt')) return undefined;
+  return `${name.charAt(0).toUpperCase()}${name.slice(1, -'.kt'.length)}Kt`;
+}
 
-  const packageFiles = (parts: readonly string[]): string[] => {
-    if (parts.length === 0) return [];
+export function createJavaResolver(tree: SourceTree) {
+  /** Folders by their last name: `com.acme.infra` is looked up under `infra`. */
+  let folders: Map<string, string[]> | undefined;
+  const read = new Map<string, ReadonlyMap<string, ReadonlySet<string>> | null>();
+
+  /** The packages and types of a file; null when it has no text to read. */
+  const declaredIn = (path: string) => {
+    const known = read.get(path);
+    if (known !== undefined) return known;
+    const text = tree.read(path);
+    const declared = text === undefined ? null : declaredTypes(text);
+    read.set(path, declared);
+    return declared;
+  };
+
+  /**
+   * Whether a file is of the package: its `package` line says so. Folders alone do not:
+   * `src/main/java/util` is the package `util`, not `java.util`.
+   */
+  const isOf = (path: string, name: string): boolean => {
+    const declared = declaredIn(path);
+    if (declared === null) return endsWithPath(dirOf(path), name.replaceAll('.', '/'));
+    return declared.has(name);
+  };
+
+  const packageFiles = (name: string): string[] => {
     if (folders === undefined) {
       folders = new Map();
       for (const dir of tree.folders()) {
@@ -19,38 +48,34 @@ export function createJavaResolver(tree: SourceTree) {
         else list.push(dir);
       }
     }
-    return (folders.get(parts.at(-1) ?? '') ?? [])
-      .filter((dir) => endsWithPath(dir, parts.join('/')))
+    return (folders.get(name.slice(name.lastIndexOf('.') + 1)) ?? [])
       .flatMap((dir) => tree.filesIn(dir))
-      .filter((path) => inPackage.test(path));
+      .filter((path) => SOURCE.test(path) && isOf(path, name));
   };
 
-  /** The files of a type, by the longest name that has one: `a.B.Nested` and `a.B.method` → a/B. */
-  const typeFiles = (parts: readonly string[]): string[] => {
-    for (let count = parts.length; count > 1; count--) {
-      const file = `${parts.slice(0, count).join('/')}.java`;
-      const files = tree.named(nameOf(file)).filter((path) => endsWithPath(path, file));
-      if (files.length > 0) return files;
-    }
-    return [];
+  /** The files of a type: the one of its name, else those of the package that declare it. */
+  const typeFiles = (space: string, type: string): string[] => {
+    const named = tree.named(`${type}.java`).filter((path) => isOf(path, space));
+    if (named.length > 0) return named;
+    return packageFiles(space).filter(
+      (path) => declaredIn(path)?.get(space)?.has(type) === true || facadeOf(path) === type,
+    );
   };
 
   return (specifier: string): readonly string[] => {
+    if (PLATFORM.test(specifier)) return [];
     const all = specifier.endsWith('.*');
-    const parts = (all ? specifier.slice(0, -2) : specifier).split('.');
+    const name = all ? specifier.slice(0, -2) : specifier;
     if (all) {
-      const files = packageFiles(parts);
+      const files = packageFiles(name);
       if (files.length > 0) return files;
     }
-    const files = typeFiles(parts);
-    if (files.length > 0) return files;
-    // A type without a file of its name (Kotlin, a second class in a file) is the first name with
-    // a capital letter. Its package can also be a library's, so a file has to declare it.
-    const at = parts.findIndex((part) => /^\p{Lu}/u.test(part));
-    const type = parts[at];
-    if (type === undefined) return [];
-    return packageFiles(parts.slice(0, at)).filter((path) =>
-      declaresType(tree.read(path) ?? '', type),
-    );
+    // The longest name that is a type: `a.B.Nested` and `a.B.method` are of the type a.B.
+    const parts = name.split('.');
+    for (let count = parts.length - 1; count > 0; count--) {
+      const files = typeFiles(parts.slice(0, count).join('.'), parts[count] ?? '');
+      if (files.length > 0) return files;
+    }
+    return [];
   };
 }

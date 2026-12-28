@@ -23,6 +23,10 @@ export interface ArchitecturePassInput {
   readonly files: readonly ImportingFile[];
   /** Every file of the repository, not only those of the scan. */
   readonly tree: SourceTree;
+  /** Whether a file of the repository is a test. */
+  readonly isTest: (path: string) => boolean;
+  /** Whether the time of the pass is up. */
+  readonly expired: () => boolean;
   readonly log: Logger;
 }
 
@@ -34,6 +38,9 @@ interface Violation {
   /** The layers the import reaches. */
   readonly reached: readonly string[];
 }
+
+/** Ends a pass whose time is up. */
+class TimeLimit extends Error {}
 
 const quoted = (names: readonly string[], word: 'and' | 'or'): string => {
   const list = names.map((name) => `\`${name}\``);
@@ -64,6 +71,7 @@ function violationsOf(
   file: ImportingFile,
   layers: LayerTable,
   resolve: ImportResolver,
+  isTest: (path: string) => boolean,
 ): Violation[] {
   const layer = layers.layerOf(file.path);
   const allowed = layer === undefined ? undefined : layers.allowed(layer);
@@ -71,7 +79,9 @@ function violationsOf(
   const found = new Map<string, Violation>();
   for (const ref of file.imports) {
     const targets = resolve(file.path, file.grammar, ref);
-    const reached = forbiddenLayers(targets, layers, layer, allowed);
+    // The tests of a Java package or a C# namespace lie in it too, and no import means them.
+    const code = targets.length > 1 ? targets.filter((path) => !isTest(path)) : targets;
+    const reached = forbiddenLayers(code, layers, layer, allowed);
     if (reached === undefined) continue;
     // `from infra import db, cache` is one import: one issue, at its first name.
     const key = `${ref.statement}\0${reached.join('\0')}`;
@@ -143,11 +153,25 @@ export function runArchitecturePass(input: ArchitecturePassInput): SarifCapture 
     required: false,
   } as const;
   const duration = () => Math.round(performance.now() - started);
+  const checkTime = () => {
+    if (input.expired()) throw new TimeLimit();
+  };
+  const tree: SourceTree = {
+    ...input.tree,
+    // Most of the time goes into reading, and one import can lead to every C# file.
+    read: (path) => {
+      checkTime();
+      return input.tree.read(path);
+    },
+  };
   try {
     const layers = layerTable(input.architecture);
-    const resolve = createResolver(input.tree);
-    const violations = input.files.flatMap((file) => violationsOf(file, layers, resolve));
-    const empty = layers.withoutFiles(input.tree.paths());
+    const resolve = createResolver(tree);
+    const violations = input.files.flatMap((file) => {
+      checkTime();
+      return violationsOf(file, layers, resolve, input.isTest);
+    });
+    const empty = layers.withoutFiles(tree.paths());
     const mapping = engineMapping(ARCHITECTURE_ENGINE);
     return {
       ...capture,
@@ -160,13 +184,17 @@ export function runArchitecturePass(input: ArchitecturePassInput): SarifCapture 
         warnings: [
           {
             code: 'ARCHITECTURE_LAYER_EMPTY',
-            message: `architecture: no file matches the ${empty.length === 1 ? 'layer' : 'layers'} ${quoted(empty, 'or')} of qualor.yml (a folder is written as \`src/app/**\`)`,
+            message: `architecture: no file is in the ${empty.length === 1 ? 'layer' : 'layers'} ${quoted(empty, 'or')} of qualor.yml: its globs match none (a folder is written as \`src/app/**\`), or the layers before it take them all`,
             count: 1,
           },
         ],
       }),
     };
   } catch (error) {
+    if (error instanceof TimeLimit) {
+      const reason = 'the time limit was reached';
+      return { ...capture, status: 'timeout', reason, durationMs: duration() };
+    }
     input.log.debug(
       `architecture: ${error instanceof Error ? (error.stack ?? '') : String(error)}`,
     );

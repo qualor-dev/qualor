@@ -1,6 +1,7 @@
-import { z } from 'zod';
-import { dirOf, foldersUp, joinPath, type SourceTree } from './tree';
-import { aliasTargets, folderAliases, type PathAliases } from './tsconfig';
+import { createPackages, type Manifest, type Packages } from './manifests';
+import { NODE_MODULES } from './platforms';
+import { dirOf, joinPath, type SourceTree } from './tree';
+import { createAliases, matchAlias, type PathAliases } from './tsconfig';
 
 const EXTENSIONS = [
   '.ts',
@@ -26,6 +27,10 @@ const SOURCES_OF: Readonly<Record<string, readonly string[]>> = {
 };
 
 const RELATIVE = /^\.\.?(?:\/|$)/;
+/** What can be the name of an npm package, with or without a path in it: not `@/a` or `~/a`. */
+const PACKAGE_NAME = /^(?:@[a-z\d-][\w.-]*\/)?[a-z\d][\w.-]*(?:\/|$)/i;
+/** Conditions of `exports` lie in one another a few levels deep at most. */
+const MAX_EXPORT_DEPTH = 16;
 
 /** The file an import path stands for: as written, with an extension, or a folder's index. */
 function moduleFile(tree: SourceTree, path: string): string | undefined {
@@ -40,61 +45,53 @@ function moduleFile(tree: SourceTree, path: string): string | undefined {
   ].find((file) => tree.has(file));
 }
 
-const packageSchema = z.object({ name: z.string().min(1), exports: z.unknown().optional() });
-
-interface WorkspacePackage {
-  readonly dir: string;
-  /** Its package.json: stands for the package when its entry is built output. */
-  readonly file: string;
-  readonly exports: unknown;
-}
-
-function workspacePackages(tree: SourceTree): Map<string, WorkspacePackage> {
-  const out = new Map<string, WorkspacePackage>();
-  for (const file of tree.named('package.json')) {
-    try {
-      const { data } = packageSchema.safeParse(JSON.parse(tree.read(file) ?? ''));
-      if (data !== undefined && !out.has(data.name)) {
-        out.set(data.name, { dir: dirOf(file), file, exports: data.exports });
-      }
-    } catch {
-      // Not JSON: no package.
-    }
-  }
-  return out;
-}
-
-/** Every path named below a value of `exports`: a string, conditions, or a list of them. */
-function exportedPaths(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (typeof value !== 'object' || value === null) return [];
-  return Object.values(value).flatMap(exportedPaths);
-}
-
-/** What `exports` gives for `.` or `./sub`; patterns are not read. */
-function exportedAs(exports: unknown, subpath: string): string[] {
-  const isMap =
-    typeof exports === 'object' &&
-    exports !== null &&
-    Object.keys(exports).some((key) => key.startsWith('.'));
-  if (!isMap) return subpath === '.' ? exportedPaths(exports) : [];
-  return Object.hasOwn(exports, subpath)
-    ? exportedPaths((exports as Record<string, unknown>)[subpath])
-    : [];
-}
-
-function packageFile(tree: SourceTree, pkg: WorkspacePackage, subpath: string): string {
-  const inside = subpath === '' ? [''] : [subpath];
-  const candidates = [
-    ...exportedAs(pkg.exports, subpath === '' ? '.' : `./${subpath}`),
-    ...inside.flatMap((path) => [`src/${path}`, path]),
-  ];
-  for (const candidate of candidates) {
-    const path = joinPath(pkg.dir, candidate);
-    const file = path === undefined ? undefined : moduleFile(tree, path);
+const firstFile = (tree: SourceTree, paths: readonly string[]): string | undefined => {
+  for (const path of paths) {
+    const file = moduleFile(tree, path);
     if (file !== undefined) return file;
   }
-  return pkg.file;
+  return undefined;
+};
+
+/** Every path named below a value of `exports`: a string, conditions, or a list of them. */
+function exportedPaths(value: unknown, depth = 0): string[] {
+  if (typeof value === 'string') return [value];
+  if (typeof value !== 'object' || value === null || depth > MAX_EXPORT_DEPTH) return [];
+  return Object.values(value).flatMap((inner) => exportedPaths(inner, depth + 1));
+}
+
+/** What `exports` gives for `.` or `./sub`: the entry of that name, else the closest pattern. */
+function exportedAs(exports: unknown, subpath: string): string[] {
+  const entries: [string, unknown][] =
+    typeof exports === 'object' && exports !== null ? Object.entries(exports) : [];
+  if (!entries.some(([key]) => key.startsWith('.'))) {
+    return subpath === '.' ? exportedPaths(exports) : [];
+  }
+  const exact = entries.find(([key]) => key === subpath);
+  if (exact !== undefined) return exportedPaths(exact[1]);
+  let best: { prefix: string; matched: string; value: unknown } | undefined;
+  for (const [key, value] of entries) {
+    const [prefix = '', suffix, ...more] = key.split('*');
+    if (suffix === undefined || more.length > 0 || !subpath.startsWith(prefix)) continue;
+    if (!subpath.endsWith(suffix) || subpath.length < prefix.length + suffix.length) continue;
+    if (best !== undefined && best.prefix.length >= prefix.length) continue;
+    const matched = subpath.slice(prefix.length, subpath.length - suffix.length);
+    best = { prefix, matched, value };
+  }
+  if (best === undefined) return [];
+  const { matched } = best;
+  return exportedPaths(best.value).map((path) => path.replaceAll('*', () => matched));
+}
+
+function packageFile(tree: SourceTree, pkg: Manifest, subpath: string): string {
+  const candidates = [
+    ...exportedAs(pkg.exports, subpath === '' ? '.' : `./${subpath}`),
+    `src/${subpath}`,
+    subpath,
+  ];
+  const paths = candidates.map((path) => joinPath(pkg.dir, path)).filter((p) => p !== undefined);
+  // The package's own file stands for it when its entry is built output.
+  return firstFile(tree, paths) ?? pkg.file;
 }
 
 /** `@scope/name/sub` → `@scope/name` and `sub`. */
@@ -104,31 +101,36 @@ function splitPackage(specifier: string): { name: string; subpath: string } {
   return { name: parts.slice(0, count).join('/'), subpath: parts.slice(count).join('/') };
 }
 
-/** An import through `paths` or `baseUrl` of one configuration. */
-function aliased(tree: SourceTree, aliases: PathAliases, specifier: string): string | undefined {
-  const targets = aliasTargets(aliases, specifier);
-  for (const target of targets) {
-    const file = moduleFile(tree, target);
+/**
+ * An import through `paths` or `baseUrl` of one configuration. `listed`: package.json lists the
+ * name, so only an alias of its own makes it the project's; undefined: nothing says.
+ */
+function aliased(
+  tree: SourceTree,
+  aliases: PathAliases,
+  specifier: string,
+  listed: boolean | undefined,
+): string | undefined {
+  const match = matchAlias(aliases, specifier);
+  // `*` is every name, a library's too.
+  const own = match !== undefined && match.pattern !== '*';
+  if (match !== undefined && (own || listed !== true)) {
+    const file = firstFile(tree, match.targets);
     if (file !== undefined) return file;
   }
-  if (aliases.baseUrl !== undefined) {
+  if (aliases.baseUrl !== undefined && listed !== true) {
     const path = joinPath(aliases.baseUrl, specifier);
     const file = path === undefined ? undefined : moduleFile(tree, path);
     if (file !== undefined) return file;
   }
-  // The alias is the project's own, the file is generated: its folder still names the layer.
-  return aliases.paths.has('*') ? undefined : targets[0];
+  // The alias is the project's own and the file is generated: its folder still names the layer.
+  const generated = own && (listed === false || !PACKAGE_NAME.test(specifier));
+  return generated ? match.targets[0] : undefined;
 }
 
 export function createJsResolver(tree: SourceTree) {
-  const configs = new Map<string, PathAliases[]>();
-  let packages: Map<string, WorkspacePackage> | undefined;
-
-  const aliasesIn = (dir: string): PathAliases[] => {
-    const known = configs.get(dir) ?? folderAliases(tree, dir);
-    configs.set(dir, known);
-    return known;
-  };
+  const packages: Packages = createPackages(tree);
+  const aliasesFor = createAliases(tree, (name) => packages.workspace(name)?.dir);
 
   return (from: string, written: string): readonly string[] => {
     const specifier = written.replace(/\?.*$/s, ''); // Vite's `./logo.svg?raw`
@@ -138,15 +140,14 @@ export function createJsResolver(tree: SourceTree) {
     }
     // `#name` is package.json's `imports`, which this version does not read.
     if (specifier === '' || /^(?:[/#]|[a-z][a-z\d+.-]*:)/i.test(specifier)) return [];
-    for (const dir of foldersUp(dirOf(from))) {
-      for (const aliases of aliasesIn(dir)) {
-        const file = aliased(tree, aliases, specifier);
-        if (file !== undefined) return [file];
-      }
-    }
-    packages ??= workspacePackages(tree);
+    if (NODE_MODULES.has(specifier)) return [];
     const { name, subpath } = splitPackage(specifier);
-    const pkg = packages.get(name);
+    const pkg = packages.own(from, name);
+    const listed = pkg === undefined ? packages.listed(from, name) : undefined;
+    for (const aliases of aliasesFor(from)) {
+      const file = aliased(tree, aliases, specifier, listed);
+      if (file !== undefined) return [file];
+    }
     return pkg === undefined ? [] : [packageFile(tree, pkg, subpath)];
   };
 }
