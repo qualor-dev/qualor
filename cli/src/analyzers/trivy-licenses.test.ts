@@ -296,6 +296,26 @@ describe('Trivy licence JSON to the dependency inventory (spec §1)', () => {
     expect(names('missing/package-lock.json')).toHaveLength(4);
   });
 
+  it('keeps a package of the registry that has the name and version of an own folder', () => {
+    const dir = root();
+    const names = (copy: Record<string, unknown>) => {
+      const packages = {
+        'node_modules/chalk': { resolved: 'packages/chalk', link: true },
+        'packages/chalk': { name: 'chalk', version: '5.6.1' },
+        ...copy,
+      };
+      writeTree(dir, { 'package-lock.json': JSON.stringify({ packages }, null, 2) });
+      const Packages = [{ Name: 'chalk', Version: '5.6.1', Relationship: 'direct' }];
+      const report = trivyJson([{ Target: 'package-lock.json', Type: 'npm', Packages }]);
+      return trivyJsonToInventory(report, dir).entries.map((e) => e.name);
+    };
+    expect(names({})).toEqual([]);
+    expect(names({ 'node_modules/a/node_modules/chalk': { version: '5.6.1' } })).toEqual(['chalk']);
+    // Installed under another name.
+    expect(names({ 'node_modules/paint': { name: 'chalk', version: '5.6.1' } })).toEqual(['chalk']);
+    expect(names({ 'node_modules/a/node_modules/chalk': { version: '5.0.0' } })).toEqual([]);
+  });
+
   it('drops the members of a workspace that Trivy marks, as in Cargo and uv lockfiles', () => {
     const { entries } = trivyJsonToInventory(
       trivyJson([

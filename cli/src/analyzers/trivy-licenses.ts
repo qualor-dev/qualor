@@ -336,7 +336,8 @@ const npmLockfile = z.object({
 /**
  * Tells the packages that an npm lockfile links to a folder: the members of a workspace and
  * `file:` dependencies. They are the project's own code, as the root is, but Trivy calls them
- * direct dependencies. A lockfile that cannot be read names none.
+ * direct dependencies. Not a package that is installed from a registry too, with the same name and
+ * version: Trivy lists both as one. A lockfile that cannot be read names none.
  */
 function linkedPackages(
   lines: () => readonly string[] | null,
@@ -351,14 +352,17 @@ function linkedPackages(
     } catch {
       return new Set();
     }
-    return new Set(
-      Object.entries(packages).flatMap(([key, { link, resolved }]) => {
-        const folder = link === true ? packages[resolved ?? ''] : undefined;
-        if (folder === undefined) return [];
-        const name = folder.name ?? key.slice(key.lastIndexOf('node_modules/') + 13);
-        return [`${name}@${folder.version ?? ''}`];
-      }),
-    );
+    const folders = new Set<string>();
+    const installed = new Set<string>();
+    for (const [key, entry] of Object.entries(packages)) {
+      const at = key.lastIndexOf('node_modules/');
+      if (at === -1) continue;
+      const found = entry.link === true ? packages[entry.resolved ?? ''] : entry;
+      if (found === undefined) continue;
+      const id = `${found.name ?? key.slice(at + 'node_modules/'.length)}@${found.version ?? ''}`;
+      (entry.link === true ? folders : installed).add(id);
+    }
+    return new Set([...folders].filter((id) => !installed.has(id)));
   };
   return ({ Name, Version }) => (linked ??= read()).has(`${Name ?? ''}@${Version ?? ''}`);
 }
