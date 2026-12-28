@@ -4,6 +4,7 @@ import { startDepsDevHost, type DepsDevHost } from '../../test/deps-dev-host';
 import { createTestDatabase, type TestDatabase } from '../../test/db';
 import { engine, reportWith } from '../../test/reports';
 import { instanceSettings, packagePublications } from '../db/schema';
+import { LONG_AGO } from './client';
 import { factKey, lookUpPackages, type LookupDeps } from './lookup';
 
 const NOW = new Date('2026-12-28T12:00:00Z');
@@ -130,10 +131,50 @@ describe('lookUpPackages', () => {
     });
   });
 
+  it('asks again after a day about a package that did not say since when it exists', async () => {
+    host.packages.set('npm undated', [null]);
+    const one = [dep('undated')];
+    const known = (first: Date) => ({ missing: 0, byKey: { [factKey('npm', 'undated')]: first } });
+    expect(await answers(one)).toEqual(known(LONG_AGO));
+    host.packages.set('npm undated', ['2026-12-27T00:00:00Z']);
+    host.asked();
+    const later = (hours: number) => ({ now: () => new Date(NOW.getTime() + hours * 3_600_000) });
+    expect(await answers(one, later(23))).toEqual(known(LONG_AGO));
+    expect(host.asked()).toEqual([]);
+    expect(await answers(one, later(25))).toEqual(known(new Date('2026-12-27T00:00:00Z')));
+    // Now it is known for good.
+    host.asked();
+    expect(await answers(one, later(99))).toEqual(known(new Date('2026-12-27T00:00:00Z')));
+    expect(host.asked()).toEqual([]);
+  });
+
+  it('believes the newest answer about a package without a date', async () => {
+    host.packages.set('npm undated', [null]);
+    await answers([dep('undated')]);
+    host.packages.delete('npm undated');
+    const later = (hours: number) => ({ now: () => new Date(NOW.getTime() + hours * 3_600_000) });
+    const gone = { missing: 0, byKey: { [factKey('npm', 'undated')]: 'not_found' } };
+    expect(await answers([dep('undated')], later(25))).toEqual(gone);
+    expect(await answers([dep('undated')], later(26))).toEqual(gone);
+  });
+
   it('does not believe that a package is unknown when a well-known one is unknown too', async () => {
     host.packages.delete('npm react');
     expect(await answers([dep('made-up'), dep('left-pad')])).toEqual({ missing: 2, byKey: {} });
     expect(await t.db.select().from(packagePublications)).toEqual([]);
+  });
+
+  it('has nothing to say about a name that the API does not take, and waits for no answer', async () => {
+    host.packages.set('npm odd', { status: 400 });
+    const got = { missing: 0, byKey: { [factKey('npm', 'odd')]: LONG_AGO } };
+    expect(await answers([dep('odd')])).toEqual(got);
+    expect(host.asked()).toEqual(['npm odd', 'npm react']);
+    expect(await answers([dep('odd')])).toEqual(got);
+    expect(host.asked()).toEqual([]);
+    // When it takes no name at all, it is not the API that answers.
+    host.packages.set('npm react', { status: 400 });
+    host.packages.set('npm other', { status: 400 });
+    expect(await answers([dep('other')])).toEqual({ missing: 1, byKey: {} });
   });
 
   it('counts what was not answered, and keeps the answers it has', async () => {

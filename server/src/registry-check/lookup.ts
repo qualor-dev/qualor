@@ -6,7 +6,7 @@ import { inventoryOf } from '../dependencies/findings';
 import type { ProcessLogger } from '../ingest/fields';
 import { mapConcurrent } from '../issues/query';
 import { readVulndbSettings } from '../vulndb/settings';
-import { firstPublished, type RegistryClient } from './client';
+import { firstPublished, LONG_AGO, type RegistryClient } from './client';
 import { excluder } from './exclude';
 import { REGISTRIES, registryName, registryTypeOf, type RegistryType } from './registries';
 
@@ -14,8 +14,8 @@ const ASKED_AT_ONCE = 16;
 const ONE_ANSWER_MS = 5_000;
 const ALL_ANSWERS_MS = 20_000;
 const MAX_NAMES = 2_000;
-/** A name that the registry did not have is asked for again after this long. */
-const NOT_FOUND_HOURS = 24;
+/** A name that got no publication date is asked for again after this long. */
+const UNDATED_HOURS = 24;
 
 /** What the public registries say about the direct dependencies of one report. */
 export type PackageFacts =
@@ -73,7 +73,7 @@ async function storedAnswers(
   now: Date,
 ): Promise<Map<string, Date | 'not_found'>> {
   const answers = new Map<string, Date | 'not_found'>();
-  const since = new Date(now.getTime() - NOT_FOUND_HOURS * 3_600_000).toISOString();
+  const since = new Date(now.getTime() - UNDATED_HOURS * 3_600_000).toISOString();
   for (const chunk of jsonChunks(names)) {
     const { rows } = await db.execute<{
       purl_type: RegistryType;
@@ -83,7 +83,8 @@ async function storedAnswers(
       SELECT p.purl_type, p.name, p.first_published_at
         FROM jsonb_to_recordset(${chunk}::jsonb) AS n(type text, name text)
         JOIN package_publications p ON p.purl_type = n.type AND p.name = n.name
-       WHERE p.first_published_at IS NOT NULL OR p.checked_at > ${since}::timestamptz`);
+       WHERE p.first_published_at > ${LONG_AGO.toISOString()}::timestamptz
+          OR p.checked_at > ${since}::timestamptz`);
     for (const row of rows) {
       const first = row.first_published_at;
       answers.set(factKey(row.purl_type, row.name), first === null ? 'not_found' : new Date(first));
@@ -92,7 +93,7 @@ async function storedAnswers(
   return answers;
 }
 
-/** Stores answers. A date is final: an answer that knows less never replaces it. */
+/** Stores answers. A real date is final: an answer that knows less never replaces it. */
 async function storeAnswers(
   db: Db,
   answers: readonly (Name & { first: Date | 'not_found' })[],
@@ -112,7 +113,9 @@ async function storeAnswers(
       SELECT r.type, r.name, r.first, ${now.toISOString()}::timestamptz
         FROM jsonb_to_recordset(${chunk}::jsonb) AS r(type text, name text, first timestamptz)
       ON CONFLICT (purl_type, name) DO UPDATE
-        SET first_published_at = coalesce(p.first_published_at, excluded.first_published_at),
+        SET first_published_at =
+              CASE WHEN p.first_published_at > ${LONG_AGO.toISOString()}::timestamptz
+                   THEN p.first_published_at ELSE excluded.first_published_at END,
             checked_at = excluded.checked_at`);
   }
 }
@@ -133,14 +136,18 @@ async function ask(
   });
   const answers = got.flat();
   // An API that moved, or a proxy on the way, knows no package at all: that is no answer.
-  const unknown = new Set(answers.filter((a) => a.first === 'not_found').map((a) => a.type));
+  const unknown = new Set(answers.filter((a) => !(a.first instanceof Date)).map((a) => a.type));
   for (const type of unknown) {
     const isKnowing =
-      answers.some((a) => a.type === type && a.first !== 'not_found') ||
+      answers.some((a) => a.type === type && a.first instanceof Date) ||
       (await one(type, REGISTRIES[type].known)) instanceof Date;
     if (isKnowing) unknown.delete(type);
   }
-  return answers.filter((a) => a.first !== 'not_found' || !unknown.has(a.type));
+  return answers.flatMap(({ first, ...name }) => {
+    if (!(first instanceof Date) && unknown.has(name.type)) return [];
+    // The API will never say more about a name it does not take: it is not reported.
+    return [{ ...name, first: first === 'refused' ? LONG_AGO : first }];
+  });
 }
 
 /**

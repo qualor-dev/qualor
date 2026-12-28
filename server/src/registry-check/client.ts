@@ -37,14 +37,15 @@ function parsed(body: Buffer): z.infer<typeof answerShape> | null {
 
 /**
  * When the first version of a package was published; `not_found` when the registry has no such
- * package; null when there was no answer. A version without a date may be the first one, so such a
- * package is {@link LONG_AGO}: it exists, and is not called new.
+ * package; `refused` when the API does not take the name; null when there was no answer. A version
+ * without a date may be the first one, so such a package is {@link LONG_AGO}: it exists, and is not
+ * called new.
  */
 export async function firstPublished(
   type: RegistryType,
   name: string,
   { base = REGISTRY_API_URL, fetchHttpsFile, internalHosts, timeoutMs, signal }: AskOptions,
-): Promise<Date | 'not_found' | null> {
+): Promise<Date | 'not_found' | 'refused' | null> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const { system } = REGISTRIES[type];
   const got = await (fetchHttpsFile ?? realFetchHttpsFile)(
@@ -57,6 +58,7 @@ export async function firstPublished(
   );
   if (isOciProblem(got)) {
     if (got.code === 'NOT_FOUND') return 'not_found';
+    if (got.status === 400) return 'refused';
     return got.code === 'TOO_LARGE' ? LONG_AGO : null;
   }
   if (got.kind === 'not_modified') return null;

@@ -71,6 +71,8 @@ export type OciProblemCode =
 export interface OciProblem {
   code: OciProblemCode;
   message: string;
+  /** The status of an answer that is none of the other codes. */
+  status?: number;
 }
 
 export interface LayerDescriptor {
@@ -193,7 +195,7 @@ function statusProblem(got: { url: URL; status: number }, missing: string): OciP
   const answered = `${got.url.host} answered ${got.status}`;
   if (got.status === 401 || got.status === 403) return problem('AUTH', answered);
   if (got.status === 404) return problem('NOT_FOUND', `${missing} (${answered})`);
-  return problem('BAD_ANSWER', answered);
+  return { ...problem('BAD_ANSWER', answered), status: got.status };
 }
 
 /**

@@ -81,13 +81,19 @@ describe('firstPublished', () => {
     expect(await ask('nobody-has-this')).toBe('not_found');
   });
 
+  it('is refused for a name that the API does not take', async () => {
+    host.packages.set('npm refused', { status: 400 });
+    expect(await ask('refused')).toBe('refused');
+  });
+
   it('is no answer when the host fails, is slow or says something else', async () => {
     host.packages.set('npm busy', { status: 429 });
     host.packages.set('npm broken', { status: 500 });
     host.packages.set('npm page', { status: 200, body: '<html>' });
     host.packages.set('npm other', { status: 200, body: '{"error":"x"}' });
     host.packages.set('npm slow', 'silent');
-    for (const name of ['busy', 'broken', 'page', 'other']) {
+    host.packages.set('npm denied', { status: 403 });
+    for (const name of ['busy', 'broken', 'page', 'other', 'denied']) {
       expect(await ask(name), name).toBeNull();
     }
     expect(await ask('slow', 'npm', 100)).toBeNull();
