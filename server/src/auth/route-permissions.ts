@@ -59,6 +59,7 @@ export const ROUTE_PERMISSIONS: Readonly<Record<string, RouteRule>> = Object.fre
   'PUT /system/vulnerability-db/file': 'instance-admin',
   'PUT /system/vulnerability-db/file/kev': 'instance-admin',
   'PUT /system/vulnerability-db/file/epss': 'instance-admin',
+  'PUT /system/vulnerability-db/file/malicious/:type': 'instance-admin',
   'POST /system/vulnerability-db/update': 'instance-admin',
   'POST /system/mail/test': 'instance-admin',
   'GET /system/mail/messages': 'instance-admin',

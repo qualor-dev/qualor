@@ -14,6 +14,8 @@ export interface MalwareRecord {
 }
 
 export const MALWARE_ID = /^MAL-\d{4}-\d{1,9}$/;
+/** The page about a record. */
+export const malwareUrl = (id: string): string => `https://osv.dev/vulnerability/${id}`;
 /** A time as OSV writes it: up to nine digits after the second, or none. */
 const OSV_TIME = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/;
 /** More changes than this are read faster from the file with all records. */

@@ -38,6 +38,7 @@ describe('vulnerability database settings and state', () => {
       intervalHours: 6,
       scanners: { enabled: true, policy: 'daily' },
       maliciousPackages: { enabled: true },
+      registryCheck: { enabled: false, exclude: [] },
     });
     expect(DEFAULT_VULNDB_SETTINGS.intervalHours).toBe(6);
   });
@@ -106,7 +107,15 @@ describe('vulnerability database settings and state', () => {
       intervalHours: 6,
       scanners: { enabled: true, policy: 'daily' },
       maliciousPackages: { enabled: true },
+      registryCheck: { enabled: false, exclude: [] },
     });
+  });
+
+  it('switches the registry check off when its excluded names cannot be read', async () => {
+    const value = { registryCheck: { enabled: true, exclude: ['@acme/*', 7] } };
+    await ctx.db.insert(instanceSettings).values({ key: 'vulndb', value });
+    const off = { enabled: false, exclude: [] };
+    expect((await readVulndbSettings(ctx.db)).registryCheck).toEqual(off);
   });
 
   it('reads the scanner defaults from a row without scanners', async () => {
@@ -150,6 +159,7 @@ describe('vulnerability database settings and state', () => {
     expect(await readVulndbSettings(ctx.db)).toMatchObject({
       enabled: false,
       maliciousPackages: { enabled: true },
+      registryCheck: { enabled: false, exclude: [] },
     });
   });
 

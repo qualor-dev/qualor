@@ -10,10 +10,12 @@ import type { IngestionContext, IngestionStage } from '../ingest/process';
 import { requireState } from '../ingest/state';
 import { MALICIOUS_ENGINE } from '../rules/server-engines';
 import { ensureServerRules, type ServerRule } from '../rules/server-rules';
-import { readVulndbSettings, type VulndbSettings } from '../vulndb/settings';
+import { readVulndbSettings } from '../vulndb/settings';
 import { MALWARE_ECOSYSTEMS, malwareTypeOf, type MalwareType } from './ecosystems';
+import { malwareUrl } from './osv';
 import { requestMissingEcosystems } from './request';
 import { MALWARE_TYPES, readMaliciousState, type MaliciousState } from './state';
+import { isMalwareChecked } from './status';
 import { findMalicious, packageKey } from './store';
 
 const KNOWN: ServerRule = {
@@ -27,16 +29,8 @@ const KNOWN: ServerRule = {
   cwe: [506], // embedded malicious code
 };
 
-/** Whether known malicious packages are looked for at all, whoever fills the list. */
-export function isMalwareChecked(settings: VulndbSettings): boolean {
-  return settings.enabled && settings.maliciousPackages.enabled;
-}
-
 /** The analysis warning for packages of ecosystems whose list is not loaded. */
 export const MALICIOUS_PACKAGES_NOT_CHECKED = 'MALICIOUS_PACKAGES_NOT_CHECKED';
-
-/** The page about a record. */
-export const malwareUrl = (id: string): string => `https://osv.dev/vulnerability/${id}`;
 
 /** An administrator who uploads the data and never uploaded a list does not use it. */
 const isAnyLoaded = (state: MaliciousState): boolean =>

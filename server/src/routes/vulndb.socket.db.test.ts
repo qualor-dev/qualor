@@ -1,4 +1,7 @@
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import net, { type AddressInfo, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -11,11 +14,19 @@ import {
   type Session,
   type TestContext,
 } from '../../test/app';
+import { testConfig } from '../../test/config';
+import { malware } from '../../test/osv-host';
 import { rawExchange } from '../../test/raw-socket';
 import { rbacContext } from '../../test/rbac';
 import { auditRows } from '../../test/sso';
+import { zipOf } from '../../test/zip-writer';
 import { trivyArchive } from '@qualor/shared/test/trivy-archive';
-import { instanceSettings, vulndbDatasets, vulnerabilityKev } from '../db/schema';
+import {
+  instanceSettings,
+  maliciousPackages,
+  vulndbDatasets,
+  vulnerabilityKev,
+} from '../db/schema';
 
 const MiB = 1024 * 1024;
 
@@ -243,6 +254,71 @@ describe('vulnerability database uploads over a real socket', () => {
       } finally {
         await small.close();
       }
+    });
+  });
+
+  describe('PUT /system/vulnerability-db/file/malicious/npm', () => {
+    const path = '/system/vulnerability-db/file/malicious/npm';
+    let dir: string;
+    let small: TestContext;
+    let smallPort: number;
+    let smallAdmin: Session;
+    let smallOrgAdmin: Session;
+
+    beforeAll(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'qualor-malicious-socket-'));
+      const vulndb = { ...testConfig().vulndb, dir, uploadMaxBytes: 4_096 };
+      small = await createTestContext({ config: { vulndb } });
+      [smallAdmin, smallOrgAdmin] = await sessions(small, 'malicious-socket-org-admin');
+      smallPort = await listen(small);
+    });
+    beforeEach(async () => {
+      await small.db.delete(maliciousPackages);
+    });
+    afterAll(async () => {
+      await small.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const record = malware('MAL-2026-1', 'bad', '2026-12-01T00:00:00Z');
+    const file = zipOf([{ name: 'MAL-2026-1.json', text: JSON.stringify(record) }]);
+    const chunked = ['Content-Type: application/zip', 'Transfer-Encoding: chunked'];
+
+    it('refuses a non-admin without 100 Continue, and stores the file of an admin', async () => {
+      const lines = [...chunked, 'Expect: 100-continue'];
+      const refused = await rawExchange(smallPort, head(path, smallOrgAdmin, lines), {
+        done: (received) => received.includes('"code"'),
+      });
+      expect(refused.startsWith('HTTP/1.1 403 '), refused).toBe(true);
+      const exchange = afterContinue(
+        [chunk(file), Buffer.from('0\r\n\r\n')],
+        '"officialRepository"',
+      );
+      const text = await rawExchange(smallPort, head(path, smallAdmin, lines), exchange);
+      expect(text).toMatch(/^HTTP\/1\.1 100 Continue\r\n\r\nHTTP\/1\.1 200 /);
+      expect(await small.db.select().from(maliciousPackages)).toHaveLength(1);
+    });
+
+    it('answers 413 for a file without a length that is over the limit', async () => {
+      const body = [chunk(Buffer.alloc(4_000, 'a')), chunk(Buffer.alloc(100, 'a')), '0\r\n\r\n'];
+      const text = await rawExchange(smallPort, head(path, smallAdmin, chunked) + body.join(''), {
+        done: (received) => received.includes('"code"'),
+      });
+      expect(text.startsWith('HTTP/1.1 413 '), text).toBe(true);
+      expect(text).toContain('The file is larger than 4096 bytes');
+      expect(await readdir(dir)).toEqual([]);
+    });
+
+    it('keeps no file of an upload that the client gives up', async () => {
+      const socket = net.connect(smallPort, '127.0.0.1');
+      socket.on('error', () => undefined);
+      socket.write(
+        head(path, smallAdmin, ['Content-Type: application/zip', 'Content-Length: 4000']),
+      );
+      socket.write(Buffer.alloc(1_000));
+      await until(async () => (await readdir(dir)).length === 1);
+      socket.destroy();
+      await until(async () => (await readdir(dir)).length === 0);
+      expect(await small.db.select().from(maliciousPackages)).toEqual([]);
     });
   });
 

@@ -66,12 +66,24 @@ export interface MaliciousPackagesSettings {
   enabled: boolean;
 }
 
+/** The names of packages that the public registries are asked about (registry-check). */
+export interface RegistryCheckSettings {
+  enabled: boolean;
+  /** Names that are never sent, with `*` for any text. */
+  exclude: readonly string[];
+}
+
+/** Patterns of excluded names, and the length of one: npm's longest name. */
+export const MAX_EXCLUDED_NAMES = 200;
+export const MAX_EXCLUDED_NAME_LENGTH = 214;
+
 export interface VulndbSettings {
   enabled: boolean;
   source: VulndbSource;
   intervalHours: VulndbIntervalHours;
   scanners: VulndbScannerSettings;
   maliciousPackages: MaliciousPackagesSettings;
+  registryCheck: RegistryCheckSettings;
 }
 
 export const DEFAULT_VULNDB_SETTINGS: VulndbSettings = Object.freeze({
@@ -80,6 +92,7 @@ export const DEFAULT_VULNDB_SETTINGS: VulndbSettings = Object.freeze({
   intervalHours: 6,
   scanners: Object.freeze({ enabled: true, policy: 'daily' }) as VulndbScannerSettings,
   maliciousPackages: Object.freeze({ enabled: true }),
+  registryCheck: Object.freeze({ enabled: false, exclude: Object.freeze([]) }),
 }) as VulndbSettings;
 
 /** Part by part, so one damaged key never turns into the defaults of the others. */
@@ -96,6 +109,13 @@ const onRead = z.object({
     })
     .catch({ enabled: true, policy: 'daily' }),
   maliciousPackages: z.object({ enabled: z.boolean().catch(true) }).catch({ enabled: true }),
+  // Damaged exclusions switch the check off: a name that should stay private must not leave.
+  registryCheck: z
+    .object({
+      enabled: z.boolean(),
+      exclude: z.array(z.string().max(MAX_EXCLUDED_NAME_LENGTH)).max(MAX_EXCLUDED_NAMES),
+    })
+    .catch({ enabled: false, exclude: [] }),
 });
 
 export async function readVulndbSettings(db: Executor): Promise<VulndbSettings> {
@@ -133,6 +153,7 @@ export interface VulndbSettingsPatch {
   source?: VulndbSourceInput;
   scanners?: { enabled?: boolean; policy?: VulndbScannerPolicy };
   maliciousPackages?: { enabled?: boolean };
+  registryCheck?: { enabled?: boolean; exclude?: readonly string[] };
 }
 
 /**
@@ -215,6 +236,10 @@ export async function writeVulndbSettings(
     },
     maliciousPackages: {
       enabled: patch.maliciousPackages?.enabled ?? before.maliciousPackages.enabled,
+    },
+    registryCheck: {
+      enabled: patch.registryCheck?.enabled ?? before.registryCheck.enabled,
+      exclude: [...new Set(patch.registryCheck?.exclude ?? before.registryCheck.exclude)],
     },
   };
   await tx

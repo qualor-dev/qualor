@@ -51,6 +51,9 @@ const ZIP_LIMITS: ZipLimits = {
   totalBytes: 4096 * MIB,
 };
 const LEFTOVER = /^malicious-[0-9a-f]{12}\.zip\.part$/;
+/** A new name in `dir` for a file that is being received; {@link removeLeftovers} knows it. */
+export const partFile = (dir: string): string =>
+  join(dir, `malicious-${randomBytes(6).toString('hex')}.zip.part`);
 /** Longer than any download may take: a file this old is of a run that was killed. */
 const LEFTOVER_AGE_MS = 60 * 60_000;
 /** How far the clocks of the server and of the source may differ. */
@@ -70,12 +73,12 @@ export interface MaliciousUpdateDeps {
 }
 
 type LastError = NonNullable<EcosystemState['lastError']>;
-interface Failed {
+export interface Failed {
   problem: LastError;
 }
 
-const failed = (code: string, message: string): Failed => ({ problem: { code, message } });
-const isFailed = (value: object): value is Failed => 'problem' in value;
+export const failed = (code: string, message: string): Failed => ({ problem: { code, message } });
+export const isFailed = (value: object): value is Failed => 'problem' in value;
 const errorClass = (err: unknown): string =>
   err instanceof Error ? err.constructor.name : typeof err;
 const timeOf = (deps: MaliciousUpdateDeps): string => (deps.now?.() ?? new Date()).toISOString();
@@ -123,6 +126,8 @@ export interface EcosystemFile {
   source: 'official' | 'mirror' | 'upload';
   /** The change list that was read before the file was downloaded. */
   list?: ReadList;
+  /** Runs in the transaction that stores the rows, after them. */
+  inTransaction?: (tx: Executor, state: EcosystemState) => Promise<void>;
 }
 
 /** Thrown out of the transaction, so that nothing of a refused file is stored. */
@@ -207,8 +212,8 @@ export async function loadEcosystemFile(
       // The list can be ahead of the file: then the next check starts at the file's last record.
       const isCurrent = list !== undefined && !isNewer(list.changes.newestMalware, reader.newest);
       const at = timeOf(deps);
-      await updateMaliciousState(tx, type, (state) => ({
-        ...state,
+      const state = await updateMaliciousState(tx, type, (old) => ({
+        ...old,
         source,
         cursor: isCurrent ? list.changes.newest : reader.newest,
         etag: isCurrent ? list.etag : null,
@@ -218,6 +223,7 @@ export async function loadEcosystemFile(
         lastCheckAt: at,
         lastError: null,
       }));
+      await file.inTransaction?.(tx, state);
       return replaced;
     });
     logUnreadable(deps, type, reader.unreadable);
@@ -350,7 +356,7 @@ class Source {
   async loadAll(list: ReadList): Promise<LastError | null> {
     const { deps, type } = this;
     const { dir } = deps.config.vulndb;
-    const path = join(dir, `malicious-${randomBytes(6).toString('hex')}.zip.part`);
+    const path = partFile(dir);
     const file = 'all.zip';
     try {
       const open = deps.openHttpsFile ?? realOpenHttpsFile;
@@ -461,7 +467,7 @@ async function wantedTypes(db: Db): Promise<MalwareType[]> {
 }
 
 /** Removes the downloads of runs that were killed. Never throws. */
-async function removeLeftovers(dir: string): Promise<void> {
+export async function removeLeftovers(dir: string): Promise<void> {
   try {
     for (const name of await readdir(dir)) {
       if (!LEFTOVER.test(name)) continue;

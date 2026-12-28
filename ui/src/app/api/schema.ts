@@ -14920,6 +14920,7 @@ export interface paths {
                                 passwordReadable?: boolean;
                                 kevUrl?: string | null;
                                 epssUrl?: string | null;
+                                maliciousUrl?: string | null;
                             };
                             /** @description Hours between checks for a new database: 1, 3, 6, 12, 24 */
                             intervalHours: 1 | 3 | 6 | 12 | 24;
@@ -14990,6 +14991,34 @@ export interface paths {
                                     } | null;
                                 };
                             } | null;
+                            maliciousPackages: {
+                                enabled: boolean;
+                                officialUrl: string;
+                                ecosystems: {
+                                    /** @enum {string} */
+                                    type: "npm" | "pypi" | "gem" | "nuget" | "cargo" | "golang" | "maven" | "composer";
+                                    /** @description The ecosystem's name in the OSV data */
+                                    name: string;
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    /** @description An analysed project has packages of this ecosystem */
+                                    needed: boolean;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    /** @description Malicious packages in the list */
+                                    count: number | null;
+                                    newestChangeAt: string | null;
+                                    loadedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                }[];
+                            };
+                            registryCheck: {
+                                enabled: boolean;
+                                exclude: string[];
+                            };
                             lastRecheck: {
                                 at: string;
                                 projects: number;
@@ -15060,6 +15089,8 @@ export interface paths {
                             kevUrl?: string | null;
                             /** @description Where to download the FIRST EPSS scores. Null: the official source */
                             epssUrl?: string | null;
+                            /** @description The address that has <ecosystem>/all.zip and <ecosystem>/modified_id.csv of the OSV data. Null: the official source */
+                            maliciousUrl?: string | null;
                         } | {
                             /** @enum {string} */
                             kind: "upload";
@@ -15072,6 +15103,16 @@ export interface paths {
                              * @enum {string}
                              */
                             policy?: "daily" | "every";
+                        };
+                        /** @description Whether packages are looked up in the list of malicious packages */
+                        maliciousPackages?: {
+                            enabled?: boolean;
+                        };
+                        /** @description Whether the names of direct dependencies are looked up at api.deps.dev (off by default) */
+                        registryCheck?: {
+                            enabled?: boolean;
+                            /** @description Package names that are never sent; * stands for any text */
+                            exclude?: string[];
                         };
                     };
                 };
@@ -15094,6 +15135,7 @@ export interface paths {
                                 passwordReadable?: boolean;
                                 kevUrl?: string | null;
                                 epssUrl?: string | null;
+                                maliciousUrl?: string | null;
                             };
                             /** @description Hours between checks for a new database: 1, 3, 6, 12, 24 */
                             intervalHours: 1 | 3 | 6 | 12 | 24;
@@ -15164,6 +15206,34 @@ export interface paths {
                                     } | null;
                                 };
                             } | null;
+                            maliciousPackages: {
+                                enabled: boolean;
+                                officialUrl: string;
+                                ecosystems: {
+                                    /** @enum {string} */
+                                    type: "npm" | "pypi" | "gem" | "nuget" | "cargo" | "golang" | "maven" | "composer";
+                                    /** @description The ecosystem's name in the OSV data */
+                                    name: string;
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    /** @description An analysed project has packages of this ecosystem */
+                                    needed: boolean;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    /** @description Malicious packages in the list */
+                                    count: number | null;
+                                    newestChangeAt: string | null;
+                                    loadedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                }[];
+                            };
+                            registryCheck: {
+                                enabled: boolean;
+                                exclude: string[];
+                            };
                             lastRecheck: {
                                 at: string;
                                 projects: number;
@@ -15266,6 +15336,7 @@ export interface paths {
                                 passwordReadable?: boolean;
                                 kevUrl?: string | null;
                                 epssUrl?: string | null;
+                                maliciousUrl?: string | null;
                             };
                             /** @description Hours between checks for a new database: 1, 3, 6, 12, 24 */
                             intervalHours: 1 | 3 | 6 | 12 | 24;
@@ -15336,6 +15407,34 @@ export interface paths {
                                     } | null;
                                 };
                             } | null;
+                            maliciousPackages: {
+                                enabled: boolean;
+                                officialUrl: string;
+                                ecosystems: {
+                                    /** @enum {string} */
+                                    type: "npm" | "pypi" | "gem" | "nuget" | "cargo" | "golang" | "maven" | "composer";
+                                    /** @description The ecosystem's name in the OSV data */
+                                    name: string;
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    /** @description An analysed project has packages of this ecosystem */
+                                    needed: boolean;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    /** @description Malicious packages in the list */
+                                    count: number | null;
+                                    newestChangeAt: string | null;
+                                    loadedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                }[];
+                            };
+                            registryCheck: {
+                                enabled: boolean;
+                                exclude: string[];
+                            };
                             lastRecheck: {
                                 at: string;
                                 projects: number;
@@ -15433,6 +15532,7 @@ export interface paths {
                                 passwordReadable?: boolean;
                                 kevUrl?: string | null;
                                 epssUrl?: string | null;
+                                maliciousUrl?: string | null;
                             };
                             /** @description Hours between checks for a new database: 1, 3, 6, 12, 24 */
                             intervalHours: 1 | 3 | 6 | 12 | 24;
@@ -15503,6 +15603,34 @@ export interface paths {
                                     } | null;
                                 };
                             } | null;
+                            maliciousPackages: {
+                                enabled: boolean;
+                                officialUrl: string;
+                                ecosystems: {
+                                    /** @enum {string} */
+                                    type: "npm" | "pypi" | "gem" | "nuget" | "cargo" | "golang" | "maven" | "composer";
+                                    /** @description The ecosystem's name in the OSV data */
+                                    name: string;
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    /** @description An analysed project has packages of this ecosystem */
+                                    needed: boolean;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    /** @description Malicious packages in the list */
+                                    count: number | null;
+                                    newestChangeAt: string | null;
+                                    loadedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                }[];
+                            };
+                            registryCheck: {
+                                enabled: boolean;
+                                exclude: string[];
+                            };
                             lastRecheck: {
                                 at: string;
                                 projects: number;
@@ -15628,6 +15756,7 @@ export interface paths {
                                 passwordReadable?: boolean;
                                 kevUrl?: string | null;
                                 epssUrl?: string | null;
+                                maliciousUrl?: string | null;
                             };
                             /** @description Hours between checks for a new database: 1, 3, 6, 12, 24 */
                             intervalHours: 1 | 3 | 6 | 12 | 24;
@@ -15698,6 +15827,34 @@ export interface paths {
                                     } | null;
                                 };
                             } | null;
+                            maliciousPackages: {
+                                enabled: boolean;
+                                officialUrl: string;
+                                ecosystems: {
+                                    /** @enum {string} */
+                                    type: "npm" | "pypi" | "gem" | "nuget" | "cargo" | "golang" | "maven" | "composer";
+                                    /** @description The ecosystem's name in the OSV data */
+                                    name: string;
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    /** @description An analysed project has packages of this ecosystem */
+                                    needed: boolean;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    /** @description Malicious packages in the list */
+                                    count: number | null;
+                                    newestChangeAt: string | null;
+                                    loadedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                }[];
+                            };
+                            registryCheck: {
+                                enabled: boolean;
+                                exclude: string[];
+                            };
                             lastRecheck: {
                                 at: string;
                                 projects: number;
@@ -15823,6 +15980,7 @@ export interface paths {
                                 passwordReadable?: boolean;
                                 kevUrl?: string | null;
                                 epssUrl?: string | null;
+                                maliciousUrl?: string | null;
                             };
                             /** @description Hours between checks for a new database: 1, 3, 6, 12, 24 */
                             intervalHours: 1 | 3 | 6 | 12 | 24;
@@ -15893,6 +16051,34 @@ export interface paths {
                                     } | null;
                                 };
                             } | null;
+                            maliciousPackages: {
+                                enabled: boolean;
+                                officialUrl: string;
+                                ecosystems: {
+                                    /** @enum {string} */
+                                    type: "npm" | "pypi" | "gem" | "nuget" | "cargo" | "golang" | "maven" | "composer";
+                                    /** @description The ecosystem's name in the OSV data */
+                                    name: string;
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    /** @description An analysed project has packages of this ecosystem */
+                                    needed: boolean;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    /** @description Malicious packages in the list */
+                                    count: number | null;
+                                    newestChangeAt: string | null;
+                                    loadedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                }[];
+                            };
+                            registryCheck: {
+                                enabled: boolean;
+                                exclude: string[];
+                            };
                             lastRecheck: {
                                 at: string;
                                 projects: number;
@@ -15961,6 +16147,251 @@ export interface paths {
                 };
                 /** @description INVALID_DATA: the file is not a usable catalog or score file; `detail` says why */
                 422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v0/system/vulnerability-db/file/malicious/{type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Upload the list of malicious packages of an ecosystem, all.zip of the OSV data (instance admins); it replaces the list */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The ecosystem: npm, pypi, gem, nuget, cargo, golang, maven, composer */
+                    type: string;
+                };
+                cookie?: never;
+            };
+            /** @description The file all.zip of the ecosystem from the OSV data, as downloaded, at most QUALOR_VULNDB_UPLOAD_MAX_BYTES (default 1 GiB). */
+            requestBody: {
+                content: {
+                    "application/zip": string;
+                    "application/octet-stream": string;
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                            source: {
+                                /** @enum {string} */
+                                kind: "official" | "mirror" | "upload";
+                                repository?: string;
+                                username?: string | null;
+                                passwordSet?: boolean;
+                                passwordReadable?: boolean;
+                                kevUrl?: string | null;
+                                epssUrl?: string | null;
+                                maliciousUrl?: string | null;
+                            };
+                            /** @description Hours between checks for a new database: 1, 3, 6, 12, 24 */
+                            intervalHours: 1 | 3 | 6 | 12 | 24;
+                            scanners: {
+                                enabled: boolean;
+                                /**
+                                 * @description daily: scanners refresh their copy once a day; every: before every scan
+                                 * @enum {string}
+                                 */
+                                policy: "daily" | "every";
+                            };
+                            officialRepository: string;
+                            /** @enum {string} */
+                            status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                            current: {
+                                builtAt: string | null;
+                                /** @description When the server stored this dataset */
+                                storedAt: string;
+                                sizeBytes: number;
+                                /** @enum {string} */
+                                source: "official" | "mirror" | "upload";
+                                digest: string;
+                            } | null;
+                            /** @description The largest Trivy database file the server accepts (QUALOR_VULNDB_UPLOAD_MAX_BYTES) */
+                            uploadMaxBytes: number;
+                            lastCheckAt: string | null;
+                            nextCheckAt: string | null;
+                            /** @description The update's last problem: a download, a store or the source */
+                            lastError: {
+                                code: string;
+                                message: string;
+                            } | null;
+                            /** @description The re-check's last problem: DISK or RECHECK_FAILED */
+                            lastRecheckError: {
+                                code: string;
+                                message: string;
+                            } | null;
+                            /** @description CISA KEV and FIRST EPSS; null without the vuln.priority feature */
+                            priority: {
+                                kev: {
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    officialUrl: string;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    dataDate: string | null;
+                                    storedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    sizeBytes: number | null;
+                                    count: number | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                };
+                                epss: {
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    officialUrl: string;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    dataDate: string | null;
+                                    storedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    sizeBytes: number | null;
+                                    count: number | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                };
+                            } | null;
+                            maliciousPackages: {
+                                enabled: boolean;
+                                officialUrl: string;
+                                ecosystems: {
+                                    /** @enum {string} */
+                                    type: "npm" | "pypi" | "gem" | "nuget" | "cargo" | "golang" | "maven" | "composer";
+                                    /** @description The ecosystem's name in the OSV data */
+                                    name: string;
+                                    /** @enum {string} */
+                                    status: "off" | "no_data" | "updating" | "up_to_date" | "stale" | "failed";
+                                    /** @description An analysed project has packages of this ecosystem */
+                                    needed: boolean;
+                                    source: ("official" | "mirror" | "upload") | null;
+                                    /** @description Malicious packages in the list */
+                                    count: number | null;
+                                    newestChangeAt: string | null;
+                                    loadedAt: string | null;
+                                    lastCheckAt: string | null;
+                                    lastError: {
+                                        code: string;
+                                        message: string;
+                                    } | null;
+                                }[];
+                            };
+                            registryCheck: {
+                                enabled: boolean;
+                                exclude: string[];
+                            };
+                            lastRecheck: {
+                                at: string;
+                                projects: number;
+                                packages: number;
+                                unchecked: number;
+                                /** @description Of `unchecked`, the packages the re-check gave up, by reason */
+                                givenUp?: {
+                                    /** @description Packages whose stored values failed validation, or would give a key over 2 000 bytes, and never reached Trivy */
+                                    invalid: number;
+                                    /** @description Single packages Trivy failed on, or answered too much for */
+                                    trivyFailed: number;
+                                    /** @description Packages of organisations past their failure budget for the run, not bisected */
+                                    overBudget: number;
+                                    /** @description Distributions (`<family> <version>`, at most 20) whose release Trivy cannot scan */
+                                    unsupported: string[];
+                                };
+                                durationMs: number;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Not authenticated (UNAUTHENTICATED, INVALID_CREDENTIALS) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Authenticated but not allowed (FORBIDDEN, INSUFFICIENT_SCOPE, TOKEN_NOT_ALLOWED, SESSION_REQUIRED, CSRF_FAILED, PASSWORD_CHANGE_REQUIRED); instance admins only */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description ECOSYSTEM_NOT_FOUND: there is no list for this ecosystem */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description AUDIT_CHAIN_ANCHOR_MALFORMED: the audit-chain instance setting is malformed while no audit event is stored; an administrator must restore it (a retry does not help) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description TOO_LARGE: the file, or what is packed in it, is too large; `detail` says which */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description Unsupported Content-Type or Content-Encoding */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description INVALID_DATA: the file is not a list of malicious packages of this ecosystem; `detail` says why */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                /** @description DISK: the server cannot write the file to QUALOR_VULNDB_DIR */
+                507: {
                     headers: {
                         [name: string]: unknown;
                     };

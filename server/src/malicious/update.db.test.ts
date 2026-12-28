@@ -538,14 +538,20 @@ describe('requestMissingEcosystems', () => {
     expect(await queued()).toBe(1);
   });
 
-  it.each([
-    { enabled: false },
-    { maliciousPackages: { enabled: false } },
-    { source: { kind: 'upload' } },
-  ] as const)('asks for nothing with %j', async (value) => {
-    await settings(value);
+  it('remembers what is needed while an administrator uploads the lists', async () => {
+    await settings({ source: { kind: 'upload' } });
     await request('npm');
     expect(await queued()).toBe(0);
-    expect((await stateOf()).requestedAt).toBeNull();
+    expect((await stateOf()).requestedAt).not.toBeNull();
   });
+
+  it.each([{ enabled: false }, { maliciousPackages: { enabled: false } }] as const)(
+    'asks for nothing with %j',
+    async (value) => {
+      await settings(value);
+      await request('npm');
+      expect(await queued()).toBe(0);
+      expect((await stateOf()).requestedAt).toBeNull();
+    },
+  );
 });

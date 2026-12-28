@@ -3,7 +3,8 @@ import { jsonChunks } from '../db/bulk';
 import type { Db } from '../db/client';
 import { readVulndbSettings } from '../vulndb/settings';
 import { malwareTypeOf } from './ecosystems';
-import { isMalwareChecked, malwareUrl } from './stage';
+import { malwareUrl } from './osv';
+import { isMalwareChecked } from './status';
 import { findMalicious, packageKey } from './store';
 
 /** What {@link syncMaliciousMatches} needs to know of a package of an inventory. */
