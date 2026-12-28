@@ -34,8 +34,11 @@ export interface AnalyzeOptions {
   log: Logger;
   parseTimeoutMs?: number;
   collectUnits?: (file: ScopeFile) => boolean;
-  /** The imports of a parsed file, for the architecture rules; undefined = they do not check it. */
-  collectImports?: (file: ScopeFile, root: Node) => ImportRef[] | null | undefined;
+  /**
+   * The imports of a parsed file, for the architecture rules; undefined = they do not check it. No
+   * root: the file took too long to parse.
+   */
+  collectImports?: (file: ScopeFile, root: Node | null) => ImportRef[] | null | undefined;
 }
 
 /** report-format §8: main files only, minus `duplication.exclude`; nothing when disabled. */
@@ -87,6 +90,7 @@ export function analyzeFiles(files: readonly ScopeFile[], o: AnalyzeOptions): An
         'PARSE_TIMEOUT',
         'parsing took too long; metrics and duplication were skipped',
       );
+      if (o.collectImports?.(file, null) === null) analyzed.imports = null;
       continue;
     }
     try {

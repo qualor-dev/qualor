@@ -1,5 +1,5 @@
 import { ARCHITECTURE_ENGINE, type QualorConfig } from '@qualor/shared';
-import type { Node } from 'web-tree-sitter';
+import type { Node, Tree } from 'web-tree-sitter';
 import { logDuration } from '../analyzers/runner';
 import type { SarifCapture } from '../analyzers/types';
 import { testMatcher, type ScopeFile } from '../discovery/discover';
@@ -38,15 +38,17 @@ export function importFilter(architecture: Architecture): (file: ScopeFile) => b
 
 /**
  * Collects the imports of the files that `importFilter` selects: undefined for any other file,
- * null when collecting them fails, which must fail this engine alone and not the scan.
+ * null when collecting them fails or the file could not be parsed (no `root`). That fails this
+ * engine alone, not the scan: without the file's imports its open issues would look fixed.
  */
 export function importCollector(
   architecture: Architecture,
   log: Logger,
-): (file: ScopeFile, root: Node) => ImportRef[] | null | undefined {
+): (file: ScopeFile, root: Node | null) => ImportRef[] | null | undefined {
   const selected = importFilter(architecture);
   return (file, root) => {
     if (file.grammar === null || !selected(file)) return undefined;
+    if (root === null) return null;
     try {
       return collectImports(root, file.grammar);
     } catch (error) {
@@ -75,8 +77,8 @@ export async function architectureCapture(
   const { architecture } = o.config;
   if (architecture === undefined) return undefined;
   const deadline = performance.now() + o.timeLimitMs;
-  const unread = o.files.filter(({ imports }) => imports === null).length;
-  if (unread > 0) return notRead(unread, o.log);
+  const unread = o.files.flatMap(({ file, imports }) => (imports === null ? [file.path] : []));
+  if (unread.length > 0) return notRead(unread, o.log);
   const scanned = o.files.map(({ file }) => file.path);
   const files = await repositoryFiles({
     git: o.git,
@@ -101,8 +103,12 @@ export async function architectureCapture(
   return capture;
 }
 
-function notRead(count: number, log: Logger): SarifCapture {
-  const reason = `the imports of ${count} ${count === 1 ? 'file' : 'files'} could not be read`;
+function notRead([first = '', ...others]: readonly string[], log: Logger): SarifCapture {
+  const more =
+    others.length === 0
+      ? ''
+      : ` and ${others.length} more ${others.length === 1 ? 'file' : 'files'}`;
+  const reason = `the imports of ${first.slice(0, 1000)}${more} could not be read`;
   log.warn(`architecture: ${reason}`);
   return {
     engineId: ARCHITECTURE_ENGINE,
@@ -127,12 +133,17 @@ function parseImports(
   } catch {
     return []; // gone or locked since the changes were listed
   }
-  const tree = text === null ? null : parsers.parse(file.grammar, text, DEFAULT_PARSE_TIMEOUT_MS);
-  if (tree === null) return [];
+  if (text === null) return []; // over 1 MiB, which no check reads
+  let tree: Tree | null;
   try {
-    return collect(file, tree.rootNode);
+    tree = parsers.parse(file.grammar, text, DEFAULT_PARSE_TIMEOUT_MS);
+  } catch {
+    return null;
+  }
+  try {
+    return collect(file, tree?.rootNode ?? null);
   } finally {
-    tree.delete();
+    tree?.delete();
   }
 }
 
@@ -141,12 +152,23 @@ export async function checkArchitecture(
   o: Omit<ArchitectureCaptureOptions, 'files'> & {
     readonly files: readonly ScopeFile[];
     readonly signal: AbortSignal;
+    /** Tests replace the parsers. */
+    readonly load?: typeof loadParsers;
   },
 ): Promise<SarifCapture | undefined> {
   const selected = o.files.filter(importFilter(o.config.architecture));
   if (selected.length === 0) return undefined;
   const started = performance.now();
-  const parsers = await loadParsers();
+  let parsers: Parsers;
+  try {
+    parsers = await (o.load ?? loadParsers)();
+  } catch (error) {
+    o.log.debug(`architecture: cannot load the parsers: ${String(error)}`);
+    return notRead(
+      selected.map((file) => file.path),
+      o.log,
+    );
+  }
   const collect = importCollector(o.config.architecture, o.log);
   const files: ScannedFile[] = [];
   try {
