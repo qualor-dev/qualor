@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesSince, parseMalwareRecord } from './osv';
+import { changesSince, isNewer, parseMalwareRecord } from './osv';
 
 const record = (more: object = {}) => ({
   schema_version: '1.7.5',
@@ -27,6 +27,7 @@ describe('parseMalwareRecord', () => {
   it('reads the package, its versions and its ranges', () => {
     expect(parse(record())).toEqual({
       id: 'MAL-2025-6794',
+      modified: '2026-07-23T07:53:03.562857918Z',
       records: [
         {
           id: 'MAL-2025-6794',
@@ -62,7 +63,11 @@ describe('parseMalwareRecord', () => {
   });
 
   it('gives no package for a withdrawn record and for registries it does not know', () => {
-    const empty = { id: 'MAL-2025-6794', records: [] };
+    const empty = {
+      id: 'MAL-2025-6794',
+      modified: '2026-07-23T07:53:03.562857918Z',
+      records: [],
+    };
     expect(parse(record({ withdrawn: '2025-08-01T00:00:00Z' }))).toEqual(empty);
     expect(parse(record({ affected: [pkg({ versions: ['1'] }, 'a', 'Hex')] }))).toEqual(empty);
     expect(parse(record({ affected: [pkg({ versions: ['1'] }, 'a', 'constructor')] }))).toEqual(
@@ -116,56 +121,71 @@ describe('parseMalwareRecord', () => {
 });
 
 describe('changesSince', () => {
+  const NEWEST = '2026-12-28T11:30:04.880120925Z';
   const csv = [
-    '2026-12-28T11:30:04.880120925Z,MAL-2026-3',
-    '2026-12-28T07:11:09.4Z,GHSA-6hxq-p678-4hr2',
+    `${NEWEST},GHSA-6hxq-p678-4hr2`,
+    '2026-12-28T07:11:09.4Z,MAL-2026-3',
     '2026-12-28T06:11:13.97Z,MAL-2026-2',
     '2026-12-28T06:11:13Z,MAL-2026-1',
     '2026-12-20T00:00:00Z,MAL-2025-9',
     '',
   ].join('\n');
+  const idsOf = (text: string, cursor: string | null, complete: boolean) =>
+    changesSince(text, cursor, complete)?.ids;
 
   it('names the malware records that changed since the cursor, the newest first', () => {
-    const cursor = '2026-12-28T11:30:04.880120925Z';
-    // A record written in the same moment as the last one seen is not missed.
     expect(changesSince(csv, '2026-12-28T06:11:13.5Z', true)).toEqual({
       ids: ['MAL-2026-3', 'MAL-2026-2'],
-      cursor,
+      newest: NEWEST,
+      newestMalware: '2026-12-28T07:11:09.4Z',
     });
-    expect(changesSince(csv, '2026-12-28T06:11:13Z', true)).toEqual({
-      ids: ['MAL-2026-3', 'MAL-2026-2', 'MAL-2026-1'],
-      cursor,
-    });
-    expect(changesSince(csv, cursor, true)).toEqual({ ids: ['MAL-2026-3'], cursor });
+    // A record written in the same moment as the last one seen is not missed.
+    expect(idsOf(csv, '2026-12-28T06:11:13Z', true)).toEqual([
+      'MAL-2026-3',
+      'MAL-2026-2',
+      'MAL-2026-1',
+    ]);
+    expect(idsOf(csv, NEWEST, true)).toEqual([]);
   });
 
-  it('asks for the whole list when the changes cannot be told', () => {
-    expect(changesSince(csv, null, true)).toBe('reload');
-    expect(changesSince(csv, 'yesterday', true)).toBe('reload');
+  it('says when the changes cannot be told, or are too many to read one by one', () => {
+    expect(idsOf(csv, null, true)).toBe('unknown');
+    expect(idsOf(csv, 'yesterday', true)).toBe('unknown');
     // The part that was read ends before the cursor.
-    expect(changesSince(csv, '2026-12-01T00:00:00Z', false)).toBe('reload');
-    expect(changesSince(csv, '2026-12-01T00:00:00Z', true)).toMatchObject({
-      ids: ['MAL-2026-3', 'MAL-2026-2', 'MAL-2026-1', 'MAL-2025-9'],
-    });
+    expect(idsOf(csv, '2026-12-01T00:00:00Z', false)).toBe('unknown');
+    expect(idsOf(csv, '2026-12-01T00:00:00Z', true)).toHaveLength(4);
     const many = Array.from({ length: 2001 }, (_, i) => `2026-12-28T00:00:00Z,MAL-2026-${i}\n`);
-    expect(changesSince(many.join(''), '2026-12-27T00:00:00Z', true)).toBe('reload');
+    expect(changesSince(many.join(''), '2026-12-27T00:00:00Z', true)).toEqual({
+      ids: 'too_many',
+      newest: '2026-12-28T00:00:00Z',
+      newestMalware: '2026-12-28T00:00:00Z',
+    });
   });
 
   it('leaves out the line that the end of the part cuts', () => {
     const part = csv.slice(0, csv.indexOf('MAL-2026-1') + 5);
-    expect(changesSince(part, '2026-12-28T07:00:00Z', false)).toMatchObject({
-      ids: ['MAL-2026-3'],
-    });
+    expect(idsOf(part, '2026-12-28T07:00:00Z', false)).toEqual(['MAL-2026-3']);
     // The cut line can be of the same moment as the last whole one.
-    expect(changesSince(part, '2026-12-28T06:11:13.97Z', false)).toBe('reload');
+    expect(idsOf(part, '2026-12-28T06:11:13.97Z', false)).toBe('unknown');
   });
 
   it('refuses a file of another kind', () => {
     for (const bad of ['', '<html></html>\n', 'MAL-2026-1\n', '2026-12-28T00:00:00Z,a b\n']) {
-      expect(changesSince(bad, '2026-12-27T00:00:00Z', true), bad).toBe('invalid');
+      expect(changesSince(bad, '2026-12-27T00:00:00Z', true), bad).toBeNull();
     }
     // Not the newest first: a later line could be a change that nobody sees.
     const turned = '2026-12-20T00:00:00Z,MAL-1-1\n2026-12-28T00:00:00Z,MAL-1-2\n';
-    expect(changesSince(turned, '2026-12-27T00:00:00Z', true)).toBe('invalid');
+    expect(changesSince(turned, '2026-12-27T00:00:00Z', true)).toBeNull();
+  });
+});
+
+describe('isNewer', () => {
+  it('compares the times of OSV, whatever number of digits they have', () => {
+    expect(isNewer('2026-12-28T06:11:13.97Z', '2026-12-28T06:11:13Z')).toBe(true);
+    expect(isNewer('2026-12-28T06:11:13.970Z', '2026-12-28T06:11:13.97Z')).toBe(false);
+    expect(isNewer('2026-12-28T06:11:13.880120925Z', '2026-12-28T06:11:13.880120924Z')).toBe(true);
+    expect(isNewer('2026-12-28T06:11:13Z', null)).toBe(true);
+    expect(isNewer('nonsense', null)).toBe(false);
+    expect(isNewer(null, null)).toBe(false);
   });
 });

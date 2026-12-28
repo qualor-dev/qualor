@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm';
+import type { Config } from '../config';
 import { decryptSecret, encryptionKey } from '../crypto/secrets';
 import type { Db, Executor } from '../db/client';
 import { uuidv7 } from '../db/ids';
 import { LOCKS } from '../db/locks';
 import { communityLimits, type Limits } from '../limits';
 import { notifyIfPriorityStale, notifyIfVulndbStale } from '../mail/alerts/vulndb-stale';
+import { updateMalicious, type MaliciousUpdateDeps } from '../malicious/update';
 import type { JobHandlers } from '../queue/worker';
 import {
   DOWNLOAD_MAX_BYTES,
@@ -39,9 +41,14 @@ type LastError = NonNullable<VulndbState['lastError']>;
 
 /**
  * `shutdown`: the server is stopping (main.ts); a download is cut, and the run ends without a
- * verdict. `fetchHttpsFile`: tests substitute the KEV and EPSS file client.
+ * verdict. `fetchHttpsFile`, `openHttpsFile`: tests substitute the client of the KEV, the EPSS and
+ * the malicious packages files.
  */
-export interface VulndbUpdateDeps extends PriorityUpdateDeps {
+export interface VulndbUpdateDeps
+  extends PriorityUpdateDeps, Pick<MaliciousUpdateDeps, 'openHttpsFile'> {
+  config: PriorityUpdateDeps['config'] & {
+    vulndb: Pick<Config['vulndb'], 'internalHosts' | 'dir'>;
+  };
   /** Tests substitute the registry client. */
   fetchLayerDescriptor?: typeof realFetchLayerDescriptor;
   openBlob?: typeof realOpenBlob;
@@ -247,7 +254,8 @@ async function checkSource(
  * checked. Always ends by scheduling the next run.
  *
  * With `vuln.priority`, KEV and EPSS follow the Trivy check (priority/update.ts), each with its own
- * state, and each gets its own stale mail.
+ * state, and each gets its own stale mail. The list of malicious packages comes last
+ * (malicious/update.ts), with a state for each ecosystem.
  *
  * A stop of the server (`shutdown`) cuts the download: the run ends at once, writes neither the
  * problem the cut caused nor the check times, and the next run is due in
@@ -276,16 +284,21 @@ export async function runVulndbUpdate(deps: VulndbUpdateDeps): Promise<void> {
     // Read once: the licence decides both the downloads and the mails of this run.
     const priority = limits().vulnerabilities.priority;
     if (priority && settings.source.kind !== 'upload') {
-      await checkPriorityLogged(deps, settings, now, stopping);
-      // The stop cut KEV or EPSS: they are checked again with the next run, in a minute.
-      if (stopping()) {
-        stopped = true;
-        deps.logger?.info(
-          { component: 'vulndb' },
-          'vulnerability database update stopped: the server is stopping',
-        );
-        return;
-      }
+      await logged(deps, stopping, 'priority data update failed', () =>
+        checkPriorityDatasets({ ...deps, now }, settings),
+      );
+    }
+    await logged(deps, stopping, 'malicious packages update failed', () =>
+      updateMalicious({ ...deps, now }, settings),
+    );
+    // The stop cut one of them: they are checked again with the next run, in a minute.
+    if (stopping()) {
+      stopped = true;
+      deps.logger?.info(
+        { component: 'vulndb' },
+        'vulnerability database update stopped: the server is stopping',
+      );
+      return;
     }
     await sendStaleMails(deps, now, priority);
   } catch (err) {
@@ -335,23 +348,20 @@ async function checkAndRecord(
   return false;
 }
 
-/** Checks KEV and EPSS (priority/update.ts) unless the server is stopping; a failure is logged. */
-async function checkPriorityLogged(
+/** Runs one more part of the update unless the server is stopping; a failure is logged. */
+async function logged(
   deps: VulndbUpdateDeps,
-  settings: VulndbSettings,
-  now: () => Date,
   stopping: () => boolean,
+  failure: string,
+  part: () => Promise<void>,
 ): Promise<void> {
   if (stopping()) return;
   try {
-    await checkPriorityDatasets({ ...deps, now }, settings);
+    await part();
   } catch (err) {
     // A stop of the server cuts the downloads, so what they ran into says nothing: no warning.
     if (!stopping()) {
-      deps.logger?.warn(
-        { component: 'vulndb', errorClass: errorClass(err) },
-        'priority data update failed',
-      );
+      deps.logger?.warn({ component: 'vulndb', errorClass: errorClass(err) }, failure);
     }
   }
 }

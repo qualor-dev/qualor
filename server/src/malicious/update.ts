@@ -1,0 +1,474 @@
+import { randomBytes } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { sql } from 'drizzle-orm';
+import type { FastifyBaseLogger } from 'fastify';
+import type { Config } from '../config';
+import type { Db, Executor } from '../db/client';
+import { LOCKS } from '../db/locks';
+import { OutboundStreamError } from '../http/outbound';
+import { mapConcurrent } from '../issues/query';
+import { diskProblem, isDiskError } from '../vulndb/local';
+import {
+  fetchHttpsFile as realFetchHttpsFile,
+  isOciProblem,
+  openHttpsFile as realOpenHttpsFile,
+  type OciProblem,
+} from '../vulndb/oci';
+import { enqueueRecheck as realEnqueueRecheck } from '../vulndb/recheck-queue';
+import { maliciousBaseUrl, type VulndbSettings } from '../vulndb/settings';
+import { MALWARE_ECOSYSTEMS, malwareTypeOf, type MalwareType } from './ecosystems';
+import { changesSince, isNewer, parseMalwareRecord, type ChangeList } from './osv';
+import {
+  MALWARE_TYPES,
+  readMaliciousState,
+  updateMaliciousState,
+  type EcosystemState,
+} from './state';
+import { applyChanges, replaceEcosystem, type MalwareChange } from './store';
+import { zipEntries, ZipProblem, type ZipLimits } from './zip-reader';
+
+const MIB = 1024 * 1024;
+/** The first part of the change list: about a month of npm. */
+const LIST_PART_BYTES = 256 * 1024;
+const LIST_MAX_BYTES = 64 * MIB;
+const RECORD_MAX_BYTES = 8 * MIB;
+/** All changed records of one run together; more is read from the file with all records. */
+const RECORDS_MAX_BYTES = 64 * MIB;
+const RECORDS_AT_ONCE = 8;
+export const MALWARE_ZIP_MAX_BYTES = 1024 * MIB;
+const ZIP_LIMITS: ZipLimits = {
+  entries: 2_000_000,
+  entryBytes: RECORD_MAX_BYTES,
+  totalBytes: 4096 * MIB,
+};
+const LEFTOVER = /^malicious-[0-9a-f]{12}\.zip\.part$/;
+/** Longer than any download may take: a file this old is of a run that was killed. */
+const LEFTOVER_AGE_MS = 60 * 60_000;
+
+export interface MaliciousUpdateDeps {
+  db: Db;
+  config: { vulndb: Pick<Config['vulndb'], 'dir' | 'internalHosts'> };
+  /** Tests substitute the file client and the re-check queue. */
+  fetchHttpsFile?: typeof realFetchHttpsFile;
+  openHttpsFile?: typeof realOpenHttpsFile;
+  enqueueRecheck?: typeof realEnqueueRecheck;
+  now?: () => Date;
+  logger?: Pick<FastifyBaseLogger, 'info' | 'warn'>;
+  /** The server is stopping: a download is cut, and the check ends without a verdict. */
+  shutdown?: AbortSignal;
+}
+
+type LastError = NonNullable<EcosystemState['lastError']>;
+interface Failed {
+  problem: LastError;
+}
+
+const failed = (code: string, message: string): Failed => ({ problem: { code, message } });
+const isFailed = (value: object): value is Failed => 'problem' in value;
+const errorClass = (err: unknown): string =>
+  err instanceof Error ? err.constructor.name : typeof err;
+const timeOf = (deps: MaliciousUpdateDeps): string => (deps.now?.() ?? new Date()).toISOString();
+
+/** Whether the server downloads the list: an uploaded one has no source to ask. */
+export function isMalwareDownloaded(settings: VulndbSettings): boolean {
+  return (
+    settings.enabled && settings.maliciousPackages.enabled && settings.source.kind !== 'upload'
+  );
+}
+
+/** Logs the records that were left out: a new shape of the data shows here first. */
+function logUnreadable(deps: MaliciousUpdateDeps, type: MalwareType, ids: readonly string[]) {
+  if (ids.length === 0) return;
+  deps.logger?.warn(
+    { component: 'vulndb', ecosystem: type, count: ids.length, ids: ids.slice(0, 10) },
+    'malicious package records could not be read',
+  );
+}
+
+/** Runs `change` as the only writer of the rows; the re-check is asked for last (its lock). */
+async function writeRows<T extends { changed: number }>(
+  deps: MaliciousUpdateDeps,
+  change: (tx: Executor) => Promise<T>,
+): Promise<T> {
+  return deps.db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCKS.maliciousPackages})`);
+    const done = await change(tx);
+    if (done.changed > 0) await (deps.enqueueRecheck ?? realEnqueueRecheck)(tx, { all: true });
+    return done;
+  });
+}
+
+/** A change list that was read, and what the state remembers of it. */
+interface ReadList {
+  readonly changes: ChangeList;
+  readonly etag: string | null;
+  readonly url: string;
+}
+
+export interface EcosystemFile {
+  type: MalwareType;
+  /** The file on disk; the caller removes it. */
+  path: string;
+  source: 'official' | 'mirror' | 'upload';
+  /** The change list that was read before the file was downloaded. */
+  list?: ReadList;
+}
+
+/** Thrown out of the transaction, so that nothing of a refused file is stored. */
+class Refused extends Error {
+  constructor(readonly failure: Failed) {
+    super(failure.problem.message);
+  }
+}
+
+/** Reads the records of a file about one ecosystem, and keeps count of what is in it. */
+class FileReader {
+  entries = 0;
+  /** Records about this ecosystem; and those about others, which no file of OSV has. */
+  private own = 0;
+  private foreign = 0;
+  /** The time of the newest record: the changes after it are not in the file. */
+  newest: string | null = null;
+  readonly unreadable: string[] = [];
+
+  constructor(
+    private readonly file: EcosystemFile,
+    private readonly signal: AbortSignal | undefined,
+  ) {}
+
+  async *records() {
+    const { path, type } = this.file;
+    const isRecord = (name: string) => name.startsWith('MAL-') && name.endsWith('.json');
+    for await (const { name, body } of zipEntries(path, isRecord, ZIP_LIMITS)) {
+      this.signal?.throwIfAborted();
+      this.entries += 1;
+      const record = parseMalwareRecord(body);
+      if (record === null || `${record.id}.json` !== name) {
+        this.unreadable.push(name.slice(0, 100));
+        continue;
+      }
+      if (isNewer(record.modified, this.newest)) this.newest = record.modified;
+      const own = record.records.filter((one) => one.type === type);
+      if (own.length > 0) this.own += 1;
+      else if (record.records.length > 0) this.foreign += 1;
+      yield* own;
+    }
+  }
+
+  /** Why the file is not to be believed; null when it is. `before`: the rows it replaces. */
+  problem(before: number): Failed | null {
+    const { osv } = MALWARE_ECOSYSTEMS[this.file.type];
+    const bad = this.unreadable.length;
+    if (bad > Math.max(1, this.entries / 100) || (bad > 0 && bad === this.entries)) {
+      return failed(
+        'INVALID_DATA',
+        `${bad} of ${this.entries} records in the file of ${osv} cannot be read`,
+      );
+    }
+    // Every record withdrawn is possible; no record at all, or only those of others, is not.
+    const isOther = this.foreign > 0 || (this.entries === 0 && before > 0);
+    if (this.own === 0 && (isOther || this.file.source === 'upload')) {
+      return failed('INVALID_DATA', `The file has no malicious packages of ${osv}`);
+    }
+    return null;
+  }
+}
+
+/**
+ * Replaces the list of one ecosystem with OSV's file of all its records, downloaded or uploaded,
+ * in one transaction with the state. A file that cannot be used changes nothing: the answer says
+ * why, and the state is not touched.
+ */
+export async function loadEcosystemFile(
+  deps: MaliciousUpdateDeps,
+  file: EcosystemFile,
+): Promise<{ count: number; changed: number } | Failed> {
+  const { type, source, list } = file;
+  const reader = new FileReader(file, deps.shutdown);
+  try {
+    const done = await writeRows(deps, async (tx) => {
+      const before = (await readMaliciousState(tx))[type].count ?? 0;
+      const replaced = await replaceEcosystem(tx, type, reader.records());
+      const problem = reader.problem(before);
+      if (problem !== null) throw new Refused(problem);
+      // The list can be ahead of the file: then the next check starts at the file's last record.
+      const isCurrent = list !== undefined && !isNewer(list.changes.newestMalware, reader.newest);
+      const at = timeOf(deps);
+      await updateMaliciousState(tx, type, (state) => ({
+        ...state,
+        source,
+        cursor: isCurrent ? list.changes.newest : reader.newest,
+        etag: isCurrent ? list.etag : null,
+        url: list?.url ?? null,
+        count: replaced.count,
+        loadedAt: at,
+        lastCheckAt: at,
+        lastError: null,
+      }));
+      return replaced;
+    });
+    logUnreadable(deps, type, reader.unreadable);
+    deps.logger?.info(
+      { component: 'vulndb', ecosystem: type, ...done },
+      'malicious packages loaded',
+    );
+    return done;
+  } catch (err) {
+    if (err instanceof Refused) {
+      logUnreadable(deps, type, reader.unreadable);
+      return err.failure;
+    }
+    if (err instanceof ZipProblem) return failed(err.code, err.message);
+    throw err;
+  }
+}
+
+/** One ecosystem at its source, for the length of one check. */
+class Source {
+  readonly base: string;
+  readonly osv: string;
+
+  constructor(
+    readonly deps: MaliciousUpdateDeps,
+    readonly settings: VulndbSettings,
+    readonly type: MalwareType,
+  ) {
+    this.base = maliciousBaseUrl(settings.source);
+    this.osv = MALWARE_ECOSYSTEMS[type].osv;
+  }
+
+  get kind(): 'official' | 'mirror' {
+    const { source } = this.settings;
+    return source.kind === 'mirror' && source.maliciousUrl !== null ? 'mirror' : 'official';
+  }
+
+  private urlOf(file: string): string {
+    return `${this.base}/${this.osv}/${file}`;
+  }
+
+  private options(maxBytes: number) {
+    const { config, shutdown } = this.deps;
+    return {
+      internalHosts: config.vulndb.internalHosts,
+      maxBytes,
+      ...(shutdown ? { signal: shutdown } : {}),
+    };
+  }
+
+  private failed(file: string, { code, message }: OciProblem): Failed {
+    const host = new URL(this.base).host;
+    return failed(code, code === 'NOT_FOUND' ? `${host} has no file ${this.osv}/${file}` : message);
+  }
+
+  /** The records that changed since the last check: from the first part, else the whole list. */
+  async changes(state: EcosystemState): Promise<ReadList | 'not_modified' | Failed> {
+    const file = 'modified_id.csv';
+    const fetch = this.deps.fetchHttpsFile ?? realFetchHttpsFile;
+    const cursor = state.loadedAt === null ? null : state.cursor;
+    // The validator belongs to the address it came from.
+    const etag = state.url === this.base ? state.etag : null;
+    const part = { etag, range: { bytes: LIST_PART_BYTES } };
+    for (const more of cursor === null ? [{}] : [part, {}]) {
+      const got = await fetch(this.urlOf(file), { ...this.options(LIST_MAX_BYTES), ...more });
+      if (isOciProblem(got)) return this.failed(file, got);
+      if (got.kind === 'not_modified') return 'not_modified';
+      const isWhole = got.complete ?? true;
+      const changes = changesSince(got.body.toString('utf8'), cursor, isWhole);
+      if (changes === null) {
+        return failed('INVALID_DATA', `${this.osv}/${file} is not a list of changes`);
+      }
+      if (changes.ids !== 'unknown' || isWhole) return { changes, etag: got.etag, url: this.base };
+    }
+    return failed('INVALID_DATA', `${this.osv}/${file} is not whole`);
+  }
+
+  /** These records as they are now; `missing`: read the file with all records instead. */
+  async records(
+    ids: readonly string[],
+  ): Promise<{ changes: MalwareChange[]; unreadable: string[] } | 'missing' | Failed> {
+    const fetch = this.deps.fetchHttpsFile ?? realFetchHttpsFile;
+    const unreadable: string[] = [];
+    const changes: MalwareChange[] = [];
+    let bytes = 0;
+    /** The first answer that ends it all: no further record is asked for. */
+    let end: 'missing' | Failed | undefined;
+    await mapConcurrent(ids, RECORDS_AT_ONCE, async (id) => {
+      if (end !== undefined) return;
+      const file = `${id}.json`;
+      const got = await fetch(this.urlOf(file), this.options(RECORD_MAX_BYTES));
+      if (isOciProblem(got)) {
+        if (got.code === 'TOO_LARGE') unreadable.push(id);
+        else end ??= got.code === 'NOT_FOUND' ? 'missing' : this.failed(file, got);
+        return;
+      }
+      if (got.kind === 'not_modified') return;
+      bytes += got.body.length;
+      if (bytes > RECORDS_MAX_BYTES) {
+        end ??= 'missing';
+        return;
+      }
+      const record = parseMalwareRecord(got.body);
+      if (record?.id !== id) unreadable.push(id);
+      else changes.push({ id, records: record.records.filter((r) => r.type === this.type) });
+    });
+    return end ?? { changes, unreadable };
+  }
+
+  /** Downloads the file with all records and loads it. */
+  async loadAll(list: ReadList): Promise<LastError | null> {
+    const { deps, type } = this;
+    const { dir } = deps.config.vulndb;
+    const path = join(dir, `malicious-${randomBytes(6).toString('hex')}.zip.part`);
+    const file = 'all.zip';
+    try {
+      const open = deps.openHttpsFile ?? realOpenHttpsFile;
+      const chunks = await open(this.urlOf(file), this.options(MALWARE_ZIP_MAX_BYTES));
+      if (isOciProblem(chunks)) return this.failed(file, chunks).problem;
+      await mkdir(dir, { recursive: true });
+      await pipeline(chunks, createWriteStream(path, { flags: 'wx' }));
+      const loaded = await loadEcosystemFile(deps, { type, path, source: this.kind, list });
+      return isFailed(loaded) ? loaded.problem : null;
+    } catch (err) {
+      if (isDiskError(err)) return diskProblem(dir, err, 'The list of malicious packages');
+      if (err instanceof OutboundStreamError) {
+        const code = err.cause === 'too_large' ? 'TOO_LARGE' : 'STREAM_FAILED';
+        return { code, message: err.reason };
+      }
+      throw err;
+    } finally {
+      await rm(path, { force: true }).catch(() => undefined);
+    }
+  }
+}
+
+/** The same rows as when `before` was read: nobody loaded a file since. */
+const isSameLoad = (before: EcosystemState, state: EcosystemState): boolean =>
+  (['source', 'cursor', 'etag', 'loadedAt', 'count'] as const).every(
+    (key) => before[key] === state[key],
+  );
+
+/** Stores changed records and moves the cursor on, unless a file was loaded in between. */
+async function storeChanges(
+  source: Source,
+  before: EcosystemState,
+  list: ReadList,
+  changes: readonly MalwareChange[],
+): Promise<void> {
+  const { deps, type } = source;
+  const { changed } = await writeRows(deps, async (tx) => {
+    if (!isSameLoad(before, (await readMaliciousState(tx))[type])) return { changed: 0 };
+    const written = changes.length === 0 ? 0 : await applyChanges(tx, type, changes);
+    const { rows } = await tx.execute<{ count: number }>(
+      sql`SELECT count(*)::int AS count FROM malicious_packages WHERE purl_type = ${type}`,
+    );
+    await updateMaliciousState(tx, type, (state) => ({
+      ...state,
+      source: source.kind,
+      cursor: list.changes.newest,
+      etag: list.etag,
+      url: list.url,
+      count: rows[0]?.count ?? 0,
+      lastCheckAt: timeOf(deps),
+      lastError: null,
+    }));
+    return { changed: written };
+  });
+  if (changed > 0) {
+    deps.logger?.info(
+      { component: 'vulndb', ecosystem: type, changed },
+      'malicious packages updated',
+    );
+  }
+}
+
+/** One check of one ecosystem: null when its list is current now, else what is wrong. */
+async function checkEcosystem(source: Source): Promise<LastError | null> {
+  const { deps, type } = source;
+  const state = (await readMaliciousState(deps.db))[type];
+  const list = await source.changes(state);
+  if (list === 'not_modified') {
+    const lastCheckAt = timeOf(deps);
+    await updateMaliciousState(deps.db, type, (s) => ({ ...s, lastCheckAt, lastError: null }));
+    return null;
+  }
+  if (isFailed(list)) return list.problem;
+  const { ids } = list.changes;
+  if (typeof ids === 'string') return source.loadAll(list);
+  const read = await source.records(ids);
+  if (read === 'missing') return source.loadAll(list);
+  if (isFailed(read)) return read.problem;
+  const bad = read.unreadable.length;
+  logUnreadable(deps, type, read.unreadable);
+  // One odd record keeps what was known of it; most of them odd: something else is wrong.
+  if (bad > 1 && bad > ids.length / 2) {
+    const what = `${bad} of ${ids.length} changed records of ${source.osv} cannot be read`;
+    return failed('INVALID_DATA', what).problem;
+  }
+  await storeChanges(source, state, list, read.changes);
+  return null;
+}
+
+/** The ecosystems of the stored inventories, and those an analysis asked for (request.ts). */
+async function wantedTypes(db: Db): Promise<MalwareType[]> {
+  const { rows } = await db.execute<{ ecosystem: string }>(sql`
+    SELECT DISTINCT ecosystem FROM branch_dependencies
+     UNION
+    SELECT DISTINCT ecosystem FROM version_dependencies`);
+  const used = new Set(rows.map((row) => malwareTypeOf(row.ecosystem)));
+  const state = await readMaliciousState(db);
+  return MALWARE_TYPES.filter((type) => used.has(type) || state[type].requestedAt !== null);
+}
+
+/** Removes the downloads of runs that were killed. Never throws. */
+async function removeLeftovers(dir: string): Promise<void> {
+  try {
+    for (const name of await readdir(dir)) {
+      if (!LEFTOVER.test(name)) continue;
+      const path = join(dir, name);
+      const { mtimeMs } = await stat(path);
+      if (Date.now() - mtimeMs > LEFTOVER_AGE_MS) await rm(path, { force: true });
+    }
+  } catch {
+    // No directory yet, or a file that another run removed: the next run looks again.
+  }
+}
+
+/**
+ * The part of a `vulndb.update` run that keeps OSV's list of malicious packages current, one
+ * ecosystem after the other and only those that an inventory has. Each has its own state: a
+ * problem becomes its `lastError`, its rows stay, and the next one still runs. A stop of the
+ * server cuts a download and records nothing.
+ */
+export async function updateMalicious(
+  deps: MaliciousUpdateDeps,
+  settings: VulndbSettings,
+): Promise<void> {
+  if (!isMalwareDownloaded(settings)) return;
+  const stopping = (): boolean => deps.shutdown?.aborted === true;
+  await removeLeftovers(deps.config.vulndb.dir);
+  for (const type of await wantedTypes(deps.db)) {
+    if (stopping()) return;
+    let error: LastError | null;
+    try {
+      error = await checkEcosystem(new Source(deps, settings, type));
+    } catch (err) {
+      // Neither the source's answer nor its data: log its class, show a fixed text.
+      if (!stopping()) {
+        deps.logger?.warn(
+          { component: 'vulndb', ecosystem: type, errorClass: errorClass(err) },
+          'malicious packages update failed',
+        );
+      }
+      error = { code: 'UPDATE_FAILED', message: 'The update failed. See the server log' };
+    }
+    if (error === null) continue;
+    // The stop cut the download: what it ran into says nothing about the source.
+    if (stopping()) return;
+    const lastError = error;
+    const lastCheckAt = timeOf(deps);
+    await updateMaliciousState(deps.db, type, (state) => ({ ...state, lastCheckAt, lastError }));
+  }
+}

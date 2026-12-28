@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestContext, createUser, type TestContext } from '../../test/app';
 import { testSmtp } from '../../test/mail';
 import { metadataJson, trivyArchive, UPDATED_AT } from '@qualor/shared/test/trivy-archive';
 import { instanceSettings, jobs, mailMessages, users, vulndbDatasets } from '../db/schema';
 import { notifyIfVulndbStale } from '../mail/alerts/vulndb-stale';
+import { MALICIOUS_STATE_KEY, readMaliciousState, updateMaliciousState } from '../malicious/state';
 import { runUntilIdle } from '../queue/worker';
 import type {
   fetchHttpsFile,
@@ -20,6 +21,7 @@ import { PRIORITY_STATE_KEY, readPriorityState, updatePriorityState } from './pr
 import {
   OFFICIAL_EPSS_URL,
   OFFICIAL_KEV_URL,
+  OFFICIAL_MALICIOUS_URL,
   OFFICIAL_REPOSITORY,
   writeVulndbSettings,
 } from './settings';
@@ -100,7 +102,7 @@ describe('vulnerability database updates', () => {
     more: Partial<VulndbUpdateDeps> = {},
   ): VulndbUpdateDeps => ({
     db: t.db,
-    config: { ...t.config, vulndb: { internalHosts: new Set() } },
+    config: { ...t.config, vulndb: { internalHosts: new Set(), dir: t.config.vulndb.dir } },
     fetchLayerDescriptor: registry.fetchLayerDescriptor,
     openBlob: registry.openBlob,
     enqueueRecheck: (_db, scope) => {
@@ -357,6 +359,51 @@ describe('vulnerability database updates', () => {
     const next = (await queued()).rows;
     expect(next).toHaveLength(1);
     expect(next[0]!.secs).toBeLessThanOrEqual(60);
+  });
+
+  describe('the list of malicious packages', () => {
+    const LIST = `${OFFICIAL_MALICIOUS_URL}/npm/modified_id.csv`;
+    beforeEach(() =>
+      updateMaliciousState(t.db, 'npm', (s) => ({ ...s, requestedAt: now.toISOString() })),
+    );
+    afterEach(() =>
+      t.db.delete(instanceSettings).where(eq(instanceSettings.key, MALICIOUS_STATE_KEY)),
+    );
+
+    it('is checked too, without a licence and whatever the database says', async () => {
+      const urls: string[] = [];
+      await runOnce(fakeRegistry({ code: 'UNREACHABLE', message: 'no answer' }), {
+        fetchHttpsFile: async (url) => {
+          await Promise.resolve();
+          urls.push(url);
+          return { code: 'BLOCKED', message: 'refused' };
+        },
+      });
+      expect(urls).toEqual([LIST]);
+      expect((await readMaliciousState(t.db)).npm.lastError).toEqual({
+        code: 'BLOCKED',
+        message: 'refused',
+      });
+      expect((await readVulndbState(t.db)).lastError).toMatchObject({ code: 'UNREACHABLE' });
+      expect((await queued()).rows[0]!.secs).toBeGreaterThan(6 * 3600 - 60);
+    });
+
+    it('is checked again in a minute when the server stops in the middle', async () => {
+      const stop = new AbortController();
+      await runOnce(fakeRegistry(trivyArchive()), {
+        shutdown: stop.signal,
+        fetchHttpsFile: async () => {
+          await Promise.resolve();
+          stop.abort();
+          return { code: 'UNREACHABLE', message: 'cut' };
+        },
+      });
+      expect((await readMaliciousState(t.db)).npm).toMatchObject({
+        lastError: null,
+        lastCheckAt: null,
+      });
+      expect((await queued()).rows[0]!.secs).toBeLessThanOrEqual(60);
+    });
   });
 
   it('does nothing but schedule when switched off', async () => {

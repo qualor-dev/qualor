@@ -14,6 +14,8 @@ export interface MalwareRecord {
 }
 
 export const MALWARE_ID = /^MAL-\d{4}-\d{1,9}$/;
+/** A time as OSV writes it: up to nine digits after the second, or none. */
+const OSV_TIME = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/;
 /** More changes than this are read faster from the file with all records. */
 export const MAX_CHANGES = 2000;
 
@@ -38,6 +40,7 @@ type RangeEvent = z.output<typeof eventSchema>;
 const recordSchema = z.object({
   id: z.string().regex(MALWARE_ID),
   published: z.string().optional().catch(undefined),
+  modified: z.string().regex(OSV_TIME).nullable().catch(null),
   withdrawn: z.string().nullish(),
   affected: z
     .array(
@@ -79,12 +82,19 @@ function timeOf(text: string | undefined): string | null {
   return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
+export interface ParsedRecord {
+  readonly id: string;
+  /** When the record last changed, as OSV writes it. */
+  readonly modified: string | null;
+  readonly records: MalwareRecord[];
+}
+
 /**
  * Reads one record of OSV's malware list: the packages it is about, none when it is withdrawn or
  * about a registry Qualor does not check. Null when it is no such record, and when it is too large
  * to store as a whole: a part of it would call the other versions clean.
  */
-export function parseMalwareRecord(body: Buffer): { id: string; records: MalwareRecord[] } | null {
+export function parseMalwareRecord(body: Buffer): ParsedRecord | null {
   let json: unknown;
   try {
     json = JSON.parse(body.toString('utf8'));
@@ -93,8 +103,8 @@ export function parseMalwareRecord(body: Buffer): { id: string; records: Malware
   }
   const { data } = recordSchema.safeParse(json);
   if (data === undefined) return null;
-  const { id, affected } = data;
-  if (data.withdrawn) return { id, records: [] };
+  const { id, modified, affected } = data;
+  if (data.withdrawn) return { id, modified, records: [] };
   const byPackage = new Map<string, { type: MalwareType; versions: string[]; ranges: Range[] }>();
   for (const entry of affected ?? []) {
     const type = TYPE_OF_ECOSYSTEM.get(entry.package.ecosystem);
@@ -123,50 +133,72 @@ export function parseMalwareRecord(body: Buffer): { id: string; records: Malware
   if (!records.every(isWhole)) return null;
   return {
     id,
+    modified,
     records: records.filter((r) => r.affected.versions.length + r.affected.ranges.length > 0),
   };
 }
 
-const CHANGE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z,([A-Za-z0-9:._-]{1,100})$/;
-
-/** A time of the list as text that sorts: OSV writes up to nine digits after the second, or none. */
-function sortable(seconds: string, fraction = ''): string {
-  return `${seconds}.${fraction.padEnd(9, '0')}`;
+/** A time of OSV as text that sorts; null when it is none. */
+function sortable(time: string | null): string | null {
+  const [, seconds, fraction = ''] = OSV_TIME.exec(time ?? '') ?? [];
+  return seconds === undefined ? null : `${seconds}.${fraction.padEnd(9, '0')}`;
 }
+
+/** Whether `time` is after `than`, both as OSV writes them. Null: before every time. */
+export function isNewer(time: string | null, than: string | null): boolean {
+  return (sortable(time) ?? '') > (sortable(than) ?? '');
+}
+
+/** What OSV's `modified_id.csv`, or its first part, says. */
+export interface ChangeList {
+  /**
+   * The malware records that changed since the cursor. `unknown`: the changes go back further than
+   * this part, or there is no cursor. `too_many`: more than {@link MAX_CHANGES}.
+   */
+  readonly ids: readonly string[] | 'unknown' | 'too_many';
+  /** The time of the newest change to any record: the next cursor. */
+  readonly newest: string;
+  /** The time of the newest change to a malware record in this part. */
+  readonly newestMalware: string | null;
+}
+
+const RECORD_ID = /^[A-Za-z0-9:._-]{1,100}$/;
 
 /**
  * The malware records that changed since `cursor`, from OSV's `modified_id.csv` (the newest first)
- * or its first part (`complete: false`). `reload`: read the file with all records instead, as the
- * changes go back further than this part, or are too many. `invalid`: not such a file.
+ * or its first part (`complete: false`). Null: not such a file.
  */
 export function changesSince(
   csv: string,
   cursor: string | null,
   complete: boolean,
-): { ids: string[]; cursor: string } | 'reload' | 'invalid' {
+): ChangeList | null {
   const lines = csv.split('\n');
   const last = lines.pop();
   if (complete && last !== undefined && last !== '') lines.push(last);
-  const since = cursor === null ? null : /^([^.Z]+)(?:\.(\d{1,9}))?Z$/.exec(cursor);
-  const from = since?.[1] === undefined ? null : sortable(since[1], since[2]);
+  const from = sortable(cursor);
   const ids = new Set<string>();
-  let newest: string | undefined;
-  let before: string | undefined;
+  let newest: string | null = null;
+  let newestMalware: string | null = null;
+  let before: string | null = null;
   let reached = complete;
   for (const line of lines) {
-    const [, seconds, fraction, id] = CHANGE.exec(line) ?? [];
-    if (seconds === undefined || id === undefined) return 'invalid';
-    const time = sortable(seconds, fraction);
-    if (before !== undefined && time > before) return 'invalid';
+    const comma = line.indexOf(',');
+    const written = line.slice(0, Math.max(0, comma));
+    const id = line.slice(comma + 1);
+    const time = sortable(written);
+    if (time === null || !RECORD_ID.test(id)) return null;
+    if (before !== null && time > before) return null;
     before = time;
-    newest ??= line.slice(0, line.indexOf(','));
-    if (from !== null && time < from) {
-      reached = true;
-      continue; // the order of the rest still tells whether this is the right file
-    }
-    if (MALWARE_ID.test(id)) ids.add(id);
+    newest ??= written;
+    const isMalware = MALWARE_ID.test(id);
+    if (isMalware) newestMalware ??= written;
+    // The order of the rest still tells whether this is the right file.
+    if (from !== null && time < from) reached = true;
+    else if (isMalware) ids.add(id);
   }
-  if (newest === undefined) return 'invalid';
-  if (from === null || !reached || ids.size > MAX_CHANGES) return 'reload';
-  return { ids: [...ids], cursor: newest };
+  if (newest === null) return null;
+  const known = from !== null && reached;
+  const changed = ids.size > MAX_CHANGES ? 'too_many' : [...ids];
+  return { ids: known ? changed : 'unknown', newest, newestMalware };
 }

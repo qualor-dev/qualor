@@ -64,7 +64,7 @@ export async function updateMaliciousState(
   change: (state: EcosystemState) => EcosystemState,
 ): Promise<EcosystemState> {
   return db.transaction(async (tx) => {
-    await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCKS.maliciousPackages})`);
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${LOCKS.maliciousState})`);
     const state = await readMaliciousState(tx);
     const next = change(state[type]);
     const value: MaliciousState = { ...state, [type]: next };

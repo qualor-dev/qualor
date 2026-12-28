@@ -62,6 +62,7 @@ import { reconcileStuckTaskChecks, taskCheckHandlers } from './taskcheck/job';
 import {
   cancelTelemetry,
   ensureTelemetryScheduled,
+  maliciousBootHost,
   priorityBootHosts,
   scheduleTelemetryAtBoot,
   telemetryBootMessage,
@@ -323,6 +324,7 @@ async function main(): Promise<void> {
       config.telemetry.enabled,
       vulndb.enabled ? vulndb.source.kind : null,
       edition.limits().vulnerabilities.priority ? priorityBootHosts(vulndb.source) : null,
+      maliciousBootHost(vulndb),
     ),
   );
   if (config.forcePasswordSignIn) await announceForcedPasswordSignIn(database.db, audit, logger);
@@ -558,7 +560,8 @@ async function main(): Promise<void> {
   const vulndbWorker = startWorker({
     db: database.db,
     handlers: {
-      // With `vuln.priority`, the same run downloads KEV and EPSS (vulndb/priority/update.ts).
+      // With `vuln.priority`, the same run downloads KEV and EPSS (vulndb/priority/update.ts), and
+      // always the list of malicious packages (malicious/update.ts).
       ...vulndbUpdateHandlers({
         db: database.db,
         config,

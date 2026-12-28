@@ -72,9 +72,14 @@ function locked<T>(fn: () => Promise<T>, waitMs: number): Promise<T | typeof BUS
   return Promise.race([turn, timeout]);
 }
 
-const diskProblem = (dir: string, err: NodeJS.ErrnoException): LocalProblem => ({
+/** `what`: the data that cannot be written. */
+export const diskProblem = (
+  dir: string,
+  err: NodeJS.ErrnoException,
+  what = 'The vulnerability database',
+): LocalProblem => ({
   code: 'DISK',
-  message: `The vulnerability database cannot be written to ${dir} (${err.code ?? 'error'}). Check that the directory is writable and has free space.`,
+  message: `${what} cannot be written to ${dir} (${err.code ?? 'error'}). Check that the directory is writable and has free space.`,
 });
 
 const SLOW_VOLUME: LocalProblem = {
@@ -82,7 +87,7 @@ const SLOW_VOLUME: LocalProblem = {
   message: `Unpacking the stored vulnerability database took more than ${VULNDB_INFLATE_DEADLINE_MS / 60_000} minutes. Check the speed of the volume behind QUALOR_VULNDB_DIR.`,
 };
 
-const isDiskError = (err: unknown): err is NodeJS.ErrnoException =>
+export const isDiskError = (err: unknown): err is NodeJS.ErrnoException =>
   err instanceof Error &&
   typeof (err as NodeJS.ErrnoException).code === 'string' &&
   DISK_CODES.has((err as NodeJS.ErrnoException).code ?? '');

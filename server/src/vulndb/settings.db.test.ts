@@ -4,8 +4,10 @@ import { createTestContext, type TestContext } from '../../test/app';
 import { instanceSettings } from '../db/schema';
 import {
   DEFAULT_VULNDB_SETTINGS,
+  maliciousBaseUrl,
   OFFICIAL_EPSS_URL,
   OFFICIAL_KEV_URL,
+  OFFICIAL_MALICIOUS_URL,
   priorityUrl,
   readVulndbSettings,
   VULNDB_PASSWORD_AAD,
@@ -35,6 +37,7 @@ describe('vulnerability database settings and state', () => {
       source: { kind: 'official' },
       intervalHours: 6,
       scanners: { enabled: true, policy: 'daily' },
+      maliciousPackages: { enabled: true },
     });
     expect(DEFAULT_VULNDB_SETTINGS.intervalHours).toBe(6);
   });
@@ -102,6 +105,7 @@ describe('vulnerability database settings and state', () => {
       source: { kind: 'official' },
       intervalHours: 6,
       scanners: { enabled: true, policy: 'daily' },
+      maliciousPackages: { enabled: true },
     });
   });
 
@@ -131,6 +135,22 @@ describe('vulnerability database settings and state', () => {
       writeVulndbSettings(tx, { scanners: { policy: 'every' } }, SECRET),
     );
     expect(after.scanners).toEqual({ enabled: false, policy: 'every' });
+  });
+
+  it('switches the malicious packages off alone', async () => {
+    const write = (patch: Parameters<typeof writeVulndbSettings>[1]) =>
+      ctx.db.transaction((tx) => writeVulndbSettings(tx, patch, SECRET));
+    await write({ maliciousPackages: { enabled: false } });
+    const { after } = await write({ intervalHours: 12 });
+    expect(after).toMatchObject({ enabled: true, maliciousPackages: { enabled: false } });
+    await ctx.db
+      .update(instanceSettings)
+      .set({ value: { enabled: false, maliciousPackages: 'x' } })
+      .where(eq(instanceSettings.key, 'vulndb'));
+    expect(await readVulndbSettings(ctx.db)).toMatchObject({
+      enabled: false,
+      maliciousPackages: { enabled: true },
+    });
   });
 
   it('reads and updates the state under its lock', async () => {
@@ -280,5 +300,17 @@ describe('mirror KEV and EPSS URLs', () => {
     const { source } = await readVulndbSettings(ctx.db);
     expect(priorityUrl(source, 'kev')).toBe('https://m.corp/kev.json');
     expect(priorityUrl(source, 'epss')).toBe(OFFICIAL_EPSS_URL);
+  });
+
+  it('keeps the address of the malicious packages like the others', async () => {
+    const base = async () => maliciousBaseUrl((await readVulndbSettings(ctx.db)).source);
+    expect(await base()).toBe(OFFICIAL_MALICIOUS_URL);
+    await write({ ...mirror });
+    expect(await base()).toBe(OFFICIAL_MALICIOUS_URL);
+    await write({ ...mirror, maliciousUrl: 'https://files.corp.example/osv//' });
+    await write({ ...mirror });
+    expect(await base()).toBe('https://files.corp.example/osv');
+    await write({ ...mirror, maliciousUrl: null });
+    expect(await base()).toBe(OFFICIAL_MALICIOUS_URL);
   });
 });
