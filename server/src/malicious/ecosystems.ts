@@ -31,8 +31,13 @@ export function malwareTypeOf(ecosystem: string): MalwareType | null {
   return type !== null && isMalwareType(type) ? type : null;
 }
 
-/** A package name as its registry compares it: one package has one normalised name. */
+/**
+ * A package name as its registry compares it: one package has one normalised name. Names with the
+ * same package URL (vulnerabilities/purl.ts) always have the same: matches are stored by that URL,
+ * for all projects together.
+ */
 export function normalizedName(type: MalwareType, name: string): string {
+  if (type === 'maven') return name.replace(':', '/').replace('/', ':');
   if (type === 'pypi') return name.toLowerCase().replace(/[-_.]+/g, '-'); // PEP 503
   return type === 'nuget' || type === 'composer' || type === 'cargo' ? name.toLowerCase() : name;
 }
