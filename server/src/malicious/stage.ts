@@ -11,7 +11,7 @@ import { requireState } from '../ingest/state';
 import { MALICIOUS_ENGINE } from '../rules/server-engines';
 import { ensureServerRules, type ServerRule } from '../rules/server-rules';
 import { readVulndbSettings } from '../vulndb/settings';
-import { MALWARE_ECOSYSTEMS, malwareTypeOf, type MalwareType } from './ecosystems';
+import { MALWARE_ECOSYSTEMS, malwareTypeOf, malwareTypesOf, type MalwareType } from './ecosystems';
 import { malwareUrl } from './osv';
 import { requestMissingEcosystems } from './request';
 import { MALWARE_TYPES, readMaliciousState, type MaliciousState } from './state';
@@ -105,11 +105,6 @@ export const maliciousPackagesStage: IngestionStage = {
 export const maliciousListsStage: IngestionStage = {
   name: 'malicious-lists',
   async run(ctx) {
-    const types = new Set<MalwareType>();
-    for (const { ecosystem } of inventoryOf(ctx.report) ?? []) {
-      const type = malwareTypeOf(ecosystem);
-      if (type !== null) types.add(type);
-    }
-    await requestMissingEcosystems(ctx.tx, types);
+    await requestMissingEcosystems(ctx.tx, malwareTypesOf(inventoryOf(ctx.report) ?? []));
   },
 };

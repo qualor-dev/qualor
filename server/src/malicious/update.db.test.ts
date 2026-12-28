@@ -6,6 +6,7 @@ import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createTestDatabase, type TestDatabase } from '../../test/db';
 import { malware, startOsvHost, type OsvHost } from '../../test/osv-host';
+import { zipOf } from '../../test/zip-writer';
 import {
   analyses,
   branchDependencies,
@@ -155,7 +156,7 @@ describe('updateMalicious', () => {
       loadedAt: now.toISOString(),
       lastCheckAt: now.toISOString(),
       lastError: null,
-      requestedAt: null,
+      requestedAt: now.toISOString(),
     });
     expect(await readdir(dir)).toEqual([]);
     await uses('pip');
@@ -236,6 +237,22 @@ describe('updateMalicious', () => {
     expect(await names()).toEqual(['bad-b']);
     await run();
     expect(osv.asked()).toEqual([`${LIST}*`]);
+  });
+
+  it('takes a refusal of a single record for a missing one, as some file stores answer', async () => {
+    osv.put('npm', [A]);
+    await uses('npm');
+    await run();
+    osv.put('npm', [A, B]);
+    osv.asked();
+    const refusing: MaliciousUpdateDeps['fetchHttpsFile'] = async (url, options) =>
+      url.includes('/MAL-')
+        ? { code: 'AUTH', message: 'refused' }
+        : osv.client.fetchHttpsFile(url, options);
+    await run({ fetchHttpsFile: refusing });
+    expect(osv.asked()).toEqual([`${LIST}*`, ZIP]);
+    expect(await names()).toEqual(['bad-a', 'bad-b']);
+    expect(await stateOf()).toMatchObject({ cursor: T2, lastError: null });
   });
 
   it('misses no change that the list has and the file does not have yet', async () => {
@@ -446,6 +463,21 @@ describe('updateMalicious', () => {
     expect([old, young, other].map((file) => existsSync(file))).toEqual([false, true, true]);
   });
 
+  it('remembers which lists the stored inventories need, also when it cannot load them', async () => {
+    await uses('npm');
+    await run();
+    expect(await stateOf()).toMatchObject({
+      requestedAt: now.toISOString(),
+      lastError: { code: 'NOT_FOUND' },
+    });
+    await uses('pip');
+    await run({}, { ...mirror(), source: { kind: 'upload' } });
+    expect((await stateOf('pypi')).requestedAt).toBe(now.toISOString());
+    await uses('cargo');
+    await run({}, { ...mirror(), maliciousPackages: { enabled: false } });
+    expect((await readMaliciousState(t.db)).cargo.requestedAt).toBeNull();
+  });
+
   it('says that the disk is the problem when the file cannot be written', async () => {
     osv.put('npm', [A]);
     await uses('npm');
@@ -479,6 +511,36 @@ describe('updateMalicious', () => {
     await run();
     expect(await names()).toEqual(['bad-b']);
     expect(await stateOf()).toMatchObject({ source: 'upload', cursor: T1 });
+  });
+});
+
+describe('a file that is uploaded during a download', () => {
+  const uploadDuring = (file: string) => {
+    osv.hooks.before = async (asked) => {
+      if (asked !== file) return;
+      const upload = path.join(dir, 'upload.zip');
+      await writeFile(upload, zipOf([{ name: `${B.id}.json`, text: JSON.stringify(B) }]));
+      await loadEcosystemFile(deps(), { type: 'npm', path: upload, source: 'upload' });
+    };
+  };
+
+  it('is not replaced by the download', async () => {
+    osv.put('npm', [A]);
+    await uses('npm');
+    uploadDuring(ZIP);
+    await run();
+    expect(await names()).toEqual(['bad-b']);
+    expect(await stateOf()).toMatchObject({ source: 'upload', count: 1, cursor: T2 });
+    expect(rechecks).toHaveLength(1);
+  });
+
+  it('is not marked with the error of the download', async () => {
+    osv.putList('npm', [A]);
+    await uses('npm');
+    uploadDuring(ZIP);
+    await run();
+    expect(await names()).toEqual(['bad-b']);
+    expect(await stateOf()).toMatchObject({ source: 'upload', lastError: null });
   });
 });
 

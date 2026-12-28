@@ -20,8 +20,16 @@ import { QUIET_AUDIT_LOG } from '../../test/audit-log';
 import { rbacPlugins } from '../../test/rbac';
 import type { RouteDeps } from '../app';
 import { createAuditRecorder } from '../audit/recorder';
-import { analyses, auditEvents, jobs, projectVersions, versionDependencies } from '../db/schema';
+import {
+  analyses,
+  auditEvents,
+  instanceSettings,
+  jobs,
+  projectVersions,
+  versionDependencies,
+} from '../db/schema';
 import { TransferSlots } from '../ingest/upload';
+import { MALICIOUS_STATE_KEY, readMaliciousState } from '../malicious/state';
 import { RECHECK_QUEUE } from '../vulnerabilities/recheck';
 import { writeVulndbSettings } from '../vulndb/settings';
 import { sbomUploadRoutes } from './sbom-upload';
@@ -197,6 +205,25 @@ describe('PUT /projects/sbom', () => {
     } finally {
       await writeVulndbSettings(ctx.db, { enabled: false }, ctx.config.secretKey);
       await ctx.db.delete(jobs).where(eq(jobs.queue, RECHECK_QUEUE));
+    }
+  });
+
+  it('asks for the lists of malicious packages that no project needed before', async () => {
+    const forget = () =>
+      ctx.db.delete(instanceSettings).where(eq(instanceSettings.key, MALICIOUS_STATE_KEY));
+    const asked = async () => (await readMaliciousState(ctx.db)).npm.requestedAt !== null;
+    await forget();
+    try {
+      await put(bearer(projectToken), appBom('1.0.0'), 'version=1.5.1');
+      expect(await asked()).toBe(false);
+      await writeVulndbSettings(ctx.db, { enabled: true }, ctx.config.secretKey);
+      const res = await put(bearer(projectToken), appBom('1.0.0'), 'version=1.5.2');
+      expect(res.statusCode, res.body).toBe(201);
+      expect(await asked()).toBe(true);
+    } finally {
+      await writeVulndbSettings(ctx.db, { enabled: false }, ctx.config.secretKey);
+      await ctx.db.delete(jobs).where(eq(jobs.queue, RECHECK_QUEUE));
+      await forget();
     }
   });
 

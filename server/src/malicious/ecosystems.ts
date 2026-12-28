@@ -31,6 +31,18 @@ export function malwareTypeOf(ecosystem: string): MalwareType | null {
   return type !== null && isMalwareType(type) ? type : null;
 }
 
+/** The types of an inventory's packages that OSV has a malware list for. */
+export function malwareTypesOf(
+  packages: Iterable<{ readonly ecosystem: string }>,
+): Set<MalwareType> {
+  const types = new Set<MalwareType>();
+  for (const { ecosystem } of packages) {
+    const type = malwareTypeOf(ecosystem);
+    if (type !== null) types.add(type);
+  }
+  return types;
+}
+
 /**
  * A package name as its registry compares it: one package has one normalised name. Names with the
  * same package URL (vulnerabilities/purl.ts) always have the same: matches are stored by that URL,

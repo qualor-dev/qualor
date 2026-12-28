@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   projectRefs: vi.fn(),
   monitoringOn: vi.fn(),
   enqueueRecheck: vi.fn(),
+  requestMissingEcosystems: vi.fn(),
 }));
 
 vi.mock('../versions/store', () => ({
@@ -31,6 +32,9 @@ vi.mock('../vulnerabilities/targets', () => ({
 }));
 vi.mock('../vulnerabilities/recheck', () => ({
   enqueueRecheck: mocks.enqueueRecheck,
+}));
+vi.mock('../malicious/request', () => ({
+  requestMissingEcosystems: mocks.requestMissingEcosystems,
 }));
 
 async function* chunks(...parts: Buffer[]): AsyncIterable<Buffer> {

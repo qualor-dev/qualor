@@ -10,8 +10,8 @@ const isMissing = (state: EcosystemState): boolean =>
   state.loadedAt === null && state.requestedAt === null;
 
 /**
- * Asks for the lists of ecosystems that an analysis is the first to have, so that its malicious
- * packages are not found hours later. Once for each: a source that cannot be reached is tried
+ * Asks for the lists of ecosystems that an analysis, a tag scan or an SBOM is the first to have, so
+ * that its malicious packages are not found hours later. Once for each: a source that cannot be reached is tried
  * again with the regular runs, not with every analysis. While an administrator uploads the files,
  * it only remembers that the list is needed, for the settings page. Takes LOCKS.maliciousState and
  * then LOCKS.vulndbSchedule until the caller's transaction ends.

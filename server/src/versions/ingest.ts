@@ -3,6 +3,8 @@ import type { Report } from '@qualor/shared';
 import type { Db } from '../db/client';
 import { analyses } from '../db/schema';
 import { analysisFields, capWarnings, markFailed, type ProcessLogger } from '../ingest/fields';
+import { malwareTypesOf } from '../malicious/ecosystems';
+import { requestMissingEcosystems } from '../malicious/request';
 import { notifyAnalysisFailed } from '../notifications/analysis';
 import type { NotifyDeps } from '../notifications/deps';
 import type { ProjectRow } from '../projects/access';
@@ -136,6 +138,7 @@ export async function ingestVersion(
       (await readVulndbSettings(tx)).enabled &&
       (await vulnerabilitySettings(tx, project.id)).enabled
     ) {
+      await requestMissingEcosystems(tx, malwareTypesOf(report.dependencies ?? []));
       await enqueueRecheck(tx, { projectIds: [project.id] });
     }
   });
