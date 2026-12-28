@@ -149,7 +149,7 @@ export function createJsResolver(tree: SourceTree) {
   const aliasesFor = createAliases(tree, (name) => packages.workspace(name)?.dir);
 
   return (from: string, written: string): readonly string[] => {
-    const specifier = written.replace(/\?.*$/s, ''); // Vite's `./logo.svg?raw`
+    const [specifier = ''] = written.split('?', 1); // Vite's `./logo.svg?raw`
     if (RELATIVE.test(specifier)) {
       const path = joinPath(dirOf(from), specifier);
       return path === undefined ? [] : [moduleFile(tree, path) ?? path];

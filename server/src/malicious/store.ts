@@ -138,6 +138,25 @@ interface Row extends Record<string, unknown> {
   published_at: string | Date | null;
 }
 
+/** Adds the record of `row` to those of `packages`, all of its name, whose version it names. */
+function addMatches(
+  found: Map<string, MaliciousMatch[]>,
+  row: Row,
+  packages: readonly PackageRef[],
+): void {
+  const match: MaliciousMatch = {
+    id: row.malware_id,
+    publishedAt: row.published_at === null ? null : new Date(row.published_at).toISOString(),
+  };
+  const versions = new Set<string>();
+  for (const one of packages) {
+    if (versions.has(one.version) || !isAffected(one.type, one.version, row)) continue;
+    versions.add(one.version);
+    const key = packageKey(one);
+    found.set(key, [...(found.get(key) ?? []), match]);
+  }
+}
+
 /** The records about these packages, by {@link packageKey}, the lowest id first. */
 export async function findMalicious(
   db: Executor,
@@ -163,17 +182,7 @@ export async function findMalicious(
        ORDER BY m.malware_id`);
     for (const row of rows) {
       if (!isMalwareType(row.purl_type)) continue;
-      const match: MaliciousMatch = {
-        id: row.malware_id,
-        publishedAt: row.published_at === null ? null : new Date(row.published_at).toISOString(),
-      };
-      const versions = new Set<string>();
-      for (const one of byName.get(nameKey(row.purl_type, row.name)) ?? []) {
-        if (versions.has(one.version) || !isAffected(one.type, one.version, row)) continue;
-        versions.add(one.version);
-        const key = packageKey(one);
-        found.set(key, [...(found.get(key) ?? []), match]);
-      }
+      addMatches(found, row, byName.get(nameKey(row.purl_type, row.name)) ?? []);
     }
   }
   return found;

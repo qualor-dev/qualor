@@ -1024,6 +1024,22 @@ function buildRootPlan(
   };
 }
 
+/** The check of the architecture rules; empty without rules. */
+async function architectureCaptures(input: CheckBatchInput): Promise<SarifCapture[]> {
+  const { diff, settings, scopeFiles, env, log, signal, deadlineAt } = input;
+  const capture = await checkArchitecture({
+    config: settings.config,
+    root: diff.root,
+    git: createGit(diff.root, env),
+    files: scopeFiles,
+    untracked: true,
+    timeLimitMs: Math.max(0, deadlineAt - Date.now()),
+    log,
+    signal,
+  });
+  return capture === undefined ? [] : [capture];
+}
+
 async function runDefaultBatch(
   input: CheckBatchInput,
   deps: CheckRunDeps,
@@ -1076,17 +1092,7 @@ async function runDefaultBatch(
     else if (sonar.skipped !== undefined) skipped.push(sonar.skipped);
   }
 
-  const architecture = await checkArchitecture({
-    config: settings.config,
-    root: diff.root,
-    git: createGit(diff.root, env),
-    files: scopeFiles,
-    untracked: true,
-    timeLimitMs: Math.max(0, deadlineAt - Date.now()),
-    log,
-    signal,
-  });
-  if (architecture !== undefined) rootCaptures.push(architecture);
+  rootCaptures.push(...(await architectureCaptures(input)));
 
   const injectedGitleaks = injected?.find((a) => a.id === 'gitleaks');
   const gitleaksExpected =

@@ -95,20 +95,23 @@ export function createCsharpProjects(tree: SourceTree, declared: Declared) {
     }
   };
 
+  /** Counts a file for its project's namespaces; one with the project's name in it is a home. */
+  const countFile = (name: string, first: string, file: string) => {
+    const project = projectOf(dirOf(file));
+    if (project === undefined || first === '') return;
+    project.files.set(first, (project.files.get(first) ?? 0) + 1);
+    if (project.homes.has(first) || !project.names.some((own) => has(name, own))) return;
+    project.homes.add(first);
+    homes.add(first);
+  };
+
   /** The homes of each project: from its namespaces with its name in them, else its usual ones. */
   const findHomes = () => {
     for (const [space, { files }] of declared) {
       tree.checkTime();
       const name = space.toLowerCase();
       const first = firstOf(name);
-      for (const file of files) {
-        const project = projectOf(dirOf(file));
-        if (project === undefined || first === '') continue;
-        project.files.set(first, (project.files.get(first) ?? 0) + 1);
-        if (project.homes.has(first) || !project.names.some((own) => has(name, own))) continue;
-        project.homes.add(first);
-        homes.add(first);
-      }
+      for (const file of files) countFile(name, first, file);
     }
     for (const project of projects.values()) {
       if (project.homes.size > 0) continue;

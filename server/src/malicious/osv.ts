@@ -59,6 +59,8 @@ const recordSchema = z.object({
 });
 
 type Range = AffectedVersions['ranges'][number];
+/** The ranges of versions; the others are of Git commits. */
+const VERSION_RANGES: ReadonlySet<string> = new Set(['SEMVER', 'ECOSYSTEM']);
 
 /** The events of one range, in order: a start, and the end that follows it, if one does. */
 function rangesOf(events: readonly RangeEvent[]): Range[] {
@@ -91,6 +93,26 @@ export interface ParsedRecord {
   readonly records: MalwareRecord[];
 }
 
+type RecordEntry = NonNullable<z.output<typeof recordSchema>['affected']>[number];
+
+/** The versions and ranges that a record names, by package, without the registries we skip. */
+function affectedByPackage(
+  entries: readonly RecordEntry[],
+): Map<string, { type: MalwareType; versions: string[]; ranges: Range[] }> {
+  const byPackage = new Map<string, { type: MalwareType; versions: string[]; ranges: Range[] }>();
+  for (const entry of entries) {
+    const type = TYPE_OF_ECOSYSTEM.get(entry.package.ecosystem);
+    if (type === undefined) continue;
+    const key = `${type}:${normalizedName(type, entry.package.name)}`;
+    const found = byPackage.get(key) ?? { type, versions: [], ranges: [] };
+    byPackage.set(key, found);
+    for (const version of entry.versions ?? []) if (version !== '') found.versions.push(version);
+    const ranges = (entry.ranges ?? []).filter(({ type: kind }) => VERSION_RANGES.has(kind));
+    for (const range of ranges.flatMap(({ events }) => rangesOf(events))) found.ranges.push(range);
+  }
+  return byPackage;
+}
+
 /**
  * Reads one record of OSV's malware list: the packages it is about, none when it is withdrawn or
  * about a registry Qualor does not check. Null when it is no such record, and when it is too large
@@ -107,29 +129,16 @@ export function parseMalwareRecord(body: Buffer): ParsedRecord | null {
   if (data === undefined) return null;
   const { id, modified, affected } = data;
   if (data.withdrawn) return { id, modified, records: [] };
-  const byPackage = new Map<string, { type: MalwareType; versions: string[]; ranges: Range[] }>();
-  for (const entry of affected ?? []) {
-    const type = TYPE_OF_ECOSYSTEM.get(entry.package.ecosystem);
-    if (type === undefined) continue;
-    const name = normalizedName(type, entry.package.name);
-    const key = `${type}:${name}`;
-    const found = byPackage.get(key) ?? { type, versions: [], ranges: [] };
-    byPackage.set(key, found);
-    for (const version of entry.versions ?? []) if (version !== '') found.versions.push(version);
-    for (const range of entry.ranges ?? []) {
-      if (range.type === 'SEMVER' || range.type === 'ECOSYSTEM') {
-        for (const one of rangesOf(range.events)) found.ranges.push(one);
-      }
-    }
-  }
   const publishedAt = timeOf(data.published);
-  const records = [...byPackage].map(([key, { type, versions, ranges }]) => ({
-    id,
-    type,
-    name: key.slice(type.length + 1),
-    affected: { versions: [...new Set(versions)], ranges },
-    publishedAt,
-  }));
+  const records = [...affectedByPackage(affected ?? [])].map(
+    ([key, { type, versions, ranges }]) => ({
+      id,
+      type,
+      name: key.slice(type.length + 1),
+      affected: { versions: [...new Set(versions)], ranges },
+      publishedAt,
+    }),
+  );
   const isWhole = ({ affected: { versions, ranges } }: MalwareRecord) =>
     versions.length <= MAX_VERSIONS && ranges.length <= MAX_RANGES;
   if (!records.every(isWhole)) return null;
@@ -167,6 +176,42 @@ export interface ChangeList {
 
 const RECORD_ID = /^[A-Za-z0-9:._-]{1,100}$/;
 
+interface Change {
+  readonly id: string;
+  /** The time of the change as OSV writes it, and as text that sorts. */
+  readonly written: string;
+  readonly time: string;
+}
+
+/** One line of the file; null when it is none. */
+function changeOf(line: string): Change | null {
+  const comma = line.indexOf(',');
+  const written = line.slice(0, Math.max(0, comma));
+  const id = line.slice(comma + 1);
+  const time = sortable(written);
+  return time === null || !RECORD_ID.test(id) ? null : { id, written, time };
+}
+
+/** The changes to malware records, and the first and last time of all; null: not such a file. */
+function readChanges(lines: readonly string[]): {
+  readonly malware: readonly Change[];
+  readonly newest: string;
+  readonly oldest: string;
+} | null {
+  const malware: Change[] = [];
+  let newest: string | null = null;
+  let oldest: string | null = null;
+  for (const line of lines) {
+    const change = changeOf(line);
+    // The order tells whether this is the right file.
+    if (change === null || (oldest !== null && change.time > oldest)) return null;
+    oldest = change.time;
+    newest ??= change.written;
+    if (MALWARE_ID.test(change.id)) malware.push(change);
+  }
+  return newest === null || oldest === null ? null : { malware, newest, oldest };
+}
+
 /**
  * The malware records that changed since `cursor`, from OSV's `modified_id.csv` (the newest first)
  * or its first part (`complete: false`). Null: not such a file.
@@ -179,28 +224,17 @@ export function changesSince(
   const lines = csv.split('\n');
   const last = lines.pop();
   if (complete && last !== undefined && last !== '') lines.push(last);
+  const file = readChanges(lines);
+  if (file === null) return null;
+  const { malware, newest, oldest } = file;
+  const newestMalware = malware[0]?.written ?? null;
   const from = sortable(cursor);
-  const changed = new Map<string, string>();
-  let newest: string | null = null;
-  let newestMalware: string | null = null;
-  let before: string | null = null;
-  let reached = complete;
-  for (const line of lines) {
-    const comma = line.indexOf(',');
-    const written = line.slice(0, Math.max(0, comma));
-    const id = line.slice(comma + 1);
-    const time = sortable(written);
-    if (time === null || !RECORD_ID.test(id)) return null;
-    if (before !== null && time > before) return null;
-    before = time;
-    newest ??= written;
-    const isMalware = MALWARE_ID.test(id);
-    if (isMalware) newestMalware ??= written;
-    // The order of the rest still tells whether this is the right file.
-    if (from !== null && time < from) reached = true;
-    else if (isMalware && !changed.has(id)) changed.set(id, written);
+  if (from === null || !(complete || oldest < from)) {
+    return { changed: 'unknown', newest, newestMalware };
   }
-  if (newest === null) return null;
-  if (from === null || !reached) return { changed: 'unknown', newest, newestMalware };
+  const changed = new Map<string, string>();
+  for (const { id, written, time } of malware) {
+    if (time >= from && !changed.has(id)) changed.set(id, written);
+  }
   return { changed: changed.size > MAX_CHANGES ? 'too_many' : changed, newest, newestMalware };
 }

@@ -54,6 +54,24 @@ export function duplicationInputs(analyzed: readonly AnalyzedFile[]): Duplicatio
   );
 }
 
+/** What the report and the callers need of a parsed file. */
+function readTree(
+  analyzed: AnalyzedFile,
+  grammar: NonNullable<ScopeFile['grammar']>,
+  root: Node,
+  o: AnalyzeOptions,
+): void {
+  const { file } = analyzed;
+  const family = familyOf(grammar);
+  if (hasRealParseErrors(root, FAMILY_RULES[family].benignMissing)) {
+    o.warnings.add('PARSE_ERRORS', 'files with syntax errors were measured on a best-effort basis');
+  }
+  analyzed.metrics = computeMetrics(root, family);
+  if (o.collectUnits?.(file) === true) analyzed.units = lineUnits(root, family);
+  const imports = o.collectImports?.(file, root);
+  if (imports !== undefined) analyzed.imports = imports;
+}
+
 /** Reads, hashes and (for TS/JS/Java up to 1 MiB) parses each file exactly once. */
 export function analyzeFiles(files: readonly ScopeFile[], o: AnalyzeOptions): AnalyzedFile[] {
   const out: AnalyzedFile[] = [];
@@ -94,17 +112,7 @@ export function analyzeFiles(files: readonly ScopeFile[], o: AnalyzeOptions): An
       continue;
     }
     try {
-      const family = familyOf(file.grammar);
-      if (hasRealParseErrors(tree.rootNode, FAMILY_RULES[family].benignMissing)) {
-        o.warnings.add(
-          'PARSE_ERRORS',
-          'files with syntax errors were measured on a best-effort basis',
-        );
-      }
-      analyzed.metrics = computeMetrics(tree.rootNode, family);
-      if (o.collectUnits?.(file) === true) analyzed.units = lineUnits(tree.rootNode, family);
-      const imports = o.collectImports?.(file, tree.rootNode);
-      if (imports !== undefined) analyzed.imports = imports;
+      readTree(analyzed, file.grammar, tree.rootNode, o);
     } finally {
       tree.delete();
     }

@@ -103,9 +103,9 @@ function javaImport(node: Node): Found[] {
 
 /** A namespace or a type, without `global::` and type arguments; undefined for `(int, int)`. */
 function csharpName(text: string): string | undefined {
-  const name = withoutSpace(text)
+  const [name = ''] = withoutSpace(text)
     .replace(/^global::/, '')
-    .replace(/<.*$/s, '');
+    .split('<', 1);
   return /^@?[\p{L}_][\p{L}\p{N}_]*(?:\.@?[\p{L}_][\p{L}\p{N}_]*)*$/u.test(name) ? name : undefined;
 }
 

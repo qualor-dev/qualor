@@ -151,11 +151,18 @@ function aliasesOf(configDir: string, { baseUrl, paths }: Settings): PathAliases
   };
 }
 
+/** The folder that a pattern of `include` starts from: `src` for `src/**`; a plain path as it is. */
+function startOf(pattern: string): string {
+  const wildcard = pattern.search(/[*?]/);
+  if (wildcard === -1) return pattern;
+  return pattern.slice(0, Math.max(0, pattern.lastIndexOf('/', wildcard)));
+}
+
 /** Whether a configuration is for a file: by its folder, and by where `include` starts to look. */
 function coverage(dir: string, config: Tsconfig | undefined): (path: string) => boolean {
   const files = (config?.files ?? []).map((file) => placed(dir, dir, file));
   const starts = config?.include
-    ?.map((pattern) => placed(dir, dir, pattern.replace(/(?:^|\/)[^/]*[*?].*$/s, '')))
+    ?.map((pattern) => placed(dir, dir, startOf(pattern)))
     .filter((start) => start !== undefined);
   const folders = starts ?? (config?.files === undefined ? [dir] : []);
   return (path) =>

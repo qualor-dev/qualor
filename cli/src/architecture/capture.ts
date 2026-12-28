@@ -105,10 +105,8 @@ export async function architectureCapture(
 }
 
 function notRead([first = '', ...others]: readonly string[], log: Logger): SarifCapture {
-  const more =
-    others.length === 0
-      ? ''
-      : ` and ${others.length} more ${others.length === 1 ? 'file' : 'files'}`;
+  const files = others.length === 1 ? 'file' : 'files';
+  const more = others.length === 0 ? '' : ` and ${others.length} more ${files}`;
   const reason = `the imports of ${shown(first)}${more} could not be read`;
   log.warn(`architecture: ${reason}`);
   return {

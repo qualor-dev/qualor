@@ -58,7 +58,7 @@ const WRITTEN_BY_HAND: ReadonlySet<string> = new Set(['pip', 'packages-props']);
 
 /** The package to look up for a dependency; null for one that is not looked up. */
 export function lookedUp(
-  entry: Pick<DependencyEntry, 'ecosystem' | 'name'> & { direct?: boolean | null | undefined },
+  entry: Pick<DependencyEntry, 'ecosystem' | 'name'> & { direct?: boolean | null },
   isExcluded: (name: string) => boolean,
 ): Name | null {
   const isDirect = entry.direct ?? WRITTEN_BY_HAND.has(entry.ecosystem);

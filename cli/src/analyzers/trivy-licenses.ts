@@ -267,6 +267,43 @@ interface InventoryTally {
   outOfScopePaths: Set<string>;
 }
 
+/** A package as the report carries it; null when its name or version cannot be carried. */
+function entryOf(
+  p: LicensePackage,
+  file: { ecosystem: string; path: string; lines: () => readonly string[] | null },
+  stats: LicenseStats,
+): DependencyEntry | null {
+  const { ecosystem, path } = file;
+  const name = p.Name ?? '';
+  const version = p.Version ?? '';
+  if (name === '' || name.length > MAX_NAME_CHARS || version.length > MAX_VERSION_CHARS) {
+    return null;
+  }
+  const line = lineOf(p, ecosystem, name, version, file.lines);
+  const direct = directOf(p);
+  return {
+    ecosystem,
+    path,
+    ...(line !== null && { line }),
+    name,
+    version,
+    licenses: licenseList(p.Licenses ?? [], stats),
+    ...(direct !== undefined && { direct }),
+  };
+}
+
+/** The packages of a result without the project's own. */
+function foreignPackages(
+  result: LicenseResult,
+  lines: () => readonly string[] | null,
+): LicensePackage[] {
+  const isLinked = result.Type === 'npm' ? linkedPackages(lines) : () => false;
+  return (result.Packages ?? []).filter((p) => !OWN.has(p.Relationship ?? '') && !isLinked(p));
+}
+
+const isOutOfScope = (repoPath: string, { knownPaths }: InventoryOptions): boolean =>
+  knownPaths !== undefined && !knownPaths.has(repoPath);
+
 /**
  * One Trivy result's packages into `tally`: nothing for a result that is not `lang-pkgs`, has no
  * package beyond the project's own or is excluded; counted out of scope or skipped when the
@@ -282,13 +319,10 @@ function addResultEntries(
   const ecosystem = result.Type ?? '';
   const repoPath = targetPath(result.Target, root);
   const lines = lazyLockfileLines(root, repoPath ?? '');
-  const isOwn = ecosystem === 'npm' ? linkedPackages(lines) : () => false;
-  const packages = (result.Packages ?? []).filter(
-    (p) => !OWN.has(p.Relationship ?? '') && !isOwn(p),
-  );
+  const packages = foreignPackages(result, lines);
   if (packages.length === 0) return;
   if (repoPath !== null && o.exclude?.(repoPath) === true) return;
-  if (repoPath !== null && o.knownPaths !== undefined && !o.knownPaths.has(repoPath)) {
+  if (repoPath !== null && isOutOfScope(repoPath, o)) {
     tally.outOfScope += packages.length;
     tally.outOfScopePaths.add(repoPath);
     return;
@@ -297,24 +331,11 @@ function addResultEntries(
     tally.skipped += packages.length;
     return;
   }
+  const file = { ecosystem, path: repoPath, lines };
   for (const p of packages) {
-    const name = p.Name ?? '';
-    const version = p.Version ?? '';
-    if (name === '' || name.length > MAX_NAME_CHARS || version.length > MAX_VERSION_CHARS) {
-      tally.skipped += 1;
-      continue;
-    }
-    const line = lineOf(p, ecosystem, name, version, lines);
-    const direct = directOf(p);
-    tally.entries.push({
-      ecosystem,
-      path: repoPath,
-      ...(line !== null && { line }),
-      name,
-      version,
-      licenses: licenseList(p.Licenses ?? [], tally.stats),
-      ...(direct !== undefined && { direct }),
-    });
+    const entry = entryOf(p, file, tally.stats);
+    if (entry === null) tally.skipped += 1;
+    else tally.entries.push(entry);
   }
 }
 
@@ -364,7 +385,10 @@ function linkedPackages(
     }
     return new Set([...folders].filter((id) => !installed.has(id)));
   };
-  return ({ Name, Version }) => (linked ??= read()).has(`${Name ?? ''}@${Version ?? ''}`);
+  return ({ Name, Version }) => {
+    linked ??= read();
+    return linked.has(`${Name ?? ''}@${Version ?? ''}`);
+  };
 }
 
 /** The lockfile's lines, read once on first use: most packages carry Trivy's own position. */

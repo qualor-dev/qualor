@@ -1,4 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
+import { trimTrailingSlashes } from '@qualor/shared';
 import { z } from 'zod';
 import { encryptionKey, encryptSecret } from '../crypto/secrets';
 import type { Executor } from '../db/client';
@@ -212,7 +213,7 @@ export function priorityUrl(source: VulndbSource, dataset: PriorityDataset): str
 /** Where the ecosystems of OSV's list are: the mirror's address when set, else the official one. */
 export function maliciousBaseUrl(source: VulndbSource): string {
   const url = source.kind === 'mirror' ? source.maliciousUrl : null;
-  return (url ?? OFFICIAL_MALICIOUS_URL).replace(/\/+$/, '');
+  return trimTrailingSlashes(url ?? OFFICIAL_MALICIOUS_URL);
 }
 
 /** Applies `patch` under LOCKS.vulndbSettings; returns the row before and after, for the audit. */
