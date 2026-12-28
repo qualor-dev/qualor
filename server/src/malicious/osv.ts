@@ -152,10 +152,11 @@ export function isNewer(time: string | null, than: string | null): boolean {
 /** What OSV's `modified_id.csv`, or its first part, says. */
 export interface ChangeList {
   /**
-   * The malware records that changed since the cursor. `unknown`: the changes go back further than
-   * this part, or there is no cursor. `too_many`: more than {@link MAX_CHANGES}.
+   * The malware records that changed since the cursor, each with the time of its change.
+   * `unknown`: the changes go back further than this part, or there is no cursor. `too_many`: more
+   * than {@link MAX_CHANGES}.
    */
-  readonly ids: readonly string[] | 'unknown' | 'too_many';
+  readonly changed: ReadonlyMap<string, string> | 'unknown' | 'too_many';
   /** The time of the newest change to any record: the next cursor. */
   readonly newest: string;
   /** The time of the newest change to a malware record in this part. */
@@ -177,7 +178,7 @@ export function changesSince(
   const last = lines.pop();
   if (complete && last !== undefined && last !== '') lines.push(last);
   const from = sortable(cursor);
-  const ids = new Set<string>();
+  const changed = new Map<string, string>();
   let newest: string | null = null;
   let newestMalware: string | null = null;
   let before: string | null = null;
@@ -195,10 +196,9 @@ export function changesSince(
     if (isMalware) newestMalware ??= written;
     // The order of the rest still tells whether this is the right file.
     if (from !== null && time < from) reached = true;
-    else if (isMalware) ids.add(id);
+    else if (isMalware && !changed.has(id)) changed.set(id, written);
   }
   if (newest === null) return null;
-  const known = from !== null && reached;
-  const changed = ids.size > MAX_CHANGES ? 'too_many' : [...ids];
-  return { ids: known ? changed : 'unknown', newest, newestMalware };
+  if (from === null || !reached) return { changed: 'unknown', newest, newestMalware };
+  return { changed: changed.size > MAX_CHANGES ? 'too_many' : changed, newest, newestMalware };
 }

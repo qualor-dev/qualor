@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesSince, isNewer, parseMalwareRecord } from './osv';
+import { changesSince, isNewer, parseMalwareRecord, type ChangeList } from './osv';
 
 const record = (more: object = {}) => ({
   schema_version: '1.7.5',
@@ -130,12 +130,17 @@ describe('changesSince', () => {
     '2026-12-20T00:00:00Z,MAL-2025-9',
     '',
   ].join('\n');
+  const listed = (changed: ChangeList['changed'] | undefined) =>
+    typeof changed === 'object' ? [...changed.keys()] : changed;
   const idsOf = (text: string, cursor: string | null, complete: boolean) =>
-    changesSince(text, cursor, complete)?.ids;
+    listed(changesSince(text, cursor, complete)?.changed);
 
   it('names the malware records that changed since the cursor, the newest first', () => {
     expect(changesSince(csv, '2026-12-28T06:11:13.5Z', true)).toEqual({
-      ids: ['MAL-2026-3', 'MAL-2026-2'],
+      changed: new Map([
+        ['MAL-2026-3', '2026-12-28T07:11:09.4Z'],
+        ['MAL-2026-2', '2026-12-28T06:11:13.97Z'],
+      ]),
       newest: NEWEST,
       newestMalware: '2026-12-28T07:11:09.4Z',
     });
@@ -156,7 +161,7 @@ describe('changesSince', () => {
     expect(idsOf(csv, '2026-12-01T00:00:00Z', true)).toHaveLength(4);
     const many = Array.from({ length: 2001 }, (_, i) => `2026-12-28T00:00:00Z,MAL-2026-${i}\n`);
     expect(changesSince(many.join(''), '2026-12-27T00:00:00Z', true)).toEqual({
-      ids: 'too_many',
+      changed: 'too_many',
       newest: '2026-12-28T00:00:00Z',
       newestMalware: '2026-12-28T00:00:00Z',
     });

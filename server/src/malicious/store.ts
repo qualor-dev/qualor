@@ -58,11 +58,14 @@ async function upsert(tx: Executor, records: readonly MalwareRecord[]): Promise<
 /**
  * Makes the table hold exactly `records` for one ecosystem; `tx` is a transaction, so a list that
  * breaks off leaves everything as it was. `changed` counts new, different and removed rows.
+ * `kept`: ids whose rows stay although `records` does not have them; read after the last record,
+ * so whoever makes the records can still add to it.
  */
 export async function replaceEcosystem(
   tx: Executor,
   type: MalwareType,
   records: AsyncIterable<MalwareRecord>,
+  kept: readonly string[] = [],
 ): Promise<{ count: number; changed: number }> {
   const seen = new Set<string>();
   let changed = 0;
@@ -78,8 +81,17 @@ export async function replaceEcosystem(
   const gone = await tx.execute(sql`
     DELETE FROM malicious_packages
      WHERE purl_type = ${type}
-       AND malware_id || ' ' || name NOT IN ${textList([...seen])}`);
-  return { count: seen.size, changed: changed + (gone.rowCount ?? 0) };
+       AND malware_id || ' ' || name NOT IN ${textList([...seen])}
+       AND malware_id NOT IN ${textList(kept)}`);
+  return { count: await countEcosystem(tx, type), changed: changed + (gone.rowCount ?? 0) };
+}
+
+/** How many packages of one ecosystem the table has, one for each record about them. */
+export async function countEcosystem(tx: Executor, type: MalwareType): Promise<number> {
+  const { rows } = await tx.execute<{ count: number }>(
+    sql`SELECT count(*)::int AS count FROM malicious_packages WHERE purl_type = ${type}`,
+  );
+  return rows[0]?.count ?? 0;
 }
 
 /** What a record says now: no package when it is withdrawn or gone. */

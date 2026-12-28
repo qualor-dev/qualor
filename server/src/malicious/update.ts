@@ -20,14 +20,14 @@ import {
 import { enqueueRecheck as realEnqueueRecheck } from '../vulndb/recheck-queue';
 import { maliciousBaseUrl, type VulndbSettings } from '../vulndb/settings';
 import { MALWARE_ECOSYSTEMS, malwareTypeOf, type MalwareType } from './ecosystems';
-import { changesSince, isNewer, parseMalwareRecord, type ChangeList } from './osv';
+import { changesSince, isNewer, MALWARE_ID, parseMalwareRecord, type ChangeList } from './osv';
 import {
   MALWARE_TYPES,
   readMaliciousState,
   updateMaliciousState,
   type EcosystemState,
 } from './state';
-import { applyChanges, replaceEcosystem, type MalwareChange } from './store';
+import { applyChanges, countEcosystem, replaceEcosystem, type MalwareChange } from './store';
 import { zipEntries, ZipProblem, type ZipLimits } from './zip-reader';
 
 const MIB = 1024 * 1024;
@@ -79,7 +79,7 @@ export function isMalwareDownloaded(settings: VulndbSettings): boolean {
   );
 }
 
-/** Logs the records that were left out: a new shape of the data shows here first. */
+/** Logs the records that keep their old rows: a new shape of the data shows here first. */
 function logUnreadable(deps: MaliciousUpdateDeps, type: MalwareType, ids: readonly string[]) {
   if (ids.length === 0) return;
   deps.logger?.warn(
@@ -132,6 +132,7 @@ class FileReader {
   private foreign = 0;
   /** The time of the newest record: the changes after it are not in the file. */
   newest: string | null = null;
+  /** The ids of the records that cannot be read: what was known of them stays. */
   readonly unreadable: string[] = [];
 
   constructor(
@@ -145,9 +146,10 @@ class FileReader {
     for await (const { name, body } of zipEntries(path, isRecord, ZIP_LIMITS)) {
       this.signal?.throwIfAborted();
       this.entries += 1;
+      const id = name.slice(0, -'.json'.length);
       const record = parseMalwareRecord(body);
-      if (record === null || `${record.id}.json` !== name) {
-        this.unreadable.push(name.slice(0, 100));
+      if (record?.id !== id) {
+        this.unreadable.push(MALWARE_ID.test(id) ? id : 'another name');
         continue;
       }
       if (isNewer(record.modified, this.newest)) this.newest = record.modified;
@@ -191,7 +193,7 @@ export async function loadEcosystemFile(
   try {
     const done = await writeRows(deps, async (tx) => {
       const before = (await readMaliciousState(tx))[type].count ?? 0;
-      const replaced = await replaceEcosystem(tx, type, reader.records());
+      const replaced = await replaceEcosystem(tx, type, reader.records(), reader.unreadable);
       const problem = reader.problem(before);
       if (problem !== null) throw new Refused(problem);
       // The list can be ahead of the file: then the next check starts at the file's last record.
@@ -224,6 +226,12 @@ export async function loadEcosystemFile(
     if (err instanceof ZipProblem) return failed(err.code, err.message);
     throw err;
   }
+}
+
+interface ReadRecords {
+  readonly changes: readonly MalwareChange[];
+  readonly unreadable: readonly string[];
+  readonly stale: readonly string[];
 }
 
 /** One ecosystem at its source, for the length of one check. */
@@ -267,10 +275,9 @@ class Source {
   async changes(state: EcosystemState): Promise<ReadList | 'not_modified' | Failed> {
     const file = 'modified_id.csv';
     const fetch = this.deps.fetchHttpsFile ?? realFetchHttpsFile;
-    const cursor = state.loadedAt === null ? null : state.cursor;
-    // The validator belongs to the address it came from.
-    const etag = state.url === this.base ? state.etag : null;
-    const part = { etag, range: { bytes: LIST_PART_BYTES } };
+    // Another address starts again: its list need not say the same as the one before.
+    const cursor = state.loadedAt === null || state.url !== this.base ? null : state.cursor;
+    const part = { etag: state.etag, range: { bytes: LIST_PART_BYTES } };
     for (const more of cursor === null ? [{}] : [part, {}]) {
       const got = await fetch(this.urlOf(file), { ...this.options(LIST_MAX_BYTES), ...more });
       if (isOciProblem(got)) return this.failed(file, got);
@@ -280,22 +287,25 @@ class Source {
       if (changes === null) {
         return failed('INVALID_DATA', `${this.osv}/${file} is not a list of changes`);
       }
-      if (changes.ids !== 'unknown' || isWhole) return { changes, etag: got.etag, url: this.base };
+      if (changes.changed !== 'unknown' || isWhole)
+        return { changes, etag: got.etag, url: this.base };
     }
     return failed('INVALID_DATA', `${this.osv}/${file} is not whole`);
   }
 
-  /** These records as they are now; `missing`: read the file with all records instead. */
-  async records(
-    ids: readonly string[],
-  ): Promise<{ changes: MalwareChange[]; unreadable: string[] } | 'missing' | Failed> {
+  /**
+   * These records as they are now; `missing`: read the file with all records instead. `stale`: a
+   * cache on the way still has them as they were before the change that the list names.
+   */
+  async records(changed: ReadonlyMap<string, string>): Promise<ReadRecords | 'missing' | Failed> {
     const fetch = this.deps.fetchHttpsFile ?? realFetchHttpsFile;
     const unreadable: string[] = [];
+    const stale: string[] = [];
     const changes: MalwareChange[] = [];
     let bytes = 0;
     /** The first answer that ends it all: no further record is asked for. */
     let end: 'missing' | Failed | undefined;
-    await mapConcurrent(ids, RECORDS_AT_ONCE, async (id) => {
+    await mapConcurrent([...changed], RECORDS_AT_ONCE, async ([id, time]) => {
       if (end !== undefined) return;
       const file = `${id}.json`;
       const got = await fetch(this.urlOf(file), this.options(RECORD_MAX_BYTES));
@@ -312,9 +322,10 @@ class Source {
       }
       const record = parseMalwareRecord(got.body);
       if (record?.id !== id) unreadable.push(id);
+      else if (isNewer(time, record.modified)) stale.push(id);
       else changes.push({ id, records: record.records.filter((r) => r.type === this.type) });
     });
-    return end ?? { changes, unreadable };
+    return end ?? { changes, unreadable, stale };
   }
 
   /** Downloads the file with all records and loads it. */
@@ -350,27 +361,31 @@ const isSameLoad = (before: EcosystemState, state: EcosystemState): boolean =>
     (key) => before[key] === state[key],
   );
 
-/** Stores changed records and moves the cursor on, unless a file was loaded in between. */
+/**
+ * Stores changed records, unless a file was loaded in between. The cursor moves on when all of
+ * them were read: else the next check reads them again, until there are too many and the file with
+ * all records is read. It never moves back to an older list.
+ */
 async function storeChanges(
   source: Source,
   before: EcosystemState,
   list: ReadList,
-  changes: readonly MalwareChange[],
+  { changes, unreadable, stale }: ReadRecords,
 ): Promise<void> {
   const { deps, type } = source;
+  const isAll = unreadable.length + stale.length === 0;
+  const { newest } = list.changes;
   const { changed } = await writeRows(deps, async (tx) => {
     if (!isSameLoad(before, (await readMaliciousState(tx))[type])) return { changed: 0 };
     const written = changes.length === 0 ? 0 : await applyChanges(tx, type, changes);
-    const { rows } = await tx.execute<{ count: number }>(
-      sql`SELECT count(*)::int AS count FROM malicious_packages WHERE purl_type = ${type}`,
-    );
+    const count = await countEcosystem(tx, type);
     await updateMaliciousState(tx, type, (state) => ({
       ...state,
       source: source.kind,
-      cursor: list.changes.newest,
-      etag: list.etag,
+      cursor: isAll && isNewer(newest, state.cursor) ? newest : state.cursor,
+      etag: isAll ? list.etag : null,
       url: list.url,
-      count: rows[0]?.count ?? 0,
+      count,
       lastCheckAt: timeOf(deps),
       lastError: null,
     }));
@@ -395,19 +410,19 @@ async function checkEcosystem(source: Source): Promise<LastError | null> {
     return null;
   }
   if (isFailed(list)) return list.problem;
-  const { ids } = list.changes;
-  if (typeof ids === 'string') return source.loadAll(list);
-  const read = await source.records(ids);
+  const { changed } = list.changes;
+  if (typeof changed === 'string') return source.loadAll(list);
+  const read = await source.records(changed);
   if (read === 'missing') return source.loadAll(list);
   if (isFailed(read)) return read.problem;
   const bad = read.unreadable.length;
   logUnreadable(deps, type, read.unreadable);
-  // One odd record keeps what was known of it; most of them odd: something else is wrong.
-  if (bad > 1 && bad > ids.length / 2) {
-    const what = `${bad} of ${ids.length} changed records of ${source.osv} cannot be read`;
+  // One odd record is a gap in the list; most of them odd: something else is wrong.
+  if (bad > 1 && bad > changed.size / 2) {
+    const what = `${bad} of ${changed.size} changed records of ${source.osv} cannot be read`;
     return failed('INVALID_DATA', what).problem;
   }
-  await storeChanges(source, state, list, read.changes);
+  await storeChanges(source, state, list, read);
   return null;
 }
 

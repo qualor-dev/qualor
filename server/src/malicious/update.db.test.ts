@@ -250,16 +250,29 @@ describe('updateMalicious', () => {
   });
 
   it('starts again with the list of another address', async () => {
-    osv.put('npm', [A]);
+    osv.put('npm', [A, B]);
     await uses('npm');
     await run();
     osv.asked();
+    // The other one does not have B.
+    osv.put('npm', [A]);
     await t.db.execute(sql`
       UPDATE instance_settings SET value = jsonb_set(value, '{npm,url}', '"https://other.example"')
        WHERE key = ${MALICIOUS_STATE_KEY}`);
     await run();
-    expect(osv.asked()[0]).toBe(LIST);
+    expect(osv.asked()).toEqual([LIST, ZIP]);
+    expect(await names()).toEqual(['bad-a']);
     expect(await stateOf()).toMatchObject({ url: osv.base, lastError: null });
+  });
+
+  it('forgets nothing when the source goes back to an older list', async () => {
+    osv.put('npm', [A, B]);
+    await uses('npm');
+    await run();
+    osv.put('npm', [A]);
+    await run();
+    expect(await names()).toEqual(['bad-a', 'bad-b']);
+    expect(await stateOf()).toMatchObject({ cursor: T2, lastError: null });
   });
 
   it('refuses a file with many unreadable records, and keeps the rows it has', async () => {
@@ -278,37 +291,50 @@ describe('updateMalicious', () => {
         message: '3 of 5 records in the file of npm cannot be read',
       },
     });
-    // A single one is left out.
-    osv.putZip('npm', [B, C], damaged.slice(0, 1));
+    // A single one is left out, and what was known of it stays.
+    osv.putZip('npm', [B, C], [{ name: 'MAL-2026-1.json', text: '{}' }]);
     await run();
-    expect(await names()).toEqual(['bad-b', 'bad-c']);
-    expect(await stateOf()).toMatchObject({ lastError: null });
+    expect(await names()).toEqual(['bad-a', 'bad-b', 'bad-c']);
+    expect(await stateOf()).toMatchObject({ lastError: null, count: 3 });
     expect(logs).toContain('warn malicious package records could not be read');
   });
 
-  it('keeps what it knows of a record whose change cannot be read', async () => {
+  it('reads a record again until its change can be read', async () => {
     osv.put('npm', [A, B]);
     await uses('npm');
     await run();
     const changed = [A, B, C].map((r) => ({ ...r, modified: T4 }));
     osv.put('npm', changed);
+    // No record at all; and one that a cache in between still has as it was.
     osv.files.set('npm/MAL-2026-1.json', Buffer.from('{}'));
-    // Another record under this name says nothing about MAL-2026-1.
+    osv.putRecord('npm', { ...B, withdrawn: T1 });
     await run();
     expect(await names()).toEqual(['bad-a', 'bad-b', 'bad-c']);
-    expect(await stateOf()).toMatchObject({ cursor: T4, lastError: null });
+    expect(await stateOf()).toMatchObject({ cursor: T2, etag: null, count: 3, lastError: null });
     expect(logs).toContain('warn malicious package records could not be read');
 
+    osv.putRecord('npm', { ...A, modified: T4, withdrawn: T4 });
+    osv.putRecord('npm', { ...B, modified: T4 });
+    await run();
+    expect(await names()).toEqual(['bad-b', 'bad-c']);
+    expect(await stateOf()).toMatchObject({ cursor: T4, lastError: null });
+  });
+
+  it('takes most of the changed records being unreadable for an error', async () => {
+    osv.put('npm', [A, B]);
+    await uses('npm');
+    await run();
     osv.put(
       'npm',
-      changed.map((r) => ({ ...r, modified: '2026-12-05T00:00:00.500000Z' })),
+      [A, B, C].map((r) => ({ ...r, modified: T4 })),
     );
-    for (const n of [1, 2])
-      osv.files.set(`npm/MAL-2026-${n}.json`, osv.files.get('npm/MAL-2026-3.json')!);
+    // Another record under this name says nothing about the one that was asked for.
+    const other = osv.files.get('npm/MAL-2026-3.json')!;
+    for (const n of [1, 2]) osv.files.set(`npm/MAL-2026-${n}.json`, other);
     await run();
-    expect(await names()).toEqual(['bad-a', 'bad-b', 'bad-c']);
+    expect(await names()).toEqual(['bad-a', 'bad-b']);
     expect(await stateOf()).toMatchObject({
-      cursor: T4,
+      cursor: T2,
       lastError: { code: 'INVALID_DATA', message: '2 of 3 changed records of npm cannot be read' },
     });
   });
@@ -432,14 +458,14 @@ describe('loadEcosystemFile', () => {
     return loadEcosystemFile(deps(), { type: 'npm', path: file, source: 'upload' });
   };
 
-  it('stores an uploaded file, and goes on from there with a download later', async () => {
+  it('stores an uploaded file, which a download replaces later', async () => {
     expect(await upload([A])).toEqual({ count: 1, changed: 1 });
     expect(await stateOf()).toMatchObject({ source: 'upload', cursor: T1, etag: null, url: null });
     expect(rechecks).toEqual([{ all: true }]);
     osv.put('npm', [A, B]);
     await uses('npm');
     await run();
-    expect(osv.asked()).not.toContain(ZIP);
+    expect(osv.asked()).toEqual([LIST, ZIP]);
     expect(await names()).toEqual(['bad-a', 'bad-b']);
     expect(await stateOf()).toMatchObject({ source: 'mirror' });
   });
