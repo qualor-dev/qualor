@@ -1,6 +1,6 @@
 import { compareVersions } from '@qualor/shared/fix';
 import { MALWARE_ECOSYSTEMS, type MalwareType } from './ecosystems';
-import { compareFreeForm } from './free-form';
+import { compareInRegistry } from './registry-order';
 
 /** The versions of a package that a record is about. */
 export interface AffectedVersions {
@@ -24,10 +24,11 @@ const NPM_HOLDING_VERSION = /^0\.0\.1-security(?:\.\d+)?$/;
 
 /** -1, 0 or 1 in the order of the registry; null when the versions have none. */
 function compare(type: MalwareType, a: string, b: string): number | null {
-  const { versions, freeForm } = { freeForm: false, ...MALWARE_ECOSYSTEMS[type] };
-  const inOrder = compareVersions(versions, a, b);
-  if (inOrder !== null || !freeForm) return inOrder;
-  return compareFreeForm(a, b);
+  const { versions } = MALWARE_ECOSYSTEMS[type];
+  if (versions === 'gem' || versions === 'nuget' || versions === 'composer') {
+    return compareInRegistry(versions, a, b);
+  }
+  return compareVersions(versions, a, b);
 }
 
 /** Whether a record is about this version. A version without an order is in no bounded range. */

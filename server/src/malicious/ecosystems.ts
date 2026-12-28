@@ -1,24 +1,23 @@
 import type { VersionScheme } from '@qualor/shared/fix';
 import { purlTypeOf } from '../vulnerabilities/purl';
+import type { RegistryOrder } from './registry-order';
 
 interface Ecosystem {
   /** The ecosystem's name in OSV's files. */
   readonly osv: string;
-  readonly versions: VersionScheme;
-  /** Versions need not be SemVer here: `1.2.3.4`, `2.0.0.rc1` (free-form.ts). */
-  readonly freeForm?: true;
+  readonly versions: VersionScheme | RegistryOrder;
 }
 
 /** The registries whose malicious packages OSV lists, by purl type. */
 export const MALWARE_ECOSYSTEMS = {
   npm: { osv: 'npm', versions: 'semver' },
   pypi: { osv: 'PyPI', versions: 'pep440' },
-  gem: { osv: 'RubyGems', versions: 'semver', freeForm: true },
-  nuget: { osv: 'NuGet', versions: 'semver', freeForm: true },
+  gem: { osv: 'RubyGems', versions: 'gem' },
+  nuget: { osv: 'NuGet', versions: 'nuget' },
   cargo: { osv: 'crates.io', versions: 'semver' },
   golang: { osv: 'Go', versions: 'go' },
   maven: { osv: 'Maven', versions: 'maven' },
-  composer: { osv: 'Packagist', versions: 'semver', freeForm: true },
+  composer: { osv: 'Packagist', versions: 'composer' },
 } as const satisfies Readonly<Record<string, Ecosystem>>;
 
 export type MalwareType = keyof typeof MALWARE_ECOSYSTEMS;

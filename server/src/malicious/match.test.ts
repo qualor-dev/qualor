@@ -68,6 +68,16 @@ describe('isAffected', () => {
     ['four numbers', 'nuget', '1.2.3.4', range('1.2.3.1', { fixed: '1.2.3.5' }), true],
     ['four numbers after the fix', 'nuget', '1.2.3.5', range('1.2.3', { fixed: '1.2.3.5' }), false],
     ['a pre-release of a gem', 'gem', '2.0.0.rc1', range('1.0', { fixed: '2.0.0' }), true],
+    ['a pre-release of the fix', 'gem', '2.0.0.pre1', range('2.0.0'), false],
+    [
+      'a preview of four numbers',
+      'nuget',
+      '1.2.3.4-preview1',
+      range('0', { fixed: '1.2.3.4' }),
+      true,
+    ],
+    ['a dev version', 'composer', '1.0-dev', range('0', { fixed: '1.0' }), true],
+    ['a patch of the release', 'composer', '1.0.0-p1', range('1.0.0'), true],
     ['two numbers', 'composer', 'v1.2', range('1.0.0', { lastAffected: '1.2.0' }), true],
     ['a branch', 'composer', 'dev-main', range('1.0.0'), false],
   ])('answers for %s', (_, type, version, affected, expected) => {
