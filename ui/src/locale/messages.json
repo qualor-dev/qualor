@@ -3956,7 +3956,7 @@
     "vulndb.scanners.every": "At every analysis",
     "vulndb.scanners.everyHint": "A scanner downloads a newer database as soon as the server has one.",
     "vulndb.malicious.enabled": "Report known malicious packages",
-    "vulndb.malicious.enabledHint": "The server compares every package with the OpenSSF list. It downloads the list for the registries your projects use; no package name leaves the server.",
+    "vulndb.malicious.enabledHint": "The server compares every package with the OpenSSF list of the registries your projects use. No package name leaves the server.",
     "vulndb.registry.title": "New packages",
     "vulndb.registry.enabled": "Report packages that the public registry does not know, or has for less than 30 days",
     "vulndb.registry.enabledHint": "On: the server sends the names of direct dependencies to api.deps.dev, a service of Google.",

@@ -1393,6 +1393,8 @@ These engine ids are reserved:
 - `ai`, the engine of [AI review](./ai-review.md) findings. Only the server creates them, and they
   stay outside the measures and the quality gate.
 - `guard`, the scanner's [test protection](./test-protection.md) pass (since Qualor 0.19)
+- `malicious-packages` and `new-packages`, the server's checks of your
+  [dependencies](./new-packages.md) (since Qualor 0.22)
 
 `engine:` with a reserved id (`engine: ruff`, `engine: license`, `engine: ai`) is a configuration
 error. A SARIF file whose tool has a reserved name is reported under `ext-<name>`, such as

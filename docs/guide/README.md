@@ -11,7 +11,7 @@ lines-of-code licence.
 |---|---|---|
 | Code quality and security | Runs open-source analyzers you already know, such as ESLint, PMD, SpotBugs, Ruff, staticcheck and Gitleaks, plus Qualor's own security rules and any tool that writes SARIF. Trivy checks infrastructure as code: Terraform, CloudFormation, Kubernetes, Helm, Dockerfiles and Azure ARM. Tracks their issues across commits, measures coverage, duplication and complexity, and applies a quality gate to **new code**. Test protection fails a change that switches off tests, silences findings or narrows the analysis | [Languages and analyzers](./languages-and-analyzers.md), [Quality gates, profiles and issues](./quality-gates.md), [Test protection](./test-protection.md) |
 | AI code review | A model of your choice, hosted or local, reviews merge and pull requests in threads with suggested changes. Task check shows which requirements of the linked task a change implements and tests. The AI assistant explains an issue or suggests a fix, the MCP server lets coding agents read the gate and the issues, and stop hooks check an agent's changes locally before it finishes | [AI review](./ai-review.md), [Task check](./task-check.md), [AI assistant](./ai-assistant.md), [MCP server for AI agents](./mcp.md), [Coding agent hooks](./agent-hooks.md) |
-| Dependency vulnerability tracking | Keeps the dependency list of the main branch, chosen branches and released versions. The server re-checks them against its own copy of the vulnerability database, without a new scan. Each vulnerability is triaged once, with a VEX reason. Uploaded SBOMs, such as an image's, are tracked the same way. **Packages** shows where a package is used. Qualor opens merge and pull requests that bump a vulnerable dependency. Vulnerabilities and code issues become Jira issues or Azure Boards work items. | [Dependency vulnerabilities](./dependency-vulnerabilities.md), [SBOM upload](./sbom-upload.md), [The vulnerability database](./vulnerability-database.md), [Releases and versions](./releases.md), [Dependency licences](./dependency-licenses.md), [Fix merge requests](./fix-merge-requests.md), [Jira](./jira.md), [Azure Boards](./azure-devops.md#azure-boards) |
+| Dependency vulnerability tracking | Keeps the dependency list of the main branch, chosen branches and released versions. The server re-checks them against its own copy of the vulnerability database, without a new scan. Each vulnerability is triaged once, with a VEX reason. Uploaded SBOMs, such as an image's, are tracked the same way. Known malicious packages are reported, and, if you switch it on, packages that no public registry knows. **Packages** shows where a package is used. Qualor opens merge and pull requests that bump a vulnerable dependency. Vulnerabilities and code issues become Jira issues or Azure Boards work items. | [Dependency vulnerabilities](./dependency-vulnerabilities.md), [SBOM upload](./sbom-upload.md), [Malicious and new packages](./new-packages.md), [The vulnerability database](./vulnerability-database.md), [Releases and versions](./releases.md), [Dependency licences](./dependency-licenses.md), [Fix merge requests](./fix-merge-requests.md), [Jira](./jira.md), [Azure Boards](./azure-devops.md#azure-boards) |
 
 AI review is off by default in every edition, and its findings never count in the quality gate.
 Task check is off by default too, and it never counts in the gate. Test protection is on by default and fails the gate until a person accepts the change.
@@ -49,41 +49,43 @@ guide of its own release, under **Docs** in the top bar (`/docs`, for signed-in 
     versions.
 15. [The vulnerability database](./vulnerability-database.md): the server's copy of Trivy's
     database, its source, states and re-checks.
-16. [Configuration reference](./configuration.md): `qualor.yml` and environment variables.
-17. [Quality gates, profiles and issues](./quality-gates.md): metrics, new code, gates, profiles and
+16. [Malicious and new packages](./new-packages.md): dependencies that are known malware, that no
+    registry knows, or that are a few days old.
+17. [Configuration reference](./configuration.md): `qualor.yml` and environment variables.
+18. [Quality gates, profiles and issues](./quality-gates.md): metrics, new code, gates, profiles and
     issue statuses.
-18. [Test protection](./test-protection.md): a merge request that switches off tests, adds
+19. [Test protection](./test-protection.md): a merge request that switches off tests, adds
     suppressions or narrows the analysis fails the gate until a person accepts it.
-19. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
+20. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
     model.
-20. [AI review](./ai-review.md): a model reviews merge requests and answers replies.
-21. [Task check](./task-check.md): which requirements of the linked task a merge request implements
+21. [AI review](./ai-review.md): a model reviews merge requests and answers replies.
+22. [Task check](./task-check.md): which requirements of the linked task a merge request implements
     and tests.
-22. [Email](./email.md): the SMTP server, account emails, notifications and alerts.
-23. [CLI reference](./cli.md): commands, options and exit codes.
-24. [Migrating from SonarQube](./migrate-from-sonarqube.md): `qualor import sonarqube`.
-25. [Migrating from Dependency-Track](./migrate-from-dependency-track.md): move SBOM uploads to
+23. [Email](./email.md): the SMTP server, account emails, notifications and alerts.
+24. [CLI reference](./cli.md): commands, options and exit codes.
+25. [Migrating from SonarQube](./migrate-from-sonarqube.md): `qualor import sonarqube`.
+26. [Migrating from Dependency-Track](./migrate-from-dependency-track.md): move SBOM uploads to
     `qualor upload-sbom`.
-26. [Webhooks and REST API](./webhooks-and-api.md): events, signatures and the main endpoints.
-27. [Enterprise](./enterprise.md): what a licence key adds, and how to apply it.
-28. [Roles and the audit log](./roles-and-audit.md): roles, project access and the audit log.
-29. [Single sign-on and SCIM](./sso-and-scim.md): OIDC, SAML, group mapping and SCIM.
-30. [Compliance reports](./compliance-reports.md): OWASP Top 10, CWE Top 25, OWASP ASVS and PCI DSS
+27. [Webhooks and REST API](./webhooks-and-api.md): events, signatures and the main endpoints.
+28. [Enterprise](./enterprise.md): what a licence key adds, and how to apply it.
+29. [Roles and the audit log](./roles-and-audit.md): roles, project access and the audit log.
+30. [Single sign-on and SCIM](./sso-and-scim.md): OIDC, SAML, group mapping and SCIM.
+31. [Compliance reports](./compliance-reports.md): OWASP Top 10, CWE Top 25, OWASP ASVS and PCI DSS
     reports.
-31. [Portfolio reports](./portfolio.md): every project's quality and trends in one view.
-32. [Troubleshooting](./troubleshooting.md): common errors and their fixes.
-33. [AI prompts](./ai-prompts.md): prompts that let an AI agent roll Qualor out.
-34. [Telemetry](./telemetry.md): what the server sends, and how to turn it off.
-35. [The support bundle](./support-bundle.md): one zip of diagnostics, without secrets, for a
+32. [Portfolio reports](./portfolio.md): every project's quality and trends in one view.
+33. [Troubleshooting](./troubleshooting.md): common errors and their fixes.
+34. [AI prompts](./ai-prompts.md): prompts that let an AI agent roll Qualor out.
+35. [Telemetry](./telemetry.md): what the server sends, and how to turn it off.
+36. [The support bundle](./support-bundle.md): one zip of diagnostics, without secrets, for a
     support request.
-36. [MCP server for AI agents](./mcp.md): Claude Code, Cursor and other agents read the gate and
+37. [MCP server for AI agents](./mcp.md): Claude Code, Cursor and other agents read the gate and
     the issues.
-37. [Coding agent hooks](./agent-hooks.md): local checks and stop hooks for Claude Code, Codex,
+38. [Coding agent hooks](./agent-hooks.md): local checks and stop hooks for Claude Code, Codex,
     GitHub Copilot and OpenHands (`qualor check`).
-38. [Slack and Microsoft Teams](./chat-notifications.md): gate failures and a weekly security
+39. [Slack and Microsoft Teams](./chat-notifications.md): gate failures and a weekly security
     digest in a channel.
-39. [Jira](./jira.md): create Jira issues from findings, with their status and fix comments.
-40. [Fix merge requests](./fix-merge-requests.md): Qualor opens a merge request that bumps a
+40. [Jira](./jira.md): create Jira issues from findings, with their status and fix comments.
+41. [Fix merge requests](./fix-merge-requests.md): Qualor opens a merge request that bumps a
     vulnerable dependency, with the lockfile regenerated by your package manager.
 
 ## How Qualor works

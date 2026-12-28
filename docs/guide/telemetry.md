@@ -217,6 +217,11 @@ that needs them. They carry nothing about your installation, and nothing is sent
 **Settings → Vulnerability database**, or upload the file instead. See
 [The vulnerability database](./vulnerability-database.md).
 
+The same check keeps the lists of [malicious packages](./new-packages.md#malicious-packages) up to
+date, for the registries your projects use. It calls
+`https://osv-vulnerabilities.storage.googleapis.com`, or your mirror, in the same way: anonymous
+`GET`s without any package name. The switch **Report known malicious packages** turns only these off.
+
 With the Business or Enterprise feature `vuln.priority`, the same check also fetches two files:
 
 | Data | URL |
@@ -232,15 +237,23 @@ file is not sent again. A mirror URL an instance admin sets replaces either one.
 At every start the server adds the downloads to the log line above, for example:
 
 ```text
-Telemetry: disabled. The Trivy vulnerability database is downloaded from ghcr.io while Vulnerability monitoring is on (see /docs/vulnerability-database)
+Telemetry: disabled. The Trivy vulnerability database is downloaded from ghcr.io and the list of malicious packages from osv-vulnerabilities.storage.googleapis.com while Vulnerability monitoring is on (see /docs/vulnerability-database)
 ```
 
 With `vuln.priority`, the line also names the host of each file: the mirror's when an instance admin
 set one, else the official one.
 
 ```text
-Telemetry: disabled. The Trivy vulnerability database is downloaded from ghcr.io, CISA KEV from www.cisa.gov and FIRST EPSS from epss.empiricalsecurity.com while Vulnerability monitoring is on (see /docs/vulnerability-database)
+Telemetry: disabled. The Trivy vulnerability database is downloaded from ghcr.io, CISA KEV from www.cisa.gov, FIRST EPSS from epss.empiricalsecurity.com and the list of malicious packages from osv-vulnerabilities.storage.googleapis.com while Vulnerability monitoring is on (see /docs/vulnerability-database)
 ```
+
+## Registry check
+
+Off by default. When an instance admin switches on the
+[registry check](./new-packages.md#new-packages), the server asks `https://api.deps.dev`, a service of
+Google, about the direct dependencies of an analysis. Each request is an anonymous `GET` with a
+registry, a package name and the header `User-Agent: Qualor/<version>`. Names under **Names that are
+never sent** are not sent. `QUALOR_TELEMETRY=false` does not turn it off: its switch does.
 
 ## Sign-in from the VS Code extension
 

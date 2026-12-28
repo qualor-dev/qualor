@@ -32,6 +32,7 @@ const PAGES: Readonly<Record<string, () => Promise<{ default: string }>>> = {
   'migrate-from-dependency-track': () =>
     import('../../../../docs/guide/migrate-from-dependency-track.md'),
   'migrate-from-sonarqube': () => import('../../../../docs/guide/migrate-from-sonarqube.md'),
+  'new-packages': () => import('../../../../docs/guide/new-packages.md'),
   'other-ci': () => import('../../../../docs/guide/other-ci.md'),
   portfolio: () => import('../../../../docs/guide/portfolio.md'),
   'quality-gates': () => import('../../../../docs/guide/quality-gates.md'),
