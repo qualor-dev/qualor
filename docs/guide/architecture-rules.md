@@ -56,7 +56,7 @@ from your code: [Write architecture rules](./ai-prompts.md#write-architecture-ru
 
 | Language | Read | How an import finds its file |
 |---|---|---|
-| JavaScript, TypeScript | `import`, `export … from`, `require('…')`, `import('…')`, also type-only imports | relative paths, `paths` and `baseUrl` of the nearest `tsconfig.json` or `jsconfig.json` (with `extends` and `references`), workspace packages (`workspaces`, `pnpm-workspace.yaml`) and `file:` or `link:` dependencies |
+| JavaScript, TypeScript | `import`, `export … from`, `require('…')`, `import('…')`, also type-only imports | relative paths, `paths` and `baseUrl` of the nearest `tsconfig.json` or `jsconfig.json` (with `extends` and `references`), workspace packages (`workspaces`, `pnpm-workspace.yaml`) and `workspace:`, `file:` or `link:` dependencies |
 | Python | `import`, `from … import` | relative imports, then from the folders above the file, their `src`, and the packages of the repository's other projects |
 | Java | `import`, `import static`, wildcards | the `package` line and the types of the `.java` and `.kt` files in a folder of that name |
 | C# | `using`, `using static`, aliases, `global using` | the namespaces that the repository's `.cs` files declare |
@@ -70,14 +70,19 @@ when all of them are in layers that the rule does not allow.
 In doubt the import is the library, and is not reported:
 
 - **The platform** goes first: Node.js modules (`events`), Python's standard library (`logging`),
-  `java.*` and `kotlin.*`, `System.*` and `Microsoft.*`.
+  `java.*`, `javax.*`, `jakarta.*`, `kotlin.*` and `kotlinx.*`, `System.*` and `Microsoft.*`.
 - **npm:** a dependency that `package.json` lists goes before a file under `baseUrl`. Your own
-  `paths` alias goes before both.
-- **NuGet:** a namespace of a referenced package is the package's, also when you add extension
-  methods to it (`namespace Serilog;`). Namespaces that start like a project's name or
-  `RootNamespace` are yours.
-- **Python:** another project of the repository counts only with its packages, not with a single file
-  such as `celery.py`. A folder without `__init__.py` counts only through the modules in it.
+  `paths` alias goes before both. A workspace package counts only when the listed version can mean
+  it: `^4.18.0` is not a fixture without a version.
+- **C#:** a namespace is yours when it has the name or the `RootNamespace` of the project that
+  declares it, or starts like the others of that project (`Acme` for `Acme.Infra`). So
+  `namespace Serilog;` around your extension methods stays the library's. So does a namespace that
+  starts with the id of a referenced NuGet package, unless the project's own name is in it.
+- **Go:** a module that `go.mod` requires is a library, also when its path starts like yours.
+- **Python:** a package of the file's own project goes before one of the same name in another
+  project, also when the module is missing. Another project counts only with its packages, not with
+  a single file such as `celery.py`. When several projects have the module, the import stands for all
+  of them. A folder without `__init__.py` counts only through the modules in it.
 
 ## The issue
 
@@ -113,9 +118,16 @@ that are still open stay open.
   same Java package or of an enclosing C# namespace, which need no import.
 - JavaScript aliases are read from `tsconfig.json` and `jsconfig.json` only, not from Vite or webpack
   settings. `imports` (`#name`) of `package.json` are not read.
-- The imports inside `.vue` and `.svelte` files are not checked. Other files can import them.
-- Generated code that is not in git is known by its folder in JavaScript, TypeScript and Go only.
-- Files over 1 MiB are not read.
+- The imports inside `.vue`, `.svelte` and `.razor` files are not checked. Other files can import
+  `.vue` and `.svelte` files.
+- Generated code that is not in git is known by its folder in JavaScript, TypeScript and Go only. A
+  C# namespace that a `.proto` file names (`csharp_namespace`) is never reported, as any project can
+  generate its own copy.
+- Folders that are symbolic links are not followed.
+- In Python, a folder with `__init__.py` is where imports start only when it has a project file
+  (`pyproject.toml`, `setup.py`, `requirements.txt`, `Pipfile` or `manage.py`).
+- Files over 1 MiB are not read. A file that takes over 10 seconds to parse fails the check, as
+  its issues would look fixed. Take such a file out with `sources.exclude`.
 - The check stops after 5 minutes. If it runs out of time or fails, the scan uploads its report,
   the open issues stay as they are, and the scan exits with code 3.
 - The rules cover one project. The editor extensions do not show these issues as you type.

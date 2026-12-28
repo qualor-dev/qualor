@@ -187,6 +187,18 @@ describe('collectImports', () => {
     ]);
   });
 
+  it('says which C# using directives can name a type', () => {
+    const text =
+      'using A;\nusing static A.B;\nusing C = A.B;\nglobal using D;\nglobal using static A.B;\n';
+    expect(importsOf('csharp', text).map((r) => r.mayBeType === true)).toEqual([
+      false,
+      true,
+      true,
+      false,
+      true,
+    ]);
+  });
+
   it('reads Go imports', () => {
     const text =
       'package domain\nimport "fmt"\nimport (\n  db "github.com/acme/app/infra"\n  _ `github.com/acme/app/x`\n)\n';

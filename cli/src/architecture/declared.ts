@@ -27,9 +27,12 @@ const TOKEN = new RegExp(
 /**
  * The types a file declares, by their namespace or package (`''` = none). A nested type counts to
  * the namespace too. A package is there even without types, a namespace only with one, except when
- * the file has no type at all.
+ * the file has no type at all. `keyword`: C#'s or Java's and Kotlin's; the other one is a name.
  */
-export function declaredTypes(text: string): Map<string, Set<string>> {
+export function declaredTypes(
+  text: string,
+  keyword: 'namespace' | 'package',
+): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>();
   const addTo = (space: string | undefined, type?: string): void => {
     if (space === undefined) return;
@@ -45,7 +48,8 @@ export function declaredTypes(text: string): Map<string, Set<string>> {
   let last: string | undefined;
   const current = () => (open.length === 0 ? ofFile : open[open.length - 1]);
   for (const { groups = {} } of text.matchAll(TOKEN)) {
-    const { mark, space } = groups;
+    const { mark } = groups;
+    const space = groups.space === keyword ? keyword : undefined;
     const path = groups.path?.replaceAll('@', '');
     const type = groups.type?.replace('@', '');
     if (space === 'package') {

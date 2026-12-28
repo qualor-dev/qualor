@@ -10,6 +10,8 @@ export interface ImportRef {
   readonly name?: string;
   /** The C# namespace a `using` is written in, which its name can start from. */
   readonly scope?: string;
+  /** C#'s `using static` and an alias can name a type, a plain `using` only a namespace. */
+  readonly mayBeType?: boolean;
   /** The import statement this belongs to, counted from 0: Python imports several names in one. */
   readonly statement: number;
   readonly line: number;
@@ -23,6 +25,7 @@ interface Found {
   readonly specifier: string;
   readonly name?: string;
   readonly scope?: string;
+  readonly mayBeType?: boolean;
   /** The node an issue points at. */
   readonly at: Node;
 }
@@ -113,7 +116,9 @@ function usingDirective(node: Node, scope: string | undefined): Found[] {
   const at = node.namedChildren.filter(present).at(-1);
   const specifier = at === undefined ? undefined : csharpName(at.text);
   if (at === undefined || specifier === undefined || scope === undefined) return [];
-  return [{ specifier, ...(scope !== '' && { scope }), at }];
+  // `using static A.B;` and `using C = A.B;`
+  const mayBeType = node.children.some((child) => child?.type === 'static' || child?.type === '=');
+  return [{ specifier, ...(scope !== '' && { scope }), ...(mayBeType && { mayBeType }), at }];
 }
 
 /**
@@ -184,10 +189,11 @@ export function collectImports(root: Node, grammar: GrammarId): ImportRef[] {
     .map((found) => found.filter(({ specifier }) => specifier.length <= MAX_NAME_LENGTH))
     .filter((found) => found.length > 0)
     .flatMap((found, statement) =>
-      found.map(({ specifier, name, scope, at }) => ({
+      found.map(({ specifier, name, scope, mayBeType, at }) => ({
         specifier,
         ...(name !== undefined && { name }),
         ...(scope !== undefined && { scope }),
+        ...(mayBeType !== undefined && { mayBeType }),
         statement,
         line: at.startPosition.row + 1,
         column: at.startPosition.column + 1,

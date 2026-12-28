@@ -94,7 +94,9 @@ function exportedAs(exports: unknown, subpath: string): Iterable<string> {
 /** Where a package can have a file, one at a time: most imports are answered by the first. */
 function* placesIn(pkg: Manifest, subpath: string): Generator<string> {
   const exported = exportedAs(pkg.exports, subpath === '' ? '.' : `./${subpath}`);
-  for (const places of [exported, [`src/${subpath}`, subpath]]) {
+  const entries = subpath === '' ? pkg.entries : [];
+  // The sources of a built file, which is not in git, are in one of these folders by habit.
+  for (const places of [exported, entries, [`src/${subpath}`, `lib/${subpath}`, subpath]]) {
     for (const place of places) {
       const path = joinPath(pkg.dir, place);
       if (path !== undefined) yield path;
@@ -116,12 +118,14 @@ function splitPackage(specifier: string): { name: string; subpath: string } {
 /**
  * An import through `paths` or `baseUrl` of one configuration. `listed`: package.json lists the
  * name, so only an alias of its own makes it the project's; undefined: nothing says.
+ * `elsewhere`: another package.json of the repository lists it.
  */
 function aliased(
   tree: SourceTree,
   aliases: PathAliases,
   specifier: string,
   listed: boolean | undefined,
+  elsewhere: () => boolean,
 ): string | undefined {
   const match = matchAlias(aliases, specifier);
   // `*` is every name, a library's too.
@@ -136,7 +140,7 @@ function aliased(
     if (file !== undefined) return file;
   }
   // The alias is the project's own and the file is generated: its folder still names the layer.
-  const generated = own && (listed === false || !PACKAGE_NAME.test(specifier));
+  const generated = own && (!PACKAGE_NAME.test(specifier) || (listed === false && !elsewhere()));
   return generated ? match.targets[0] : undefined;
 }
 
@@ -157,7 +161,7 @@ export function createJsResolver(tree: SourceTree) {
     const pkg = packages.own(from, name);
     const listed = pkg === undefined ? packages.listed(from, name) : undefined;
     for (const aliases of aliasesFor(from)) {
-      const file = aliased(tree, aliases, specifier, listed);
+      const file = aliased(tree, aliases, specifier, listed, () => packages.listedAnywhere(name));
       if (file !== undefined) return [file];
     }
     return pkg === undefined ? [] : [packageFile(tree, pkg, subpath)];

@@ -24,7 +24,7 @@ export function createJavaResolver(tree: SourceTree) {
     const known = read.get(path);
     if (known !== undefined) return known;
     const text = tree.read(path);
-    const declared = text === undefined ? null : declaredTypes(text);
+    const declared = text === undefined ? null : declaredTypes(text, 'package');
     read.set(path, declared);
     return declared;
   };

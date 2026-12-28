@@ -14,6 +14,7 @@ function resolverOf(files: Record<string, string>) {
       specifier,
       ...(name !== undefined && { name }),
       ...(scope !== undefined && { scope }),
+      ...(grammar === 'csharp' && { mayBeType: true }),
       ...place,
     };
     return [...resolve(from, grammar, ref)].sort();
@@ -256,6 +257,47 @@ describe('JavaScript and TypeScript', () => {
     // Built output is not in git: the package's own file stands for it.
     expect(at(a, 'typescript', 'ui')).toEqual(['packages/ui/package.json']);
     expect(at(a, 'typescript', 'ui-kit')).toEqual([]);
+  });
+});
+
+describe('packages of the repository', () => {
+  const a = 'apps/web/src/a.ts';
+
+  it('finds the entry that main and its relatives name', () => {
+    const entry = (manifest: string, ...files: string[]) =>
+      resolverOf({
+        ...empty(a, ...files),
+        'package.json': '{ "workspaces": ["packages/*"] }',
+        'packages/db/package.json': `{ "name": "db", ${manifest} }`,
+      })(a, 'typescript', 'db');
+    expect(entry('"main": "./core/start.ts"', 'packages/db/core/start.ts')).toEqual([
+      'packages/db/core/start.ts',
+    ]);
+    expect(entry('"main": "dist/a.js", "types": "types/a"', 'packages/db/types/a.d.ts')).toEqual([
+      'packages/db/types/a.d.ts',
+    ]);
+    // The built file is not in git: the sources are looked up in the usual folders.
+    expect(entry('"exports": "./dist/index.js"', 'packages/db/lib/index.ts')).toEqual([
+      'packages/db/lib/index.ts',
+    ]);
+    expect(entry('"main": 5', 'packages/db/index.ts')).toEqual(['packages/db/index.ts']);
+  });
+
+  it('finds a package that is listed as workspace:, whatever tool names the folders', () => {
+    const at = resolverOf({
+      ...empty(a, 'libs/db/src/index.ts', 'libs/ui/src/index.ts'),
+      'rush.json': '{}',
+      'apps/web/package.json':
+        '{ "dependencies": { "@acme/db": "workspace:*", "ui": "workspace:@acme/ui@^1", "x": "workspace:*" } }',
+      'libs/db/package.json': '{ "name": "@acme/db" }',
+      'libs/ui/package.json': '{ "name": "@acme/ui" }',
+      'one/package.json': '{ "name": "x" }',
+      'two/package.json': '{ "name": "x" }',
+    });
+    expect(at(a, 'typescript', '@acme/db')).toEqual(['libs/db/src/index.ts']);
+    expect(at(a, 'typescript', 'ui')).toEqual(['libs/ui/src/index.ts']);
+    expect(at(a, 'typescript', '@acme/ui')).toEqual([]); // it is not listed under that name
+    expect(at(a, 'typescript', 'x')).toEqual([]); // two folders, and nothing says which
   });
 });
 

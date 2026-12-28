@@ -32,6 +32,14 @@ function moduleFiles(tree: SourceTree, path: string): readonly string[] {
   return found === undefined ? [] : [found];
 }
 
+/** Whether a folder has a package the module is in: `acme/b` for `acme/b/db`, or `acme`. */
+function hasPackageOf(tree: SourceTree, dir: string, module: string): boolean {
+  for (let end = module.indexOf('/'); end > 0; end = module.indexOf('/', end + 1)) {
+    if (isPackage(tree, inside(dir, module.slice(0, end)))) return true;
+  }
+  return isPackage(tree, inside(dir, module));
+}
+
 /** `from module import name`: the module `name` inside it, or the module that defines `name`. */
 function imported(tree: SourceTree, module: string, name: string | undefined): readonly string[] {
   const member = name === undefined ? [] : moduleFiles(tree, inside(module, name));
@@ -39,8 +47,8 @@ function imported(tree: SourceTree, module: string, name: string | undefined): r
 }
 
 export function createPythonResolver(tree: SourceTree) {
-  /** The roots of every Python project of the repository, for the files of the others. */
-  let projects: Root[] | undefined;
+  /** The folders every Python project of the repository starts from. */
+  let projects: string[] | undefined;
 
   /** The folder, unless it is a package inside a larger one, and its `src`. */
   const rootsAt = (dir: string): Root[] => {
@@ -53,14 +61,20 @@ export function createPythonResolver(tree: SourceTree) {
   };
 
   /**
-   * The folders above the file, the nearest first, then the other projects of the repository. A
-   * package's own folder is no root: `import db` in a package is not the file beside it.
+   * A module of the other projects. Only their packages count, and every project that has it: the
+   * import does not say which one is installed.
    */
-  const roots = (from: string): Root[] => {
-    projects ??= PROJECT_FILES.flatMap((name) => tree.named(name))
-      .flatMap((file) => rootsAt(dirOf(file)))
-      .map(({ dir }) => ({ dir, packagesOnly: true }));
-    return [...foldersUp(dirOf(from)).flatMap(rootsAt), ...projects];
+  const ofOthers = (module: string, name: string | undefined): readonly string[] => {
+    projects ??= [
+      ...new Set(
+        PROJECT_FILES.flatMap((file) => tree.named(file))
+          .flatMap((file) => rootsAt(dirOf(file)))
+          .map(({ dir }) => dir),
+      ),
+    ];
+    return projects
+      .filter((dir) => hasPackageOf(tree, dir, module))
+      .flatMap((dir) => imported(tree, inside(dir, module), name));
   };
 
   return (from: string, ref: ImportRef): readonly string[] => {
@@ -72,11 +86,15 @@ export function createPythonResolver(tree: SourceTree) {
     }
     const top = module.split('/', 1)[0] ?? '';
     if (PYTHON_MODULES.has(top)) return [];
-    for (const { dir, packagesOnly } of roots(from)) {
-      if (packagesOnly && (OWN_ONLY.has(top) || !isPackage(tree, inside(dir, top)))) continue;
+    // The folders above the file, the nearest first. A package's own folder is none of them:
+    // `import db` in a package is not the file beside it.
+    for (const { dir, packagesOnly } of foldersUp(dirOf(from)).flatMap(rootsAt)) {
+      if (packagesOnly && (OWN_ONLY.has(top) || !hasPackageOf(tree, dir, module))) continue;
       const files = imported(tree, inside(dir, module), ref.name);
       if (files.length > 0) return files;
+      // The project's own package without this module: it is generated, or not in git.
+      if (tree.filesIn(inside(dir, top)).some((file) => /\.pyi?$/.test(file))) return [];
     }
-    return [];
+    return OWN_ONLY.has(top) ? [] : ofOthers(module, ref.name);
   };
 }

@@ -192,7 +192,7 @@ direction.
 | `gate.wait` becomes `false` | no longer waits for the quality gate |
 | `architecture`, or a rule or a layer in it, goes away (scanner 0.22 or later) | removes the architecture rules; no longer checks what `domain` depends on; removes the layer `domain` |
 | a rule of `architecture.rules` allows one more layer | lets `app` depend on `infra` |
-| a layer's globs or the order of the layers change, or a new layer comes before others | changes which files are in the layer `infra`; changes the order of the layers; adds the layer `free` before `domain` |
+| a layer's globs or the order of the layers change, or a new layer comes before others | changes which files are in the layer `infra`; changes the order of the layers; adds the layer `free` (`src/domain/**`) before `domain` |
 | a new `sources.exclude` entry takes files out of the scan | excludes `src/legacy/**` |
 | another change of `sources` takes files out of the scan | takes 3 files out of the scan, such as `src/a.ts` |
 

@@ -54,7 +54,7 @@ export function createResolver(tree: SourceTree): ImportResolver {
     const key = [grammar, place, ref.specifier].join('\0');
     const ofModule = known.get(key) ?? new Map<string, readonly string[]>();
     known.set(key, ofModule);
-    const part = `${ref.name ?? ''}\0${ref.scope ?? ''}`;
+    const part = `${ref.name ?? ''}\0${ref.scope ?? ''}\0${String(ref.mayBeType === true)}`;
     const found = ofModule.get(part) ?? resolve(from, grammar, ref);
     ofModule.set(part, found);
     return found;

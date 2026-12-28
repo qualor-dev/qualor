@@ -71,21 +71,25 @@ describe('names', () => {
   });
 
   it('knows the types of nested namespaces, and gives up on names without end', () => {
-    expect(declaredTypes('namespace A { namespace B { class C {} } class D {} }')).toEqual(
+    expect(
+      declaredTypes('namespace A { namespace B { class C {} } class D {} }', 'namespace'),
+    ).toEqual(
       new Map([
         ['A.B', new Set(['C'])],
         ['A', new Set(['D'])],
       ]),
     );
-    const found = declaredTypes('namespace a { class b {} '.repeat(40_000));
+    const found = declaredTypes('namespace a { class b {} '.repeat(40_000), 'namespace');
     expect(found.get('a.a')).toEqual(new Set(['b']));
     expect(found.size).toBeLessThanOrEqual(500);
-    expect(declaredTypes(`namespace ${'a'.repeat(1001)}; class B {}`)).toEqual(new Map());
+    expect(declaredTypes(`namespace ${'a'.repeat(1001)}; class B {}`, 'namespace')).toEqual(
+      new Map(),
+    );
   });
 
   it('reads types in blocks that lie in one another without end', () => {
     const text = `namespace A { ${'{'.repeat(200_000)}${'class b {} '.repeat(40_000)}`;
-    expect(declaredTypes(text)).toEqual(new Map([['A', new Set(['b'])]]));
+    expect(declaredTypes(text, 'namespace')).toEqual(new Map([['A', new Set(['b'])]]));
   });
 });
 
