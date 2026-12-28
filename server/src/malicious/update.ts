@@ -27,7 +27,13 @@ import {
   updateMaliciousState,
   type EcosystemState,
 } from './state';
-import { applyChanges, countEcosystem, replaceEcosystem, type MalwareChange } from './store';
+import {
+  applyChanges,
+  countEcosystem,
+  knownIds,
+  replaceEcosystem,
+  type MalwareChange,
+} from './store';
 import { zipEntries, ZipProblem, type ZipLimits } from './zip-reader';
 
 const MIB = 1024 * 1024;
@@ -47,6 +53,8 @@ const ZIP_LIMITS: ZipLimits = {
 const LEFTOVER = /^malicious-[0-9a-f]{12}\.zip\.part$/;
 /** Longer than any download may take: a file this old is of a run that was killed. */
 const LEFTOVER_AGE_MS = 60 * 60_000;
+/** How far the clocks of the server and of the source may differ. */
+const CLOCK_SKEW_MS = 24 * 60 * 60_000;
 
 export interface MaliciousUpdateDeps {
   db: Db;
@@ -79,7 +87,7 @@ export function isMalwareDownloaded(settings: VulndbSettings): boolean {
   );
 }
 
-/** Logs the records that keep their old rows: a new shape of the data shows here first. */
+/** Logs the records that are read again later: a new shape of the data shows here first. */
 function logUnreadable(deps: MaliciousUpdateDeps, type: MalwareType, ids: readonly string[]) {
   if (ids.length === 0) return;
   deps.logger?.warn(
@@ -231,7 +239,8 @@ export async function loadEcosystemFile(
 interface ReadRecords {
   readonly changes: readonly MalwareChange[];
   readonly unreadable: readonly string[];
-  readonly stale: readonly string[];
+  /** From before the change that the list names: a cache on the way still has them. */
+  readonly stale: readonly MalwareChange[];
 }
 
 /** One ecosystem at its source, for the length of one check. */
@@ -287,20 +296,26 @@ class Source {
       if (changes === null) {
         return failed('INVALID_DATA', `${this.osv}/${file} is not a list of changes`);
       }
+      // As a cursor it would hide every change until then.
+      const { newest } = changes;
+      const limit = new Date(Date.parse(timeOf(this.deps)) + CLOCK_SKEW_MS).toISOString();
+      if (isNewer(newest, limit)) {
+        return failed(
+          'INVALID_DATA',
+          `${this.osv}/${file} names a change in the future: ${newest}`,
+        );
+      }
       if (changes.changed !== 'unknown' || isWhole)
         return { changes, etag: got.etag, url: this.base };
     }
     return failed('INVALID_DATA', `${this.osv}/${file} is not whole`);
   }
 
-  /**
-   * These records as they are now; `missing`: read the file with all records instead. `stale`: a
-   * cache on the way still has them as they were before the change that the list names.
-   */
+  /** These records as they are now; `missing`: read the file with all records instead. */
   async records(changed: ReadonlyMap<string, string>): Promise<ReadRecords | 'missing' | Failed> {
     const fetch = this.deps.fetchHttpsFile ?? realFetchHttpsFile;
     const unreadable: string[] = [];
-    const stale: string[] = [];
+    const stale: MalwareChange[] = [];
     const changes: MalwareChange[] = [];
     let bytes = 0;
     /** The first answer that ends it all: no further record is asked for. */
@@ -321,9 +336,12 @@ class Source {
         return;
       }
       const record = parseMalwareRecord(got.body);
-      if (record?.id !== id) unreadable.push(id);
-      else if (isNewer(time, record.modified)) stale.push(id);
-      else changes.push({ id, records: record.records.filter((r) => r.type === this.type) });
+      if (record?.id !== id) {
+        unreadable.push(id);
+        return;
+      }
+      const change = { id, records: record.records.filter((r) => r.type === this.type) };
+      (isNewer(time, record.modified) ? stale : changes).push(change);
     });
     return end ?? { changes, unreadable, stale };
   }
@@ -364,7 +382,8 @@ const isSameLoad = (before: EcosystemState, state: EcosystemState): boolean =>
 /**
  * Stores changed records, unless a file was loaded in between. The cursor moves on when all of
  * them were read: else the next check reads them again, until there are too many and the file with
- * all records is read. It never moves back to an older list.
+ * all records is read. It never moves back to an older list. An old copy of a record counts when
+ * nothing is known of it yet.
  */
 async function storeChanges(
   source: Source,
@@ -377,7 +396,13 @@ async function storeChanges(
   const { newest } = list.changes;
   const { changed } = await writeRows(deps, async (tx) => {
     if (!isSameLoad(before, (await readMaliciousState(tx))[type])) return { changed: 0 };
-    const written = changes.length === 0 ? 0 : await applyChanges(tx, type, changes);
+    const known = await knownIds(
+      tx,
+      type,
+      stale.map(({ id }) => id),
+    );
+    const current = [...changes, ...stale.filter(({ id }) => !known.has(id))];
+    const written = current.length === 0 ? 0 : await applyChanges(tx, type, current);
     const count = await countEcosystem(tx, type);
     await updateMaliciousState(tx, type, (state) => ({
       ...state,
@@ -415,15 +440,13 @@ async function checkEcosystem(source: Source): Promise<LastError | null> {
   const read = await source.records(changed);
   if (read === 'missing') return source.loadAll(list);
   if (isFailed(read)) return read.problem;
-  const bad = read.unreadable.length;
-  logUnreadable(deps, type, read.unreadable);
-  // One odd record is a gap in the list; most of them odd: something else is wrong.
-  if (bad > 1 && bad > changed.size / 2) {
-    const what = `${bad} of ${changed.size} changed records of ${source.osv} cannot be read`;
-    return failed('INVALID_DATA', what).problem;
-  }
   await storeChanges(source, state, list, read);
-  return null;
+  const left = [...read.unreadable, ...read.stale.map(({ id }) => id)];
+  logUnreadable(deps, type, left);
+  // One odd record is read again; most of them odd: something else is wrong.
+  if (left.length <= 1 || left.length <= changed.size / 2) return null;
+  const what = `${left.length} of ${changed.size} changed records of ${source.osv} cannot be read, or are older than the list says`;
+  return failed('INVALID_DATA', what).problem;
 }
 
 /** The ecosystems of the stored inventories, and those an analysis asked for (request.ts). */

@@ -34,6 +34,7 @@ const T4 = '2026-12-04T10:00:00.400000Z';
 const A = malware('MAL-2026-1', 'bad-a', T1);
 const B = malware('MAL-2026-2', 'bad-b', T2);
 const C = malware('MAL-2026-3', 'bad-c', T3);
+const D = malware('MAL-2026-4', 'bad-d', T3);
 const LIST = 'npm/modified_id.csv';
 const ZIP = 'npm/all.zip';
 
@@ -303,20 +304,20 @@ describe('updateMalicious', () => {
     osv.put('npm', [A, B]);
     await uses('npm');
     await run();
-    const changed = [A, B, C].map((r) => ({ ...r, modified: T4 }));
+    const changed = [A, B, C, D].map((r) => ({ ...r, modified: T4 }));
     osv.put('npm', changed);
     // No record at all; and one that a cache in between still has as it was.
     osv.files.set('npm/MAL-2026-1.json', Buffer.from('{}'));
     osv.putRecord('npm', { ...B, withdrawn: T1 });
     await run();
-    expect(await names()).toEqual(['bad-a', 'bad-b', 'bad-c']);
-    expect(await stateOf()).toMatchObject({ cursor: T2, etag: null, count: 3, lastError: null });
+    expect(await names()).toEqual(['bad-a', 'bad-b', 'bad-c', 'bad-d']);
+    expect(await stateOf()).toMatchObject({ cursor: T2, etag: null, count: 4, lastError: null });
     expect(logs).toContain('warn malicious package records could not be read');
 
     osv.putRecord('npm', { ...A, modified: T4, withdrawn: T4 });
     osv.putRecord('npm', { ...B, modified: T4 });
     await run();
-    expect(await names()).toEqual(['bad-b', 'bad-c']);
+    expect(await names()).toEqual(['bad-b', 'bad-c', 'bad-d']);
     expect(await stateOf()).toMatchObject({ cursor: T4, lastError: null });
   });
 
@@ -330,12 +331,43 @@ describe('updateMalicious', () => {
     );
     // Another record under this name says nothing about the one that was asked for.
     const other = osv.files.get('npm/MAL-2026-3.json')!;
-    for (const n of [1, 2]) osv.files.set(`npm/MAL-2026-${n}.json`, other);
+    osv.files.set('npm/MAL-2026-1.json', other);
+    osv.putRecord('npm', B);
     await run();
-    expect(await names()).toEqual(['bad-a', 'bad-b']);
+    // The good one counts all the same.
+    expect(await names()).toEqual(['bad-a', 'bad-b', 'bad-c']);
     expect(await stateOf()).toMatchObject({
       cursor: T2,
-      lastError: { code: 'INVALID_DATA', message: '2 of 3 changed records of npm cannot be read' },
+      lastError: {
+        code: 'INVALID_DATA',
+        message: '2 of 3 changed records of npm cannot be read, or are older than the list says',
+      },
+    });
+  });
+
+  it('takes an old copy of a record that it does not know yet', async () => {
+    osv.put('npm', [A]);
+    await uses('npm');
+    await run();
+    osv.put('npm', [A, { ...B, modified: T4 }]);
+    osv.putRecord('npm', B);
+    await run();
+    expect(await names()).toEqual(['bad-a', 'bad-b']);
+    expect(await stateOf()).toMatchObject({ cursor: T1, lastError: null });
+  });
+
+  it('refuses a list from the future, which would hide every change until then', async () => {
+    osv.put('npm', [A]);
+    await uses('npm');
+    await run();
+    osv.put('npm', [A, { ...B, modified: '2099-01-01T00:00:00.500000Z' }]);
+    await run();
+    expect(await stateOf()).toMatchObject({
+      cursor: T1,
+      lastError: {
+        code: 'INVALID_DATA',
+        message: 'npm/modified_id.csv names a change in the future: 2099-01-01T00:00:00.500000Z',
+      },
     });
   });
 

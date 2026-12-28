@@ -94,6 +94,19 @@ export async function countEcosystem(tx: Executor, type: MalwareType): Promise<n
   return rows[0]?.count ?? 0;
 }
 
+/** Those of `ids` that the table has rows of. */
+export async function knownIds(
+  tx: Executor,
+  type: MalwareType,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    SELECT DISTINCT malware_id AS id FROM malicious_packages
+     WHERE purl_type = ${type} AND malware_id IN ${textList(ids)}`);
+  return new Set(rows.map(({ id }) => id));
+}
+
 /** What a record says now: no package when it is withdrawn or gone. */
 export interface MalwareChange {
   readonly id: string;
