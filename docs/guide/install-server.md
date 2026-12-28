@@ -15,7 +15,7 @@ PostgreSQL 18 on a volume. It needs no Elasticsearch, Redis or message broker. R
 | Disk | a few GiB for the data volume | reports are kept 7 days; analyses and measures are small. The [vulnerability database](./vulnerability-database.md) needs a cache volume of its own ([how big](./vulnerability-database.md)). PostgreSQL also holds up to two copies of the compressed file, about 131 MiB each |
 | Software | Docker with Compose v2 | or Kubernetes 1.29+ with Helm, or any container platform that runs the image with a volume |
 | Inbound network | HTTPS from CI runners and users | |
-| Outbound network | your GitLab, GitHub or Azure DevOps, and your webhook receivers | for Azure DevOps: `login.microsoftonline.com` with a [service principal](./azure-devops.md#a-service-principal), and on Azure DevOps Services `vssps.dev.azure.com` or `<organization>.vssps.visualstudio.com` for [replies and commands](./azure-devops.md#ai-review-replies-and-commands). If configured: the AI model provider ([AI assistant](./ai-assistant.md)), the SMTP server ([Email](./email.md)), the identity provider ([Single sign-on](./sso-and-scim.md)), the Jira site an organisation admin configured ([Jira](./jira.md)), Slack or Teams ([Slack and Microsoft Teams](./chat-notifications.md)). Unless turned off: `qualor.dev` ([Telemetry](./telemetry.md)) and `hub.docker.com` ([Update check](./telemetry.md#update-check)). While [Vulnerability monitoring](./vulnerability-database.md) is on, which it is by default: `ghcr.io` and `pkg-containers.githubusercontent.com`, or your mirror. Business and Enterprise (`vuln.priority`), with **Vulnerability monitoring** on: `www.cisa.gov` and `epss.empiricalsecurity.com`, or your mirror's URLs ([Telemetry](./telemetry.md#vulnerability-database)) |
+| Outbound network | your GitLab, GitHub or Azure DevOps, and your webhook receivers | for Azure DevOps: `login.microsoftonline.com` with a [service principal](./azure-devops.md#a-service-principal), and on Azure DevOps Services `vssps.dev.azure.com` or `<organization>.vssps.visualstudio.com` for [replies and commands](./azure-devops.md#ai-review-replies-and-commands). If configured: the AI model provider ([AI assistant](./ai-assistant.md)), the SMTP server ([Email](./email.md)), the identity provider ([Single sign-on](./sso-and-scim.md)), the Jira site an organisation admin configured ([Jira](./jira.md)), Slack or Teams ([Slack and Microsoft Teams](./chat-notifications.md)). Unless turned off: `qualor.dev` ([Telemetry](./telemetry.md)) and `hub.docker.com` ([Update check](./telemetry.md#update-check)). While [Vulnerability monitoring](./vulnerability-database.md) is on, which it is by default: `ghcr.io`, `pkg-containers.githubusercontent.com` and `osv-vulnerabilities.storage.googleapis.com`, or your mirror. If an instance admin switches on the [registry check](./new-packages.md#new-packages): `api.deps.dev`. Business and Enterprise (`vuln.priority`), with **Vulnerability monitoring** on: `www.cisa.gov` and `epss.empiricalsecurity.com`, or your mirror's URLs ([Telemetry](./telemetry.md#vulnerability-database)) |
 
 ## Images
 
@@ -313,8 +313,8 @@ The default ingress annotations are for ingress-nginx: a 50 MB request body, no 
 and a 300 s read timeout. Give any other ingress controller or load balancer the same limits. Your
 `ingress.annotations` add to these defaults. Set one to `null` to drop it.
 
-The chart adds a second Ingress for the vulnerability database file upload,
-`/api/v0/system/vulnerability-db/file`, on the same host. It allows a body of
+The chart adds a second Ingress for the uploads of the vulnerability database page,
+`/api/v0/system/vulnerability-db/file` and the paths below it, on the same host. It allows a body of
 `vulnerabilityDatabase.uploadBodySize` (`1g`, which matches `QUALOR_VULNDB_UPLOAD_MAX_BYTES`). It
 carries your `ingress.annotations` too, under its own body size, buffering and timeout.
 
@@ -444,7 +444,7 @@ goes into a `postgres://` URL.
 | `QUALOR_VULNDB_DIR` | `/var/cache/qualor/vulndb` | where the server unpacks the [vulnerability database](./vulnerability-database.md) for Trivy. Mount a writable volume ([size](./vulnerability-database.md)); it holds only a copy, so losing it costs nothing. Use a dedicated directory: Qualor removes only what it created there |
 | `QUALOR_TRIVY_PATH` | `/usr/local/bin/trivy` | the Trivy program the server runs for re-checks. The image has it |
 | `QUALOR_VULNDB_INTERNAL_HOSTS` | none | the mirror of the [vulnerability database](./vulnerability-database.md) on your internal network that Qualor may call, a list of its own, comma-separated, each with an optional port (`registry.corp:5000`). It lifts the check for private addresses only; the registry must still use HTTPS |
-| `QUALOR_VULNDB_UPLOAD_MAX_BYTES` | 1 GiB | the largest `db.tar.gz` the vulnerability database page accepts |
+| `QUALOR_VULNDB_UPLOAD_MAX_BYTES` | 1 GiB | the largest `db.tar.gz` or list of malicious packages the vulnerability database page accepts |
 | `QUALOR_VULNDB_MAX_DOWNLOADS` | 4 | how many scanners may download the [vulnerability database](./vulnerability-database.md#scanners) at once, 1 to 64. More get `503 DOWNLOADS_BUSY` and use their cached copy or image |
 | `NODE_EXTRA_CA_CERTS` | none | a PEM bundle, when your GitLab, GitHub Enterprise, Azure DevOps Server, Jira Data Center, webhook receivers, SMTP server or vulnerability database mirror use a private CA. Mount the file into the container |
 | `QUALOR_LICENSE` | none | an [enterprise licence](./enterprise.md) key. Not together with `QUALOR_LICENSE_FILE` |
@@ -476,7 +476,7 @@ location / {
   proxy_set_header X-Forwarded-Proto $scheme;
   proxy_read_timeout 300s;
 }
-location = /api/v0/system/vulnerability-db/file {
+location /api/v0/system/vulnerability-db/file {
   client_max_body_size 1g;         # = QUALOR_VULNDB_UPLOAD_MAX_BYTES
   proxy_request_buffering off;
   proxy_pass http://127.0.0.1:8080;
@@ -491,10 +491,12 @@ The same body limit covers [AI review](./ai-review.md) snapshots, whose own limi
 (`QUALOR_REVIEW_SNAPSHOT_MAX_COMPRESSED_BYTES`) is also 50 MiB by default. Set the proxy to the
 larger of the two limits.
 
-The second `location` is the [vulnerability database](./vulnerability-database.md#offline) file
-upload. It has a limit of its own, `QUALOR_VULNDB_UPLOAD_MAX_BYTES`, 1 GiB by default. Without it,
-the proxy refuses the file. Under a path prefix, put the prefix in this `location`, for example
-`location = /qualor/api/v0/system/vulnerability-db/file`.
+The second `location` is for the uploads of the
+[vulnerability database](./vulnerability-database.md#offline) page: the database and the lists of
+malicious packages. They have a limit of their own, `QUALOR_VULNDB_UPLOAD_MAX_BYTES`, 1 GiB by
+default. Without it, the proxy refuses the file. Under a path prefix, put the prefix in this
+`location`, for example `location /qualor/api/v0/system/vulnerability-db/file`. A `location =` from
+the guide before 0.22 covers the database only: remove the `=`.
 
 A cloud load balancer works too. Give it the same body size limits and a 300 s timeout, and set
 `QUALOR_TRUST_PROXY` to its hop count or address range. A load balancer with one limit for every
@@ -619,6 +621,7 @@ Each scanner image still carries a snapshot from the day it was built, for scann
 reach the server's copy; a scan warns with `VULNERABILITY_DB_STALE` once the database it used is
 more than 14 days old. Scanners call only the server you configured, so the egress rules below do
 not change. With Helm, the volume is an `emptyDir` of
-`vulnerabilityDatabase.cacheSizeLimit`; add `ghcr.io` and
-`pkg-containers.githubusercontent.com` to the `egress` rules. With `vuln.priority`, add
-`www.cisa.gov` and `epss.empiricalsecurity.com` too.
+`vulnerabilityDatabase.cacheSizeLimit`; add `ghcr.io`, `pkg-containers.githubusercontent.com` and
+`osv-vulnerabilities.storage.googleapis.com` to the `egress` rules. With `vuln.priority`, add
+`www.cisa.gov` and `epss.empiricalsecurity.com` too. With the
+[registry check](./new-packages.md#new-packages) on, add `api.deps.dev`.

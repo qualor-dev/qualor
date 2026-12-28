@@ -37,6 +37,7 @@ the audit log for your organisation.
 | [SBOM upload](./sbom-upload.md): CycloneDX and SPDX files become tracked versions, with OS packages of images | none | yes | yes | yes |
 | [Packages](./dependency-vulnerabilities.md#where-used): where a package is used, in every project you can read | none | yes | yes | yes |
 | [Dependency licences](./dependency-licenses.md): every project's dependencies and their licences, on the **Dependencies** tab | none | yes | yes | yes |
+| [Malicious and new packages](./new-packages.md): dependencies that are known malware, that no public registry knows, or that are less than 30 days old | none | yes | yes | yes |
 | [Exploited vulnerabilities and exploit probability](./dependency-vulnerabilities.md#exploited-and-exploit-probability-business-and-enterprise) (CISA KEV, FIRST EPSS) on the **Vulnerabilities** tab | `vuln.priority` | no | yes | yes |
 | [Vulnerability alerts](./dependency-vulnerabilities.md#alerts-business-and-enterprise) by email, webhook, Slack and Teams | `vuln.alerts` | no | yes | yes |
 | [SBOM and VEX export](./dependency-vulnerabilities.md#export-sbom-and-vex-business-and-enterprise) | `sbom` | no | yes | yes |

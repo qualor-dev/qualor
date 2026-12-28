@@ -16,6 +16,7 @@ import { communityLimits, type Limits } from '../limits';
 import { notifyAnalysisFailed, type BranchHint } from '../notifications/analysis';
 import type { NotifyDeps } from '../notifications/deps';
 import type { ProjectRow } from '../projects/access';
+import type { PackageFacts } from '../registry-check/lookup';
 import { decodeStoredReport } from './decode';
 import { analysisFields, capWarnings, markFailed, type ProcessLogger } from './fields';
 import { ANALYSIS_QUEUE } from './service';
@@ -60,6 +61,8 @@ export interface IngestionContext {
   readonly state: IngestionState;
   /** The edition's limits when the ingestion began (enterprise.md §7). */
   readonly limits: Limits;
+  /** What the public registries say about the report's packages; null when nobody looks (tests). */
+  readonly packageFacts: PackageFacts | null;
 }
 
 /**
@@ -101,6 +104,11 @@ export interface ProcessDeps {
   notify?: NotifyDeps;
   /** The edition's limits (main.ts: `edition.limits`); the community limits without it. */
   limits?: () => Limits;
+  /**
+   * Runs before the ingestion's transaction, which must not wait for another server; never throws
+   * (registry-check/lookup.ts).
+   */
+  lookUpPackages?: (report: Report, logger: ProcessLogger) => Promise<PackageFacts>;
 }
 
 type BranchTarget =
@@ -275,8 +283,9 @@ export async function processAnalysis(deps: ProcessDeps, analysisId: string): Pr
     });
   }
 
+  const packageFacts = (await deps.lookUpPackages?.(report, logger)) ?? null;
   try {
-    await ingest(deps, analysis, project, report, target, logger);
+    await ingest({ ...deps, packageFacts }, analysis, project, report, target, logger);
   } catch (err) {
     if (!(err instanceof AnalysisFailure)) throw err;
     // The ingestion transaction (branch upsert included) has rolled back; record what the report
@@ -290,7 +299,7 @@ export async function processAnalysis(deps: ProcessDeps, analysisId: string): Pr
 }
 
 async function ingest(
-  deps: ProcessDeps,
+  deps: ProcessDeps & Pick<IngestionContext, 'packageFacts'>,
   analysis: AnalysisRow,
   project: ProjectRow,
   report: Report,
@@ -362,6 +371,7 @@ async function ingest(
       notify: deps.notify ?? null,
       state: {},
       limits: deps.limits?.() ?? communityLimits(),
+      packageFacts: deps.packageFacts,
     };
     for (const stage of deps.stages) await stage.run(ctx);
     // The database clock, like every stored time (retention compares finished_at with now()).

@@ -37,6 +37,12 @@ describe('cross-engine equivalences (data-model.md §5.3)', () => {
     expect(new Set(order).size).toBe(order.length);
   });
 
+  it("ranks the server's own findings about packages above every engine that reads lockfiles", () => {
+    expect(enginePriority('malicious-packages')).toBeGreaterThan(enginePriority('new-packages'));
+    expect(enginePriority('new-packages')).toBeGreaterThan(enginePriority('semgrep'));
+    expect(enginePriority('new-packages')).toBeGreaterThan(enginePriority('my-tool'));
+  });
+
   it('matches on a shared CWE, including the Gitleaks engine default', () => {
     expect(
       rulesEquivalent(rule('gitleaks:generic-api-key'), rule('semgrep:hardcoded-api-key', [798])),

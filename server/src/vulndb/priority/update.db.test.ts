@@ -134,6 +134,7 @@ const mirror = (epssUrl: string | null, kevUrl: string | null = null): VulndbSet
     passwordEnc: null,
     kevUrl,
     epssUrl,
+    maliciousUrl: null,
   },
 });
 const kevIds = async (): Promise<string[]> =>

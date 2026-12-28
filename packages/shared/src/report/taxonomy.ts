@@ -102,6 +102,10 @@ export const BUILTIN_ENGINES = [
   'guard',
   // 0.22: the CLI's check of the layers declared in qualor.yml. Reserved like the others.
   'architecture',
+  // 0.22: the server's findings on dependencies that are known malware, and on those the public
+  // registry does not know or knows only since days. Reserved: no report engine may take the ids.
+  'malicious-packages',
+  'new-packages',
 ] as const;
 export type BuiltinEngine = (typeof BUILTIN_ENGINES)[number];
 

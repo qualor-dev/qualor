@@ -195,8 +195,12 @@ export const VULNDB_SETTINGS_CHANGED_FIELDS = [
   'source.password',
   'source.kevUrl',
   'source.epssUrl',
+  'source.maliciousUrl',
   'scanners.enabled',
   'scanners.policy',
+  'maliciousPackages.enabled',
+  'registryCheck.enabled',
+  'registryCheck.exclude',
 ] as const;
 export type VulndbSettingsChangedField = (typeof VULNDB_SETTINGS_CHANGED_FIELDS)[number];
 /** sso-scim.md §7.7: the SSO flow failure codes, reused by `sso.sign_in_failed` and Task 12's errors.ts. */
@@ -845,7 +849,9 @@ export const AUDIT_CATALOGUE = {
     details: z.strictObject({
       sizeBytes: z.number().int(),
       builtAt: z.string().nullable(),
-      dataset: z.enum(['kev', 'epss']).optional(),
+      dataset: z.enum(['kev', 'epss', 'malicious']).optional(),
+      /** Of a list of malicious packages: the purl type. */
+      ecosystem: z.string().max(32).optional(),
     }),
   },
   'mail.test_sent': {

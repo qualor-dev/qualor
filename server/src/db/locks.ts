@@ -168,4 +168,15 @@ export const LOCKS = {
   boardsSchedule: 7_310_043,
   /** `pg_advisory_xact_lock(key)`: one writer of the `cleanup` settings row at a time (issue #38). */
   cleanupSettings: 7_310_044,
+  /**
+   * `pg_advisory_xact_lock(key)`: one writer of the malicious packages at a time, for as long as a
+   * whole ecosystem takes (malicious/update.ts). Then come `maliciousState` and
+   * `vulnerabilityRecheck`, in this order.
+   */
+  maliciousPackages: 7_310_045,
+  /**
+   * `pg_advisory_xact_lock(key)`: one read-modify-write of the malicious packages' state at a time.
+   * Its own lock, so an ingestion that asks for an ecosystem never waits for a list that loads.
+   */
+  maliciousState: 7_310_046,
 } as const;

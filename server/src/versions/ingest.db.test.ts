@@ -7,6 +7,7 @@ import { seedCheck, seedTargetRow } from '../../test/vulnerabilities';
 import {
   analyses,
   branches,
+  instanceSettings,
   issues,
   measures,
   projects,
@@ -14,6 +15,7 @@ import {
   targetVulnerabilities,
   versionDependencies,
 } from '../db/schema';
+import { MALICIOUS_STATE_KEY, readMaliciousState } from '../malicious/state';
 import { resolveBaseline } from '../newcode/baseline';
 import { versionLabelOf } from './ingest';
 import { upsertVersion } from './store';
@@ -126,6 +128,13 @@ describe('tag scans as versions', () => {
       headers: h.orgAdmin.headers,
     });
     expect(listed.json().items.map((b: { name: string }) => b.name)).toEqual(['main']);
+  });
+
+  it('asks for the lists of malicious packages that no project needed before', async () => {
+    await h.ctx.db.delete(instanceSettings).where(eq(instanceSettings.key, MALICIOUS_STATE_KEY));
+    const p = await project();
+    await p.ingestOk(tagReport(p));
+    expect((await readMaliciousState(h.ctx.db)).npm.requestedAt).not.toBeNull();
   });
 
   it('takes the label from project.version and keeps the tag', async () => {

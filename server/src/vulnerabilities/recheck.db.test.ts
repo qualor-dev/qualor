@@ -20,10 +20,13 @@ import {
   projectVersions,
   projectVulnerabilitySettings,
   targetVulnerabilities,
+  maliciousPackages,
   vulndbChunks,
   vulnerabilityMatches,
   vulnerabilityTargetChecks,
 } from '../db/schema';
+import type { MalwareRecord } from '../malicious/osv';
+import { replaceEcosystem } from '../malicious/store';
 import { claimJob } from '../queue/queue';
 import { runUntilIdle } from '../queue/worker';
 import { writeVulndbSettings } from '../vulndb/settings';
@@ -2494,6 +2497,112 @@ describe('vulnerability re-checks', () => {
       });
       expect(put.statusCode, put.body).toBe(200);
       expect(await queued()).toEqual([]);
+    });
+  });
+
+  describe('known malicious packages', () => {
+    /** The list of npm, as an update leaves it: every version of these packages. */
+    const list = async (...entries: [id: string, name: string][]) => {
+      async function* stream(): AsyncGenerator<MalwareRecord> {
+        for (const [id, name] of entries) {
+          await Promise.resolve();
+          const affected = {
+            versions: [],
+            ranges: [{ introduced: '0', fixed: null, lastAffected: null }],
+          };
+          yield { id, type: 'npm', name, affected, publishedAt: '2026-12-01T00:00:00.000Z' };
+        }
+      }
+      await db().transaction((tx) => replaceEcosystem(tx, 'npm', stream()));
+    };
+    beforeEach(async () => {
+      await db().delete(maliciousPackages);
+    });
+
+    it('adds a row when a package is found to be malicious, without a new scan or Trivy run', async () => {
+      const p = await project();
+      await onBranch(p, 'main', { dependencies: [A, C] });
+      await tagScan(p, '1.0.0', { dependencies: [C] });
+      await recheck({ all: true });
+      const trivyRow = `main ${PA} CVE-2026-0001`;
+      expect(await described(p)).toEqual([trivyRow]);
+
+      await list(['MAL-2026-1', 'zod'], ['MAL-2026-2', 'lodash']);
+      const alerts = async () =>
+        (await db().select().from(jobs).where(eq(jobs.queue, ALERTS_QUEUE))).length;
+      await db().delete(jobs).where(eq(jobs.queue, ALERTS_QUEUE));
+      trivy.calls.length = 0;
+      await recheck({ all: true });
+      expect(trivy.calls).toEqual([]);
+      expect(await alerts()).toBe(1);
+      expect(await described(p)).toEqual(
+        [
+          trivyRow,
+          `main ${PA} MAL-2026-2`,
+          `main ${PC} MAL-2026-1`,
+          `1.0.0 ${PC} MAL-2026-1`,
+        ].sort(),
+      );
+      const [stored] = await db()
+        .select()
+        .from(vulnerabilityMatches)
+        .where(eq(vulnerabilityMatches.purl, PC));
+      expect(stored).toEqual({
+        purl: PC,
+        vulnerabilityId: 'MAL-2026-1',
+        severity: 'critical',
+        title: 'Known malicious package',
+        fixedVersion: null,
+        primaryUrl: 'https://osv.dev/vulnerability/MAL-2026-1',
+        publishedAt: new Date('2026-12-01T00:00:00.000Z'),
+        vendorIds: [],
+      });
+    });
+
+    it('keeps both kinds of rows apart: a new database, a withdrawn record', async () => {
+      const p = await project();
+      await onBranch(p, 'main', { dependencies: [A] });
+      await list(['MAL-2026-2', 'lodash']);
+      await recheck({ projectIds: [p.id] });
+      const [cve, mal] = [`main ${PA} CVE-2026-0001`, `main ${PA} MAL-2026-2`];
+      expect(await described(p)).toEqual([cve, mal]);
+      const seen = (await rows(p)).map((r) => r.firstSeenAt);
+
+      const next = await storeDs('a database for malicious packages');
+      expect(await makeDatasetCurrent(db(), next.id)).toBe(true);
+      await recheck({ projectIds: [p.id] });
+      expect(await described(p)).toEqual([cve, mal]);
+      expect((await rows(p)).map((r) => r.firstSeenAt)).toEqual(seen);
+
+      await list(['MAL-2026-9', 'another']);
+      await recheck({ projectIds: [p.id] });
+      expect(await described(p)).toEqual([cve]);
+    });
+
+    it('takes the rows away when the list is switched off', async () => {
+      const p = await project();
+      await onBranch(p, 'main', { dependencies: [A] });
+      await list(['MAL-2026-2', 'lodash']);
+      await recheck({ projectIds: [p.id] });
+      expect(await described(p)).toHaveLength(2);
+      await db().transaction((tx) =>
+        writeVulndbSettings(tx, { maliciousPackages: { enabled: false } }, h.ctx.config.secretKey),
+      );
+      await recheck({ projectIds: [p.id] });
+      expect(await described(p)).toEqual([`main ${PA} CVE-2026-0001`]);
+    });
+
+    it('leaves the ids of the list to the list, whatever Trivy says', async () => {
+      const p = await project();
+      await onBranch(p, 'main', { dependencies: [B] });
+      const before = FINDS[PB]!;
+      FINDS[PB] = ['CVE-2026-0002', 'MAL-2026-7'];
+      try {
+        await recheck({ projectIds: [p.id] });
+      } finally {
+        FINDS[PB] = before;
+      }
+      expect(await described(p)).toEqual([`main ${PB} CVE-2026-0002`]);
     });
   });
 });

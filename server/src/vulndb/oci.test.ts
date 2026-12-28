@@ -18,7 +18,7 @@ import {
   type OciTestOptions,
 } from './oci';
 
-const { fetchHttpsFile, fetchLayerDescriptor, openBlob } = ociTesting;
+const { fetchHttpsFile, fetchLayerDescriptor, openBlob, openHttpsFile } = ociTesting;
 
 const sha256 = (bytes: Buffer | string): string =>
   `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
@@ -670,6 +670,13 @@ describe('fetchHttpsFile', () => {
     return [{ address: '127.0.0.1', family: 4 }];
   };
   const portOf = (host: Host): string => host.host.split(':')[1] ?? '';
+  /** Answers `range: bytes=0-<n>` over GZ. */
+  const answerRange = (req: IncomingMessage, res: ServerResponse) => {
+    const last = Number(/^bytes=0-(\d+)$/.exec(req.headers.range ?? '')?.[1]);
+    const part = GZ.subarray(0, last + 1);
+    const range = `bytes 0-${part.length - 1}/${GZ.length}`;
+    res.writeHead(206, { etag: ETAG, 'content-range': range }).end(part);
+  };
   const options = (more: Partial<HttpsFileTestOptions> = {}): HttpsFileTestOptions => ({
     internalHosts: parseInternalHosts(`${files.host},${elsewhere.host}`),
     maxBytes: 1024 * 1024,
@@ -705,6 +712,9 @@ describe('fetchHttpsFile', () => {
           return;
         case '/forbidden':
           res.writeHead(403).end();
+          return;
+        case '/ranged':
+          answerRange(req, res);
           return;
         default:
           res.writeHead(404).end();
@@ -864,6 +874,55 @@ describe('fetchHttpsFile', () => {
       options({ maxBytes: 1_000 }),
     );
     expect(got).toMatchObject({ code: 'TOO_LARGE' });
+  });
+
+  it('reads the first bytes of a file, and says whether that is all of it', async () => {
+    const read = (path: string, bytes: number) =>
+      fetchHttpsFile(`http://${files.host}${path}`, options({ range: { bytes } }));
+    expect(await read('/ranged', 100)).toEqual({
+      kind: 'file',
+      body: GZ.subarray(0, 100),
+      etag: ETAG,
+      lastModified: null,
+      complete: false,
+    });
+    expect(requests[0]?.range).toBe('bytes=0-99');
+    expect(await read('/ranged', 5_000)).toMatchObject({ body: GZ, complete: true });
+    expect(await read('/ranged', 9_000)).toMatchObject({ body: GZ, complete: true });
+    // A host that does not know ranges answers with the whole file.
+    expect(await read('/kev.json', 5)).toMatchObject({ body: FILE, complete: true });
+  });
+
+  it('opens a file as a stream', async () => {
+    const got = await openHttpsFile(
+      `http://${files.host}/epss/epss_scores-current.csv.gz`,
+      options(),
+    );
+    if ('code' in got) throw new Error(got.message);
+    const chunks: Buffer[] = [];
+    for await (const chunk of got) chunks.push(chunk);
+    expect(Buffer.concat(chunks).equals(GZ)).toBe(true);
+  });
+
+  it('answers with the problem of a file that cannot be opened', async () => {
+    const open = (path: string, more: Partial<HttpsFileTestOptions> = {}) =>
+      openHttpsFile(`http://${files.host}${path}`, options(more));
+    expect(await open('/missing')).toMatchObject({ code: 'NOT_FOUND' });
+    expect(await open('/forbidden')).toMatchObject({ code: 'AUTH' });
+    expect(await open('/to-plain')).toMatchObject({ code: 'BLOCKED' });
+    const unlisted = await open('/kev.json', { internalHosts: new Set() });
+    expect(unlisted).toMatchObject({ code: 'BLOCKED' });
+  });
+
+  it('cuts a stream over its cap', async () => {
+    const got = await openHttpsFile(
+      `http://${files.host}/epss/epss_scores-2026-10-31.csv.gz`,
+      options({ maxBytes: 1_000 }),
+    );
+    if ('code' in got) throw new Error(got.message);
+    await expect(async () => {
+      for await (const chunk of got) expect(chunk.length).toBeGreaterThan(0);
+    }).rejects.toMatchObject({ cause: 'too_large' });
   });
 
   it('identifies itself with the user agent only', async () => {

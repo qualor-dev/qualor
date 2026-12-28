@@ -148,7 +148,7 @@ describe('the vulnerability database upload (plan 2a, R18)', () => {
   const UPLOAD = 'qualor-vulndb-upload';
   const PATH = '/api/v0/system/vulnerability-db/file';
 
-  it('gets an Ingress of its own for its exact path: 1g, no buffering, 300 s', () => {
+  it('gets an Ingress of its own, also for the files below its path: 1g, no buffering, 300 s', () => {
     const objects = render(['ci/bundled-values.yaml']);
     const main = find(objects, 'Ingress', 'qualor');
     const upload = find(objects, 'Ingress', UPLOAD);
@@ -169,7 +169,7 @@ describe('the vulnerability database upload (plan 2a, R18)', () => {
             paths: [
               {
                 path: PATH,
-                pathType: 'Exact',
+                pathType: 'Prefix',
                 backend: { service: { name: 'qualor', port: { name: 'http' } } },
               },
             ],

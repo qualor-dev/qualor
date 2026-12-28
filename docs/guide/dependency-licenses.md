@@ -27,7 +27,8 @@ direct or transitive.
 
 - **Development dependencies are left out**, as in vulnerability scanning: they usually do not ship
   with your product.
-- Your project's own package is not listed.
+- Your project's own package is not listed, nor are its other folders: the members of a workspace, and
+  `file:` dependencies in an npm lockfile.
 - Lockfiles the scan does not analyse are left out, such as one in a gitignored or excluded folder
   (a Go module cache inside the repository, say).
 - Licences are written as [SPDX](https://spdx.org/licenses/) identifiers. Common spellings are
@@ -323,4 +324,4 @@ q -X PUT "$QUALOR_URL/api/v0/organizations/<org id>/license-policy" -d '{"policy
 | `DEPENDENCIES_SKIPPED` | packages whose name, version or lockfile path is too long for the report | none needed; they are left out of the inventory |
 | `DEPENDENCY_LICENSES_SKIPPED` | licence strings longer than 256 characters, or beyond 16 for one package, were left out | check those packages' licences by hand |
 | `LICENSE_POLICY_INVALID` | the organisation's stored licence policy could not be read, so the licences were not judged; open licence issues stay as they are | set the policy again in **Settings → Licence policy**, which shows it as missing, or remove it (`PUT … {"policy":null}`); if saving answers `LICENSE_POLICIES_UNREADABLE`, an operator must fix or delete the instance setting `licensePolicy` first |
-| `DEPENDENCY_PATHS_INVALID` | the server could not place some flagged packages, because their lockfile path is not a repository path | only a report written by another tool can cause it; check that tool's lockfile paths |
+| `DEPENDENCY_PATHS_INVALID` | the server could not place some packages that break the licence policy or that the [registry check](./new-packages.md#new-packages) reports, because their lockfile path is not a repository path | only a report written by another tool can cause it; check that tool's lockfile paths |

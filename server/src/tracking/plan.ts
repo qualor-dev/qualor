@@ -34,6 +34,7 @@ export interface CandidateIssue {
   status: IssueStatus;
   severity: Severity;
   severityOverridden: boolean;
+  inNewCode: boolean;
   duplicateOfIssueId: string | null;
   /**
    * Only meaningful when `status` is `closed`: the status this issue had right before the
@@ -353,6 +354,8 @@ export function planTracking(input: PlanInput): TrackingPlan {
         location?.path ?? null,
         location?.startLine ?? null,
         false,
+        // A package that comes back is as new as one that is seen for the first time.
+        candidate.inNewCode || candidate.status === 'closed',
       );
       const severity = candidate.severityOverridden ? candidate.severity : f.severity;
       plan.updates.push({

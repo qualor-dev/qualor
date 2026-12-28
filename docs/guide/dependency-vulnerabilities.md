@@ -5,6 +5,9 @@ branches and versions, and lets you decide on each one once for the whole projec
 them by matching each target's dependency list with its own copy of the Trivy database
 ([The vulnerability database](./vulnerability-database.md)). A scan does not have to run.
 
+Known malicious packages are in the same list, with a `MAL-` id and the severity Critical
+([Malicious and new packages](./new-packages.md#the-vulnerabilities-tab)).
+
 The tab sits between **Issues** and **Dependencies**. Everything on this page is in every edition
 except three sections, which need Business or Enterprise:
 [exploited](#exploited-and-exploit-probability-business-and-enterprise),

@@ -52,6 +52,7 @@ import { tokenRoutes } from './tokens';
 import { userRoutes } from './users';
 import { versionRoutes } from './versions';
 import { vulndbRoutes, vulndbUploadRoutes } from './vulndb';
+import { maliciousUploadRoutes } from './vulndb-malicious';
 import { vulnerabilityRoutes } from './vulnerabilities';
 import { repositorySetupRoutes } from './repository-setup';
 import { scmConnectionRoutes } from './scm-connections';
@@ -111,8 +112,9 @@ export async function registerRoutes(app: FastifyInstance, deps: RouteDeps): Pro
   await app.register(mailSettingsRoutes, { prefix: '/api/v0', deps });
   await app.register(mcpSettingsRoutes, { prefix: '/api/v0', deps });
   await app.register(vulndbRoutes, { prefix: '/api/v0', deps });
-  // Its own plugin: the raw-stream parsers stay in its encapsulation context.
+  // Plugins of their own: the raw-stream parsers stay in their encapsulation context.
   await app.register(vulndbUploadRoutes, { prefix: '/api/v0', deps });
+  await app.register(maliciousUploadRoutes, { prefix: '/api/v0', deps });
   await app.register(scannerVulndbRoutes, { prefix: '/api/v0', deps });
   await app.register(oauthConsentRoutes, { prefix: '/api/v0', deps });
   await app.register(licenseRoutes, { prefix: '/api/v0', deps });

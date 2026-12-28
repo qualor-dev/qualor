@@ -1395,6 +1395,8 @@ These engine ids are reserved:
   stay outside the measures and the quality gate.
 - `guard`, the scanner's [test protection](./test-protection.md) pass (since Qualor 0.19)
 - `architecture`, the scanner's [architecture rules](./architecture-rules.md) (since Qualor 0.22)
+- `malicious-packages` and `new-packages`, the server's checks of your
+  [dependencies](./new-packages.md) (since Qualor 0.22)
 
 `engine:` with a reserved id (`engine: ruff`, `engine: license`, `engine: ai`) is a configuration
 error. A SARIF file whose tool has a reserved name is reported under `ext-<name>`, such as

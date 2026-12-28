@@ -15,14 +15,21 @@ import { closeAfterRefusal } from '../http/lingering-close';
 import { ProblemError } from '../http/problem';
 import { isoOrNull } from '../http/schemas';
 import { clientAborted } from '../ingest/upload';
+import { MALWARE_ECOSYSTEMS } from '../malicious/ecosystems';
+import { MALWARE_TYPES, readMaliciousState } from '../malicious/state';
+import { isMalwareChecked, malwareListStatus } from '../malicious/status';
+import { isMalwareDownloaded } from '../malicious/update';
 import { PRIORITY_FEATURE, priorityNotLicensed } from '../vulndb/priority/feature';
 import { PRIORITY_FILE_MAX_BYTES } from '../vulndb/priority/parse';
 import { readPriorityState, priorityStatus } from '../vulndb/priority/state';
 import { storePriorityFile } from '../vulndb/priority/update';
 import { enqueueRecheck } from '../vulndb/recheck-queue';
 import {
+  MAX_EXCLUDED_NAME_LENGTH,
+  MAX_EXCLUDED_NAMES,
   OFFICIAL_EPSS_URL,
   OFFICIAL_KEV_URL,
+  OFFICIAL_MALICIOUS_URL,
   OFFICIAL_REPOSITORY,
   readVulndbSettings,
   VULNDB_INTERVAL_HOURS,
@@ -80,6 +87,13 @@ const sourceBody = z.discriminatedUnion('kind', [
     epssUrl: mirrorUrl.meta({
       description: 'Where to download the FIRST EPSS scores. Null: the official source',
     }),
+    maliciousUrl: mirrorUrl
+      // The paths of its files are appended to it.
+      .refine((value) => typeof value !== 'string' || !value.includes('?'), 'A URL without a query')
+      .meta({
+        description:
+          'The address that has <ecosystem>/all.zip and <ecosystem>/modified_id.csv of the OSV data. Null: the official source',
+      }),
   }),
   z.strictObject({ kind: z.literal('upload') }),
 ]);
@@ -87,6 +101,12 @@ const sourceBody = z.discriminatedUnion('kind', [
 const scannerPolicy = z.enum(VULNDB_SCANNER_POLICIES).meta({
   description: 'daily: scanners refresh their copy once a day; every: before every scan',
 });
+
+const excludedName = z
+  .string()
+  .min(1)
+  .max(MAX_EXCLUDED_NAME_LENGTH)
+  .regex(/^[^\s\p{Cc}]+$/u, 'A package name without spaces; * stands for any text');
 
 const settingsBody = z.strictObject({
   enabled: z.boolean().optional(),
@@ -96,6 +116,22 @@ const settingsBody = z.strictObject({
     .strictObject({ enabled: z.boolean().optional(), policy: scannerPolicy.optional() })
     .optional()
     .meta({ description: 'Whether scanners take the database from this server, and how often' }),
+  maliciousPackages: z
+    .strictObject({ enabled: z.boolean().optional() })
+    .optional()
+    .meta({ description: 'Whether packages are looked up in the list of malicious packages' }),
+  registryCheck: z
+    .strictObject({
+      enabled: z.boolean().optional(),
+      exclude: z.array(excludedName).max(MAX_EXCLUDED_NAMES).optional().meta({
+        description: 'Package names that are never sent; * stands for any text',
+      }),
+    })
+    .optional()
+    .meta({
+      description:
+        'Whether the names of direct dependencies are looked up at api.deps.dev (off by default)',
+    }),
 });
 
 const priorityDatasetDto = z.object({
@@ -110,7 +146,20 @@ const priorityDatasetDto = z.object({
   lastError: z.object({ code: z.string(), message: z.string() }).nullable(),
 });
 
-const settingsDto = z.object({
+const ecosystemDto = z.object({
+  type: z.enum(MALWARE_TYPES),
+  name: z.string().meta({ description: "The ecosystem's name in the OSV data" }),
+  status: z.enum(['off', 'no_data', 'updating', 'up_to_date', 'stale', 'failed']),
+  needed: z.boolean().meta({ description: 'An analysed project has packages of this ecosystem' }),
+  source: z.enum(['official', 'mirror', 'upload']).nullable(),
+  count: z.number().int().nullable().meta({ description: 'Malicious packages in the list' }),
+  newestChangeAt: z.string().nullable(),
+  loadedAt: z.string().nullable(),
+  lastCheckAt: z.string().nullable(),
+  lastError: z.object({ code: z.string(), message: z.string() }).nullable(),
+});
+
+export const settingsDto = z.object({
   enabled: z.boolean(),
   source: z.object({
     kind: z.enum(['official', 'mirror', 'upload']),
@@ -122,6 +171,7 @@ const settingsDto = z.object({
     passwordReadable: z.boolean().optional(),
     kevUrl: z.string().nullable().optional(),
     epssUrl: z.string().nullable().optional(),
+    maliciousUrl: z.string().nullable().optional(),
   }),
   intervalHours,
   scanners: z.object({ enabled: z.boolean(), policy: scannerPolicy }),
@@ -154,6 +204,12 @@ const settingsDto = z.object({
     .object({ kev: priorityDatasetDto, epss: priorityDatasetDto })
     .nullable()
     .meta({ description: 'CISA KEV and FIRST EPSS; null without the vuln.priority feature' }),
+  maliciousPackages: z.object({
+    enabled: z.boolean(),
+    officialUrl: z.string(),
+    ecosystems: z.array(ecosystemDto),
+  }),
+  registryCheck: z.object({ enabled: z.boolean(), exclude: z.array(z.string()) }),
   lastRecheck: z
     .object({
       at: z.string(),
@@ -200,6 +256,7 @@ function mirrorFieldsChanged(
   if ((was?.username ?? null) !== now.username) fields.push('source.username');
   if ((was?.kevUrl ?? null) !== now.kevUrl) fields.push('source.kevUrl');
   if ((was?.epssUrl ?? null) !== now.epssUrl) fields.push('source.epssUrl');
+  if ((was?.maliciousUrl ?? null) !== now.maliciousUrl) fields.push('source.maliciousUrl');
   // A password sent (a string) always counts as a change, the same one again too: the stored one
   // is encrypted with a random IV and cannot be compared. Removing one (null, or a move to another
   // host) is a change only when there was one.
@@ -222,7 +279,7 @@ const errorClass = (err: unknown): string =>
   err instanceof Error ? err.constructor.name : typeof err;
 
 /** 413 TOO_LARGE for a body over `maxBytes`. */
-function tooLargeProblem(maxBytes: number): ProblemError {
+export function tooLargeProblem(maxBytes: number): ProblemError {
   return new ProblemError(413, 'TOO_LARGE', 'The file is too large', {
     detail: `The file is larger than ${maxBytes} bytes`,
   });
@@ -247,6 +304,14 @@ function changedFields(
   }
   if (before.scanners.enabled !== after.scanners.enabled) fields.push('scanners.enabled');
   if (before.scanners.policy !== after.scanners.policy) fields.push('scanners.policy');
+  if (before.maliciousPackages.enabled !== after.maliciousPackages.enabled) {
+    fields.push('maliciousPackages.enabled');
+  }
+  if (before.registryCheck.enabled !== after.registryCheck.enabled) {
+    fields.push('registryCheck.enabled');
+  }
+  const names = (settings: VulndbSettings) => JSON.stringify(settings.registryCheck.exclude);
+  if (names(before) !== names(after)) fields.push('registryCheck.exclude');
   return fields;
 }
 
@@ -258,6 +323,8 @@ function wantsUpdateNow(
 ): boolean {
   if (!after.enabled) return false;
   if (!before.enabled) return true;
+  // The list of malicious packages switched on, and there is a source to ask for it.
+  if (!before.maliciousPackages.enabled && isMalwareDownloaded(after)) return true;
   if (after.source.kind === 'official') return before.source.kind !== 'official';
   if (after.source.kind !== 'mirror') return false;
   if (before.source.kind !== 'mirror') return true;
@@ -267,6 +334,7 @@ function wantsUpdateNow(
     before.source.username !== after.source.username ||
     before.source.kevUrl !== after.source.kevUrl ||
     before.source.epssUrl !== after.source.epssUrl ||
+    before.source.maliciousUrl !== after.source.maliciousUrl ||
     passwordSent
   );
 }
@@ -276,8 +344,44 @@ const PRIORITY_FILES = {
   epss: 'epss_scores-current.csv.gz',
 } as const satisfies Record<PriorityDataset, string>;
 
-/** The settings and the status, as every route of both plugins answers them. */
-function vulndbDto(deps: RouteDeps): () => Promise<SettingsDto> {
+/** Whether the answers about packages change with the settings alone, so all are re-checked. */
+const wantsRecheck = (before: VulndbSettings, after: VulndbSettings): boolean =>
+  after.enabled &&
+  (!before.enabled || before.maliciousPackages.enabled !== after.maliciousPackages.enabled);
+
+async function maliciousDto(
+  db: Executor,
+  settings: VulndbSettings,
+  isRunning: boolean,
+): Promise<SettingsDto['maliciousPackages']> {
+  const states = await readMaliciousState(db);
+  const isChecked = isMalwareChecked(settings);
+  const now = new Date();
+  return {
+    enabled: settings.maliciousPackages.enabled,
+    officialUrl: OFFICIAL_MALICIOUS_URL,
+    ecosystems: MALWARE_TYPES.map((type) => {
+      const state = states[type];
+      // A run checks only the lists that some project needs.
+      const needed = state.requestedAt !== null || state.loadedAt !== null;
+      return {
+        type,
+        name: MALWARE_ECOSYSTEMS[type].osv,
+        status: malwareListStatus(state, { isChecked, isRunning: isRunning && needed, now }),
+        needed,
+        source: state.source,
+        count: state.count,
+        newestChangeAt: state.cursor,
+        loadedAt: state.loadedAt,
+        lastCheckAt: state.lastCheckAt,
+        lastError: state.lastError,
+      };
+    }),
+  };
+}
+
+/** The settings and the status, as every route of these plugins answers them. */
+export function vulndbDto(deps: RouteDeps): () => Promise<SettingsDto> {
   return async () => {
     const settings = await readVulndbSettings(deps.db);
     const state = await readVulndbState(deps.db);
@@ -301,6 +405,7 @@ function vulndbDto(deps: RouteDeps): () => Promise<SettingsDto> {
             null,
         kevUrl: settings.source.kevUrl,
         epssUrl: settings.source.epssUrl,
+        maliciousUrl: settings.source.maliciousUrl,
       };
     }
     let priority: SettingsDto['priority'] = null;
@@ -350,6 +455,11 @@ function vulndbDto(deps: RouteDeps): () => Promise<SettingsDto> {
       lastError: state.lastError,
       lastRecheckError: state.lastRecheckError,
       priority,
+      maliciousPackages: await maliciousDto(deps.db, settings, running !== undefined),
+      registryCheck: {
+        enabled: settings.registryCheck.enabled,
+        exclude: [...settings.registryCheck.exclude],
+      },
       lastRecheck: state.lastRecheck,
     };
   };
@@ -401,6 +511,10 @@ export const vulndbRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (a
             ...(body.intervalHours === undefined ? {} : { intervalHours: body.intervalHours }),
             ...(body.source === undefined ? {} : { source: body.source }),
             ...(body.scanners === undefined ? {} : { scanners: body.scanners }),
+            ...(body.maliciousPackages === undefined
+              ? {}
+              : { maliciousPackages: body.maliciousPackages }),
+            ...(body.registryCheck === undefined ? {} : { registryCheck: body.registryCheck }),
           },
           deps.config.secretKey,
         );
@@ -412,9 +526,10 @@ export const vulndbRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = async (a
             details: { changed: fields },
           },
         ]);
-        // R5: switched on, every tracked target is re-checked against the data there is. Last in
-        // the transaction: enqueueRecheck holds a global lock until the commit.
-        if (!before.enabled && after.enabled) await enqueueRecheck(tx, { all: true });
+        // R5: switched on, every tracked target is re-checked against the data there is; so it is
+        // when the list of malicious packages is switched on or off. Last in the transaction:
+        // enqueueRecheck holds a global lock until the commit.
+        if (wantsRecheck(before, after)) await enqueueRecheck(tx, { all: true });
         return { fields, before, after };
       });
       request.log.info({ userId: principal.user.id, fields: changed }, 'vulndb settings changed');

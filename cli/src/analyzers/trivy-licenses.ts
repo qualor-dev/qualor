@@ -269,7 +269,7 @@ interface InventoryTally {
 
 /**
  * One Trivy result's packages into `tally`: nothing for a result that is not `lang-pkgs`, has no
- * package beyond the root project or is excluded; counted out of scope or skipped when the
+ * package beyond the project's own or is excluded; counted out of scope or skipped when the
  * lockfile cannot be carried.
  */
 function addResultEntries(
@@ -279,10 +279,14 @@ function addResultEntries(
   tally: InventoryTally,
 ): void {
   if (result.Class !== 'lang-pkgs') return;
-  const packages = (result.Packages ?? []).filter((p) => p.Relationship !== 'root');
-  if (packages.length === 0) return;
   const ecosystem = result.Type ?? '';
   const repoPath = targetPath(result.Target, root);
+  const lines = lazyLockfileLines(root, repoPath ?? '');
+  const isOwn = ecosystem === 'npm' ? linkedPackages(lines) : () => false;
+  const packages = (result.Packages ?? []).filter(
+    (p) => !OWN.has(p.Relationship ?? '') && !isOwn(p),
+  );
+  if (packages.length === 0) return;
   if (repoPath !== null && o.exclude?.(repoPath) === true) return;
   if (repoPath !== null && o.knownPaths !== undefined && !o.knownPaths.has(repoPath)) {
     tally.outOfScope += packages.length;
@@ -293,7 +297,6 @@ function addResultEntries(
     tally.skipped += packages.length;
     return;
   }
-  const lines = lazyLockfileLines(root, repoPath);
   for (const p of packages) {
     const name = p.Name ?? '';
     const version = p.Version ?? '';
@@ -313,6 +316,55 @@ function addResultEntries(
       ...(direct !== undefined && { direct }),
     });
   }
+}
+
+/** What Trivy calls the project itself, and the members of a Cargo or uv workspace. */
+const OWN: ReadonlySet<string> = new Set(['root', 'workspace']);
+
+const npmLockfile = z.object({
+  packages: z.record(
+    z.string(),
+    z.looseObject({
+      name: z.string().optional(),
+      version: z.string().optional(),
+      resolved: z.string().optional(),
+      link: z.boolean().optional(),
+    }),
+  ),
+});
+
+/**
+ * Tells the packages that an npm lockfile links to a folder: the members of a workspace and
+ * `file:` dependencies. They are the project's own code, as the root is, but Trivy calls them
+ * direct dependencies. Not a package that is installed from a registry too, with the same name and
+ * version: Trivy lists both as one. A lockfile that cannot be read names none.
+ */
+function linkedPackages(
+  lines: () => readonly string[] | null,
+): (p: Pick<LicensePackage, 'Name' | 'Version'>) => boolean {
+  let linked: Set<string> | undefined;
+  const read = (): Set<string> => {
+    const text = lines();
+    if (!text?.some((line) => line.includes('"link"'))) return new Set();
+    let packages: z.infer<typeof npmLockfile>['packages'];
+    try {
+      ({ packages } = npmLockfile.parse(JSON.parse(text.join('\n'))));
+    } catch {
+      return new Set();
+    }
+    const folders = new Set<string>();
+    const installed = new Set<string>();
+    for (const [key, entry] of Object.entries(packages)) {
+      const at = key.lastIndexOf('node_modules/');
+      if (at === -1) continue;
+      const found = entry.link === true ? packages[entry.resolved ?? ''] : entry;
+      if (found === undefined) continue;
+      const id = `${found.name ?? key.slice(at + 'node_modules/'.length)}@${found.version ?? ''}`;
+      (entry.link === true ? folders : installed).add(id);
+    }
+    return new Set([...folders].filter((id) => !installed.has(id)));
+  };
+  return ({ Name, Version }) => (linked ??= read()).has(`${Name ?? ''}@${Version ?? ''}`);
 }
 
 /** The lockfile's lines, read once on first use: most packages carry Trivy's own position. */

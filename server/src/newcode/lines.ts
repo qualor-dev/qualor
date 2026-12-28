@@ -1,4 +1,5 @@
 import { GUARD_ENGINE, type Report, type ReportFile } from '@qualor/shared';
+import { MALICIOUS_ENGINE } from '../rules/server-engines';
 
 /** `files[].newLines` of report-format.md §6. */
 export type NewLines = ReportFile['newLines'];
@@ -37,6 +38,8 @@ export interface NewCodeClassifier {
   /** Whether new code exists at all: false when the baseline is unavailable or this is a first
    *  analysis — then no issue is in new code (and new_* measures are null or 0, gates.md §3). */
   readonly available: boolean;
+  /** Whether this is a branch's first analysis, which has no new code by definition. */
+  readonly firstAnalysis: boolean;
   isNewLine(path: string, line: number): boolean;
   /**
    * `in_new_code` of an issue: its primary `start_line` lies in its file's new lines. A file-less
@@ -61,6 +64,7 @@ export function newCodeClassifier(report: Report): NewCodeClassifier {
   };
   return {
     available,
+    firstAnalysis: report.scm.baseline.status === 'first_analysis',
     isNewLine,
     inNewCode: (path, line, firstSeenNow) => {
       if (!available) return false;
@@ -73,8 +77,11 @@ export function newCodeClassifier(report: Report): NewCodeClassifier {
 /**
  * `in_new_code` of an issue of `engineId`. A test protection (`guard`) issue describes the
  * change itself — a deleted file has no line and a removed test no line in new code — so it is in
- * new code whenever the baseline is available; every other engine follows
- * {@link NewCodeClassifier.inNewCode}.
+ * new code whenever the baseline is available. A malicious package whose lockfile gives no line is
+ * in new code when it was first seen on this branch (`wasNew`), and stays so: the next push must
+ * not pass the gate with it. A push without a baseline keeps that too, or the one after it would
+ * pass; the gate itself cannot pass then, and the `new_*` measures are null. Every other engine
+ * follows {@link NewCodeClassifier.inNewCode}.
  */
 export function issueInNewCode(
   classifier: NewCodeClassifier,
@@ -82,8 +89,9 @@ export function issueInNewCode(
   path: string | null,
   line: number | null,
   firstSeenNow: boolean,
+  wasNew = firstSeenNow,
 ): boolean {
-  return engineId === GUARD_ENGINE
-    ? classifier.available
-    : classifier.inNewCode(path, line, firstSeenNow);
+  if (engineId === GUARD_ENGINE) return classifier.available;
+  if (engineId === MALICIOUS_ENGINE && line === null) return !classifier.firstAnalysis && wasNew;
+  return classifier.inNewCode(path, line, firstSeenNow);
 }

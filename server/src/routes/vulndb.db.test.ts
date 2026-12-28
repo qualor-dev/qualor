@@ -117,6 +117,9 @@ describe('/system/vulnerability-db (API)', () => {
       lastError: null,
       lastRecheckError: null,
       priority: null,
+      // vulndb-malicious.db.test.ts
+      maliciousPackages: expect.objectContaining({ enabled: true }),
+      registryCheck: { enabled: false, exclude: [] },
       lastRecheck: null,
     });
   });
@@ -136,6 +139,7 @@ describe('/system/vulnerability-db (API)', () => {
       passwordReadable: true,
       kevUrl: null,
       epssUrl: null,
+      maliciousUrl: null,
     });
     expect(res.json().intervalHours).toBe(12);
     expect(res.body).not.toContain('sekret-pw');

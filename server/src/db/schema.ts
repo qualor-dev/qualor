@@ -1068,6 +1068,45 @@ export const vulnerabilityEpss = pgTable(
 );
 
 /**
+ * Packages that OSV's malware list names (`MAL-…`), of the ecosystems some inventory has
+ * (malicious/update.ts). `name` is normalised as the registry compares names.
+ */
+export const maliciousPackages = pgTable(
+  'malicious_packages',
+  {
+    purlType: text('purl_type').notNull(),
+    name: text('name').notNull(),
+    malwareId: text('malware_id').notNull(),
+    versions: text('versions').array().notNull().default(emptyTextArray),
+    /** Version ranges: `introduced` (`0` = the first one), then `fixed` or `lastAffected`. */
+    ranges: jsonb('ranges')
+      .notNull()
+      .default(emptyJsonArray)
+      .$type<{ introduced: string; fixed: string | null; lastAffected: string | null }[]>(),
+    publishedAt: at('published_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.purlType, t.name, t.malwareId] }),
+    // A changed or withdrawn record is found by its id.
+    index('malicious_packages_malware_idx').on(t.malwareId),
+    check('malicious_packages_malware_id_check', sql`malware_id ~ '^MAL-[0-9]{4}-[0-9]{1,9}$'`),
+  ],
+);
+
+/** When a registry first published a package, as api.deps.dev answered (registry-check/). */
+export const packagePublications = pgTable(
+  'package_publications',
+  {
+    purlType: text('purl_type').notNull(),
+    name: text('name').notNull(),
+    /** Null: the registry did not know the name at `checked_at`. */
+    firstPublishedAt: at('first_published_at'),
+    checkedAt: at('checked_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.purlType, t.name] })],
+);
+
+/**
  * A decision on a (package, vulnerability) pair: for the whole project (no target), one branch or
  * one version. At most one per pair and scope.
  */

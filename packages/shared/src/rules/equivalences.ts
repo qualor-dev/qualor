@@ -40,7 +40,8 @@ export const EQUIVALENCES: Equivalences = equivalencesSchema.parse(data);
 
 /**
  * data-model.md §5.3: which engine's issue is primary when two engines report the same problem.
- * Higher wins; external engines (any id not listed) rank lowest. `gitleaks` > `qualor` > `semgrep` >
+ * Higher wins; external engines (any id not listed) rank lowest. `gitleaks` > `qualor` >
+ * `malicious-packages` > `new-packages` (the server's own findings about packages, 0.22) > `semgrep` >
  * `spotbugs` > `roslyn` > `pmd` > `eslint` > `sonarjs` > `ruff` > `stylelint` > `htmlhint` >
  * `detekt` > `swiftlint` > `phpstan` > `rubocop` > `staticcheck` > `govet` > `gosec` > `cppcheck` >
  * `clang-tidy` > external (plan 8D ruling D5, plan 8E ruling E4; swiftlint (plan 8F): the only Swift
@@ -52,6 +53,8 @@ export const EQUIVALENCES: Equivalences = equivalencesSchema.parse(data);
 export const ENGINE_PRIORITY: readonly string[] = [
   'gitleaks',
   'qualor',
+  'malicious-packages',
+  'new-packages',
   'semgrep',
   'spotbugs',
   'roslyn',

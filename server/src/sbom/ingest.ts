@@ -9,6 +9,8 @@ import { projectRefs } from '../audit/refs';
 import type { Db } from '../db/client';
 import type { ProjectVersionRow } from '../db/schema';
 import { ProblemError } from '../http/problem';
+import { malwareTypesOf } from '../malicious/ecosystems';
+import { requestMissingEcosystems } from '../malicious/request';
 import { upsertVersion } from '../versions/store';
 import { enqueueRecheck } from '../vulnerabilities/recheck';
 import { monitoringOn } from '../vulnerabilities/targets';
@@ -96,7 +98,8 @@ export interface StoreSbomVersionResult {
 
 /**
  * Persists an uploaded SBOM as a project version, records its audit event, and queues a
- * vulnerability re-check when monitoring is enabled, all in one transaction.
+ * vulnerability re-check when monitoring is enabled, all in one transaction. The lists of malicious
+ * packages that no project needed before are asked for first.
  */
 export async function storeSbomVersion(
   input: StoreSbomVersionInput,
@@ -105,6 +108,13 @@ export async function storeSbomVersion(
   const { format, subject, distribution, osPackages } = inventory;
   const packages = inventory.entries.length;
   const dependencies = toVersionEntries(inventory.entries);
+
+  // On its own: it holds its locks until the commit, and an upload of such a list takes them before
+  // the audit log's lock, which is taken first below.
+  await input.db.transaction(async (tx) => {
+    if (!(await monitoringOn(tx, project.id))) return;
+    await requestMissingEcosystems(tx, malwareTypesOf(dependencies));
+  });
 
   // One transaction: the version, its rows and the audit entry. The re-check is queued last,
   // as after a tag scan (it holds a global lock until the commit).

@@ -32,9 +32,29 @@ All notable changes to Qualor are listed here, newest first. The format follows
 - Telemetry counts the use of the editor extensions, **Add repositories**, fix merge requests, Jira,
   organisation tokens and vulnerability decisions, in numbers only. The editor extensions no longer
   count as MCP clients ([Telemetry](docs/guide/telemetry.md)).
+- Known malicious packages are reported. The server compares every dependency with the OpenSSF list,
+  as a Blocker issue in the merge request and as a critical entry on the **Vulnerabilities** tab, in
+  every edition ([Malicious and new packages](docs/guide/new-packages.md)). When you upgrade:
+  - The server downloads the lists of the registries your projects use from
+    `osv-vulnerabilities.storage.googleapis.com`: about 226 MB once for npm, then only changes. No
+    package name is sent. A mirror and an upload work too; if you use a mirror of the Trivy database,
+    fill in **Malicious packages URL** as well. The switch is in
+    **Settings → Vulnerability database**.
+  - Behind a firewall or with Helm `egress` rules, allow that host.
+  - With nginx, change `location = /api/v0/system/vulnerability-db/file` to
+    `location /api/v0/system/vulnerability-db/file` to upload a list. The Helm chart does it for you.
+- Qualor can report direct dependencies that the public registry does not know, or has had for less
+  than 30 days, with "Did you mean …?" for a slip in a well-known name. It is off by default, because it
+  sends the names to Google's `api.deps.dev`; private names can be excluded
+  ([New packages](docs/guide/new-packages.md#new-packages)).
+- The engine names `malicious-packages` and `new-packages` are reserved. An imported SARIF report whose
+  tool has one of them now shows as `ext-malicious-packages` or `ext-new-packages`.
 
 ### Changed
 
+- The dependency inventory no longer lists your own folders: the members of an npm, Cargo or uv
+  workspace, and `file:` dependencies in an npm lockfile. Licence issues about them close with the
+  next scan.
 - `qualor check` in hook formats logs from `warn` on unless `QUALOR_LOG_LEVEL` is set, so analyzer
   timings no longer reach the agent's output.
 

@@ -302,6 +302,13 @@
       "when": 1798289707403,
       "tag": "0042_analysis_not_scanned",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798466532600,
+      "tag": "0043_malicious_packages",
+      "breakpoints": true
     }
   ]
 }
