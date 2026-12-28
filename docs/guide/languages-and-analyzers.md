@@ -27,6 +27,7 @@ C#.
 | [Security rules](#security-rules-qualor) | **Qualor's own rules** on OpenGrep, for JavaScript, TypeScript, Python, Java, Go and C# (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
 | [Code quality rules](#code-quality-rules-qualor) | **Qualor's own rules** on ast-grep 0.51.3, for C#, Java, Python, Go, JavaScript and TypeScript (PolyForm Shield 1.0.0, source-available) | main files of those languages are in scope |
 | [Test protection](#test-protection) | **Test protection**: switched-off tests, new suppressions and a narrowed analysis ([its limits](./test-protection.md#limits)) | merge request scans with their merge base, against a 0.19 server |
+| [Architecture](./architecture-rules.md) | **Architecture rules**: imports that cross a boundary between your layers, for JavaScript, TypeScript, Python, Java, C# and Go | `qualor.yml` has an `architecture` section |
 | [Security patterns (SAST)](#sast-patterns-opengrep-semgrep) | **OpenGrep** (or Semgrep), with rule files you keep in the repository; none are bundled | you name rule files in `qualor.yml` |
 | [Secrets](#secrets-gitleaks) | **Gitleaks** | always (`enabled: true` by default) |
 | [Vulnerable dependencies](#dependencies-trivy) | **Trivy** | lockfiles or manifests exist |
@@ -1393,6 +1394,7 @@ These engine ids are reserved:
 - `ai`, the engine of [AI review](./ai-review.md) findings. Only the server creates them, and they
   stay outside the measures and the quality gate.
 - `guard`, the scanner's [test protection](./test-protection.md) pass (since Qualor 0.19)
+- `architecture`, the scanner's [architecture rules](./architecture-rules.md) (since Qualor 0.22)
 
 `engine:` with a reserved id (`engine: ruff`, `engine: license`, `engine: ai`) is a configuration
 error. A SARIF file whose tool has a reserved name is reported under `ext-<name>`, such as

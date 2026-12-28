@@ -291,7 +291,7 @@ invalid existing JSON.
 | 0 | report accepted, and the gate passed (or `--no-wait`, or the project has no gate) | — |
 | 1 | the **gate failed**, or ended in `error` (for example, no baseline) | fix the new issues, or read the printed conditions |
 | 2 | usage or configuration error: invalid `qualor.yml`, no URL or token, not a git work tree, no project key | read the message; run `qualor validate` |
-| 3 | a required analyzer (`enabled: true`) failed or is missing | run `qualor engines install`, use the scanner image, or set `enabled: auto` |
+| 3 | a required analyzer (`enabled: true`) failed or is missing, or the [architecture rules](./architecture-rules.md) could not be checked | run `qualor engines install`, use the scanner image, or set `enabled: auto`; for the rules, see the reason in the log |
 | 4 | server unreachable, upload rejected (including `PROJECT_NOT_FOUND` when the token cannot create a missing project), gate wait timed out, or an internal error | check `QUALOR_URL`, the proxy and TLS setup, and the server logs |
 | 5 | authentication or authorisation failure (401/403) | check the token, its scope and its project |
 | 130 / 143 / 129 | interrupted (SIGINT / SIGTERM / SIGHUP) | — |

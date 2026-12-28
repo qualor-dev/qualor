@@ -129,6 +129,17 @@ export function readSource(absPath: string, o: ReadSourceOptions = {}): SourceTe
   }
 }
 
+/** The text of a file up to 1 MiB, without the hash and the line count of `readSource`. */
+export function readSourceText(absPath: string): string | null {
+  const fd = openSync(absPath, 'r');
+  try {
+    if (fstatSync(fd).size > MAX_ANALYZED_BYTES) return null;
+    return decodeSource(readFileSync(fd)).text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** `readLines` for the SARIF normaliser: null when the file cannot be read. */
 export function readSourceLines(absPath: string): string[] | null {
   try {

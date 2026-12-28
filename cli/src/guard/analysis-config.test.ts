@@ -297,6 +297,83 @@ describe('analysis configuration', () => {
   });
 });
 
+describe('architecture rules', () => {
+  const base = {
+    layers: { domain: 'src/domain/**', app: 'src/app/**', infra: 'src/infra/**' },
+    rules: { domain: [], app: ['domain'] },
+  };
+  const statements = (head: Raw | undefined, from: Raw = base) => {
+    const after = head === undefined ? {} : { architecture: head };
+    return qualorYmlStatements(configs({ architecture: from }, after), side(after).text);
+  };
+  const texts = (head: Raw | undefined, from?: Raw) => statements(head, from).map((s) => s.text);
+
+  it('states a removed section at the first line', () => {
+    expect(statements(undefined)).toEqual([
+      {
+        key: 'architecture',
+        text: 'removes the architecture rules',
+        kind: 'narrows',
+        line: 1,
+        names: ['architecture-='],
+      },
+    ]);
+  });
+
+  it('states a layer that may now depend on more, at its rule', () => {
+    const head = { ...base, rules: { domain: [], app: ['domain', 'infra'] } };
+    const [only, ...rest] = statements(head);
+    expect(rest).toEqual([]);
+    expect(only).toMatchObject({
+      text: 'lets `app` depend on `infra`',
+      names: ['architecture.rules.app+=infra'],
+    });
+    const lines = side({ architecture: head }).text.split('\n');
+    expect(lines[(only?.line ?? 0) - 1]).toContain('app:');
+  });
+
+  it('states a removed rule and a removed layer', () => {
+    expect(texts({ ...base, rules: { app: ['domain'] } })).toEqual([
+      'no longer checks what `domain` depends on',
+    ]);
+    const { app: only, infra: last } = base.layers;
+    const layers = { app: only, infra: last };
+    expect(texts({ layers, rules: { app: [] } })).toEqual(['removes the layer `domain`']);
+  });
+
+  it('states changed files of a layer, and layers that now match before others', () => {
+    expect(texts({ ...base, layers: { ...base.layers, infra: ['src/infra/db/**'] } })).toEqual([
+      'changes which files are in the layer `infra`',
+    ]);
+    expect(texts({ ...base, layers: { free: 'src/domain/x.ts', ...base.layers } })).toEqual([
+      'adds the layer `free` (`src/domain/x.ts`) before `domain`',
+    ]);
+    const { domain, app, infra } = base.layers;
+    expect(texts({ ...base, layers: { app, domain, infra } })).toEqual([
+      'changes the order of the layers',
+    ]);
+  });
+
+  it('names the globs of a layer put before others, so that more of them is another fact', () => {
+    const names = (free: string[]) =>
+      statements({ ...base, layers: { free, ...base.layers } }).flatMap((s) => s.names);
+    expect(names(['src/domain/x.ts'])).toEqual(['architecture.layers.free<domain=src/domain/x.ts']);
+    expect(names(['src/domain/**'])).not.toEqual(names(['src/domain/x.ts']));
+  });
+
+  it('says nothing about stricter rules, a new layer at the end or the first rules', () => {
+    expect(
+      texts({
+        layers: { ...base.layers, web: 'src/web/**' },
+        rules: { domain: [], app: ['app'], infra: ['domain'], web: ['app'] },
+      }),
+    ).toEqual([]);
+    expect(texts(base, { layers: { all: 'src/**' } })).toEqual([]);
+    expect(qualorYmlStatements(configs({}, { architecture: base }), '')).toEqual([]);
+    expect(texts(undefined, { layers: { all: 'src/**' } })).toEqual([]);
+  });
+});
+
 describe('files leaving the scan', () => {
   const gitignores = (base: Record<string, string>, head: Record<string, string>) => ({
     base: new Map(Object.entries(base)),

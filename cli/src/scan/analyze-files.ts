@@ -1,4 +1,6 @@
 import type { QualorConfig } from '@qualor/shared';
+import type { Node } from 'web-tree-sitter';
+import type { ImportRef } from '../architecture/imports';
 import { globMatcher, MAX_ANALYZED_BYTES, type ScopeFile } from '../discovery/discover';
 import { readSource, type SourceText } from '../discovery/source';
 import type { DuplicationInput } from '../duplication/detect';
@@ -22,6 +24,8 @@ export interface AnalyzedFile extends ReportedFile {
   file: ScopeFile;
   /** Duplication units; present only for files that `collectUnits` selected. */
   units?: LineUnit[];
+  /** Import statements, when `collectImports` gave them; null when it could not. */
+  imports?: ImportRef[] | null;
 }
 
 export interface AnalyzeOptions {
@@ -30,6 +34,11 @@ export interface AnalyzeOptions {
   log: Logger;
   parseTimeoutMs?: number;
   collectUnits?: (file: ScopeFile) => boolean;
+  /**
+   * The imports of a parsed file, for the architecture rules; undefined = they do not check it. No
+   * root: the file took too long to parse.
+   */
+  collectImports?: (file: ScopeFile, root: Node | null) => ImportRef[] | null | undefined;
 }
 
 /** report-format §8: main files only, minus `duplication.exclude`; nothing when disabled. */
@@ -81,6 +90,7 @@ export function analyzeFiles(files: readonly ScopeFile[], o: AnalyzeOptions): An
         'PARSE_TIMEOUT',
         'parsing took too long; metrics and duplication were skipped',
       );
+      if (o.collectImports?.(file, null) === null) analyzed.imports = null;
       continue;
     }
     try {
@@ -93,6 +103,8 @@ export function analyzeFiles(files: readonly ScopeFile[], o: AnalyzeOptions): An
       }
       analyzed.metrics = computeMetrics(tree.rootNode, family);
       if (o.collectUnits?.(file) === true) analyzed.units = lineUnits(tree.rootNode, family);
+      const imports = o.collectImports?.(file, tree.rootNode);
+      if (imports !== undefined) analyzed.imports = imports;
     } finally {
       tree.delete();
     }

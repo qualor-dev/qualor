@@ -344,6 +344,104 @@ describe('HTML and CSS settings (plan 8D)', () => {
   });
 });
 
+describe('architecture rules (0.22)', () => {
+  const issuesOf = (architecture: unknown): { path: string; message: string }[] => {
+    try {
+      parseConfig({ version: 1, architecture });
+      return [];
+    } catch (error) {
+      return (error as ConfigError).issues;
+    }
+  };
+
+  it('has no architecture section by default', () => {
+    expect(parseConfig({ version: 1 }).architecture).toBeUndefined();
+  });
+
+  it('reads layers in their order, one glob or several, and the rules', () => {
+    const { architecture } = parseConfig({
+      version: 1,
+      architecture: {
+        layers: {
+          web: 'src/web/**',
+          domain: ['src/domain/**', 'src/model/**'],
+          infra: 'src/db/**',
+        },
+        rules: { domain: [], web: ['domain'] },
+      },
+    });
+    expect(architecture).toEqual({
+      layers: {
+        web: ['src/web/**'],
+        domain: ['src/domain/**', 'src/model/**'],
+        infra: ['src/db/**'],
+      },
+      rules: { domain: [], web: ['domain'] },
+    });
+    expect(Object.keys(architecture?.layers ?? {})).toEqual(['web', 'domain', 'infra']);
+  });
+
+  it('takes a section without rules', () => {
+    expect(
+      parseConfig({ version: 1, architecture: { layers: { a: 'a/**' } } }).architecture,
+    ).toEqual({
+      layers: { a: ['a/**'] },
+      rules: {},
+    });
+  });
+
+  it('refuses a rule for a layer that is not listed', () => {
+    expect(issuesOf({ layers: { app: 'app/**' }, rules: { domian: [] } })).toEqual([
+      { path: 'architecture.rules.domian', message: 'no layer "domian" in architecture.layers' },
+    ]);
+  });
+
+  it('refuses a rule that allows a layer that is not listed', () => {
+    expect(issuesOf({ layers: { app: 'app/**' }, rules: { app: ['app', 'infra'] } })).toEqual([
+      { path: 'architecture.rules.app.1', message: 'no layer "infra" in architecture.layers' },
+    ]);
+  });
+
+  it('does not take a name every object has for a layer', () => {
+    expect(issuesOf({ layers: { app: 'app/**' }, rules: { constructor: [] } })).toHaveLength(1);
+    expect(issuesOf({ layers: { app: 'app/**' }, rules: { app: ['toString'] } })).toHaveLength(1);
+  });
+
+  it.each([['1'], ['-a'], ['a b'], ['a/b'], ['x'.repeat(65)]])(
+    'refuses the layer name %j',
+    (name) => {
+      expect(issuesOf({ layers: { [name]: 'src/**' } })).toEqual([
+        { path: `architecture.layers.${name}`, message: expect.stringContaining('a layer name') },
+      ]);
+    },
+  );
+
+  it('refuses no layers, an empty glob, an empty list and more than 100 layers', () => {
+    const pathsOf = (layers: unknown) => issuesOf({ layers }).map((i) => i.path);
+    expect(pathsOf({})).toEqual(['architecture.layers']);
+    expect(pathsOf({ a: '' })).toEqual(['architecture.layers.a.0']);
+    expect(pathsOf({ a: [] })).toEqual(['architecture.layers.a']);
+    const many = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`l${i}`, 'a/**']));
+    expect(pathsOf(many)).toEqual(['architecture.layers']);
+  });
+
+  it('refuses a negated glob, which would match every other file', () => {
+    expect(issuesOf({ layers: { app: ['src/**', '!src/gen/**'] } })).toEqual([
+      {
+        path: 'architecture.layers.app.1',
+        message: 'a layer cannot leave files out with "!": list them in a layer before this one',
+      },
+    ]);
+    expect(issuesOf({ layers: { app: '!(test)/**' } })).toEqual([]);
+  });
+
+  it('keeps the engine id for the scanner', () => {
+    expect(() =>
+      parseConfig({ version: 1, sarif: [{ path: 'a.sarif', engine: 'architecture' }] }),
+    ).toThrow('reserved');
+  });
+});
+
 describe('interpolateEnv', () => {
   it('replaces ${VAR} and ${VAR:-default} recursively', () => {
     const warn = vi.fn();

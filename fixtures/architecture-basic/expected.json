@@ -1,0 +1,26 @@
+{
+  "description": "Architecture rules (the architecture engine): three layers in TypeScript and Python, with one forbidden import of each kind next to the allowed ones",
+  "engines": ["architecture"],
+  "findingsExhaustive": true,
+  "findings": [
+    { "ruleKey": "architecture:forbidden-dependency", "path": "src/app/checkout.ts", "startLine": 3, "severity": "medium", "quality": "maintainability", "kind": "issue" },
+    { "ruleKey": "architecture:forbidden-dependency", "path": "src/app/report.py", "startLine": 2, "severity": "medium", "quality": "maintainability", "kind": "issue" },
+    { "ruleKey": "architecture:forbidden-dependency", "path": "src/domain/order.ts", "startLine": 1, "severity": "medium", "quality": "maintainability", "kind": "issue" }
+  ],
+  "files": {
+    "src/app/checkout.ts": { "language": "typescript", "kind": "main", "lines": 5, "ncloc": 4 },
+    "src/app/checkout.test.ts": { "language": "typescript", "kind": "test", "lines": 3 },
+    "src/app/report.py": { "language": "python", "kind": "main", "lines": 4, "ncloc": 3 },
+    "src/domain/order.ts": { "language": "typescript", "kind": "main", "lines": 3, "ncloc": 2 },
+    "src/infra/db.ts": { "language": "typescript", "kind": "main", "lines": 3, "ncloc": 2 },
+    "src/infra/store.py": { "language": "python", "kind": "main", "lines": 1, "ncloc": 1 }
+  },
+  "duplications": [],
+  "coverage": null,
+  "notes": {
+    "src/app/checkout.ts": "line 1 is a library and line 2 an allowed layer; line 3 reaches infra through the alias of tsconfig.json",
+    "src/domain/order.ts": "names db.js, as ES modules do, for db.ts",
+    "src/infra/db.ts": "silent by design: infra has no rule, so it may import app",
+    "src/app/checkout.test.ts": "silent by design: a test file"
+  }
+}

@@ -95,6 +95,21 @@ describe('analyzeFiles', () => {
     expect(warnings.list()).toContainEqual(expect.objectContaining({ code: 'PARSE_TIMEOUT' }));
   });
 
+  it('says that the imports of a file with the time budget exceeded were not read', async () => {
+    const root = tmp();
+    const text = `export const a = [${'1,'.repeat(200_000)}];\n`;
+    writeTree(root, { 'checked.ts': text, 'other.ts': text });
+    const out = analyzeFiles([scope(root, 'checked.ts'), scope(root, 'other.ts')], {
+      parsers: await testParsers(),
+      warnings: new Warnings(),
+      log: silentLogger,
+      parseTimeoutMs: 0,
+      collectImports: (file, node) =>
+        file.path === 'checked.ts' && node === null ? null : undefined,
+    });
+    expect(out.map(({ imports }) => imports)).toEqual([null, undefined]);
+  });
+
   it('leaves out a file that disappeared after discovery', async () => {
     const root = tmp();
     const warnings = new Warnings();

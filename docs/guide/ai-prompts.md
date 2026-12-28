@@ -491,6 +491,30 @@ step 1). Projects: <keys | all>.
    what changed in a short changelog I can share with the team.
 ```
 
+## Write architecture rules
+
+```prompt
+Propose architecture rules for this repository and add them to
+qualor.yml. Read https://qualor.dev/docs/architecture-rules.md first.
+
+1. Look at the folders, the imports between them, and any document
+   that describes the architecture (README, docs, ADRs, AGENTS.md).
+2. Propose at most six layers, each with its globs, and a rule for
+   each layer that should be limited. Leave a layer without a rule
+   when you are not sure. Explain each rule in one sentence.
+3. Count how many imports break each rule today: put the section in
+   qualor.yml, run "qualor scan --dry-run --output report.json.gz",
+   and read the findings of the engine "architecture" in the report.
+   Delete the report afterwards. If the scan warns
+   ARCHITECTURE_LAYER_EMPTY, fix the globs.
+4. Show me the layers, the rules and the counts. A rule that many
+   imports break may describe the plan and not the code: ask me
+   whether to keep it. Old violations do not fail merge requests.
+5. After I approve, open a merge request with the change to
+   qualor.yml alone. Do not move code in it. The scanner in CI must
+   be 0.22 or later, so check its version first.
+```
+
 ## Fix a failing Qualor job
 
 ```prompt

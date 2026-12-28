@@ -417,6 +417,61 @@ const analyzers = z
   })
   .prefault({});
 
+/** A layer's name, as messages and rules quote it. It starts with a letter, so YAML keeps its order. */
+const LAYER_NAME = /^[A-Za-z][\w.-]{0,63}$/;
+const MAX_LAYERS = 100;
+const MAX_LAYER_GLOBS = 100;
+
+const layerGlob = z
+  .string()
+  .min(1)
+  .max(1_024)
+  .refine((glob) => !glob.startsWith('!') || glob.startsWith('!('), {
+    message: 'a layer cannot leave files out with "!": list them in a layer before this one',
+  });
+
+/**
+ * The architecture rules (0.22): which files make up a layer, and which layers a layer may depend
+ * on. A file belongs to the first layer that matches it; a layer without a rule is free.
+ */
+const architecture = z
+  .strictObject({
+    layers: z
+      .record(
+        z.string().regex(LAYER_NAME),
+        z.preprocess(
+          (value) => (typeof value === 'string' ? [value] : value),
+          z.array(layerGlob).min(1).max(MAX_LAYER_GLOBS),
+        ),
+        {
+          error: (issue) =>
+            issue.code === 'invalid_key'
+              ? 'a layer name starts with a letter and has at most 64 letters, digits, ".", "_" or "-"'
+              : undefined,
+        },
+      )
+      .refine((layers) => Object.keys(layers).length > 0, { message: 'name at least one layer' })
+      .refine((layers) => Object.keys(layers).length <= MAX_LAYERS, {
+        message: `at most ${MAX_LAYERS} layers`,
+      }),
+    rules: z.record(z.string(), z.array(z.string()).max(MAX_LAYERS)).default({}),
+  })
+  .superRefine((section, ctx) => {
+    const known = (name: string) => Object.hasOwn(section.layers, name);
+    const unknown = (name: string, path: (string | number)[]) =>
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rules', ...path],
+        message: `no layer "${name}" in architecture.layers`,
+      });
+    for (const [layer, allowed] of Object.entries(section.rules)) {
+      if (!known(layer)) unknown(layer, [layer]);
+      allowed.forEach((name, i) => {
+        if (!known(name)) unknown(name, [layer, i]);
+      });
+    }
+  });
+
 export const configSchema = z
   .strictObject({
     version: z.literal(1),
@@ -483,6 +538,7 @@ export const configSchema = z
       .prefault({}),
     languages,
     analyzers,
+    architecture: architecture.optional(),
     sarif: z
       .array(
         z.strictObject({
@@ -539,6 +595,7 @@ export const configSchema = z
 
 export type QualorConfigInput = z.input<typeof configSchema>;
 export type QualorConfig = z.output<typeof configSchema>;
+export type ArchitectureConfig = NonNullable<QualorConfig['architecture']>;
 
 /** One indented `path: message` line per issue. */
 function issueLines(issues: readonly { path: string; message: string }[]): string {

@@ -16,6 +16,11 @@ All notable changes to Qualor are listed here, newest first. The format follows
   - A fresh agent downloads about 120 MB. Cache the directory between jobs, or turn the download off
     with `--offline` or `QUALOR_OFFLINE=1`. A bundle that is already installed is still used.
   - Analyzers that were skipped before now run, so new findings may appear.
+- Architecture rules. Name the layers of your project in `qualor.yml` and which layers each may
+  depend on. An import that crosses a boundary is an issue on its line, for JavaScript, TypeScript,
+  Python, Java, C# and Go. Coding agents get it from `qualor check`, and test protection reports a
+  merge request that loosens the rules ([Architecture rules](docs/guide/architecture-rules.md)).
+  Needs a scanner 0.22 or later.
 - The **Code** tab shows which committed files the last scan left out, and why: a built-in exclude,
   a pattern in `qualor.yml`, `.gitignore`, a hidden file, a symbolic link or a submodule. The scan
   log gives the number of files by reason. API: `GET /api/v0/branches/{id}/not-scanned`. Needs a

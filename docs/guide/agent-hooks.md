@@ -123,6 +123,7 @@ priority, followed by source and test files, then other files.
 | PMD | Java source rules | Cached engines or `/opt/qualor`, plus Java 17+ outside the repo |
 | `staticcheck`, `go vet` | Go static checks | Cached engines or `/opt/qualor`, plus Go and Node outside the repo |
 | Gitleaks | Secrets in changed text files up to 1 MiB (copied to a temp dir) | Cached engines, `/opt/qualor`, or `gitleaks` on `PATH` |
+| [Architecture rules](./architecture-rules.md) (`architecture`) | Imports of main files that cross a boundary between your layers | An `architecture` section in `qualor.yml` |
 | Test protection (`guard`) | `guard:test-skipped`, `guard:suppression-added`, `guard:analysis-config-changed` | A base commit (`--no-guard` skips it) |
 
 - **Changed lines only.** Findings outside the lines touched by the diff are filtered out unless
