@@ -12,6 +12,8 @@ export interface SourceTree {
   withExtension(extension: string): readonly string[];
   /** A file's text; undefined when it cannot be read. */
   read(path: string): string | undefined;
+  /** Throws when the time of the check is up: for loops that ask for no file. */
+  checkTime(): void;
 }
 
 export const dirOf = (path: string): string => {
@@ -56,6 +58,7 @@ function group(paths: readonly string[], key: (path: string) => string): Map<str
 export function createSourceTree(
   paths: Iterable<string>,
   read: (path: string) => string | undefined,
+  checkTime: () => void = () => undefined,
 ): SourceTree {
   const all = new Set(paths);
   const list = [...all];
@@ -69,5 +72,6 @@ export function createSourceTree(
     named: (name) => byName.get(name) ?? [],
     withExtension: (extension) => list.filter((path) => path.endsWith(extension)),
     read,
+    checkTime,
   };
 }

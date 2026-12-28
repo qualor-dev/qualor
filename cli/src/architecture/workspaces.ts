@@ -1,4 +1,5 @@
-const MAX_PATTERNS = 1000;
+/** How many patterns are read in one repository, each with braces counted for all it stands for. */
+const MAX_PATTERNS = 2000;
 const MAX_PATTERN_LENGTH = 256;
 /** How many patterns one with braces can stand for. */
 const MAX_ALTERNATIVES = 64;
@@ -72,22 +73,29 @@ function patternMatcher(pattern: string): (folders: readonly string[]) => boolea
 }
 
 /**
- * The folders that `workspaces` patterns name. `!` takes folders out. Patterns of another kind,
- * such as `!(a|b)` inside a name, match nothing.
+ * Reads the `workspaces` patterns of one repository, a list for each file that has one, into the
+ * question whether they name a folder. `!` takes folders out. Patterns of another kind, such as
+ * `!(a|b)` inside a name, match nothing.
  */
-export function workspaceFolders(patterns: readonly string[]): (path: string) => boolean {
-  const usable = patterns
-    .slice(0, MAX_PATTERNS)
-    .filter((pattern) => pattern !== '' && pattern.length <= MAX_PATTERN_LENGTH);
-  const matchers = (list: readonly string[]) => list.flatMap(alternatives).map(patternMatcher);
-  const members = matchers(usable.filter((pattern) => !pattern.startsWith('!')));
-  const others = matchers(
-    usable.filter((pattern) => pattern.startsWith('!')).map((pattern) => pattern.slice(1)),
-  );
-  return (path) => {
-    const folders = segments(path);
-    return (
-      members.some((matches) => matches(folders)) && !others.some((matches) => matches(folders))
-    );
+export function createWorkspaces(): (patterns: readonly string[]) => (path: string) => boolean {
+  let left = MAX_PATTERNS;
+  return (patterns) => {
+    const members: ReturnType<typeof patternMatcher>[] = [];
+    const others: typeof members = [];
+    for (const written of patterns) {
+      if (left <= 0) break;
+      const out = written.startsWith('!');
+      const pattern = out ? written.slice(1) : written;
+      const usable = pattern !== '' && pattern.length <= MAX_PATTERN_LENGTH;
+      const found = usable ? alternatives(pattern).slice(0, left) : [];
+      left -= Math.max(1, found.length);
+      (out ? others : members).push(...found.map(patternMatcher));
+    }
+    return (path) => {
+      const folders = segments(path);
+      return (
+        members.some((matches) => matches(folders)) && !others.some((matches) => matches(folders))
+      );
+    };
   };
 }

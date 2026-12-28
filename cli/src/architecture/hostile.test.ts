@@ -174,6 +174,16 @@ describe('the time limit', () => {
     expect(statusOf(imports, {}, 10)).toBe('timeout');
   });
 
+  it('ends the check while it looks for the workspace packages', () => {
+    const packages = Object.fromEntries(
+      Array.from({ length: 300 }, (_, i) => [`p/${i}/package.json`, `{ "name": "p${i}" }`]),
+    );
+    const files = { ...packages, 'package.json': '{ "workspaces": ["p/*"] }' };
+    // Each package.json is looked up and read once; matching their folders is a step of its own.
+    expect(statusOf([refTo('p299')], files, 5000)).toBe('ok');
+    expect(statusOf([refTo('p299')], files, 750)).toBe('timeout');
+  });
+
   it('ends the check while it looks for the file of one import', () => {
     expect(statusOf([refTo('./b')], {}, 100)).toBe('ok');
     expect(statusOf([refTo('./b')], {}, 10)).toBe('timeout');

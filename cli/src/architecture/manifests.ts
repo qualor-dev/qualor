@@ -1,7 +1,7 @@
 import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { dirOf, foldersUp, joinPath, type SourceTree } from './tree';
-import { workspaceFolders } from './workspaces';
+import { createWorkspaces } from './workspaces';
 
 /** A package.json of the repository; a value of another shape counts as not set. */
 export interface Manifest {
@@ -32,13 +32,6 @@ const pnpmSchema = z.object({ packages: strings });
 
 /** A dependency on a folder of the repository: `file:../db`, `link:../db`. */
 const LOCAL = /^(?:file|link|portal):(.+)$/s;
-
-/** The folders that `workspaces` patterns name, seen from the folder of the file they are in. */
-function workspaceMatcher(dir: string, patterns: readonly string[]): (path: string) => boolean {
-  const matches = workspaceFolders(patterns);
-  const start = dir === '' ? '' : `${dir}/`;
-  return (path) => path.startsWith(start) && matches(path.slice(start.length));
-}
 
 /** The npm packages a file can import by name, as far as the repository says. */
 export interface Packages {
@@ -76,14 +69,24 @@ export function createPackages(tree: SourceTree): Packages {
       .named('package.json')
       .map(manifestOf)
       .filter((manifest) => manifest !== undefined);
-    const members = [
-      ...all.map(({ dir, workspaces: patterns }) => workspaceMatcher(dir, patterns)),
+    const patternsOf = [
+      ...all.map(({ dir, workspaces: patterns }) => ({ dir, patterns })),
       ...tree
         .named('pnpm-workspace.yaml')
-        .map((file) => workspaceMatcher(dirOf(file), pnpmPackages(tree.read(file) ?? ''))),
+        .map((file) => ({ dir: dirOf(file), patterns: pnpmPackages(tree.read(file) ?? '') })),
     ];
+    const foldersOf = createWorkspaces();
+    // Patterns count from the folder of the file they are in.
+    const members = patternsOf
+      .filter(({ patterns }) => patterns.length > 0)
+      .map(({ dir, patterns }) => {
+        const start = dir === '' ? '' : `${dir}/`;
+        const matches = foldersOf(patterns);
+        return (path: string) => path.startsWith(start) && matches(path.slice(start.length));
+      });
     const found = new Map<string, Manifest>();
     for (const manifest of all) {
+      tree.checkTime();
       const { name, dir } = manifest;
       if (name === undefined || found.has(name)) continue;
       if (members.some((isMember) => isMember(dir))) found.set(name, manifest);

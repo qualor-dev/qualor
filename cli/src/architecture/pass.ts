@@ -160,6 +160,7 @@ export function runArchitecturePass(input: ArchitecturePassInput): SarifCapture 
   };
   const tree: SourceTree = {
     ...input.tree,
+    checkTime,
     // One import can lead to every C# file, and a configuration can name any number of paths.
     has: (path) => {
       checkTime();
