@@ -27,7 +27,8 @@ direct or transitive.
 
 - **Development dependencies are left out**, as in vulnerability scanning: they usually do not ship
   with your product.
-- Your project's own package is not listed.
+- Your project's own package is not listed, nor are its other folders: the members of a workspace, and
+  `file:` dependencies in an npm lockfile.
 - Lockfiles the scan does not analyse are left out, such as one in a gitignored or excluded folder
   (a Go module cache inside the repository, say).
 - Licences are written as [SPDX](https://spdx.org/licenses/) identifiers. Common spellings are

@@ -32,7 +32,8 @@ All notable changes to Qualor are listed here, newest first. The format follows
   every edition ([Malicious and new packages](docs/guide/new-packages.md)). When you upgrade:
   - The server downloads the lists of the registries your projects use from
     `osv-vulnerabilities.storage.googleapis.com`: about 226 MB once for npm, then only changes. No
-    package name is sent. A mirror and an upload work too. The switch is in
+    package name is sent. A mirror and an upload work too; if you use a mirror of the Trivy database,
+    fill in **Malicious packages URL** as well. The switch is in
     **Settings → Vulnerability database**.
   - Behind a firewall or with Helm `egress` rules, allow that host.
   - With nginx, change `location = /api/v0/system/vulnerability-db/file` to
@@ -46,6 +47,9 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Changed
 
+- The dependency inventory no longer lists your own folders: the members of an npm, Cargo or uv
+  workspace, and `file:` dependencies in an npm lockfile. Licence issues about them close with the
+  next scan.
 - `qualor check` in hook formats logs from `warn` on unless `QUALOR_LOG_LEVEL` is set, so analyzer
   timings no longer reach the agent's output.
 

@@ -29,7 +29,9 @@ issue.
 
 The checks read the [dependency inventory](./dependency-licenses.md#what-the-scanner-collects), so
 they need Trivy in the scan, as in the `qualor/scanner` image. Development dependencies are not in
-the inventory.
+the inventory, nor are your own folders (the members of a workspace, and `file:` dependencies in an
+npm lockfile). An older scanner lists the folders of an npm lockfile as direct dependencies: update
+it, or exclude their names from the [new packages](#new-packages) check.
 
 ## Malicious packages
 
@@ -52,8 +54,10 @@ compromised: change the passwords, tokens and keys it could read.
 A malicious package in a tracked branch or version also shows on the project's
 [Vulnerabilities](./dependency-vulnerabilities.md) tab, as a critical entry with its `MAL-` id. It
 appears there without a new scan when the list names a package you already use, and goes when the
-list withdraws it. [Alerts](./dependency-vulnerabilities.md#alerts-business-and-enterprise) and the
-SBOM and VEX exports treat it like any other critical vulnerability.
+list withdraws it. The tab needs a loaded [vulnerability database](./vulnerability-database.md) as
+well: without one it shows no malicious packages either. The issue does not need it.
+[Alerts](./dependency-vulnerabilities.md#alerts-business-and-enterprise) and the SBOM and VEX exports
+treat the entry like any other critical vulnerability.
 
 The issue and the entry on the tab are separate: a decision on one does not change the other.
 
@@ -70,10 +74,10 @@ it on the branch, and stays new until the package is gone.
 
 ### Which lists are loaded
 
-The server loads the list of a registry when an analysis has the first package from it. A project
-that uses only PyPI never loads npm's. Until the list is there, the analysis has the warning
-`MALICIOUS_PACKAGES_NOT_CHECKED`; the next analysis makes the issues, and the tab shows the package
-before that.
+The server loads the list of a registry when an analysis, a tag scan or an SBOM has the first package
+from it. While all projects use only PyPI, npm's is never loaded. Until the list is there, the
+analysis has the warning `MALICIOUS_PACKAGES_NOT_CHECKED`; the next analysis makes the issues, and
+the tab shows the package before that.
 
 | | npm | The others |
 |---|---|---|
@@ -87,7 +91,8 @@ about 70 MB in PostgreSQL.
 The state of each list is under **Data** in **Settings → Vulnerability database**: its age, its size
 and the last error. Where the lists come from follows the source set there: the official one, your
 [mirror](./vulnerability-database.md#a-mirror), or
-[files you upload](./vulnerability-database.md#offline).
+[files you upload](./vulnerability-database.md#offline). With a mirror, set **Malicious packages URL**
+too: while it is empty, the lists come from the official source.
 
 ### Switching it off
 
@@ -120,11 +125,14 @@ unknown.
 | Asked about | direct dependencies from npm, PyPI, RubyGems, NuGet, crates.io and Maven. Every name in a `requirements.txt` counts as direct, as the file does not say which are |
 | Not asked about | transitive dependencies, and Go and Packagist packages |
 | Sent | the registry and the package's name, and `User-Agent: Qualor/<version>`. No version, project, organisation or address of your server |
-| Remembered | the publication date for good; "not found" for 24 hours |
+| Remembered | the publication date for good; "not found", or found without a date, for 24 hours |
 | Limits | 2 000 names and 20 seconds for one analysis. What is not answered by then is asked in the next one |
 
 A package from a private registry, or from a Maven repository other than the public ones, is
-unknown to the public registry. Exclude it.
+unknown to the public registry. Exclude it. `api.deps.dev` may also not know a package yet that was
+published a few hours ago; the check asks again after a day.
+
+This check has its own switch: it runs also while **Vulnerability monitoring** is off.
 
 An issue closes with the next analysis when the package is known, is 30 days old, is removed, or is
 excluded. Switching the check off closes all of its issues in the same way.
