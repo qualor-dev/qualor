@@ -255,7 +255,7 @@ async function exchange(
       firstByteMs: Math.min(REQUEST_TIMEOUT_MS, remainingMs),
       idleMs: DOWNLOAD_IDLE_MS,
       totalMs: remainingMs,
-      maxStreamBytes: DOWNLOAD_MAX_BYTES,
+      maxStreamBytes: maxBytes,
       maxErrorBytes: ERROR_BODY_BYTES,
     },
   });
@@ -633,7 +633,7 @@ async function blobOf(
     `/v2/${session.ref.repository}/blobs/${digest}`,
     null,
     'stream',
-    ERROR_BODY_BYTES,
+    DOWNLOAD_MAX_BYTES,
   );
   if (isOciProblem(got)) return got;
   if (got.kind === 'failed') return problemOf(got.failed, got.url, session);
@@ -649,6 +649,8 @@ export interface HttpsFileOptions {
   /** The validators of the stored copy: sent as `if-none-match` and `if-modified-since`. */
   etag?: string | null;
   lastModified?: string | null;
+  /** Only the first bytes of the file. A host that does not know ranges answers with all of it. */
+  range?: { bytes: number };
   /** The caller gives up: the exchange is cut. */
   signal?: AbortSignal;
   /** Tests substitute DNS; the default is the system resolver. */
@@ -662,13 +664,20 @@ export interface HttpsFileTestOptions extends HttpsFileOptions {
 
 export type HttpsFile =
   | { kind: 'not_modified' }
-  | { kind: 'file'; body: Buffer; etag: string | null; lastModified: string | null };
+  | {
+      kind: 'file';
+      body: Buffer;
+      etag: string | null;
+      lastModified: string | null;
+      /** With `range`: whether `body` is the whole file. */
+      complete?: boolean;
+    };
 
 /**
  * One file over https (the KEV and EPSS downloads): a conditional `GET` with the stored
  * validators, and the redirects it answers with, each checked as the first request was. It sends
- * no authorization and no header but the user agent and the validators. A 304 is `not_modified`;
- * a body over `maxBytes` is TOO_LARGE. Throws only for a `url` that is not a URL.
+ * no authorization and no header but the user agent, the validators and `range`. A 304 is
+ * `not_modified`; a body over `maxBytes` is TOO_LARGE. Throws only for a `url` that is not a URL.
  */
 export function fetchHttpsFile(
   url: string,
@@ -677,12 +686,9 @@ export function fetchHttpsFile(
   return httpsFileOf(url, options);
 }
 
-async function httpsFileOf(
-  url: string,
-  options: HttpsFileTestOptions,
-): Promise<HttpsFile | OciProblem> {
-  const start = new URL(url);
-  const session: Reach = {
+/** Where a file's requests may go: its own host, and the redirects it answers with. */
+function fileReach(start: URL, options: HttpsFileTestOptions): Reach {
+  return {
     opts: {
       internalHosts: options.internalHosts,
       ...(options.scheme ? { scheme: options.scheme } : {}),
@@ -693,10 +699,25 @@ async function httpsFileOf(
     deadline: Date.now() + DOWNLOAD_TOTAL_MS,
     noun: 'download',
   };
-  const validators: Record<string, string> = {};
-  if (options.etag) validators['if-none-match'] = options.etag;
-  if (options.lastModified) validators['if-modified-since'] = options.lastModified;
-  const got = await follow(session, start, null, null, 'buffer', options.maxBytes, validators);
+}
+
+/** Whether a 206 has the whole file: `content-range: bytes 0-99/100`. */
+function isWholeRange(header: HeaderValue): boolean {
+  const [, first, last, total] = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(single(header) ?? '') ?? [];
+  return first === '0' && Number(last) + 1 === Number(total);
+}
+
+async function httpsFileOf(
+  url: string,
+  options: HttpsFileTestOptions,
+): Promise<HttpsFile | OciProblem> {
+  const start = new URL(url);
+  const session = fileReach(start, options);
+  const headers: Record<string, string> = {};
+  if (options.etag) headers['if-none-match'] = options.etag;
+  if (options.lastModified) headers['if-modified-since'] = options.lastModified;
+  if (options.range) headers.range = `bytes=0-${options.range.bytes - 1}`;
+  const got = await follow(session, start, null, null, 'buffer', options.maxBytes, headers);
   if (isOciProblem(got)) return got;
   if (got.kind === 'failed') return problemOf(got.failed, got.url, session);
   if (got.kind !== 'response') return problem('BAD_ANSWER', 'The file was streamed');
@@ -707,7 +728,35 @@ async function httpsFileOf(
     body: got.body,
     etag: single(got.headers.etag) ?? null,
     lastModified: single(got.headers['last-modified']) ?? null,
+    ...(options.range
+      ? { complete: got.status !== 206 || isWholeRange(got.headers['content-range']) }
+      : {}),
   };
+}
+
+/**
+ * A large file over https as it arrives, with the checks of {@link fetchHttpsFile} and the timers
+ * of a blob. The chunks throw `OutboundStreamError` when it fails after it began, also over
+ * `maxBytes`.
+ */
+export function openHttpsFile(
+  url: string,
+  options: Omit<HttpsFileOptions, 'etag' | 'lastModified' | 'range'>,
+): Promise<AsyncIterable<Buffer> | OciProblem> {
+  return httpsStreamOf(url, options);
+}
+
+async function httpsStreamOf(
+  url: string,
+  options: HttpsFileTestOptions,
+): Promise<AsyncIterable<Buffer> | OciProblem> {
+  const start = new URL(url);
+  const session = fileReach(start, options);
+  const got = await follow(session, start, null, null, 'stream', options.maxBytes, {});
+  if (isOciProblem(got)) return got;
+  if (got.kind === 'failed') return problemOf(got.failed, got.url, session);
+  if (got.kind === 'stream') return got.chunks;
+  return statusProblem(got, 'The file was not found');
 }
 
 /** The same calls with the test-only `scheme` option: a fake registry or file host over plain http. */
@@ -717,4 +766,5 @@ export const ociTesting = {
   openBlob: (ref: string, digest: string, auth: OciAuth, opts: OciTestOptions) =>
     blobOf(ref, digest, auth, opts),
   fetchHttpsFile: (url: string, options: HttpsFileTestOptions) => httpsFileOf(url, options),
+  openHttpsFile: (url: string, options: HttpsFileTestOptions) => httpsStreamOf(url, options),
 };
