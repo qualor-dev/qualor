@@ -320,7 +320,7 @@ describe('known malicious packages in an analysis', () => {
     const unchecked = {
       code: 'MALICIOUS_PACKAGES_NOT_CHECKED',
       message:
-        '3 packages were not checked for known malware: the lists of PyPI and crates.io are not loaded yet',
+        '3 packages were not checked for known malware: the lists of PyPI and crates.io are not loaded. The vulnerability database settings say why',
       count: 3,
     };
     expect(await warningsOf([python('a'), python('b'), crate])).toEqual([unchecked]);
@@ -328,7 +328,7 @@ describe('known malicious packages in an analysis', () => {
       {
         ...unchecked,
         message:
-          '1 package was not checked for known malware: the list of crates.io is not loaded yet',
+          '1 package was not checked for known malware: the list of crates.io is not loaded. The vulnerability database settings say why',
         count: 1,
       },
     ]);
@@ -339,7 +339,7 @@ describe('known malicious packages in an analysis', () => {
         ...w,
         count: 1,
         message:
-          '1 package was not checked for known malware: the list of crates.io is not loaded yet',
+          '1 package was not checked for known malware: the list of crates.io is not loaded. The vulnerability database settings say why',
       })),
     );
     await h.ctx.db.delete(instanceSettings).where(eq(instanceSettings.key, MALICIOUS_STATE_KEY));

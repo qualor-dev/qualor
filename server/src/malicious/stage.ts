@@ -49,7 +49,7 @@ function warnUnchecked(ctx: IngestionContext, unchecked: readonly { type: Malwar
       : `the lists of ${names.join(', ')} and ${last} are`;
   ctx.warnings.push({
     code: MALICIOUS_PACKAGES_NOT_CHECKED,
-    message: `${what} not checked for known malware: ${lists} not loaded yet`,
+    message: `${what} not checked for known malware: ${lists} not loaded. The vulnerability database settings say why`,
     count,
   });
 }

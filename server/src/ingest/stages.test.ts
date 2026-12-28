@@ -4,6 +4,7 @@ import { maliciousListsStage, maliciousPackagesStage } from '../malicious/stage'
 import { measuresStage } from '../measures/stage';
 import { notificationStage } from '../notifications/stage';
 import { reviewSnapshotStage } from '../review/stage';
+import { newPackagesStage } from '../registry-check/stage';
 import { rulesStage } from '../rules/stage';
 import { scmStage } from '../scm/stage';
 import { trackingStage } from '../tracking/stage';
@@ -27,7 +28,8 @@ describe('DEFAULT_STAGES', () => {
     expect(licensePolicyStage.name).toBe('license-policy');
     expect(DEFAULT_STAGES[at - 1]).toBe(rulesStage);
     expect(DEFAULT_STAGES[at + 1]).toBe(maliciousPackagesStage);
-    expect(DEFAULT_STAGES[at + 2]).toBe(trackingStage);
+    expect(DEFAULT_STAGES[at + 2]).toBe(newPackagesStage);
+    expect(DEFAULT_STAGES[at + 3]).toBe(trackingStage);
   });
 
   it('takes versions from labels right after the measures stage', () => {

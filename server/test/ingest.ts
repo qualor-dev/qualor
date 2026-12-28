@@ -6,7 +6,7 @@ import { analyses, jobs } from '../src/db/schema';
 import { gateHandlers } from '../src/gates/reevaluate';
 import { jobHandlers } from '../src/ingest/handlers';
 import { ANALYSIS_QUEUE } from '../src/ingest/service';
-import type { IngestionStage } from '../src/ingest/process';
+import type { IngestionStage, ProcessDeps } from '../src/ingest/process';
 import type { Edition } from '../src/license/edition';
 import { communityLimits, type Limits } from '../src/limits';
 import { notifyDeps } from '../src/notifications/deps';
@@ -62,9 +62,11 @@ export async function createIngestHarness(
     pluginsFor?: NonNullable<Parameters<typeof createTestContext>[0]>['pluginsFor'];
     /** Queue project notifications (mail E3) from ingestion and re-evaluation. */
     notify?: boolean;
+    /** What the registries say about a report's packages (main.ts: registry-check/lookup.ts). */
+    lookUpPackages?: ProcessDeps['lookUpPackages'];
   } = {},
 ): Promise<IngestHarness> {
-  const { notify: withNotify, ...contextOptions } = options;
+  const { notify: withNotify, lookUpPackages, ...contextOptions } = options;
   const ctx = await createTestContext(contextOptions);
   const notify = withNotify ? notifyDeps(ctx.config) : undefined;
   const org = await organizationId(ctx, 'default');
@@ -94,6 +96,7 @@ export async function createIngestHarness(
               stages,
               logger: ctx.app.log,
               notify,
+              lookUpPackages,
               // The app's limits (the auto-fix stage's licence seam), read for each analysis.
               limits: () => ctx.edition?.limits() ?? options.limits ?? communityLimits(),
             }),

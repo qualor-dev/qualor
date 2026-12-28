@@ -1,0 +1,182 @@
+import type { DependencyEntry } from '@qualor/shared';
+import { and, asc, eq } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
+import { engine, file, reportWith, type ReportParts } from '../../test/reports';
+import { analyses, branches, issues, rules } from '../db/schema';
+import { factKey, type PackageFacts } from './lookup';
+
+const LOCK = 'package-lock.json';
+const NOW = new Date('2026-12-28T12:00:00Z');
+const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000);
+
+describe('new and unknown packages in an analysis', () => {
+  let h: IngestHarness;
+  let p: IngestProject;
+  let facts: PackageFacts;
+  let minute = 0;
+
+  const dep = (
+    name: string,
+    line?: number,
+    more: Partial<DependencyEntry> = {},
+  ): DependencyEntry => ({
+    ecosystem: 'npm',
+    path: LOCK,
+    name,
+    version: '1.0.0',
+    licenses: ['MIT'],
+    direct: true,
+    ...(line === undefined ? {} : { line }),
+    ...more,
+  });
+  const know = (byName: Record<string, Date | 'not_found'>, missing: number | null = 0) => {
+    const byKey = new Map(
+      Object.entries(byName).map(([name, first]) => [factKey('npm', name), first] as const),
+    );
+    facts = { enabled: true, at: NOW, byKey, missing };
+  };
+  const ingest = async (dependencies: DependencyEntry[], parts: ReportParts = {}) => {
+    const id = await p.ingestOk(
+      reportWith({
+        projectKey: p.key,
+        analysisDate: new Date(Date.UTC(2026, 11, 28, 10, minute++)).toISOString(),
+        files: [file(LOCK, { language: 'other', lines: 400 })],
+        findings: [],
+        engines: [engine('trivy-licenses')],
+        dependencies,
+        ...parts,
+      }),
+    );
+    const [row] = await h.ctx.db.select().from(analyses).where(eq(analyses.id, id));
+    const warnings = row!.warnings.filter((w) => w.code.startsWith('REGISTRY_'));
+    return { gateStatus: row!.gateStatus, warnings };
+  };
+  const found = async (kind: 'branch' | 'merge_request' = 'branch') =>
+    h.ctx.db
+      .select({
+        id: issues.id,
+        rule: rules.key,
+        message: issues.message,
+        severity: issues.severity,
+        quality: issues.quality,
+        status: issues.status,
+        startLine: issues.startLine,
+        inNewCode: issues.inNewCode,
+      })
+      .from(issues)
+      .innerJoin(rules, eq(rules.id, issues.ruleId))
+      .innerJoin(branches, eq(branches.id, issues.branchId))
+      .where(and(eq(issues.projectId, p.id), eq(branches.kind, kind)))
+      .orderBy(asc(issues.message));
+  const open = async () => (await found()).filter((i) => i.status === 'open').map((i) => i.message);
+
+  beforeAll(async () => {
+    h = await createIngestHarness({ lookUpPackages: () => Promise.resolve(facts) });
+  });
+  beforeEach(async () => {
+    p = await h.project(`new-packages/p${minute++}`);
+  });
+  afterAll(async () => {
+    await h.close();
+  });
+
+  it('reports a name the registry does not have, and a package that is new in it', async () => {
+    know({ 'made-up': 'not_found', fresh: daysAgo(29), grown: daysAgo(30), old: new Date(0) });
+    const row = await ingest([
+      dep('made-up', 3),
+      dep('fresh', 8, { version: '2.1.0' }),
+      dep('grown', 13),
+      dep('old', 18),
+      // A dependency of a dependency is not judged, even when the name is known from elsewhere.
+      dep('made-up', 90, { direct: false, path: 'other/package-lock.json' }),
+    ]);
+    expect(await found()).toMatchObject([
+      {
+        rule: 'new-packages:recent',
+        message:
+          'fresh was first published on 2026-11-29. Few people have looked at a package this new: check that it is the one you meant.',
+        severity: 'medium',
+        quality: 'security',
+        startLine: 8,
+      },
+      {
+        rule: 'new-packages:not-found',
+        message:
+          'made-up is not in the public npm registry. If the name is a mistake, fix it: anyone can register it. If the package is private, ask an administrator to exclude it from the registry check.',
+        severity: 'high',
+        quality: 'security',
+        startLine: 3,
+      },
+    ]);
+    expect(row.warnings).toEqual([]);
+  });
+
+  it('is new code in the merge request that adds the package', async () => {
+    know({});
+    await ingest([]);
+    know({ 'made-up': 'not_found' });
+    const row = await ingest([dep('made-up', 11)], {
+      branch: 'feature/agent',
+      mergeRequest: { id: '7', targetBranch: 'main', sourceBranch: 'feature/agent' },
+      baseline: { revision: 'b'.repeat(40), kind: 'merge_base', status: 'ok' },
+      files: [file(LOCK, { language: 'other', lines: 400, newLines: [[10, 14]] })],
+    });
+    expect(await found('merge_request')).toMatchObject([{ status: 'open', inNewCode: true }]);
+    expect(row.gateStatus).toBe('failed');
+  });
+
+  it('keeps one issue for a name, whatever its versions', async () => {
+    know({ private: 'not_found' });
+    await ingest([dep('private', 3)]);
+    const [before] = await found();
+    await h.ctx.db.update(issues).set({ status: 'wont_fix' }).where(eq(issues.id, before!.id));
+    await ingest([
+      dep('private', 5, { version: '1.1.0' }),
+      dep('private', 9, { version: '2.0.0' }),
+    ]);
+    expect(await found()).toMatchObject([{ id: before!.id, status: 'wont_fix', startLine: 5 }]);
+  });
+
+  it('closes an issue only when every name was answered', async () => {
+    know({ a: 'not_found', b: 'not_found' });
+    await ingest([dep('a', 3), dep('b', 5)]);
+    expect(await open()).toHaveLength(2);
+    know({ b: 'not_found' }, 1);
+    const partly = await ingest([dep('a', 3), dep('b', 5)]);
+    expect(await open()).toHaveLength(2);
+    expect(partly.warnings).toEqual([
+      {
+        code: 'REGISTRY_CHECK_INCOMPLETE',
+        message:
+          'The registry check has no answer from api.deps.dev for 1 of the direct dependencies. The next analysis asks again',
+        count: 1,
+      },
+    ]);
+    know({}, null);
+    expect((await ingest([dep('a', 3)])).warnings).toEqual([
+      {
+        code: 'REGISTRY_CHECK_INCOMPLETE',
+        message: 'The registry check has no answer from api.deps.dev. The next analysis asks again',
+      },
+    ]);
+    expect(await open()).toHaveLength(2);
+    // A failed licence pass, or an inventory that was cut, says nothing about what is missing.
+    know({});
+    await ingest([], { engines: [engine('trivy-licenses', [], 'failed')] });
+    await ingest([], { warnings: [{ code: 'DEPENDENCIES_TRUNCATED', message: 'cut' }] });
+    expect(await open()).toHaveLength(2);
+    know({ b: 'not_found' });
+    await ingest([dep('b', 5)]);
+    expect(await open()).toEqual([expect.stringMatching(/^b is not in/)]);
+  });
+
+  it('closes its issues when an administrator switches it off', async () => {
+    know({ a: 'not_found' });
+    await ingest([dep('a', 3)]);
+    facts = { enabled: false };
+    const row = await ingest([dep('a', 3)], { engines: [] });
+    expect(await open()).toEqual([]);
+    expect(row.warnings).toEqual([]);
+  });
+});

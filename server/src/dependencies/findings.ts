@@ -28,6 +28,8 @@ export interface FlaggedPackage {
   entry: DependencyRowInput;
   rule: ResolvedRule;
   message: string;
+  /** What makes it the same issue next time; without it the package's name and version. */
+  identity?: string;
 }
 
 /**
@@ -89,12 +91,13 @@ function locationOf(entry: DependencyRowInput): IngestedFinding['location'] {
 
 /** The finding on one package, in its lockfile; `location` null: file-less. */
 function packageFinding(
-  { entry, rule, message }: FlaggedPackage,
+  { entry, rule, message, identity }: FlaggedPackage,
   location: IngestedFinding['location'],
 ): IngestedFinding {
   // The package's identity, as Trivy's findings use it (sarif/normalize.ts): stable when the
   // lockfile is re-ordered or the entry moves; a version bump is another package.
-  const hash = filelessHash(rule.key, `${entry.name}@${entry.version}`, entry.path);
+  const what = identity ?? `${entry.name}@${entry.version}`;
+  const hash = filelessHash(rule.key, what, entry.path);
   return {
     engineId: rule.engineId,
     ruleId: rule.key.slice(rule.engineId.length + 1),

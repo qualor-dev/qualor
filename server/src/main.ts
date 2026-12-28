@@ -45,6 +45,7 @@ import { organizationDeleteHandlers } from './orgs/delete';
 import { bootEnterprise, type EnterpriseBoot } from './plugins/boot';
 import { ensurePluginSchedules, startPluginWorker } from './plugins/mount';
 import { startWorker, type JobHandlers } from './queue/worker';
+import { lookUpPackages } from './registry-check/lookup';
 import { REVIEW_LEASE_MS, reviewHandlers } from './review/job';
 import { reviewSnapshotHandlers } from './review/jobs';
 import { replyHandlers } from './review/reply-job';
@@ -358,6 +359,16 @@ async function main(): Promise<void> {
         logger,
         notify,
         limits: () => edition.limits(),
+        // Asks nothing unless an administrator switched the registry check on.
+        lookUpPackages: (report, log) =>
+          lookUpPackages(
+            {
+              db: database.db,
+              client: { internalHosts: config.vulndb.internalHosts },
+              logger: log,
+            },
+            report,
+          ),
       }),
       ...housekeepingHandlers({ db: database.db, logger }),
       // scm.md §7: re-evaluations share the analysis worker and its per-project key.

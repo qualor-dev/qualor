@@ -5,7 +5,13 @@ import type { Limits } from '../limits';
 import { notifyAnalysisFailed } from '../notifications/analysis';
 import type { NotifyDeps } from '../notifications/deps';
 import type { JobHandlers } from '../queue/worker';
-import { markFailed, processAnalysis, type IngestionStage, type ProcessLogger } from './process';
+import {
+  markFailed,
+  processAnalysis,
+  type IngestionStage,
+  type ProcessDeps,
+  type ProcessLogger,
+} from './process';
 import { ANALYSIS_QUEUE } from './service';
 import { DEFAULT_STAGES } from './stages';
 
@@ -19,6 +25,7 @@ export interface JobDeps {
   notify?: NotifyDeps;
   /** The edition's limits, read for each analysis (the auto-fix stage's licence seam). */
   limits?: () => Limits;
+  lookUpPackages?: ProcessDeps['lookUpPackages'];
 }
 
 export function jobHandlers(deps: JobDeps): JobHandlers {
@@ -46,6 +53,7 @@ export function jobHandlers(deps: JobDeps): JobHandlers {
             logger: deps.logger,
             notify: deps.notify,
             limits: deps.limits,
+            lookUpPackages: deps.lookUpPackages,
           },
           analysisId,
         );
