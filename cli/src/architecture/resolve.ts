@@ -1,0 +1,55 @@
+import type { GrammarId } from '../parse/grammars';
+import type { ImportRef } from './imports';
+import { createCsharpResolver } from './resolve-csharp';
+import { createGoResolver } from './resolve-go';
+import { createJavaResolver } from './resolve-java';
+import { createJsResolver } from './resolve-js';
+import { createPythonResolver } from './resolve-python';
+import { dirOf, type SourceTree } from './tree';
+
+/**
+ * The files of the repository an import stands for: several for a package or a namespace, none for
+ * a library. A path that is not in the tree is a generated file, named by its folder.
+ */
+export type ImportResolver = (
+  from: string,
+  grammar: GrammarId,
+  ref: ImportRef,
+) => readonly string[];
+
+/** Resolves imports from the list of files alone: it runs no tool and installs nothing. */
+export function createResolver(tree: SourceTree): ImportResolver {
+  const js = createJsResolver(tree);
+  const python = createPythonResolver(tree);
+  const java = createJavaResolver(tree);
+  const go = createGoResolver(tree);
+  const csharp = createCsharpResolver(tree);
+  const known = new Map<string, readonly string[]>();
+
+  const resolve: ImportResolver = (from, grammar, ref) => {
+    switch (grammar) {
+      case 'typescript':
+      case 'tsx':
+      case 'javascript':
+        return js(from, ref.specifier);
+      case 'python':
+        return python(from, ref);
+      case 'java':
+        return java(ref.specifier);
+      case 'csharp':
+        return csharp(ref.specifier);
+      case 'go':
+        return go(ref.specifier);
+      default:
+        return [];
+    }
+  };
+
+  return (from, grammar, ref) => {
+    // The files of one folder import the same modules again and again.
+    const key = [grammar, dirOf(from), ref.specifier, ref.name ?? ''].join('\0');
+    const found = known.get(key) ?? resolve(from, grammar, ref);
+    known.set(key, found);
+    return found;
+  };
+}

@@ -2,7 +2,8 @@ import { readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { useTempDirs, writeTree } from '../../test/tmp';
-import { parseJsonc, QUALOR_DEFAULT_HTMLHINT_RULES, resolveHtmlhintRules } from './htmlhint-config';
+import { parseJsonc } from '../jsonc';
+import { QUALOR_DEFAULT_HTMLHINT_RULES, resolveHtmlhintRules } from './htmlhint-config';
 
 const tmp = useTempDirs();
 const repo = (files: Record<string, string>) => {
