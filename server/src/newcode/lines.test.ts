@@ -115,7 +115,19 @@ describe('issueInNewCode', () => {
     expect([isNew(null, true), isNew(null, false)]).toEqual([true, false]);
     // With a line, the line decides.
     expect([isNew(5, false), isNew(4, true)]).toEqual([true, false]);
-    expect(isNew(null, true, unavailable)).toBe(false);
+    // Without a baseline the gate cannot pass, and the flag outlives it; a first analysis has no
+    // new code.
+    expect([isNew(null, true, unavailable), isNew(null, false, unavailable)]).toEqual([
+      true,
+      false,
+    ]);
+    const first = newCodeClassifier(
+      reportWith({
+        files,
+        baseline: { revision: null, kind: 'server_baseline', status: 'first_analysis' },
+      }),
+    );
+    expect(isNew(null, true, first)).toBe(false);
     expect(isNew(null, true, available, 'license')).toBe(false);
   });
 });

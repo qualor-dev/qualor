@@ -164,13 +164,20 @@ describe('known malicious packages in an analysis', () => {
     await load('npm', ['MAL-2026-1', 'bad']);
     const p = await h.project('malicious/gate');
     await p.ingestOk(report(p, [dep('good', '1.0.0', 5)]));
-    const mergeRequest = (dependencies: DependencyEntry[]) =>
+    const mergeRequest = (dependencies: DependencyEntry[], isShallow = false) =>
       p.ingestOk(
         report(p, dependencies, {
           branch: 'feature/agent',
           mergeRequest: { id: '7', targetBranch: 'main', sourceBranch: 'feature/agent' },
-          baseline: { revision: 'b'.repeat(40), kind: 'merge_base', status: 'ok' },
-          files: [lockfile([[10, 14]])],
+          ...(isShallow
+            ? {
+                baseline: { revision: null, kind: 'none', status: 'unavailable' },
+                files: [file(LOCK, { language: 'other', lines: 400, newLines: undefined })],
+              }
+            : {
+                baseline: { revision: 'b'.repeat(40), kind: 'merge_base', status: 'ok' },
+                files: [lockfile([[10, 14]])],
+              }),
         }),
       );
     const gateOf = async (id: string) =>
@@ -182,10 +189,13 @@ describe('known malicious packages in an analysis', () => {
     // A lockfile that gives no line, and one outside the repository: no reason to pass, not with
     // the next push either.
     for (const odd of [dep('bad', '1.0.0'), dep('bad', '1.0.0', 6, { path: '/tmp/lock.json' })]) {
-      for (const push of ['first', 'second']) {
-        const pushed = await mergeRequest([dep('good', '1.0.0', 5), odd]);
-        expect(await gateOf(pushed), `${odd.path} ${push}`).toBe('failed');
+      // A push without a baseline (a shallow clone), at the start or in between, changes nothing.
+      const pushes = [true, false, false, true, false];
+      const gates: unknown[] = [];
+      for (const isShallow of pushes) {
+        gates.push(await gateOf(await mergeRequest([dep('good', '1.0.0', 5), odd], isShallow)));
       }
+      expect(gates, odd.path).toEqual(['error', 'failed', 'failed', 'error', 'failed']);
       expect(await gateOf(await mergeRequest([dep('good', '1.0.0', 5)]))).toBe('passed');
     }
   });
