@@ -94,11 +94,24 @@ describe('parseMalwareRecord', () => {
     expect(parseMalwareRecord(Buffer.from('{ "id": '))).toBeNull();
   });
 
-  it('leaves out versions no registry has', () => {
-    const versions = ['1.0.0', 'x'.repeat(129), '', ...Array.from({ length: 30_000 }, () => '2')];
-    const got = parse(record({ affected: [pkg({ versions })] }))?.records[0]?.affected.versions;
-    expect(got).toEqual(['1.0.0', '2']);
-    expect(parse(record({ published: 'soon' }))?.records[0]?.publishedAt).toBeNull();
+  it('reads each version once, and an odd date as none', () => {
+    const versions = ['1.0.0', '', ...Array.from({ length: 30_000 }, () => '2')];
+    const got = parse(record({ published: 'soon', affected: [pkg({ versions })] }))?.records[0];
+    expect(got?.affected.versions).toEqual(['1.0.0', '2']);
+    expect(got?.publishedAt).toBeNull();
+  });
+
+  it('refuses a record it could only store in part, which would call malware clean', () => {
+    const start = { introduced: '1.0.0' };
+    for (const more of [
+      { versions: ['1.0.0', 'x'.repeat(257)] },
+      { versions: ['1.0.0', '1\u0000'] },
+      { versions: Array.from({ length: 20_001 }, (_, i) => `${i}`) },
+      { ranges: [{ type: 'SEMVER', events: [{ introduced: '1'.repeat(257) }] }] },
+      { ranges: [{ type: 'SEMVER', events: Array.from({ length: 1001 }, () => start) }] },
+    ]) {
+      expect(parse(record({ affected: [pkg(more)] }))).toBeNull();
+    }
   });
 });
 

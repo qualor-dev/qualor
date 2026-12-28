@@ -5,18 +5,20 @@ interface Ecosystem {
   /** The ecosystem's name in OSV's files. */
   readonly osv: string;
   readonly versions: VersionScheme;
+  /** Versions need not be SemVer here (`1.2.3.4`, `2.0.0.rc1`): Maven's order takes any. */
+  readonly freeForm?: true;
 }
 
 /** The registries whose malicious packages OSV lists, by purl type. */
 export const MALWARE_ECOSYSTEMS = {
   npm: { osv: 'npm', versions: 'semver' },
   pypi: { osv: 'PyPI', versions: 'pep440' },
-  gem: { osv: 'RubyGems', versions: 'semver' },
-  nuget: { osv: 'NuGet', versions: 'semver' },
+  gem: { osv: 'RubyGems', versions: 'semver', freeForm: true },
+  nuget: { osv: 'NuGet', versions: 'semver', freeForm: true },
   cargo: { osv: 'crates.io', versions: 'semver' },
   golang: { osv: 'Go', versions: 'go' },
   maven: { osv: 'Maven', versions: 'maven' },
-  composer: { osv: 'Packagist', versions: 'semver' },
+  composer: { osv: 'Packagist', versions: 'semver', freeForm: true },
 } as const satisfies Readonly<Record<string, Ecosystem>>;
 
 export type MalwareType = keyof typeof MALWARE_ECOSYSTEMS;

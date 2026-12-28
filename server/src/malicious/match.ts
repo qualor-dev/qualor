@@ -1,4 +1,4 @@
-import { compareVersions, sameVersion } from '@qualor/shared/fix';
+import { compareVersions } from '@qualor/shared/fix';
 import { MALWARE_ECOSYSTEMS, type MalwareType } from './ecosystems';
 
 /** The versions of a package that a record is about. */
@@ -15,9 +15,19 @@ export interface AffectedVersions {
 
 /**
  * npm puts this version in the place of a package it removed. It is empty, and old dependencies
- * still lead to it, but records list it with the versions of the malware.
+ * still lead to it, but 184 records list it with the versions of the malware (December 2026).
+ * Malware published under the same version would pass: an inventory has no checksum to tell the
+ * two apart, and npm replaces it when it removes the package.
  */
 const NPM_HOLDING_VERSION = /^0\.0\.1-security(?:\.\d+)?$/;
+
+/** -1, 0 or 1 in the order of the registry; null when the versions have none. */
+function compare(type: MalwareType, a: string, b: string): number | null {
+  const { versions, freeForm } = { freeForm: false, ...MALWARE_ECOSYSTEMS[type] };
+  const inOrder = compareVersions(versions, a, b);
+  if (inOrder !== null || !freeForm) return inOrder;
+  return compareVersions('maven', a.replace(/^v/i, ''), b.replace(/^v/i, ''));
+}
 
 /** Whether a record is about this version. A version without an order is in no bounded range. */
 export function isAffected(
@@ -26,12 +36,11 @@ export function isAffected(
   { versions, ranges }: AffectedVersions,
 ): boolean {
   if (type === 'npm' && NPM_HOLDING_VERSION.test(version)) return false;
-  const scheme = MALWARE_ECOSYSTEMS[type].versions;
-  if (version !== '' && versions.some((listed) => sameVersion(scheme, listed, version))) {
+  const compareTo = (other: string) => compare(type, version, other);
+  if (version !== '' && versions.some((listed) => listed === version || compareTo(listed) === 0)) {
     return true;
   }
   return ranges.some(({ introduced, fixed, lastAffected }) => {
-    const compareTo = (other: string) => compareVersions(scheme, version, other);
     if (introduced !== '0' && (compareTo(introduced) ?? -1) < 0) return false;
     if (fixed !== null && (compareTo(fixed) ?? 0) >= 0) return false;
     return lastAffected === null || (compareTo(lastAffected) ?? 1) <= 0;

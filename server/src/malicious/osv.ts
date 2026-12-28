@@ -18,7 +18,7 @@ export const MALWARE_ID = /^MAL-\d{4}-\d{1,9}$/;
 export const MAX_CHANGES = 2000;
 
 const MAX_NAME = 512;
-const MAX_VERSION = 128;
+const MAX_VERSION = 256;
 const MAX_VERSIONS = 20_000;
 const MAX_RANGES = 1000;
 
@@ -28,10 +28,11 @@ const TYPE_OF_ECOSYSTEM = new Map<string, MalwareType>(
   ),
 );
 
+const versionSchema = z.string().max(MAX_VERSION).refine(isStorableText);
 const eventSchema = z.object({
-  introduced: z.string().optional(),
-  fixed: z.string().optional(),
-  last_affected: z.string().optional(),
+  introduced: versionSchema.optional(),
+  fixed: versionSchema.optional(),
+  last_affected: versionSchema.optional(),
 });
 type RangeEvent = z.output<typeof eventSchema>;
 const recordSchema = z.object({
@@ -45,15 +46,12 @@ const recordSchema = z.object({
           name: z.string().min(1).max(MAX_NAME).refine(isStorableText),
           ecosystem: z.string(),
         }),
-        versions: z.array(z.string()).nullish(),
+        versions: z.array(versionSchema).nullish(),
         ranges: z.array(z.object({ type: z.string(), events: z.array(eventSchema) })).nullish(),
       }),
     )
     .nullish(),
 });
-
-const usable = (version: string) =>
-  version !== '' && version.length <= MAX_VERSION && isStorableText(version);
 
 type Range = AffectedVersions['ranges'][number];
 
@@ -66,11 +64,11 @@ function rangesOf(events: readonly RangeEvent[]): Range[] {
     open = undefined;
   };
   for (const { introduced, fixed, last_affected: lastAffected } of events) {
-    if (introduced !== undefined && usable(introduced)) {
+    if (introduced) {
       close({});
       open = introduced;
-    } else if (fixed !== undefined && usable(fixed)) close({ fixed });
-    else if (lastAffected !== undefined && usable(lastAffected)) close({ lastAffected });
+    } else if (fixed) close({ fixed });
+    else if (lastAffected) close({ lastAffected });
   }
   close({});
   return out;
@@ -83,7 +81,8 @@ function timeOf(text: string | undefined): string | null {
 
 /**
  * Reads one record of OSV's malware list: the packages it is about, none when it is withdrawn or
- * about a registry Qualor does not check. Null when it is no such record.
+ * about a registry Qualor does not check. Null when it is no such record, and when it is too large
+ * to store as a whole: a part of it would call the other versions clean.
  */
 export function parseMalwareRecord(body: Buffer): { id: string; records: MalwareRecord[] } | null {
   let json: unknown;
@@ -104,7 +103,7 @@ export function parseMalwareRecord(body: Buffer): { id: string; records: Malware
     const key = `${type}:${name}`;
     const found = byPackage.get(key) ?? { type, versions: [], ranges: [] };
     byPackage.set(key, found);
-    for (const version of entry.versions ?? []) if (usable(version)) found.versions.push(version);
+    for (const version of entry.versions ?? []) if (version !== '') found.versions.push(version);
     for (const range of entry.ranges ?? []) {
       if (range.type === 'SEMVER' || range.type === 'ECOSYSTEM') {
         for (const one of rangesOf(range.events)) found.ranges.push(one);
@@ -116,12 +115,12 @@ export function parseMalwareRecord(body: Buffer): { id: string; records: Malware
     id,
     type,
     name: key.slice(type.length + 1),
-    affected: {
-      versions: [...new Set(versions)].slice(0, MAX_VERSIONS),
-      ranges: ranges.slice(0, MAX_RANGES),
-    },
+    affected: { versions: [...new Set(versions)], ranges },
     publishedAt,
   }));
+  const isWhole = ({ affected: { versions, ranges } }: MalwareRecord) =>
+    versions.length <= MAX_VERSIONS && ranges.length <= MAX_RANGES;
+  if (!records.every(isWhole)) return null;
   return {
     id,
     records: records.filter((r) => r.affected.versions.length + r.affected.ranges.length > 0),

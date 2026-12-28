@@ -65,6 +65,11 @@ describe('isAffected', () => {
     ["Python's order", 'pypi', '1.10', range('1.9'), true],
     ["Python's equal versions", 'pypi', '1.0', listed('1.0.0'), true],
     ["Maven's order", 'maven', '1.10', range('1.9'), true],
+    ['four numbers', 'nuget', '1.2.3.4', range('1.2.3.1', { fixed: '1.2.3.5' }), true],
+    ['four numbers after the fix', 'nuget', '1.2.3.5', range('1.2.3', { fixed: '1.2.3.5' }), false],
+    ['a pre-release of a gem', 'gem', '2.0.0.rc1', range('1.0', { fixed: '2.0.0' }), true],
+    ['two numbers', 'composer', 'v1.2', range('1.0.0', { lastAffected: '1.2.0' }), true],
+    ['a branch', 'composer', 'dev-main', range('1.0.0'), false],
   ])('answers for %s', (_, type, version, affected, expected) => {
     expect(isAffected(type, version, affected)).toBe(expected);
   });
