@@ -1,0 +1,173 @@
+import { z } from 'zod';
+import { isStorableText } from '../audit/canonical';
+import { isMalwareType, MALWARE_ECOSYSTEMS, normalizedName, type MalwareType } from './ecosystems';
+import type { AffectedVersions } from './match';
+
+/** One package that a record of OSV (`MAL-…`) calls malicious. */
+export interface MalwareRecord {
+  readonly id: string;
+  readonly type: MalwareType;
+  /** Normalised, as {@link normalizedName} gives it. */
+  readonly name: string;
+  readonly affected: AffectedVersions;
+  readonly publishedAt: string | null;
+}
+
+export const MALWARE_ID = /^MAL-\d{4}-\d{1,9}$/;
+/** More changes than this are read faster from the file with all records. */
+export const MAX_CHANGES = 2000;
+
+const MAX_NAME = 512;
+const MAX_VERSION = 128;
+const MAX_VERSIONS = 20_000;
+const MAX_RANGES = 1000;
+
+const TYPE_OF_ECOSYSTEM = new Map<string, MalwareType>(
+  Object.entries(MALWARE_ECOSYSTEMS).flatMap(([type, { osv }]) =>
+    isMalwareType(type) ? [[osv, type]] : [],
+  ),
+);
+
+const eventSchema = z.object({
+  introduced: z.string().optional(),
+  fixed: z.string().optional(),
+  last_affected: z.string().optional(),
+});
+type RangeEvent = z.output<typeof eventSchema>;
+const recordSchema = z.object({
+  id: z.string().regex(MALWARE_ID),
+  published: z.string().optional().catch(undefined),
+  withdrawn: z.string().nullish(),
+  affected: z
+    .array(
+      z.object({
+        package: z.object({
+          name: z.string().min(1).max(MAX_NAME).refine(isStorableText),
+          ecosystem: z.string(),
+        }),
+        versions: z.array(z.string()).nullish(),
+        ranges: z.array(z.object({ type: z.string(), events: z.array(eventSchema) })).nullish(),
+      }),
+    )
+    .nullish(),
+});
+
+const usable = (version: string) =>
+  version !== '' && version.length <= MAX_VERSION && isStorableText(version);
+
+type Range = AffectedVersions['ranges'][number];
+
+/** The events of one range, in order: a start, and the end that follows it, if one does. */
+function rangesOf(events: readonly RangeEvent[]): Range[] {
+  const out: Range[] = [];
+  let open: string | undefined;
+  const close = (end: Partial<Range>) => {
+    if (open !== undefined) out.push({ introduced: open, fixed: null, lastAffected: null, ...end });
+    open = undefined;
+  };
+  for (const { introduced, fixed, last_affected: lastAffected } of events) {
+    if (introduced !== undefined && usable(introduced)) {
+      close({});
+      open = introduced;
+    } else if (fixed !== undefined && usable(fixed)) close({ fixed });
+    else if (lastAffected !== undefined && usable(lastAffected)) close({ lastAffected });
+  }
+  close({});
+  return out;
+}
+
+function timeOf(text: string | undefined): string | null {
+  const time = text === undefined ? Number.NaN : Date.parse(text);
+  return Number.isNaN(time) ? null : new Date(time).toISOString();
+}
+
+/**
+ * Reads one record of OSV's malware list: the packages it is about, none when it is withdrawn or
+ * about a registry Qualor does not check. Null when it is no such record.
+ */
+export function parseMalwareRecord(body: Buffer): { id: string; records: MalwareRecord[] } | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(body.toString('utf8'));
+  } catch {
+    return null;
+  }
+  const { data } = recordSchema.safeParse(json);
+  if (data === undefined) return null;
+  const { id, affected } = data;
+  if (data.withdrawn) return { id, records: [] };
+  const byPackage = new Map<string, { type: MalwareType; versions: string[]; ranges: Range[] }>();
+  for (const entry of affected ?? []) {
+    const type = TYPE_OF_ECOSYSTEM.get(entry.package.ecosystem);
+    if (type === undefined) continue;
+    const name = normalizedName(type, entry.package.name);
+    const key = `${type}:${name}`;
+    const found = byPackage.get(key) ?? { type, versions: [], ranges: [] };
+    byPackage.set(key, found);
+    for (const version of entry.versions ?? []) if (usable(version)) found.versions.push(version);
+    for (const range of entry.ranges ?? []) {
+      if (range.type === 'SEMVER' || range.type === 'ECOSYSTEM') {
+        for (const one of rangesOf(range.events)) found.ranges.push(one);
+      }
+    }
+  }
+  const publishedAt = timeOf(data.published);
+  const records = [...byPackage].map(([key, { type, versions, ranges }]) => ({
+    id,
+    type,
+    name: key.slice(type.length + 1),
+    affected: {
+      versions: [...new Set(versions)].slice(0, MAX_VERSIONS),
+      ranges: ranges.slice(0, MAX_RANGES),
+    },
+    publishedAt,
+  }));
+  return {
+    id,
+    records: records.filter((r) => r.affected.versions.length + r.affected.ranges.length > 0),
+  };
+}
+
+const CHANGE = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z,([A-Za-z0-9:._-]{1,100})$/;
+
+/** A time of the list as text that sorts: OSV writes up to nine digits after the second, or none. */
+function sortable(seconds: string, fraction = ''): string {
+  return `${seconds}.${fraction.padEnd(9, '0')}`;
+}
+
+/**
+ * The malware records that changed since `cursor`, from OSV's `modified_id.csv` (the newest first)
+ * or its first part (`complete: false`). `reload`: read the file with all records instead, as the
+ * changes go back further than this part, or are too many. `invalid`: not such a file.
+ */
+export function changesSince(
+  csv: string,
+  cursor: string | null,
+  complete: boolean,
+): { ids: string[]; cursor: string } | 'reload' | 'invalid' {
+  const lines = csv.split('\n');
+  const last = lines.pop();
+  if (complete && last !== undefined && last !== '') lines.push(last);
+  const since = cursor === null ? null : /^([^.Z]+)(?:\.(\d{1,9}))?Z$/.exec(cursor);
+  const from = since?.[1] === undefined ? null : sortable(since[1], since[2]);
+  const ids = new Set<string>();
+  let newest: string | undefined;
+  let before: string | undefined;
+  let reached = complete;
+  for (const line of lines) {
+    const [, seconds, fraction, id] = CHANGE.exec(line) ?? [];
+    if (seconds === undefined || id === undefined) return 'invalid';
+    const time = sortable(seconds, fraction);
+    if (before !== undefined && time > before) return 'invalid';
+    before = time;
+    newest ??= line.slice(0, line.indexOf(','));
+    if (from !== null && time < from) {
+      reached = true;
+      continue; // the order of the rest still tells whether this is the right file
+    }
+    if (MALWARE_ID.test(id)) ids.add(id);
+  }
+  if (newest === undefined) return 'invalid';
+  if (from === null || !reached || ids.size > MAX_CHANGES) return 'reload';
+  return { ids: [...ids], cursor: newest };
+}
