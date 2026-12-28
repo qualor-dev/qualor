@@ -113,9 +113,6 @@ const RULE = {
   id: FORBIDDEN_DEPENDENCY,
   name: 'ForbiddenDependency',
   shortDescription: { text: 'A layer should depend only on the layers its rule allows' },
-  fullDescription: {
-    text: 'The `architecture` section of `qualor.yml` names the layers of the project and which layers each of them may depend on. This import crosses a boundary that its rule does not open. Move the code to the layer it belongs to, or put an interface into a layer that is allowed and let the other layer implement it. If the dependency is meant to exist, change the rule in `qualor.yml`.',
-  },
   helpUri: HELP_URI,
   defaultConfiguration: { level: 'warning' },
 };

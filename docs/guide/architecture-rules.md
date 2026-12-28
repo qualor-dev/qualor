@@ -98,5 +98,9 @@ that are still open stay open.
   same Java package or of an enclosing C# namespace, which need no import.
 - JavaScript aliases are read from `tsconfig.json` and `jsconfig.json` only, not from Vite or webpack
   settings. `imports` (`#name`) of `package.json` are not read.
+- A C# import of a `System` or `Microsoft` namespace always means the platform, also when the
+  project declares extension methods in it.
+- A Python folder without `__init__.py` counts only through the modules in it, so
+  `from kafka import KafkaConsumer` is the library even next to a folder `kafka/`.
 - Files over 1 MiB are not read.
 - The rules cover one project. The editor extensions do not show these issues as you type.

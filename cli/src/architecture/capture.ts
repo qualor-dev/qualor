@@ -70,7 +70,12 @@ export async function architectureCapture(
 
 function parseImports(file: ScopeFile, parsers: Parsers): ImportRef[] {
   if (file.grammar === null || file.size > MAX_ANALYZED_BYTES) return [];
-  const { text } = readSource(file.absPath);
+  let text: string | null;
+  try {
+    ({ text } = readSource(file.absPath));
+  } catch {
+    return []; // gone or locked since the changes were listed
+  }
   const tree = text === null ? null : parsers.parse(file.grammar, text, DEFAULT_PARSE_TIMEOUT_MS);
   if (tree === null) return [];
   try {
