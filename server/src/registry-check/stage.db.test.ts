@@ -112,6 +112,15 @@ describe('new and unknown packages in an analysis', () => {
     expect(row.warnings).toEqual([]);
   });
 
+  it('names the popular package that a name may be a slip of', async () => {
+    know({ lodahs: 'not_found', crossenv: daysAgo(3) });
+    await ingest([dep('lodahs', 3), dep('crossenv', 5)]);
+    expect((await open()).map((message) => message.split('. ').at(-1))).toEqual([
+      'Did you mean cross-env?',
+      'Did you mean lodash?',
+    ]);
+  });
+
   it('is new code in the merge request that adds the package', async () => {
     know({});
     await ingest([]);

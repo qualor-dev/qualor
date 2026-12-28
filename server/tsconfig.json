@@ -1,6 +1,6 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "outDir": "../node_modules/.cache/tsc/server", "rootDir": "." },
-  "include": ["src", "test", "scripts", "drizzle.config.ts"],
+  "include": ["src", "src/registry-check/popular.json", "test", "scripts", "drizzle.config.ts"],
   "references": [{ "path": "../packages/shared" }, { "path": "../cli" }]
 }

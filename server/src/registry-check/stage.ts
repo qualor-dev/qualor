@@ -11,6 +11,7 @@ import { NEW_PACKAGES_ENGINE } from '../rules/server-engines';
 import { ensureServerRules, type ServerRule } from '../rules/server-rules';
 import { factKey, lookedUp, type PackageFacts } from './lookup';
 import { REGISTRIES } from './registries';
+import { similarPopular } from './similar';
 
 const NOT_FOUND: ServerRule = {
   id: 'not-found',
@@ -52,13 +53,15 @@ function judged(ctx: IngestionContext, facts: Extract<PackageFacts, { enabled: t
     if (seen.has(key)) return [];
     seen.add(key);
     const one = { entry, identity: entry.name };
+    const similar = similarPopular(name.type, name.name);
+    const hint = similar === null ? '' : ` Did you mean ${similar}?`;
     if (first === 'not_found') {
-      const message = `${entry.name} is not in ${REGISTRIES[name.type].label}. If the name is a mistake, fix it: anyone can register it. If the package is private, ask an administrator to exclude it from the registry check.`;
+      const message = `${entry.name} is not in ${REGISTRIES[name.type].label}. If the name is a mistake, fix it: anyone can register it. If the package is private, ask an administrator to exclude it from the registry check.${hint}`;
       return [{ ...one, ruleId: 'not-found', message }];
     }
     if (facts.at.getTime() - first.getTime() >= RECENT_DAYS * DAY_MS) return [];
     const day = first.toISOString().slice(0, 10);
-    const message = `${entry.name} was first published on ${day}. Few people have looked at a package this new: check that it is the one you meant.`;
+    const message = `${entry.name} was first published on ${day}. Few people have looked at a package this new: check that it is the one you meant.${hint}`;
     return [{ ...one, ruleId: 'recent', message }];
   });
 }
