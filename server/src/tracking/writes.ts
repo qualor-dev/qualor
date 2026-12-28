@@ -51,6 +51,7 @@ export async function loadCandidates(tx: Executor, branchId: string): Promise<Ca
       status: issues.status,
       severity: issues.severity,
       severityOverridden: issues.severityOverridden,
+      inNewCode: issues.inNewCode,
       duplicateOfIssueId: issues.duplicateOfIssueId,
       // Only meaningful (non-null) when status = 'closed': the status this issue had right
       // before the system closed it, so a re-detected wont_fix/false_positive can be restored

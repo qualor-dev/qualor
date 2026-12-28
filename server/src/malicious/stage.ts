@@ -6,14 +6,14 @@ import {
   sortedInventory,
   type FlaggedPackage,
 } from '../dependencies/findings';
-import type { IngestionStage } from '../ingest/process';
+import type { IngestionContext, IngestionStage } from '../ingest/process';
 import { requireState } from '../ingest/state';
 import { MALICIOUS_ENGINE } from '../rules/server-engines';
 import { ensureServerRules, type ServerRule } from '../rules/server-rules';
 import { readVulndbSettings, type VulndbSettings } from '../vulndb/settings';
-import { malwareTypeOf, type MalwareType } from './ecosystems';
+import { MALWARE_ECOSYSTEMS, malwareTypeOf, type MalwareType } from './ecosystems';
 import { requestMissingEcosystems } from './request';
-import { readMaliciousState } from './state';
+import { MALWARE_TYPES, readMaliciousState, type MaliciousState } from './state';
 import { findMalicious, packageKey } from './store';
 
 const KNOWN: ServerRule = {
@@ -32,8 +32,33 @@ export function isMalwareChecked(settings: VulndbSettings): boolean {
   return settings.enabled && settings.maliciousPackages.enabled;
 }
 
+/** The analysis warning for packages of ecosystems whose list is not loaded. */
+export const MALICIOUS_PACKAGES_NOT_CHECKED = 'MALICIOUS_PACKAGES_NOT_CHECKED';
+
 /** The page about a record. */
 export const malwareUrl = (id: string): string => `https://osv.dev/vulnerability/${id}`;
+
+/** An administrator who uploads the data and never uploaded a list does not use it. */
+const isAnyLoaded = (state: MaliciousState): boolean =>
+  MALWARE_TYPES.some((type) => state[type].loadedAt !== null);
+
+function warnUnchecked(ctx: IngestionContext, unchecked: readonly { type: MalwareType }[]): void {
+  const count = unchecked.length;
+  const names = MALWARE_TYPES.filter((type) => unchecked.some((one) => one.type === type)).map(
+    (type) => MALWARE_ECOSYSTEMS[type].osv,
+  );
+  const what = count === 1 ? '1 package was' : `${count} packages were`;
+  const last = names.pop() ?? '';
+  const lists =
+    names.length === 0
+      ? `the list of ${last} is`
+      : `the lists of ${names.join(', ')} and ${last} are`;
+  ctx.warnings.push({
+    code: MALICIOUS_PACKAGES_NOT_CHECKED,
+    message: `${what} not checked for known malware: ${lists} not loaded yet`,
+    count,
+  });
+}
 
 /**
  * Makes an issue of engine `malicious-packages` for each package of the report's inventory that is
@@ -41,14 +66,16 @@ export const malwareUrl = (id: string): string => `https://osv.dev/vulnerability
  *
  * Tracking is told that the engine ran, which closes the issues not found again, only when the
  * answer is about the whole inventory: nothing of it was cut, and the list of every ecosystem in
- * it is loaded. Otherwise, and while the list is switched off, open issues stay as they are.
+ * it is loaded. Otherwise, and while the list is switched off, open issues stay as they are; the
+ * analysis warns of packages whose list is not loaded.
  */
 export const maliciousPackagesStage: IngestionStage = {
   name: 'malicious-packages',
   async run(ctx) {
     requireState(ctx.state, 'findings');
     const inventory = inventoryOf(ctx.report);
-    if (inventory === null || !isMalwareChecked(await readVulndbSettings(ctx.tx))) return;
+    const settings = await readVulndbSettings(ctx.tx);
+    if (inventory === null || !isMalwareChecked(settings)) return;
     const packages = sortedInventory(inventory).flatMap((entry) => {
       const type = malwareTypeOf(entry.ecosystem);
       return type === null ? [] : [{ type, name: entry.name, version: entry.version, entry }];
@@ -63,10 +90,12 @@ export const maliciousPackagesStage: IngestionStage = {
       const message = `${what} is a known malicious package (${id}). Remove it, and treat the machines that installed it as compromised. Details: ${malwareUrl(id)}`;
       return [{ entry: one.entry, rule, message }];
     });
-    const findings = addPackageFindings(ctx, flagged, 'known malicious dependencies');
+    const findings = addPackageFindings(ctx, flagged);
     const state = await readMaliciousState(ctx.tx);
-    const isComplete =
-      !isInventoryCut(ctx.report) && packages.every(({ type }) => state[type].loadedAt !== null);
+    const unchecked = packages.filter(({ type }) => state[type].loadedAt === null);
+    const isUsed = settings.source.kind !== 'upload' || isAnyLoaded(state);
+    if (unchecked.length > 0 && isUsed) warnUnchecked(ctx, unchecked);
+    const isComplete = !isInventoryCut(ctx.report) && unchecked.length === 0;
     if (isComplete) serverEngineRan(ctx, MALICIOUS_ENGINE);
     ctx.logger.debug(
       { analysisId: ctx.analysisId, packages: packages.length, findings, isComplete },

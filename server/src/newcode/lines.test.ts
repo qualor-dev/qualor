@@ -99,4 +99,23 @@ describe('issueInNewCode', () => {
     expect(issueInNewCode(available, 'eslint', null, null, false)).toBe(false);
     expect(issueInNewCode(available, 'eslint', null, null, true)).toBe(true);
   });
+
+  it('a malicious package without a line stays in new code once it was, so no later push passes the gate', () => {
+    const files = [file('package-lock.json', { newLines: [[5, 6]] })];
+    const available = newCodeClassifier(reportWith({ files }));
+    const unavailable = newCodeClassifier(
+      reportWith({ files, baseline: { revision: null, kind: 'none', status: 'unavailable' } }),
+    );
+    const isNew = (
+      line: number | null,
+      wasNew: boolean,
+      classifier = available,
+      engine = 'malicious-packages',
+    ) => issueInNewCode(classifier, engine, 'package-lock.json', line, false, wasNew);
+    expect([isNew(null, true), isNew(null, false)]).toEqual([true, false]);
+    // With a line, the line decides.
+    expect([isNew(5, false), isNew(4, true)]).toEqual([true, false]);
+    expect(isNew(null, true, unavailable)).toBe(false);
+    expect(isNew(null, true, available, 'license')).toBe(false);
+  });
 });

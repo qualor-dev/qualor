@@ -100,6 +100,7 @@ export async function loadReferenceIssues(
     severity: r.severity as Severity,
     // Only closed issues have a pre-close status, and closed ones are never inherited.
     preCloseStatus: null,
+    inNewCode: false,
   }));
 }
 

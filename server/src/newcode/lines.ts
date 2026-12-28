@@ -1,4 +1,5 @@
 import { GUARD_ENGINE, type Report, type ReportFile } from '@qualor/shared';
+import { MALICIOUS_ENGINE } from '../rules/server-engines';
 
 /** `files[].newLines` of report-format.md §6. */
 export type NewLines = ReportFile['newLines'];
@@ -73,8 +74,9 @@ export function newCodeClassifier(report: Report): NewCodeClassifier {
 /**
  * `in_new_code` of an issue of `engineId`. A test protection (`guard`) issue describes the
  * change itself — a deleted file has no line and a removed test no line in new code — so it is in
- * new code whenever the baseline is available; every other engine follows
- * {@link NewCodeClassifier.inNewCode}.
+ * new code whenever the baseline is available. A malicious package whose lockfile gives no line is
+ * in new code when it was first seen on this branch (`wasNew`), and stays so: the next push must
+ * not pass the gate with it. Every other engine follows {@link NewCodeClassifier.inNewCode}.
  */
 export function issueInNewCode(
   classifier: NewCodeClassifier,
@@ -82,8 +84,9 @@ export function issueInNewCode(
   path: string | null,
   line: number | null,
   firstSeenNow: boolean,
+  wasNew = firstSeenNow,
 ): boolean {
-  return engineId === GUARD_ENGINE
-    ? classifier.available
-    : classifier.inNewCode(path, line, firstSeenNow);
+  if (engineId === GUARD_ENGINE) return classifier.available;
+  if (engineId === MALICIOUS_ENGINE && line === null) return classifier.available && wasNew;
+  return classifier.inNewCode(path, line, firstSeenNow);
 }

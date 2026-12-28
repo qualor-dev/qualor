@@ -179,6 +179,30 @@ describe('known malicious packages in an analysis', () => {
     expect(await found(p, 'merge_request')).toMatchObject([{ status: 'open', inNewCode: true }]);
     expect(await gateOf(id)).toBe('failed');
     expect(await gateOf(await mergeRequest([dep('good', '1.0.0', 5)]))).toBe('passed');
+    // A lockfile that gives no line, and one outside the repository: no reason to pass, not with
+    // the next push either.
+    for (const odd of [dep('bad', '1.0.0'), dep('bad', '1.0.0', 6, { path: '/tmp/lock.json' })]) {
+      for (const push of ['first', 'second']) {
+        const pushed = await mergeRequest([dep('good', '1.0.0', 5), odd]);
+        expect(await gateOf(pushed), `${odd.path} ${push}`).toBe('failed');
+      }
+      expect(await gateOf(await mergeRequest([dep('good', '1.0.0', 5)]))).toBe('passed');
+    }
+  });
+
+  it('does not blame a merge request for a package of the target branch', async () => {
+    await load('npm', ['MAL-2026-1', 'bad']);
+    const p = await h.project('malicious/target');
+    await p.ingestOk(report(p, [dep('bad', '1.0.0')]));
+    await p.ingestOk(
+      report(p, [dep('bad', '1.0.0')], {
+        branch: 'feature/other',
+        mergeRequest: { id: '8', targetBranch: 'main', sourceBranch: 'feature/other' },
+        baseline: { revision: 'b'.repeat(40), kind: 'merge_base', status: 'ok' },
+        files: [lockfile([[10, 14]])],
+      }),
+    );
+    expect(await found(p, 'merge_request')).toMatchObject([{ status: 'open', inNewCode: false }]);
   });
 
   it('closes the issue when the package leaves, and only when it could tell', async () => {
@@ -272,17 +296,44 @@ describe('known malicious packages in an analysis', () => {
     ]);
   });
 
-  it('says how many malicious packages have no place in the repository', async () => {
+  it('says which packages it could not check', async () => {
     await load('npm', ['MAL-2026-1', 'bad']);
-    const p = await h.project('malicious/unplaced');
-    const id = await p.ingestOk(report(p, [dep('bad', '1.0.0', 6, { path: '/tmp/lock.json' })]));
-    const [row] = await h.ctx.db.select().from(analyses).where(eq(analyses.id, id));
-    expect(row?.warnings).toContainEqual({
-      code: 'DEPENDENCY_PATHS_INVALID',
+    const p = await h.project('malicious/unchecked');
+    const warningsOf = async (dependencies: DependencyEntry[]) => {
+      const id = await p.ingestOk(report(p, dependencies));
+      const [row] = await h.ctx.db.select().from(analyses).where(eq(analyses.id, id));
+      return row?.warnings;
+    };
+    const python = (name: string) => dep(name, '2.0.0', 3, { ecosystem: 'pip' });
+    const crate = dep('serde', '1.0.0', 4, { ecosystem: 'cargo' });
+    expect(await warningsOf([dep('good', '1.0.0', 5)])).toEqual([]);
+    const unchecked = {
+      code: 'MALICIOUS_PACKAGES_NOT_CHECKED',
       message:
-        '1 known malicious dependencies were left out: their lockfile path is not a repository path',
-      count: 1,
-    });
+        '3 packages were not checked for known malware: the lists of PyPI and crates.io are not loaded yet',
+      count: 3,
+    };
+    expect(await warningsOf([python('a'), python('b'), crate])).toEqual([unchecked]);
+    expect(await warningsOf([crate])).toEqual([
+      {
+        ...unchecked,
+        message:
+          '1 package was not checked for known malware: the list of crates.io is not loaded yet',
+        count: 1,
+      },
+    ]);
+    // An administrator who uploads the data and never uploaded a list does not use it.
+    await settings({ source: { kind: 'upload' } });
+    expect(await warningsOf([crate])).toEqual(
+      [unchecked].map((w) => ({
+        ...w,
+        count: 1,
+        message:
+          '1 package was not checked for known malware: the list of crates.io is not loaded yet',
+      })),
+    );
+    await h.ctx.db.delete(instanceSettings).where(eq(instanceSettings.key, MALICIOUS_STATE_KEY));
+    expect(await warningsOf([crate])).toEqual([]);
   });
 
   it('asks for the list of an ecosystem that no analysis had before', async () => {

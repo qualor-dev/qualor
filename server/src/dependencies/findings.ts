@@ -87,10 +87,10 @@ function locationOf(entry: DependencyRowInput): IngestedFinding['location'] {
   }
 }
 
-/** The finding on one package: in its lockfile, never file-less. */
+/** The finding on one package, in its lockfile; `location` null: file-less. */
 function packageFinding(
   { entry, rule, message }: FlaggedPackage,
-  location: NonNullable<IngestedFinding['location']>,
+  location: IngestedFinding['location'],
 ): IngestedFinding {
   // The package's identity, as Trivy's findings use it (sarif/normalize.ts): stable when the
   // lockfile is re-ordered or the entry moves; a version bump is another package.
@@ -108,25 +108,28 @@ function packageFinding(
 
 /**
  * Adds a finding for each flagged package to those of the rules stage, before tracking, so they
- * become ordinary issues; answers how many. A package without a repository path is left out, as a
- * file-less finding first seen now would count as new code; the analysis then warns, and `what`
- * names those packages.
+ * become ordinary issues; answers how many.
+ *
+ * `leftOut`: a package whose lockfile path is not a repository path is left out, as a file-less
+ * finding first seen now would count as new code; the analysis then warns, and the text names
+ * those packages. Without it, such a package gets a file-less finding.
  */
 export function addPackageFindings(
   ctx: IngestionContext,
   flagged: readonly FlaggedPackage[],
-  what: string,
+  leftOut?: string,
 ): number {
   const before = requireState(ctx.state, 'findings');
   const made = flagged.flatMap((one) => {
     const location = locationOf(one.entry);
-    return location === null ? [] : [{ rule: one.rule, finding: packageFinding(one, location) }];
+    if (location === null && leftOut !== undefined) return [];
+    return [{ rule: one.rule, finding: packageFinding(one, location) }];
   });
   const unplaced = flagged.length - made.length;
   if (unplaced > 0) {
     ctx.warnings.push({
       code: DEPENDENCY_PATHS_INVALID,
-      message: `${unplaced} ${what} were left out: their lockfile path is not a repository path`,
+      message: `${unplaced} ${leftOut} were left out: their lockfile path is not a repository path`,
       count: unplaced,
     });
   }
