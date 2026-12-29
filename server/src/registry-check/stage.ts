@@ -1,5 +1,6 @@
 import {
   addPackageFindings,
+  entryKey,
   inventoryOf,
   isInventoryCut,
   serverEngineRan,
@@ -13,6 +14,7 @@ import { factKey, lookedUp, type PackageFacts } from './lookup';
 import { REGISTRIES } from './registries';
 import { similarPopular } from './similar';
 
+const HELP_URI = 'https://qualor.dev/docs/new-packages#new-packages';
 const NOT_FOUND: ServerRule = {
   id: 'not-found',
   name: 'Package the public registry does not have',
@@ -22,6 +24,7 @@ const NOT_FOUND: ServerRule = {
   quality: 'security',
   kind: 'issue',
   cwe: [1357], // reliance on insufficiently trustworthy component
+  helpUri: HELP_URI,
 };
 const RECENT: ServerRule = {
   id: 'recent',
@@ -32,6 +35,7 @@ const RECENT: ServerRule = {
   quality: 'security',
   kind: 'issue',
   cwe: [1357],
+  helpUri: HELP_URI,
 };
 const RECENT_DAYS = 30;
 const DAY_MS = 24 * 60 * 60_000;
@@ -44,14 +48,19 @@ const NAMES_IN_WARNING = 3;
 
 type Judged = Omit<FlaggedPackage, 'rule'> & { ruleId: 'not-found' | 'recent' };
 
-/** The packages the registries do not have, or have only had for days; one for each name and file. */
+/**
+ * The packages the registries do not have, or have only had for days; one for each name and file.
+ * Not the known malicious ones: a registry removes malware, so its name is often unknown, and the
+ * advice for an unknown name would be wrong for it.
+ */
 function judged(ctx: IngestionContext, facts: Extract<PackageFacts, { enabled: true }>): Judged[] {
   const seen = new Set<string>();
+  const malicious = ctx.state.maliciousEntries;
   return sortedInventory(inventoryOf(ctx.report) ?? []).flatMap((entry): Judged[] => {
     // An excluded name was not asked for, so there is no answer for it.
     const name = lookedUp(entry, () => false);
     const first = name === null ? undefined : facts.byKey.get(factKey(name.type, name.name));
-    if (name === null || first === undefined) return [];
+    if (name === null || first === undefined || malicious?.has(entryKey(entry))) return [];
     const key = JSON.stringify([entry.path, name]);
     if (seen.has(key)) return [];
     seen.add(key);

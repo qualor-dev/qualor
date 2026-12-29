@@ -160,6 +160,17 @@ describe('known malicious packages in an analysis', () => {
     expect(rule).toMatchObject({ origin: 'builtin', defaultSeverity: 'blocker', cwe: [506] });
   });
 
+  it('links its rule to the guide', async () => {
+    await load('npm', ['MAL-2026-1', 'bad']);
+    const p = await h.project('malicious/link');
+    await p.ingestOk(report(p, [dep('bad', '1.0.0', 3)]));
+    const links = await h.ctx.db
+      .select({ helpUri: rules.helpUri })
+      .from(rules)
+      .where(eq(rules.engineId, 'malicious-packages'));
+    expect(links).toEqual([{ helpUri: 'https://qualor.dev/docs/new-packages#malicious-packages' }]);
+  });
+
   it('fails the quality gate of the merge request that adds the package', async () => {
     await load('npm', ['MAL-2026-1', 'bad']);
     const p = await h.project('malicious/gate');

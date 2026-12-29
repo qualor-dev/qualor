@@ -3,7 +3,16 @@ import { and, asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createIngestHarness, type IngestHarness, type IngestProject } from '../../test/ingest';
 import { engine, file, reportWith, type ReportParts } from '../../test/reports';
-import { analyses, branches, issues, rules } from '../db/schema';
+import {
+  analyses,
+  branches,
+  instanceSettings,
+  issues,
+  maliciousPackages,
+  rules,
+} from '../db/schema';
+import { MALICIOUS_STATE_KEY, updateMaliciousState } from '../malicious/state';
+import { replaceEcosystem } from '../malicious/store';
 import { LONG_AGO } from './client';
 import { factKey, type PackageFacts } from './lookup';
 
@@ -74,6 +83,16 @@ describe('new and unknown packages in an analysis', () => {
       .innerJoin(branches, eq(branches.id, issues.branchId))
       .where(and(eq(issues.projectId, p.id), eq(branches.kind, kind)))
       .orderBy(asc(issues.message));
+  /** Puts one version of an npm package on the list of malicious packages. */
+  const listAsMalware = async (name: string, version: string) => {
+    async function* records() {
+      await Promise.resolve();
+      const affected = { versions: [version], ranges: [] };
+      yield { id: 'MAL-2026-7', type: 'npm' as const, name, affected, publishedAt: null };
+    }
+    await h.ctx.db.transaction((tx) => replaceEcosystem(tx, 'npm', records()));
+    await updateMaliciousState(h.ctx.db, 'npm', (s) => ({ ...s, loadedAt: NOW.toISOString() }));
+  };
   const open = async () => (await found()).filter((i) => i.status === 'open').map((i) => i.message);
 
   beforeAll(async () => {
@@ -123,6 +142,47 @@ describe('new and unknown packages in an analysis', () => {
     expect((await open()).map((message) => message.split('. ').at(-1))).toEqual([
       'Did you mean cross-env?',
       'Did you mean lodash?',
+    ]);
+  });
+
+  it('leaves a known malicious package to the check for malware', async () => {
+    try {
+      // A registry removes malware, so its name is unknown by then: one issue says what to do.
+      know({ stealer: 'not_found', dropper: daysAgo(2) });
+      await ingest([dep('stealer', 3), dep('dropper', 5)]);
+      expect((await open()).map((message) => message.split(' ').slice(0, 3).join(' '))).toEqual([
+        'dropper was first',
+        'stealer is not',
+      ]);
+      await listAsMalware('stealer', '1.0.0');
+      await ingest([dep('stealer', 3), dep('dropper', 5)]);
+      expect((await open()).map((message) => message.split('. ')[0])).toEqual([
+        'dropper was first published on 2026-12-26',
+        'stealer 1.0.0 is a known malicious package (MAL-2026-7)',
+      ]);
+      await listAsMalware('dropper', '1.0.0');
+      await ingest([dep('stealer', 3, { version: '2.0.0' }), dep('dropper', 5)]);
+      expect((await open()).map((message) => message.split('. ')[0])).toEqual([
+        'dropper 1.0.0 is a known malicious package (MAL-2026-7)',
+        // Another version than the listed one: only its registry has something to say about it.
+        'stealer is not in the public npm registry',
+      ]);
+    } finally {
+      await h.ctx.db.delete(maliciousPackages);
+      await h.ctx.db.delete(instanceSettings).where(eq(instanceSettings.key, MALICIOUS_STATE_KEY));
+    }
+  });
+
+  it('links its rules to the guide', async () => {
+    know({ 'made-up': 'not_found' });
+    await ingest([dep('made-up', 3)]);
+    const links = await h.ctx.db
+      .select({ helpUri: rules.helpUri })
+      .from(rules)
+      .where(eq(rules.engineId, 'new-packages'));
+    expect(links).toEqual([
+      { helpUri: 'https://qualor.dev/docs/new-packages#new-packages' },
+      { helpUri: 'https://qualor.dev/docs/new-packages#new-packages' },
     ]);
   });
 

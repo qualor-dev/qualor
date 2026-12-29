@@ -20,7 +20,7 @@ comment, counts as a security issue, and fails a quality gate that allows no new
 | Rule | Severity | Example message |
 |---|---|---|
 | `malicious-packages:known` | blocker | chalk 5.6.1 is a known malicious package (MAL-2025-46969). Remove it, and treat the machines that installed it as compromised. Details: https://osv.dev/vulnerability/MAL-2025-46969 |
-| `new-packages:not-found` | high | expresss is not in the public npm registry. If the name is a mistake, fix it: anyone can register it. If the package is private, ask an administrator to exclude it from the registry check. Did you mean express? |
+| `new-packages:not-found` | high | ex-press is not in the public npm registry. If the name is a mistake, fix it: anyone can register it. If the package is private, ask an administrator to exclude it from the registry check. Did you mean express? |
 | `new-packages:recent` | medium | fresh-kit was first published on 2026-12-25. Few people have looked at a package this new: check that it is the one you meant. |
 
 "Did you mean …?" is a hint. It appears when the name is one letter away from a much used npm or
@@ -133,6 +133,9 @@ unknown to the public registry. Exclude it. `api.deps.dev` may also not know a p
 published a few hours ago; the check asks again after a day.
 
 This check has its own switch: it runs also while **Vulnerability monitoring** is off.
+
+A known malicious package gets only the issue `malicious-packages:known`, although its registry has
+often removed it by then.
 
 An issue closes with the next analysis when the package is known, is 30 days old, is removed, or is
 excluded. Switching the check off closes all of its issues in the same way.

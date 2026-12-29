@@ -1,5 +1,6 @@
 import {
   addPackageFindings,
+  entryKey,
   inventoryOf,
   isInventoryCut,
   serverEngineRan,
@@ -27,6 +28,7 @@ const KNOWN: ServerRule = {
   quality: 'security',
   kind: 'issue',
   cwe: [506], // embedded malicious code
+  helpUri: 'https://qualor.dev/docs/new-packages#malicious-packages',
 };
 
 /** The analysis warning for packages of ecosystems whose list is not loaded. */
@@ -85,6 +87,7 @@ export const maliciousPackagesStage: IngestionStage = {
       return [{ entry: one.entry, rule, message }];
     });
     const findings = addPackageFindings(ctx, flagged);
+    ctx.state.maliciousEntries = new Set(flagged.map(({ entry }) => entryKey(entry)));
     const state = await readMaliciousState(ctx.tx);
     const unchecked = packages.filter(({ type }) => state[type].loadedAt === null);
     const isUsed = settings.source.kind !== 'upload' || isAnyLoaded(state);

@@ -15,6 +15,8 @@ export interface ServerRule {
   quality: Quality;
   kind: IssueKind;
   cwe?: readonly number[];
+  /** The page of the guide that says what to do. */
+  helpUri?: string;
 }
 
 /**
@@ -40,6 +42,7 @@ export async function ensureServerRules(
     quality: r.quality,
     kind: r.kind,
     cwe: [...(r.cwe ?? [])],
+    helpUri: r.helpUri ?? null,
     origin: 'builtin' as const,
   }));
   await tx
@@ -51,7 +54,6 @@ export async function ensureServerRules(
       .update(rules)
       .set({
         ...row,
-        helpUri: null,
         languages: [],
         tags: [],
         status: 'ready',

@@ -23,6 +23,10 @@ export const DEPENDENCY_PATHS_INVALID = 'DEPENDENCY_PATHS_INVALID';
 /** The CLI's warning for an inventory cut at the report's bound (cli/src/scan/dependencies.ts). */
 const DEPENDENCIES_TRUNCATED = 'DEPENDENCIES_TRUNCATED';
 
+/** What tells one entry of an inventory from the others. */
+export const entryKey = ({ path, ecosystem, name, version }: DependencyRowInput): string =>
+  JSON.stringify([path, ecosystem, name, version]);
+
 /** A package of the inventory that a server engine makes an issue of. */
 export interface FlaggedPackage {
   entry: DependencyRowInput;

@@ -71,6 +71,11 @@ export interface IngestionState {
    * report's whole inventory, so tracking may close its issues that were not found again. A report's own entry for one of them never counts.
    */
   serverOkEngines?: readonly string[];
+  /**
+   * Set by the malicious packages stage: the inventory entries it made an issue of
+   * (dependencies/findings.ts `entryKey`).
+   */
+  maliciousEntries?: ReadonlySet<string>;
   /** Set by the measures stage. */
   measures?: MeasureValues;
   /** Set by the gate stage. The hook later stages (webhooks, server step 13) read. */
