@@ -130,7 +130,7 @@ unknown.
 
 A package from a private registry, or from a Maven repository other than the public ones, is
 unknown to the public registry. Exclude it. `api.deps.dev` may also not know a package yet that was
-published a few hours ago; the check asks again after a day.
+published in the last 12 hours; the check asks again after a day.
 
 This check has its own switch: it runs also while **Vulnerability monitoring** is off.
 
