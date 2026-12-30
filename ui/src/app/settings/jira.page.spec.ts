@@ -80,10 +80,12 @@ describe('SettingsPage: Jira (0.16 §6.1)', () => {
     return [...root.querySelectorAll('nav a')].map((a) => a.textContent?.trim());
   }
 
-  it('lists Jira for org.jira.manage only, after Azure DevOps', async () => {
+  it('lists Jira for org.jira.manage only, after every SCM provider', async () => {
     const admin = await labels(true);
     expect(admin).toContain('Jira');
-    expect(admin.indexOf('Jira')).toBe(admin.indexOf('Azure DevOps') + 1);
+    for (const provider of ['GitHub', 'GitLab', 'Azure DevOps', 'Forgejo']) {
+      expect(admin.indexOf('Jira')).toBeGreaterThan(admin.indexOf(provider));
+    }
     TestBed.resetTestingModule();
     expect(await labels(false)).not.toContain('Jira');
   });

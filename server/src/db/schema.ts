@@ -293,7 +293,7 @@ export const scmConnections = pgTable(
     ciSetupAllowed: boolean('ci_setup_allowed').notNull().default(false),
     /** Fix MRs (migration 0033): whether Qualor may open fix merge requests; an org admin sets it. */
     fixMrsAllowed: boolean('fix_mrs_allowed').notNull().default(false),
-    /** Azure DevOps (migration 0034): how the connection authenticates; NULL for GitLab and GitHub. */
+    /** Azure DevOps (migration 0034): how the connection authenticates; NULL for every other provider. */
     azureAuth: text('azure_auth').$type<AzureAuthKind>(),
     /** Azure DevOps (migration 0034): the Entra tenant and application of a service principal; NULL for a PAT. */
     azureTenantId: text('azure_tenant_id'),
@@ -304,11 +304,11 @@ export const scmConnections = pgTable(
   },
   (t) => [
     index('scm_connections_organization_idx').on(t.organizationId),
-    check('scm_connections_provider_check', sql`provider IN ('gitlab','github','azure')`), // provider-guard: SQL CHECK, widened by migration
+    check('scm_connections_provider_check', sql`provider IN ('gitlab','github','azure','forgejo')`), // provider-guard: SQL CHECK, widened by migration
     // A NULL app_id would make the regex test NULL, which a CHECK lets through: hence IS NOT NULL.
     check(
       'scm_connections_github_app_check',
-      sql`(provider = 'gitlab' AND app_id IS NULL) OR (provider = 'github' AND app_id IS NOT NULL AND app_id ~ '^[0-9]{1,20}$') OR (provider = 'azure' AND app_id IS NULL)`,
+      sql`(provider = 'gitlab' AND app_id IS NULL) OR (provider = 'github' AND app_id IS NOT NULL AND app_id ~ '^[0-9]{1,20}$') OR (provider = 'azure' AND app_id IS NULL) OR (provider = 'forgejo' AND app_id IS NULL)`,
     ),
     check(
       'scm_connections_azure_auth_check',
@@ -3304,7 +3304,7 @@ export const reviewReplies = pgTable(
     index('review_replies_active_idx')
       .on(t.status)
       .where(sql`status IN ('queued','running')`),
-    check('review_replies_provider_check', sql`provider IN ('gitlab','github','azure')`), // provider-guard: SQL CHECK, widened by migration
+    check('review_replies_provider_check', sql`provider IN ('gitlab','github','azure','forgejo')`), // provider-guard: SQL CHECK, widened by migration
     check('review_replies_kind_check', sql`kind IN ('reply','command')`),
     check('review_replies_command_check', sql`command IN ('review','fix','stop')`),
     // `kind` is never NULL and neither is `IS NOT NULL`: a NULL result would pass a CHECK.

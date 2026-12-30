@@ -197,6 +197,9 @@ async function providerTasks(
       const read = await readAzure(connection, ref, mergeRequestId, deps);
       return read.kind === 'read' ? azureTasks(read) : read;
     }
+    case 'forgejo':
+      // Task check does not read Forgejo's issues yet.
+      return { kind: 'failed', code: 'no_connection' };
     default:
       return assertNever(connection.provider, 'provider');
   }

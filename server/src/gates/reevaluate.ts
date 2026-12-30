@@ -247,6 +247,8 @@ const UNREADABLE_CONTEXT: Record<'missing' | 'invalid', Record<ScmProvider, stri
       'quality gate re-evaluated but not decorated again on GitHub: the analysis has no stored SCM context (ingested before it was recorded), so whether it came from GitHub Actions is unknown',
     azure:
       'quality gate re-evaluated but not decorated again on Azure DevOps: the analysis has no stored SCM context (ingested before it was recorded), so whether it came from Azure Pipelines is unknown',
+    forgejo:
+      'quality gate re-evaluated but not decorated again on Forgejo: the analysis has no stored SCM context (ingested before it was recorded), so whether it came from Forgejo Actions is unknown',
   },
   invalid: {
     gitlab:
@@ -255,6 +257,8 @@ const UNREADABLE_CONTEXT: Record<'missing' | 'invalid', Record<ScmProvider, stri
       'quality gate re-evaluated but not decorated again on GitHub: the stored SCM context of the analysis is not valid',
     azure:
       'quality gate re-evaluated but not decorated again on Azure DevOps: the stored SCM context of the analysis is not valid',
+    forgejo:
+      'quality gate re-evaluated but not decorated again on Forgejo: the stored SCM context of the analysis is not valid',
   },
 };
 
@@ -329,6 +333,26 @@ async function decorateAgain(
         branchId: branch.id,
         gitlab: null,
         azure,
+        reevaluation: true,
+      });
+      return;
+    }
+    case 'forgejo': {
+      const forgejo = stored.context.forgejo ?? null;
+      if (forgejo === null) {
+        // As for GitHub: without the Forgejo Actions context, which revision was checked out is
+        // unknown; fail closed.
+        logger?.warn(
+          where,
+          'quality gate re-evaluated but not decorated again on Forgejo: the analysis has no stored Forgejo Actions context',
+        );
+        return;
+      }
+      await enqueueDecoration(tx, {
+        analysisId: analysis.id,
+        branchId: branch.id,
+        gitlab: null,
+        forgejo,
         reevaluation: true,
       });
       return;

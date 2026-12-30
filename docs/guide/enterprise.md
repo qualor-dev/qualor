@@ -15,7 +15,7 @@ the audit log for your organisation.
 
 | Feature | Feature key | Community | Business | Enterprise |
 |---|---|---|---|---|
-| [Analysis, quality gates and issues](./quality-gates.md), with merge request comments on GitLab, GitHub and Azure DevOps | none | yes | yes | yes |
+| [Analysis, quality gates and issues](./quality-gates.md), with merge request comments on GitLab, GitHub, Azure DevOps and Forgejo | none | yes | yes | yes |
 | [Jira](./jira.md): Jira issues from code issues and vulnerabilities, with their status. The option to create them for exploited vulnerabilities needs `vuln.priority` | none | yes | yes | yes |
 | [Azure Boards](./azure-devops.md#azure-boards): work items from code issues and vulnerabilities, with their state. The option to create them for exploited vulnerabilities needs `vuln.priority` | none | yes | yes | yes |
 | [Compliance reports](./compliance-reports.md) (OWASP Top 10, CWE Top 25, OWASP ASVS, PCI DSS 6.2.4) as JSON, CSV and PDF, with the project's SBOM attached | `compliance-export` | no | no | yes |

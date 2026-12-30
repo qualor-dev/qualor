@@ -570,6 +570,7 @@ describe('SettingsPage navigation for members and enterprise entries (rbac-audit
           'GitLab',
           'GitHub',
           'Azure DevOps',
+          'Forgejo',
           'Jira',
           'Repositories',
           'AI',

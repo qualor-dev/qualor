@@ -538,7 +538,12 @@ describe('fixBody: a bounded body (ruling T10d)', () => {
     for (const provider of ['gitlab', 'github'] as const) {
       expect(rowsOf(fixBody({ ...base, provider, vulnerabilities }))).toHaveLength(50);
     }
-    expect(MAX_BODY_BYTES).toEqual({ gitlab: 60_000, github: 60_000, azure: 4_000 });
+    expect(MAX_BODY_BYTES).toEqual({
+      gitlab: 60_000,
+      github: 60_000,
+      azure: 4_000,
+      forgejo: 60_000,
+    });
 
     // Many short lines: their line breaks take more room than one line's slack, so counting each
     // once would pass 4 000 by Azure's measure.

@@ -22,6 +22,7 @@ import { inputValue } from '../shared/forms';
 import { KeysetList } from '../shared/keyset';
 import { assertNever, type ScmProvider } from '../shared/scm-provider';
 import { azureCertificateExpiredOn, azureTestText } from './azure-text';
+import { forgejoTestText } from './forgejo-text';
 import { githubTestText } from './github-text';
 import { gitlabTestText } from './gitlab-text';
 import type { Connection } from './gitlab.page';
@@ -234,6 +235,7 @@ export class RepositoriesPage {
     if (provider === null) return '';
     switch (provider) {
       case 'github':
+      case 'forgejo':
         return $localize`:@@gitlab.githubRefPlaceholder:owner/repo`;
       case 'gitlab':
         return $localize`:@@gitlab.refPlaceholder:group/project`;
@@ -256,6 +258,8 @@ export class RepositoriesPage {
         return $localize`:@@gitlab.optionGitLab:GitLab · ${connection.baseUrl}:url:`;
       case 'azure':
         return $localize`:@@azure.optionAzure:Azure DevOps · ${connection.baseUrl}:url:`;
+      case 'forgejo':
+        return $localize`:@@forgejo.optionForgejo:Forgejo · ${connection.baseUrl}:url:`;
       default:
         return assertNever(connection.provider, 'provider');
     }
@@ -322,6 +326,8 @@ export class RepositoriesPage {
         return $localize`:@@gitlab.mapped:Decorated in GitLab.`;
       case 'azure':
         return $localize`:@@azure.mapped:Mapped to Azure DevOps.`;
+      case 'forgejo':
+        return mappedAny();
       default:
         return assertNever(provider, 'provider');
     }
@@ -435,6 +441,10 @@ function badGitHubRef(): string {
   return $localize`:@@gitlab.badGitHubRef:Use owner/repo, the GitHub repository's owner and name, such as acme/api.`;
 }
 
+function badForgejoRef(): string {
+  return $localize`:@@forgejo.badRef:Use owner/repo, the Forgejo repository's owner and name, such as acme/api.`;
+}
+
 function testText(
   provider: ScmProvider,
   result: Parameters<typeof gitlabTestText>[0],
@@ -445,6 +455,8 @@ function testText(
       return githubTestText(result);
     case 'gitlab':
       return gitlabTestText(result);
+    case 'forgejo':
+      return forgejoTestText(result);
     case 'azure':
       return azureTestText(result, expiredOn);
     default:
@@ -461,6 +473,8 @@ function badRefOf(provider: ScmProvider | null): string {
   switch (provider) {
     case 'github':
       return badGitHubRef();
+    case 'forgejo':
+      return badForgejoRef();
     case 'gitlab':
       return badRef();
     case 'azure':

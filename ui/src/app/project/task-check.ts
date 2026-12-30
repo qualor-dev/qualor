@@ -81,6 +81,7 @@ export function requestWord(a: TaskCheckResult): string {
     gitlab: () => $localize`:@@taskCheck.card.request.merge:merge request`,
     github: () => $localize`:@@taskCheck.card.request.pull:pull request`,
     azure: () => $localize`:@@taskCheck.card.request.pull:pull request`,
+    forgejo: () => $localize`:@@taskCheck.card.request.pull:pull request`,
   };
   return (a.provider === null ? words.gitlab : words[a.provider])();
 }

@@ -70,6 +70,9 @@ function noPublicUrlText(provider: Provider | null): string {
       return $localize`:@@addRepos.reason.noPublicUrlGitlab:Qualor needs its public address (QUALOR_PUBLIC_URL) to set up CI. Set the CI/CD variable QUALOR_URL to this server's address.`;
     case 'azure':
       return $localize`:@@addRepos.reason.noPublicUrlAzure:Qualor needs its public address (QUALOR_PUBLIC_URL) to set up CI. Set the pipeline variable QUALOR_URL to this server's address.`;
+    case 'forgejo':
+      // CI setup is not offered on Forgejo yet.
+      return otherReason();
     default:
       return assertNever(provider, 'provider');
   }
@@ -100,6 +103,8 @@ function secretText(provider: Provider | null): { title: string; intro: string; 
         intro: $localize`:@@addRepos.secret.azureIntro:Add it to the pipeline's variables, as a secret.`,
         where: $localize`:@@addRepos.secret.azureWhere:On Azure DevOps: the pipeline, Edit, Variables, New variable, with Keep this value secret ticked. Add QUALOR_URL with this server's address too.`,
       };
+    case 'forgejo':
+      return NO_SECRET_TEXT;
     default:
       return assertNever(provider, 'provider');
   }
@@ -174,6 +179,8 @@ export class SetupResult {
         return GITLAB_CI_FILE;
       case 'azure':
         return AZURE_PIPELINE_FILE;
+      case 'forgejo':
+        return '';
       default:
         return assertNever(provider, 'provider');
     }

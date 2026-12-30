@@ -911,6 +911,50 @@ describe('scm.github.checkout (github.md §3)', () => {
   });
 });
 
+describe('scm.forgejo (forgejo.md)', () => {
+  const forgejoCi = () => ({
+    ...detectCi({}),
+    provider: 'forgejo' as const,
+    mergeRequest: { id: '7', targetBranch: 'main', headSha: null, title: null, description: null },
+    gitlab: null,
+    github: null,
+  });
+
+  /** One commit on main, origin/main pointing at it; returns the root and HEAD. */
+  function oneCommitRepo(): { root: string; head: string } {
+    const root = tmp();
+    initRepo(root);
+    writeTree(root, { 'a.ts': 'a\n' });
+    const head = commitAll(root, 'a');
+    gitSync(root, 'update-ref', 'refs/remotes/origin/main', head);
+    return { root, head };
+  }
+
+  const resolveWith = async (root: string, ci: CiInfo) => (await resolve(root, { ci }).result).scm;
+
+  it('is head when HEAD is the pull request head, other when it is not', async () => {
+    const { root, head } = oneCommitRepo();
+    const ci = { ...forgejoCi(), pullRequestHead: head, forgejo: { runId: '3' } };
+    expect((await resolveWith(root, ci)).forgejo).toEqual({ runId: '3', checkout: 'head' });
+    const other = { ...ci, pullRequestHead: 'f'.repeat(40) };
+    expect((await resolveWith(root, other)).forgejo).toEqual({ runId: '3', checkout: 'other' });
+  });
+
+  it('has no checkout on a push, no forgejo key when empty, and none for GitHub', async () => {
+    const { root } = oneCommitRepo();
+    const push = {
+      ...forgejoCi(),
+      mergeRequest: null,
+      pullRequestHead: null,
+      forgejo: { runId: '9' },
+    };
+    expect((await resolveWith(root, push)).forgejo).toEqual({ runId: '9' });
+    expect(await resolveWith(root, { ...push, forgejo: {} })).not.toHaveProperty('forgejo');
+    const github = { ...push, provider: 'github' as const };
+    expect(await resolveWith(root, github)).not.toHaveProperty('forgejo');
+  });
+});
+
 describe('scm.tag (versions)', () => {
   const tagCi = (tag: string | null = 'v1.2.0') => ({ ...detectCi({}), tag });
 

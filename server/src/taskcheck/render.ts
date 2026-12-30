@@ -85,6 +85,7 @@ const WORDS: Record<ScmProvider, Words> = {
   gitlab: { request: 'merge request', hint: `write ${CLOSES} in the description` },
   github: { request: 'pull request', hint: `write ${CLOSES} in the description` },
   azure: { request: 'pull request', hint: 'link a work item to the pull request' },
+  forgejo: { request: 'pull request', hint: `write ${CLOSES} in the description` },
 };
 
 /** The provider's word for a merge request: "merge request" on GitLab, "pull request" elsewhere. */

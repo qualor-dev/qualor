@@ -22,6 +22,7 @@ import {
   unplacedFinding,
   type Loaded,
 } from './decoration-data';
+import { decorateForgejo } from './forgejo/decorate';
 import { decorateGitHub } from './github/decorate';
 import {
   GITLAB_MR_IID,
@@ -329,6 +330,7 @@ function circuitError(provider: ScmProvider, text: string): ScmError {
     case 'gitlab':
       return new GitLabError('transient', text);
     case 'github':
+    case 'forgejo':
       return new ScmError('transient', text);
     case 'azure':
       return new AzureError('transient', text);
@@ -416,6 +418,8 @@ async function decorateThroughCircuit(
         return await decorateGitHub(deps, payload, loaded, failed);
       case 'azure':
         return await decorateAzure(deps, payload, loaded, failed);
+      case 'forgejo':
+        return await decorateForgejo(deps, payload, loaded, failed);
       default:
         return assertNever(loaded.connection.provider, 'provider');
     }

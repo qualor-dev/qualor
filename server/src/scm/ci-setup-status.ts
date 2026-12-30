@@ -71,8 +71,10 @@ function statusOf(
   switch (row.provider) {
     case 'gitlab':
     case 'azure':
+    case 'forgejo':
       // Azure DevOps shares GitLab's answer: the rights each step needs are found per step in the
-      // run, not up front, so there is no request here.
+      // run, not up front, so there is no request here. A Forgejo connection never allows CI
+      // setup (its first phase only decorates), so it is `not_allowed`.
       if (publicUrl === null) return { available: false, reason: 'no_public_url', missing: [] };
       return row.ciSetupAllowed
         ? { available: true, reason: null, missing: [] }

@@ -84,8 +84,9 @@ describe('runMigrations / pendingMigrations', () => {
     // 0041_identity_sso_username (sso_username column, index, and length check on identities),
     // 0042_analysis_not_scanned (0.21, the committed files a scan left out, on analyses),
     // 0043_malicious_packages (0.22, the malware list and the publication dates of packages,
-    // approved 2026-12-28).
-    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(44);
+    // approved 2026-12-28),
+    // 0044_forgejo (the forgejo provider in the provider checks of scm_connections and review_replies).
+    expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(45);
     expect(await readinessCheck(t.db, MIGRATIONS_DIR)()).toBe(false);
     await runMigrations(t.pool, MIGRATIONS_DIR);
     expect(await pendingMigrations(t.db, MIGRATIONS_DIR)).toBe(0);

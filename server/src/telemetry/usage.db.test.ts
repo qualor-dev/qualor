@@ -344,8 +344,8 @@ describe('telemetry schema 3: feature use (telemetry.md, 0.13)', () => {
     await analysis({ provider: 'none', mergeRequestId: null, gitlab: null });
     await analysis(null);
     const p = await collect();
-    expect(p.mergeRequests30d).toEqual({ gitlab: 1, github: 2, azure: 0 });
-    expect(p.ci).toEqual({ gitlab: 2, github: 2, azure: 0, other: 2 });
+    expect(p.mergeRequests30d).toEqual({ gitlab: 1, github: 2, azure: 0, forgejo: 0 });
+    expect(p.ci).toEqual({ gitlab: 2, github: 2, azure: 0, forgejo: 0, other: 2 });
   });
 
   it('the telemetry usage report counts each provider of SCM_PROVIDERS and the rest as other', async () => {
@@ -360,6 +360,7 @@ describe('telemetry schema 3: feature use (telemetry.md, 0.13)', () => {
       gitlab: { projectId: '1' },
       github: { runId: '2' },
       azure: { runId: '3' },
+      forgejo: { runId: '4' },
     };
     const context = (provider: string, mergeRequestId: string | null) => ({
       provider,
@@ -378,7 +379,7 @@ describe('telemetry schema 3: feature use (telemetry.md, 0.13)', () => {
     const p = await collect();
     expect(Object.keys(p.mergeRequests30d).sort()).toEqual([...SCM_PROVIDERS].sort());
     expect(Object.keys(p.ci).sort()).toEqual([...SCM_PROVIDERS, 'other'].sort());
-    expect(p.mergeRequests30d).toEqual({ gitlab: 1, github: 2, azure: 3 });
-    expect(p.ci).toEqual({ gitlab: 2, github: 3, azure: 4, other: 2 });
+    expect(p.mergeRequests30d).toEqual({ gitlab: 1, github: 2, azure: 3, forgejo: 4 });
+    expect(p.ci).toEqual({ gitlab: 2, github: 3, azure: 4, forgejo: 5, other: 2 });
   });
 });

@@ -12,7 +12,7 @@ export const FORGEJO_TEXT = {
 } as const;
 
 /** The methods the client sends. */
-export type ForgejoMethod = 'GET' | 'POST' | 'PATCH';
+export type ForgejoMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 /**
  * Forgejo's message (a string) as text, for decisions only, with the token cut out should Forgejo

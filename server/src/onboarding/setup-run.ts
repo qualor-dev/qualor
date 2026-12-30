@@ -254,6 +254,9 @@ function permissionText(provider: ScmProvider, stage: 'open' | 'ci_read' | 'chan
     case 'github':
     case 'gitlab':
       return PERMISSION_TEXT[provider];
+    case 'forgejo':
+      // CI setup is not offered on Forgejo yet: only the read of a repository can be refused.
+      return PERMISSION_TEXT.read;
     case 'azure':
       return step === 'read' ? PERMISSION_TEXT.read : AZURE_PERMISSION_TEXT[step];
     default:
@@ -308,6 +311,8 @@ export function ciHostOf(row: { provider: ScmProvider; baseUrl: string }): 'clou
       return gitlabHostKind(row.baseUrl) === 'gitlab.com' ? 'cloud' : 'self-hosted';
     case 'azure':
       return azureDeployment(row.baseUrl) === 'services' ? 'cloud' : 'self-hosted';
+    case 'forgejo':
+      return 'self-hosted';
     default:
       return assertNever(row.provider, 'provider');
   }
@@ -524,6 +529,7 @@ export function setupKeyOf(provider: ScmProvider, name: string, ref: string): st
   switch (provider) {
     case 'github':
     case 'gitlab':
+    case 'forgejo':
       return name;
     case 'azure':
       return azureProjectKey(name, ref);
@@ -1115,6 +1121,9 @@ async function openRepository(ctx: ItemContext, changesCi: boolean): Promise<Ope
         ...(deps.logger ? { logger: deps.logger } : {}),
       });
     }
+    case 'forgejo':
+      // Never reached: adding repositories is refused for a Forgejo connection (phase B).
+      throw new UnusableConnection();
     default:
       return assertNever(connection.provider, 'provider');
   }

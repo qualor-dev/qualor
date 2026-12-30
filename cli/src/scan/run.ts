@@ -863,6 +863,7 @@ export function incompleteSecretScans(
 export function unnamedHead(ci: Settings['ci']): string {
   switch (ci.provider) {
     case 'github':
+    case 'forgejo':
       return "the event's pull_request.head.sha is not a commit id";
     case 'gitlab':
     case 'none': {

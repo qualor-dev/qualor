@@ -359,6 +359,7 @@ const CHANGE_REQUEST_WORD: Record<ScmProvider, string> = {
   gitlab: 'merge request',
   github: 'pull request',
   azure: 'pull request',
+  forgejo: 'pull request',
 };
 
 function providerDescription(i: CiSetupInput): string[] {
@@ -369,6 +370,8 @@ function providerDescription(i: CiSetupInput): string[] {
       return gitlabDescription(i);
     case 'azure':
       return azureDescription(i);
+    case 'forgejo':
+      throw new Error('CI setup is not available for Forgejo');
     default:
       return assertNever(i.provider, 'provider');
   }
@@ -551,6 +554,8 @@ export function planCiSetup(input: CiSetupInput): CiPlan {
       return planGitlab(input);
     case 'azure':
       return planAzure(input);
+    case 'forgejo':
+      throw new Error('CI setup is not available for Forgejo');
     default:
       return assertNever(input.provider, 'provider');
   }

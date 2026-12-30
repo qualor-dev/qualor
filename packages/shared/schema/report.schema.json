@@ -60,6 +60,7 @@
             "gitlab",
             "github",
             "azure",
+            "forgejo",
             "none"
           ]
         },
@@ -237,6 +238,22 @@
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             },
             "buildId": {
+              "type": "string",
+              "pattern": "^\\d{1,20}$"
+            },
+            "checkout": {
+              "type": "string",
+              "enum": [
+                "head",
+                "other"
+              ]
+            }
+          }
+        },
+        "forgejo": {
+          "type": "object",
+          "properties": {
+            "runId": {
               "type": "string",
               "pattern": "^\\d{1,20}$"
             },

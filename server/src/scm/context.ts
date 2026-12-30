@@ -48,6 +48,14 @@ export const scmContextSchema = z.strictObject({
     })
     .nullable()
     .optional(),
+  /** `scm.forgejo`, or null for a Forgejo report without one; absent for every other provider. */
+  forgejo: z
+    .strictObject({
+      runId: z.string().regex(GITHUB_ID).optional(),
+      checkout: z.enum(GITHUB_CHECKOUTS).optional(),
+    })
+    .nullable()
+    .optional(),
 });
 export type ScmContext = z.infer<typeof scmContextSchema>;
 
@@ -75,6 +83,7 @@ export function scmContextOf(
     // unchanged, and an absent key reads as null (D2, ruling C1).
     ...(github === undefined ? {} : { github }),
     ...(report.scm.provider === 'azure' ? { azure: report.scm.azure ?? null } : {}), // provider-guard: the azure key is stored for an Azure report only
+    ...(report.scm.provider === 'forgejo' ? { forgejo: report.scm.forgejo ?? null } : {}), // provider-guard: the forgejo key is stored for a Forgejo report only
   });
   if (parsed.success) return parsed.data;
   logger?.warn(

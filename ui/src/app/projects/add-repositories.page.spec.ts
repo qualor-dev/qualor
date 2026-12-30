@@ -73,6 +73,7 @@ function connection(
             publicUrlHttps: true,
           }
         : null,
+    forgejo: null,
     ciSetup,
     fixMrsAllowed: false,
     problem: null,

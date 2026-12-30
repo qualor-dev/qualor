@@ -4,6 +4,7 @@ import { decryptSecret, encryptionKey } from '../crypto/secrets';
 import type { Executor } from '../db/client';
 import type { scmConnections } from '../db/schema';
 import type { AzureClientOptions } from './azure/client';
+import type { ForgejoClientOptions } from './forgejo/client';
 import type { GitHubClientOptions } from './github/client';
 import {
   accessLevelOf,
@@ -33,6 +34,8 @@ export interface ScmDeps {
   clientOptions?: GitLabClientOptions;
   /** The same for GitHub clients (github/connections.ts). */
   githubClientOptions?: GitHubClientOptions;
+  /** The same for Forgejo clients (forgejo/connections.ts). */
+  forgejoClientOptions?: ForgejoClientOptions;
   /** The same for Azure DevOps clients (azure/connections.ts). */
   azureClientOptions?: AzureClientOptions;
   /** Tests only (null in production): `Config.azureTokenOrigin`, the fake Entra's origin (Azure DevOps ruling 1). */
@@ -245,7 +248,7 @@ export async function testConnection(
 
 /**
  * github.md §10: where a connection's merge request links live, in SQL (the twin of
- * `githubWebBase`, tested against it): the base URL for GitLab and Azure DevOps (`azureWebBase`:
+ * `githubWebBase`, tested against it): the base URL for GitLab, Forgejo and Azure DevOps (`azureWebBase`:
  * web and API share it), the web base for GitHub. `c` is the alias of `scm_connections` in the
  * query (a fixed identifier, never user input).
  */
@@ -258,7 +261,7 @@ export function webBaseSql(c: string): SQL {
     WHEN right(${col}, 7) = '/api/v3' THEN left(${col}, length(${col}) - 7)
     ELSE ${col} END`;
   return sql`CASE ${provider} WHEN 'gitlab' THEN ${col} WHEN 'github' THEN ${github}
-    WHEN 'azure' THEN ${col} END`;
+    WHEN 'azure' THEN ${col} WHEN 'forgejo' THEN ${col} END`;
 }
 
 /**

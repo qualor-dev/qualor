@@ -70,6 +70,11 @@ export const settingsRoutes: Routes = [
     loadComponent: () => import('./azure-devops.page').then((m) => m.AzureDevOpsPage),
   },
   {
+    path: 'forgejo',
+    title: $localize`:@@title.forgejo:Forgejo`,
+    loadComponent: () => import('./forgejo.page').then((m) => m.ForgejoPage),
+  },
+  {
     // Jira 0.16 §6.1: the organisation's Jira connection, for its admins (org.jira.manage).
     path: 'jira',
     title: $localize`:@@title.jira:Jira`,

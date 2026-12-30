@@ -42,6 +42,7 @@ import {
 import { azureClientFor } from '../scm/azure/connections';
 import { iterationOf } from '../scm/azure/decorate';
 import { azureWebBase } from '../scm/azure/url';
+import { FORGEJO_PR_NUMBER } from '../scm/forgejo/url';
 import { GITHUB_PR_NUMBER, type GitHubClient } from '../scm/github/client';
 import { githubClientFor } from '../scm/github/connections';
 import { MAX_FILE_PAGES } from '../scm/github/decorate';
@@ -69,6 +70,7 @@ const CHANGE_NUMBER: Record<ScmProvider, RegExp> = {
   gitlab: GITLAB_MR_IID,
   github: GITHUB_PR_NUMBER,
   azure: AZURE_PR_ID,
+  forgejo: FORGEJO_PR_NUMBER,
 };
 
 /** llm.md §8.2: posting a fix suggestion is a job of its own, run by the `scm` worker. */
@@ -197,6 +199,9 @@ async function postRefusal(
     case 'github':
     case 'azure':
       break;
+    case 'forgejo':
+      // Phase A of the Forgejo provider posts no AI fix suggestion.
+      return { refusal: 'not_mapped' };
     default:
       return assertNever(connection.provider, 'provider');
   }
@@ -231,6 +236,8 @@ function analysedHead(provider: ScmProvider, context: StoredScmContext): boolean
       return context.azure?.checkout === 'head';
     case 'gitlab':
       return true;
+    case 'forgejo':
+      return context.forgejo?.checkout === 'head';
     default:
       return assertNever(provider, 'provider');
   }
@@ -626,6 +633,9 @@ function posterFor(deps: DecorationDeps, t: Target): (() => Promise<Outcome>) | 
       if ('problem' in found) return null;
       return () => postToAzure(found.client, t);
     }
+    case 'forgejo':
+      // Never reached: a Forgejo request is refused before it is queued.
+      return null;
     default:
       return assertNever(connection.provider, 'provider');
   }

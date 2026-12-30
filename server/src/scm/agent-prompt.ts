@@ -77,6 +77,7 @@ const REQUEST: Record<ScmProvider, string> = {
   gitlab: 'merge request',
   github: 'pull request',
   azure: 'pull request',
+  forgejo: 'pull request',
 };
 
 const rowsIntro = (request: string): string[] => [

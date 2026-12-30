@@ -19,6 +19,9 @@ import { fileURLToPath } from 'node:url';
  *   diff (200), and a `new_position` of 0 is answered 500 with an empty message;
  * - a review comment is stored at the commit and line `git blame` answers for its line
  *   ({@link FakePull.blame}), not at the ones sent;
+ * - a review sent without an `event` stays `PENDING`; the next review the same user submits takes it
+ *   over: the id stays, the text is replaced, the comments add up;
+ * - a review is deleted with its comments (204);
  * - the reviews are paged by `limit` and `page`, the oldest first, with `X-Total-Count`; that total
  *   also counts the unsent reviews of other users, which are left out of the page they fall on;
  * - the issue comments are not paged: every page holds them all, with `X-Total-Count`;
@@ -111,6 +114,16 @@ export interface FakeForgejo {
    * with `body` as it is when given (malformed JSON, an answer of another shape, an oversized one).
    */
   inject(match: string, status: number, headers?: Record<string, string>, body?: string): void;
+  /**
+   * Runs `callback` once, after the next request matching `method path` is answered: what someone
+   * else does between two requests of a job.
+   */
+  after(match: string, callback: () => void): void;
+  /**
+   * Stops the next review posted after `written` of its comments, answering 500: as Forgejo, which
+   * writes a review comment by comment, it leaves the review unsubmitted, with no text.
+   */
+  interruptReview(written: number): void;
   clearInjections(): void;
   clearRequests(): void;
   /** The requests that changed something, as `METHOD path`. */
@@ -140,6 +153,8 @@ export async function createFakeForgejo(
     string,
     { status: number; headers: Record<string, string>; body: string | undefined }
   >();
+  const hooks = new Map<string, () => void>();
+  let interrupted: number | null = null;
   const statuses: FakeStatusRow[] = [];
   const comments: FakeComment[] = [];
   const reviews: FakeReview[] = [];
@@ -180,8 +195,8 @@ export async function createFakeForgejo(
     ...reviewShape,
     id: r.id,
     body: r.body,
+    state: r.pending === true ? 'PENDING' : 'COMMENT',
     commit_id: r.commitId,
-    ...(r.pending ? { state: 'PENDING' } : {}),
     user: userOf(r.userId),
     comments_count: r.commentIds.length,
   });
@@ -328,16 +343,25 @@ export async function createFakeForgejo(
       if (sent.some((c) => c.new_position === 0)) {
         return send(res, 500, { message: '', url: `${url}/api/swagger` });
       }
-      const review: FakeReview = {
+      const draft = reviews.find(
+        (x) => x.repo === full && x.number === number && x.userId === botId && x.pending === true,
+      );
+      const review: FakeReview = draft ?? {
         id: nextId++,
         repo: full,
         number,
-        body: String(json['body'] ?? ''),
-        commitId: String(json['commit_id']),
+        body: '',
+        commitId: '',
         userId: botId,
         commentIds: [],
       };
-      for (const c of sent) {
+      const stopAt = interrupted;
+      interrupted = null;
+      const commitId = String(json['commit_id']);
+      review.body = stopAt === null ? String(json['body'] ?? '') : '';
+      review.commitId = commitId;
+      review.pending = stopAt !== null || json['event'] === undefined;
+      for (const c of sent.slice(0, stopAt ?? sent.length)) {
         const blamed = pull.blame?.[`${c.path}:${c.new_position}`];
         const made = {
           id: nextId++,
@@ -353,8 +377,19 @@ export async function createFakeForgejo(
         reviewComments.push(made);
         review.commentIds.push(made.id);
       }
-      reviews.push(review);
+      if (draft === undefined) reviews.push(review);
+      if (stopAt !== null) return send(res, 500, { message: '' });
       return send(res, 200, reviewJson(review));
+    }
+    if (method === 'DELETE' && (r = /^\/pulls\/(\d+)\/reviews\/(\d+)$/.exec(rest))) {
+      const at = reviews.findIndex(
+        (x) => x.repo === full && x.number === Number(r![1]) && x.id === Number(r![2]),
+      );
+      if (at < 0) return send(res, 404, { message: 'not found' });
+      const [gone] = reviews.splice(at, 1);
+      const kept = reviewComments.filter((c) => c.reviewId !== gone!.id);
+      reviewComments.splice(0, reviewComments.length, ...kept);
+      return send(res, 204, '');
     }
     if ((r = /^\/pulls\/(\d+)\/reviews\/(\d+)\/comments$/.exec(rest))) {
       const own = reviewComments.filter(
@@ -368,7 +403,14 @@ export async function createFakeForgejo(
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => handle(req, res, Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => {
+      handle(req, res, Buffer.concat(chunks).toString('utf8'));
+      const route = new URL(req.url ?? '/', 'http://fake').pathname.slice(apiRoot.length);
+      const match = `${req.method ?? 'GET'} ${route}`;
+      const callback = hooks.get(match);
+      hooks.delete(match);
+      callback?.();
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}${options.subpath ?? ''}`;
@@ -393,7 +435,17 @@ export async function createFakeForgejo(
     inject(match, status, headers = {}, body) {
       injections.set(match, { status, headers, body });
     },
-    clearInjections: () => injections.clear(),
+    after(match, callback) {
+      hooks.set(match, callback);
+    },
+    interruptReview(written) {
+      interrupted = written;
+    },
+    clearInjections() {
+      injections.clear();
+      hooks.clear();
+      interrupted = null;
+    },
     clearRequests: () => {
       requests.length = 0;
     },

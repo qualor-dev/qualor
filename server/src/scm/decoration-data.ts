@@ -83,6 +83,7 @@ export async function loadDecoration(db: Db, analysisId: string): Promise<Loaded
     case 'gitlab':
     case 'github':
     case 'azure':
+    case 'forgejo':
       break;
     default:
       return assertNever(row.connection.provider, 'provider');
@@ -98,6 +99,8 @@ export async function loadDecoration(db: Db, analysisId: string): Promise<Loaded
         return 'the analysis is not from GitHub Actions';
       case 'azure':
         return 'the analysis is not from Azure Pipelines';
+      case 'forgejo':
+        return 'the analysis is not from Forgejo Actions';
       default:
         return assertNever(row.connection.provider, 'provider');
     }

@@ -12675,7 +12675,7 @@ export interface paths {
                                 /** Format: uuid */
                                 organizationId: string;
                                 /** @enum {string} */
-                                provider: "gitlab" | "github" | "azure";
+                                provider: "gitlab" | "github" | "azure" | "forgejo";
                                 baseUrl: string;
                                 /** Format: date-time */
                                 createdAt: string;
@@ -12711,6 +12711,10 @@ export interface paths {
                                     webhookSecretReadable: boolean;
                                     hooksCurrent: boolean;
                                     publicUrlHttps: boolean;
+                                } | null;
+                                forgejo: {
+                                    webhookSecretSet: boolean;
+                                    webhookSecretReadable: boolean;
                                 } | null;
                                 ciSetup: {
                                     available: boolean;
@@ -12770,7 +12774,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Connect an organisation to GitLab (token, optional webhook secret), GitHub App (App id, private key, webhook secret) or Azure DevOps (a service principal with a client secret or a certificate, or a PAT) */
+        /** Connect an organisation to GitLab (token, optional webhook secret), Forgejo (token), GitHub App (App id, private key, webhook secret) or Azure DevOps (a service principal with a client secret or a certificate, or a PAT) */
         post: {
             parameters: {
                 query?: never;
@@ -12794,6 +12798,23 @@ export interface paths {
                         webhookSecret?: string;
                         ciSetupAllowed?: boolean;
                         fixMrsAllowed?: boolean;
+                    } | {
+                        /** Format: uuid */
+                        organizationId: string;
+                        /** @enum {string} */
+                        provider: "forgejo";
+                        baseUrl: string;
+                        token: string;
+                        /** @description Not a field of a Forgejo connection: sending it is a 422 */
+                        appId?: unknown;
+                        /** @description Not a field of a Forgejo connection: sending it is a 422 */
+                        privateKey?: unknown;
+                        /** @description Not a field of a Forgejo connection: sending it is a 422 */
+                        webhookSecret?: unknown;
+                        /** @description Not a field of a Forgejo connection: sending it is a 422 */
+                        ciSetupAllowed?: unknown;
+                        /** @description Not a field of a Forgejo connection: sending it is a 422 */
+                        fixMrsAllowed?: unknown;
                     } | {
                         /** Format: uuid */
                         organizationId: string;
@@ -12847,7 +12868,7 @@ export interface paths {
                             /** Format: uuid */
                             organizationId: string;
                             /** @enum {string} */
-                            provider: "gitlab" | "github" | "azure";
+                            provider: "gitlab" | "github" | "azure" | "forgejo";
                             baseUrl: string;
                             /** Format: date-time */
                             createdAt: string;
@@ -12883,6 +12904,10 @@ export interface paths {
                                 webhookSecretReadable: boolean;
                                 hooksCurrent: boolean;
                                 publicUrlHttps: boolean;
+                            } | null;
+                            forgejo: {
+                                webhookSecretSet: boolean;
+                                webhookSecretReadable: boolean;
                             } | null;
                             ciSetup: {
                                 available: boolean;
@@ -13032,7 +13057,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Change an SCM connection: GitLab (token, webhook secret), GitHub App (App id, private key, webhook secret) or Azure DevOps (authentication kind, ids, credential); each field on its own, a new base URL with the credentials again, a new Azure DevOps kind or id with its credential */
+        /** Change an SCM connection: GitLab (token, webhook secret), Forgejo (token), GitHub App (App id, private key, webhook secret) or Azure DevOps (authentication kind, ids, credential); each field on its own, a new base URL with the credentials again, a new Azure DevOps kind or id with its credential */
         patch: {
             parameters: {
                 query?: never;
@@ -13073,7 +13098,7 @@ export interface paths {
                             /** Format: uuid */
                             organizationId: string;
                             /** @enum {string} */
-                            provider: "gitlab" | "github" | "azure";
+                            provider: "gitlab" | "github" | "azure" | "forgejo";
                             baseUrl: string;
                             /** Format: date-time */
                             createdAt: string;
@@ -13109,6 +13134,10 @@ export interface paths {
                                 webhookSecretReadable: boolean;
                                 hooksCurrent: boolean;
                                 publicUrlHttps: boolean;
+                            } | null;
+                            forgejo: {
+                                webhookSecretSet: boolean;
+                                webhookSecretReadable: boolean;
                             } | null;
                             ciSetup: {
                                 available: boolean;
@@ -13402,7 +13431,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check the connection (and a GitLab project, GitHub owner/repo or Azure DevOps repository id) with the stored credentials */
+        /** Check the connection (and a GitLab project, Forgejo or GitHub owner/repo or Azure DevOps repository id) with the stored credentials */
         post: {
             parameters: {
                 query?: never;
@@ -19277,7 +19306,7 @@ export interface paths {
                             /** @description The skip's stored detail, such as share_too_small on a budget_spent skip */
                             detail: string | null;
                             /** @description The provider of the project's connection; null when it has none */
-                            provider: ("gitlab" | "github" | "azure") | null;
+                            provider: ("gitlab" | "github" | "azure" | "forgejo") | null;
                             /** Format: uuid */
                             analysisId: string;
                             /** Format: uuid */
@@ -19457,7 +19486,7 @@ export interface paths {
                             /** @description The skip's stored detail, such as share_too_small on a budget_spent skip */
                             detail: string | null;
                             /** @description The provider of the project's connection; null when it has none */
-                            provider: ("gitlab" | "github" | "azure") | null;
+                            provider: ("gitlab" | "github" | "azure" | "forgejo") | null;
                             /** Format: uuid */
                             analysisId: string;
                             /** Format: uuid */
@@ -19844,7 +19873,7 @@ export interface paths {
                             preconditions: {
                                 /** @description The project is mapped to a repository */
                                 scmBound: boolean;
-                                provider: ("gitlab" | "github" | "azure") | null;
+                                provider: ("gitlab" | "github" | "azure" | "forgejo") | null;
                                 /** @description An organisation admin allowed fix merge requests on the project's connection */
                                 fixMrsAllowed: boolean;
                                 monitoringOn: boolean;
@@ -19942,7 +19971,7 @@ export interface paths {
                             preconditions: {
                                 /** @description The project is mapped to a repository */
                                 scmBound: boolean;
-                                provider: ("gitlab" | "github" | "azure") | null;
+                                provider: ("gitlab" | "github" | "azure" | "forgejo") | null;
                                 /** @description An organisation admin allowed fix merge requests on the project's connection */
                                 fixMrsAllowed: boolean;
                                 monitoringOn: boolean;

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  assertNever,
   QUALITIES,
   type ScmProvider,
   resolveMetricKey,
@@ -226,14 +227,17 @@ export interface SummaryInput {
   inline: {
     /** Issues with a Qualor discussion on the diff (open ones). */
     commented: number;
-    /** Desired issues GitLab's diff has no place for. */
+    /** Desired issues the diff has no place for. */
     unplaced: number;
     /**
-     * Why no discussion was created or changed this time, if so. `checkout_other` (GitHub only):
-     * the workflow analysed a commit other than the pull request's head (github.md §6.2).
-     * `failed` (GitHub only): reading or changing the threads failed, so the counts are unknown.
+     * Why no discussion was created or changed this time, if so. `checkout_other` (GitHub, Azure
+     * DevOps and Forgejo): the workflow analysed a commit other than the pull request's head
+     * (github.md §6.2). `failed` (the same three): reading or changing the threads failed, so the
+     * counts are unknown.
+     * `pending_review` (Forgejo only): the token user has a review there that was never submitted,
+     * which a new one would publish.
      */
-    skipped: 'stale' | 'merged_result' | 'checkout_other' | 'failed' | null;
+    skipped: 'stale' | 'merged_result' | 'checkout_other' | 'failed' | 'pending_review' | null;
     /**
      * GitHub only: Qualor's conversations that were to be resolved or reopened, and stay as they
      * are because the App may not (it lacks Contents: Read and write). None when absent.
@@ -293,6 +297,11 @@ const WORDS: Record<ScmProvider, Words> = {
     placed: 'commented inline',
     stale: 'Inline comments wait for the analysis of the pull request’s latest commit.',
   },
+  forgejo: {
+    request: 'pull request',
+    placed: 'commented inline',
+    stale: 'Inline comments wait for the analysis of the pull request’s latest commit.',
+  },
 };
 /**
  * github.md §6.2. Fixed text: the `${{ … }}` is an Actions expression, not a template. It speaks of
@@ -302,6 +311,12 @@ const CHECKOUT_OTHER =
   'The analyzers’ issues are not commented inline: the workflow analysed a commit other than the pull request’s head (GitHub’s merge commit, by default); check out the head to get them (`ref: ${{ github.event.pull_request.head.sha }}`).';
 /** github.md §6.2: the threads could not be read or changed; the next decoration tries again. */
 const NOT_UPDATED = 'Inline comments could not be updated this time.';
+/** The Forgejo summary's sentence for a review of the token user's that was never submitted. */
+const PENDING_REVIEW =
+  'Inline comments wait: the account Qualor uses has a review on this pull request that was never submitted, and a new one would publish it. Submit it or delete it in Forgejo.';
+/** The Forgejo summary's sentence for a workflow that did not check out the pull request's head. */
+const FORGEJO_CHECKOUT_OTHER =
+  'The analyzers’ issues are not commented inline: the workflow analysed a commit other than the pull request’s head (the merge commit, by default); check out the head to get them (`ref: ${{ github.event.pull_request.head.sha }}`).';
 /** The Azure DevOps summary's sentence for a pipeline that did not check out the pull request's head. */
 const AZURE_CHECKOUT_OTHER =
   'The analyzers’ issues are not commented inline: the pipeline did not check out the pull request’s head. Use the Qualor task or the head checkout of the Azure Pipelines examples.';
@@ -309,11 +324,13 @@ const AZURE_CHECKOUT_OTHER =
 /**
  * GitHub: how many of Qualor's conversations stay as they are because the App may not resolve or
  * reopen them, and what to give it; null when there is none. Azure DevOps has no such sentence: a
- * refused write there fails the decoration, and the connection's settings show why.
+ * refused write there fails the decoration, and the connection's settings show why. Nor has
+ * Forgejo, which cannot resolve a conversation at all and leaves a note in the thread instead.
  */
 function unresolvedSentence(input: SummaryInput): string | null {
   const n = count(input.inline.unresolved ?? 0);
-  if (n === 0 || input.vocabulary === 'azure') return null;
+  const none = input.vocabulary === 'azure' || input.vocabulary === 'forgejo';
+  if (n === 0 || none) return null;
   return `${n} ${plural(n, 'conversation', 'conversations')} could not be resolved or reopened: give the GitHub App Contents: Read and write.`;
 }
 
@@ -535,6 +552,21 @@ function protectionSection(input: SummaryInput): string[] {
   return [];
 }
 
+function checkoutOtherSentence(vocabulary: ScmProvider | undefined): string {
+  switch (vocabulary) {
+    case 'azure':
+      return AZURE_CHECKOUT_OTHER;
+    case 'forgejo':
+      return FORGEJO_CHECKOUT_OTHER;
+    case undefined:
+    case 'gitlab':
+    case 'github':
+      return CHECKOUT_OTHER;
+    default:
+      return assertNever(vocabulary, 'provider');
+  }
+}
+
 /**
  * Why the analyzers' issues have no inline comments, or how many have; null when there is nothing
  * to say.
@@ -554,9 +586,10 @@ function inlineSentence(
     return 'The analyzers’ issues are not commented inline: this was a merged-results pipeline, whose line numbers are not the merge request’s.';
   }
   if (inline.skipped === 'checkout_other') {
-    return input.vocabulary === 'azure' ? AZURE_CHECKOUT_OTHER : CHECKOUT_OTHER;
+    return checkoutOtherSentence(input.vocabulary);
   }
   if (inline.skipped === 'failed') return NOT_UPDATED;
+  if (inline.skipped === 'pending_review') return PENDING_REVIEW;
   if (commented > 0 || unplaced > 0) {
     return `${commented} new ${commented === 1 ? 'issue is' : 'issues are'} ${words.placed}${
       unplaced > 0 ? `; ${unplaced} could not be placed on the diff` : ''
@@ -747,7 +780,7 @@ export function inlineBody(input: InlineInput): string {
 
 /**
  * Qualor's note in the open thread of an issue that was found fixed at `sha` while a person's reply
- * keeps the thread open for them (6I-4), on GitLab or GitHub: its marker, then a sentence of fixed
+ * keeps the thread open for them (6I-4), on every provider: its marker, then a sentence of fixed
  * text with the commit in a code span.
  */
 export function fixedNote(issueId: string, sha: string): string {
@@ -758,8 +791,9 @@ export function fixedNote(issueId: string, sha: string): string {
 }
 
 /**
- * Azure DevOps: Qualor's comment that goes with its resolution of an issue's thread, its marker
- * and fixed text with the revision in a code span. The words fit every way an issue leaves the
+ * Azure DevOps and Forgejo: Qualor's comment in the thread of an issue that left the analysis (on
+ * Azure DevOps it goes with the resolution of the thread), its marker and fixed text with the
+ * revision in a code span. The words fit every way an issue leaves the
  * analysis: fixed, marked false positive, won't fix or resolved.
  */
 export function resolvedNote(issueId: string, sha: string): string {
@@ -770,8 +804,9 @@ export function resolvedNote(issueId: string, sha: string): string {
 }
 
 /**
- * Azure DevOps: Qualor's comment in an issue's thread when the issue is open again in the
- * analysis of `sha`, whoever reopened the thread (Qualor, or a person without a word).
+ * Azure DevOps and Forgejo: Qualor's comment in an issue's thread when the issue is open again in
+ * the analysis of `sha`; on Azure DevOps whoever reopened the thread (Qualor, or a person without
+ * a word).
  */
 export function reopenedNote(issueId: string, sha: string): string {
   if (!isFullSha(sha)) throw new Error('a Qualor note names a full commit SHA only');
