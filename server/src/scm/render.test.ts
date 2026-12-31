@@ -471,6 +471,16 @@ describe('summary, inline note and commit status (scm.md §5)', () => {
     expect(azure).not.toContain('GitHub');
   });
 
+  it('has no such sentence on Forgejo, which leaves a note in the thread instead of resolving it', () => {
+    const forgejo = summary({
+      vocabulary: 'forgejo',
+      inline: { commented: 2, unplaced: 0, skipped: null, unresolved: 2 },
+    });
+    expect(forgejo).not.toContain('could not be resolved');
+    expect(forgejo).not.toContain('GitHub App');
+    expect(forgejo).not.toContain('Contents: Read and write');
+  });
+
   it('ends with how many more issues there are, where they are, and the link', () => {
     const tail = (o: Partial<SummaryInput>) => summary(o).split('\n').at(-1);
     const none = { commented: 0, unplaced: 0, skipped: null };

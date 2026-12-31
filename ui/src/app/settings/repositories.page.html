@@ -117,6 +117,15 @@
                       Repository of {{ p.name }}
                     </label>
                   }
+                  @case ('forgejo') {
+                    <label
+                      class="visually-hidden"
+                      [attr.for]="'ref-' + p.id"
+                      i18n="@@gitlab.anyRefOf"
+                    >
+                      Repository of {{ p.name }}
+                    </label>
+                  }
                   @case ('azure') {
                     <label class="visually-hidden" [attr.for]="'ref-' + p.id" i18n="@@azure.refOf">
                       Azure DevOps repository of {{ p.name }}
@@ -195,6 +204,11 @@
                   @case ('gitlab') {
                     <span [id]="'ref-hint-' + p.id" class="hint" i18n="@@gitlab.refHint"
                       >group/project or its id</span
+                    >
+                  }
+                  @case ('forgejo') {
+                    <span [id]="'ref-hint-' + p.id" class="hint" i18n="@@gitlab.githubRefHint"
+                      >owner/repo</span
                     >
                   }
                   @case (null) {

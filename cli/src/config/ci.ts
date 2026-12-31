@@ -27,6 +27,8 @@ export interface CiInfo {
   github: GitHubCi | null;
   /** Azure Pipelines with Azure Repos only (report `scm.azure`); a malformed value is left out. */
   azure: AzureCi | null;
+  /** Forgejo Actions only (report `scm.forgejo`); a malformed value is left out. */
+  forgejo: ForgejoCi | null;
   /** The pull request's head SHA from the event payload (full, lower-case hex), else null. */
   pullRequestHead: string | null;
 }
@@ -57,6 +59,10 @@ export interface GitLabCi {
 
 export interface GitHubCi {
   repositoryId?: string;
+  runId?: string;
+}
+
+export interface ForgejoCi {
   runId?: string;
 }
 
@@ -181,6 +187,7 @@ function detectAzure(env: Env): CiInfo {
     gitlab: null,
     github: null,
     azure: azureCi(env, isPr ? version : null),
+    forgejo: null,
     pullRequestHead: head,
   };
 }
@@ -288,18 +295,36 @@ function detectGitlab(env: Env): CiInfo {
     gitlab,
     github: null,
     azure: null,
+    forgejo: null,
     pullRequestHead: null,
   };
 }
 
-/** The CI facts of a GitHub Actions job (its event file is read through `readFile`). */
-function detectGithub(env: Env, readFile: (path: string) => string): CiInfo {
+/**
+ * `GITHUB_RUN_ID` of a Forgejo Actions job, when well formed. Read by name: no token
+ * (`GITHUB_TOKEN`, `FORGEJO_TOKEN`, ...) can reach the report.
+ */
+function forgejoCi(env: Env): ForgejoCi {
+  const v = get(env, 'GITHUB_RUN_ID');
+  return v !== null && GITHUB_ID.test(v) ? { runId: v } : {};
+}
+
+/**
+ * The CI facts of a GitHub Actions or Forgejo Actions job (its event file is read through
+ * `readFile`). Forgejo Actions runs the same workflow syntax, sets the same `GITHUB_*` variables
+ * and writes the same event payload, so one reader serves both; only the provider differs.
+ */
+function detectActions(
+  env: Env,
+  readFile: (path: string) => string,
+  provider: 'github' | 'forgejo',
+): CiInfo {
   const event = readEvent(get(env, 'GITHUB_EVENT_PATH'), readFile);
   const pr = event.pull_request;
   const target = get(env, 'GITHUB_BASE_REF') ?? pr?.base?.ref ?? null;
   const head = fullSha(pr?.head?.sha);
   return {
-    provider: 'github',
+    provider,
     revision: pr?.head?.sha ?? get(env, 'GITHUB_SHA'),
     branch:
       get(env, 'GITHUB_REF_TYPE') === 'tag'
@@ -319,8 +344,9 @@ function detectGithub(env: Env, readFile: (path: string) => string): CiInfo {
     mainBranch: event.repository?.default_branch ?? null,
     projectPath: get(env, 'GITHUB_REPOSITORY'),
     gitlab: null,
-    github: githubCi(env),
+    github: provider === 'github' ? githubCi(env) : null, // provider-guard: each provider's report block holds only its own CI facts
     azure: null,
+    forgejo: provider === 'forgejo' ? forgejoCi(env) : null, // provider-guard: each provider's report block holds only its own CI facts
     pullRequestHead: head,
   };
 }
@@ -330,7 +356,9 @@ export function detectCi(
   readFile: (path: string) => string = (p) => readFileSync(p, 'utf8'),
 ): CiInfo {
   if (get(env, 'GITLAB_CI') === 'true') return detectGitlab(env);
-  if (get(env, 'GITHUB_ACTIONS') === 'true') return detectGithub(env, readFile);
+  // Forgejo Actions sets GITHUB_ACTIONS too, so it is told first by FORGEJO_ACTIONS.
+  if (get(env, 'FORGEJO_ACTIONS') === 'true') return detectActions(env, readFile, 'forgejo');
+  if (get(env, 'GITHUB_ACTIONS') === 'true') return detectActions(env, readFile, 'github');
   if (
     get(env, 'TF_BUILD')?.toLowerCase() === 'true' &&
     get(env, 'BUILD_REPOSITORY_PROVIDER') === 'TfsGit'
@@ -348,6 +376,7 @@ export function detectCi(
     gitlab: null,
     github: null,
     azure: null,
+    forgejo: null,
     pullRequestHead: null,
   };
 }

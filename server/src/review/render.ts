@@ -139,6 +139,7 @@ const WORDS: Record<ScmProvider, Words> = {
   gitlab: { request: 'merge request', run: 'pipeline', note: 'note' },
   github: { request: 'pull request', run: 'workflow run', note: 'comment' },
   azure: { request: 'pull request', run: 'pipeline run', note: 'comment' },
+  forgejo: { request: 'pull request', run: 'workflow run', note: 'comment' },
 };
 
 const HEADING = '#### AI review';
@@ -509,6 +510,8 @@ const SUGGESTION_FENCE: Record<ScmProvider, (extraLines: number) => string> = {
   github: () => '```suggestion',
   // Azure DevOps offers GitHub's block to apply as GitHub does (probe item 5).
   azure: () => '```suggestion',
+  // Forgejo has no suggestion block a person can apply: a plain code block shows the lines.
+  forgejo: () => '```',
 };
 
 /**

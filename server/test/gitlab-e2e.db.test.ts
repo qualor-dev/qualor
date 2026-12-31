@@ -29,7 +29,7 @@ import { PUBLIC_URL, scmTestConfig } from './scm';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const cliEntry = path.join(repoRoot, 'cli', 'src', 'cli.ts');
 const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
-const CI_VARIABLE = /^(CI|CI_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*)$/i;
+const CI_VARIABLE = /^(CI|CI_.*|FORGEJO_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*)$/i;
 const CLI_KILL_MS = 90_000;
 const GITLAB_PROJECT = 4711;
 const PIPELINE = 99001;

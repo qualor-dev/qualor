@@ -27872,7 +27872,8 @@
                             "enum": [
                               "gitlab",
                               "github",
-                              "azure"
+                              "azure",
+                              "forgejo"
                             ]
                           },
                           "baseUrl": {
@@ -28058,6 +28059,29 @@
                               }
                             ]
                           },
+                          "forgejo": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "webhookSecretSet": {
+                                    "type": "boolean"
+                                  },
+                                  "webhookSecretReadable": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "webhookSecretSet",
+                                  "webhookSecretReadable"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "ciSetup": {
                             "type": "object",
                             "properties": {
@@ -28160,6 +28184,7 @@
                           "github",
                           "gitlab",
                           "azure",
+                          "forgejo",
                           "ciSetup",
                           "fixMrsAllowed",
                           "problem"
@@ -28226,7 +28251,7 @@
         }
       },
       "post": {
-        "summary": "Connect an organisation to GitLab (token, optional webhook secret), GitHub App (App id, private key, webhook secret) or Azure DevOps (a service principal with a client secret or a certificate, or a PAT)",
+        "summary": "Connect an organisation to GitLab (token, optional webhook secret), Forgejo (token), GitHub App (App id, private key, webhook secret) or Azure DevOps (a service principal with a client secret or a certificate, or a PAT)",
         "tags": [
           "scm"
         ],
@@ -28276,6 +28301,58 @@
                       },
                       "fixMrsAllowed": {
                         "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "organizationId",
+                      "provider",
+                      "baseUrl",
+                      "token"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "organizationId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "provider": {
+                        "type": "string",
+                        "enum": [
+                          "forgejo"
+                        ]
+                      },
+                      "baseUrl": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048
+                      },
+                      "token": {
+                        "type": "string",
+                        "pattern": "^[\\x21-\\x7e]{1,1024}$"
+                      },
+                      "appId": {
+                        "not": {},
+                        "description": "Not a field of a Forgejo connection: sending it is a 422"
+                      },
+                      "privateKey": {
+                        "not": {},
+                        "description": "Not a field of a Forgejo connection: sending it is a 422"
+                      },
+                      "webhookSecret": {
+                        "not": {},
+                        "description": "Not a field of a Forgejo connection: sending it is a 422"
+                      },
+                      "ciSetupAllowed": {
+                        "not": {},
+                        "description": "Not a field of a Forgejo connection: sending it is a 422"
+                      },
+                      "fixMrsAllowed": {
+                        "not": {},
+                        "description": "Not a field of a Forgejo connection: sending it is a 422"
                       }
                     },
                     "required": [
@@ -28439,7 +28516,8 @@
                       "enum": [
                         "gitlab",
                         "github",
-                        "azure"
+                        "azure",
+                        "forgejo"
                       ]
                     },
                     "baseUrl": {
@@ -28625,6 +28703,29 @@
                         }
                       ]
                     },
+                    "forgejo": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "webhookSecretSet": {
+                              "type": "boolean"
+                            },
+                            "webhookSecretReadable": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "webhookSecretSet",
+                            "webhookSecretReadable"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "ciSetup": {
                       "type": "object",
                       "properties": {
@@ -28727,6 +28828,7 @@
                     "github",
                     "gitlab",
                     "azure",
+                    "forgejo",
                     "ciSetup",
                     "fixMrsAllowed",
                     "problem"
@@ -28791,7 +28893,7 @@
     },
     "/api/v0/scm-connections/{id}": {
       "patch": {
-        "summary": "Change an SCM connection: GitLab (token, webhook secret), GitHub App (App id, private key, webhook secret) or Azure DevOps (authentication kind, ids, credential); each field on its own, a new base URL with the credentials again, a new Azure DevOps kind or id with its credential",
+        "summary": "Change an SCM connection: GitLab (token, webhook secret), Forgejo (token), GitHub App (App id, private key, webhook secret) or Azure DevOps (authentication kind, ids, credential); each field on its own, a new base URL with the credentials again, a new Azure DevOps kind or id with its credential",
         "tags": [
           "scm"
         ],
@@ -28899,7 +29001,8 @@
                       "enum": [
                         "gitlab",
                         "github",
-                        "azure"
+                        "azure",
+                        "forgejo"
                       ]
                     },
                     "baseUrl": {
@@ -29085,6 +29188,29 @@
                         }
                       ]
                     },
+                    "forgejo": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "webhookSecretSet": {
+                              "type": "boolean"
+                            },
+                            "webhookSecretReadable": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "webhookSecretSet",
+                            "webhookSecretReadable"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "ciSetup": {
                       "type": "object",
                       "properties": {
@@ -29187,6 +29313,7 @@
                     "github",
                     "gitlab",
                     "azure",
+                    "forgejo",
                     "ciSetup",
                     "fixMrsAllowed",
                     "problem"
@@ -29594,7 +29721,7 @@
     },
     "/api/v0/scm-connections/{id}/test": {
       "post": {
-        "summary": "Check the connection (and a GitLab project, GitHub owner/repo or Azure DevOps repository id) with the stored credentials",
+        "summary": "Check the connection (and a GitLab project, Forgejo or GitHub owner/repo or Azure DevOps repository id) with the stored credentials",
         "tags": [
           "scm"
         ],
@@ -46697,7 +46824,8 @@
                           "enum": [
                             "gitlab",
                             "github",
-                            "azure"
+                            "azure",
+                            "forgejo"
                           ]
                         },
                         {
@@ -47320,7 +47448,8 @@
                           "enum": [
                             "gitlab",
                             "github",
-                            "azure"
+                            "azure",
+                            "forgejo"
                           ]
                         },
                         {
@@ -48446,7 +48575,8 @@
                               "enum": [
                                 "gitlab",
                                 "github",
-                                "azure"
+                                "azure",
+                                "forgejo"
                               ]
                             },
                             {
@@ -48741,7 +48871,8 @@
                               "enum": [
                                 "gitlab",
                                 "github",
-                                "azure"
+                                "azure",
+                                "forgejo"
                               ]
                             },
                             {

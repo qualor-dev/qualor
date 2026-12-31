@@ -76,6 +76,7 @@ describe('Forgejo client against the fake Forgejo', () => {
       'combined_status.json': 'combinedStatus',
       'review.json': 'review',
       'review_comment.json': 'reviewComment',
+      'review_comment_original_commit.json': 'reviewComment',
     };
     const files = readdirSync(SHAPES_DIR).filter((f) => f.endsWith('.json'));
     expect(files.sort()).toEqual(Object.keys(schemaOf).sort());
@@ -93,6 +94,21 @@ describe('Forgejo client against the fake Forgejo', () => {
       commit_id: '187eee19b8d9d33b899e47d1970e3238e7f02b08',
       position: 7,
       original_commit_id: '',
+      original_position: 0,
+    });
+  });
+
+  it('reads a note posted on an earlier commit after a later commit changed its line', () => {
+    // Recorded on Forgejo 17.0.4: POST …/reviews with the original commit_id answered 200, and the
+    // comment is stored on that commit and line (its hunk is the earlier commit's), as the comment
+    // it answers is: the note joins that thread.
+    const parsed = FORGEJO_SHAPES.reviewComment.parse(
+      forgejoShape('review_comment_original_commit'),
+    );
+    expect(parsed).toMatchObject({
+      commit_id: '48eb9ec35028aa17d95e35256331f687b6ed22ab',
+      original_commit_id: '',
+      position: 3,
       original_position: 0,
     });
   });
@@ -277,6 +293,22 @@ describe('Forgejo client against the fake Forgejo', () => {
       ['src/a.ts', 2, 'first'],
       ['src/a.ts', 3, 'second'],
     ]);
+  });
+
+  it('deletes a review with its comments', async () => {
+    fake.addPull('acme/payments', { number: 19, headSha: HEAD, diff: DIFF });
+    const c = client();
+    const review = await c.createReview(REPO, '19', {
+      commitId: HEAD,
+      body: 'gone soon',
+      comments: [{ path: 'src/a.ts', line: 2, body: 'note' }],
+      placeable: PLACEABLE,
+    });
+    if (review === 'position_rejected') throw new Error('line 2 is an added line');
+    await c.deleteReview(REPO, '19', review.id);
+    expect((await c.reviews(REPO, '19', 1)).items).toEqual([]);
+    expect(fake.reviewComments.some((x) => x.reviewId === review.id)).toBe(false);
+    await expect(c.deleteReview(REPO, '19', 0)).rejects.toMatchObject({ kind: 'refused' });
   });
 
   it('reads more than 50 reviews page by page with X-Total-Count, the oldest first', async () => {

@@ -130,6 +130,7 @@ export class FixLinkView {
       case 'gitlab':
         return 'MR';
       case 'azure':
+      case 'forgejo':
         return 'PR';
       default:
         return assertNever(provider, 'provider');
@@ -158,6 +159,8 @@ export class FixLinkView {
         return $localize`:@@fix.link.mr:MR !${number}:number:`;
       case 'azure':
         return $localize`:@@fix.link.pr.azure:PR !${number}:number:`;
+      case 'forgejo':
+        return $localize`:@@fix.link.pr:PR #${number}:number:`;
       default:
         return assertNever(provider, 'provider');
     }

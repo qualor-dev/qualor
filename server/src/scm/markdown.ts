@@ -503,6 +503,7 @@ const FULL_SHA = '[0-9a-f]{40}(?:[0-9a-f]{24})?';
 const IS_FULL_SHA = new RegExp(`^${FULL_SHA}$`);
 const SUMMARY_MARKER = new RegExp(`^<!-- qualor:summary (${UUID}) -->$`);
 const ISSUE_MARKER = new RegExp(`^<!-- qualor:issue (${UUID}) -->$`);
+const REOPENED_MARKER = new RegExp(`^<!-- qualor:reopened (${UUID}) -->$`);
 const FIXED_MARKER = new RegExp(`^<!-- qualor:fixed (${UUID}) (${FULL_SHA}) -->$`);
 
 function uuid(id: string): string {
@@ -525,8 +526,9 @@ export function issueMarker(issueId: string): string {
 
 /**
  * github.md §6.4: the first line of the pull request review that carries a decoration's new
- * threads. Nothing reads it back: a review's body is no review comment, so it is never taken for
- * a thread ({@link markerOf} does not know it).
+ * threads or, on Forgejo, its notes. A review's body is no review comment, so it is never taken for
+ * a thread ({@link markerOf} does not know it). Forgejo reads it back, to find the reviews whose
+ * comments hold the project's threads and the unsubmitted review it may have left.
  */
 export function reviewMarker(projectId: string): string {
   return `<!-- qualor:review ${uuid(projectId)} -->`;
@@ -554,9 +556,10 @@ export function fixedMarker(issueId: string, sha: string): string {
 }
 
 /**
- * Azure DevOps only: the first line of Qualor's comment in a thread it reopened because its issue
- * came back. Thread properties cannot be changed there, so the comment is how a reopening is
- * recorded; {@link markerOf} does not know it.
+ * Azure DevOps and Forgejo: the first line of Qualor's comment in the thread of an issue that came
+ * back (on Azure DevOps, one it reopens). Neither keeps a property Qualor can change on a thread,
+ * so the comment is how this is recorded; {@link markerOf} does not know it, {@link notedIssue}
+ * does.
  */
 export function reopenedMarker(issueId: string): string {
   return `<!-- qualor:reopened ${uuid(issueId)} -->`;
@@ -565,6 +568,13 @@ export function reopenedMarker(issueId: string): string {
 /** A note body's first line, without the carriage return of a CRLF end: where a marker is. */
 export function firstLineOf(body: string): string {
   return (body.split('\n', 1)[0] ?? '').replace(/\r$/, '');
+}
+
+/** The issue whose thread `body` is a note of Qualor's in, of any kind, or null when it is none. */
+export function notedIssue(body: string): string | null {
+  const marker = markerOf(body);
+  if (marker?.kind === 'issue' || marker?.kind === 'fixed') return marker.issueId;
+  return REOPENED_MARKER.exec(firstLineOf(body))?.[1] ?? null;
 }
 
 /** What a note's first line marks ({@link markerOf}). */

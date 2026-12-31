@@ -131,3 +131,58 @@ describe('scm_connections azure checks (migration 0034)', () => {
     await expectPgError(insert('azure', '123456', 'pat'), '23514');
   });
 });
+
+/** Migration 0043: Forgejo rows, which hold a token like GitLab's, no App id and no Azure fields. */
+describe('scm_connections forgejo checks (migration 0044)', () => {
+  let t: TestDatabase;
+  let org: string;
+  const envelope = JSON.stringify({ v: 1, iv: 'aXY=', ct: 'Y3Q=', tag: 'dGFn' });
+  const GUID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const insert = (
+    provider: string,
+    appId: string | null = null,
+    webhookSecretEnc: string | null = null,
+    azureAuth: string | null = null,
+    tenantId: string | null = null,
+  ) =>
+    t.pool.query(
+      `INSERT INTO scm_connections
+         (id, organization_id, provider, base_url, token_enc, app_id, webhook_secret_enc,
+          azure_auth, azure_tenant_id)
+       VALUES ($1, $2, $3, 'https://git.example.org', $4, $5, $6, $7, $8)`,
+      [randomUUID(), org, provider, envelope, appId, webhookSecretEnc, azureAuth, tenantId],
+    );
+
+  beforeAll(async () => {
+    t = await createTestDatabase();
+    org = randomUUID();
+    await t.pool.query(
+      `INSERT INTO organizations (id, key, name) VALUES ($1, 'forgejo-org', 'F')`,
+      [org],
+    );
+  });
+  afterAll(() => t.close());
+
+  it('accepts a forgejo row, with and without a webhook secret', async () => {
+    await insert('forgejo');
+    await insert('forgejo', null, envelope);
+    const { rows } = await t.pool.query(
+      `SELECT count(*)::int AS n FROM scm_connections WHERE provider = 'forgejo'`,
+    );
+    expect(rows[0]?.n).toBe(2);
+  });
+
+  it('refuses a forgejo row with an App id', async () => {
+    await expectPgError(insert('forgejo', '123456'), '23514');
+    await expectPgError(insert('forgejo', '1', envelope), '23514');
+  });
+
+  it('refuses a forgejo row with Azure DevOps fields', async () => {
+    await expectPgError(insert('forgejo', null, null, 'pat'), '23514');
+    await expectPgError(insert('forgejo', null, null, null, GUID), '23514');
+  });
+
+  it('refuses a provider the table does not know', async () => {
+    await expectPgError(insert('bitbucket'), '23514');
+  });
+});

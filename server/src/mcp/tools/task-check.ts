@@ -31,7 +31,12 @@ type Status = 'pending' | 'done' | 'no_task' | 'skipped' | 'failed' | 'off';
 type Row = TaskCheckResult['rows'][number];
 
 /** The merge request's reference in the first line: `#7` on GitHub, `!7` elsewhere (U33). */
-const REFERENCE: Record<ScmProvider, string> = { github: '#', gitlab: '!', azure: '!' };
+const REFERENCE: Record<ScmProvider, string> = {
+  github: '#',
+  gitlab: '!',
+  azure: '!',
+  forgejo: '#',
+};
 
 const COMMIT_CHARS = 8;
 const OUTSIDE_LISTED = 10;

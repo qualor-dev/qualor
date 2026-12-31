@@ -96,6 +96,8 @@ import {
 } from '../scm/github/credentials';
 import { CI_SETUP_MISSING, createCiSetupStatus, type CiSetupStatus } from '../scm/ci-setup-status';
 import { githubBaseUrlProblem } from '../scm/github/url';
+import { testForgejoConnection } from '../scm/forgejo/connections';
+import { forgejoBaseUrlProblem } from '../scm/forgejo/url';
 import { clearScmProblem, SCM_CREDENTIAL_PROBLEM_CODES, withoutHookProblem } from '../scm/problems';
 import { normalBaseUrl, scmBaseUrlProblem } from '../scm/url';
 
@@ -117,6 +119,12 @@ const gitlabSchema = z.object({
   webhookUrl: z.string().nullable(),
   /** Whether Qualor may open CI-setup merge requests in this connection's repositories. */
   ciSetupAllowed: z.boolean(),
+});
+
+const forgejoSchema = z.object({
+  webhookSecretSet: z.boolean(),
+  /** False when `webhook_secret_enc` no longer decrypts (QUALOR_SECRET_KEY changed). */
+  webhookSecretReadable: z.boolean(),
 });
 
 const azureSchema = z.object({
@@ -185,6 +193,8 @@ const connectionSchema = z.object({
   gitlab: gitlabSchema.nullable(),
   /** The Azure DevOps side (design §7.1); null for GitLab and GitHub. Never the credential. */
   azure: azureSchema.nullable(),
+  /** What a Forgejo connection holds besides its token; null for the other providers. */
+  forgejo: forgejoSchema.nullable(),
   /** Whether Qualor can open CI-setup pull or merge requests through this connection. */
   ciSetup: ciSetupSchema,
   /** Whether Qualor may open fix merge or pull requests in this connection's repositories. */
@@ -276,6 +286,7 @@ function connectionDto(
   let github: z.infer<typeof githubSchema> | null = null;
   let gitlab: z.infer<typeof gitlabSchema> | null = null;
   let azure: z.infer<typeof azureSchema> | null = null;
+  let forgejo: z.infer<typeof forgejoSchema> | null = null;
   switch (row.provider) {
     case 'github':
       github = {
@@ -311,6 +322,9 @@ function connectionDto(
       };
       break;
     }
+    case 'forgejo':
+      forgejo = { webhookSecretSet: secretSet, webhookSecretReadable: secretReadable };
+      break;
     default:
       return assertNever(row.provider, 'provider');
   }
@@ -323,6 +337,7 @@ function connectionDto(
     github,
     gitlab,
     azure,
+    forgejo,
     ciSetup,
     fixMrsAllowed: row.fixMrsAllowed,
     problem: row.problem && { code: row.problem.code, at: row.problem.at },
@@ -402,12 +417,14 @@ const LOST_RACE: Record<ScmProvider, 'address' | 'unnamed-address' | 'connection
   github: 'address',
   gitlab: 'unnamed-address',
   azure: 'connection',
+  forgejo: 'unnamed-address',
 };
 /** The shape of an address beyond the common rules (scm/url.ts), or null. */
 const ADDRESS_SHAPE_PROBLEM: Record<ScmProvider, (normalised: string) => string | null> = {
   gitlab: () => null,
   github: githubBaseUrlProblem,
   azure: azureBaseUrlProblem,
+  forgejo: forgejoBaseUrlProblem,
 };
 
 /** A 422 for each sent field the connection's provider does not have. */
@@ -438,6 +455,7 @@ function moveCredential(
         },
       };
     case 'gitlab':
+    case 'forgejo':
       return {
         field: 'token',
         needed: {
@@ -468,6 +486,7 @@ function providerChanges(
   switch (row.provider) {
     case 'github':
     case 'gitlab':
+    case 'forgejo':
       return { columns: {} };
     case 'azure':
       return azurePatch(row, body, baseUrl, moves);
@@ -744,7 +763,7 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
       schema: {
         tags: ['scm'],
         summary:
-          'Connect an organisation to GitLab (token, optional webhook secret), GitHub App (App id, private key, webhook secret) or Azure DevOps (a service principal with a client secret or a certificate, or a PAT)',
+          'Connect an organisation to GitLab (token, optional webhook secret), Forgejo (token), GitHub App (App id, private key, webhook secret) or Azure DevOps (a service principal with a client secret or a certificate, or a PAT)',
         body: z.discriminatedUnion('provider', [
           z.strictObject({
             organizationId: z.uuid(),
@@ -756,6 +775,17 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
             webhookSecret: webhookSecret.optional(),
             ciSetupAllowed: z.boolean().optional(),
             fixMrsAllowed: z.boolean().optional(),
+          }),
+          z.strictObject({
+            organizationId: z.uuid(),
+            provider: z.literal('forgejo'),
+            baseUrl,
+            token,
+            appId: notAField('forgejo'),
+            privateKey: notAField('forgejo'),
+            webhookSecret: notAField('forgejo'),
+            ciSetupAllowed: notAField('forgejo'),
+            fixMrsAllowed: notAField('forgejo'),
           }),
           z.strictObject({
             organizationId: z.uuid(),
@@ -828,6 +858,15 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
             fixMrsAllowed: body.fixMrsAllowed ?? false,
           };
           break;
+        case 'forgejo':
+          values = {
+            organizationId: body.organizationId,
+            provider: 'forgejo',
+            baseUrl: url,
+            tokenEnc: encryptSecret(key, body.token, SCM_TOKEN_AAD),
+            webhookSecretEnc,
+          };
+          break;
         case 'azure': {
           // The CHECKs of migration 0034 back the kind and id rules; the API refuses first.
           const azure = azureCreate(body, url);
@@ -888,7 +927,7 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
       schema: {
         tags: ['scm'],
         summary:
-          'Change an SCM connection: GitLab (token, webhook secret), GitHub App (App id, private key, webhook secret) or Azure DevOps (authentication kind, ids, credential); each field on its own, a new base URL with the credentials again, a new Azure DevOps kind or id with its credential',
+          'Change an SCM connection: GitLab (token, webhook secret), Forgejo (token), GitHub App (App id, private key, webhook secret) or Azure DevOps (authentication kind, ids, credential); each field on its own, a new base URL with the credentials again, a new Azure DevOps kind or id with its credential',
         params: idParams,
         body: z
           .strictObject({
@@ -1171,7 +1210,7 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
       schema: {
         tags: ['scm'],
         summary:
-          'Check the connection (and a GitLab project, GitHub owner/repo or Azure DevOps repository id) with the stored credentials',
+          'Check the connection (and a GitLab project, Forgejo or GitHub owner/repo or Azure DevOps repository id) with the stored credentials',
         params: idParams,
         body: z.strictObject({ projectRef: scmProjectRef.optional() }),
         response: { 200: testResultSchema },
@@ -1187,6 +1226,8 @@ export const scmConnectionRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> = a
           return { ...(await testGitHubConnection(row, scmDeps, ref)), hooks: null };
         case 'gitlab':
           return { ...(await testConnection(row, scmDeps, ref)), hooks: null };
+        case 'forgejo':
+          return { ...(await testForgejoConnection(row, scmDeps, ref)), hooks: null };
         case 'azure': {
           const url = publicUrl === null ? null : azureWebhookUrl(publicUrl, row.id);
           const result = await testAzureConnection(row, scmDeps, ref, {

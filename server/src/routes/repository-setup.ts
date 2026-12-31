@@ -279,6 +279,10 @@ export const repositorySetupRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
             hasMore = found.hasMore;
             break;
           }
+          case 'forgejo':
+            throw new ScmError('refused', 'Adding repositories is not available for Forgejo yet', {
+              reason: 'invalid_input',
+            });
           default:
             return assertNever(row.provider, 'provider');
         }
@@ -376,6 +380,14 @@ export const repositorySetupRoutes: FastifyPluginAsyncZod<{ deps: RouteDeps }> =
         );
       if (!connection) {
         throw validationFailed([{ path: 'body.connectionId', message: 'Unknown SCM connection' }]);
+      }
+      if (connection.provider === 'forgejo') {
+        throw validationFailed([
+          {
+            path: 'body.connectionId',
+            message: 'Adding repositories is not available for Forgejo connections yet',
+          },
+        ]);
       }
       if (body.azurePool !== undefined && connection.provider !== 'azure') {
         throw validationFailed([

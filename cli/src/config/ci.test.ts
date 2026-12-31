@@ -18,6 +18,7 @@ describe('detectCi', () => {
       gitlab: null,
       github: null,
       azure: null,
+      forgejo: null,
       pullRequestHead: null,
     });
   });
@@ -59,6 +60,7 @@ describe('detectCi', () => {
       gitlab: { projectId: '4711', pipelineId: '99001', mergeRequestEventType: 'detached' },
       github: null,
       azure: null,
+      forgejo: null,
       pullRequestHead: null,
     });
   });
@@ -246,6 +248,7 @@ describe('detectCi', () => {
       gitlab: null,
       github: {},
       azure: null,
+      forgejo: null,
       pullRequestHead: 'b'.repeat(40),
     });
   });
@@ -337,6 +340,54 @@ describe('GitHub Actions context (github.md §3)', () => {
   });
 });
 
+describe('Forgejo Actions (forgejo.md)', () => {
+  const event = JSON.stringify({
+    pull_request: { number: 7, head: { sha: 'b'.repeat(40) }, base: { ref: 'main' } },
+    repository: { default_branch: 'main' },
+  });
+  // Forgejo Actions sets the GITHUB_* variables too, next to FORGEJO_ACTIONS.
+  const env = {
+    FORGEJO_ACTIONS: 'true',
+    GITHUB_ACTIONS: 'true',
+    GITHUB_EVENT_PATH: '/event.json',
+    GITHUB_REPOSITORY: 'acme/api',
+    GITHUB_RUN_ID: '654',
+    GITHUB_TOKEN: 'fake-job-token',
+  };
+
+  it('is told from GitHub Actions by FORGEJO_ACTIONS, and reads the run id', () => {
+    const ci = detectCi(env, () => event);
+    expect(ci.provider).toBe('forgejo');
+    expect(ci.forgejo).toEqual({ runId: '654' });
+    expect(ci.github).toBeNull();
+    expect(ci.projectPath).toBe('acme/api');
+    expect(ci.pullRequestHead).toBe('b'.repeat(40));
+    expect(ci.mergeRequest).toMatchObject({ id: '7', targetBranch: 'main' });
+    expect(JSON.stringify(ci)).not.toContain('fake-job-token');
+  });
+
+  it('leaves out a malformed run id', () => {
+    expect(detectCi({ ...env, GITHUB_RUN_ID: '65x' }, () => event).forgejo).toEqual({});
+    expect(detectCi({ ...env, GITHUB_RUN_ID: '' }, () => event).forgejo).toEqual({});
+  });
+
+  it('reads a push on a branch', () => {
+    const ci = detectCi(
+      { ...env, GITHUB_EVENT_PATH: '', GITHUB_REF_NAME: 'main', GITHUB_SHA: 'c'.repeat(40) },
+      noFile,
+    );
+    expect(ci).toMatchObject({ provider: 'forgejo', branch: 'main', mergeRequest: null });
+    expect(ci.revision).toBe('c'.repeat(40));
+  });
+
+  it('keeps GitHub Actions alone as GitHub, and FORGEJO_ACTIONS other than true as GitHub', () => {
+    const githubOnly: Record<string, string> = { ...env };
+    delete githubOnly['FORGEJO_ACTIONS'];
+    expect(detectCi(githubOnly, () => event)).toMatchObject({ provider: 'github', forgejo: null });
+    expect(detectCi({ ...env, FORGEJO_ACTIONS: 'false' }, () => event).provider).toBe('github');
+  });
+});
+
 describe('detectCi tag (versions)', () => {
   it('reads a GitLab tag pipeline', () => {
     const ci = detectCi(
@@ -388,6 +439,7 @@ describe('detectCi: Azure Pipelines (azure-devops.md §7.3)', () => {
     gitlab: null,
     github: null,
     azure: null,
+    forgejo: null,
     pullRequestHead: null,
   };
   const pr = {

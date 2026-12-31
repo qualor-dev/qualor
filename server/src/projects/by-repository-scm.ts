@@ -222,6 +222,7 @@ function lookupOf(row: ScmConnectionRow, remote: RemoteRef): Lookup | null {
       return found === null ? null : { row, lookup: `${found.project}/${found.repository}` };
     }
     case 'github':
+    case 'forgejo':
       // The candidates query selects gitlab and azure rows only.
       return null;
     default:
@@ -250,6 +251,8 @@ async function askScm(
     }
     case 'github':
       throw new Error('no repository lookup for a GitHub connection');
+    case 'forgejo':
+      throw new Error('no repository lookup for a Forgejo connection');
     default:
       return assertNever(row.provider, 'provider');
   }

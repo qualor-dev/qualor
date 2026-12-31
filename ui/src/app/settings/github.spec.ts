@@ -35,6 +35,7 @@ const GITHUB: Connection = {
   },
   gitlab: null,
   azure: null,
+  forgejo: null,
   ciSetup: { available: false, reason: 'missing_permissions', missing: [] },
   fixMrsAllowed: false,
   problem: null,

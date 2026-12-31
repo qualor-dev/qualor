@@ -27,6 +27,8 @@ export function providerName(connection: Pick<Connection, 'provider' | 'baseUrl'
       return githubCloud(connection.baseUrl) ? 'GitHub' : 'GitHub Enterprise';
     case 'azure':
       return 'Azure DevOps';
+    case 'forgejo':
+      return 'Forgejo';
     default:
       return assertNever(connection.provider, 'provider');
   }
@@ -73,6 +75,7 @@ export const MERGE_REQUEST_URL: Record<ScmProvider, { pattern: RegExp; prefix: s
   github: { pattern: /\/pull\/(\d+)\/?$/, prefix: '#' },
   gitlab: { pattern: /\/merge_requests\/(\d+)\/?$/, prefix: '!' },
   azure: { pattern: /\/_git\/[^/]+\/pullrequest\/(\d+)\/?$/, prefix: '!' },
+  forgejo: { pattern: /\/pulls\/(\d+)\/?$/, prefix: '#' },
 };
 
 /** A repository's path split for reading: the owner muted, the last segment set in bold. */
@@ -180,6 +183,8 @@ function permissionText(
         return $localize`:@@addRepos.error.azurePermission:The Azure DevOps identity needs Contribute and Create branch on the repository, Contribute to pull requests, Edit build pipeline in the project, the User role on the agent pool's queue, and read access to the project's agent pools.`;
       }
       return $localize`:@@addRepos.error.azurePatPermission:The Azure DevOps identity needs Contribute and Create branch on the repository, Contribute to pull requests, Edit build pipeline in the project, the User role on the agent pool's queue, and read access to the project's agent pools. A personal access token also needs the Build (Read & execute), Agent Pools (Read) and Pipeline Resources (Use and manage) scopes.`;
+    case 'forgejo':
+      return $localize`:@@addRepos.error.readPermission:The connection was refused access to the repository.`;
     default:
       return assertNever(provider, 'provider');
   }

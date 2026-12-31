@@ -36,7 +36,7 @@ export const taskCheckResultSchema = z
     detail: z.string().nullable().meta({
       description: "The skip's stored detail, such as share_too_small on a budget_spent skip",
     }),
-    provider: z.enum(['gitlab', 'github', 'azure']).nullable().meta({
+    provider: z.enum(['gitlab', 'github', 'azure', 'forgejo']).nullable().meta({
       description: "The provider of the project's connection; null when it has none",
     }),
     analysisId: z.uuid(),

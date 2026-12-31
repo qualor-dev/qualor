@@ -21,7 +21,8 @@ import { BASE_SOURCE, FLAGGED_LINE, sourceFinding } from './tracking-fixtures';
  */
 type Diagnostic = Awaited<ReturnType<ChildLsp['pullUntil']>>[number];
 
-const CI_VARIABLE = /^(CI|CI_.*|GITHUB_.*|GITLAB_.*|TF_BUILD|BUILD_.*|SYSTEM_.*|QUALOR_.*)$/i;
+const CI_VARIABLE =
+  /^(CI|CI_.*|FORGEJO_.*|GITHUB_.*|GITLAB_.*|TF_BUILD|BUILD_.*|SYSTEM_.*|QUALOR_.*)$/i;
 const RULE_KEY = 'e2e-tool:no-magic';
 /** One step's bound: the child runs the CLI's sources through tsx on a loaded host. */
 const STEP_MS = 30_000;

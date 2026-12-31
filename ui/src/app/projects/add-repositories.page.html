@@ -39,6 +39,12 @@
                   other {{{ counts().mergeRequests }} pull requests to merge}
                 }</ng-container>
               }
+              @case ('forgejo') {
+                <ng-container i18n="@@addRepos.meta.pullRequests">{counts().mergeRequests, plural,
+                  =1 {1 pull request to merge}
+                  other {{{ counts().mergeRequests }} pull requests to merge}
+                }</ng-container>
+              }
               @case ('gitlab') {
                 <ng-container i18n="@@addRepos.meta.mergeRequests">{counts().mergeRequests, plural,
                   =1 {1 merge request to merge}
@@ -93,6 +99,11 @@
                 >
               }
               @case ('azure') {
+                <ng-container i18n="@@addRepos.meta.ciPullRequest"
+                  >CI setup with a pull request</ng-container
+                >
+              }
+              @case ('forgejo') {
                 <ng-container i18n="@@addRepos.meta.ciPullRequest"
                   >CI setup with a pull request</ng-container
                 >
@@ -266,6 +277,11 @@
                         >Set up CI with a pull request</ng-container
                       >
                     }
+                    @case ('forgejo') {
+                      <ng-container i18n="@@addRepos.ciSetup.pullRequest"
+                        >Set up CI with a pull request</ng-container
+                      >
+                    }
                     @case ('gitlab') {
                       <ng-container i18n="@@addRepos.ciSetup"
                         >Set up CI with a merge request</ng-container
@@ -308,6 +324,7 @@
                           pipeline and its secret variable QUALOR_TOKEN right away.</ng-container
                         >
                       }
+                      @case ('forgejo') {}
                       @default never;
                     }
                   }

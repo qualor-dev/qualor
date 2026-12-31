@@ -350,7 +350,7 @@ export function checkFixtureStatic(dir: string, expected: Expected): string[] {
   return problems;
 }
 
-const CI_VARIABLE = /^(CI|CI_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*)$/i;
+const CI_VARIABLE = /^(CI|CI_.*|FORGEJO_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*)$/i;
 
 /** The scan must not see the harness's own CI (it would try to diff against origin). */
 export function scanEnv(

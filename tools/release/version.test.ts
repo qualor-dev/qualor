@@ -525,6 +525,7 @@ const NOT_WRITTEN = [
   'docs/guide/azure-devops.md',
   'docs/guide/cli.md',
   'docs/guide/fix-merge-requests.md',
+  'docs/guide/forgejo.md',
   'docs/guide/github.md',
   'docs/guide/gitlab.md',
   'docs/guide/install-server.md',

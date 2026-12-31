@@ -191,6 +191,9 @@ export function providerClientOf(
         prId: Number(branch.name),
       };
     }
+    case 'forgejo':
+      // Phase A of the Forgejo provider decorates only: no replies, commands or AI review threads.
+      return null;
     default:
       return assertNever(connection.provider, 'provider');
   }

@@ -32,6 +32,7 @@ export const scmStage: IngestionStage = {
       gitlab: provider === 'gitlab' ? (ctx.report.scm.gitlab ?? null) : null, // provider-guard: a report carries only its own provider's CI context
       github: provider === 'github' ? (ctx.report.scm.github ?? null) : null, // provider-guard: a report carries only its own provider's CI context
       azure: provider === 'azure' ? (ctx.report.scm.azure ?? null) : null, // provider-guard: a report carries only its own provider's CI context
+      forgejo: provider === 'forgejo' ? (ctx.report.scm.forgejo ?? null) : null, // provider-guard: a report carries only its own provider's CI context
     });
     // A setup's Build validation policy waits for the first analysis of the main branch.
     if (

@@ -60,6 +60,12 @@ const PLACES: Record<RequirementPlace, Place> = {
     organization: true,
     opens: (_, org) => org.can('org.scm.manage'),
   },
+  forgejo: {
+    route: '/settings/forgejo',
+    label: () => $localize`:@@requirement.forgejo:Settings → Forgejo`,
+    organization: true,
+    opens: (_, org) => org.can('org.scm.manage'),
+  },
 };
 
 /** A place as a viewer sees it: its page, its name, and whether it is a link for them. */

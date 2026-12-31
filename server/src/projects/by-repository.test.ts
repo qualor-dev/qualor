@@ -96,6 +96,43 @@ describe('remoteMatches', () => {
     expect(remoteMatches(remote('git@example.com:group/proj.git'), mapping)).toBe(true);
   });
 
+  it('matches a Forgejo owner/repo by path, in any case, on https and ssh', () => {
+    const mapping = {
+      provider: 'forgejo' as const,
+      baseUrl: 'https://git.example.org',
+      ref: 'Acme/Payments',
+    };
+    expect(remoteMatches(remote('https://git.example.org/acme/payments.git'), mapping)).toBe(true);
+    expect(remoteMatches(remote('https://git.example.org/ACME/Payments'), mapping)).toBe(true);
+    expect(remoteMatches(remote('git@git.example.org:Acme/Payments.git'), mapping)).toBe(true);
+    expect(remoteMatches(remote('ssh://git@git.example.org:2222/acme/payments'), mapping)).toBe(
+      true,
+    );
+    // A Forgejo served under a path keeps it in the web address.
+    const rooted = { ...mapping, baseUrl: 'https://example.org/forge' };
+    expect(remoteMatches(remote('https://example.org/forge/acme/payments.git'), rooted)).toBe(true);
+  });
+
+  it('does not match a Forgejo remote of another repository, owner or host', () => {
+    const mapping = {
+      provider: 'forgejo' as const,
+      baseUrl: 'https://git.example.org',
+      ref: 'acme/payments',
+    };
+    expect(remoteMatches(remote('https://git.example.org/acme/payroll'), mapping)).toBe(false);
+    expect(remoteMatches(remote('https://git.example.org/other/payments'), mapping)).toBe(false);
+    expect(remoteMatches(remote('https://git.example.org/acme/payments/extra'), mapping)).toBe(
+      false,
+    );
+    expect(remoteMatches(remote('https://git.example.com/acme/payments'), mapping)).toBe(false);
+    // The Forgejo web address is not rewritten the way GitHub's API root is.
+    expect(remoteMatches(remote('https://github.com/acme/payments'), mapping)).toBe(false);
+    // A reference of a single segment never names a remote path.
+    expect(
+      remoteMatches(remote('https://git.example.org/acme/payments'), { ...mapping, ref: 'x' }),
+    ).toBe(false);
+  });
+
   it('never matches another host, a numeric GitLab id or an Azure GUID', () => {
     const gitlab = {
       provider: 'gitlab' as const,

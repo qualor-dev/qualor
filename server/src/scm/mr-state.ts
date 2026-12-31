@@ -5,6 +5,8 @@ import { projects, scmConnections } from '../db/schema';
 import { gitlabClientFor, type ScmConnectionRow, type ScmDeps } from './connections';
 import { AZURE_PR_ID } from './azure/client';
 import { azureClientFor } from './azure/connections';
+import { forgejoClientFor } from './forgejo/connections';
+import { FORGEJO_PR_NUMBER, parseRepoRef as parseForgejoRef } from './forgejo/url';
 import { GITHUB_PR_NUMBER } from './github/client';
 import { githubClientFor } from './github/connections';
 import { parseRepoRef } from './github/url';
@@ -91,6 +93,28 @@ function githubAsk(
   return async () => {
     await found.client.useRepository(repository);
     const pull = await found.client.pullRequest(number);
+    const state = pullState(pull);
+    if (state === null) return null;
+    return { state, draft: pull.draft, headSha: pull.head.sha };
+  };
+}
+
+/**
+ * The Forgejo question, or null when there is nothing to ask (as {@link gitlabAsk}). Forgejo says
+ * `closed` for a pull request that was merged too: its `merged` flag tells them apart.
+ */
+function forgejoAsk(
+  connection: ScmConnectionRow,
+  ref: string,
+  number: string,
+  scm: ScmDeps,
+): Ask | null {
+  const repo = parseForgejoRef(ref);
+  if (repo === null || !FORGEJO_PR_NUMBER.test(number)) return null;
+  const found = forgejoClientFor(connection, scm);
+  if ('problem' in found) return null;
+  return async () => {
+    const pull = await found.client.pullRequest(repo, number);
     const state = pullState(pull);
     if (state === null) return null;
     return { state, draft: pull.draft, headSha: pull.head.sha };
@@ -197,6 +221,9 @@ export async function readMergeRequestState(
       break;
     case 'azure':
       ask = azureAsk(connection, found.ref, mergeRequestId, scm, runtime);
+      break;
+    case 'forgejo':
+      ask = forgejoAsk(connection, found.ref, mergeRequestId, scm);
       break;
     default:
       return assertNever(connection.provider, 'provider');

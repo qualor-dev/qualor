@@ -64,6 +64,7 @@ export const MAX_BODY_BYTES: Readonly<Record<ScmProvider, number>> = Object.free
   gitlab: 60_000,
   github: 60_000,
   azure: 4_000,
+  forgejo: 60_000,
 });
 /**
  * What one `\n` of a body counts towards {@link MAX_BODY_BYTES}: two on Azure DevOps, so the
@@ -73,11 +74,17 @@ const LINE_BREAK_BYTES: Readonly<Record<ScmProvider, 1 | 2>> = Object.freeze({
   gitlab: 1,
   github: 1,
   azure: 2,
+  forgejo: 1,
 });
 /** A version as a title or a body shows it, at most. */
 const VERSION_CHARS = 64;
 
-const CHANGE_WORD: Record<ScmProvider, 'MR' | 'PR'> = { gitlab: 'MR', github: 'PR', azure: 'PR' };
+const CHANGE_WORD: Record<ScmProvider, 'MR' | 'PR'> = {
+  gitlab: 'MR',
+  github: 'PR',
+  azure: 'PR',
+  forgejo: 'PR',
+};
 const changeWord = (provider: ScmProvider): string => CHANGE_WORD[provider];
 
 const version = (value: string): string => codeSpan(value, VERSION_CHARS);
@@ -109,6 +116,7 @@ function titleShower(provider: ScmProvider | undefined): (value: string, max: nu
       return titleSpan;
     case 'github':
     case 'azure':
+    case 'forgejo':
       return plain;
     default:
       return assertNever(provider, 'provider');

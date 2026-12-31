@@ -470,6 +470,8 @@ export async function resolveScm(o: ResolveScmOptions): Promise<ScmResolution> {
       ...githubContext(settings.ci, mergeRequest !== null, headSha),
       // The Azure Pipelines ids, and whether HEAD is the pull request's head.
       ...azureContext(settings.ci, mergeRequest !== null, headSha),
+      // Forgejo Actions: the run id, and whether HEAD is the pull request's head.
+      ...forgejoContext(settings.ci, mergeRequest !== null, headSha),
     },
     newLines: (p) => diff?.newLines(p),
   };
@@ -492,6 +494,25 @@ function githubContext(
       : {}),
   };
   return Object.keys(github).length === 0 ? {} : { github };
+}
+
+/**
+ * `scm.forgejo`: the run id, plus `checkout` for a pull request whose head the event names (`head`
+ * when HEAD is that commit, `other` for Forgejo's merge commit or anything else).
+ */
+function forgejoContext(
+  ci: CiInfo,
+  isPullRequest: boolean,
+  headSha: string,
+): { forgejo?: NonNullable<Report['scm']['forgejo']> } {
+  if (ci.provider !== 'forgejo' || ci.forgejo === null) return {}; // provider-guard: scm.forgejo exists only for Forgejo Actions
+  const forgejo: NonNullable<Report['scm']['forgejo']> = {
+    ...ci.forgejo,
+    ...(isPullRequest && ci.pullRequestHead !== null
+      ? { checkout: ci.pullRequestHead === headSha ? ('head' as const) : ('other' as const) }
+      : {}),
+  };
+  return Object.keys(forgejo).length === 0 ? {} : { forgejo };
 }
 
 /**

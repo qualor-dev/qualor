@@ -60,7 +60,7 @@ describe('projectsByScmId', () => {
   };
 
   async function connection(
-    provider: 'gitlab' | 'azure',
+    provider: 'gitlab' | 'azure' | 'forgejo',
     baseUrl: string,
     extra: Partial<typeof scmConnections.$inferInsert> = {},
   ) {
@@ -117,6 +117,13 @@ describe('projectsByScmId', () => {
   };
   beforeAll(reset);
   afterEach(reset);
+
+  it('never asks a Forgejo connection: its owner/repo is matched by path alone', async () => {
+    const forgejo = await connection('forgejo', 'https://match.forgejo.test');
+    await mapped(forgejo.id, 'acme/payments');
+    expect(await find(remote('https://match.forgejo.test/acme/payments.git'))).toEqual([]);
+    expect(calls.size).toBe(0);
+  });
 
   it('matches a GitLab numeric id and an Azure GUID', async () => {
     const gitlab = await connection('gitlab', 'https://match.gitlab.test');

@@ -281,6 +281,18 @@ const scm = z.object({
       checkout: z.enum(GITHUB_CHECKOUTS).optional(),
     })
     .optional(),
+  /**
+   * The Forgejo Actions context, only in Forgejo Actions; never trusted to choose a repository.
+   * Unknown keys are stripped; a malformed value of a known key is refused (as `scm.github`).
+   * `runId` is the run's number (`GITHUB_RUN_ID`, which Forgejo Actions also sets); `checkout` says
+   * whether the clone's HEAD is the pull request's head.
+   */
+  forgejo: z
+    .object({
+      runId: z.string().regex(GITHUB_ID).optional(),
+      checkout: z.enum(GITHUB_CHECKOUTS).optional(),
+    })
+    .optional(),
 });
 
 export const dependencyEntrySchema = z.object({

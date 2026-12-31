@@ -2,12 +2,13 @@ import { SCM_PROVIDERS, type ScmProvider } from '@qualor/shared';
 import { SCM_PROJECT_REF_PATTERN } from '../patterns';
 import type { AzureAuthKind } from './azure/auth-kinds';
 import { AZURE_REPOSITORY_ID } from './azure/url';
+import { FORGEJO_REPO_PATTERN } from './forgejo/url';
 import { GITHUB_REPO_PATTERN } from './github/url';
 
 /** The fields an SCM connection PATCH may send (routes/scm-connections.ts). */
 export interface ConnectionPatch {
   baseUrl?: string;
-  /** GitLab's token; Azure DevOps' PAT or client secret. */
+  /** GitLab's or Forgejo's token; Azure DevOps' PAT or client secret. */
   token?: string;
   appId?: string;
   privateKey?: string;
@@ -76,6 +77,20 @@ export const PROVIDER: Record<ScmProvider, ProviderDescriptor> = {
     projectRefProblem: (ref) => (AZURE_REPOSITORY_ID.test(ref) ? null : AZURE_REF_TEXT),
     storedRef: (ref) => ref.toLowerCase(),
   },
+  forgejo: {
+    label: 'Forgejo',
+    // Phase A of the Forgejo provider decorates only: no webhook (so no webhook secret), no CI
+    // setup and no fix pull requests yet.
+    foreignFields: [
+      'appId',
+      'privateKey',
+      'webhookSecret',
+      'ciSetupAllowed',
+      'fixMrsAllowed',
+      ...AZURE_FIELDS,
+    ],
+    ...asSent('Use the Forgejo repository as owner/repo', FORGEJO_REPO_PATTERN),
+  },
 };
 
 /** `Not a field of a GitLab connection`, `… of an Azure DevOps connection`. */
@@ -91,5 +106,5 @@ export function notAFieldText(provider: ScmProvider): string {
 export function anyProjectRefProblem(ref: string): string | null {
   return SCM_PROVIDERS.some((provider) => PROVIDER[provider].projectRefProblem(ref) === null)
     ? null
-    : 'Use a GitLab project id or full path, a GitHub owner/repo, or an Azure DevOps repository id';
+    : 'Use a GitLab project id or full path, a GitHub or Forgejo owner/repo, or an Azure DevOps repository id';
 }

@@ -74,6 +74,12 @@
                     it.</ng-container
                   >
                 }
+                @case ('forgejo') {
+                  <ng-container i18n="@@addRepos.result.csharpPullRequest"
+                    >A C# repository: check the build command in the pull request before you merge
+                    it.</ng-container
+                  >
+                }
                 @case ('gitlab') {
                   <ng-container i18n="@@addRepos.result.csharp"
                     >A C# repository: check the build command in the merge request before you merge

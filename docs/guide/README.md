@@ -32,62 +32,64 @@ guide of its own release, under **Docs** in the top bar (`/docs`, for signed-in 
 5. [GitHub](./github.md): the Actions workflow and the GitHub App for check runs and comments.
 6. [Azure DevOps](./azure-devops.md): connect Services or Server, set up CI, get pull request
    comments and AI review, and create Azure Boards work items from findings.
-7. [Other CI systems and local scans](./other-ci.md): Jenkins, Bitbucket, any other CI, or a
+7. [Forgejo](./forgejo.md): connect a Forgejo server, get a commit status, a summary
+   comment and comments on changed lines, and scan from Forgejo Actions.
+8. [Other CI systems and local scans](./other-ci.md): Jenkins, Bitbucket, any other CI, or a
    laptop.
-8. [VS Code](./vscode.md): your server's issues in the editor, and checks as you type and save.
-9. [Visual Studio](./visual-studio.md): your server's issues in Visual Studio, and checks as you
-   type and save.
-10. [Languages and analyzers](./languages-and-analyzers.md): what runs for each language, plus
+9. [VS Code](./vscode.md): your server's issues in the editor, and checks as you type and save.
+10. [Visual Studio](./visual-studio.md): your server's issues in Visual Studio, and checks as you
+    type and save.
+11. [Languages and analyzers](./languages-and-analyzers.md): what runs for each language, plus
     secrets, dependencies, SARIF files and coverage.
-11. [Dependency licences](./dependency-licenses.md): each project's dependencies and their licences,
+12. [Dependency licences](./dependency-licenses.md): each project's dependencies and their licences,
     and a licence policy (Business and Enterprise).
-12. [Releases and versions](./releases.md): a version for each release tag, with its dependencies,
+13. [Releases and versions](./releases.md): a version for each release tag, with its dependencies,
     and which versions are tracked.
-13. [Dependency vulnerabilities](./dependency-vulnerabilities.md): the Vulnerabilities tab, what is
+14. [Dependency vulnerabilities](./dependency-vulnerabilities.md): the Vulnerabilities tab, what is
     new, and triage with reasons.
-14. [SBOM upload](./sbom-upload.md): CycloneDX and SPDX files, such as an image's SBOM, as tracked
+15. [SBOM upload](./sbom-upload.md): CycloneDX and SPDX files, such as an image's SBOM, as tracked
     versions.
-15. [The vulnerability database](./vulnerability-database.md): the server's copy of Trivy's
+16. [The vulnerability database](./vulnerability-database.md): the server's copy of Trivy's
     database, its source, states and re-checks.
-16. [Malicious and new packages](./new-packages.md): dependencies that are known malware, that no
+17. [Malicious and new packages](./new-packages.md): dependencies that are known malware, that no
     registry knows, or that are a few days old.
-17. [Configuration reference](./configuration.md): `qualor.yml` and environment variables.
-18. [Quality gates, profiles and issues](./quality-gates.md): metrics, new code, gates, profiles and
+18. [Configuration reference](./configuration.md): `qualor.yml` and environment variables.
+19. [Quality gates, profiles and issues](./quality-gates.md): metrics, new code, gates, profiles and
     issue statuses.
-19. [Test protection](./test-protection.md): a merge request that switches off tests, adds
+20. [Test protection](./test-protection.md): a merge request that switches off tests, adds
     suppressions or narrows the analysis fails the gate until a person accepts it.
-20. [Architecture rules](./architecture-rules.md): the layers of your project, and an issue for each
+21. [Architecture rules](./architecture-rules.md): the layers of your project, and an issue for each
     import that crosses a boundary between them.
-21. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
+22. [AI assistant](./ai-assistant.md): explain an issue, suggest triage or a fix, with your own
     model.
-22. [AI review](./ai-review.md): a model reviews merge requests and answers replies.
-23. [Task check](./task-check.md): which requirements of the linked task a merge request implements
+23. [AI review](./ai-review.md): a model reviews merge requests and answers replies.
+24. [Task check](./task-check.md): which requirements of the linked task a merge request implements
     and tests.
-24. [Email](./email.md): the SMTP server, account emails, notifications and alerts.
-25. [CLI reference](./cli.md): commands, options and exit codes.
-26. [Migrating from SonarQube](./migrate-from-sonarqube.md): `qualor import sonarqube`.
-27. [Migrating from Dependency-Track](./migrate-from-dependency-track.md): move SBOM uploads to
+25. [Email](./email.md): the SMTP server, account emails, notifications and alerts.
+26. [CLI reference](./cli.md): commands, options and exit codes.
+27. [Migrating from SonarQube](./migrate-from-sonarqube.md): `qualor import sonarqube`.
+28. [Migrating from Dependency-Track](./migrate-from-dependency-track.md): move SBOM uploads to
     `qualor upload-sbom`.
-28. [Webhooks and REST API](./webhooks-and-api.md): events, signatures and the main endpoints.
-29. [Enterprise](./enterprise.md): what a licence key adds, and how to apply it.
-30. [Roles and the audit log](./roles-and-audit.md): roles, project access and the audit log.
-31. [Single sign-on and SCIM](./sso-and-scim.md): OIDC, SAML, group mapping and SCIM.
-32. [Compliance reports](./compliance-reports.md): OWASP Top 10, CWE Top 25, OWASP ASVS and PCI DSS
+29. [Webhooks and REST API](./webhooks-and-api.md): events, signatures and the main endpoints.
+30. [Enterprise](./enterprise.md): what a licence key adds, and how to apply it.
+31. [Roles and the audit log](./roles-and-audit.md): roles, project access and the audit log.
+32. [Single sign-on and SCIM](./sso-and-scim.md): OIDC, SAML, group mapping and SCIM.
+33. [Compliance reports](./compliance-reports.md): OWASP Top 10, CWE Top 25, OWASP ASVS and PCI DSS
     reports.
-33. [Portfolio reports](./portfolio.md): every project's quality and trends in one view.
-34. [Troubleshooting](./troubleshooting.md): common errors and their fixes.
-35. [AI prompts](./ai-prompts.md): prompts that let an AI agent roll Qualor out.
-36. [Telemetry](./telemetry.md): what the server sends, and how to turn it off.
-37. [The support bundle](./support-bundle.md): one zip of diagnostics, without secrets, for a
+34. [Portfolio reports](./portfolio.md): every project's quality and trends in one view.
+35. [Troubleshooting](./troubleshooting.md): common errors and their fixes.
+36. [AI prompts](./ai-prompts.md): prompts that let an AI agent roll Qualor out.
+37. [Telemetry](./telemetry.md): what the server sends, and how to turn it off.
+38. [The support bundle](./support-bundle.md): one zip of diagnostics, without secrets, for a
     support request.
-38. [MCP server for AI agents](./mcp.md): Claude Code, Cursor and other agents read the gate and
+39. [MCP server for AI agents](./mcp.md): Claude Code, Cursor and other agents read the gate and
     the issues.
-39. [Coding agent hooks](./agent-hooks.md): local checks and stop hooks for Claude Code, Codex,
+40. [Coding agent hooks](./agent-hooks.md): local checks and stop hooks for Claude Code, Codex,
     GitHub Copilot and OpenHands (`qualor check`).
-40. [Slack and Microsoft Teams](./chat-notifications.md): gate failures and a weekly security
+41. [Slack and Microsoft Teams](./chat-notifications.md): gate failures and a weekly security
     digest in a channel.
-41. [Jira](./jira.md): create Jira issues from findings, with their status and fix comments.
-42. [Fix merge requests](./fix-merge-requests.md): Qualor opens a merge request that bumps a
+42. [Jira](./jira.md): create Jira issues from findings, with their status and fix comments.
+43. [Fix merge requests](./fix-merge-requests.md): Qualor opens a merge request that bumps a
     vulnerable dependency, with the lockfile regenerated by your package manager.
 
 ## How Qualor works

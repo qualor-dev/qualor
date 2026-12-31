@@ -60,7 +60,7 @@ export function settingsFor(
   };
 }
 
-const CI_VARIABLE = /^(CI|CI_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*)$/i;
+const CI_VARIABLE = /^(CI|CI_.*|FORGEJO_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*)$/i;
 
 /** `QUALOR_ENGINES_DIR` of a scan that must not look for the engine bundle, nor download it. */
 export const NO_ENGINES_DIR = fileURLToPath(new URL('./no-engines/engines', import.meta.url));

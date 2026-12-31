@@ -162,6 +162,15 @@ export function installationSlotKey(baseUrl: string, installationId: number): st
   return `github:${baseUrl}|${installationId}`;
 }
 
+/**
+ * The key of a pull request's slot on Forgejo. Every project mapped to the repository writes with
+ * the same account, and Forgejo keeps one unsubmitted review per account and pull request, so two
+ * of their decorations would write into each other's. Forgejo's names are not case sensitive.
+ */
+export function pullRequestSlotKey(baseUrl: string, repository: string, number: string): string {
+  return `forgejo:${baseUrl}|${repository.toLowerCase()}#${number}`;
+}
+
 /** The per-process state of the decoration worker. */
 export interface ScmRuntime {
   circuit: CircuitBreaker;
@@ -170,6 +179,11 @@ export interface ScmRuntime {
   slots: OrganizationSlots;
   /** One GitHub decoration in flight per installation (key: {@link installationSlotKey}). */
   installationSlots: OrganizationSlots;
+  /**
+   * One Forgejo decoration in flight per pull request (key: {@link pullRequestSlotKey}). Like the
+   * installation slots it holds within one process only.
+   */
+  pullRequestSlots: OrganizationSlots;
   /** github.md §4: installation tokens, shared by every job of the process. */
   githubTokens: InstallationTokenCache;
   /** github.md §5.3: mutations of one installation at least a second apart, per process. */
@@ -187,6 +201,7 @@ export function createScmRuntime(now: () => number = Date.now): ScmRuntime {
     health: new ConnectionHealth(now),
     slots: new OrganizationSlots(),
     installationSlots: new OrganizationSlots(1),
+    pullRequestSlots: new OrganizationSlots(1),
     githubTokens: new InstallationTokenCache(now),
     githubPacer: new MutationPacer(now),
     azureTokens: new InstallationTokenCache(now),

@@ -19,6 +19,7 @@ export const AUTO_FIX_NOTICE: Readonly<Record<ScmProvider, string>> = {
   gitlab: autoFixNotice('merge request'),
   github: autoFixNotice('pull request'),
   azure: autoFixNotice('pull request'),
+  forgejo: autoFixNotice('pull request'),
 };
 function autoFixNotice(request: string): string {
   return `Posted automatically for new findings of this ${request}. A person can switch this off in Qualor's AI settings.`;
@@ -38,6 +39,7 @@ const SUGGESTION_FENCE: Record<ScmProvider, (extraLines: number) => string> = {
   gitlab: (extraLines) => `\`\`\`suggestion:-0+${extraLines}`,
   github: () => '```suggestion',
   azure: () => '```suggestion',
+  forgejo: () => '```',
 };
 
 export interface FixSuggestionInput {

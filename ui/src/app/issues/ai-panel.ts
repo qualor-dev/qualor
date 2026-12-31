@@ -80,6 +80,9 @@ function target(provider: ScmProvider, branch: Branch): PostTarget | null {
       const { kind, prefix } = POST_TARGETS[provider];
       return { kind, reference: `${prefix}${branch.name}`, title: branch.mrTitle };
     }
+    case 'forgejo':
+      // The server posts no fix on Forgejo yet, so the panel offers nothing to post.
+      return null;
     default:
       return assertNever(provider, 'provider');
   }
@@ -104,6 +107,11 @@ const POST_TARGETS: Record<
     pattern: /^https?:\/\/[^/]+\/.+\/_git\/[^/]+\/pullrequest\/\d+\/?$/,
     kind: 'pull_request',
     prefix: '!',
+  },
+  forgejo: {
+    pattern: /^https?:\/\/[^/]+\/.+\/pulls\/\d+\/?$/,
+    kind: 'pull_request',
+    prefix: '#',
   },
 };
 

@@ -122,6 +122,7 @@ const REQUEST_NOUN: Record<ScmProvider, string> = {
   gitlab: 'merge request',
   github: 'pull request',
   azure: 'pull request',
+  forgejo: 'pull request',
 };
 
 const reviewer = (area: string): string =>

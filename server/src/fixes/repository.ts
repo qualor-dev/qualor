@@ -128,6 +128,8 @@ const REFUSED_DELETE: Readonly<Record<FixRepository['provider'], readonly number
     github: [422],
     gitlab: [400, 403, 405, 422],
     azure: [403],
+    // Phase A of the Forgejo provider opens no fix pull request, so it deletes no branch.
+    forgejo: [],
   });
 
 /**
@@ -625,6 +627,9 @@ async function repositoryOf(
       if ('problem' in made) return { problem: 'connection' };
       return azureRepository(made.client, row.ref, row.mainBranch, deps.logger);
     }
+    case 'forgejo':
+      // Fix pull requests are not offered on Forgejo yet (phase B).
+      return { problem: 'connection' };
     default:
       return assertNever(row.connection.provider, 'provider');
   }

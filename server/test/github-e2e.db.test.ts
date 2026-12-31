@@ -61,7 +61,7 @@ import { queuedDecorations } from './scm';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const cliEntry = path.join(repoRoot, 'cli', 'src', 'cli.ts');
 const tsxLoader = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
-const CI_VARIABLE = /^(CI|CI_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*|RUNNER_.*|ACTIONS_.*)$/i;
+const CI_VARIABLE = /^(CI|CI_.*|FORGEJO_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*|RUNNER_.*|ACTIONS_.*)$/i;
 const CLI_KILL_MS = 90_000;
 const REPO_ID = 424242;
 const INSTALLATION = 777;

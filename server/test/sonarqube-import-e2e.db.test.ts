@@ -33,7 +33,7 @@ const cliCommand: [string, string[]] =
   qualorBin !== undefined && qualorBin !== ''
     ? [path.resolve(repoRoot, qualorBin), []]
     : [process.execPath, ['--import', tsxLoader, cliEntry]];
-const CI_VARIABLE = /^(CI|CI_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*|SONAR_.*)$/i;
+const CI_VARIABLE = /^(CI|CI_.*|FORGEJO_.*|GITHUB_.*|GITLAB_.*|QUALOR_.*|SONAR_.*)$/i;
 /** A CLI that runs longer than this is killed and the test fails: nothing here may hang. */
 const CLI_KILL_MS = 90_000;
 

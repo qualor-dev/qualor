@@ -46,6 +46,7 @@ const PAT: Connection = {
     hooksCurrent: false,
     publicUrlHttps: true,
   },
+  forgejo: null,
   ciSetup: { available: false, reason: 'not_allowed', missing: [] },
   fixMrsAllowed: false,
   problem: null,

@@ -30,6 +30,7 @@ export const REDECORATION_INTERVAL_SECONDS = 15;
 export type GitLabContext = NonNullable<Report['scm']['gitlab']>;
 export type GitHubContext = NonNullable<Report['scm']['github']>;
 export type AzureContext = NonNullable<Report['scm']['azure']>;
+export type ForgejoContext = NonNullable<Report['scm']['forgejo']>;
 
 export const decorationPayload = z.object({
   analysisId: z.uuid(),
@@ -58,6 +59,14 @@ export const decorationPayload = z.object({
       projectId: z.string().regex(AZURE_GUID).optional(),
       repositoryId: z.string().regex(AZURE_GUID).optional(),
       buildId: z.string().regex(AZURE_BUILD_ID).optional(),
+      checkout: z.enum(GITHUB_CHECKOUTS).optional(),
+    })
+    .nullable()
+    .optional(),
+  /** The report's Forgejo Actions context; absent unless a Forgejo analysis sent one. */
+  forgejo: z
+    .object({
+      runId: z.string().regex(GITHUB_ID).optional(),
       checkout: z.enum(GITHUB_CHECKOUTS).optional(),
     })
     .nullable()
@@ -123,6 +132,8 @@ export async function enqueueDecoration(
     github?: GitHubContext | null;
     /** The report's Azure Pipelines context; left out of the payload when null. */
     azure?: AzureContext | null;
+    /** The report's Forgejo Actions context; left out of the payload when null. */
+    forgejo?: ForgejoContext | null;
     /** A gate re-evaluation's (scm.md §7): runs no sooner than the interval after the last one. */
     reevaluation?: boolean;
   },
@@ -145,6 +156,7 @@ export async function enqueueDecoration(
       // Only when there is one: a GitLab decoration's payload stays byte for byte plan 2A's.
       ...(input.github ? { github: input.github } : {}),
       ...(input.azure ? { azure: input.azure } : {}),
+      ...(input.forgejo ? { forgejo: input.forgejo } : {}),
       ...(reevaluation ? { reevaluation: true as const } : {}),
     } satisfies DecorationPayload,
     maxAttempts: DECORATION_JOB_MAX_ATTEMPTS,
@@ -254,6 +266,16 @@ export async function decorateLatestAnalysis(
         return;
       }
       await enqueueLatestDecoration(db, { ...target, gitlab: null, azure });
+      return;
+    }
+    case 'forgejo': {
+      const forgejo = stored.context.forgejo ?? null;
+      if (forgejo === null) {
+        // Without the Forgejo Actions context, which revision was checked out is unknown: fail closed.
+        logger.warn(where, `${notDecorated}: the analysis has no stored Forgejo Actions context`);
+        return;
+      }
+      await enqueueLatestDecoration(db, { ...target, gitlab: null, forgejo });
       return;
     }
     default:

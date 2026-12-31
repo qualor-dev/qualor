@@ -442,6 +442,12 @@ export class ForgejoClient {
     return this.parse(FORGEJO_SHAPES.reviewComments, await this.call('GET', path));
   }
 
+  /** Deletes a review with its comments. Callers only delete one that was never submitted. */
+  async deleteReview(repo: ForgejoRepoRef, number: string, reviewId: number): Promise<void> {
+    this.checkId(reviewId);
+    await this.call('DELETE', `${this.pullPath(repo, number)}/reviews/${reviewId}`);
+  }
+
   /**
    * A review of event `COMMENT` that carries `comments` on lines of the new file, or
    * `position_rejected`, with no request, when a comment is not on an added line of the diff
@@ -453,8 +459,8 @@ export class ForgejoClient {
    * review of the token user, then submits it. So:
    * - after an error or a timeout, part of the comments may be there already, and sending the same
    *   review again may write them twice: read the reviews back before a retry;
-   * - a review the token user had left pending is taken over and published with this one, so the
-   *   token should be of an account that only Qualor uses.
+   * - a review the token user had left pending is taken over: it keeps its id, its text is replaced
+   *   by this one's, and its comments are published with these. Callers look for one first.
    */
   async createReview(
     repo: ForgejoRepoRef,

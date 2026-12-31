@@ -8,6 +8,13 @@ All notable changes to Qualor are listed here, newest first. The format follows
 
 ### Added
 
+- Forgejo as a source code host (`forgejo` SCM connection with a personal access token): a
+  `qualor/<project key>` commit status, one summary comment kept up to date, review comments on
+  changed lines and a note in the thread of an issue that is fixed or comes back. The scanner
+  detects Forgejo Actions before GitHub Actions and adds a `scm.forgejo` block to the report.
+  Migration `0044`.
+  Webhooks, replies, AI review threads, fix pull requests and CI setup are not part of this first
+  step. See [Forgejo](docs/guide/forgejo.md).
 - `qualor scan` works outside the scanner image without setup. When an analyzer that applies to your
   files is not installed, the scan takes it from Qualor's engine bundle: an installed one, or one
   signed download. That covers Gitleaks, Qualor's own rules, sonarjs, Ruff, PMD, staticcheck and go
